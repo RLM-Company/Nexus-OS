@@ -245,7 +245,7 @@ html[data-design="orbit"] .product-shell .chat-mode-switch {
 }
 html[data-design="orbit"] .product-shell .chat-mode-switch button {
   z-index: 1;
-  min-height: 31px;
+  min-height: 36px;
   min-width: 78px;
   padding: 7px 12px;
   border-radius: 20px;
