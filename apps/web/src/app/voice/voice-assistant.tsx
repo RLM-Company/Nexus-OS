@@ -30,6 +30,7 @@ type SpeechWindow = Window & {
 export function VoiceAssistant({
   onClose,
   onSend,
+  onCreateTask,
   busy,
   canSend,
   reply,
@@ -37,6 +38,8 @@ export function VoiceAssistant({
 }: {
   onClose: () => void;
   onSend: (text: string) => Promise<void>;
+  /** Present when a project context exists: confirmed voice tasks go here. */
+  onCreateTask?: ((task: string) => Promise<{ id: string }>) | undefined;
   busy: boolean;
   canSend: boolean;
   reply: { id: string; text: string } | null;
@@ -49,12 +52,14 @@ export function VoiceAssistant({
   const turn = useRef(0);
   const pending = useRef(false);
   const previousReply = useRef(reply?.id);
-  const latest = useRef({ onSend, canSend, busy });
-  latest.current = { onSend, canSend, busy };
+  const latest = useRef({ onSend, onCreateTask, canSend, busy });
+  latest.current = { onSend, onCreateTask, canSend, busy };
   const [available, setAvailable] = useState(false);
   const [listening, setListening] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [taskConfirmation, setTaskConfirmation] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [text, setText] = useState("");
   const [notice, setNotice] = useState("");
   // The pure core machine is the single source of voice state; React mirrors it.
@@ -120,6 +125,31 @@ export function VoiceAssistant({
     }
   }, [error]);
 
+  /** Explicit confirmation turns a recognized utterance into a real project
+   * task through the existing Work API. Without a project callback the task
+   * stays local with an honest notice. */
+  const confirmTask = async () => {
+    const task = taskConfirmation;
+    if (!task || confirming) return;
+    setConfirming(true);
+    setNotice("");
+    try {
+      if (!latest.current.onCreateTask) {
+        setNotice("Проект не открыт: голосовая постановка задачи недоступна.");
+        setTaskConfirmation(null);
+        return;
+      }
+      const work = await latest.current.onCreateTask(task);
+      setTaskConfirmation(null);
+      setNotice(`Задача создана (${work.id}). Она поставлена в очередь проекта.`);
+      setMachine((current) => applyVoiceAgentEvent(current, { type: "task_started" }));
+      setMachine((current) => applyVoiceAgentEvent(current, { type: "task_finished" }));
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : "Не удалось поставить задачу.");
+    } finally {
+      setConfirming(false);
+    }
+  };
   const listen = () => {
     if (pending.current || latest.current.busy || !latest.current.canSend) return;
     const browser = window as SpeechWindow;
@@ -183,10 +213,14 @@ export function VoiceAssistant({
           return;
         }
         // create_task requires explicit confirmation — never auto-dispatched.
-        finishLocal();
-        setNotice(
-          `Задача распознана: «${intent.payload.task ?? ""}». Подтвердите отправку, чтобы начать работу.`
-        );
+        if (latest.current.onCreateTask) {
+          setTaskConfirmation(intent.payload.task ?? "");
+          setNotice("Задача распознана. Подтвердите отправку или отмените.");
+        } else {
+          setNotice(
+            `Задача распознана: «${intent.payload.task ?? ""}». Откройте проект, чтобы поставить задачу голосом.`
+          );
+        }
         return;
       }
       setMachine((current) => applyVoiceAgentEvent(current, { type: "unknown_utterance" }));
@@ -271,6 +305,30 @@ export function VoiceAssistant({
       {!canSend && !busy && <p role="status">Отправьте или очистите черновик перед разговором.</p>}
       {text && <blockquote>{text}</blockquote>}
       {(notice || error) && <p role="status">{notice || error}</p>}
+      {taskConfirmation && (
+        <section aria-label="Подтверждение голосовой задачи">
+          <blockquote>{taskConfirmation}</blockquote>
+          <div className={styles.actions}>
+            <button
+              type="button"
+              disabled={confirming || !onCreateTask}
+              onClick={() => void confirmTask()}
+            >
+              Поставить задачу
+            </button>
+            <button
+              type="button"
+              disabled={confirming}
+              onClick={() => {
+                setTaskConfirmation(null);
+                setNotice("Задача не отправлена.");
+              }}
+            >
+              Отменить
+            </button>
+          </div>
+        </section>
+      )}
       <div className={styles.actions}>
         {listening || speaking ? (
           <button type="button" onClick={stop}>
