@@ -17,6 +17,8 @@ export type VoiceAgentEvent =
   | { type: "speech_ended"; transcript: string }
   | { type: "intent_resolved"; intent: VoiceIntent }
   | { type: "unknown_utterance" }
+  /** A local intent finished handling without a model or work-mode dispatch. */
+  | { type: "local_handled" }
   | { type: "task_started" }
   | { type: "task_finished" }
   | { type: "speak_started" }
@@ -105,6 +107,10 @@ export function applyVoiceAgentEvent(
     }
     case "unknown_utterance": {
       if (state.state !== "processing") throw new VoiceAgentError("INVALID_TRANSITION");
+      return { ...state, state: "idle", turn };
+    }
+    case "local_handled": {
+      if (state.state !== "processing") return state;
       return { ...state, state: "idle", turn };
     }
     case "task_started": {

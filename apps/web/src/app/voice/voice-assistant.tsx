@@ -96,17 +96,22 @@ export function VoiceAssistant({
     const speechTurn = turn.current;
     spoken.lang = "ru-RU";
     spoken.onend = () => {
-      if (alive.current && turn.current === speechTurn) setSpeaking(false);
+      if (alive.current && turn.current === speechTurn) {
+        setSpeaking(false);
+        setMachine((current) => applyVoiceAgentEvent(current, { type: "speak_finished" }));
+      }
     };
     spoken.onerror = () => {
       if (alive.current && turn.current === speechTurn) {
         setSpeaking(false);
+        setMachine((current) => applyVoiceAgentEvent(current, { type: "speak_finished" }));
         setNotice("Не удалось озвучить ответ. Он сохранён в чате.");
       }
     };
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(spoken);
     setSpeaking(true);
+    setMachine((current) => applyVoiceAgentEvent(current, { type: "speak_started" }));
   }, [reply]);
   useEffect(() => {
     if (error && pending.current) {
@@ -138,34 +143,47 @@ export function VoiceAssistant({
       setText(content);
       setListening(false);
       if (timer.current) clearTimeout(timer.current);
+      setMachine((current) =>
+        applyVoiceAgentEvent(current, { type: "speech_ended", transcript: content })
+      );
       // Local intents never touch the model; unknown text follows the old chat path.
       const recognized = recognizeVoiceIntent(content);
       if (recognized.matched) {
         const intent = recognized.intent;
+        setMachine((current) => applyVoiceAgentEvent(current, { type: "intent_resolved", intent }));
+        // Any local handling ends the turn without a model call.
+        const finishLocal = () =>
+          setMachine((current) => applyVoiceAgentEvent(current, { type: "local_handled" }));
         if (intent.kind === "stop_speaking") {
           stop();
+          finishLocal();
           setNotice("Озвучивание остановлено.");
           return;
         }
         if (intent.kind === "dictate") {
+          finishLocal();
           setNotice(`Распознано для диктовки: ${intent.payload.text ?? ""}`);
           return;
         }
         if (intent.kind === "navigate" || intent.kind === "find_chat") {
+          finishLocal();
           setNotice(
             `Локальная команда распознана (${intent.kind}). Откройте соответствующий раздел или уточните.`
           );
           return;
         }
         if (intent.kind === "speak_reply") {
+          finishLocal();
           setNotice("Ответ появится в чате после отправки фразы; озвучу его здесь.");
           return;
         }
         if (intent.kind === "stop_task") {
+          finishLocal();
           setNotice("Остановка задач выполняется в рабочем режиме; голосового доступа нет.");
           return;
         }
         // create_task requires explicit confirmation — never auto-dispatched.
+        finishLocal();
         setNotice(
           `Задача распознана: «${intent.payload.task ?? ""}». Подтвердите отправку, чтобы начать работу.`
         );
@@ -199,6 +217,7 @@ export function VoiceAssistant({
     try {
       instance.start();
       setListening(true);
+      setMachine((current) => applyVoiceAgentEvent(current, { type: "speech_started" }));
       timer.current = setTimeout(() => {
         if (alive.current && token === turn.current) {
           stop();
