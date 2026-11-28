@@ -29,7 +29,7 @@
     (`OPERATION_CAPABILITY` карта): `browser_*` → `dom_read` (наблюдения) /
     `dom_input` (ввод), `workspace_*` → `files`, `browser_download` →
     `downloads`, native kinds (`open_app/open_url/open_file/focus/hover/click/
-    type_text/press/scroll/drag`) → `native_focus`, observation/meta kinds
+type_text/press/scroll/drag`) → `native_focus`, observation/meta kinds
     (`observe/wait/list_apps/find_apps/ask_user/done/work_*`) → без capability;
   - возвращает bounded receipt `executor-target.authorize` + вычисленный
     `native_lease_required` (список `NATIVE_INPUT_KINDS` моста: настоящий ввод
