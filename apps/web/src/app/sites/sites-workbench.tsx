@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CreateManagerWork, ManagerWork } from "@cosmora/contracts";
 import type { GameGenre } from "@cosmora/contracts/game-package";
 import { sellingSiteGoal } from "../games/game-site-link";
+import { gameFixGoal, type GameDiagnosticState } from "../games/game-diagnostic-fix";
 import { CanvasEditor, type CanvasSeed } from "../canvas-editor/canvas-editor";
 import { SystemMessage } from "../ui/kosmora-controls";
 import { executionGateLabels, useExecutionGate } from "../use-execution-gate";
@@ -326,6 +327,40 @@ function SiteProject({
         throw cause;
       }
     });
+  // A runtime diagnostic can seed an agent repair task: the exact error, the
+  // source version and the whole editor draft travel in the goal so the
+  // model fixes the real bytes. Idempotent like every other create.
+  const repairPending = useRef<CreateManagerWork | null>(null);
+  const [repairNotice, setRepairNotice] = useState("");
+  const createRepair = (diagnostic: GameDiagnosticState) =>
+    action(async (signal) => {
+      if (!canGenerate || !loaded || gate !== "clear" || running) return;
+      if (!repairPending.current)
+        repairPending.current = {
+          client_request_id: crypto.randomUUID(),
+          goal: gameFixGoal(diagnostic),
+          worker_role: "analyst",
+          output_contract: { kind: "game_project" },
+          require_critic: false
+        };
+      try {
+        await api<ManagerWork>(base, signal, repairPending.current);
+        if (signal.aborted) return;
+        repairPending.current = null;
+        setRepairNotice(
+          "Задача исправления создана в этом проекте. После её завершения откройте новый результат и запустите его: ошибка должна исчезнуть, а предыдущие версии останутся в истории."
+        );
+      } catch (cause) {
+        if (!signal.aborted) {
+          const rejected =
+            cause instanceof BuildRequestProblem &&
+            [400, 401, 403, 404, 413, 422, 423].includes(cause.status);
+          if (rejected) repairPending.current = null;
+          setUncertain(!rejected);
+        }
+        throw cause;
+      }
+    });
   return (
     <>
       <form
@@ -510,6 +545,7 @@ function SiteProject({
                 )}
               </div>
               {siteNotice && <p role="status">{siteNotice}</p>}
+              {repairNotice && <p role="status">{repairNotice}</p>}
             </>
           )}
         </section>
@@ -521,6 +557,7 @@ function SiteProject({
         sitePreview={!game}
         gamePreview={kind === "game"}
         gameSource={sourceProject}
+        {...(sourceProject ? { onGameFixRequest: (d) => void createRepair(d) } : {})}
         {...(seed ? { initialDraft: seed } : {})}
       />
     </>

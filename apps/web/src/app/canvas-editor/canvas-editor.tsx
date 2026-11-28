@@ -117,7 +117,8 @@ export function CanvasEditor({
   sitePreview = false,
   gamePreview = false,
   gameSource = false,
-  onDirtyChange
+  onDirtyChange,
+  onGameFixRequest
 }: {
   projectId: string;
   initialArtifactId?: string;
@@ -126,6 +127,7 @@ export function CanvasEditor({
   gamePreview?: boolean;
   gameSource?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
+  onGameFixRequest?: (diagnostic: GameDiagnosticState) => void;
 }) {
   const [scope, setScope] = useState<{ projectId: string; ownerScope: string } | null>(null);
   const [scopeError, setScopeError] = useState("");
@@ -178,6 +180,7 @@ export function CanvasEditor({
       gamePreview={gamePreview}
       gameSource={gameSource}
       {...(onDirtyChange ? { onDirtyChange } : {})}
+      {...(onGameFixRequest ? { onGameFixRequest } : {})}
     />
   );
 }
@@ -190,7 +193,8 @@ function ScopedCanvasEditor({
   sitePreview = false,
   gamePreview = false,
   gameSource = false,
-  onDirtyChange
+  onDirtyChange,
+  onGameFixRequest
 }: {
   projectId: string;
   ownerScope: string;
@@ -200,6 +204,7 @@ function ScopedCanvasEditor({
   gamePreview?: boolean;
   gameSource?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
+  onGameFixRequest?: (diagnostic: GameDiagnosticState) => void;
 }) {
   const lifecycle = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -971,6 +976,15 @@ function ScopedCanvasEditor({
                       ? "game.js уже изменён: это ошибка предыдущей версии. Запустите новую версию, чтобы проверить исправление."
                       : "Исправьте game.js, сохраните версию и запустите заново — новая версия не затрёт предыдущий результат."}
                   </p>
+                  {onGameFixRequest && !boundGameDiagnostic.stale && (
+                    <button
+                      type="button"
+                      disabled={working || loading}
+                      onClick={() => onGameFixRequest(boundGameDiagnostic)}
+                    >
+                      Исправить ошибку агентом
+                    </button>
+                  )}
                 </div>
               )}
               <GameSourceEditor
