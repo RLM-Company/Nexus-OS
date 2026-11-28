@@ -101,8 +101,10 @@
         "scope": "durable developer API tasks, verified downloads and canonical task usage",
         "fixture": "passed: external HTTP client and API tests; full DB suite 285",
         "real_model": "passed: actual local server, glm-5.3-flash, three Work requests, verified 24-byte file; one earlier chat invocation returned 500",
-        "ci": "three checks passed; browser acceptance pending",
-        "proof": "https://github.com/RLM-Company/Nexus-OS/pull/708#issuecomment-7241870774"
+        "ci": "all four checks passed for 1249bad411fd063ad501d89b049083875b485899",
+        "proof": "https://github.com/RLM-Company/Nexus-OS/pull/708#issuecomment-7241870774",
+        "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46161939323",
+        "readiness": "ready_for_integration; not merged or deployed"
       },
       "remaining": [
         "outgoing durable webhooks",
@@ -119,5 +121,5 @@
     "vps": "not_completed",
     "first_group": "not_run"
   },
-  "updated_at": "2026-11-28T16:05:52.569Z"
+  "updated_at": "2026-11-28T16:08:21.562Z"
 }
