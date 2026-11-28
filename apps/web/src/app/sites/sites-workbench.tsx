@@ -338,7 +338,11 @@ function SiteProject({
       if (!repairPending.current)
         repairPending.current = {
           client_request_id: crypto.randomUUID(),
-          goal: gameFixGoal(diagnostic),
+          goal:
+            gameFixGoal(diagnostic) +
+            (selected
+              ? ` Исходная задача игры: ${selected.request.goal.trim().slice(0, 3000)}`
+              : ""),
           worker_role: "analyst",
           output_contract: { kind: "game_project" },
           require_critic: false
