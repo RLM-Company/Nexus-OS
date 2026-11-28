@@ -124,9 +124,22 @@ test("agent repair loop: runtime error returns to the agent, fixed version runs"
     page.getByLabel("Задачи создания игр").getByRole("status").filter({ hasText: "Прототип готов" })
   ).toBeVisible({ timeout: 60000 });
 
-  // The repaired result opens in the editor and runs without the error.
+  // The repair task arrives via polling without changing the local selection,
+  // so resolve its id through the API and select it explicitly.
+  const works = await request.get(`/api/v1/projects/${id}/work`);
+  expect(works.ok()).toBe(true);
+  const repairTask = (
+    (await works.json()) as {
+      items: Array<{ id: string; request: { goal: string }; status: string }>;
+    }
+  ).items.find(
+    (item) => item.request.goal.includes("Исправь ошибку запуска") && item.status === "completed"
+  );
+  expect(repairTask).toBeTruthy();
   const tasks = page.getByLabel("Задачи создания игр");
-  await tasks.getByRole("combobox", { name: "Сохранённые задачи" }).selectOption({ index: 0 });
+  const chooser = tasks.getByRole("combobox", { name: "Сохранённые задачи" });
+  await chooser.selectOption(repairTask!.id);
+  await expect(chooser).toHaveValue(repairTask!.id);
   await tasks.getByRole("button", { name: "Открыть игру в редакторе", exact: true }).click();
   await expect(code).toHaveValue(/game.onUpdate/, { timeout: 30000 });
   await canvas.getByRole("button", { name: "Запустить игру", exact: true }).click();
