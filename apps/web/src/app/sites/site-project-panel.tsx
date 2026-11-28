@@ -21,9 +21,7 @@ const MEDIA_BY_EXTENSION = (name: string) =>
         : "image/png";
 
 /** Addressable fields for the editor panel. Never throws on a broken draft. */
-function readFields(
-  content: string
-):
+function readFields(content: string):
   | {
       ok: true;
       blocks: ReturnType<typeof parseSiteProject>["blocks"];
