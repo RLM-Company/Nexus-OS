@@ -139,9 +139,20 @@ describe("owner-only Drive connection API", () => {
     expect(tokenCalls).toBe(1);
     expect((await post("/disconnect")).json()).toMatchObject({
       state: "disconnected",
-      can_disconnect: false
+      can_disconnect: false,
+      remote_revoked: true
     });
     expect(runtime.store.status("local-owner")?.connection_id).toBeNull();
+    // The stored grant was revoked at Google before the local tombstone.
+    const revoke = request.mock.calls.find(([input]) =>
+      new URL(
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      ).pathname.endsWith("/revoke")
+    );
+    expect(revoke).toBeDefined();
+    const revokeBody = revoke?.[1]?.body;
+    const revokeToken = revokeBody instanceof URLSearchParams ? revokeBody.get("token") : "";
+    expect(revokeToken).toContain("fixture-access-token");
   });
 
   it("rejects a copied callback from a different tab unless the original browser proof is presented", async () => {
