@@ -1,35 +1,35 @@
-# CHECKPOINT — 08_HARNESS Stars (2026-11-28)
+# CHECKPOINT — 08_HARNESS Stars (2026-11-29)
 
 Ветка `completion/stars-20261128`, база main `132e609d7c6c47b13097437e3b56fe2bb5187ed7`,
-изолированный worktree `stars-completion`. PR: создаётся после первого среза.
+изолированный worktree `stars-completion`. PR: создание после зелёного CI.
 
 ## Выполнено
 
 1. `05b22644` — арбитраж конфликтов (`resolve` + `StarsMission.resolution`)
    и перенос local↔remote (`transferRunnerLease`) со strip'ом устройств/секретов.
-2. Delivery-документы заведены.
+2. `f5531b7d` — delivery-документы.
+3. `3d53e677` — реальные модельные агенты через WorkDAG: фикс PROJECT_NOT_FOUND
+   (DAG создавался с owner вместо project id) + сквозной сценарий
+   org → mission → plan → delegation → run_plan → 2 узла completed (mock-модель)
+   → source_artifact_ids у зависимого узла → result×2 → verify×2 → combine → accept.
 
-## Проверено в последнем запуске
+## Проверено
 
-- `packages/core`: 523 passed / 62 файла (включая lifecycle, full-scenario,
-  delegation, hierarchy, runner-boundary, новые arbitration/transfer).
-- `packages/db test/stars-org-upgrade.test.ts` — passed.
-- `scripts/stars-acceptance.mjs` — STARS ACCEPTANCE PASSED (brief → plan → fail →
-  replace → message → result ×2 → verify ×2 → combine → JSON round-trip).
-- core typecheck — 0.
+- `packages/core`: 523 passed (вкл. 5 arbitration/transfer тестов).
+- `apps/api`: stars-real-team (сквозной), stars-delegation-api, stars-mission,
+  stars-org-api — 4 passed. API typecheck 0, contracts typecheck 0.
+- `scripts/stars-acceptance.mjs` — PASSED. check-secrets green.
 
 ## Очередь следующих срезов
 
-1. **Реальные модельные агенты через WorkDAG**: прогон delegated nodes через
-   `ManagerWorkCoordinator` с mock-провайдером (как в work-dag.test), чтение
-   разрешённых результатов зависимым узлом и возврат общего проверенного
-   артефакта в миссию — сценарий с двумя проектами и иерархией.
-2. Сообщения/уточнения агент↔агент в API-маршрутах (core events уже есть).
-3. Очередь B: heartbeat/lease expiry в адаптере и перенос на изолированных
-   процессах (dispatchIsolatedRunner + transferRunnerLease + real file transfer).
-4. Карта/панели: показ `resolution` и настоящих состояний агентов.
+1. Замена/удаление исполнителя на живой миссии (execution/replace) с переносом
+   незавершённого; restart через reopen без ручного completed.
+2. Поздний результат не оживляет отменённое (покрыто в core; проверить на API).
+3. Сообщения агент↔агент через API на живой миссии.
+4. Очередь B: dispatchIsolatedRunner + transferRunnerLease на двух изолированных
+   workers (local↔local), затем подготовка remote-развёртывания.
 
 ## Блокеры
 
-- Реальный remote runner и облачная приёмка — только при отдельном окружении;
-  stars-runner-adapter остаётся тестовым и так и называется.
+- Реальный remote runner — только при выделенном окружении; adapter остаётся
+  тестовым и так называется.
