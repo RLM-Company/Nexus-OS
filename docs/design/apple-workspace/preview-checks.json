@@ -1,0 +1,30 @@
+{
+  "type": "standalone design prototype; not product acceptance",
+  "desktop": [1440, 960],
+  "mobile": [390, 844],
+  "fit": {
+    "width": 390,
+    "scroll": 390,
+    "composer": {
+      "x": 14,
+      "y": 684,
+      "width": 362,
+      "height": 113,
+      "top": 684,
+      "right": 376,
+      "bottom": 797,
+      "left": 14
+    },
+    "buttons": 16
+  },
+  "console_errors": [],
+  "send_voice_state": true,
+  "model_slider": true,
+  "reduced_motion": true,
+  "unverified": [
+    "production UI integration",
+    "actual rendering FPS",
+    "API and real model flows",
+    "Pinterest visual references"
+  ]
+}
