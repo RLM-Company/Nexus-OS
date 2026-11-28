@@ -95,6 +95,7 @@ import { RegistrationStore } from "./registration-store.js";
 import { GoogleIdentity } from "./google-identity.js";
 import { googleDrivePrivacyAdapter } from "./cloud-storage/google-drive-privacy.js";
 import { configuredGoogleDrive } from "./cloud-storage/google-drive-runtime.js";
+import { configuredGoogleServices } from "./cloud-storage/google-services-runtime.js";
 import { sendWithLocalMta } from "./registration-routes.js";
 import { PresentationPrivacyAdapter } from "./presentation-privacy.js";
 import { NotificationPrivacyAdapter } from "./notification-privacy.js";
@@ -326,6 +327,7 @@ try {
   ownerPrivacy.register(intelligenceGraphPrivacyAdapter(graphRepository));
   ownerPrivacy.register(new ProjectAutomationPrivacy(database.sqlite));
   const googleDrive = configuredGoogleDrive(database.sqlite, config.webOrigin);
+  const googleServices = configuredGoogleServices(database.sqlite, config.webOrigin);
   ownerPrivacy.register(
     googleDrivePrivacyAdapter(
       database.sqlite,
@@ -345,6 +347,7 @@ try {
     indexedRecall: semanticIndex,
     semanticRanker,
     googleDrive,
+    ...(googleServices ? { googleServices } : {}),
     computerControl: { enabled: true },
     runtimeClock: modelRuntime.clock,
     intelligenceGraphWorkspace: {
