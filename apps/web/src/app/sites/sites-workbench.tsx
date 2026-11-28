@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { CreateManagerWork, ManagerWork } from "@cosmora/contracts";
 import type { GameGenre } from "@cosmora/contracts/game-package";
+import { sellingSiteGoal } from "../games/game-site-link";
 import { CanvasEditor, type CanvasSeed } from "../canvas-editor/canvas-editor";
 import { SystemMessage } from "../ui/kosmora-controls";
 import { executionGateLabels, useExecutionGate } from "../use-execution-gate";
@@ -291,6 +292,40 @@ function SiteProject({
       );
       if (!signal.aborted) remember(work);
     });
+  // A completed game project task can seed a selling-site task in the same
+  // project. Idempotency matches the primary create: one client_request_id is
+  // retried until the server accepts it, never generating a second task.
+  const sitePending = useRef<CreateManagerWork | null>(null);
+  const [siteNotice, setSiteNotice] = useState("");
+  const createSellingSite = () =>
+    action(async (signal) => {
+      if (!selected || !canGenerate || !loaded || gate !== "clear" || running) return;
+      if (!sitePending.current)
+        sitePending.current = {
+          client_request_id: crypto.randomUUID(),
+          goal: sellingSiteGoal(selected),
+          worker_role: "analyst",
+          output_contract: { kind: "website" },
+          require_critic: false
+        };
+      try {
+        await api<ManagerWork>(base, signal, sitePending.current);
+        if (signal.aborted) return;
+        sitePending.current = null;
+        setSiteNotice(
+          "Задача продающего сайта создана в этом проекте. Откройте раздел «Сайты», чтобы следить за созданием, отредактировать разделы и скачать результат."
+        );
+      } catch (cause) {
+        if (!signal.aborted) {
+          const rejected =
+            cause instanceof BuildRequestProblem &&
+            [400, 401, 403, 404, 413, 422, 423].includes(cause.status);
+          if (rejected) sitePending.current = null;
+          setUncertain(!rejected);
+        }
+        throw cause;
+      }
+    });
   return (
     <>
       <form
@@ -464,7 +499,17 @@ function SiteProject({
                       {game ? "Открыть игру в редакторе" : "Открыть сайт в редакторе"}
                     </button>
                   )}
+                {sourceProject && selected.status === "completed" && !!selected.draft && (
+                  <button
+                    type="button"
+                    disabled={busy || !canGenerate || running || gate !== "clear"}
+                    onClick={() => void createSellingSite()}
+                  >
+                    Продающий сайт к игре
+                  </button>
+                )}
               </div>
+              {siteNotice && <p role="status">{siteNotice}</p>}
             </>
           )}
         </section>
