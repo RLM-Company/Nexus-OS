@@ -1,0 +1,461 @@
+/* C / Silver: new proposed direction, based on observed apple.com hierarchy. */
+:root {
+  --paper: #fafafc;
+  --ink: #1d1d1f;
+  --muted: #6e6e73;
+  --sidebar: 256px;
+}
+body {
+  padding: 24px;
+  gap: 0;
+  background: #c9cbcf;
+  background-image:
+    radial-gradient(ellipse at 85% -10%, #fff 0, transparent 45%),
+    radial-gradient(ellipse at 10% 110%, #676b74 0, transparent 55%);
+  isolation: isolate;
+}
+body::before {
+  content: "";
+  position: fixed;
+  z-index: -1;
+  width: 150vw;
+  height: 110vh;
+  left: -40vw;
+  top: 35vh;
+  border-radius: 50%;
+  background: linear-gradient(
+    155deg,
+    #b2b6bf 2%,
+    #f5f5f7 22%,
+    #c5c8cf 40%,
+    #fdfdfe 41%,
+    #9297a1 42%,
+    #d8dae0 60%
+  );
+  transform: rotate(-28deg);
+  box-shadow:
+    0 -2px 1px #fff,
+    0 -25px 80px #42495433;
+  pointer-events: none;
+}
+.sidebar {
+  background: #f7f7fa9c;
+  backdrop-filter: blur(18px);
+  border-radius: 26px 0 0 26px;
+  padding: 23px 17px 14px;
+  border: 1px solid #ffffffb8;
+  border-right: 1px solid #b5b5b54d;
+  box-shadow: -5px 12px 40px #2527350a;
+}
+.brandline {
+  padding-left: 8px;
+  margin-bottom: 30px;
+}
+.brand {
+  font-size: 25px;
+  letter-spacing: -1px;
+}
+.brandline .icon {
+  color: #63636b;
+}
+.nav {
+  height: 41px;
+  font-size: 13px;
+  gap: 12px;
+  padding-left: 11px;
+  border-radius: 12px;
+}
+.new {
+  background: #ffffffab;
+  box-shadow:
+    0 2px 6px #373a4010,
+    inset 0 1px 0 white;
+  border: 1px solid #fff;
+  margin-bottom: 12px;
+}
+.nav:hover,
+.chat:hover {
+  background: #ffffff8f;
+}
+.recent {
+  margin-top: 30px;
+}
+.recent h2 {
+  font-size: 11px;
+  font-weight: 600;
+  color: #5c5d66;
+  margin-top: 24px;
+}
+.chat {
+  height: 38px;
+  font-size: 13px;
+  color: #46464d;
+}
+.selected {
+  background: #fff9;
+  box-shadow: 0 2px 6px #00000005;
+}
+.profile {
+  border-top: 1px solid #00000009;
+  border-radius: 0;
+  padding-top: 18px;
+}
+.avatar {
+  background: linear-gradient(145deg, white, #d3d5da);
+  box-shadow:
+    inset 0 1px white,
+    0 1px 2px #0001;
+}
+.profile small {
+  color: #666771;
+}
+main {
+  background: #fafafceb;
+  border-radius: 0 26px 26px 0;
+  border: 1px solid #ffffffe0;
+  border-left: 0;
+  box-shadow: 15px 25px 60px #2527351c;
+  overflow: hidden;
+}
+header {
+  height: 82px;
+  padding: 0 31px;
+  grid-template-columns: 1fr auto 1fr;
+}
+.heading {
+  color: #6e6e73;
+  font-size: 12px;
+}
+.header-actions .icon {
+  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  background: #fff8;
+  border: 1px solid #e0e0e45c;
+  box-shadow: 0 1px 3px #00000004;
+}
+.header-actions {
+  gap: 9px;
+}
+.segmented {
+  background: #ededf0;
+  padding: 4px;
+  box-shadow: inset 0 1px 3px #00000008;
+  border: 1px solid #e1e1e650;
+}
+.segmented button {
+  min-width: 91px;
+  padding: 8px 16px;
+  font-size: 12px;
+  line-height: 1.2;
+}
+.segmented button.active {
+  background: #242426;
+  color: #fff;
+  box-shadow: 0 2px 6px #0002;
+}
+.thread {
+  padding-top: 12px;
+}
+.welcome {
+  margin: clamp(28px, 5.5vh, 70px) auto 20px;
+  position: relative;
+  max-width: 740px;
+}
+.welcome-mark {
+  position: relative;
+  width: 116px;
+  height: 112px;
+  margin: 0 auto 27px;
+  isolation: isolate;
+}
+.sphere {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 29% 23%,
+    #fff 0,
+    #f0f1f3 11%,
+    #bfc3cc 34%,
+    #6b717c 63%,
+    #252a35 91%
+  );
+  box-shadow:
+    inset -5px -7px 12px #0003,
+    inset 3px 4px 8px white,
+    7px 18px 24px #232b3a18;
+}
+.orbit {
+  position: absolute;
+  inset: 34px -12px;
+  border: 3px solid #e3e5e9;
+  border-top-color: #737a86;
+  border-right-color: #e7e9ef;
+  border-radius: 50%;
+  transform: rotate(-29deg);
+  box-shadow:
+    0 2px 3px #00000010,
+    inset 0 1px white;
+}
+.welcome h1 {
+  font-size: clamp(38px, 4.5vw, 62px);
+  font-weight: 650;
+  letter-spacing: -2.6px;
+  line-height: 1.04;
+  margin-bottom: 21px;
+  color: #1d1d1f;
+}
+.welcome p {
+  font-size: 17px;
+  line-height: 1.5;
+  letter-spacing: -0.3px;
+  color: #75757b;
+}
+.suggestions {
+  margin-top: 28px;
+  gap: 9px;
+}
+.suggestions button {
+  font-size: 12px;
+  padding: 9px 16px;
+  color: #56565e;
+  background: #fff;
+  border: 1px solid #e4e4e9;
+  box-shadow: 0 2px 5px #00000004;
+  border-radius: 24px;
+}
+.suggestions button:hover {
+  background: #eaeaec;
+}
+.composer-area {
+  width: min(100% - 88px, 730px);
+  margin-top: 15px;
+  margin-bottom: 30px;
+}
+form {
+  background: #fff;
+  border-radius: 25px;
+  border: 1px solid #e4e4e8;
+  box-shadow:
+    0 7px 28px #30323d09,
+    inset 0 1px white;
+  padding: 20px 17px 13px;
+}
+textarea {
+  font-size: 15px;
+  min-height: 38px;
+}
+textarea::placeholder {
+  color: #76767e;
+}
+.model {
+  font-size: 12px;
+}
+.composer-bar {
+  margin-top: 11px;
+}
+.send {
+  height: 39px;
+  width: 39px;
+  background: #242426;
+  box-shadow: 0 2px 6px #0002;
+}
+.disclaimer {
+  font-size: 10px;
+  color: #777780;
+  margin-top: 12px;
+}
+.icon:hover {
+  background: #e6e6eb;
+}
+.popover {
+  background: #fffffff5;
+  border: 1px solid #fff;
+  box-shadow:
+    0 18px 50px #24263322,
+    inset 0 0 0 1px #e4e4e8;
+  border-radius: 18px;
+}
+.mode-menu {
+  top: 70px;
+  left: 17px;
+  right: 17px;
+}
+.user-message {
+  background: #ececf0;
+  border-radius: 22px 22px 6px 22px;
+  line-height: 1.6;
+  padding: 15px 19px;
+}
+.conversation {
+  max-width: 700px;
+}
+.answer {
+  font-size: 16px;
+  line-height: 1.7;
+}
+.answer h1 {
+  font-size: 24px;
+  letter-spacing: -0.7px;
+  margin-bottom: 18px;
+}
+.date {
+  color: #777780;
+}
+.reviewbar {
+  bottom: 6px;
+  right: 38px;
+  color: #44464e;
+}
+.reviewbar button {
+  color: #44464e;
+  background: #ffffff80;
+}
+.reviewbar button.active {
+  background: #f4f4f6;
+}
+.profile small,
+.recent h2 {
+  font-weight: 500;
+}
+@media (max-height: 800px) and (min-width: 651px) {
+  .welcome {
+    margin-top: 10px;
+  }
+  .welcome-mark {
+    width: 90px;
+    height: 86px;
+    margin-bottom: 18px;
+  }
+  .welcome h1 {
+    font-size: 46px;
+  }
+  .welcome p {
+    font-size: 15px;
+  }
+  .suggestions {
+    margin-top: 22px;
+  }
+  .composer-area {
+    margin-bottom: 28px;
+  }
+}
+@media (max-width: 900px) {
+  body {
+    padding: 12px;
+  }
+  .sidebar {
+    width: 220px;
+    padding: 19px 12px;
+  }
+  header {
+    padding: 0 17px;
+  }
+  .segmented button {
+    min-width: 72px;
+  }
+  .welcome h1 {
+    font-size: 48px;
+  }
+  .composer-area {
+    width: calc(100% - 40px);
+  }
+}
+@media (max-width: 650px) {
+  body {
+    padding: 0;
+  }
+  body::before {
+    top: 45vh;
+    opacity: 0.55;
+  }
+  main {
+    border-radius: 0;
+    border: 0;
+    background: #fafafcf0;
+    box-shadow: none;
+  }
+  header {
+    height: 72px;
+    padding: 0 14px;
+    grid-template-columns: 1fr auto 1fr;
+  }
+  .header-actions {
+    gap: 5px;
+  }
+  .header-actions .icon {
+    width: 31px;
+    height: 31px;
+  }
+  .segmented button {
+    min-width: 67px;
+    padding: 8px 12px;
+  }
+  .thread {
+    padding: 16px 23px 8px;
+  }
+  .welcome {
+    margin: 8vh auto 20px;
+  }
+  .welcome-mark {
+    width: 100px;
+    height: 96px;
+    margin-bottom: 26px;
+  }
+  .welcome h1 {
+    font-size: 46px;
+    letter-spacing: -1.9px;
+  }
+  .welcome p {
+    font-size: 15px;
+    max-width: 255px;
+    margin: auto;
+  }
+  .suggestions {
+    margin-top: 25px;
+    gap: 7px;
+  }
+  .suggestions button {
+    font-size: 11px;
+    padding: 8px 12px;
+  }
+  .composer-area {
+    width: calc(100% - 28px);
+    margin-bottom: 50px;
+  }
+  form {
+    padding: 17px 12px 11px;
+    border-radius: 24px;
+  }
+  textarea {
+    font-size: 16px;
+  }
+  .reviewbar {
+    right: 8px;
+    left: 8px;
+    bottom: 10px;
+  }
+  .reviewbar span {
+    font-size: 9px;
+  }
+  .collapsed .sidebar {
+    border-radius: 24px;
+    background: #f0f0f4f5;
+    backdrop-filter: blur(12px);
+  }
+  .answer {
+    font-size: 15px;
+  }
+  .answer h1 {
+    font-size: 21px;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .sidebar,
+  main,
+  .popover {
+    backdrop-filter: none;
+    background: #f5f5f7;
+  }
+}

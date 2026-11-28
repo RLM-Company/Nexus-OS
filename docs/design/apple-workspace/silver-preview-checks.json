@@ -1,0 +1,32 @@
+{
+  "prototype_only": true,
+  "console_errors": [],
+  "fit": {
+    "viewport": 390,
+    "width": 390,
+    "heading": {
+      "x": 23,
+      "y": 277.515625,
+      "width": 329,
+      "height": 95.65625,
+      "top": 277.515625,
+      "right": 352,
+      "bottom": 373.171875,
+      "left": 23
+    },
+    "composer": {
+      "x": 14,
+      "y": 671,
+      "width": 362,
+      "height": 123,
+      "top": 671,
+      "right": 376,
+      "bottom": 794,
+      "left": 14
+    }
+  },
+  "reduced_motion": true,
+  "send_state": true,
+  "real_FPS": "not measured",
+  "production": "unchanged"
+}
