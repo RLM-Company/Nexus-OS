@@ -24,6 +24,7 @@ import { SiteImageImport } from "../sites/site-image-import";
 import { GamePreview } from "../games/game-preview";
 import { GameSourceEditor } from "../games/game-source-editor";
 import { GameSourcePreview } from "../games/game-source-preview";
+import { bindGameDiagnostic, type GameDiagnosticState } from "../games/game-error-diagnostic";
 import { ShiningText, SystemMessage } from "../ui/kosmora-controls";
 
 type Full = { artifact: CanvasArtifact; revision: CanvasRevision };
@@ -253,6 +254,13 @@ function ScopedCanvasEditor({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // Runtime error of the last game launch, bound to the exact game.js version.
+  // A diagnostic from an older run never presents itself as the current error.
+  const [gameDiagnostic, setGameDiagnostic] = useState<GameDiagnosticState | null>(null);
+  const boundGameDiagnostic = useMemo(
+    () => (gameDiagnostic ? bindGameDiagnostic(gameDiagnostic, draft.content) : null),
+    [gameDiagnostic, draft.content]
+  );
   const base = useMemo(() => endpoint(projectId), [projectId]);
   const readList = useCallback(async () => {
     const first = await scopedRequest<{ items: CanvasArtifact[] }>(base + "?limit=100");
@@ -309,6 +317,7 @@ function ScopedCanvasEditor({
     setConflict(null);
     setLoading(true);
     setError("");
+    setGameDiagnostic(null);
     Promise.all([readList(), scopedRequest<{ items: Candidate[] }>(base + "/sources")])
       .then(([list, sources]) => {
         if (active) {
@@ -365,6 +374,7 @@ function ScopedCanvasEditor({
     setCompareFrom("");
     setCompareTo("draft");
     setConflict(null);
+    setGameDiagnostic(null);
     try {
       const next = await scopedRequest<Full>(`${base}/${encodeURIComponent(id)}`);
       if (next.revision.source.kind === "data_workspace")
@@ -942,19 +952,40 @@ function ScopedCanvasEditor({
             </label>
           </div>
           {gameSource && draft.format === "code" ? (
-            <GameSourceEditor
-              key={`${selected || initialDraft?.storageId || "new"}:${loaded?.artifact.version ?? 0}`}
-              content={draft.content}
-              baselineContent={loaded?.revision.content ?? initialDraft?.content ?? ""}
-              disabled={working || loading}
-              onChange={(content) => {
-                if (canvasBytes(content) > CANVAS_MAX_CONTENT_BYTES) {
-                  setError("Достигнут лимит 512 КиБ для проекта.");
-                  return;
-                }
-                setDraft((d) => ({ ...d, content }));
-              }}
-            />
+            <>
+              {boundGameDiagnostic && (
+                <div
+                  className={styles.conflict}
+                  role="alert"
+                  aria-label="Диагностика последнего запуска игры"
+                >
+                  <strong>
+                    Ошибка запуска: game.js
+                    {boundGameDiagnostic.line ? `, строка ${boundGameDiagnostic.line}` : ""}
+                  </strong>
+                  <p>{boundGameDiagnostic.message}</p>
+                  <p>
+                    Версия исходника с ошибкой: {boundGameDiagnostic.sourceVersion}.{" "}
+                    {boundGameDiagnostic.stale
+                      ? "game.js уже изменён: это ошибка предыдущей версии. Запустите новую версию, чтобы проверить исправление."
+                      : "Исправьте game.js, сохраните версию и запустите заново — новая версия не затрёт предыдущий результат."}
+                  </p>
+                </div>
+              )}
+              <GameSourceEditor
+                key={`${selected || initialDraft?.storageId || "new"}:${loaded?.artifact.version ?? 0}`}
+                content={draft.content}
+                baselineContent={loaded?.revision.content ?? initialDraft?.content ?? ""}
+                disabled={working || loading}
+                onChange={(content) => {
+                  if (canvasBytes(content) > CANVAS_MAX_CONTENT_BYTES) {
+                    setError("Достигнут лимит 512 КиБ для проекта.");
+                    return;
+                  }
+                  setDraft((d) => ({ ...d, content }));
+                }}
+              />
+            </>
           ) : (
             <>
               <label className={styles.textLabel} htmlFor={`${editorId}-body`}>
@@ -1107,7 +1138,12 @@ function ScopedCanvasEditor({
           </div>
           <div className={styles.preview} aria-label="Безопасный предпросмотр">
             {gameSource && previewFormat === "code" ? (
-              <GameSourcePreview content={preview} />
+              <GameSourcePreview
+                content={preview}
+                onDiagnostic={(diagnostic) =>
+                  setGameDiagnostic(bindGameDiagnostic(diagnostic, preview))
+                }
+              />
             ) : gamePreview && previewFormat === "code" ? (
               <GamePreview content={preview} />
             ) : sitePreview && previewFormat === "html" ? (

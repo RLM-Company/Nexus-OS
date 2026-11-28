@@ -49,3 +49,63 @@ export function gameErrorMessage(stack: string): string {
   const first = stack.split("\n", 1)[0]?.trim() ?? "";
   return first.slice(0, 300) || "Ошибка в game.js";
 }
+
+/**
+ * Hash of the game.js bytes that a saved project currently holds. Works for
+ * both the v1 file list and the v2 single-object format; returns null for
+ * anything that is not a complete game project.
+ */
+export function gameSourceVersionFromProject(source: string): string | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(source);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const project = value as { format?: unknown; files?: unknown };
+  let gameJs: string | null = null;
+  if (project.format === "kosmora.game-project.v1" && Array.isArray(project.files)) {
+    const entry = project.files.find(
+      (item) =>
+        item &&
+        typeof item === "object" &&
+        (item as { name?: unknown }).name === "game.js" &&
+        typeof (item as { content?: unknown }).content === "string"
+    );
+    if (entry) gameJs = (entry as { content: string }).content;
+  } else if (project.format === "kosmora.game-project.v2") {
+    const files = project.files as { game_js?: unknown } | undefined;
+    if (typeof files?.game_js === "string") gameJs = files.game_js;
+  }
+  return gameJs === null ? null : gameSourceVersion(gameJs);
+}
+
+export type GameDiagnosticState = {
+  /** File that produced the error. Only game.js executes, so only it can fail. */
+  file: "game.js";
+  line: number | null;
+  message: string;
+  sourceVersion: string;
+  /** True when the project's game.js has changed since the error was produced. */
+  stale: boolean;
+};
+
+/**
+ * Bind a runtime diagnostic to the exact source version and decide whether the
+ * editor's current game.js is a different (newer) version. A stale diagnostic
+ * is never presented as the current version's error; a new run replaces it.
+ */
+export function bindGameDiagnostic(
+  diagnostic: { line: number | null; message: string; sourceVersion: string },
+  projectSource: string | null
+): GameDiagnosticState {
+  const current = projectSource ? gameSourceVersionFromProject(projectSource) : null;
+  return {
+    file: "game.js",
+    line: diagnostic.line,
+    message: diagnostic.message,
+    sourceVersion: diagnostic.sourceVersion,
+    stale: current !== null && current !== diagnostic.sourceVersion
+  };
+}
