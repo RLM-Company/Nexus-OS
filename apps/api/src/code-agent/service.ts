@@ -463,7 +463,10 @@ export class CodeAgentService {
       actorId: run.actor_id,
       objectIds: objects,
       purpose: `code-agent:${action}`,
-      idempotencyKey: `code-agent:${run.id}:${action}`,
+      // The attempt counter keeps owner-initiated restarts from replaying stale
+      // results or hitting RECOVERY_REQUIRED on a cancelled attempt; within one
+      // attempt the key still deduplicates the same action.
+      idempotencyKey: `code-agent:${run.id}:${run.reopen_count ?? 0}:${action}`,
       input: null
     };
     let result = await runtime.invoke<null, T>(invocation);
@@ -737,6 +740,62 @@ export class CodeAgentService {
     return this.view(
       this.deps.store.save({ ...run, status: "cancelled" }, "Остановлено владельцем")
     );
+  }
+  /** Explicit owner action that reopens an attempt-terminal task (cancelled or
+   * failed) inside the same durable run: history, log and artifacts stay bound
+   * to the task. A preserved proposal returns to `proposed` for re-editing; a
+   * run without a proposal restarts the bounded proposal attempt after a fresh
+   * repository read. This is never an automatic model retry: every restart is
+   * counted, owner-initiated and refuses to fork a second publication path. */
+  async reopen(id: string, owner: string) {
+    const run = this.current(id, owner);
+    if (["publishing", "uncertain", "published"].includes(run.status))
+      throw new CodeAgentError("RECONCILIATION_REQUIRED");
+    if (["running", "checking"].includes(run.status)) throw new CodeAgentError("WORKSPACE_BUSY");
+    if (!["cancelled", "failed"].includes(run.status)) return this.view(run);
+    if (run.draft_id) throw new CodeAgentError("REOPEN_DRAFT_EXISTS");
+    // An aborting attempt may still be settling right after cancel(); wait only
+    // for this run's own task, never for another owner's workspace slot.
+    const settling = this.active.get(id);
+    if (settling) await settling.done;
+    const latest = this.current(id, owner);
+    if (["publishing", "uncertain", "published"].includes(latest.status))
+      throw new CodeAgentError("RECONCILIATION_REQUIRED");
+    if (["running", "checking"].includes(latest.status)) throw new CodeAgentError("WORKSPACE_BUSY");
+    if (latest.draft_id) throw new CodeAgentError("REOPEN_DRAFT_EXISTS");
+    const reopenCount = (latest.reopen_count ?? 0) + 1;
+    if (latest.proposal && latest.proposal_hash) {
+      return this.view(
+        this.deps.store.save(
+          {
+            ...latest,
+            status: "proposed",
+            error: undefined,
+            provider_diagnostic: undefined,
+            reopen_count: reopenCount
+          },
+          "Задача повторно открыта владельцем: правки доступны для повторного редактирования"
+        )
+      );
+    }
+    if (reopenCount > 3) throw new CodeAgentError("REOPEN_LIMIT");
+    if (this.active.has(id) || this.external.has(id) || this.active.size + this.external.size >= 2)
+      throw new CodeAgentError("WORKSPACE_BUSY");
+    // The snapshot is re-read from the fresh tree so it always belongs to the
+    // recorded base commit; stale bytes from an interrupted attempt are dropped.
+    const next = this.deps.store.save(
+      {
+        ...latest,
+        status: "running",
+        error: undefined,
+        provider_diagnostic: undefined,
+        snapshot: [],
+        reopen_count: reopenCount
+      },
+      "Задача повторно открыта владельцем: новый запуск подготовки правок"
+    );
+    this.launch(next, (signal) => this.propose(id, owner, signal));
+    return this.view(this.deps.store.get(id, owner)!);
   }
   private request(
     run: CodeAgentRun,

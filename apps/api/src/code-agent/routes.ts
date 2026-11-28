@@ -342,6 +342,9 @@ export function registerCodeAgentRoutes(
   app.post<{ Params: Params }>(base + "/:id/cancel", { schema: { params } }, (request, reply) =>
     handle(() => service.cancel(request.params.id, owned(request).owner_id), reply)
   );
+  app.post<{ Params: Params }>(base + "/:id/reopen", { schema: { params } }, (request, reply) =>
+    handle(() => service.reopen(request.params.id, owned(request).owner_id), reply)
+  );
   app.post<{
     Params: Params;
     Body: {
