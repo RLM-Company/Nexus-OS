@@ -14,10 +14,12 @@ function toast(text) {
   toastTimer = setTimeout(() => $("#toast").classList.remove("show"), 2400);
 }
 function pop(trigger, content) {
-  const open = content.hidden;
-  $$(".popover").forEach((p) => (p.hidden = true));
+  const open = content.dataset.open !== "true";
+  $$(".popover").forEach((p) => {
+    if (p !== content) OrbitMotion.surface(p, false);
+  });
   $$("[aria-expanded]").forEach((p) => p.setAttribute("aria-expanded", "false"));
-  content.hidden = !open;
+  OrbitMotion.surface(content, open);
   trigger.setAttribute("aria-expanded", String(open));
 }
 [
@@ -34,24 +36,54 @@ $("#chat-more").onclick = (e) => {
 };
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".popover,.anchor,#brand,#chat-more")) {
-    $$(".popover").forEach((p) => (p.hidden = true));
+    $$(".popover").forEach((p) => OrbitMotion.surface(p, false));
     $$("[aria-expanded]").forEach((p) => p.setAttribute("aria-expanded", "false"));
   }
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    $$(".popover").forEach((p) => (p.hidden = true));
-    $("#model").setAttribute("aria-expanded", "false");
+    const trigger = $('[aria-expanded="true"]');
+    $$(".popover").forEach((p) => OrbitMotion.surface(p, false));
+    $$("[aria-expanded]").forEach((p) => p.setAttribute("aria-expanded", "false"));
+    trigger?.focus();
     $(".searchline").hidden = true;
   }
 });
+let sidebarTarget = document.body.classList.contains("collapsed");
 $$('[data-action="collapse"]').forEach(
-  (b) => (b.onclick = () => document.body.classList.toggle("collapsed"))
+  (b) =>
+    (b.onclick = () => {
+      sidebarTarget = !sidebarTarget;
+      const panel = $(".sidebar");
+      const visible = matchMedia("(max-width:650px)").matches ? sidebarTarget : !sidebarTarget;
+      const live = getComputedStyle(panel);
+      const from =
+        live.display === "none"
+          ? { opacity: 0, transform: "translateX(-14px)" }
+          : { opacity: live.opacity, transform: live.transform };
+      const commit = () => {
+        document.body.classList.toggle("collapsed", sidebarTarget);
+        if (!visible) $("main .reveal").focus();
+      };
+      if (visible) commit();
+      OrbitMotion.animate(
+        panel,
+        [
+          from,
+          visible
+            ? { opacity: 1, transform: "translateX(0)" }
+            : { opacity: 0, transform: "translateX(-14px)" }
+        ],
+        visible ? 360 : 180,
+        visible ? undefined : commit
+      );
+    })
 );
 $$('[data-action="search"]').forEach(
   (b) =>
     (b.onclick = () => {
       $(".searchline").hidden = false;
+      OrbitMotion.enter($(".searchline"));
       $(".searchline input").focus();
     })
 );
@@ -73,7 +105,8 @@ $$("[data-mode]").forEach(
   (b) =>
     (b.onclick = () => {
       $("#brand").innerHTML = b.dataset.mode + ' <i data-icon="chevron"></i>';
-      $("#modes").hidden = true;
+      OrbitMotion.surface($("#modes"), false);
+      $("#brand").setAttribute("aria-expanded", "false");
       icons();
       toast("Предпросмотр режима: " + b.dataset.mode);
     })
@@ -81,10 +114,17 @@ $$("[data-mode]").forEach(
 $$("[data-chatmode]").forEach(
   (b) =>
     (b.onclick = () => {
+      const old = $(".segmented .active").getBoundingClientRect();
       $$("[data-chatmode]").forEach((x) => {
         x.classList.toggle("active", x === b);
         x.setAttribute("aria-pressed", String(x === b));
       });
+      const next = b.getBoundingClientRect();
+      OrbitMotion.animate(
+        $(".mode-indicator"),
+        [{ transform: `translateX(${old.left - next.left}px)` }, { transform: "translateX(0)" }],
+        360
+      );
     })
 );
 function variant(focus) {
@@ -95,10 +135,16 @@ function variant(focus) {
   $("#variant-b").setAttribute("aria-pressed", String(focus));
 }
 $("#variant-a").onclick = () => variant(false);
-$("#variant-b").onclick = () => variant(true);
+$("#variant-b").onclick = () => {
+  const extra = $("#long-transcript");
+  extra.hidden = !extra.hidden;
+  $("#variant-b").setAttribute("aria-pressed", String(!extra.hidden));
+  if (!extra.hidden) $("#sample-chat").click();
+};
 $("#new-chat").onclick = () => {
   $("#conversation").hidden = true;
   $(".welcome").hidden = false;
+  OrbitMotion.enter($(".welcome"));
   $("#chat-title").textContent = "Новый чат";
   $("#prompt").value = "";
   $("#prompt").dispatchEvent(new Event("input"));
@@ -107,6 +153,7 @@ $("#new-chat").onclick = () => {
 $("#sample-chat").onclick = () => {
   $("#conversation").hidden = false;
   $(".welcome").hidden = true;
+  OrbitMotion.enter($("#conversation"));
   $("#chat-title").textContent = "Подготовка к запуску";
 };
 $("#prompt").oninput = (e) => {
@@ -154,4 +201,28 @@ $("#copy-answer").onclick = async () => {
     toast("Браузер не разрешил копирование");
   }
 };
-if (new URLSearchParams(location.search).get("variant") === "focus") variant(true);
+variant(false);
+const indicator = document.createElement("span");
+indicator.className = "mode-indicator";
+indicator.setAttribute("aria-hidden", "true");
+$(".segmented").prepend(indicator);
+function positionIndicator() {
+  const b = $(".segmented .active");
+  indicator.style.left = b.offsetLeft + "px";
+  indicator.style.width = b.offsetWidth + "px";
+}
+$$("[data-chatmode]").forEach((b) => b.addEventListener("click", positionIndicator));
+new ResizeObserver(positionIndicator).observe($(".segmented"));
+positionIndicator();
+const transcript = document.createElement("div");
+transcript.id = "long-transcript";
+transcript.hidden = true;
+for (let i = 1; i <= 12; i++) {
+  const part = document.createElement("section");
+  part.className = "scroll-sample";
+  part.innerHTML = `<h2>Тестовый фрагмент ${i}</h2><p>Длинная переписка для проверки прокрутки. Ёлка, йогурт, задачи и решения. Колесо мыши и тачпад сохраняют привычное управление. Новое действие сразу останавливает программный переход.</p>`;
+  transcript.append(part);
+}
+$("#conversation").append(transcript);
+$("#scroll-bottom").onclick = () => OrbitMotion.scrollTo($("#thread"), $("#thread").scrollHeight);
+$("#scroll-top").onclick = () => OrbitMotion.scrollTo($("#thread"), 0);
