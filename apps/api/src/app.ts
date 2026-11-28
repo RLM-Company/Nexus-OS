@@ -990,7 +990,14 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   if (dependencies.documentLibrary)
     registerDocumentLibraryRoutes(app, dependencies.documentLibrary, identityFor);
   if (dependencies.documentAnswerService)
-    registerDocumentAnswerRoutes(app, dependencies.documentAnswerService, identityFor);
+    registerDocumentAnswerRoutes(
+      app,
+      dependencies.documentAnswerService,
+      identityFor,
+      // Harness 2: project-level file exclusions are enforced before extraction.
+      (projectId, owner) =>
+        dependencies.projectSourceStore?.excludedDocumentFileIds(projectId, owner) ?? []
+    );
   if (dependencies.chatHistorySearchStore)
     registerChatHistorySearchRoutes(app, dependencies.chatHistorySearchStore, identityFor);
   if (dependencies.presentationStore)
