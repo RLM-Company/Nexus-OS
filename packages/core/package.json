@@ -9,11 +9,6 @@
       "types": "./src/apex/index.ts",
       "default": "./dist/apex/index.js"
     },
-    "./voice-client": {
-      "development": "./src/voice-client.ts",
-      "types": "./src/voice-client.ts",
-      "default": "./dist/voice-client.js"
-    },
     ".": {
       "development": "./src/index.ts",
       "types": "./src/index.ts",

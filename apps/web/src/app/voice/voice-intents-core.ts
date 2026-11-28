@@ -2,7 +2,7 @@
  * Pure phrase matching: no model call per frame, no network, no hidden reading.
  * An utterance that matches nothing stays "unknown" — the UI must clarify or
  * hand it to a work mode explicitly, never auto-dispatch a paid request. */
-import type { VoiceIntent } from "./voice-agent.js";
+import type { VoiceIntent } from "./voice-agent-core";
 
 type IntentRule = {
   kind: VoiceIntent["kind"];

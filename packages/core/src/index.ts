@@ -28,8 +28,6 @@ export * from "./table-analysis.js";
 export * from "./table-comparison.js";
 export * from "./supplier-offer-comparison.js";
 export * from "./stars-mission.js";
-export * from "./voice-agent.js";
-export * from "./voice-intents.js";
 export * from "./meeting-agent.js";
 export * from "./meeting-adapter.js";
 export * from "./stars-hierarchy.js";

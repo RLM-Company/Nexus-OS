@@ -6,9 +6,9 @@ import { WorkspaceIcon } from "../workspace-icons";
 import {
   applyVoiceAgentEvent,
   createVoiceAgent,
-  recognizeVoiceIntent,
   type VoiceAgentSnapshot
-} from "@cosmora/core/voice-client";
+} from "./voice-agent-core";
+import { recognizeVoiceIntent } from "./voice-intents-core";
 import styles from "./voice-assistant.module.css";
 
 type Recognition = {

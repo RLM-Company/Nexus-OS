@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { applyVoiceAgentEvent, createVoiceAgent, VoiceAgentError } from "./voice-agent-core";
+import { recognizeVoiceIntent } from "./voice-intents-core";
+
+describe("voice agent state machine", () => {
+  const fullTurn = () => {
+    let state = createVoiceAgent();
+    state = applyVoiceAgentEvent(state, { type: "mic_granted" });
+    state = applyVoiceAgentEvent(state, { type: "speech_started" });
+    state = applyVoiceAgentEvent(state, {
+      type: "speech_ended",
+      transcript: "поставь задачу сравнить поставщиков"
+    });
+    return state;
+  };
+
+  it("walks idle → listening → processing → executing → speaking → idle", () => {
+    let state = fullTurn();
+    expect(state.state).toBe("processing");
+    state = applyVoiceAgentEvent(state, { type: "task_started" });
+    expect(state.state).toBe("executing");
+    state = applyVoiceAgentEvent(state, { type: "speak_started" });
+    expect(state.state).toBe("speaking");
+    state = applyVoiceAgentEvent(state, { type: "speak_finished" });
+    expect(state.state).toBe("idle");
+  });
+
+  it("records a mic failure and recovers after an explicit grant", () => {
+    let state = applyVoiceAgentEvent(createVoiceAgent(), { type: "mic_denied" });
+    expect(state.state).toBe("mic_denied");
+    expect(state.mic_error).toBe("MIC_PERMISSION_DENIED");
+    expect(() => applyVoiceAgentEvent(state, { type: "speech_started" })).toThrow(VoiceAgentError);
+    state = applyVoiceAgentEvent(state, { type: "mic_granted" });
+    expect(state.state).toBe("idle");
+    expect(state.mic_error).toBeNull();
+    state = applyVoiceAgentEvent(state, { type: "mic_error", code: "DEVICE_LOST" });
+    expect(state.state).toBe("mic_error");
+    expect(state.mic_error).toBe("DEVICE_LOST");
+  });
+
+  it("drops late speak callbacks after an explicit stop via the turn counter", () => {
+    let state = fullTurn();
+    state = applyVoiceAgentEvent(state, { type: "task_started" });
+    state = applyVoiceAgentEvent(state, { type: "speak_started" });
+    const stopped = applyVoiceAgentEvent(state, { type: "stop" });
+    expect(stopped.state).toBe("idle");
+    expect(stopped.turn).toBe(state.turn + 1);
+    // Late speak_finished from the cancelled turn leaves the machine unchanged.
+    expect(applyVoiceAgentEvent(stopped, { type: "speak_finished" })).toBe(stopped);
+  });
+});
+
+describe("local voice intents", () => {
+  it("recognizes navigation, dictation, chat search and stops without a model", () => {
+    expect(recognizeVoiceIntent("открой проект")).toMatchObject({
+      matched: true,
+      intent: { kind: "navigate", requires_confirmation: false }
+    });
+    expect(recognizeVoiceIntent("надиктуй сравнение поставщиков")).toMatchObject({
+      matched: true,
+      intent: { kind: "dictate", payload: { text: "сравнение поставщиков" } }
+    });
+    expect(recognizeVoiceIntent("найди чат бюджет 2027")).toMatchObject({
+      matched: true,
+      intent: { kind: "find_chat", payload: { query: "бюджет 2027" } }
+    });
+    expect(recognizeVoiceIntent("тихо")).toMatchObject({
+      matched: true,
+      intent: { kind: "stop_speaking" }
+    });
+    expect(recognizeVoiceIntent("останови задачу")).toMatchObject({
+      matched: true,
+      intent: { kind: "stop_task" }
+    });
+  });
+
+  it("requires confirmation for a task and keeps unknown utterances local", () => {
+    const task = recognizeVoiceIntent("поставь задачу сверить доставку по поставщикам");
+    expect(task).toMatchObject({
+      matched: true,
+      intent: {
+        kind: "create_task",
+        requires_confirmation: true,
+        payload: { task: "сверить доставку по поставщикам" }
+      }
+    });
+    expect(recognizeVoiceIntent("какая погода на марсе")).toEqual({
+      matched: false,
+      reason: "unknown"
+    });
+    expect(recognizeVoiceIntent("   ")).toEqual({ matched: false, reason: "unknown" });
+  });
+});
