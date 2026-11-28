@@ -2,10 +2,11 @@ import { expect, test } from "@playwright/test";
 
 test("Orbit keeps real chat controls, reversible model menu and keyboard focus", async ({
   page
-}) => {
+}, info) => {
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-design", "orbit");
   await expect(page.locator("#task")).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("orbit-home.png") });
   const picker = page.locator("[data-model-picker]");
   const summary = picker.locator("summary");
   await summary.click();
@@ -59,4 +60,32 @@ test("Orbit mobile keeps composer and navigation inside the viewport", async ({ 
   expect(bounds!.x).toBeGreaterThanOrEqual(0);
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("Orbit sections keep mobile bounds and expose real workspaces", async ({ page }, info) => {
+  test.setTimeout(120_000);
+  for (const surface of [
+    "files",
+    "images",
+    "video",
+    "sound",
+    "music",
+    "research",
+    "presentations",
+    "sites",
+    "games",
+    "apps",
+    "settings"
+  ]) {
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.goto(`/?surface=${surface}`);
+    await expect(page.locator("#workspace-title")).toBeVisible();
+    await expect(page.locator(".capability-workspace")).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`orbit-${surface}.png`) });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(390);
+    await page.screenshot({ path: info.outputPath(`orbit-${surface}-mobile.png`) });
+  }
 });
