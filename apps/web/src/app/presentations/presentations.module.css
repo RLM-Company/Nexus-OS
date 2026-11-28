@@ -1,9 +1,9 @@
 .root {
   min-height: 100vh;
-  background: var(--surface);
+  background: var(--bg);
   color: #1e1e1e;
-  font-family: Inter, system-ui, sans-serif;
-  padding: 28px clamp(16px, 3vw, 54px) 64px;
+  font-family: var(--font-ui);
+  padding: 24px 24px 64px;
 }
 .root * {
   box-sizing: border-box;
@@ -39,8 +39,9 @@
   font-size: 14px;
 }
 .header h1 {
-  font-size: clamp(32px, 4vw, 55px);
-  letter-spacing: -0.05em;
+  font-size: clamp(26px, 3vw, 30px);
+  font-weight: 550;
+  letter-spacing: -0.035em;
   margin: 10px 0 3px;
 }
 .header p {
@@ -51,8 +52,8 @@
   display: block;
   color: #444444;
   font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.18em;
+  font-weight: 500;
+  letter-spacing: 0;
   margin-top: 24px;
 }
 .headerActions {
@@ -90,7 +91,7 @@
   background: var(--bg);
   border: 1px solid #e0e0e0;
   border-radius: var(--radius-container);
-  box-shadow: 0 9px 30px #2020200b;
+  box-shadow: var(--shadow-control);
 }
 .library {
   padding: 18px;

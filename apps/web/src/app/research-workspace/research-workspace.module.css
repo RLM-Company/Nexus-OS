@@ -2,8 +2,8 @@
   min-height: 100dvh;
   background: var(--bg);
   color: var(--text);
-  padding: clamp(1rem, 4vw, 3rem);
-  font-family: system-ui, sans-serif;
+  padding: 24px;
+  font-family: var(--font-ui);
 }
 .header {
   max-width: 1050px;
@@ -19,14 +19,15 @@
   font-size: 0.9rem;
 }
 .label {
-  letter-spacing: 0.12em;
+  letter-spacing: 0;
   font-size: 0.7rem;
   color: var(--muted);
-  font-weight: 650;
+  font-weight: 500;
 }
 .header h1 {
-  font-size: clamp(2rem, 5vw, 3.4rem);
-  letter-spacing: -0.055em;
+  font-size: clamp(26px, 3vw, 30px);
+  font-weight: 550;
+  letter-spacing: -0.035em;
   margin: 0.4rem 0;
 }
 .header p {
@@ -61,7 +62,7 @@
   display: block;
   margin-bottom: 1rem;
   font-size: 0.82rem;
-  font-weight: 650;
+  font-weight: 500;
 }
 .form select,
 .form textarea {

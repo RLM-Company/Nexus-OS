@@ -38,6 +38,31 @@ html[data-design="orbit"] :is(button, summary, a) {
 html[data-design="orbit"] svg {
   stroke-width: 1.65;
 }
+/* Baseline for previously unstyled native controls inside real workspaces. */
+:where(html[data-design="orbit"] .workspace button) {
+  min-height: 34px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+:where(html[data-design="orbit"] .workspace button:disabled) {
+  opacity: 0.45;
+  cursor: default;
+}
+html[data-design="orbit"] .workspace input[type="file"]::file-selector-button {
+  margin-right: 10px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
 html[data-design="orbit"] :is(dialog, [role="dialog"]) {
   border-radius: var(--radius-container);
   box-shadow: var(--shadow-popover);
