@@ -234,6 +234,12 @@ html[data-design="orbit"] .product-shell .topbar .eyebrow {
   align-items: center;
   gap: 8px;
 }
+html[data-design="orbit"]
+  .product-shell
+  .workspace:has([aria-labelledby="profile-onboarding-title"])
+  .hero {
+  display: none;
+}
 html[data-design="orbit"] .product-shell .chat-mode-switch {
   position: relative;
   isolation: isolate;
