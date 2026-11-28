@@ -60,6 +60,8 @@ export type StarsMission = {
   accepted_by_human: string | null;
   stop_reason: string | null;
   conflicts: Array<{ from: string; text: string; at: number }>;
+  /** Verdict of the responsible actor after arbitration; kept verbatim. */
+  resolution: { actor: string; decision: string; chosen_from: string | null; at: number } | null;
   question: string | null;
   history: string[];
 };
@@ -103,6 +105,13 @@ export type StarsMissionEvent =
   | { type: "handoff"; from: string; to: string; task: string; expected_version?: number }
   | { type: "combine"; summary: string; expected_version?: number }
   | { type: "conflict"; from: string; text: string; expected_version?: number }
+  | {
+      type: "resolve";
+      actor: string;
+      decision: string;
+      chosen_from: string | null;
+      expected_version?: number;
+    }
   | { type: "accept"; actor: string; expected_version?: number }
   | { type: "pause"; expected_version?: number }
   | { type: "resume"; expected_version?: number }
@@ -136,6 +145,7 @@ export function createStarsMission(input: {
     accepted_by_human: null,
     stop_reason: null,
     conflicts: [],
+    resolution: null,
     question: null,
     history: ["mission created"]
   };
@@ -387,6 +397,35 @@ export function applyStarsMissionEvent(
           question: `Нужно решение ответственного: конфликт указаний от ${event.from}`
         },
         `conflict recorded from ${event.from}`
+      );
+    }
+    case "resolve": {
+      // Only a paused conflict can be arbitrated, and the responsible actor
+      // must pick one recorded instruction. The decision is stored verbatim;
+      // the losing instruction stays in history, never silently applied.
+      if (state.stop_reason !== "CONFLICTING_INSTRUCTIONS") return state;
+      const decision = event.decision.trim();
+      if (!decision) return state;
+      if (event.chosen_from && !state.conflicts.some((c) => c.from === event.chosen_from))
+        return state;
+      return bump(
+        {
+          ...state,
+          stage: "working",
+          stop_reason: null,
+          question: null,
+          resolution: {
+            actor: event.actor,
+            decision,
+            chosen_from: event.chosen_from ?? null,
+            at: now
+          },
+          history: [
+            ...state.history,
+            `resolved by ${event.actor}: ${decision} (chosen_from: ${event.chosen_from ?? "—"})`
+          ]
+        },
+        `conflict resolved by ${event.actor}`
       );
     }
     case "accept": {
