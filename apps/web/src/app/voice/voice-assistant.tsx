@@ -8,7 +8,7 @@ import {
   createVoiceAgent,
   recognizeVoiceIntent,
   type VoiceAgentSnapshot
-} from "@cosmora/core";
+} from "@cosmora/core/voice-client";
 import styles from "./voice-assistant.module.css";
 
 type Recognition = {
