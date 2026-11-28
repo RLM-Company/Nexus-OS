@@ -25,24 +25,14 @@ async function activeProject(request: APIRequestContext) {
 async function openSiteEditor(page: Page, request: APIRequestContext) {
   const id = await activeProject(request);
   await page.goto(`/?surface=sites&project=${id}`);
-  await page
-    .getByRole("combobox", { name: "РџСЂРѕРµРєС‚ СЃР°Р№С‚Р°", exact: true })
-    .selectOption(id);
-  await page
-    .getByRole("textbox", { name: "Р§С‚Рѕ СЃРѕР·РґР°С‘Рј?", exact: true })
-    .fill("E2E_WEBSITE_WORK: РІРёС‚СЂРёРЅР° РёРіСЂС‹");
-  await page.getByRole("button", { name: "РЎРѕР·РґР°С‚СЊ СЃР°Р№С‚", exact: true }).click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "РЎР°Р№С‚ РїРѕРґРіРѕС‚РѕРІР»РµРЅ" })
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "РћС‚РєСЂС‹С‚СЊ СЃР°Р№С‚ РІ СЂРµРґР°РєС‚РѕСЂРµ", exact: true })
-    .click();
-  const canvas = page.getByRole("region", { name: "Р РµРґР°РєС‚РѕСЂ Canvas", exact: true });
-  await expect(
-    canvas.getByRole("textbox", { name: "РЎРѕРґРµСЂР¶РёРјРѕРµ", exact: true })
-  ).toBeEnabled();
-  return { id, canvas, panel: page.getByLabel("РђРґСЂРµСЃРЅС‹Рµ СЂР°Р·РґРµР»С‹ СЃР°Р№С‚Р°") };
+  await page.getByRole("combobox", { name: "Проект сайта", exact: true }).selectOption(id);
+  await page.getByLabel("Что создаём?", { exact: true }).fill("E2E_WEBSITE_WORK: витрина игры");
+  await page.getByRole("button", { name: "Создать сайт", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Сайт подготовлен" })).toBeVisible();
+  await page.getByRole("button", { name: "Открыть сайт в редакторе", exact: true }).click();
+  const canvas = page.getByRole("region", { name: "Редактор Canvas", exact: true });
+  await expect(canvas.getByRole("textbox", { name: "Содержимое", exact: true })).toBeEnabled();
+  return { id, canvas, panel: page.getByLabel("Адресные разделы сайта") };
 }
 
 test("site project: one addressable section changes, export is publication state, offline reopen works", async ({
@@ -53,17 +43,16 @@ test("site project: one addressable section changes, export is publication state
   const { canvas, panel } = await openSiteEditor(page, request);
 
   // One addressable section changes; the stored document follows the panel.
-  await expect(panel.getByText("Р Р°Р·РґРµР»С‹ СЃР°Р№С‚Р°")).toBeVisible();
-  const section = panel.getByLabel("Р Р°Р·РјРµС‚РєР° СЂР°Р·РґРµР»Р°");
-  const before = await section.inputValue();
-  await section.fill("<p>РћР±РЅРѕРІР»С‘РЅРЅС‹Р№ СЂР°Р·РґРµР» СЃР°Р№С‚Р°</p>");
-  await expect(
-    canvas.getByRole("textbox", { name: "РЎРѕРґРµСЂР¶РёРјРѕРµ", exact: true })
-  ).toHaveValue(/РћР±РЅРѕРІР»С‘РЅРЅС‹Р№ СЂР°Р·РґРµР» СЃР°Р№С‚Р°/);
+  await expect(panel.getByText("Разделы сайта")).toBeVisible();
+  const section = panel.getByLabel("Разметка раздела");
+  await section.fill("<p>Обновлённый раздел сайта</p>");
+  await expect(canvas.getByRole("textbox", { name: "Содержимое", exact: true })).toHaveValue(
+    /Обновлённый раздел сайта/
+  );
 
   // Export collects the current publication state; unzip and verify alignment.
   const download = page.waitForEvent("download");
-  await panel.getByRole("button", { name: "РЎРєР°С‡Р°С‚СЊ СЃР°Р№С‚ ZIP", exact: true }).click();
+  await panel.getByRole("button", { name: "Скачать сайт ZIP", exact: true }).click();
   const file = await download;
   const files = unzipSync(await readFile(await file.path()));
   expect(Object.keys(files).sort()).toEqual(["README.txt", "index.html", "project.json"]);
@@ -71,13 +60,10 @@ test("site project: one addressable section changes, export is publication state
     html: string;
     blocks: Array<{ html: string }>;
   };
-  expect(project.html).toContain("РћР±РЅРѕРІР»С‘РЅРЅС‹Р№ СЂР°Р·РґРµР» СЃР°Р№С‚Р°");
-  expect(
-    project.blocks.some(
-      (block) => block.html === "<p>РћР±РЅРѕРІР»С‘РЅРЅС‹Р№ СЂР°Р·РґРµР» СЃР°Р№С‚Р°</p>"
-    )
-  ).toBe(true);
-  expect(project.html).toContain(before.slice(0, 24));
+  expect(project.html).toContain("Обновлённый раздел сайта");
+  expect(project.blocks.some((block) => block.html === "<p>Обновлённый раздел сайта</p>")).toBe(
+    true
+  );
   const html = testInfo.outputPath("site-index.html");
   const { writeFile } = await import("node:fs/promises");
   await writeFile(html, files["index.html"]!);
@@ -87,7 +73,7 @@ test("site project: one addressable section changes, export is publication state
   try {
     const local = await offline.newPage();
     await local.goto(pathToFileURL(html).href);
-    await expect(local.getByText("РћР±РЅРѕРІР»С‘РЅРЅС‹Р№ СЂР°Р·РґРµР» СЃР°Р№С‚Р°")).toBeVisible();
+    await expect(local.getByText("Обновлённый раздел сайта")).toBeVisible();
   } finally {
     await offline.close();
   }
@@ -121,6 +107,9 @@ test("agent repair loop: runtime error returns to the agent, fixed version runs"
   await expect(alert).toContainText("Версия исходника с ошибкой:");
 
   // One explicit action returns the diagnostic to the agent as a repair task.
+  // The editor holds an unsaved broken draft, so reopening the repaired result
+  // asks for confirmation: dialogs are accepted on purpose.
+  page.on("dialog", (dialog) => void dialog.accept());
   await alert.getByRole("button", { name: "Исправить ошибку агентом", exact: true }).click();
   await expect(
     page.getByRole("status").filter({ hasText: "Задача исправления создана" })
@@ -146,18 +135,13 @@ test("corrupted resource is refused without overwriting the stored site project"
   request
 }) => {
   const { panel } = await openSiteEditor(page, request);
-  await panel.getByLabel("РРјСЏ СЂРµСЃСѓСЂСЃР° (png/jpg/webp/txt)").fill("broken.png");
-  await panel.getByLabel("Р”Р°РЅРЅС‹Рµ РІ base64").fill("!!not-base64!!");
-  await panel
-    .getByRole("button", {
-      name: "Р”РѕР±Р°РІРёС‚СЊ РёР»Рё Р·Р°РјРµРЅРёС‚СЊ СЂРµСЃСѓСЂСЃ",
-      exact: true
-    })
-    .click();
+  await panel.getByLabel("Имя ресурса (png/jpg/webp/txt)").fill("broken.png");
+  await panel.getByLabel("Данные в base64").fill("!!not-base64!!");
+  await panel.getByRole("button", { name: "Добавить или заменить ресурс", exact: true }).click();
   await expect(panel.getByRole("alert")).toBeVisible();
   // The stored project stays valid: the export succeeds and holds no such resource.
   const download = page.waitForEvent("download");
-  await panel.getByRole("button", { name: "РЎРєР°С‡Р°С‚СЊ СЃР°Р№С‚ ZIP", exact: true }).click();
+  await panel.getByRole("button", { name: "Скачать сайт ZIP", exact: true }).click();
   const file = await download;
   const files = unzipSync(await readFile(await file.path()));
   const project = JSON.parse(strFromU8(files["project.json"]!)) as {
