@@ -25,6 +25,7 @@ import { GamePreview } from "../games/game-preview";
 import { GameSourceEditor } from "../games/game-source-editor";
 import { GameSourcePreview } from "../games/game-source-preview";
 import { bindGameDiagnostic, type GameDiagnosticState } from "../games/game-error-diagnostic";
+import { SiteProjectPanel } from "../sites/site-project-panel";
 import { ShiningText, SystemMessage } from "../ui/kosmora-controls";
 
 type Full = { artifact: CanvasArtifact; revision: CanvasRevision };
@@ -1024,6 +1025,19 @@ function ScopedCanvasEditor({
                   setDraft((d) => ({ ...d, content: value }));
                 }}
               />
+              {sitePreview && draft.format === "code" && (
+                <SiteProjectPanel
+                  content={draft.content}
+                  disabled={working || loading}
+                  onChange={(value) => {
+                    if (canvasBytes(value) > CANVAS_MAX_CONTENT_BYTES) {
+                      setError("Проект сайта превысит лимит 512 КиБ.");
+                      return;
+                    }
+                    setDraft((d) => ({ ...d, content: value }));
+                  }}
+                />
+              )}
               {sitePreview && draft.format === "html" && (
                 <SiteImageImport
                   content={draft.content}
