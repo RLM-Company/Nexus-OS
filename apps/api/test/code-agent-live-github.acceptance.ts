@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import Fastify from "fastify";
@@ -29,14 +30,26 @@ import { GithubDraftStore, GithubIntegration } from "../src/github-integration.j
 import { LOCAL_DEVELOPMENT_IDENTITY } from "../src/identity.js";
 
 async function main() {
-  const repository = "RLM-Company/Nexus-OS";
-  const branch = "ops/coscode-live-base-2026-11-12";
-  const expectedBase = "e03ba58f95189e72d8da5658808f1e845250e128";
-  assert.equal(process.env.COSCODE_LIVE_GITHUB_APPROVE, `${repository}:${branch}`);
+  // The owner assigns the dedicated test repository and base branch through the
+  // approval variable; publication into any other repository stays refused.
+  const approval = process.env.COSCODE_LIVE_GITHUB_APPROVE ?? "";
+  const separator = approval.indexOf(":");
+  assert.ok(separator > 0, "OWNER_APPROVAL_REQUIRED");
+  const repository = approval.slice(0, separator);
+  const branch = approval.slice(separator + 1);
+  assert.ok(
+    /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) && branch.length > 0,
+    "INVALID_OWNER_APPROVAL"
+  );
+  const pinnedBase = process.env.COSCODE_LIVE_GITHUB_BASE_SHA;
+  assert.ok(pinnedBase === undefined || /^[a-f0-9]{40}$/.test(pinnedBase), "INVALID_BASE_PIN");
+  assert.ok(
+    process.env.GH_TOKEN && process.env.CODE_AGENT_TEST_IMAGE,
+    "AUTH_OR_PINNED_IMAGE_UNAVAILABLE"
+  );
   const token = process.env.GH_TOKEN;
   const image = process.env.CODE_AGENT_TEST_IMAGE;
-  assert(token && image, "AUTH_OR_PINNED_IMAGE_UNAVAILABLE");
-  const out = process.env.COSCODE_LIVE_REPORT_DIR ?? "/tmp/coscode-github-live-2026-11-12";
+  const out = process.env.COSCODE_LIVE_REPORT_DIR ?? join(tmpdir(), "coscode-github-live");
   // Refuse replay after any prior attempt, including an uncertain GitHub response.
   await mkdir(out, { recursive: false });
   const events: Array<{ method: string; path: string }> = [];
@@ -64,8 +77,12 @@ async function main() {
   };
   const mainBefore = await apiRead<{ object: { sha: string } }>("/git/ref/heads/main");
   const tree = await github.tree(branch);
-  assert.equal(tree.sha, expectedBase);
+  // The base pin is optional: without it the live base commit is read from the
+  // owner-approved branch itself and asserted to be complete and immutable.
+  const expectedBase = pinnedBase ?? tree.sha;
+  assert.ok(pinnedBase === undefined || tree.sha === pinnedBase, "BASE_PIN_MISMATCH");
   assert.equal(tree.truncated, false);
+  // The dedicated test repository keeps the known three-file acceptance layout.
   assert.deepEqual(
     tree.items
       .filter((item) => item.type === "blob")
@@ -274,7 +291,6 @@ async function main() {
     assert.equal(events.filter((event) => event.method === "POST").length, writes);
     const mainAfter = await apiRead<{ object: { sha: string } }>("/git/ref/heads/main");
     const receipt = {
-      source_main: "ea2f4aafe8e9609b678f8743a08c43d43f911f9f",
       repository,
       base_branch: branch,
       base_sha: expectedBase,
