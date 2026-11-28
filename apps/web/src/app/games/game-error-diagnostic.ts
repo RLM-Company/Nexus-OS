@@ -66,7 +66,7 @@ export function gameSourceVersionFromProject(source: string): string | null {
   const project = value as { format?: unknown; files?: unknown };
   let gameJs: string | null = null;
   if (project.format === "kosmora.game-project.v1" && Array.isArray(project.files)) {
-    const entry = project.files.find(
+    const entry = (project.files as Array<Record<string, unknown>>).find(
       (item) =>
         item &&
         typeof item === "object" &&

@@ -69,12 +69,12 @@ describe("addressable site sections", () => {
       ok: false,
       error: "BLOCK_NOT_FOUND"
     });
-    const base = JSON.parse(source);
+    const base = JSON.parse(source) as { html: string; blocks: Array<{ html: string }> };
     // The document itself carries the section fragment twice: the replacement
     // would be ambiguous, so it is refused and nothing is overwritten.
     const duplicated = JSON.stringify({
       ...base,
-      html: base.html.replace("</body>", base.blocks[0].html + "</body>")
+      html: base.html.replace("</body>", (base.blocks[0]?.html ?? "") + "</body>")
     });
     expect(
       editSiteSection(duplicated, "section-1", { title: "x", html: "<p>y</p>" })
@@ -105,11 +105,17 @@ describe("addressable site sections", () => {
     expect(removed.project.html).toContain("Механика");
     expect(removeSiteBlock(source, "missing")).toMatchObject({ ok: false });
     expect(
-      removeSiteBlock(JSON.parse(source).blocks.length === 1 ? source : removeSingle(), "section-1")
+      removeSiteBlock(
+        (JSON.parse(source) as { blocks: unknown[] }).blocks.length === 1 ? source : removeSingle(),
+        "section-1"
+      )
     ).toMatchObject({ ok: false, error: "LAST_SECTION" });
     function removeSingle() {
       return JSON.stringify(
-        { ...JSON.parse(source), blocks: [JSON.parse(source).blocks[0]] },
+        {
+          ...(JSON.parse(source) as { blocks: Array<unknown> }),
+          blocks: [(JSON.parse(source) as { blocks: Array<unknown> }).blocks[0]]
+        },
         null,
         2
       );

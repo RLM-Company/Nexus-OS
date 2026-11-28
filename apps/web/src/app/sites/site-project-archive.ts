@@ -1,9 +1,8 @@
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { parseSiteProject, SITE_PROJECT_FORMAT } from "./site-project";
+import { parseSiteProject } from "./site-project";
 import { isSiteProject } from "./site-project-compose";
 
 export const SITE_ARCHIVE_MAX_BYTES = 1024 * 1024;
-const MAX_TOTAL_EXTRACTED = 2 * 1024 * 1024;
 const PROJECT_ENTRY = "project.json";
 
 /**

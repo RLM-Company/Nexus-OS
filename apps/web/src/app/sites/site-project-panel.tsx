@@ -227,7 +227,7 @@ export function SiteProjectPanel({
             try {
               const bytes = createSiteProjectArchive(content);
               const url = URL.createObjectURL(
-                new Blob([new Uint8Array(bytes).buffer as ArrayBuffer], {
+                new Blob([new Uint8Array(bytes).buffer], {
                   type: "application/zip"
                 })
               );
