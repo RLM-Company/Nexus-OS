@@ -3,9 +3,9 @@
 - **База:** main `132e609d7c6c47b13097437e3b56fe2bb5187ed7`.
 - **Ветка:** `completion/voice-meetings-20261128`, изолированный worktree `voice-meetings`.
 - **PR:** [#710](https://github.com/RLM-Company/Nexus-OS/pull/710) — `MERGEABLE / OPEN`.
-- **HEAD SHA:** `1889043bc22872a201804e1f2a76bb12ac85cb02`.
-- **CI точного SHA:** run `46195549858` — 3/3 pass (`Browser acceptance` 17m6s, `Verify monorepo` 6m55s, sandbox).
-- **Статус:** готово к интеграции по срезу 1; срезы 2–3 (голос → задачи рабочих режимов с подтверждением, реальный meeting adapter) — следующий шаг.
+- **HEAD SHA:** `c501f3b15037c8a194bc88410f3bc39916238629` (срез 1: `1889043b`; срез 2: `c501f3b1`).
+- **CI точного SHA:** run `46199772120` — 3/3 pass (`Browser acceptance` 15m38s, `Verify monorepo` 6m29s, sandbox).
+- **Статус:** готово к интеграции по срезам 1–2; реальный meeting adapter — следующий шаг.
 
 ## Что сделано
 
@@ -23,6 +23,16 @@
   production не резолвит runtime-subpath workspace-пакетов); voice-assistant
   обрабатывает intents до отправки в чат, состояние отражено в label/aria-live.
 - Подробная инвентаризация и сравнение STT/VAD — в BACKLOG.md.
+
+## Срез 2 — голос → задача рабочих режимов
+
+`create_task` intent никогда не отправляется автоматически: при открытом проекте
+assistant показывает явную пару «Поставить задачу / Отменить», и только по
+подтверждению задача уходит в существующий Work API
+(`POST /api/v1/projects/:id/work`, `client_request_id` идемпотентен,
+`worker_role: analyst`, общие права). Без проекта — честное сообщение о
+недоступности голосовой постановки. Поздние действия после stop уже
+отбрасываются turn counter'ом машины.
 
 ## Проверки
 
