@@ -3,6 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import { VoiceOrb } from "../ui/kosmora-controls";
 import { WorkspaceIcon } from "../workspace-icons";
+import {
+  applyVoiceAgentEvent,
+  createVoiceAgent,
+  recognizeVoiceIntent,
+  type VoiceAgentSnapshot
+} from "@cosmora/core";
 import styles from "./voice-assistant.module.css";
 
 type Recognition = {
@@ -51,6 +57,8 @@ export function VoiceAssistant({
   const [speaking, setSpeaking] = useState(false);
   const [text, setText] = useState("");
   const [notice, setNotice] = useState("");
+  // The pure core machine is the single source of voice state; React mirrors it.
+  const [machine, setMachine] = useState<VoiceAgentSnapshot>(createVoiceAgent);
 
   const stop = () => {
     turn.current++;
@@ -130,6 +138,40 @@ export function VoiceAssistant({
       setText(content);
       setListening(false);
       if (timer.current) clearTimeout(timer.current);
+      // Local intents never touch the model; unknown text follows the old chat path.
+      const recognized = recognizeVoiceIntent(content);
+      if (recognized.matched) {
+        const intent = recognized.intent;
+        if (intent.kind === "stop_speaking") {
+          stop();
+          setNotice("Озвучивание остановлено.");
+          return;
+        }
+        if (intent.kind === "dictate") {
+          setNotice(`Распознано для диктовки: ${intent.payload.text ?? ""}`);
+          return;
+        }
+        if (intent.kind === "navigate" || intent.kind === "find_chat") {
+          setNotice(
+            `Локальная команда распознана (${intent.kind}). Откройте соответствующий раздел или уточните.`
+          );
+          return;
+        }
+        if (intent.kind === "speak_reply") {
+          setNotice("Ответ появится в чате после отправки фразы; озвучу его здесь.");
+          return;
+        }
+        if (intent.kind === "stop_task") {
+          setNotice("Остановка задач выполняется в рабочем режиме; голосового доступа нет.");
+          return;
+        }
+        // create_task requires explicit confirmation — never auto-dispatched.
+        setNotice(
+          `Задача распознана: «${intent.payload.task ?? ""}». Подтвердите отправку, чтобы начать работу.`
+        );
+        return;
+      }
+      setMachine((current) => applyVoiceAgentEvent(current, { type: "unknown_utterance" }));
       if (!latest.current.canSend || latest.current.busy) {
         setNotice("Фраза распознана, но чат занят. Повторите после завершения ответа.");
         return;
@@ -192,9 +234,14 @@ export function VoiceAssistant({
                 ? "Подготавливаю ответ…"
                 : speaking
                   ? "Отвечаю…"
-                  : "Готов к разговору"
+                  : machine.state === "mic_denied" || machine.state === "mic_error"
+                    ? "Микрофон недоступен"
+                    : "Готов к разговору"
           }
         />
+        <span className={styles.srOnly} aria-live="polite">
+          Состояние: {machine.state}
+        </span>
       </div>
       <p>Нажмите «Говорить». Фраза отправится в текущий чат, ответ прозвучит голосом.</p>
       {!available && (
