@@ -233,7 +233,7 @@
   border-left: 3px dashed #b0b0b0;
 }
 .diff > div:last-child pre {
-  background: #fafafa;
+  background: var(--panel);
   border-left: 3px solid #555555;
 }
 .diff {
@@ -587,7 +587,7 @@
 }
 .filePane {
   min-width: 0;
-  background: #fafafa;
+  background: var(--panel);
   border-right: 1px solid var(--line);
 }
 .panelHeading,

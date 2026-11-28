@@ -15,14 +15,14 @@
   margin: 20px 0;
   padding: 20px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-container);
 }
 .imagePreview img {
   display: block;
   max-width: 100%;
   max-height: 460px;
   object-fit: contain;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--panel);
 }
 .imagePreview label {
@@ -34,7 +34,7 @@
   min-height: 70px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--bg);
   color: var(--text);
   font: inherit;
@@ -222,7 +222,7 @@
   margin: 0 0 20px;
   padding: 16px 0;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--bg);
 }
 .stats div {
@@ -267,10 +267,10 @@
 .panel :is(input, textarea) {
   width: 100%;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   padding: 10px 12px;
   font: inherit;
-  background: #ffffff;
+  background: var(--bg);
   color: inherit;
   transition: border-color 160ms ease;
 }
@@ -442,10 +442,10 @@
 .csvControls select {
   width: 100%;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   min-height: 40px;
   padding: 8px 12px;
-  background: #ffffff;
+  background: var(--bg);
   color: inherit;
 }
 .columnList {

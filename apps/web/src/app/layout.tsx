@@ -1,8 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
-import "./ui/interface-system.css";
 import "./targeted-chat.css";
+import "./ui/interface-system.css";
 
 export const metadata: Metadata = {
   title: "Kosmora OS",
@@ -30,7 +30,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="ru" data-scroll-behavior="smooth">
+    <html lang="ru" data-design="orbit" data-scroll-behavior="smooth">
       <body>{children}</body>
     </html>
   );

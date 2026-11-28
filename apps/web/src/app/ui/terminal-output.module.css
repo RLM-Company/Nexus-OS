@@ -3,7 +3,7 @@
   margin: 16px 0;
   overflow: hidden;
   border: 1px solid #383838;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   color: #e7e7e7;
   background: #171717;
   box-shadow: 0 3px 12px #00000008;
@@ -118,7 +118,7 @@
 .streamLabel {
   display: block;
   margin-bottom: 4px;
-  color: #888;
+  color: var(--muted);
   font: 9px var(--font-mono, ui-monospace, monospace);
   letter-spacing: 0.06em;
 }

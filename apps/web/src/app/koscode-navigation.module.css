@@ -6,7 +6,7 @@
   min-height: 42px;
   padding: 2px 3px;
   color: var(--muted, #777);
-  border-bottom: 1px solid var(--line, #e5e5e5);
+  border-bottom: 1px solid var(--line);
   font-size: 12px;
 }
 .workspaceContext > span,
@@ -68,7 +68,7 @@
   width: 100%;
   min-height: 38px;
   border: 1px solid var(--line, #dedede);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: var(--bg, #fff);
   padding: 8px 10px;
   text-align: left;
@@ -212,7 +212,7 @@
   opacity: 1;
 }
 .projectSessions {
-  border-left: 1px solid var(--line, #ddd);
+  border-left: 1px solid var(--line);
   margin: 4px 0 0 26px;
   padding-left: 6px;
 }

@@ -1,8 +1,8 @@
 .dialog {
   width: min(440px, calc(100vw - 32px));
   padding: 24px;
-  border: 1px solid var(--line, #ddd);
-  border-radius: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-container);
   color: var(--text, #171717);
   background: var(--bg, #fff);
   box-shadow: 0 24px 80px #0002;
@@ -43,8 +43,8 @@
 .dialog input {
   width: 100%;
   padding: 12px;
-  border: 1px solid var(--line, #ddd);
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
 }
@@ -55,8 +55,8 @@
   margin-top: 24px;
 }
 .dialog footer button {
-  border: 1px solid var(--line, #ddd);
-  border-radius: 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
   padding: 9px 14px;
   background: transparent;
   color: inherit;

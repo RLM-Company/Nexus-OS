@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { WorkspaceIcon } from "../workspace-icons";
+import { useOrbitDetails } from "./orbit-motion";
 import { EffortSlider } from "./effort-slider";
 import slider from "./effort-slider.module.css";
 import styles from "./kosmora-controls.module.css";
@@ -28,6 +29,7 @@ export function ModelPicker({ disabled = false }: { disabled?: boolean }) {
   const pendingAutonomy = useRef(2),
     locked = useRef(false),
     menu = useRef<HTMLDetailsElement>(null);
+  useOrbitDetails(menu);
   const life = useRef<AbortController | null>(null);
   async function load(signal?: AbortSignal): Promise<SettingsData> {
     const response = await fetch("/api/v1/personal-settings", {
@@ -49,28 +51,10 @@ export function ModelPicker({ disabled = false }: { disabled?: boolean }) {
           .catch(() => {});
     };
     refresh();
-    const close = (event: PointerEvent) => {
-      if (
-        menu.current?.open &&
-        event.target instanceof Node &&
-        !menu.current.contains(event.target)
-      )
-        menu.current.open = false;
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && menu.current?.open) {
-        menu.current.open = false;
-        menu.current.querySelector("summary")?.focus();
-      }
-    };
     window.addEventListener("focus", refresh);
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", escape);
     return () => {
       controller.abort();
       window.removeEventListener("focus", refresh);
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", escape);
     };
   }, []);
   useEffect(() => {

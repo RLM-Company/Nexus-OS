@@ -106,7 +106,7 @@
 
 .offline {
   color: #606060;
-  background: #f6f6f6;
+  background: var(--panel);
 }
 
 .error,
@@ -121,7 +121,7 @@
 
 .error {
   color: #424242;
-  background: #f6f6f6;
+  background: var(--panel);
 }
 
 .meter,
@@ -180,7 +180,7 @@
   border-top: 1px solid var(--line);
 }
 .sourceList article.connected {
-  background: #fafafa;
+  background: var(--panel);
 }
 
 .sourceList strong {

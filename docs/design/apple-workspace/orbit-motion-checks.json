@@ -1,0 +1,21 @@
+{
+  "scope": "standalone Orbit prototype; production unchanged",
+  "checks": [
+    "menu reversed during closing",
+    "Escape hides menu",
+    "Escape restores focus",
+    "one menu at a time",
+    "segmented indicator aligned",
+    "programmatic scroll advances",
+    "wheel cancels programmatic scroll",
+    "sidebar rapid reversal",
+    "reduced motion mid-transition settles",
+    "reduced motion closes immediately",
+    "mobile fits",
+    "mobile drawer opens",
+    "mobile drawer closes",
+    "console clean"
+  ],
+  "errors": [],
+  "performance": "Not a device FPS benchmark. Browser regression checks verify state and cancellation; real device performance pending."
+}

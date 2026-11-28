@@ -1,207 +1,756 @@
-/* Kosmora's common visual layer: references are adapted to the existing layout and tokens. */
+/* Orbit, approved 2026-11-28. Canonical visual theme; legacy files retain functional layout. */
 :root {
-  --radius-control: 9px;
-  --radius-container: 16px;
+  --bg: #fff;
+  --panel: #f8f8f8;
+  --surface: #f0f0f0;
+  --surface-hover: #e9e9e9;
+  --text: #202020;
+  --muted: #707070;
+  --line: #e9e9e9;
+  --line-strong: #ccc;
+  --accent-strong: #202020;
+  --accent-hover: #3a3a3a;
+  --radius-control: 10px;
+  --radius-container: 20px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
   --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --motion-fast: 140ms;
+  --motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-surface: 320ms;
+  --shadow-popover: 0 12px 40px #00000012, 0 1px 3px #00000004;
+  --shadow-control: 0 4px 24px #00000005;
+  --orbit-inset: 12px;
+  --orbit-gap: 8px;
 }
-.product-shell .sidebar {
-  background: #f7f7f7;
-  border-right-color: #ececec;
+html[data-design="orbit"],
+html[data-design="orbit"] body {
+  background: var(--panel);
 }
-.product-shell .sidebar .brand {
-  padding-bottom: 18px;
+html[data-design="orbit"] :focus-visible {
+  outline: 2px solid #666;
+  outline-offset: 3px;
 }
-.product-shell .sidebar .nav-item,
-.product-shell .sidebar .project-item,
-.product-shell .sidebar .sidebar-tool {
-  border-radius: var(--radius-control);
-  transition:
-    background 140ms ease,
-    color 140ms ease;
+html[data-design="orbit"] :is(button, summary, a) {
+  -webkit-tap-highlight-color: transparent;
 }
-.product-shell .sidebar .project-item:hover,
-.product-shell .sidebar .sidebar-tool:hover {
-  background: #eaeaea;
+html[data-design="orbit"] svg {
+  stroke-width: 1.65;
 }
-.product-shell .sidebar .projects-heading {
-  font-size: 11px;
-  letter-spacing: 0.015em;
-  color: #777;
-}
-.workspace-modes,
-.account-menu {
-  padding: 7px;
+/* Baseline for previously unstyled native controls inside real workspaces. */
+:where(html[data-design="orbit"] .workspace button) {
+  min-height: 34px;
+  padding: 7px 12px;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow:
-    0 10px 35px #00000010,
-    0 2px 5px #00000005;
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
 }
-.workspace-modes :is(button, a),
-.account-menu :is(button, a) {
-  border-radius: 8px;
-  min-height: 40px;
+:where(html[data-design="orbit"] .workspace button:disabled) {
+  opacity: 0.45;
+  cursor: default;
 }
-.workspace-mode-menu[open] .brand-chevron {
-  transform: rotate(180deg);
+html[data-design="orbit"] .workspace input[type="file"]::file-selector-button {
+  margin-right: 10px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
 }
-.brand-chevron {
-  transition: transform 160ms var(--motion-ease);
+html[data-design="orbit"] :is(dialog, [role="dialog"]) {
+  border-radius: var(--radius-container);
+  box-shadow: var(--shadow-popover);
 }
-.product-shell .composer {
-  border: 1px solid #dedede;
-  box-shadow:
-    0 2px 4px #00000003,
-    0 8px 26px #00000006;
-  background: #fff;
-  border-radius: 23px;
-  padding: 17px 18px 12px;
+html[data-design="orbit"] dialog::backdrop {
+  background: #20202040;
+  backdrop-filter: none;
+}
+html[data-design="orbit"] :is(input, textarea, select) {
+  accent-color: var(--text);
+}
+html[data-design="orbit"] :is(input, textarea, select)::placeholder {
+  color: #757575;
+}
+.product-shell {
+  --sidebar-width: 256px;
+  min-height: 100dvh;
+  background: var(--panel);
+}
+html[data-design="orbit"] .product-shell .sidebar {
+  inset: var(--orbit-inset) auto var(--orbit-inset) var(--orbit-inset);
+  width: var(--sidebar-width);
+  padding: 12px 12px 8px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--surface);
+  backdrop-filter: none;
   transition:
-    border-color 180ms ease,
-    box-shadow 180ms ease;
+    transform 320ms var(--motion-ease),
+    opacity 180ms ease,
+    visibility 320ms;
 }
-.product-shell .composer:focus-within {
-  border-color: #bbb;
-  box-shadow: 0 3px 14px #00000007;
+html[data-design="orbit"] .product-shell .workspace {
+  width: calc(100% - var(--sidebar-width) - 2 * var(--orbit-inset) - var(--orbit-gap));
+  min-height: calc(100dvh - 2 * var(--orbit-inset));
+  margin: var(--orbit-inset) var(--orbit-inset) var(--orbit-inset)
+    calc(var(--sidebar-width) + var(--orbit-inset) + var(--orbit-gap));
+  padding: 0 28px 28px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--bg);
+  box-shadow: 0 1px 3px #00000003;
 }
-.product-shell .composer textarea {
-  font-size: 15px;
-  line-height: 1.55;
-  min-height: 56px;
+html[data-design="orbit"] .product-shell .chat-workspace {
+  height: calc(100dvh - 2 * var(--orbit-inset));
+  min-height: 0;
+  padding-bottom: 22px;
 }
-.product-shell .composer-tools {
+html[data-design="orbit"] .product-shell[data-sidebar-collapsed] .sidebar {
+  transform: translateX(calc(-100% - 24px));
+  opacity: 0;
+}
+html[data-design="orbit"] .product-shell[data-sidebar-collapsed] .workspace {
+  width: calc(100% - 2 * var(--orbit-inset));
+  margin-left: var(--orbit-inset);
+}
+html[data-design="orbit"] .sidebar-collapse-toggle {
+  top: 24px;
+  left: calc(var(--sidebar-width) - 20px);
+  background: transparent;
+  border-radius: 9px;
+}
+html[data-design="orbit"] .product-shell[data-sidebar-collapsed] .sidebar-collapse-toggle {
+  left: 25px;
+}
+html[data-design="orbit"] .product-shell .brand {
+  min-height: 38px;
+  padding: 5px 7px 20px;
+  gap: 7px;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.9px;
+}
+html[data-design="orbit"] .product-shell .brand-mark {
+  width: 25px;
+  height: 25px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+html[data-design="orbit"] .product-shell .brand-mark svg {
+  width: 25px;
+  height: 25px;
+}
+html[data-design="orbit"] .product-shell .brand-chevron {
+  width: 12px;
+  height: 12px;
+}
+html[data-design="orbit"] .product-shell .new-project {
+  min-height: 40px;
+  padding: 10px 12px;
+  margin: 6px 0 12px;
+  background: #fff;
+  border: 0;
+  border-radius: 12px;
+  color: var(--text);
+  box-shadow: 0 1px 3px #00000003;
+}
+html[data-design="orbit"] .product-shell .navigation {
+  padding-top: 12px;
+  gap: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html[data-design="orbit"] .product-shell .sidebar-tools {
+  border: 0;
   gap: 4px;
 }
-.product-shell .composer-footer {
-  gap: 7px;
-  align-items: center;
-  min-width: 0;
+html[data-design="orbit"] .product-shell .sidebar-tool {
+  min-height: 40px;
+  padding: 9px 10px;
+  border-radius: 10px;
 }
-.product-shell .composer-footer > [role="alert"] {
-  flex-basis: 100%;
-  max-width: 420px;
+html[data-design="orbit"] .product-shell .projects-heading {
+  min-height: 34px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+  padding: 8px;
+  letter-spacing: 0;
+  text-transform: none;
 }
-.product-shell .composer-controls:has([role="alert"]) {
-  flex-wrap: wrap;
+html[data-design="orbit"] .product-shell .project-item {
+  min-height: 36px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
 }
-.product-shell .composer-controls:has([role="alert"]) .composer-footer {
-  flex-wrap: wrap;
+html[data-design="orbit"] .product-shell .project-item strong {
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.4;
 }
-.product-shell .composer-actions > button:not(.restore-run) {
-  border-radius: 50%;
+html[data-design="orbit"] .product-shell :is(.project-item, .sidebar-tool):hover {
+  background: #e7e7e7;
+}
+html[data-design="orbit"] .product-shell :is(.project-item, .sidebar-tool).active {
+  color: var(--text);
+  background: #e3e3e3;
   box-shadow: none;
+}
+html[data-design="orbit"] .product-shell .navigation-search {
+  border-color: transparent;
+  border-radius: 10px;
+  background: #ffffff70;
+}
+html[data-design="orbit"] .product-shell .navigation-search:focus-within {
+  background: #fff;
+  border-color: var(--line-strong);
+}
+html[data-design="orbit"] .product-shell .account-area {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid #e7e7e7;
+}
+html[data-design="orbit"] .product-shell .account-trigger {
+  padding: 8px 6px;
+  min-height: 48px;
+  gap: 10px;
+  border-radius: 12px;
+}
+html[data-design="orbit"] .product-shell .profile strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+html[data-design="orbit"] .product-shell .profile small {
+  font-size: 11px;
+  color: #757575;
+}
+html[data-design="orbit"] .product-shell .avatar {
+  border-radius: 50%;
+  background: #e0e0e0;
+}
+html[data-design="orbit"] .product-shell .topbar {
+  min-height: 70px;
+  padding: 14px 0;
+  border: 0;
+  gap: 12px;
+  flex-shrink: 0;
+}
+html[data-design="orbit"] .product-shell .topbar h1 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+html[data-design="orbit"] .product-shell .topbar .eyebrow {
+  display: none;
 }
 .topbar-actions {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.product-shell .composer-tools [data-model-picker] > div {
-  left: 0;
-  right: auto;
+html[data-design="orbit"]
+  .product-shell
+  .workspace:has([aria-labelledby="profile-onboarding-title"])
+  .hero {
+  display: none;
+}
+html[data-design="orbit"] .product-shell .chat-mode-switch {
+  position: relative;
+  isolation: isolate;
+  gap: 3px;
+  padding: 4px;
+  border: 0;
+  border-radius: 24px;
+  background: #f1f1f1;
+}
+html[data-design="orbit"] .product-shell .chat-mode-switch button {
+  z-index: 1;
+  min-height: 36px;
+  min-width: 78px;
+  padding: 7px 12px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 550;
+}
+html[data-design="orbit"] .product-shell .chat-mode-switch button[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+.orbit-mode-indicator {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 1px 4px #0000000e;
+  pointer-events: none;
+  transition: transform 360ms var(--motion-ease);
+}
+html[data-design="orbit"] .product-shell .hero,
+html[data-design="orbit"] .product-shell .hero:has(h2:only-child) {
+  max-width: 680px;
+  margin: clamp(70px, 17vh, 155px) auto 32px;
+  text-align: center;
+}
+html[data-design="orbit"] .product-shell .hero::before {
+  content: "✦";
+  display: block;
+  margin-bottom: 20px;
+  font-size: 35px;
+  line-height: 1;
+}
+html[data-design="orbit"] .product-shell .hero h2 {
+  font-size: clamp(25px, 2.5vw, 30px);
+  line-height: 1.25;
+  font-weight: 550;
+  letter-spacing: -1.1px;
+}
+html[data-design="orbit"] .product-shell .hero p {
+  font-size: 14px;
+  color: #757575;
+  line-height: 1.6;
+}
+html[data-design="orbit"] .product-shell .workspace:not(.chat-workspace):not(.tool-workspace) {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 24px);
+}
+html[data-design="orbit"]
+  .product-shell
+  .workspace:not(.chat-workspace):not(.tool-workspace)
+  .composer {
+  margin-top: auto;
+}
+/* Real controls and API capabilities are preserved. */
+html[data-design="orbit"] .product-shell .composer {
+  width: min(760px, 100%);
+  max-width: 760px;
+  padding: 16px 16px 12px;
+  margin: 18px auto 12px;
+  border: 1px solid #dedede;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: var(--shadow-control);
+  flex: 0 0 auto;
+  transition: border-color 180ms ease;
+}
+html[data-design="orbit"] .product-shell .composer:focus-within {
+  border-color: #aaa;
+  box-shadow: var(--shadow-control);
+}
+html[data-design="orbit"] .product-shell .composer textarea {
+  min-height: 48px;
+  max-height: 180px;
+  font-size: 15px;
+  line-height: 1.6;
+  padding: 0 4px 8px;
+}
+html[data-design="orbit"] .product-shell .composer-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+html[data-design="orbit"] .product-shell .composer-tools {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+html[data-design="orbit"] .product-shell .composer-footer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
 }
 .composer-send-control {
   display: inline-flex;
   flex-shrink: 0;
 }
-.product-shell .composer-send-control > button {
+html[data-design="orbit"] .kosmora-composer-actions .kosmora-action-toggle,
+html[data-design="orbit"] .kosmora-composer-actions .kosmora-actions-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+html[data-design="orbit"] .kosmora-composer-actions .kosmora-actions-trigger:hover {
+  background: var(--surface);
+}
+html[data-design="orbit"] .kosmora-actions-menu {
+  min-width: 210px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg);
+  box-shadow: var(--shadow-popover);
+}
+html[data-design="orbit"] .kosmora-actions-menu button {
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+html[data-design="orbit"] .kosmora-actions-menu button:hover {
+  background: var(--surface);
+}
+html[data-design="orbit"] .product-shell .composer-send-control > button {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
   border: 0;
+  padding: 0;
   border-radius: 50%;
   background: var(--text);
-  color: var(--bg);
+  color: #fff;
   box-shadow: none;
 }
-.product-shell .composer-send-control > button:disabled {
+html[data-design="orbit"] .product-shell .composer-send-control > button:disabled {
   opacity: 0.38;
   pointer-events: none;
 }
-.product-shell .composer-send-control > button:not(:disabled):hover {
-  background: var(--accent-hover);
-}
-.product-shell .composer-send-control > button svg {
+html[data-design="orbit"] .product-shell .composer-send-control > button svg {
   width: 18px;
   height: 18px;
 }
-@media (max-width: 600px) {
-  .product-shell .composer-send-control > button {
-    width: 44px;
-    height: 44px;
-  }
+html[data-design="orbit"] .product-shell .chat-attachment-picker .attachment-clip {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 8px;
+  border: 0;
+  border-radius: 10px;
 }
-.chat-response[data-streaming]::after {
-  content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-left: 4px;
-  vertical-align: middle;
-  border-radius: 50%;
-  background: var(--text);
-  animation: stream-breathe 1.4s ease-in-out infinite;
+html[data-design="orbit"] .product-shell .chat-attachment-picker .attachment-clip svg {
+  width: 18px;
+  height: 18px;
 }
-.chat-response[data-streaming] > :last-child {
-  animation: stream-appear 150ms ease;
+/* One reading measure and a quiet user bubble. */
+html[data-design="orbit"] .product-shell .messages {
+  overscroll-behavior-y: contain;
+  padding: 20px 0 28px;
+  scrollbar-gutter: stable;
+  scrollbar-color: #ccc transparent;
+}
+html[data-design="orbit"] .product-shell .message {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px 0;
+  border: 0;
+  background: transparent;
+}
+html[data-design="orbit"] .product-shell .message.assistant {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-design="orbit"] .product-shell .message.user {
+  display: block;
+  width: fit-content;
+  max-width: min(600px, 84%);
+  margin-left: auto;
+  margin-right: max(0px, calc((100% - 720px) / 2));
+  padding: 14px 19px;
+  border-radius: 20px 20px 5px 20px;
+  background: #f3f3f3;
+}
+html[data-design="orbit"] .product-shell .message.user .message-avatar {
+  display: none;
+}
+html[data-design="orbit"] .product-shell .message.user header {
+  font-size: 11px;
+  color: var(--muted);
+}
+html[data-design="orbit"] .product-shell .message :is(p, li) {
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--text);
+}
+html[data-design="orbit"] .product-shell .message :is(h1, h2, h3) {
+  font-weight: 600;
+  letter-spacing: -0.45px;
+  line-height: 1.35;
+}
+html[data-design="orbit"] .product-shell .message h1 {
+  font-size: 24px;
+}
+html[data-design="orbit"] .product-shell .message h2 {
+  font-size: 21px;
+}
+html[data-design="orbit"] .product-shell .message h3 {
+  font-size: 18px;
+}
+html[data-design="orbit"] .product-shell .chat-heading {
+  width: min(720px, 100%);
+  margin: auto;
+  border: 0;
+  padding: 8px 0;
+}
+html[data-design="orbit"] .product-shell .message .message-action {
+  width: 32px;
+  height: 32px;
+  padding: 8px;
+  border-radius: 9px;
+}
+html[data-design="orbit"] .product-shell .message .message-action svg {
+  width: 16px;
+  height: 16px;
 }
 .response-followups {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
-  margin-top: 12px;
+  gap: 8px;
+  margin-top: 14px;
 }
-.response-followups button {
-  display: inline-flex;
-  align-items: center;
-  gap: 16px;
-  font-size: 12px;
-  padding: 7px 11px;
-  border-radius: 99px;
+html[data-design="orbit"] .product-shell .response-followups button {
   border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 8px 12px;
   background: var(--bg);
   color: var(--muted);
+  font-size: 12px;
 }
-.response-followups button:hover {
-  background: var(--panel);
+html[data-design="orbit"] :is(.workspace-modes, .account-menu, .chat-canvas-menu) {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 7px;
+  background: #fffffff5;
+  box-shadow: var(--shadow-popover);
+  transform-origin: top left;
+}
+html[data-design="orbit"] .account-menu {
+  transform-origin: bottom left;
+}
+html[data-design="orbit"] :is(.workspace-modes, .account-menu) :is(button, a) {
+  min-height: 40px;
+  border-radius: 10px;
+}
+html[data-design="orbit"] [inert] {
+  pointer-events: none;
+}
+html[data-design="orbit"] :is(.workspace-modes, .account-menu) :is(button, a):hover {
+  background: var(--surface);
+}
+html[data-design="orbit"] .workspace-mode-menu[open] .brand-chevron {
+  transform: rotate(180deg);
+}
+.brand-chevron {
+  transition: transform 260ms var(--motion-ease);
+}
+html[data-design="orbit"] .product-shell .tool-workspace {
+  padding: 0 30px 32px;
+}
+html[data-design="orbit"] .product-shell .tool-workspace .topbar h1 {
   color: var(--text);
-  border-color: var(--line-strong);
+  font-size: 16px;
+  font-weight: 550;
+  letter-spacing: -0.3px;
 }
-.response-followups button span {
-  color: var(--muted);
+html[data-design="orbit"]
+  :is(.manager-work-panel, .project-proposal, .project-context, .project-facts > span) {
+  border-radius: var(--radius-container);
+  border-color: var(--line);
+  box-shadow: none;
 }
-@keyframes stream-breathe {
+/* Motion uses small transform/opacity changes, never a moving backdrop or intercepted wheel. */
+html[data-design="orbit"]
+  :is(
+    .sidebar-tool,
+    .new-project,
+    .message-action,
+    .turbo-toggle,
+    .chat-search-trigger,
+    .composer-send-control > button
+  ) {
+  transition:
+    transform 200ms var(--motion-ease),
+    background-color 140ms ease,
+    color 140ms ease,
+    opacity 140ms ease;
+}
+html[data-design="orbit"]
+  :is(
+    .sidebar-tool,
+    .new-project,
+    .message-action,
+    .turbo-toggle,
+    .chat-search-trigger,
+    .composer-send-control > button
+  ):active:not(:disabled) {
+  transform: scale(0.96);
+}
+html[data-design="orbit"] .chat-response[data-streaming]::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+  animation: orbit-breathe 1.4s ease-in-out infinite;
+}
+@keyframes orbit-breathe {
   50% {
-    opacity: 0.3;
+    opacity: 0.35;
     transform: scale(0.8);
   }
 }
-@keyframes stream-appear {
-  from {
-    opacity: 0.65;
+@media (max-width: 860px) {
+  :root {
+    --orbit-inset: 0px;
+    --orbit-gap: 0px;
   }
-  to {
-    opacity: 1;
+  html[data-design="orbit"] .product-shell .sidebar {
+    display: none;
+  }
+  html[data-design="orbit"] .product-shell .workspace,
+  html[data-design="orbit"] .product-shell[data-sidebar-collapsed] .workspace {
+    width: 100%;
+    margin: 0;
+    padding: 0 18px 90px;
+    min-height: 100dvh;
+    border-radius: 0;
+  }
+  html[data-design="orbit"] .product-shell .chat-workspace {
+    height: 100dvh;
+    min-height: 0;
+    padding-bottom: calc(78px + env(safe-area-inset-bottom));
+  }
+  html[data-design="orbit"] .product-shell .workspace:not(.chat-workspace):not(.tool-workspace) {
+    height: 100dvh;
+  }
+  html[data-design="orbit"] .product-shell .tool-workspace {
+    padding: 0 18px 90px;
+  }
+  html[data-design="orbit"] .product-shell .topbar {
+    min-height: 64px;
+  }
+  html[data-design="orbit"] .product-shell .hero,
+  html[data-design="orbit"] .product-shell .hero:has(h2:only-child) {
+    margin-top: clamp(40px, 13vh, 110px);
+  }
+  html[data-design="orbit"] .product-shell .mobile-nav {
+    left: 10px;
+    right: 10px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: auto;
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    background: #fffffff5;
+    box-shadow: var(--shadow-popover);
+    backdrop-filter: none;
+  }
+  html[data-design="orbit"] .product-shell .mobile-nav > button {
+    border-radius: 14px;
   }
 }
 @media (max-width: 600px) {
-  .product-shell .composer {
-    border-radius: 20px;
-    padding: 14px 12px 10px;
+  html[data-design="orbit"] .product-shell .workspace {
+    padding-left: 14px;
+    padding-right: 14px;
   }
-  .response-followups button {
-    min-height: 38px;
+  html[data-design="orbit"] .product-shell .composer {
+    padding: 14px 12px 10px;
+    border-radius: 22px;
+    margin-bottom: 4px;
+  }
+  html[data-design="orbit"] .product-shell .composer textarea {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  html[data-design="orbit"] .product-shell .composer-tools {
+    gap: 2px;
+  }
+  html[data-design="orbit"] .product-shell .message.user {
+    max-width: 94%;
+  }
+  html[data-design="orbit"] .product-shell .topbar.has-mode-switch {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  html[data-design="orbit"] .product-shell .chat-mode-switch button {
+    min-width: 78px;
+    padding: 7px 12px;
+  }
+}
+@media (pointer: coarse) {
+  html[data-design="orbit"] .product-shell .message .message-action {
+    width: 40px;
+    height: 40px;
+    flex-basis: 40px;
+  }
+  html[data-design="orbit"] .product-shell .composer-send-control > button {
+    width: 42px;
+    height: 42px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-response[data-streaming]::after,
-  .chat-response[data-streaming] > :last-child {
-    animation: none;
+  html[data-design="orbit"] *,
+  html[data-design="orbit"] *::before,
+  html[data-design="orbit"] *::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
   }
-  .brand-chevron,
-  .product-shell .composer {
-    transition: none;
+  html[data-design="orbit"]
+    :is(
+      .sidebar-tool,
+      .new-project,
+      .message-action,
+      .turbo-toggle,
+      .chat-search-trigger,
+      .composer-send-control > button
+    ):active:not(:disabled) {
+    transform: none;
   }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-design="orbit"] :is(.workspace-modes, .account-menu, .chat-canvas-menu, .mobile-nav) {
+    background: #fff;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more) {
+  :root {
+    --muted: #454545;
+    --line: #999;
+    --line-strong: #777;
+  }
+}
+html[data-design="orbit"] .product-shell.large-text .message :is(p, li),
+html[data-design="orbit"] .product-shell.large-text .composer textarea {
+  font-size: 17px;
+}
+html[data-design="orbit"] .product-shell.compact-navigation :is(.sidebar-tool, .project-item) {
+  min-height: 32px;
+  padding-top: 6px;
+  padding-bottom: 6px;
 }

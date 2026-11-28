@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useOrbitDetails } from "./ui/orbit-motion";
+import { useId, useRef, useState } from "react";
 import { WorkspaceIcon as Icon } from "./workspace-icons";
 import styles from "./workspace-navigation.module.css";
 import {
@@ -30,25 +31,7 @@ export function WorkspaceModeMenu({
   const ref = useRef<HTMLDetailsElement>(null);
   const id = useId();
   const mode = ["manager", "work", "code", "multi-agent"].includes(surface) ? surface : null;
-  useEffect(() => {
-    const closeOutside = (event: PointerEvent) => {
-      if (ref.current?.open && event.target instanceof Node && !ref.current.contains(event.target))
-        ref.current.open = false;
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && ref.current?.open) {
-        event.preventDefault();
-        ref.current.open = false;
-        ref.current.querySelector("summary")?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", closeOutside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOutside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, []);
+  const closeOrbitMenu = useOrbitDetails(ref);
   return (
     <details className="workspace-mode-menu" ref={ref}>
       <summary className="brand" aria-label="Режимы Kosmora" aria-controls={id}>
@@ -77,7 +60,7 @@ export function WorkspaceModeMenu({
             onClick={() => {
               onNavigate(item.id);
               if (ref.current) {
-                ref.current.open = false;
+                closeOrbitMenu();
                 ref.current.querySelector("summary")?.focus();
               }
             }}
@@ -104,26 +87,9 @@ export function AccountMenu({
 }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const id = useId();
-  useEffect(() => {
-    const closeOutside = (event: PointerEvent) => {
-      if (ref.current?.open && event.target instanceof Node && !ref.current.contains(event.target))
-        ref.current.open = false;
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && ref.current?.open) {
-        ref.current.open = false;
-        ref.current.querySelector("summary")?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", closeOutside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOutside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, []);
+  const closeOrbitMenu = useOrbitDetails(ref);
   const close = () => {
-    if (ref.current) ref.current.open = false;
+    closeOrbitMenu();
   };
   return (
     <details className="account-area" ref={ref}>

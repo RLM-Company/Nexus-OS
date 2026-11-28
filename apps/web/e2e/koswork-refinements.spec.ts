@@ -55,7 +55,9 @@ test("sidebar drag, keyboard, persistence and outlined unframed brand", async ({
   await page.mouse.up();
   await expect(handle).toHaveAttribute("aria-valuenow", "314");
   expect((await page.locator(".sidebar").boundingBox())!.width).toBe(314);
-  expect((await page.locator(".workspace").boundingBox())!.x).toBe(314);
+  const sidebar = (await page.locator(".sidebar").boundingBox())!;
+  // Orbit floats the panel 12px from the window and keeps an 8px content gap.
+  expect((await page.locator(".workspace").boundingBox())!.x).toBe(sidebar.x + sidebar.width + 8);
   await handle.focus();
   await handle.press("ArrowRight");
   await expect(handle).toHaveAttribute("aria-valuenow", "322");

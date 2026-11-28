@@ -6,7 +6,7 @@
 }
 .metrics > div {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   padding: 16px;
   min-width: 0;
   background: var(--bg);
@@ -76,7 +76,7 @@
   overflow: auto;
   max-height: 520px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
 }
 .scroll table {
   width: 100%;
@@ -130,7 +130,7 @@
   margin: auto;
   padding: 22px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-container);
   background: var(--bg);
   color: var(--text);
   box-shadow: var(--shadow-popover);

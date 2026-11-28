@@ -4,7 +4,7 @@
   margin: 0;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   color: inherit;
   background: var(--bg);
   position: absolute;
@@ -142,8 +142,8 @@
   margin-top: 24px;
   display: grid;
   gap: 12px;
-  border: 1px solid #777;
-  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   padding: 20px;
 }
 .studio h3,
