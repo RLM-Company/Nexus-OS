@@ -3,7 +3,7 @@
   "base_sha": "132e609d7c6c47b13097437e3b56fe2bb5187ed7",
   "instructions_branch": "team/local-completion-20261128",
   "integration_owner": "11_CODEX",
-  "status": "prepared",
+  "status": "in_progress",
   "dispatched": false,
   "execution": "owner_manual_dispatch",
   "deployment": "not_in_scope",
@@ -92,9 +92,24 @@
       "id": "11_CODEX",
       "scope": "developer_api_integration_then_speed",
       "instruction": "11_CODEX_API_INTEGRATION_RU.md",
-      "status": "prepared",
-      "head_sha": null,
-      "pr": null
+      "status": "in_progress",
+      "head_sha": "1249bad411fd063ad501d89b049083875b485899",
+      "pr": 708,
+      "branch": "completion/developer-api-20261128",
+      "dispatched": true,
+      "delivery": {
+        "scope": "durable developer API tasks, verified downloads and canonical task usage",
+        "fixture": "passed: external HTTP client and API tests; full DB suite 285",
+        "real_model": "passed: actual local server, glm-5.3-flash, three Work requests, verified 24-byte file; one earlier chat invocation returned 500",
+        "ci": "three checks passed; browser acceptance pending",
+        "proof": "https://github.com/RLM-Company/Nexus-OS/pull/708#issuecomment-7241870774"
+      },
+      "remaining": [
+        "outgoing durable webhooks",
+        "canonical developer chat and parallel-call usage",
+        "uploaded file reference binding",
+        "team intake and later speed measurements"
+      ]
     }
   ],
   "acceptance": {
@@ -103,5 +118,6 @@
     "owner_pc": "not_completed",
     "vps": "not_completed",
     "first_group": "not_run"
-  }
+  },
+  "updated_at": "2026-11-28T16:05:52.569Z"
 }
