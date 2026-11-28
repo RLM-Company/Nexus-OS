@@ -125,8 +125,10 @@ test("agent repair loop: runtime error returns to the agent, fixed version runs"
   ).toBeVisible({ timeout: 60000 });
 
   // The repaired result opens in the editor and runs without the error.
-  await page.getByRole("button", { name: "Открыть игру в редакторе", exact: true }).click();
-  await expect(code).toHaveValue(/game.onUpdate/);
+  const tasks = page.getByLabel("Задачи создания игр");
+  await tasks.getByRole("combobox", { name: "Сохранённые задачи" }).selectOption({ index: 0 });
+  await tasks.getByRole("button", { name: "Открыть игру в редакторе", exact: true }).click();
+  await expect(code).toHaveValue(/game.onUpdate/, { timeout: 30000 });
   await canvas.getByRole("button", { name: "Запустить игру", exact: true }).click();
   await expect(frame.locator("#game-status")).toHaveText("Игра запущена");
   await expect(frame.getByRole("list", { name: "Консоль игры" })).toContainText(
