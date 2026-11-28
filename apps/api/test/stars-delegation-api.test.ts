@@ -40,9 +40,9 @@ const setup = async () => {
     projects: new ProjectStore(db.sqlite),
     orgStore: new StarsOrgStore(db.sqlite),
     dag: {
-      create: (owner: string, _actor: string, _owner: string, input: never) =>
-        dagStore.create(project.id, owner, owner, input),
-      get: (id: string, owner: string) => dagStore.get(id, owner),
+      create: (projectId: string, owner: string, actor: string, input: never) =>
+        dagStore.create(projectId, owner, actor, input),
+      get: (id: string, owner: string, projectId: string) => dagStore.get(id, owner),
       control: (id: string, owner: string) =>
         dagStore.save(dagStore.get(id, owner)!, "run_plan accepted"),
       advance: () => undefined

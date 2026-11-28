@@ -109,7 +109,7 @@ export type StarsMissionEvent =
       type: "resolve";
       actor: string;
       decision: string;
-      chosen_from: string | null;
+      chosen_from?: string | null;
       expected_version?: number;
     }
   | { type: "accept"; actor: string; expected_version?: number }
