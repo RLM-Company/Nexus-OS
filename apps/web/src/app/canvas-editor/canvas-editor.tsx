@@ -26,6 +26,7 @@ import { GameSourceEditor } from "../games/game-source-editor";
 import { GameSourcePreview } from "../games/game-source-preview";
 import { bindGameDiagnostic, type GameDiagnosticState } from "../games/game-error-diagnostic";
 import { SiteProjectPanel } from "../sites/site-project-panel";
+import { siteProjectFromDocument } from "../sites/site-project-compose";
 import { ShiningText, SystemMessage } from "../ui/kosmora-controls";
 
 type Full = { artifact: CanvasArtifact; revision: CanvasRevision };
@@ -1051,6 +1052,33 @@ function ScopedCanvasEditor({
                     setDraft((d) => ({ ...d, content: value }));
                   }}
                 />
+              )}
+              {sitePreview && draft.format === "html" && (
+                <div className={styles.conflict} aria-label="Адресный проект сайта">
+                  <strong>Адресный проект сайта</strong>
+                  <p>
+                    Преобразуйте страницу в адресный проект: каждый прямой раздел документа станет
+                    отдельным разделом, который можно менять по одному, а остальные останутся без
+                    изменений.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={working || loading}
+                    onClick={() => {
+                      try {
+                        const project = siteProjectFromDocument(draft.title, draft.content);
+                        setDraft((d) => ({ ...d, format: "code", content: project }));
+                        setNotice(
+                          "Страница преобразована в адресный проект. Правьте разделы в панели справа."
+                        );
+                      } catch {
+                        setError("Не удалось преобразовать страницу: документ не прошёл проверку.");
+                      }
+                    }}
+                  >
+                    Преобразовать в адресный проект
+                  </button>
+                </div>
               )}
               {sitePreview && draft.format === "html" && (
                 <SiteImageImport

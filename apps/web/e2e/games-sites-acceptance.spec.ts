@@ -32,7 +32,7 @@ async function openSiteEditor(page: Page, request: APIRequestContext) {
   await page.getByRole("button", { name: "Открыть сайт в редакторе", exact: true }).click();
   const canvas = page.getByRole("region", { name: "Редактор Canvas", exact: true });
   await expect(canvas.getByRole("textbox", { name: "Содержимое", exact: true })).toBeEnabled();
-  return { id, canvas, panel: page.getByLabel("Адресные разделы сайта") };
+  return { id, canvas, compose: canvas.getByLabel("Адресный проект сайта") };
 }
 
 test("site project: one addressable section changes, export is publication state, offline reopen works", async ({
@@ -40,9 +40,13 @@ test("site project: one addressable section changes, export is publication state
   request,
   browser
 }, testInfo) => {
-  const { canvas, panel } = await openSiteEditor(page, request);
+  const { canvas, compose } = await openSiteEditor(page, request);
 
-  // One addressable section changes; the stored document follows the panel.
+  // The generated page becomes the addressable project; the panel edits sections.
+  await compose
+    .getByRole("button", { name: "Преобразовать в адресный проект", exact: true })
+    .click();
+  const panel = page.getByLabel("Адресные разделы сайта");
   await expect(panel.getByText("Разделы сайта")).toBeVisible();
   const section = panel.getByLabel("Разметка раздела");
   await section.fill("<p>Обновлённый раздел сайта</p>");
@@ -134,7 +138,12 @@ test("corrupted resource is refused without overwriting the stored site project"
   page,
   request
 }) => {
-  const { panel } = await openSiteEditor(page, request);
+  const { compose } = await openSiteEditor(page, request);
+  await compose
+    .getByRole("button", { name: "Преобразовать в адресный проект", exact: true })
+    .click();
+  const panel = page.getByLabel("Адресные разделы сайта");
+  await expect(panel.getByText("Разделы сайта")).toBeVisible();
   await panel.getByLabel("Имя ресурса (png/jpg/webp/txt)").fill("broken.png");
   await panel.getByLabel("Данные в base64").fill("!!not-base64!!");
   await panel.getByRole("button", { name: "Добавить или заменить ресурс", exact: true }).click();
