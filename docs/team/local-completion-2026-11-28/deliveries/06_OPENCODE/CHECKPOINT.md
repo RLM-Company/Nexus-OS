@@ -3,7 +3,7 @@
 База: `main` `132e609d7c6c47b13097437e3b56fe2bb5187ed7`
 Ветка: `completion/games-sites-20261128`
 PR: [#711](https://github.com/RLM-Company/Nexus-OS/pull/711)
-Head: `6a71c389` (последний push)
+Head: `dfb90416` (последний push)
 Worktree: `C:/Users/Александр/.local/share/opencode/worktree/9ff80c/games-sites-completion-20261128`
 
 ## Коммиты сессии
@@ -31,7 +31,7 @@ pnpm --filter @cosmora/web exec vitest run src/app/games src/app/sites   # 49/49
 pnpm --filter @cosmora/web exec tsc --noEmit                             # exit 0
 ```
 
-CI: PR #711, головной SHA `68817efc…6a71c389` — проверяется интегратором;
+CI: PR #711, головной SHA `91f85cc7…dfb90416` — проверяется интегратором;
 identity-tests pass на момент записи.
 
 ## Как запустить пользовательский путь
