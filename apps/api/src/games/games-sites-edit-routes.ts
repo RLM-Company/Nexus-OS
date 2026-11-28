@@ -101,11 +101,9 @@ export function registerGameSiteEditRoutes(
     error: unknown
   ) => {
     if (error instanceof CanvasConflictError)
-      return reply
-        .code(409)
-        .send({
-          error: { code: "PROJECT_VERSION_CONFLICT", currentVersion: error.currentVersion }
-        });
+      return reply.code(409).send({
+        error: { code: "PROJECT_VERSION_CONFLICT", currentVersion: error.currentVersion }
+      });
     if (error instanceof CanvasLimitError)
       return reply.code(/FENCED|CONFLICT/.test(error.code) ? 409 : 413).send({
         error: { code: error.code }
