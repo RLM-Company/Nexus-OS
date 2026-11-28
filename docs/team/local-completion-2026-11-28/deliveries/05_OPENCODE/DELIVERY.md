@@ -3,8 +3,9 @@
 ## Точные SHA
 
 - base: `132e609d7c6c47b13097437e3b56fe2bb5187ed7`
-- head: (заполняется при PR)
+- head: `146eb98cc7a4de29aa56962273cd96ac7852f7f0`
 - branch: `completion/koscode-20261128`
+- PR: https://github.com/RLM-Company/Nexus-OS/pull/713
 - worktree: `C:\Users\Александр\Documents\Codex\2026-11-28\kosmora-oc5-koscode-completion`
 
 ## Коммиты
