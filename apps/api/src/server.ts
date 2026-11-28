@@ -102,6 +102,8 @@ import { OwnerSkillPrivacyAdapter } from "./owner-skill-privacy.js";
 import { EmailChangePrivacyAdapter } from "./email-change-privacy.js";
 import { canvasPrivacyAdapter } from "./canvas/canvas-privacy.js";
 import { ProjectAutomationStore } from "@cosmora/db";
+import { AutomationScheduler } from "./automation-scheduler.js";
+import { AutomationRunner } from "./automation-runner.js";
 import { PayStore } from "@cosmora/db";
 import { LocalMemoryRanker } from "./semantic-memory/local-ranker.js";
 import { SemanticHistoryIndex } from "./semantic-memory/index-service.js";
@@ -116,6 +118,7 @@ let semanticIndex: SemanticHistoryIndex | undefined;
 let managerBackgroundCoordinator: ManagerBackgroundRunCoordinator | undefined;
 let generalChatBackgroundCoordinator: GeneralChatBackgroundRunCoordinator | undefined;
 let managerWorkCoordinator: ManagerWorkCoordinator | undefined;
+let automationScheduler: AutomationScheduler | undefined;
 let shuttingDown = false;
 let researchCoordinator: ResearchCoordinator | null = null;
 const stopResearchCoordinator = (): Promise<void> | undefined => researchCoordinator?.stop();
@@ -136,6 +139,7 @@ const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
     managerBackgroundCoordinator?.stop(),
     generalChatBackgroundCoordinator?.stop(),
     managerWorkCoordinator?.stop(),
+    automationScheduler?.stop(),
     stopResearchCoordinator()
   ]);
   await app.close();
@@ -337,6 +341,7 @@ try {
   const agentInstanceStore = new AgentInstanceStore(database.sqlite, {
     delegationValidator: validateAgentDelegation
   });
+  const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
     mcpDiscovery: configuredMcpDiscovery(process.env),
     scheduledDispatchStore,
@@ -430,7 +435,7 @@ try {
     projectStore,
     demoManagerStore,
     managerWorkStore,
-    starsMissionStore: new StarsMissionStore(database.sqlite),
+    starsMissionStore,
     starsOrgStore: new StarsOrgStore(database.sqlite),
     projectAutomationStore: new ProjectAutomationStore(database.sqlite),
     // Merchant activation is a separate release. This integration exposes read-only accounting and a disabled checkout.
@@ -511,11 +516,28 @@ try {
   managerWorkCoordinator.start();
   managerBackgroundCoordinator.start();
   generalChatBackgroundCoordinator.start();
+  automationScheduler = new AutomationScheduler({
+    store: automationStore,
+    runner: new AutomationRunner({
+      store: automationStore,
+      workflows: managerWorkStore,
+      coordinator: managerWorkCoordinator,
+      projects: projectStore,
+      stars: starsMissionStore
+    }),
+    coordinator: managerWorkCoordinator,
+    logger: app.log,
+    ...(process.env.KOSMORA_AUTOMATION_TICK_MS
+      ? { intervalMs: Number(process.env.KOSMORA_AUTOMATION_TICK_MS) }
+      : {})
+  });
+  automationScheduler.start();
 } catch (error) {
   await Promise.all([
     managerBackgroundCoordinator?.stop(),
     generalChatBackgroundCoordinator?.stop(),
     managerWorkCoordinator?.stop(),
+    automationScheduler?.stop(),
     stopResearchCoordinator()
   ]);
   if (app) {
