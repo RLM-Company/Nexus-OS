@@ -20,19 +20,19 @@
   width: 100%;
   padding: 8px;
   border: 1px solid #bbb;
-  border-radius: 8px;
-  color: #222;
-  background: #fff;
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--bg);
   font: inherit;
 }
 .folders button,
 .panel button,
 .transfer button {
   padding: 6px 10px;
-  border: 1px solid #ddd;
-  border-radius: 8px;
-  color: #222;
-  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--bg);
   cursor: pointer;
   font: inherit;
   margin: 3px;
@@ -57,8 +57,8 @@
 .panel {
   margin: 12px auto;
   padding: 20px;
-  border: 1px solid #ddd;
-  border-radius: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   width: min(760px, 96%);
   font-size: 13px;
   max-height: min(52dvh, 520px);
@@ -71,9 +71,9 @@
   width: fit-content;
   margin: 8px 24px;
   padding: 7px 12px;
-  border: 1px solid #ddd;
-  border-radius: 10px;
-  background: #fafafa;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--panel);
   color: #444;
   font: inherit;
   font-size: 12px;
@@ -96,7 +96,7 @@
 }
 .panel p {
   line-height: 1.6;
-  color: #666;
+  color: var(--muted);
 }
 .messageList {
   max-height: 240px;

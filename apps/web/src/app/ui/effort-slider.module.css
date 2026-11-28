@@ -30,7 +30,7 @@
 }
 .slider input::-webkit-slider-runnable-track {
   height: 8px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: linear-gradient(
     to right,
     var(--text) 0 var(--effort-fill),
@@ -52,7 +52,7 @@
 }
 .slider input::-moz-range-track {
   height: 8px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: var(--line);
 }
 .slider input::-moz-range-progress {
@@ -70,7 +70,7 @@
 .slider input:focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
 }
 .slider input:disabled {
   opacity: 0.4;

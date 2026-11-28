@@ -4,7 +4,7 @@
   margin: auto;
   padding: 22px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--radius-container);
   color: var(--text);
   background: var(--bg);
   overflow: auto;
@@ -50,7 +50,7 @@
     width: calc(100vw - 12px);
     padding: 12px;
     max-height: 96dvh;
-    border-radius: 12px;
+    border-radius: var(--radius-md);
   }
   .header {
     top: -12px;

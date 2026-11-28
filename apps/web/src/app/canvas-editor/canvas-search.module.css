@@ -1,6 +1,6 @@
 .search {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--panel);
   padding: 8px 10px;
   margin: 0 0 10px;

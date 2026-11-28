@@ -6,7 +6,7 @@
   min-width: 0;
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   box-shadow: 0 4px 14px #00000008;
 }
 
@@ -20,7 +20,7 @@
   min-height: 54px;
   padding: 9px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text);
   font: inherit;

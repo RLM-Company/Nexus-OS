@@ -13,8 +13,8 @@
 .scenePanel {
   min-width: 0;
   padding: 12px;
-  border: 1px solid var(--line, #ddd);
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
   background: var(--surface, #fafafa);
 }
 .assetRow {
@@ -44,8 +44,8 @@
   padding: 7px 10px;
   color: inherit;
   background: var(--bg, #fff);
-  border: 1px solid var(--line, #ddd);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
 }
 .tabs button[aria-pressed="true"] {
   background: var(--surface-hover, #eee);
@@ -63,8 +63,8 @@
   padding: 14px;
   color: inherit;
   background: var(--bg, #fff);
-  border: 1px solid var(--line, #ddd);
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
   font:
     12px/1.7 ui-monospace,
     monospace;
