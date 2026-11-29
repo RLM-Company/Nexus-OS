@@ -257,7 +257,12 @@ test("native service search is explicit, escapes supplier text and fits mobile",
   await expect(page.getByLabel("Сообщение Kosmora", { exact: true })).toHaveValue(
     /Проанализируй приложенный результат/
   );
-  await expect(page.getByText("integration-search.json", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Прикреплённые файлы", exact: true }).getByRole("listitem")
+  ).toContainText("integration-search.json");
+  await expect(
+    page.getByRole("button", { name: "Удалить integration-search.json", exact: true })
+  ).toBeVisible();
   expect(calls).toBe(1);
 });
 
