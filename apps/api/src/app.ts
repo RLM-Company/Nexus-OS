@@ -247,6 +247,7 @@ import { registerMediaRoutes } from "./media/media-routes.js";
 import { registerCanvasRoutes } from "./canvas/canvas-routes.js";
 import type { CanvasArtifactStore } from "@cosmora/db";
 import type { MediaService } from "./media/media-service.js";
+import type { GoogleMailCalendarService } from "./cloud-storage/google-mail-calendar-service.js";
 
 export interface AppDependencies {
   mcpDiscovery?: McpDiscovery | undefined;
@@ -255,6 +256,8 @@ export interface AppDependencies {
   googleDrive?: GoogleDriveRuntime;
   /** Owner-approved HTTP connector transport; injected by the server, never from descriptors. */
   httpConnectorTransport?: ConnectorTransport;
+  /** Real Gmail/Calendar OAuth service runtime; injected only when env-configured. */
+  googleServices?: GoogleMailCalendarService;
   /** Fixture-only Calendar/Mail transports for controlled test contours. */
   fixtureServiceAdapters?: {
     transports: Record<string, ConnectorTransport>;
@@ -911,7 +914,9 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.googleDrive,
     dependencies.httpConnectorTransport,
     dependencies.githubIntegration,
-    dependencies.fixtureServiceAdapters
+    dependencies.fixtureServiceAdapters,
+    dependencies.googleServices,
+    dependencies.automationStore
   );
   if (dependencies.projectStore) registerApexRoutes(app, dependencies.projectStore, identityFor);
   if (dependencies.payStore)
