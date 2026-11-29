@@ -579,76 +579,80 @@ export class ManagerWorkStore {
   }
 
   recover(): number {
-    const states = (
-      this.sqlite
-        .prepare(
-          "SELECT state_json FROM manager_work WHERE json_extract(state_json, '$.status') = 'running'"
+    const candidates = this.sqlite
+      .prepare(
+        "SELECT id, owner_id, version FROM manager_work WHERE json_extract(state_json, '$.status') = 'running'"
+      )
+      .all() as { id: string; owner_id: string; version: number }[];
+    let recovered = 0;
+    for (const candidate of candidates) {
+      const changed = this.transaction(() => {
+        const state = this.get(candidate.id, candidate.owner_id);
+        // Another worker or owner may already have advanced this work since startup
+        // took its snapshot. Do not overwrite it or abort recovery for later rows.
+        if (
+          state?.status !== "running" ||
+          state.version !== candidate.version ||
+          !this.ownerWritable(state.owner_id)
         )
-        .all() as { state_json: string }[]
-    )
-      .map((row) => JSON.parse(row.state_json) as ManagerWork)
-      // Privacy recovery owns fenced records. Do not mutate them or prevent
-      // unrelated owners from recovering after a process restart.
-      .filter((state) => this.ownerWritable(state.owner_id));
-    for (const state of states) {
-      // Publication commits files and immutable version flags together. A crash
-      // after that commit may leave the work running; finish from durable proof,
-      // without invoking the tool again or restoring any policy grant.
-      const published =
-        state.stage === "publish" &&
-        state.draft?.files.length &&
-        state.draft.files.every((file) => {
-          const record = this.sqlite
-            .prepare(
-              "SELECT f.content, a.sha256, a.bytes FROM manager_work_files f JOIN work_artifact_versions a ON a.work_id = f.execution_id AND a.name = f.name WHERE f.execution_id = ? AND f.name = ? AND a.project_id = ? AND a.published = 1 AND a.content = f.content"
-            )
-            .get(state.id, file.name, state.project_id) as
-            { content: string; sha256: string; bytes: number } | undefined;
-          return (
-            record?.content === file.content &&
-            record.bytes === Buffer.byteLength(file.content, "utf8") &&
-            record.sha256 === createHash("sha256").update(file.content, "utf8").digest("hex")
-          );
-        });
-      if (published) {
-        state.status = "completed";
-        state.stage = "done";
-        state.inflight_run_id = null;
-        state.error_code = null;
-        if (state.task_graph) {
-          for (const task of state.task_graph.tasks)
-            if (task.stage === "publish") task.status = "completed";
-          state.task_graph.completed = state.task_graph.total;
-          state.task_graph.waiting_decision = null;
-          state.task_graph.next_task_id = null;
-        }
-        this.transaction(() =>
+          return false;
+        // Publication commits files and immutable version flags together. A crash
+        // after that commit may leave the work running; finish from durable proof,
+        // without invoking the tool again or restoring any policy grant.
+        const published =
+          state.stage === "publish" &&
+          state.draft?.files.length &&
+          state.draft.files.every((file) => {
+            const record = this.sqlite
+              .prepare(
+                "SELECT f.content, a.sha256, a.bytes FROM manager_work_files f JOIN work_artifact_versions a ON a.work_id = f.execution_id AND a.name = f.name WHERE f.execution_id = ? AND f.name = ? AND a.project_id = ? AND a.published = 1 AND a.content = f.content"
+              )
+              .get(state.id, file.name, state.project_id) as
+              { content: string; sha256: string; bytes: number } | undefined;
+            return (
+              record?.content === file.content &&
+              record.bytes === Buffer.byteLength(file.content, "utf8") &&
+              record.sha256 === createHash("sha256").update(file.content, "utf8").digest("hex")
+            );
+          });
+        if (published) {
+          state.status = "completed";
+          state.stage = "done";
+          state.inflight_run_id = null;
+          state.error_code = null;
+          if (state.task_graph) {
+            for (const task of state.task_graph.tasks)
+              if (task.stage === "publish") task.status = "completed";
+            state.task_graph.completed = state.task_graph.total;
+            state.task_graph.waiting_decision = null;
+            state.task_graph.next_task_id = null;
+          }
           this.persist(
             state,
             "Завершено по подтверждённым сохранённым файлам; повтор не выполнялся",
             { includeDraft: false }
-          )
-        );
-        continue;
-      }
-      // An interrupted provider/tool operation must never be submitted twice.
-      state.status = state.inflight_run_id || state.stage === "publish" ? "failed" : "paused";
-      state.error_code = state.status === "failed" ? "RECOVERY_REQUIRED" : null;
-      if (state.task_graph) {
-        for (const task of state.task_graph.tasks) {
-          if (task.stage === state.stage && task.status === "running")
-            task.status = state.status === "failed" ? "failed" : "waiting";
+          );
+          return true;
         }
-        state.task_graph.waiting_decision = state.status === "failed" ? "recovery" : "resume";
-        state.task_graph.next_task_id =
-          state.status === "failed" ? null : state.id + ":" + state.stage;
-      }
-      this.transaction(() =>
+        // An interrupted provider/tool operation must never be submitted twice.
+        state.status = state.inflight_run_id || state.stage === "publish" ? "failed" : "paused";
+        state.error_code = state.status === "failed" ? "RECOVERY_REQUIRED" : null;
+        if (state.task_graph) {
+          for (const task of state.task_graph.tasks) {
+            if (task.stage === state.stage && task.status === "running")
+              task.status = state.status === "failed" ? "failed" : "waiting";
+          }
+          state.task_graph.waiting_decision = state.status === "failed" ? "recovery" : "resume";
+          state.task_graph.next_task_id =
+            state.status === "failed" ? null : state.id + ":" + state.stage;
+        }
         this.persist(state, "Процесс был прерван; автоматический повтор отключён", {
           includeDraft: false
-        })
-      );
+        });
+        return true;
+      });
+      if (changed) recovered++;
     }
-    return states.length;
+    return recovered;
   }
 }

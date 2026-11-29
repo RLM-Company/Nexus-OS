@@ -109,3 +109,14 @@ export function clearNewChatRetry(): void {
     // The fresh composer remains usable with storage disabled.
   }
 }
+
+/** Translate exactly the three composer POST routes, never an arbitrary URL. */
+export function chatSendReceiptUrl(path: string, id: string): string | null {
+  const receipt = encodeURIComponent(id);
+  if (path === "/api/v1/chats") return `/api/v1/chat-send-receipts/${receipt}`;
+  const chat = /^\/api\/v1\/chats\/([^/?#]+)\/messages$/u.exec(path);
+  if (chat) return `/api/v1/chat-send-receipts/${receipt}?chat_id=${chat[1]}`;
+  const project = /^\/api\/v1\/projects\/([^/?#]+)\/messages$/u.exec(path);
+  if (project) return `/api/v1/projects/${project[1]}/send-receipts/${receipt}`;
+  return null;
+}

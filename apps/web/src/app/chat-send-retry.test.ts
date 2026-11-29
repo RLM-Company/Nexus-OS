@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   chatSendRetryKey,
+  chatSendReceiptUrl,
   clearChatSendRetry,
   clearNewChatRetry,
   readChatSendRetry,
@@ -74,4 +75,15 @@ describe("tab-scoped chat send retries", () => {
     expect(readChatSendRetry(keys[1]!)).toBe("request-1");
     expect(readChatSendRetry(keys[15]!)).toBe("request-15");
   });
+});
+
+it("uses only read-only receipt paths for the three supported composer routes", () => {
+  expect(chatSendReceiptUrl("/api/v1/chats", "id-1")).toBe("/api/v1/chat-send-receipts/id-1");
+  expect(chatSendReceiptUrl("/api/v1/chats/chat-1/messages", "id-1")).toBe(
+    "/api/v1/chat-send-receipts/id-1?chat_id=chat-1"
+  );
+  expect(chatSendReceiptUrl("/api/v1/projects/project-1/messages", "id-1")).toBe(
+    "/api/v1/projects/project-1/send-receipts/id-1"
+  );
+  expect(chatSendReceiptUrl("/api/v1/other", "id-1")).toBeNull();
 });

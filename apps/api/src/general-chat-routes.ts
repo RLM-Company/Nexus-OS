@@ -10,6 +10,7 @@ import {
 import { TypeBoxValidatorCompiler, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import {
   ApiErrorSchema,
+  EntityIdSchema,
   ChatMemorySchema,
   UpdateChatMemorySchema,
   CreateChatBranchSchema,
@@ -103,7 +104,7 @@ const error = (
 });
 
 const acceptedResponse = (
-  accepted: NonNullable<ReturnType<GeneralChatStore["createMessage"]>>
+  accepted: NonNullable<ReturnType<GeneralChatStore["findByClientMessageId"]>>
 ): GeneralChatMessageAcceptedResponse => ({
   chat: accepted.chat,
   user_message: accepted.userMessage,
@@ -557,6 +558,35 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
         throw cause;
       }
       return reply.status(accepted.duplicate ? 200 : 201).send(acceptedResponse(accepted));
+    }
+  );
+
+  app.get(
+    "/api/v1/chat-send-receipts/:clientMessageId",
+    {
+      schema: {
+        params: Type.Object({
+          clientMessageId: EntityIdSchema
+        }),
+        querystring: Type.Object(
+          { chat_id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })) },
+          { additionalProperties: false }
+        ),
+        response: { 200: GeneralChatMessageAcceptedResponseSchema, 404: ApiErrorSchema }
+      }
+    },
+    async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const receipt = options.store.findByClientMessageId(
+        request.params.clientMessageId,
+        options.identityFor(request).owner_id
+      );
+      if (!receipt || (request.query.chat_id && receipt.chat.id !== request.query.chat_id)) {
+        return reply
+          .status(404)
+          .send(error(request.id, "CHAT_SEND_RECEIPT_NOT_FOUND", "Send receipt not found"));
+      }
+      return acceptedResponse(receipt);
     }
   );
 

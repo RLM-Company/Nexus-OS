@@ -47,9 +47,11 @@ import {
 } from "./composer-draft-storage";
 import { restoredRunState, type TerminalRunObservation } from "./restored-run-state";
 import { recoverableRunDraft } from "./recoverable-run-draft";
+import { createChatStreamReplay } from "./chat-stream-replay";
 import { useLiveComposerText } from "./use-live-composer-text";
 import {
   chatSendRetryKey,
+  chatSendReceiptUrl,
   clearChatSendRetry,
   clearNewChatRetry,
   readChatSendRetry,
@@ -395,6 +397,12 @@ const safeApiErrorMessage = (status: number): string => {
   return "Не удалось выполнить запрос. Проверьте данные и повторите попытку.";
 };
 
+class ConsoleApiError extends Error {
+  constructor(readonly status: number) {
+    super(safeApiErrorMessage(status));
+  }
+}
+
 const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
   const headers = new Headers(init?.headers);
   if (init?.body !== undefined && init.body !== null && !headers.has("content-type")) {
@@ -404,7 +412,7 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
     ...init,
     headers
   });
-  if (!response.ok) throw new Error(safeApiErrorMessage(response.status));
+  if (!response.ok) throw new ConsoleApiError(response.status);
   return (await response.json()) as T;
 };
 
@@ -1489,12 +1497,15 @@ export default function Home() {
       streamRef.current = source;
       let assistantId: string | null = null;
       let finished = false;
-      let streamContent = "";
+      const replay = createChatStreamReplay();
       const isCurrent = (): boolean =>
         epoch === viewEpochRef.current && streamRef.current === source;
 
       source.onopen = () => {
-        if (isCurrent()) setError(null);
+        if (isCurrent()) {
+          replay.reopen();
+          setError(null);
+        }
       };
 
       const closeSource = (): void => {
@@ -1530,13 +1541,14 @@ export default function Home() {
 
       source.addEventListener("message.delta", (raw) => {
         if (!isCurrent()) return;
-        setRunPhase("streaming");
         const event = JSON.parse(String(raw.data)) as {
-          data: { message_id: string; seq: number; delta: string };
+          data: { run_id: string; message_id: string; seq: number; delta: string };
         };
+        if (event.data.run_id !== accepted.run_id) return;
+        const content = replay.accept(event.data.message_id, event.data.seq, event.data.delta);
+        if (content === null) return;
         assistantId = event.data.message_id;
-        streamContent = event.data.seq === 0 ? event.data.delta : streamContent + event.data.delta;
-        const content = streamContent;
+        setRunPhase("streaming");
         setMessages((current) =>
           current.map((message) =>
             message.id === event.data.message_id
@@ -1630,12 +1642,15 @@ export default function Home() {
       const source = new EventSource(streamUrl);
       streamRef.current = source;
       let assistantId: string | null = null;
-      let streamContent = "";
+      const replay = createChatStreamReplay();
       let finished = false;
       const isCurrent = (): boolean =>
         epoch === viewEpochRef.current && streamRef.current === source;
       source.onopen = () => {
-        if (isCurrent()) setError(null);
+        if (isCurrent()) {
+          replay.reopen();
+          setError(null);
+        }
       };
       const closeSource = (): void => {
         source.close();
@@ -1673,19 +1688,20 @@ export default function Home() {
       });
       source.addEventListener("message.delta", (raw) => {
         if (!isCurrent()) return;
-        setRunPhase("streaming");
         const event = JSON.parse(String(raw.data)) as {
-          data: { message_id: string; seq: number; delta: string };
+          data: { run_id: string; message_id: string; seq: number; delta: string };
         };
+        if (event.data.run_id !== accepted.run_id) return;
+        const content = replay.accept(event.data.message_id, event.data.seq, event.data.delta);
+        if (content === null) return;
         assistantId = event.data.message_id;
-        streamContent = event.data.seq === 0 ? event.data.delta : streamContent + event.data.delta;
+        setRunPhase("streaming");
         updateMessages((current) =>
           current.map((message) =>
             message.id === event.data.message_id
               ? {
                   ...message,
-                  content:
-                    streamContent.length >= message.content.length ? streamContent : message.content
+                  content: content.length >= message.content.length ? content : message.content
                 }
               : message
           )
@@ -2039,10 +2055,31 @@ export default function Home() {
         clientId();
       pendingChatSendRef.current = { path, payload, id };
       if (key) saveChatSendRetry(key, id);
-      const accepted = await api<T>(path, {
-        method: "POST",
-        body: JSON.stringify({ ...body, client_message_id: id })
-      });
+      let accepted: T;
+      try {
+        accepted = await api<T>(path, {
+          method: "POST",
+          body: JSON.stringify({ ...body, client_message_id: id })
+        });
+      } catch (cause) {
+        // Never repeat a POST silently. Ask the server whether it committed this ID;
+        // a missing receipt does not prove an in-flight POST will never commit.
+        const receipt = chatSendReceiptUrl(path, id);
+        if (
+          !receipt ||
+          submittedEpoch !== viewEpochRef.current ||
+          (cause instanceof ConsoleApiError && cause.status < 500)
+        )
+          throw cause;
+        try {
+          accepted = await api<T>(receipt, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(3000)
+          });
+        } catch {
+          throw cause;
+        }
+      }
       pendingChatSendRef.current = null;
       if (key) clearChatSendRetry(key.scope, id);
       return accepted;

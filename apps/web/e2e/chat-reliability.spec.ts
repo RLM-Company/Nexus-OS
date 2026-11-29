@@ -422,6 +422,8 @@ for (const kind of ["personal", "project"] as const)
     }
     const posts: unknown[] = [];
     const statuses: number[] = [];
+    await page.route("**/send-receipts/*", (route) => route.abort("connectionreset"));
+    await page.route("**/chat-send-receipts/*", (route) => route.abort("connectionreset"));
     await page.route(
       projectId ? `**/api/v1/projects/${projectId}/messages` : "**/api/v1/chats",
       async (route) => {
@@ -474,6 +476,7 @@ test("two uncertain sends remain independently retryable after navigation and re
   page,
   request
 }) => {
+  await page.route("**/chat-send-receipts/*", (route) => route.abort("connectionreset"));
   const createChat = async (initialMessage: string, content: string) => {
     const response = await request.post("/api/v1/chats", {
       data: { initial_message: initialMessage, client_message_id: crypto.randomUUID() }
@@ -895,4 +898,28 @@ test("a spoken request survives reload before the server acknowledgement", async
   expect(posts[1]).toEqual(posts[0]);
   await expect(page.locator(".message.user").filter({ hasText: transcript })).toHaveCount(1);
   await expect(editor).toHaveValue("");
+});
+
+test("reconciles an accepted new chat after losing the POST response without resending", async ({
+  page
+}) => {
+  let sends = 0;
+  await page.route("**/api/v1/chats", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    sends++;
+    const accepted = await route.fetch();
+    expect(accepted.status()).toBe(201);
+    await route.abort("connectionreset");
+  });
+  await page.goto("/");
+  const editor = page.getByLabel("Сообщение Kosmora");
+  await editor.fill("Восстанови подтверждение без повтора запроса");
+  const receipt = page.waitForResponse((r) => r.url().includes("/api/v1/chat-send-receipts/"));
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  expect((await receipt).status()).toBe(200);
+  await expect(page.getByRole("status")).toHaveText(/Ответ получен/);
+  await expect(editor).toHaveValue("");
+  await expect(page.locator(".message.user")).toHaveCount(1);
+  await expect(page.locator(".message.assistant")).toHaveCount(1);
+  expect(sends).toBe(1);
 });
