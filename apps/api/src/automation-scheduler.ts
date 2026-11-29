@@ -1,0 +1,179 @@
+import type { FastifyBaseLogger } from "fastify";
+import type { AutomationStore } from "@cosmora/db";
+import type { AutomationRunner } from "./automation-runner.js";
+import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
+
+export interface AutomationSchedulerOptions {
+  store: AutomationStore;
+  runner: AutomationRunner;
+  coordinator: ManagerWorkCoordinator;
+  logger?: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
+  /** Server tick cadence in ms. 0 disables the timer entirely. */
+  intervalMs?: number;
+  /** Lease owner label for claims made by this process. Distinct per process,
+   * so two server instances can work the same queue safely via CAS. */
+  leaseOwner?: string;
+  now?: () => string;
+}
+
+export type AutomationTickSummary = {
+  collected: number;
+  started: number;
+  resumed: number;
+  recovered: number;
+  errors: string[];
+};
+
+const positive = (value: number | undefined, fallback: number): number =>
+  Number.isInteger(value) && (value as number) > 0 ? (value as number) : fallback;
+
+const asMessage = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause);
+
+/**
+ * Managed server-side automation cycle. One periodic tick per server: due
+ * schedule → saved run → WorkDAG → result. Reuses the AutomationRunner
+ * (occurrence-key dedupe, confirmation gate, CAS lease) and the canonical
+ * `run_plan` paid-operation gate; no competing scheduler or queue, and Stars
+ * consumes this same mechanism. Stops cleanly on shutdown; a repeated tick or
+ * a restarted process never duplicates work.
+ */
+export class AutomationScheduler {
+  readonly #store: AutomationStore;
+  readonly #runner: AutomationRunner;
+  readonly #coordinator: ManagerWorkCoordinator;
+  readonly #logger: Pick<FastifyBaseLogger, "info" | "warn" | "error"> | undefined;
+  readonly #intervalMs: number;
+  readonly #leaseOwner: string;
+  readonly #now: () => string;
+  #timer: ReturnType<typeof setInterval> | null = null;
+  #ticking = false;
+  #stopped = true;
+
+  constructor(options: AutomationSchedulerOptions) {
+    this.#store = options.store;
+    this.#runner = options.runner;
+    this.#coordinator = options.coordinator;
+    this.#logger = options.logger;
+    this.#intervalMs = positive(options.intervalMs, 15_000);
+    this.#leaseOwner = options.leaseOwner ?? `automation-loop-${process.pid}`;
+    this.#now = options.now ?? (() => new Date().toISOString());
+  }
+
+  /** Start the periodic tick. Safe to call twice; 0 interval keeps it manual. */
+  start(): void {
+    if (!this.#stopped || this.#intervalMs === 0) return;
+    this.#stopped = false;
+    this.#timer = setInterval(() => this.tickSafely(), this.#intervalMs);
+    this.#timer.unref?.();
+    this.#logger?.info(
+      { interval_ms: this.#intervalMs, lease_owner: this.#leaseOwner },
+      "Automation scheduler started"
+    );
+  }
+
+  /** Stop the timer and wait for an in-flight tick to finish. */
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    if (this.#timer !== null) {
+      clearInterval(this.#timer);
+      this.#timer = null;
+    }
+    while (this.#ticking) await new Promise((resolve) => setImmediate(resolve));
+    this.#logger?.info("Automation scheduler stopped");
+  }
+
+  /** Run one tick, logging instead of throwing. The tick itself is synchronous
+   * (SQLite), so a tick never overlaps itself and stop() can await it. */
+  tickSafely(): void {
+    if (this.#ticking || this.#stopped) return;
+    this.#ticking = true;
+    try {
+      const summary = this.tick();
+      if (summary.collected + summary.started + summary.resumed + summary.errors.length > 0)
+        this.#logger?.info(summary, "Automation tick");
+    } catch (cause) {
+      this.#logger?.error({ error: cause }, "Automation tick failed");
+    } finally {
+      this.#ticking = false;
+    }
+  }
+
+  /**
+   * One idempotent server tick: recover crashed leases, collect due schedules,
+   * start queued runs, reconcile running ones. Occurrence-key dedupe and CAS
+   * claims make repeated ticks and repeated events no-ops.
+   */
+  tick(): AutomationTickSummary {
+    const summary: AutomationTickSummary = {
+      collected: 0,
+      started: 0,
+      resumed: 0,
+      recovered: 0,
+      errors: []
+    };
+    const record = (cause: unknown, context: string): void => {
+      summary.errors.push(`${context}: ${asMessage(cause)}`);
+    };
+
+    // 1. Return runs whose worker crashed (expired lease) to the queue. Only
+    // owners of stale runs are touched; fences are re-checked on claim.
+    const stale = this.#store.listRunsWithExpiredLeases();
+    const staleOwners = new Set(stale.map((run) => run.owner_id));
+    for (const owner of staleOwners) {
+      try {
+        summary.recovered += this.#runner.recover(owner).length;
+      } catch (cause) {
+        record(cause, `recover ${owner}`);
+      }
+    }
+
+    // 2. Collect due schedule occurrences. enqueue dedupes by
+    // (owner, occurrence_key), so two ticks or two workers stay single.
+    for (const trigger of this.#store.listDueScheduleTriggers()) {
+      try {
+        const run = this.#runner.collectSchedule(trigger.owner_id, trigger.id, "system");
+        if (run) summary.collected += 1;
+      } catch (cause) {
+        record(cause, `collect ${trigger.owner_id}/${trigger.id}`);
+      }
+    }
+
+    // 3. Start queued runs (claim → confirmation gate → plan) and reconcile
+    // running ones against the authoritative Work DAG.
+    for (const run of this.#store.listActiveRuns()) {
+      try {
+        if (run.status === "running") {
+          if (!run.dag_id) continue;
+          const reconciled = this.#runner.reconcile(run.owner_id, run.id, "system");
+          if (reconciled.status !== run.status) summary.resumed += 1;
+          continue;
+        }
+        const result = this.#runner.start(run.owner_id, run.id, "system", this.#leaseOwner);
+        summary.started += 1;
+        void result;
+      } catch (cause) {
+        if (cause instanceof Error && cause.message === "RUN_NOT_CLAIMABLE") continue;
+        record(cause, `run ${run.owner_id}/${run.id}`);
+      }
+    }
+    return summary;
+  }
+
+  /** Observation surface for tests and status endpoints. */
+  get leaseOwner(): string {
+    return this.#leaseOwner;
+  }
+
+  get running(): boolean {
+    return !this.#stopped;
+  }
+
+  get coordinator(): ManagerWorkCoordinator {
+    return this.#coordinator;
+  }
+
+  get nowIso(): string {
+    return this.#now();
+  }
+}
