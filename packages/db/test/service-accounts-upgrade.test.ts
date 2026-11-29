@@ -13,6 +13,11 @@ it("upgrades the deployed pre-OAuth schema, preserves projects and cascades acco
   const folder = mkdtempSync(join(tmpdir(), "kosmora-service-upgrade-")),
     previous = join(folder, "migrations"),
     path = join(folder, "state.db");
+  if (
+    !resolve(folder).startsWith(resolve(tmpdir()) + sep) ||
+    !folder.includes("kosmora-service-upgrade-")
+  )
+    throw Error("Unexpected fixture path");
   let db = openDatabase(path);
   try {
     cpSync(migrations, previous, { recursive: true });
@@ -67,11 +72,6 @@ it("upgrades the deployed pre-OAuth schema, preserves projects and cascades acco
     expect(db.sqlite.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
   } finally {
     db.close();
-    if (
-      !resolve(folder).startsWith(resolve(tmpdir()) + sep) ||
-      !folder.includes("kosmora-service-upgrade-")
-    )
-      throw Error("Unexpected fixture path");
     rmSync(folder, { recursive: true, force: true });
   }
 });
