@@ -3,8 +3,8 @@
 - **База:** main `132e609d7c6c47b13097437e3b56fe2bb5187ed7`.
 - **Ветка:** `completion/voice-meetings-20261128`, изолированный worktree `voice-meetings`.
 - **PR:** [#710](https://github.com/RLM-Company/Nexus-OS/pull/710) — `MERGEABLE / OPEN`.
-- **HEAD SHA:** `01317faf919288a609703f44f3c07ed8be57bf57` (код: `1889043b` срез 1, `c501f3b1` срез 2, `3f943361` срез 3).
-- **CI:** Verify monorepo / sandbox / identity — pass на `01317faf`; Browser acceptance на этом SHA упал в чужом e2e `document-library.spec.ts` (OCR/PDF-импорт — зона #697, мои файлы её не касаются); в предыдущих прогонах PR Browser acceptance был зелёным (run `46199772120` — 3/3).
+- **HEAD SHA:** `06a349fce5f6155273bd8b1af71780a769f9de8c` (код: `1889043b` срез 1, `c501f3b1` срез 2, `3f943361` срез 3 API, `06a349fc` срез 3 UI).
+- **CI:** Verify monorepo / sandbox / identity — pass на `06a349fc`; Browser acceptance на последних SHA упал в чужом e2e `document-library.spec.ts` (OCR/PDF-импорт — зона #697, мои файлы её не касаются); в предыдущих прогонах PR Browser acceptance был зелёным (run `46199772120` — 3/3).
 
 ## Что сделано
 
@@ -40,6 +40,15 @@ HTTP `POST/GET /api/v1/meetings`, `/:id/events`, `/:id/minutes`: create/serve
 через чистое ядро; `expected_version` обязателен и проверяется до apply, revoked
 capability даёт 403 в момент следующего события, чужой владелец — 404, restart
 через реальный SQLite reopen сохраняет transcript/tasks/minutes.
+
+## Срез 3 (продолжение) — UI локального тестового созвона
+
+`apps/web/src/app/voice/meeting-panel.tsx` — панель в существующем voice
+assistant: создать bounded-сессию записи, дать/отозвать права агента с
+немедленным эффектом, записать реплики владельца в живой transcript, увидеть
+задачи, завершить встречу и получить честный `MEETING_ENDED` для поздних
+реплик. Данные — реальный meetings API через synthetic adapter; панель явно
+помечает «не реальный звонок и не участие во встрече людей».
 
 ## Проверки
 
