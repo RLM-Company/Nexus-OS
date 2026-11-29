@@ -19,10 +19,15 @@ export function IntegrationAccounts({
   project: string;
   services: { id: string; app: string; account?: AccountView }[];
   stopped: boolean;
-  onChange: () => void;
+  onChange: () => Promise<boolean>;
 }) {
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
+  const [chatChanges, setChatChanges] = useState<Record<string, boolean>>({});
+  const clearChatChange = (id: string) =>
+    setChatChanges((current) =>
+      Object.fromEntries(Object.entries(current).filter(([key]) => key !== id))
+    );
   const finish = useRef<Promise<string> | null>(null);
   const base = `/api/v1/projects/${encodeURIComponent(project)}/integrations/accounts`;
   useEffect(() => {
@@ -84,7 +89,7 @@ export function IntegrationAccounts({
                 ? "Аккаунт подключён. Можно использовать его операции."
                 : "Вход отменён."
             );
-            onChange();
+            void onChange();
           }
         },
         () => {
@@ -92,7 +97,7 @@ export function IntegrationAccounts({
             setMessage(
               "Результат входа не подтверждён. Обновите подключения перед повторным входом."
             );
-            onChange();
+            void onChange();
           }
         }
       )
@@ -140,10 +145,11 @@ export function IntegrationAccounts({
         );
         location.assign(target.href);
       } else {
+        clearChatChange(id);
         setMessage(
           "Доступ Kosmora отключён. Разрешение у самого провайдера можно отозвать в его настройках."
         );
-        onChange();
+        await onChange();
       }
     } catch {
       setMessage(
@@ -155,6 +161,7 @@ export function IntegrationAccounts({
   }
   async function toggleChat(id: string, enabled: boolean) {
     if (busy || stopped) return;
+    setChatChanges((current) => ({ ...current, [id]: enabled }));
     setBusy(true);
     try {
       const response = await fetch(`${base}/${encodeURIComponent(id)}/chat`, {
@@ -163,14 +170,25 @@ export function IntegrationAccounts({
         body: JSON.stringify({ enabled })
       });
       if (!response.ok) throw Error();
+      const refreshed = await onChange();
+      if (refreshed) clearChatChange(id);
       setMessage(
-        enabled
-          ? "Источник разрешён для чата проекта. Вызовы подчиняются разрешениям проекта."
-          : "Источник больше не используется чатом проекта."
+        refreshed
+          ? "Настройка доступа сохранена."
+          : "Настройка сохранена, но список не обновился. Обновите подключения."
       );
-      onChange();
     } catch {
-      setMessage("Не удалось изменить доступ чата к источнику.");
+      clearChatChange(id);
+      setMessage("Не удалось подтвердить изменение доступа. Обновите подключения.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function refreshAccounts() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (await onChange()) setChatChanges({});
     } finally {
       setBusy(false);
     }
@@ -203,7 +221,8 @@ export function IntegrationAccounts({
               <label className={styles.permission}>
                 <input
                   type="checkbox"
-                  checked={Boolean(service.account.chat_enabled)}
+                  aria-label={`Использовать ${service.app} в чате проекта`}
+                  checked={chatChanges[service.id] ?? Boolean(service.account.chat_enabled)}
                   disabled={busy || stopped}
                   onChange={(event) => void toggleChat(service.id, event.target.checked)}
                 />
@@ -229,7 +248,7 @@ export function IntegrationAccounts({
           </div>
         </div>
       ))}
-      <button type="button" disabled={busy} onClick={onChange}>
+      <button type="button" disabled={busy} onClick={() => void refreshAccounts()}>
         Обновить подключения
       </button>
       {message && <p role="status">{message}</p>}

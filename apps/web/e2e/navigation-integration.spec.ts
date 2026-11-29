@@ -167,8 +167,11 @@ test("OAuth consent returns to the originating tab once, then chat access and di
     connected = true;
     return route.fulfill({ json: { state: "connected" } });
   });
-  await page.route(base + "/gmail/chat", (route) => {
+  await page.route(base + "/gmail/chat", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
     toggles++;
+    if (toggles === 1)
+      return route.fulfill({ status: 503, json: { error: { code: "SYNTHETIC_SAVE_FAILURE" } } });
     chat = (route.request().postDataJSON() as { enabled: boolean }).enabled;
     return route.fulfill({ json: { chat_enabled: chat } });
   });
@@ -188,20 +191,37 @@ test("OAuth consent returns to the originating tab once, then chat access and di
   await expect(accounts).toContainText("Вход подтверждён");
   expect(finishes).toBe(1);
   await expect(
-    accounts.getByRole("checkbox", { name: "Использовать в чате проекта" })
+    accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" })
   ).not.toBeChecked();
   expect(await page.evaluate(() => location.hash)).toBe("");
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(proof);
-  await accounts.getByRole("checkbox", { name: "Использовать в чате проекта" }).check();
+  await accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" }).click();
+  await expect(accounts).toContainText("Не удалось подтвердить изменение доступа");
   await expect(
-    accounts.getByRole("checkbox", { name: "Использовать в чате проекта" })
-  ).toBeChecked();
+    accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" })
+  ).not.toBeChecked();
   expect(toggles).toBe(1);
+  await accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" }).check();
+  await expect(
+    accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" })
+  ).toBeChecked();
+  await expect(accounts).toContainText("Настройка доступа сохранена");
+  expect(toggles).toBe(2);
   expect(await accounts.evaluate((node) => node.scrollWidth > node.clientWidth + 1)).toBe(false);
   await accounts.scrollIntoViewIfNeeded();
   await page.screenshot({ path: "../../qa/integration-accounts-mobile.png" });
   await page.reload();
   await expect(accounts).toContainText("Вход подтверждён");
+  await expect(
+    accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" })
+  ).toBeChecked();
+  await accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" }).uncheck();
+  await expect(accounts).toContainText("Настройка доступа сохранена");
+  expect(toggles).toBe(3);
+  await page.reload();
+  await expect(
+    accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" })
+  ).not.toBeChecked();
   expect(finishes).toBe(1);
   await accounts.getByRole("button", { name: "Отключить Gmail в Kosmora", exact: true }).click();
   await expect(accounts).toContainText("Доступ Kosmora отключён");

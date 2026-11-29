@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { McpToolRunner } from "./mcp-tool-runner";
 import styles from "./integration-tools.module.css";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
@@ -31,25 +31,32 @@ export function ServiceIntegrations({
     [error, setError] = useState(false),
     [selected, setSelected] = useState("");
   const path = `/api/v1/projects/${encodeURIComponent(project)}/integrations/services`;
-  const [refresh, setRefresh] = useState(0);
-  const onChange = useCallback(() => setRefresh((value) => value + 1), []);
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetch(path, { cache: "no-store", signal: controller.signal })
-      .then(async (response) => {
+  const loadSequence = useRef(0);
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      const sequence = ++loadSequence.current;
+      try {
+        const response = await fetch(path, { cache: "no-store", ...(signal ? { signal } : {}) });
         if (!response.ok) throw Error();
         const value = (await response.json()) as Status;
         if (!Array.isArray(value.services)) throw Error();
-        if (!controller.signal.aborted) {
-          setStatus(value);
-          setError(false);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setError(true);
-      });
+        if (signal?.aborted || sequence !== loadSequence.current) return false;
+        setStatus(value);
+        setError(false);
+        return true;
+      } catch {
+        if (!signal?.aborted && sequence === loadSequence.current) setError(true);
+        return false;
+      }
+    },
+    [path]
+  );
+  const onChange = useCallback(() => load(), [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
     return () => controller.abort();
-  }, [path, refresh]);
+  }, [load]);
   const configured = status?.services.filter((item) => item.configured) ?? [];
   const service = configured.find((item) => item.id === selected) ?? configured[0];
   return (
