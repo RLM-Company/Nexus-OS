@@ -21,6 +21,11 @@ import type {
 import { EmergencyStopActivatedError, type RuntimeMetrics } from "./operations.js";
 import type { AccountStore } from "./account-settings/account-store.js";
 import { ownerIdentityPrompt } from "./account-settings/owner-identity.js";
+import {
+  streamWithServices,
+  servicesForChat,
+  type ServiceToolAccess
+} from "./integrations/chat-tools.js";
 import { imageCreationPrompt, ChatImageError } from "./media/chat-images.js";
 import {
   ChatStudioError,
@@ -37,6 +42,7 @@ import {
 } from "./account-settings/relay-execution.js";
 
 export interface GeneralChatBackgroundRunCoordinatorOptions {
+  serviceTools?: ServiceToolAccess;
   store: GeneralChatRuntimeStore;
   modelGateway: ModelGateway;
   taskSplitRoutes?: ServerConfig["chatTaskSplitRoutes"];
@@ -70,6 +76,7 @@ const positiveInteger = (value: number | undefined, fallback: number): number =>
   Number.isInteger(value) && (value as number) > 0 ? (value as number) : fallback;
 
 export class GeneralChatBackgroundRunCoordinator {
+  readonly #serviceTools: ServiceToolAccess | undefined;
   readonly #store: GeneralChatRuntimeStore;
   readonly #accountStore: AccountStore | undefined;
   readonly #studio: GeneralChatBackgroundRunCoordinatorOptions["studio"];
@@ -90,6 +97,7 @@ export class GeneralChatBackgroundRunCoordinator {
   #stopping = false;
 
   constructor(options: GeneralChatBackgroundRunCoordinatorOptions) {
+    this.#serviceTools = options.serviceTools;
     this.#store = options.store;
     this.#accountStore = options.accountStore;
     this.#studio = options.studio;
@@ -315,7 +323,7 @@ export class GeneralChatBackgroundRunCoordinator {
           )
         : { request: modelRequest, relay: false };
       modelRequest = prepared.request;
-      const usageSnapshot = contextMemoryUsage(modelRequest, originalMemoryRequest);
+      let usageSnapshot = contextMemoryUsage(modelRequest, originalMemoryRequest);
       const memoryUsage = (attempt: number, phase: "dispatch_boundary" | "provider_completed") =>
         this.#store.contextMemory.recordUsage(
           { kind: "chat", id: queued.chat_id },
@@ -332,7 +340,16 @@ export class GeneralChatBackgroundRunCoordinator {
       let pendingEnglish = "";
       let completed: Extract<ModelGatewayStreamEvent, { type: "response.completed" }> | undefined;
 
-      for await (const event of this.#modelGateway.stream(modelRequest, controller.signal)) {
+      for await (const event of streamWithServices(
+        this.#modelGateway,
+        modelRequest,
+        servicesForChat(this.#serviceTools, this.#store, queued.owner_id, queued.chat_id),
+        controller.signal,
+        (request) => {
+          modelRequest = request;
+          usageSnapshot = contextMemoryUsage(request, originalMemoryRequest);
+        }
+      )) {
         if (controller.signal.reason instanceof EmergencyStopActivatedError) {
           throw controller.signal.reason;
         }
@@ -414,7 +431,23 @@ export class GeneralChatBackgroundRunCoordinator {
           if (prepared.relay) pendingEnglish += event.delta;
           else this.#store.appendAssistantDelta(assistant.id, event.delta);
         } else if (event.type === "response.completed") {
-          completed = event;
+          if (event.finishReason === "tool_calls") {
+            this.#store.commitModelUsage(queued.run_id, event.provider, event.model, event.usage, {
+              attempt: event.route.attempt,
+              calculatedCost: event.calculatedCost
+            });
+            memoryUsage(event.route.attempt, "provider_completed");
+            const hold = mainHolds.get(event.route.attempt);
+            if (hold) {
+              this.#accountStore?.completeReservation(
+                hold,
+                "main",
+                event.usage.inputTokens,
+                event.usage.outputTokens
+              );
+              mainHolds.delete(event.route.attempt);
+            }
+          } else completed = event;
         }
       }
 

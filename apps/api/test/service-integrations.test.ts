@@ -156,7 +156,7 @@ it("bounds response bytes while streaming and never retries a remote error", asy
     Promise.resolve(Response.json({ ok: false, error: "invalid_auth" }))
   );
   await expect(slack!.execute("search", { query: "plan" })).rejects.toThrow(
-    "SERVICE_REMOTE_FAILED"
+    "SERVICE_RECONNECT_REQUIRED"
   );
 });
 it("isolates configured services by project, follows policy and journals replay/conflicts/stops", async () => {

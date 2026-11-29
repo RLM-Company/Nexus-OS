@@ -99,6 +99,25 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.account > div {
+  min-width: 0;
+}
+.account small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  max-width: 30rem;
+}
 .actions button {
   transition:
     transform var(--motion-fast) var(--motion-ease),
