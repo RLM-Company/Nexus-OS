@@ -1,4 +1,5 @@
-/* eslint-disable @typescript-eslint/require-await -- Deterministic local model adapter. */
+/* eslint-disable @typescript-eslint/require-await -- the local model adapter is deterministic. */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Fastify inject() returns a loosely-typed response; assertions would be stripped by the same lint rule. */
 import { loadServerConfig } from "@cosmora/config";
 import type { IdentityContext, ModelRequest } from "@cosmora/contracts";
 import {
@@ -95,7 +96,6 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     accounts.migrate();
     const projects = new ProjectStore(db.sqlite);
     const projA = projects.createProject("Проект А", "proj-a", owner).project.id;
-    const projB = projects.createProject("Проект Б", "proj-b", owner).project.id;
     const policy = new PolicyStore(db.sqlite);
     policy.ensureProfile(projA);
     policy.updateProfile({
@@ -144,7 +144,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       }
     };
     const gateway = new ModelGateway(
-      [adapter as never],
+      [adapter],
       new ModelRouter(
         new ModelRegistry(loadModelRegistryDocument("config/model-registry.v1.json"))
       ),
@@ -186,17 +186,6 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     // Permanent org: chief over two submanagers, one per project, plus a senior.
     const orgResponse = await post(app, "/api/v1/stars/org/stars-wave", { nodes: orgNodes(projA) });
     expect(orgResponse.statusCode, orgResponse.body).toBe(201);
-    const orgCheck = await app.inject({ method: "GET", url: "/api/v1/stars/org/stars-wave" });
-    // ORG snapshot probe kept out of the final assertion flow;
-    console.log(
-      "ORG NODES:",
-      JSON.stringify(
-        (
-          orgCheck.json() as unknown as { nodes: Array<{ id: string; project_ids: string[] }> }
-        ).nodes.map((node) => ({ id: node.id, p: node.project_ids }))
-      )
-    );
-
     // Mission brief on project A with a responsible chief and acceptance rules.
     const missionResponse = await post(app, "/api/v1/stars/missions", {
       client_request_id: "real-team-1",
@@ -204,11 +193,11 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       goal: "Свести смету двух поставщиков в общий проверенный файл"
     });
     expect(missionResponse.statusCode, missionResponse.body).toBe(200);
-    const missionId = (missionResponse.json() as unknown as { id: string }).id;
+    const missionId = missionResponse.json().id;
     const briefed = await post(app, `/api/v1/stars/missions/${missionId}/events`, {
       type: "brief",
       goal: "Свести смету двух поставщиков",
-      expected_version: (missionResponse.json() as unknown as { version: number }).version
+      expected_version: missionResponse.json().version
     });
     expect(briefed.statusCode, briefed.body).toBe(200);
 
@@ -236,7 +225,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
         }
       ],
       dependencies: { "ex-b": ["ex-a"] },
-      expected_version: (briefed.json() as unknown as { version: number }).version
+      expected_version: briefed.json().version
     });
     expect(planned.statusCode, planned.body).toBe(200);
 
@@ -246,14 +235,12 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       zones: { "ex-a": "research", "ex-b": "delivery" }
     });
     expect(delegated.statusCode, delegated.body).toBe(200);
-    const graphId = (delegated.json() as unknown as { delegation: { graph_id: string } }).delegation
-      .graph_id;
+    const graphId = delegated.json().delegation.graph_id;
 
     // Arm the plan and run each ready node through the real coordinator with
     // the local mock model (no paid calls).
     const armed = await post(app, `/api/v1/stars/missions/${missionId}/delegation/execute`, {
-      expected_version: (delegated.json() as unknown as { mission_version: number })
-        .mission_version,
+      expected_version: delegated.json().mission_version,
       max_model_requests: 24
     });
     expect(armed.statusCode, armed.body).toBe(200);
@@ -285,13 +272,13 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const postEvent = async (body: Record<string, unknown>) => {
       const current = (
         await app.inject({ method: "GET", url: `/api/v1/stars/missions/${missionId}` })
-      ).json() as unknown as { version: number };
+      ).json();
       const response = await post(app, `/api/v1/stars/missions/${missionId}/events`, {
         ...body,
         expected_version: current.version
       });
       expect(response.statusCode, response.body).toBe(200);
-      return response.json() as unknown as { version: number; stage: string };
+      return response.json();
     };
     for (const [index, agent] of ["ex-a", "ex-b"].entries()) {
       const artifact = finished.nodes[index]!.artifacts[0]!;
