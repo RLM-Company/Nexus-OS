@@ -501,8 +501,40 @@ async function runNativeBrowserAcceptance({ app, origin }) {
     } finally {
       await fileWorkspace.invalidate();
     }
+    stage = "office-cycle";
+    await runNativeOfficeAcceptance({ root, origin, codec });
     for (const tab of engine.state().tabs) await engine.close(tab.id, true);
     assert.equal(engine.state().liveTabs, 0);
+    let handoverOpened = false;
+    const secondRunner = new ComputerSession({
+      executionMode: "browser",
+      driver: engine,
+      identity: async () => context,
+      confirm: async () => true,
+      notify() {},
+      planner: {
+        begin: async () => ({ id: "native-lease-handover" }),
+        authorize: async () => ({ authorized: true, valid_for_ms: 10000 }),
+        end: async () => {},
+        next: async ({ observation, previousResult }) => {
+          const doc = JSON.parse(observation.description);
+          const previous = previousResult ? JSON.parse(previousResult) : {};
+          let action;
+          if (!handoverOpened) {
+            handoverOpened = true;
+            action = { kind: "browser_open", url: origin + "/browser/page" };
+          } else if (previous.input_verified) {
+            action = { kind: "done", summary: "Second agent completed" };
+          } else {
+            const input = doc.nodes.find((n) => n.name === "Query");
+            action = input
+              ? { kind: "browser_fill", ref: input.ref, text: "Второй агент 🌙" }
+              : { kind: "wait", milliseconds: 150 };
+          }
+          return { action, message: "Lease handover fixture only", requires_confirmation: false };
+        }
+      }
+    });
     // Device lease on the real Electron transport: one agent holds the native
     // focus, a second agent queues, human takeover evicts and cancels it.
     stage = "device-lease";
@@ -536,6 +568,11 @@ async function runNativeBrowserAcceptance({ app, origin }) {
       pagedTextReader: true,
       pagedTextReaderVersionGuard: true,
       pagedTextReaderExclusions: true,
+      officeDocumentCycle: true,
+      officeIndependentReadback: true,
+      officeAddressedEdit: true,
+      officeResultReceipt: true,
+      leaseHandover: true,
       computerTransport: "fixture only; no OS capture/input",
       separateEnvironmentGrants: true,
       deviceLease: true,
@@ -560,4 +597,243 @@ async function runNativeBrowserAcceptance({ app, origin }) {
     await browserSession.clearCache();
   }
 }
-module.exports = { runNativeBrowserAcceptance };
+// This fixture uses the same work session and file workspace on every platform.
+async function runNativeOfficeAcceptance({ root, origin, codec }) {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const assert = require("node:assert/strict");
+  const { randomUUID } = require("node:crypto");
+  const { ComputerSession } = require("../computer-session.cjs");
+  const { createComputerWorkspace } = require("../computer-workspace.cjs");
+  const { createWorkCycleDriver } = require("../work-cycle-driver.cjs");
+  const zlib = require("node:zlib");
+  // Independent reader: own local-header ZIP scan + XML text extraction.
+  // Deliberately shares no code with workspace/office-text.cjs.
+  const independentDocxText = (file) => {
+    const bytes = fs.readFileSync(file);
+    let at = 0,
+      text = "";
+    while (at + 30 <= bytes.length && bytes.readUInt32LE(at) === 0x04034b50) {
+      const method = bytes.readUInt16LE(at + 8),
+        packed = bytes.readUInt32LE(at + 18),
+        nameLength = bytes.readUInt16LE(at + 26),
+        extraLength = bytes.readUInt16LE(at + 28),
+        name = bytes.subarray(at + 30, at + 30 + nameLength).toString("utf8");
+      const start = at + 30 + nameLength + extraLength,
+        end = start + packed;
+      if (end > bytes.length) throw Error("INDEPENDENT_READER_TRUNCATED");
+      if (name === "word/document.xml") {
+        const data =
+          method === 0
+            ? bytes.subarray(start, end)
+            : zlib.inflateRawSync(bytes.subarray(start, end));
+        text = data
+          .toString("utf8")
+          .replace(/<w:p\b[^>]*>/g, "\n")
+          .replace(/<[^>]+>/g, "")
+          .replace(/&amp;/g, "&")
+          .replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">")
+          .replace(/&quot;/g, '"')
+          .replace(/&apos;/g, "'");
+      }
+      at = end;
+    }
+    if (!text) throw Error("INDEPENDENT_READER_EMPTY");
+    return text;
+  };
+  const officeFolder = fs.mkdtempSync(path.join(root, "koswork-native-office-"));
+  const officeProfile = fs.mkdtempSync(path.join(root, "koswork-native-office-profile-"));
+  const officeWorkspace = createComputerWorkspace({
+    userDataPath: officeProfile,
+    scopeNamespace: "ci-office-cycle",
+    codec,
+    pickDirectory: async () => officeFolder
+  });
+  const officeContext = { owner: "office-ci-fixture", origin };
+  const officeDriver = createWorkCycleDriver({
+    browser: {},
+    computer: {},
+    identity: async () => officeContext
+  });
+  const documentTitle = "Предложение 00123";
+  const sectionText = "Компания А — 19 700 ₽, кроме доставки 🌙.";
+  const documentPath = "offer-native.docx";
+  try {
+    await officeWorkspace.connect(officeContext, new AbortController().signal);
+    let officeIndex = 0,
+      savedVersion = null,
+      inspected = null,
+      planId = null;
+    const officeRunner = new ComputerSession({
+      executionMode: "work",
+      driver: officeDriver,
+      workspace: officeWorkspace,
+      identity: async () => officeContext,
+      confirm: async (value) =>
+        value.kind === "session"
+          ? value.origin === origin && value.project === "fixture"
+          : ["workspace_create_docx", "workspace_office_commit"].includes(value.action?.kind),
+      notify() {},
+      planner: {
+        begin: async () => ({
+          id: "native-office-cycle",
+          supports_workspace_document_reads: true,
+          supports_workspace_documents: true,
+          supports_workspace_office_edits: true
+        }),
+        authorize: async () => ({ authorized: true, valid_for_ms: 10000 }),
+        end: async () => {},
+        next: async ({ observation, previousResult }) => {
+          assert.equal(observation.workspace.edit_office, true);
+          let action;
+          switch (officeIndex++) {
+            case 0:
+              action = {
+                kind: "work_plan",
+                steps: [
+                  { title: "Create document", criteria: "Saved copy read back" },
+                  { title: "Edit recipient", criteria: "Addressed edit verified" }
+                ]
+              };
+              break;
+            case 1:
+              action = {
+                kind: "work_step",
+                step: 1,
+                state: "running",
+                evidence: "",
+                observation_id: observation.observation_id
+              };
+              break;
+            case 2:
+              action = {
+                kind: "workspace_create_docx",
+                path: documentPath,
+                title: documentTitle,
+                sections: [{ heading: "Реквизиты", text: sectionText }]
+              };
+              break;
+            case 3:
+              savedVersion = JSON.parse(previousResult).version;
+              action = {
+                kind: "workspace_read_document",
+                path: documentPath,
+                offset_utf16: 0,
+                expected_version: savedVersion
+              };
+              break;
+            case 4: {
+              const read = JSON.parse(previousResult);
+              assert.ok(read.content.includes(documentTitle));
+              assert.ok(read.content.includes(sectionText));
+              action = {
+                kind: "work_step",
+                step: 1,
+                state: "checked",
+                evidence: "Engine readback of the saved copy",
+                observation_id: observation.observation_id
+              };
+              break;
+            }
+            case 5:
+              action = {
+                kind: "work_step",
+                step: 2,
+                state: "running",
+                evidence: "",
+                observation_id: observation.observation_id
+              };
+              break;
+            case 6:
+              action = { kind: "workspace_office_inspect", path: documentPath };
+              break;
+            case 7:
+              inspected = JSON.parse(previousResult);
+              assert.equal(inspected.version, savedVersion, JSON.stringify(inspected));
+              assert.ok(
+                inspected.targets.some((target) => target.id === "paragraph:3"),
+                "fixture document must expose its section paragraph"
+              );
+              action = {
+                kind: "workspace_office_preview",
+                path: documentPath,
+                output_path: "offer-native-edited.docx",
+                expected_version: inspected.version,
+                operations: [
+                  {
+                    kind: "replace_text",
+                    target: "paragraph:3",
+                    find: "Компания А",
+                    replace: "Компания Б"
+                  }
+                ]
+              };
+              break;
+            case 8:
+              planId = JSON.parse(previousResult).plan_id;
+              assert.ok(/^[a-f0-9]{32}$/.test(planId));
+              action = {
+                kind: "workspace_office_commit",
+                path: documentPath,
+                expected_version: inspected.version,
+                plan_id: planId
+              };
+              break;
+            case 9: {
+              const committed = JSON.parse(previousResult);
+              assert.equal(committed.rejected_changes.length, 0);
+              // Independent readback: a ZIP/XML reader with no shared code
+              // confirms the edited copy and the untouched original.
+              const edited = independentDocxText(
+                path.join(officeFolder, "offer-native-edited.docx")
+              );
+              assert.ok(edited.includes("Компания Б"));
+              assert.ok(edited.includes("кроме доставки"));
+              assert.ok(!edited.includes("Компания А"));
+              const savedOriginal = independentDocxText(path.join(officeFolder, documentPath));
+              assert.ok(savedOriginal.includes("Компания А"));
+              action = {
+                kind: "work_step",
+                step: 2,
+                state: "checked",
+                evidence: "Independent readback of the edited copy",
+                observation_id: observation.observation_id
+              };
+              break;
+            }
+            default:
+              action = { kind: "done", summary: "Office cycle completed" };
+          }
+          return { action, message: "Office cycle fixture only", requires_confirmation: false };
+        }
+      }
+    });
+    const officeOutcome = await officeRunner.run({
+      project: "fixture",
+      goal: "Create, verify and edit an Office document",
+      maxSteps: 16,
+      resultTicket: {
+        task_id: randomUUID(),
+        request_id: randomUUID(),
+        nonce: randomUUID(),
+        project: "fixture",
+        document: documentPath
+      }
+    });
+    assert.equal(officeOutcome.status, "completed");
+    assert.equal(officeOutcome.receipt.environment, "none");
+    assert.equal(officeOutcome.receipt.checked.count, 2);
+    assert.equal(officeOutcome.receipt.document, documentPath);
+    assert.equal(officeOutcome.receipt.receipt_version, 1);
+    assert.equal(
+      JSON.stringify(officeOutcome.receipt).includes("Компания"),
+      false,
+      "receipt never carries document text"
+    );
+  } finally {
+    await officeWorkspace.invalidate();
+  }
+}
+
+module.exports = { runNativeBrowserAcceptance, runNativeOfficeAcceptance };

@@ -273,6 +273,33 @@ test("known pre-input rejection replans but an unknown partial-input error stops
   assert.equal(other.events.length, 1);
 });
 
+test("a target window closed by the user replans from a fresh observation", async () => {
+  // COMPUTER_WINDOW_NOT_FOUND is raised before any input (IsWindow gate on
+  // focus). The session must mark the step not_executed and let the planner
+  // observe again, not fail the whole run.
+  const action = { kind: "focus", window_id: "42" };
+  const f = fixture();
+  const results = [];
+  f.planner.next = async ({ previousResult }) => {
+    results.push(previousResult);
+    return results.length === 1
+      ? proposal(action)
+      : proposal({ kind: "done", summary: "Window closed, replanned" });
+  };
+  f.driver.execute = async () => {
+    throw Error("COMPUTER_WINDOW_NOT_FOUND");
+  };
+  assert.equal(
+    (await f.session.run({ project: context.project, goal: context.goal })).status,
+    "completed"
+  );
+  const note = JSON.parse(results[1]);
+  assert.equal(note.not_executed, true);
+  assert.equal(note.reason, "COMPUTER_WINDOW_NOT_FOUND");
+  assert.equal(note.event, "window_changed");
+  assert.equal(note.retryable, true);
+});
+
 test("computer cycle rejects owner change after a model response before input", async () => {
   const f = fixture();
   f.planner.next = async () => {

@@ -14,6 +14,14 @@ const EVENTS = Object.freeze({
   COMPUTER_DESKTOP_UNAVAILABLE: "device_unavailable",
   COMPUTER_SCREEN_UNAVAILABLE: "device_unavailable",
   COMPUTER_NATIVE_INTERRUPTED: "device_disconnected",
+  // The target window no longer exists (closed process) or the environment
+  // refused focus/pointer movement. All three are raised BEFORE any SendInput
+  // reaches the system (helper ps1: IsWindow/IsWindowVisible gate, focus
+  // check, SetCursorPos), so no input effect is uncertain and the planner can
+  // replan from a fresh observation — the same contract as window_changed.
+  COMPUTER_WINDOW_NOT_FOUND: "window_changed",
+  COMPUTER_FOCUS_REJECTED: "focus_unavailable",
+  COMPUTER_POINTER_REJECTED: "pointer_unavailable",
   // Device-wide lease: human takeover and disconnect must be typed recovery
   // events so the planner replans from a fresh observation instead of blindly
   // retrying an input whose effect may be uncertain.
