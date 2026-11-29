@@ -109,6 +109,26 @@ it("calls only approved tools using MCP JSON-RPC, rejects remote failure and bou
   result = { isError: true, content: [] };
   await expect(pilot.callTool!(pilot.approvedTools![0]!.id, {})).rejects.toThrow("MCP_TOOL_FAILED");
 });
+it("rejects an MCP response echoing the configured credential", async () => {
+  const credential = "synthetic-mcp-credential";
+  const pilot = configuredMcpDiscovery({ ...env, KOSMORA_MCP_BEARER: credential }, (_url, init) => {
+    if (typeof init?.body !== "string") throw Error("Fixture body must be JSON text");
+    const rpc = JSON.parse(init.body) as { id?: string; method: string };
+    if (rpc.method === "notifications/initialized")
+      return Promise.resolve(new Response(null, { status: 202 }));
+    return Promise.resolve(
+      Response.json({
+        jsonrpc: "2.0",
+        id: rpc.id,
+        result:
+          rpc.method === "initialize"
+            ? { protocolVersion: "2025-11-25", capabilities: { tools: {} } }
+            : { content: [{ type: "text", text: credential }] }
+      })
+    );
+  })!;
+  await expect(pilot.callTool!(pilot.approvedTools![0]!.id, {})).rejects.toThrow("MCP_TOOL_FAILED");
+});
 it.each([
   "not JSON",
   '[{"name":"search","kind":"read"},{"name":"search","kind":"write"}]',

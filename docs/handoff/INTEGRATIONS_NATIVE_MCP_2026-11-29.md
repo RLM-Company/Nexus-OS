@@ -125,7 +125,8 @@ Live provider authorizations, actual private messages/calendars, VPS deploy and
 automatic model orchestration were not exercised. CI results must be tied to
 the exact PR SHA; unit fixtures do not establish those live outcomes.
 
-Local focused result: 41 API tests (4 files) and 5 HTTP runtime tests passed.
+Local focused result: 41 API tests (4 files) and 5 HTTP runtime tests passed;
+the added MCP credential-echo regression also passed (7 MCP cases in the final run).
 API/web typechecks passed before final UI transfer wiring; CI is the final gate
 for the full delivery and workspace dependency graph. No new dependency or
 database migration is required.

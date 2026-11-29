@@ -241,6 +241,7 @@ test("native service search is explicit, escapes supplier text and fits mobile",
   await page.goto("/?surface=apps");
   const services = page.getByRole("region", { name: "Подключения сервисов проекта", exact: true });
   await expect(services).toContainText("Доступ настроен");
+  expect((await services.boundingBox())!.width).toBeGreaterThan(200);
   expect(calls).toBe(0);
   await services.getByText("Поиск", { exact: true }).click();
   await services.getByLabel("Поисковый запрос").fill("план");
@@ -274,6 +275,24 @@ test("planned directory entries never pretend to be connected or expose a launch
   await expect(card.getByRole("link")).toHaveCount(0);
   await page.getByRole("button", { name: "Доступные", exact: true }).click();
   await expect(card).toHaveCount(0);
+});
+
+test("native integrations without projects lead to project selection rather than an absent anchor", async ({
+  page
+}) => {
+  await fixture(page);
+  await page.route("**/api/v1/projects", (route) => route.fulfill({ json: { items: [] } }));
+  await page.goto("/?surface=apps");
+  const card = page
+    .getByRole("article")
+    .filter({ has: page.getByRole("heading", { name: "Gmail", exact: true }) });
+  await expect(card.getByRole("link", { name: "Выбрать проект", exact: true })).toHaveAttribute(
+    "href",
+    "/?surface=work"
+  );
+  await expect(
+    page.getByRole("region", { name: "Подключения сервисов проекта", exact: true })
+  ).toHaveCount(0);
 });
 
 test("imports a reviewed MCP document and explains access loss", async ({ page }) => {

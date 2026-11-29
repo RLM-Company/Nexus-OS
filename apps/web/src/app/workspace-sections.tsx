@@ -14,6 +14,7 @@ import { GamesWorkbench } from "./games/games-workbench";
 import { McpIntegration } from "./mcp-integration";
 import { ServiceIntegrations } from "./service-integrations";
 import { ADDITIONAL_INTEGRATIONS } from "./integration-directory";
+import integrationStyles from "./integration-tools.module.css";
 
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 
@@ -906,7 +907,17 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
               {app.implemented ? (
                 <>
                   <span className={styles.unavailable}>{statusOf(app.id)}</span>
-                  <ActionLink href={app.href}>{app.action}</ActionLink>
+                  <ActionLink
+                    href={
+                      app.href === "#service-connections" && !selectedMcpProject
+                        ? "/?surface=work"
+                        : app.href
+                    }
+                  >
+                    {app.href === "#service-connections" && !selectedMcpProject
+                      ? "Выбрать проект"
+                      : app.action}
+                  </ActionLink>
                 </>
               ) : (
                 <span className={styles.unavailable}>Интеграция ещё недоступна</span>
@@ -921,7 +932,7 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
         </Empty>
       )}
       {selectedMcpProject && (
-        <div className={styles.note}>
+        <div className={integrationStyles.project}>
           <label>
             Проект для интеграций
             <select

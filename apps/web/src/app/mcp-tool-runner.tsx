@@ -145,6 +145,11 @@ export function McpToolRunner({
   return (
     <section className={styles.root} aria-label={title}>
       <h3>{title}</h3>
+      {tools.length === 1 && (
+        <p>
+          {tools[0]!.name} · {tools[0]!.kind === "write" ? "Изменение данных" : "Чтение"}
+        </p>
+      )}
       {tools.length > 1 && (
         <label>
           Операция
