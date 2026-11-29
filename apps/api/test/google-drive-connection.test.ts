@@ -100,6 +100,29 @@ describe("owner-only Drive connection API", () => {
   const finish = (start: GoogleDriveConnectStart, extra: object = {}) =>
     post("/finish", { state: start.state, proof: start.proof, code: "fixture-code", ...extra });
 
+  it.each([200, 503])("fences Drive locally before provider revoke returns %i", async (status) => {
+    expect((await finish(await begin())).statusCode).toBe(200);
+    const transport = request.getMockImplementation()!;
+    request.mockImplementation((input, init) => {
+      if (input !== "https://oauth2.googleapis.com/revoke") return transport(input, init);
+      expect(
+        runtime?.store.connection(LOCAL_DEVELOPMENT_IDENTITY.owner_id)?.connection_id
+      ).toBeNull();
+      expect(init?.method).toBe("POST");
+      expect(init?.redirect).toBe("error");
+      expect(init?.body).toBeInstanceOf(URLSearchParams);
+      expect((init?.body as URLSearchParams).get("token")).toBe("fixture-refresh-token");
+      return Promise.resolve(new Response(null, { status }));
+    });
+    const result = await post("/disconnect");
+    expect(result.statusCode).toBe(200);
+    expect(result.json<{ state: string; remote_revoked: boolean }>()).toMatchObject({
+      state: "disconnected",
+      remote_revoked: status === 200
+    });
+    expect(result.body).not.toContain("fixture-refresh-token");
+  });
+
   it("connects without relying on cookies and never exposes provider credentials", async () => {
     const start = await begin();
     expect(new URL(start.authorization_url).searchParams.get("scope")).toBe(DRIVE_FILE_SCOPE);

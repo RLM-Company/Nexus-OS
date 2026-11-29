@@ -171,12 +171,33 @@ export class GoogleDriveConnection {
         this.#pending.delete(key);
       }
   }
-  async disconnect(ownerId: string) {
+  async disconnect(ownerId: string): Promise<{ remote_revoked: boolean }> {
+    let token: string | undefined;
+    try {
+      const { grant } = this.store.readGrant(this.store.context(ownerId));
+      token = grant.refreshToken || grant.accessToken;
+    } catch {
+      // Local access must still be fenced if the old grant is missing or unreadable.
+    }
     this.cancelOwner(ownerId);
     await Promise.all([
       this.backups.disconnect(ownerId),
       this.#finishing.get(ownerId)?.catch(() => {})
     ]);
+    if (!token) return { remote_revoked: false };
+
+    try {
+      const response = await this.request("https://oauth2.googleapis.com/revoke", {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+        body: new URLSearchParams({ token })
+      });
+      await response.body?.cancel();
+      return { remote_revoked: response.ok };
+    } catch {
+      return { remote_revoked: false };
+    }
   }
   async quiesce(ownerId: string) {
     this.#blocked.add(ownerId);

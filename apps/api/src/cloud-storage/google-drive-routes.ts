@@ -168,13 +168,15 @@ export function registerGoogleDriveRoutes(
     );
     routes.post(DRIVE_ROUTE + "/disconnect", empty, async (r) => {
       const owner = identityFor(r).owner_id;
-      if (runtime?.connection)
-        await Promise.all([
+      let remoteRevoked = false;
+      if (runtime?.connection) {
+        const [result] = await Promise.all([
           runtime.connection.disconnect(owner),
           runtime.bundles?.waitForOwner(owner)
         ]);
-      else runtime?.store.disconnect(owner);
-      return view(owner);
+        remoteRevoked = result.remote_revoked;
+      } else runtime?.store.disconnect(owner);
+      return { ...view(owner), remote_revoked: remoteRevoked };
     });
     routes.post(DRIVE_ROUTE + "/check", empty, async (r) => {
       await connection().check(identityFor(r).owner_id);

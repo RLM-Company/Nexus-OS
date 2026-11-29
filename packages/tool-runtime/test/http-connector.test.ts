@@ -122,6 +122,40 @@ describe("HTTP/MCP-compatible connector transport", () => {
     );
   });
 
+  it("denies redirects and cancels oversized streamed responses", async () => {
+    const baseUrl = "https://api.example.test";
+    const redirect = createHttpConnectorTransport({
+      baseUrl,
+      fetchImpl: (_url, init) => {
+        expect(init.redirect).toBe("error");
+        expect(init.signal).toBeInstanceOf(AbortSignal);
+        return Promise.resolve(new Response(null, { status: 302 }));
+      }
+    });
+    const context = {} as Parameters<typeof redirect.execute>[1];
+    await expect(redirect.execute({ path: "/fixture" }, context)).rejects.toThrow(
+      "CONNECTOR_REDIRECT_NOT_ALLOWED"
+    );
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("яяя"));
+      },
+      cancel() {
+        cancelled = true;
+      }
+    });
+    const stream = createHttpConnectorTransport({
+      baseUrl,
+      maxResponseBytes: 4,
+      fetchImpl: () => Promise.resolve(new Response(body))
+    });
+    await expect(stream.execute({ path: "/fixture" }, context)).rejects.toThrow(
+      "CONNECTOR_RESPONSE_TOO_LARGE"
+    );
+    expect(cancelled).toBe(true);
+  });
+
   it("stays fail-closed in the registry until a transport is explicitly bound", async () => {
     const database = openDatabase(":memory:");
     try {
