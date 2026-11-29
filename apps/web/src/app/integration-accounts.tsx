@@ -200,7 +200,7 @@ export function IntegrationAccounts({
           </div>
           <div className={styles.actions}>
             {service.account?.state === "connected" && (
-              <label>
+              <label className={styles.permission}>
                 <input
                   type="checkbox"
                   checked={Boolean(service.account.chat_enabled)}

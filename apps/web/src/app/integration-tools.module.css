@@ -118,6 +118,30 @@
   font-size: 12px;
   max-width: 30rem;
 }
+.account .actions {
+  align-items: center;
+}
+.root .permission {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  max-width: 100%;
+  gap: 8px;
+  cursor: pointer;
+}
+.root .permission input {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--text);
+}
+.root .permission input:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
 .actions button {
   transition:
     transform var(--motion-fast) var(--motion-ease),

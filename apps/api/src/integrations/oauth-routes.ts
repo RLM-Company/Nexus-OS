@@ -161,7 +161,10 @@ export function registerServiceOAuthRoutes(
       (request, reply) => {
         const identity = deps.identityFor(request);
         const target =
-          identity.actor_kind === "owner" && deps.ownerActive(identity.owner_id) && accounts
+          identity.actor_kind === "owner" &&
+          identity.actor_id === identity.owner_id &&
+          deps.ownerActive(identity.owner_id) &&
+          accounts
             ? accounts.callback(identity, request.params.provider, request.query)
             : `${origin}/?surface=apps#integration_result=failed`;
         return reply.code(303).header("Location", target).send();
