@@ -65,8 +65,8 @@ it.each([null, 77, 78, 79, 80, 81, 82])(
       expect(db.sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       expect(db.sqlite.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
       const additions = journal.entries.filter((entry) => entry.idx >= 78);
-      expect(additions.map((entry) => entry.idx)).toEqual([78, 79, 80, 81, 82, 83]);
-      expect(new Set(additions.map((entry) => entry.tag)).size).toBe(6);
+      expect(additions.map((entry) => entry.idx)).toEqual([78, 79, 80, 81, 82, 83, 84]);
+      expect(new Set(additions.map((entry) => entry.tag)).size).toBe(7);
       for (let i = 1; i < journal.entries.length; i++)
         expect(journal.entries[i]!.when).toBeGreaterThan(journal.entries[i - 1]!.when);
     } finally {
