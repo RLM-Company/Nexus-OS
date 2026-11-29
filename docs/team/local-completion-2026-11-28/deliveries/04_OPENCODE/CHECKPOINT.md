@@ -1,13 +1,14 @@
 # OC4 Desktop — CHECKPOINT
 
-| Поле        | Значение                                                            |
-| ----------- | ------------------------------------------------------------------- |
-| Session     | «OC4 — Desktop/PC browser completion»                               |
-| Base SHA    | `132e609d7c6c47b13097437e3b56fe2bb5187ed7`                          |
-| Branch      | `completion/desktop-browser-20261128`                               |
-| Worktree    | `C:/Users/Александр/Documents/Codex/2026-11-28/kosmora-oc4-desktop` |
-| Slice 1 SHA | `ef53dc384902bbcc74f77be85691288ff6e646a9`                          |
-| PR          | https://github.com/RLM-Company/Nexus-OS/pull/709                    |
+| Поле                          | Значение                                                            |
+| ----------------------------- | ------------------------------------------------------------------- |
+| Session                       | «OC4 — Desktop/PC browser completion»                               |
+| Base SHA                      | `132e609d7c6c47b13097437e3b56fe2bb5187ed7`                          |
+| Branch                        | `completion/desktop-browser-20261128`                               |
+| Worktree                      | `C:/Users/Александр/Documents/Codex/2026-11-28/kosmora-oc4-desktop` |
+| Slice 1 SHA                   | `ef53dc384902bbcc74f77be85691288ff6e646a9`                          |
+| CI fix (office-cycle confirm) | `b2657e08973dc8acae8b89de5d82eeef42088b82`                          |
+| PR                            | https://github.com/RLM-Company/Nexus-OS/pull/709                    |
 
 ## Срез 1 (2026-11-28) — executor-bridge + packaged acceptance
 
