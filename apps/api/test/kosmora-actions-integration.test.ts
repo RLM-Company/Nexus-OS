@@ -90,6 +90,46 @@ describe("Kosmora actions in the real chat dispatch", () => {
     expect(body).not.toContain("example.org");
   });
 
+  it("dispatches writing guidance and preserves the selected text and requested format", async () => {
+    const selection = "Артикул 00123: 19 700 ₽ до 12.12.2026, без доставки.";
+    await send({
+      content: "Сократи для письма.",
+      text_action: { kind: "rewrite", tone: "деловой", length: "shorter", selection }
+    });
+    expect(requests).toHaveLength(1);
+    const messages = requests[0]?.messages;
+    expect(messages?.[0]?.role).toBe("system");
+    expect(messages?.[0]?.content).toContain(
+      "Стиль, пунктуация и оценки детекторов не устанавливают автора."
+    );
+    expect(messages?.[0]?.content).toContain("соблюдай заданный жанр и формат");
+    expect(messages?.at(-1)?.role).toBe("user");
+    expect(messages?.at(-1)?.content).toContain(selection);
+    expect(messages?.at(-1)?.content).toContain("tone: деловой");
+    expect(messages?.at(-1)?.content).toContain("length: shorter");
+    expect(messages?.at(-1)?.content).toContain("Сохрани смысл, условия, отрицания");
+  });
+
+  it.each(["work", "coscode"] as const)("applies writing guidance to %s dialogue", async (mode) => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/chats",
+      payload: {
+        initial_message: "Кратко объясни результат.",
+        client_message_id: crypto.randomUUID(),
+        mode
+      }
+    });
+    expect(created.statusCode).toBe(201);
+    const stream = await app.inject({
+      method: "GET",
+      url: created.json<{ stream_url: string }>().stream_url
+    });
+    expect(stream.body).toContain("event: run.completed");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.messages[0]?.content).toContain("Качество текста:");
+  });
+
   it("injects search results and a text action into the same model request", async () => {
     const body = await send({
       web_search: true,
