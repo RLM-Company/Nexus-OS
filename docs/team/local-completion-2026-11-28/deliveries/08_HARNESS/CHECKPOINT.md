@@ -1,7 +1,9 @@
 # CHECKPOINT — 08_HARNESS Stars (2026-11-29)
 
 Ветка `completion/stars-20261128`, база main `132e609d7c6c47b13097437e3b56fe2bb5187ed7`,
-изолированный worktree `stars-completion`. PR: создание после зелёного CI.
+изолированный worktree `stars-completion`. PR #716. Точный head: `8a0202e27e829393a07277808461a64a58da8172`
+(code head с зелёным CI: `682fad307b24947069db92fca6443a2230f747b3` — Verify,
+Browser, Code sandbox isolation, API identity boundary все success).
 
 ## Выполнено
 
