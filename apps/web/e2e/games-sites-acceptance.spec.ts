@@ -126,16 +126,25 @@ test("agent repair loop: runtime error returns to the agent, fixed version runs"
 
   // The repair task arrives via polling without changing the local selection,
   // so resolve its id through the API and select it explicitly.
-  const works = await request.get(`/api/v1/projects/${id}/work`);
-  expect(works.ok()).toBe(true);
-  const repairTask = (
-    (await works.json()) as {
-      items: Array<{ id: string; request: { goal: string }; status: string }>;
-    }
-  ).items.find(
-    (item) => item.request.goal.includes("Исправь ошибку запуска") && item.status === "completed"
-  );
-  expect(repairTask).toBeTruthy();
+  let repairTask: { id: string; status: string } | undefined;
+  await expect
+    .poll(
+      async () => {
+        const works = await request.get(`/api/v1/projects/${id}/work`);
+        expect(works.ok()).toBe(true);
+        repairTask = (
+          (await works.json()) as {
+            items: Array<{ id: string; request: { goal: string }; status: string }>;
+          }
+        ).items.find(
+          (item) =>
+            item.request.goal.includes("Исправь ошибку запуска") && item.status === "completed"
+        );
+        return repairTask;
+      },
+      { timeout: 60000 }
+    )
+    .toBeTruthy();
   const tasks = page.getByLabel("Задачи создания игр");
   const chooser = tasks.getByRole("combobox", { name: "Сохранённые задачи" });
   await chooser.selectOption(repairTask!.id);
