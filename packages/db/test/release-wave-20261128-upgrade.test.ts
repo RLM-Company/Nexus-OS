@@ -20,7 +20,7 @@ const tables = [
   "developer_task_work_bindings"
 ];
 
-it.each([null, 77, 78, 79, 80, 81, 82])(
+it.each([null, 77, 78, 79, 80, 81, 82, 83, 84])(
   "upgrades release wave from migration %s without losing existing data",
   async (last) => {
     const folder = mkdtempSync(join(tmpdir(), "kosmora-release-wave-"));
@@ -86,7 +86,7 @@ it.each([null, 77, 78, 79, 80, 81, 82])(
       ).toEqual(["0084_service_accounts", "0085_developer_task_work_binding"]);
       // This assertion describes the November 28 wave, not the growing journal tail.
       const additions = journal.entries.filter((entry) => entry.idx >= 78 && entry.idx <= 83);
-      expect(additions.map((entry) => entry.idx)).toEqual([78, 79, 80, 81, 82, 83, 84]);
+      expect(additions.map((entry) => entry.idx)).toEqual([78, 79, 80, 81, 82, 83]);
       expect(new Set(additions.map((entry) => entry.tag)).size).toBe(6);
       for (let i = 1; i < journal.entries.length; i++)
         expect(journal.entries[i]!.when).toBeGreaterThan(journal.entries[i - 1]!.when);
