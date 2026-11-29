@@ -15,7 +15,9 @@ const tables = [
   "document_answer_batches",
   "developer_api_keys",
   "automation_triggers",
-  "automation_event_inbox"
+  "automation_event_inbox",
+  "kosmora_service_accounts",
+  "developer_task_work_bindings"
 ];
 
 it.each([null, 77, 78, 79, 80, 81, 82])(
@@ -44,6 +46,13 @@ it.each([null, 77, 78, 79, 80, 81, 82])(
         );
         before = db.sqlite.prepare("SELECT * FROM projects WHERE id='retained-project'").get();
       }
+      const retainedGrant = "fixture-encrypted-grant";
+      if (last === 84)
+        db.sqlite
+          .prepare(
+            "INSERT INTO kosmora_service_accounts(owner_id, project_id, service, grant_ciphertext, updated_at) VALUES (?, ?, ?, ?, ?)"
+          )
+          .run("release-owner", "retained-project", "gmail", retainedGrant, "2026-11-29T00:00:00Z");
       await runMigrations(db);
       for (const name of tables)
         expect(
@@ -64,9 +73,20 @@ it.each([null, 77, 78, 79, 80, 81, 82])(
         ).toEqual(before);
       expect(db.sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       expect(db.sqlite.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+      if (last === 84)
+        expect(
+          db.sqlite
+            .prepare("SELECT grant_ciphertext FROM kosmora_service_accounts WHERE project_id=?")
+            .get("retained-project")
+        ).toEqual({ grant_ciphertext: retainedGrant });
+      expect(
+        journal.entries
+          .filter((entry) => entry.idx === 84 || entry.idx === 85)
+          .map((entry) => entry.tag)
+      ).toEqual(["0084_service_accounts", "0085_developer_task_work_binding"]);
       // This assertion describes the November 28 wave, not the growing journal tail.
       const additions = journal.entries.filter((entry) => entry.idx >= 78 && entry.idx <= 83);
-      expect(additions.map((entry) => entry.idx)).toEqual([78, 79, 80, 81, 82, 83]);
+      expect(additions.map((entry) => entry.idx)).toEqual([78, 79, 80, 81, 82, 83, 84]);
       expect(new Set(additions.map((entry) => entry.tag)).size).toBe(6);
       for (let i = 1; i < journal.entries.length; i++)
         expect(journal.entries[i]!.when).toBeGreaterThan(journal.entries[i - 1]!.when);
