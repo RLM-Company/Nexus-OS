@@ -137,7 +137,8 @@ export function registerDocumentAnswerRoutes(
           req.params.projectId,
           identityFor(req).owner_id,
           req.params.id,
-          retryRequestId
+          retryRequestId,
+          excludedFileIds(req.params.projectId, identityFor(req).owner_id)
         );
         return reply.code(202).send(answer);
       } catch (cause) {

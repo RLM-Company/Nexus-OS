@@ -1007,7 +1007,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       identityFor,
       // Harness 2: project-level file exclusions are enforced before extraction.
       (projectId, owner) =>
-        dependencies.projectSourceStore?.excludedDocumentFileIds(projectId, owner) ?? []
+        projectSourceStore?.excludedDocumentFileIds(projectId, owner) ?? []
     );
   if (dependencies.chatHistorySearchStore)
     registerChatHistorySearchRoutes(app, dependencies.chatHistorySearchStore, identityFor);

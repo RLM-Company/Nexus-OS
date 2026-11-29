@@ -220,7 +220,8 @@ export class DocumentAnswerService {
     projectId: string,
     ownerId: string,
     id: string,
-    retryRequestId?: string
+    retryRequestId?: string,
+    excludedFileIds: readonly string[] = []
   ): Promise<DocumentAnswer> {
     if (this.quiesced.has(ownerId)) throw new DocumentAnswerError("QUIESCED");
     const previous = this.store.get(projectId, ownerId, id);
@@ -232,6 +233,9 @@ export class DocumentAnswerService {
       return replay;
     }
     this.assertAvailable();
+    const excluded = new Set(excludedFileIds);
+    if (previous.selected_file_ids.some((fileId) => excluded.has(fileId)))
+      throw new DocumentAnswerError("SOURCE_EXCLUDED");
     if (
       !previous.coverage ||
       !(
