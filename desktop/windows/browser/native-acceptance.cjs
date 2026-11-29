@@ -560,13 +560,22 @@ async function runNativeBrowserAcceptance({ app, origin }) {
           savedVersion = null,
           inspected = null,
           planId = null;
+        let officeApprovals = 0;
         const officeRunner = new ComputerSession({
           executionMode: "work",
           driver: workDriver,
           workspace: officeWorkspace,
           identity: async () => officeContext,
-          confirm: async (value) =>
-            ["workspace_create_docx", "workspace_office_commit"].includes(value.action?.kind),
+          confirm: async (value) => {
+            // Session grant plus the two review-required writes. Read-only
+            // actions never reach confirm here; anything else must not pass.
+            if (value.kind === "session") return true;
+            if (["workspace_create_docx", "workspace_office_commit"].includes(value.action?.kind)) {
+              officeApprovals++;
+              return true;
+            }
+            return false;
+          },
           notify() {},
           planner: {
             begin: async () => ({
@@ -720,6 +729,9 @@ async function runNativeBrowserAcceptance({ app, origin }) {
           false,
           "receipt never carries document text"
         );
+        // Exactly the two review-required writes were individually approved;
+        // the session grant itself never double-counts as a write approval.
+        assert.equal(officeApprovals, 2);
       } finally {
         await officeWorkspace.invalidate();
       }
