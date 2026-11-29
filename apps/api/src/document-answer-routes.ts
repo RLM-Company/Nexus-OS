@@ -9,7 +9,9 @@ import { DocumentAnswerUnavailable } from "./document-answer-service.js";
 export function registerDocumentAnswerRoutes(
   app: FastifyInstance,
   service: DocumentAnswerService,
-  identityFor: (request: FastifyRequest) => IdentityContext
+  identityFor: (request: FastifyRequest) => IdentityContext,
+  /** Project-level excluded library file ids; applied before any extraction. */
+  excludedFileIds: (projectId: string, owner: string) => readonly string[] = () => []
 ): void {
   const base = "/api/v1/projects/:projectId/document-library/answers";
   const scope = Type.Object({ projectId: Type.String({ minLength: 1, maxLength: 120 }) });
@@ -30,7 +32,7 @@ export function registerDocumentAnswerRoutes(
             ? 404
             : cause.code === "QUIESCED"
               ? 423
-              : cause.code === "CONFLICT"
+              : cause.code === "CONFLICT" || cause.code === "SOURCE_EXCLUDED"
                 ? 409
                 : 422
         )
@@ -75,7 +77,8 @@ export function registerDocumentAnswerRoutes(
           identityFor(req).owner_id,
           req.body.question,
           req.body.file_ids,
-          req.body.mode
+          req.body.mode,
+          excludedFileIds(req.params.projectId, identityFor(req).owner_id)
         );
         return reply.code(202).send(answer);
       } catch (cause) {

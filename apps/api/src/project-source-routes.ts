@@ -51,7 +51,7 @@ export function registerProjectSourceRoutes(
           : {
               ...result,
               items: result.items
-                .filter((item) => store.isSharedSource(projectId, item))
+                .filter((item) => store.isSharedExclusion(projectId, item))
                 .map((item) => ({ ...item, reason: "" }))
             };
       } catch (error) {

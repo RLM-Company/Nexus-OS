@@ -1,0 +1,219 @@
+{
+  "sections": [
+    {
+      "name": "A. долговременная работа",
+      "steps": [
+        {
+          "what": "update поднимает версию до 2",
+          "passed": true
+        },
+        {
+          "what": "resolve возвращает v2",
+          "passed": true
+        },
+        {
+          "what": "v1 не участвует в отборе как актуальная",
+          "passed": true
+        },
+        {
+          "what": "источник объясним (M:id)",
+          "passed": true
+        },
+        {
+          "what": "owner-B не видит память owner-A",
+          "passed": true
+        },
+        {
+          "what": "constraint сохраняется и обязателен",
+          "passed": true
+        },
+        {
+          "what": "constraint выживает в tight budget",
+          "passed": true
+        },
+        {
+          "what": "чатная запись не утекает в project target",
+          "passed": true
+        },
+        {
+          "what": "forget удаляет запись",
+          "passed": true
+        },
+        {
+          "what": "запись больше не читается",
+          "passed": true
+        },
+        {
+          "what": "до исключения источник участвует",
+          "passed": true
+        },
+        {
+          "what": "после исключения источник не возвращается",
+          "passed": true
+        },
+        {
+          "what": "сжатие применилось к длинной истории",
+          "passed": true
+        },
+        {
+          "what": "решение сохранено точной цитатой",
+          "passed": true
+        },
+        {
+          "what": "каждая цитата несёт source hash (provenance)",
+          "passed": true
+        },
+        {
+          "what": "restart: bundle переживает JSON round-trip",
+          "passed": true
+        },
+        {
+          "what": "selectContextBundle работает после restart",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "name": "B. Skills",
+      "steps": [
+        {
+          "what": "draft инертный до принятия",
+          "passed": true
+        },
+        {
+          "what": "навык создан с версией 1",
+          "passed": true
+        },
+        {
+          "what": "включённый навык: явные критерии выполнены на новом входе",
+          "passed": true
+        },
+        {
+          "what": "правка поднимает версию до 2",
+          "passed": true
+        },
+        {
+          "what": "rollback создаёт версию 3 с содержимым v1",
+          "passed": true
+        },
+        {
+          "what": "старые версии остаются доступны",
+          "passed": true
+        },
+        {
+          "what": "без навыка формат 'any' тоже корректен, но иной",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "name": "C. большие файлы",
+      "steps": [
+        {
+          "what": "исключённый файл отклонён SOURCE_EXCLUDED до извлечения",
+          "passed": true
+        },
+        {
+          "what": "owner-B не использует файлы owner-A",
+          "passed": true
+        },
+        {
+          "what": "deep run завершён",
+          "passed": true
+        },
+        {
+          "what": "coverage доведён до complete",
+          "passed": true
+        },
+        {
+          "what": "полное покрытие чанков",
+          "passed": true
+        },
+        {
+          "what": "все чанки файла отмечены как проанализированные",
+          "passed": true
+        },
+        {
+          "what": "итог содержит контрольный факт с цитатой",
+          "passed": true
+        },
+        {
+          "what": "отмена фиксируется durably",
+          "passed": true
+        },
+        {
+          "what": "retry доведён до done",
+          "passed": true
+        },
+        {
+          "what": "verified партии переиспользованы по input_hash",
+          "passed": true
+        },
+        {
+          "what": "retry связан с исходным run",
+          "passed": true
+        },
+        {
+          "what": "run по изменённому файлу завершён",
+          "passed": true
+        },
+        {
+          "what": "старый checkpoint не применяется к изменённому содержимому",
+          "passed": true
+        },
+        {
+          "what": "итог по изменённому файлу цитирует его реальный факт с адресной ссылкой",
+          "passed": true
+        },
+        {
+          "what": "новое содержимое обработано (Q3=77 входит в проанализированный чанк)",
+          "passed": true
+        },
+        {
+          "what": "модель вызывалась только для разрешённых файлов",
+          "passed": true
+        }
+      ]
+    }
+  ],
+  "assertions": 40,
+  "coverage": {
+    "run1": {
+      "total_chunks": 2,
+      "analyzed_chunks": 2,
+      "failed_chunks": 0,
+      "phase": "complete",
+      "files": [
+        {
+          "name": "spec.txt",
+          "file_id": "400ab9cf-e88b-4d5a-9fc3-07baac1eb60b",
+          "bytes": 138,
+          "analyzed_pages": 0,
+          "chunks": 2,
+          "analyzed_chunks": 2,
+          "failed_chunks": 0,
+          "is_pdf": false,
+          "total_pages": null,
+          "indexed_pages": null
+        }
+      ]
+    },
+    "run2": {
+      "reused_chunks": 2,
+      "total": 2
+    },
+    "run3": {
+      "total": 1
+    },
+    "model_calls": 4
+  },
+  "not_checked": [
+    "truth of model conclusions beyond verbatim-quote validation",
+    "model quality, reasoning, benchmark gain",
+    "live provider / real network calls",
+    "real HTTP wiring (modules imported directly from dist)",
+    "semantic ranker / embeddings quality",
+    "Drive upload (OC2 owns transport; здесь только манифест прошлой волны)",
+    "lossless memory: compaction is extractive, omitted spans stay omitted"
+  ]
+}
