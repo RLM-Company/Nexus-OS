@@ -87,13 +87,9 @@ const can = (meeting: Meeting, participantId: string, capability: MeetingCapabil
 export function applyMeetingEvent(meeting: Meeting, event: MeetingEvent): Meeting {
   if (meeting.status === "ended") throw new MeetingError("MEETING_ENDED");
   if (event.type === "grant") {
-    can(
-      meeting,
-      meeting.participants.find((p) => p.id === event.participant_id)
-        ? event.participant_id
-        : event.participant_id,
-      "listen"
-    );
+    // A grant only requires the participant to exist; capabilities are additive.
+    const participant = meeting.participants.find((entry) => entry.id === event.participant_id);
+    if (!participant) throw new MeetingError("UNKNOWN_PARTICIPANT");
     return {
       ...meeting,
       participants: meeting.participants.map((participant) =>

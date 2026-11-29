@@ -25,6 +25,7 @@ import {
   ManagerWorkStore,
   StarsMissionStore,
   StarsOrgStore,
+  MeetingStore,
   EmergencyStopStore,
   IdentityStore,
   openDatabase,
@@ -432,6 +433,7 @@ try {
     managerWorkStore,
     starsMissionStore: new StarsMissionStore(database.sqlite),
     starsOrgStore: new StarsOrgStore(database.sqlite),
+    meetingStore: new MeetingStore(database.sqlite),
     projectAutomationStore: new ProjectAutomationStore(database.sqlite),
     // Merchant activation is a separate release. This integration exposes read-only accounting and a disabled checkout.
     payStore: new PayStore(database.sqlite),
