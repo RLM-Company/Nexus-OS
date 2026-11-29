@@ -21,15 +21,9 @@ import {
 import { mergeContextMemory } from "./context-memory.js";
 import { compactChatHistory } from "./history-compaction.js";
 import { tagContextMemoryRequest } from "./memory-usage.js";
+import { WRITING_QUALITY_RULES } from "./writing-quality.js";
 
 export const CHAT_ASSISTANT_ID = "cosmora-chat";
-
-// Keep the default compact. See docs/product/KOSMORA_WRITING_QUALITY_RU.md for the rubric.
-const WRITING_QUALITY_RULES = `Качество текста:
-- Начинай с ответа или действия. Выбирай объём, тон и структуру под задачу читателя, соблюдай заданный жанр и формат.
-- Убирай пустые вступления, повторы, рекламные оценки без опоры и расплывчатое «эксперты считают». Приводи конкретику, если она есть в исходных данных.
-- При правке сохраняй факты, оговорки, числа, даты, цитаты и ссылки. Сообщай о существенной неопределённости. Не выдумывай источники, опыт или подробности.
-- При разборе авторства показывай наблюдаемые особенности текста. Стиль, пунктуация и оценки детекторов не устанавливают автора.`;
 
 export const DEFAULT_CHAT_SYSTEM_PROMPT = `Ты — Kosmora, обычный диалоговый ИИ-ассистент.
 

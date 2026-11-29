@@ -48,11 +48,11 @@
 
 ## Подключение и проверка
 
-Короткую инструкцию передаёт `ChatService` в штатном системном сообщении. Действие «Переписать» уточняет сохранение условий, чисел, кодов и источников в выбранном фрагменте. Правила передаются в обычном модельном вызове. Полная таблица и примеры предназначены для регрессии и ручной приёмки.
+Один короткий стандарт входит в штатный системный промпт обычной Kosmora, диалогов Work и Koscode и чатов проектов. Он применяется к новым ответам в новых и уже сохранённых диалогах. Чаты проектов получают его как при потоковом выполнении, так и через фоновый исполнитель. Внутренние задачи с собственными промптами, включая Research, выполнение Work и инструменты Koscode, сохраняют свои контракты. Действие «Переписать» уточняет сохранение условий, чисел, кодов и источников в выбранном фрагменте. Правила передаются в обычном модельном вызове. Полная таблица и примеры предназначены для регрессии и ручной приёмки.
 
 ```sh
-pnpm --filter @cosmora/api exec vitest run test/kosmora-actions.test.ts test/kosmora-actions-integration.test.ts
-pnpm --filter @cosmora/core exec vitest run test/chat.test.ts test/chat-skill-precedence.test.ts test/context-memory.test.ts test/history-compaction.test.ts test/chat-project-context.test.ts test/model-option-boundaries.test.ts
+pnpm --filter @cosmora/api exec vitest run test/kosmora-actions.test.ts test/kosmora-actions-integration.test.ts test/projects.test.ts test/manager-background-run-coordinator.test.ts
+pnpm --filter @cosmora/core exec vitest run test/chat.test.ts test/manager.test.ts test/chat-skill-precedence.test.ts test/context-memory.test.ts test/history-compaction.test.ts test/chat-project-context.test.ts test/model-option-boundaries.test.ts
 ```
 
 Интеграционный тест проходит через HTTP-отправку сообщения и захватывает фактический запрос шлюза с моделью-фикстурой. Сравнение качества ответов до и после требует модельного прогона по примерам. Веса модели в этой поставке не меняются.

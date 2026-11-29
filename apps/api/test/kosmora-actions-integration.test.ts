@@ -110,6 +110,26 @@ describe("Kosmora actions in the real chat dispatch", () => {
     expect(messages?.at(-1)?.content).toContain("Сохрани смысл, условия, отрицания");
   });
 
+  it.each(["work", "coscode"] as const)("applies writing guidance to %s dialogue", async (mode) => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/chats",
+      payload: {
+        initial_message: "Кратко объясни результат.",
+        client_message_id: crypto.randomUUID(),
+        mode
+      }
+    });
+    expect(created.statusCode).toBe(201);
+    const stream = await app.inject({
+      method: "GET",
+      url: created.json<{ stream_url: string }>().stream_url
+    });
+    expect(stream.body).toContain("event: run.completed");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.messages[0]?.content).toContain("Качество текста:");
+  });
+
   it("injects search results and a text action into the same model request", async () => {
     const body = await send({
       web_search: true,
