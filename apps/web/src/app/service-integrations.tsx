@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { McpToolRunner } from "./mcp-tool-runner";
 import styles from "./integration-tools.module.css";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
+import { IntegrationAccounts, type AccountView } from "./integration-accounts";
 
 type Service = {
+  account?: AccountView;
   id: string;
   app: string;
   configured: boolean;
@@ -29,20 +31,32 @@ export function ServiceIntegrations({
     [error, setError] = useState(false),
     [selected, setSelected] = useState("");
   const path = `/api/v1/projects/${encodeURIComponent(project)}/integrations/services`;
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetch(path, { cache: "no-store", signal: controller.signal })
-      .then(async (response) => {
+  const loadSequence = useRef(0);
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      const sequence = ++loadSequence.current;
+      try {
+        const response = await fetch(path, { cache: "no-store", ...(signal ? { signal } : {}) });
         if (!response.ok) throw Error();
         const value = (await response.json()) as Status;
         if (!Array.isArray(value.services)) throw Error();
-        if (!controller.signal.aborted) setStatus(value);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setError(true);
-      });
+        if (signal?.aborted || sequence !== loadSequence.current) return false;
+        setStatus(value);
+        setError(false);
+        return true;
+      } catch {
+        if (!signal?.aborted && sequence === loadSequence.current) setError(true);
+        return false;
+      }
+    },
+    [path]
+  );
+  const onChange = useCallback(() => load(), [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
     return () => controller.abort();
-  }, [path]);
+  }, [load]);
   const configured = status?.services.filter((item) => item.configured) ?? [];
   const service = configured.find((item) => item.id === selected) ?? configured[0];
   return (
@@ -52,15 +66,20 @@ export function ServiceIntegrations({
       aria-label="Подключения сервисов проекта"
     >
       <h3>Сервисы проекта</h3>
+      {status && (
+        <IntegrationAccounts
+          project={project}
+          services={status.services}
+          stopped={status.stopped}
+          onChange={onChange}
+        />
+      )}
       {!status && !error && <p role="status">Проверяем подключения…</p>}
       {error && (
         <p role="alert">Не удалось получить подключения. Обновите раздел перед запуском.</p>
       )}
       {status && !service && (
-        <p>
-          Для проекта ещё не настроены доступы к почте, календарям, Slack и Notion. После
-          подключения администратором здесь появятся операции выбранного аккаунта.
-        </p>
+        <p>Подключите аккаунт выше. После входа здесь появятся его доступные операции.</p>
       )}
       {service && (
         <>
@@ -128,14 +147,14 @@ export function ServiceIntegrations({
         <summary>Что нужно для подключения</summary>
         <p>
           Каждому сервису нужен собственный доступ с правом чтения: Gmail, Google Calendar,
-          Microsoft Graph, Slack или Notion. Его настраивает администратор для конкретного владельца
-          и проекта. Доступ Drive не открывает почту; пароли и токены в поле запроса вводить не
-          нужно.
+          Microsoft Graph, Slack или Notion. Администратор регистрирует приложение, а владелец
+          подключает свой аккаунт к проекту. Доступ Drive не открывает почту; пароли и токены в поле
+          запроса вводить не нужно.
         </p>
         <p>
           Поддерживаются поиск и чтение писем Gmail/Outlook, первая страница событий основного
-          календаря, поиск сообщений Slack и поиск страниц Notion по заголовкам. Автообновление
-          токенов и подключение через OAuth из интерфейса ещё не реализованы.
+          календаря, поиск сообщений Slack и поиск страниц Notion по заголовкам. OAuth и обновление
+          доступа работают после настройки приложений провайдера на сервере.
         </p>
       </details>
     </section>

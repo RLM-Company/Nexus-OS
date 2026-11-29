@@ -17,6 +17,7 @@ import type { GithubIntegration } from "./github-integration.js";
 import { githubConnectorTransports } from "./github-connector-transport.js";
 import { registerServiceIntegrationRoutes } from "./service-integration-routes.js";
 import { SERVICE_CONNECTORS, type ServiceConnection } from "./service-integrations.js";
+import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 
 /** The general catalog lists descriptors. MCP uses its own project-scoped route. */
 export function registerConnectorRoutes(
@@ -28,7 +29,8 @@ export function registerConnectorRoutes(
   http?: ConnectorTransport,
   github?: GithubIntegration,
   fixtures?: { transports: Record<string, ConnectorTransport> },
-  services?: readonly ServiceConnection[]
+  services?: readonly ServiceConnection[],
+  accounts?: ServiceAccounts
 ) {
   const runtime = policyStore ? new GuardedToolRuntime(policyStore) : undefined;
   const registry = runtime ? new ConnectorRegistry(runtime) : undefined;
@@ -56,7 +58,7 @@ export function registerConnectorRoutes(
       registry?.bindTransport(toolId, transport);
   }
   registerMcpRoutes(app, registry, { ...mcp, policy: policyStore });
-  registerServiceIntegrationRoutes(app, registry, mcp, services);
+  const serviceTools = registerServiceIntegrationRoutes(app, registry, mcp, services, accounts);
   registry?.bindToRuntime();
 
   app.get<{ Querystring: { capabilities?: string } }>(
@@ -107,4 +109,5 @@ export function registerConnectorRoutes(
       return { project_id: projectId, connectors };
     }
   );
+  return serviceTools;
 }

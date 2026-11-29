@@ -55,6 +55,11 @@ import type { WebSearch } from "./web-search.js";
 import { applyKosmoraActions, ChatActionError } from "./kosmora-actions.js";
 import { projectChatContext } from "./project-chat-context.js";
 import {
+  streamWithServices,
+  servicesForChat,
+  type ServiceToolAccess
+} from "./integrations/chat-tools.js";
+import {
   QuotaExceededError,
   RelayExecution,
   RelayProtectionError,
@@ -68,6 +73,7 @@ export type ActiveModelRun = {
 };
 
 export interface GeneralChatRouteOptions {
+  serviceTools?: ServiceToolAccess;
   app: FastifyInstance;
   accountStore?: AccountStore;
   store: GeneralChatStore;
@@ -841,7 +847,7 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
             )
           : { request: modelRequest, relay: false };
         modelRequest = prepared.request;
-        const usageSnapshot = contextMemoryUsage(modelRequest, originalMemoryRequest);
+        let usageSnapshot = contextMemoryUsage(modelRequest, originalMemoryRequest);
         const memoryUsage = (attempt: number, phase: "dispatch_boundary" | "provider_completed") =>
           options.store.contextMemory.recordUsage(
             { kind: "chat", id: run.chat_id },
@@ -856,7 +862,16 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
             }
           );
         let pendingEnglish = "";
-        for await (const event of options.modelGateway.stream(modelRequest, controller.signal)) {
+        for await (const event of streamWithServices(
+          options.modelGateway,
+          modelRequest,
+          servicesForChat(options.serviceTools, options.store, identity.owner_id, run.chat_id),
+          controller.signal,
+          (request) => {
+            modelRequest = request;
+            usageSnapshot = contextMemoryUsage(request, originalMemoryRequest);
+          }
+        )) {
           if (event.type === "route.selected") {
             options.runtimeMetrics.routeSelected();
             if (options.accountStore) {
@@ -931,7 +946,23 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
               }
             });
           } else if (event.type === "response.completed") {
-            completed = event;
+            if (event.finishReason === "tool_calls") {
+              options.store.commitModelUsage(run.id, event.provider, event.model, event.usage, {
+                attempt: event.route.attempt,
+                calculatedCost: event.calculatedCost
+              });
+              memoryUsage(event.route.attempt, "provider_completed");
+              const hold = mainHolds.get(event.route.attempt);
+              if (hold) {
+                options.accountStore?.completeReservation(
+                  hold,
+                  "main",
+                  event.usage.inputTokens,
+                  event.usage.outputTokens
+                );
+                mainHolds.delete(event.route.attempt);
+              }
+            } else completed = event;
           }
         }
         if (!completed) {

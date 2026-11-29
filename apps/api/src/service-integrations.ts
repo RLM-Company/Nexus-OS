@@ -73,7 +73,7 @@ function resource(input: Record<string, unknown>): string {
 }
 
 /** URL, method and scopes are not model-controlled. One bounded page, no hidden fan-out. */
-function operationRequest(
+export function operationRequest(
   service: ServiceId,
   operation: string,
   value: unknown
@@ -200,7 +200,59 @@ async function responseJson(response: Response): Promise<Record<string, unknown>
   }
 }
 
-/** Operator-provisioned delegated tokens only. This is NOT a self-service OAuth flow.
+export function createServiceConnection(
+  scope: Pick<ServiceConnection, "service" | "ownerId" | "projectId" | "revision">,
+  credential: () => Promise<string>,
+  request: typeof fetch = fetch,
+  assertActive: () => void = () => {}
+): ServiceConnection {
+  return {
+    ...scope,
+    async execute(operation, input) {
+      assertActive();
+      const definition = definitions.find((item) => item.id === scope.service);
+      if (!definition || !(definition.operations as readonly string[]).includes(operation))
+        throw Error("SERVICE_OPERATION_NOT_ALLOWED");
+      const planned = operationRequest(scope.service, operation, input),
+        token = await credential();
+      assertActive();
+      if (!/^[\x21-\x7e]{8,8192}$/u.test(token)) throw Error("SERVICE_CREDENTIAL_UNAVAILABLE");
+      const response = await request(planned.url, {
+        method: planned.body ? "POST" : "GET",
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: "application/json",
+          ...(planned.body ? { "content-type": "application/json" } : {}),
+          ...planned.headers
+        },
+        ...(planned.body ? { body: planned.body } : {}),
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000)
+      });
+      if (response.status === 401) {
+        await response.body?.cancel();
+        throw Error("SERVICE_RECONNECT_REQUIRED");
+      }
+      const data = await responseJson(response);
+      assertActive();
+      if (
+        scope.service === "slack" &&
+        data.ok === false &&
+        typeof data.error === "string" &&
+        ["invalid_auth", "token_revoked", "token_expired", "account_inactive"].includes(data.error)
+      )
+        throw Error("SERVICE_RECONNECT_REQUIRED");
+      if (
+        (scope.service === "slack" && data.ok !== true) ||
+        JSON.stringify(data).includes(JSON.stringify(token).slice(1, -1))
+      )
+        throw Error("SERVICE_REMOTE_FAILED");
+      return { service: scope.service, operation, observed_at: new Date().toISOString(), data };
+    }
+  };
+}
+
+/** Operator-provisioned delegated tokens. OAuth accounts use the same transport factory.
  * Each connection belongs to one owner/project; env references never leave this module.
  * Malformed or duplicate configuration disables the set rather than partially connecting it.
  */
@@ -238,34 +290,11 @@ export function configuredServiceConnections(
         .update(JSON.stringify([key, env.KOSMORA_SERVICES_REVISION ?? "1"]))
         .digest("hex")
         .slice(0, 32);
-      return {
-        service,
-        ownerId,
-        projectId,
-        revision,
-        async execute(operation: string, input: unknown) {
-          const definition = definitions.find((item) => item.id === service)!;
-          if (!(definition.operations as readonly string[]).includes(operation))
-            throw Error("SERVICE_OPERATION_NOT_ALLOWED");
-          const planned = operationRequest(service, operation, input);
-          const response = await request(planned.url, {
-            method: planned.body ? "POST" : "GET",
-            headers: {
-              authorization: `Bearer ${token}`,
-              accept: "application/json",
-              ...(planned.body ? { "content-type": "application/json" } : {}),
-              ...planned.headers
-            },
-            ...(planned.body ? { body: planned.body } : {}),
-            redirect: "error",
-            signal: AbortSignal.timeout(10_000)
-          });
-          const data = await responseJson(response);
-          if ((service === "slack" && data.ok !== true) || JSON.stringify(data).includes(token))
-            throw Error("SERVICE_REMOTE_FAILED");
-          return { service, operation, observed_at: new Date().toISOString(), data };
-        }
-      };
+      return createServiceConnection(
+        { service, ownerId, projectId, revision },
+        () => Promise.resolve(token),
+        request
+      );
     });
   } catch {
     return [];

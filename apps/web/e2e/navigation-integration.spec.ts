@@ -113,6 +113,142 @@ async function fixture(page: Page, owner = "local-owner") {
   };
 }
 
+test("OAuth consent returns to the originating tab once, then chat access and disconnect are explicit", async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture(page);
+  const state = "s".repeat(43),
+    proof = "p".repeat(43),
+    base = `**/api/v1/projects/${projectId}/integrations/accounts`;
+  let connected = false,
+    chat = false,
+    finishes = 0,
+    toggles = 0,
+    disconnects = 0;
+  await page.route(`**/api/v1/projects/${projectId}/integrations/services`, (route) =>
+    route.fulfill({
+      json: {
+        stopped: false,
+        services: [
+          {
+            id: "gmail",
+            app: "Gmail",
+            configured: connected,
+            operations: [],
+            account: {
+              oauth_available: true,
+              managed: true,
+              state: connected ? "connected" : "disconnected",
+              can_disconnect: connected,
+              chat_enabled: chat
+            }
+          }
+        ]
+      }
+    })
+  );
+  await page.route(base + "/gmail/connect", (route) =>
+    route.fulfill({
+      json: {
+        authorization_url: `https://accounts.google.com/o/oauth2/v2/auth?state=${state}`,
+        state,
+        proof,
+        expires_at: Date.now() + 600000
+      }
+    })
+  );
+  await page.route("https://accounts.google.com/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>Synthetic consent fixture</h1>" })
+  );
+  await page.route(base + "/finish", (route) => {
+    finishes++;
+    expect(route.request().postDataJSON()).toEqual({ state, proof, code: "synthetic-code" });
+    connected = true;
+    return route.fulfill({ json: { state: "connected" } });
+  });
+  await page.route(base + "/gmail/chat", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    toggles++;
+    if (toggles === 1)
+      return route.fulfill({ status: 503, json: { error: { code: "SYNTHETIC_SAVE_FAILURE" } } });
+    chat = (route.request().postDataJSON() as { enabled: boolean }).enabled;
+    return route.fulfill({ json: { chat_enabled: chat } });
+  });
+  await page.route(base + "/gmail/disconnect", (route) => {
+    disconnects++;
+    connected = false;
+    chat = false;
+    return route.fulfill({ json: { state: "disconnected" } });
+  });
+  await page.goto("/?surface=apps");
+  const accounts = page.getByRole("region", { name: "Аккаунты сервисов", exact: true });
+  await accounts.getByRole("button", { name: "Подключить Gmail", exact: true }).click();
+  await expect(page).toHaveURL(/https:\/\/accounts.google.com\//);
+  await page.goto(
+    `/?surface=apps#integration_state=${state}&integration_project=${projectId}&integration_code=synthetic-code`
+  );
+  await expect(accounts).toContainText("Вход подтверждён");
+  expect(finishes).toBe(1);
+  await expect(
+    accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" })
+  ).not.toBeChecked();
+  expect(await page.evaluate(() => location.hash)).toBe("");
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(proof);
+  await accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" }).click();
+  await expect(accounts).toContainText("Не удалось подтвердить изменение доступа");
+  await expect(
+    accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" })
+  ).not.toBeChecked();
+  expect(toggles).toBe(1);
+  await accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" }).check();
+  await expect(
+    accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" })
+  ).toBeChecked();
+  await expect(accounts).toContainText("Настройка доступа сохранена");
+  expect(toggles).toBe(2);
+  expect(await accounts.evaluate((node) => node.scrollWidth > node.clientWidth + 1)).toBe(false);
+  await accounts.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "../../qa/integration-accounts-mobile.png" });
+  await page.reload();
+  await expect(accounts).toContainText("Вход подтверждён");
+  await expect(
+    accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" })
+  ).toBeChecked();
+  await accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" }).uncheck();
+  await expect(accounts).toContainText("Настройка доступа сохранена");
+  expect(toggles).toBe(3);
+  await page.reload();
+  await expect(
+    accounts.getByRole("checkbox", { name: "Использовать Gmail в чате проекта" })
+  ).not.toBeChecked();
+  expect(finishes).toBe(1);
+  await accounts.getByRole("button", { name: "Отключить Gmail в Kosmora", exact: true }).click();
+  await expect(accounts).toContainText("Доступ Kosmora отключён");
+  await expect(accounts.getByRole("checkbox")).toHaveCount(0);
+  expect(disconnects).toBe(1);
+});
+
+test("OAuth callback without originating tab proof never exchanges its code", async ({ page }) => {
+  await fixture(page);
+  let finishes = 0;
+  await page.route(`**/api/v1/projects/${projectId}/integrations/services`, (route) =>
+    route.fulfill({ json: { stopped: false, services: [] } })
+  );
+  await page.route(`**/api/v1/projects/${projectId}/integrations/accounts/finish`, (route) => {
+    finishes++;
+    return route.fulfill({ json: { state: "connected" } });
+  });
+  await page.goto(
+    `/?surface=apps#integration_state=${"s".repeat(43)}&integration_project=${projectId}&integration_code=synthetic-code`
+  );
+  await expect(page.getByRole("region", { name: "Аккаунты сервисов", exact: true })).toContainText(
+    "Не найдена вкладка"
+  );
+  expect(finishes).toBe(0);
+  expect(await page.evaluate(() => location.hash)).toBe("");
+});
+
 test("integrations show the discovered MCP tool catalog and journal operation", async ({
   page
 }) => {

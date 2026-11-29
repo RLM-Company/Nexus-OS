@@ -118,7 +118,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: integration-tools-preview
-          path: qa/integration-tools-mobile.png
+          path: |
+            qa/integration-tools-mobile.png
+            qa/integration-accounts-mobile.png
           if-no-files-found: warn
           retention-days: 7
 

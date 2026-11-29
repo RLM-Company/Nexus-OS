@@ -1066,10 +1066,10 @@ export class GeneralChatStore {
       );
     this.#sqlite
       .prepare(
-        `UPDATE general_chat_runs SET provider=?,model_resolved=?,input_tokens=?,output_tokens=?,updated_at=?
+        `UPDATE general_chat_runs SET provider=?,model_resolved=?,input_tokens=(SELECT CASE WHEN COUNT(actual_input_tokens)=COUNT(*) THEN SUM(actual_input_tokens) ELSE NULL END FROM general_chat_model_usage WHERE run_id=? AND status='committed'),output_tokens=(SELECT CASE WHEN COUNT(actual_output_tokens)=COUNT(*) THEN SUM(actual_output_tokens) ELSE NULL END FROM general_chat_model_usage WHERE run_id=? AND status='committed'),updated_at=?
          WHERE id=? AND status IN ('queued','running')`
       )
-      .run(provider, model, usage.inputTokens, usage.outputTokens, at, runId);
+      .run(provider, model, runId, runId, at, runId);
   }
 
   completeRun(
@@ -1086,10 +1086,10 @@ export class GeneralChatStore {
       const runResult = this.#sqlite
         .prepare(
           `UPDATE general_chat_runs SET status = 'succeeded', provider = ?, model_resolved = ?,
-            input_tokens = ?, output_tokens = ?, updated_at = ?
+            input_tokens = (SELECT CASE WHEN COUNT(actual_input_tokens)=COUNT(*) THEN SUM(actual_input_tokens) ELSE NULL END FROM general_chat_model_usage WHERE run_id=? AND status='committed'), output_tokens = (SELECT CASE WHEN COUNT(actual_output_tokens)=COUNT(*) THEN SUM(actual_output_tokens) ELSE NULL END FROM general_chat_model_usage WHERE run_id=? AND status='committed'), updated_at = ?
            WHERE id = ? AND status IN ('queued', 'running')`
         )
-        .run(provider, model, usage.inputTokens, usage.outputTokens, completedAt, runId);
+        .run(provider, model, runId, runId, completedAt, runId);
       if (Number(runResult.changes) === 0) {
         this.#sqlite.exec("COMMIT;");
         return;

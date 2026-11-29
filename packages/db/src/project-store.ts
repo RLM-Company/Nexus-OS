@@ -824,6 +824,35 @@ export class ProjectStore {
       .run(errorCode, now(), runId, attempt);
   }
 
+  /** Settle an intermediate tool-calling turn without finishing its run or assistant message. */
+  commitModelTurn(
+    runId: string,
+    ownerId: string,
+    model: string,
+    usage: { inputTokens: number | null; outputTokens: number | null },
+    accounting: { attempt: number; calculatedCost: { amount: number; currency: Currency } | null }
+  ): boolean {
+    const run = this.getRun(runId, ownerId);
+    if (!run || !["queued", "running"].includes(run.status)) return false;
+    const result = this.#sqlite
+      .prepare(
+        `UPDATE model_usage_ledger SET status='committed',model_resolved=?,actual_input_tokens=?,actual_output_tokens=?,calculated_cost_amount=?,currency=COALESCE(?,currency),updated_at=? WHERE run_id=? AND attempt=? AND status='reserved'`
+      )
+      .run(
+        model,
+        usage.inputTokens,
+        usage.outputTokens,
+        accounting.calculatedCost?.amount ?? null,
+        accounting.calculatedCost?.currency ?? null,
+        now(),
+        runId,
+        accounting.attempt
+      );
+    if (Number(result.changes) !== 1)
+      throw new Error(`Missing reserved model usage attempt ${runId}:${accounting.attempt}`);
+    return true;
+  }
+
   getRunPrompt(runId: string, ownerId = LOCAL_OWNER_ID): string | null {
     if (!this.getRun(runId, ownerId)) return null;
     const row = this.#get(
@@ -954,6 +983,11 @@ export class ProjectStore {
         if (Number(ledgerResult.changes) !== 1) {
           throw new Error(`Missing reserved model usage attempt ${runId}:${accounting.attempt}`);
         }
+        this.#sqlite
+          .prepare(
+            `UPDATE runs SET input_tokens=(SELECT CASE WHEN COUNT(actual_input_tokens)=COUNT(*) THEN SUM(actual_input_tokens) ELSE NULL END FROM model_usage_ledger WHERE run_id=? AND status='committed'),output_tokens=(SELECT CASE WHEN COUNT(actual_output_tokens)=COUNT(*) THEN SUM(actual_output_tokens) ELSE NULL END FROM model_usage_ledger WHERE run_id=? AND status='committed') WHERE id=?`
+          )
+          .run(runId, runId, runId);
       }
       this.#sqlite
         .prepare(

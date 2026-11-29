@@ -771,6 +771,10 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [mcpProject, setMcpProject] = useState("");
+  useEffect(() => {
+    const project = new URLSearchParams(window.location.hash.slice(1)).get("integration_project");
+    if (project && projects.some((item) => item.id === project)) setMcpProject(project);
+  }, [projects]);
   const selectedMcpProject =
     projects.find(({ id }) => id === (mcpProject || activeProjectId)) ?? projects[0];
   const [connectors, setConnectors] = useState<ConnectorState[] | null>(null);
