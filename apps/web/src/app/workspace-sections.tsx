@@ -12,6 +12,9 @@ import { MediaWorkbench } from "./media-generation/media-workbench";
 import { SitesWorkbench } from "./sites/sites-workbench";
 import { GamesWorkbench } from "./games/games-workbench";
 import { McpIntegration } from "./mcp-integration";
+import { ServiceIntegrations } from "./service-integrations";
+import { ADDITIONAL_INTEGRATIONS } from "./integration-directory";
+import integrationStyles from "./integration-tools.module.css";
 
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 
@@ -764,7 +767,7 @@ type ConnectorState = {
   transport_wired: boolean;
   operations: number;
 };
-function Apps({ onNavigate, activeProjectId, projects }: Props) {
+function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [mcpProject, setMcpProject] = useState("");
@@ -837,9 +840,12 @@ function Apps({ onNavigate, activeProjectId, projects }: Props) {
       implemented: false,
       href: "",
       action: ""
-    }
+    },
+    ...ADDITIONAL_INTEGRATIONS
   ];
   const statusOf = (id: string): string => {
+    if (ADDITIONAL_INTEGRATIONS.some((item) => item.id === id && item.implemented))
+      return "Доступ настраивается для проекта ниже";
     const connector = connectors?.find((item) => item.id === id);
     if (!connector) return "Статус подключения недоступен";
     return connector.state === "connected"
@@ -892,12 +898,26 @@ function Apps({ onNavigate, activeProjectId, projects }: Props) {
             </div>
             <div className={styles.appStatus}>
               <span className={styles.badge}>
-                {app.implemented ? "Реализовано" : "Запланировано"}
+                {app.implemented
+                  ? ADDITIONAL_INTEGRATIONS.some((item) => item.id === app.id && item.implemented)
+                    ? "API чтения"
+                    : "Реализовано"
+                  : "Запланировано"}
               </span>
               {app.implemented ? (
                 <>
                   <span className={styles.unavailable}>{statusOf(app.id)}</span>
-                  <ActionLink href={app.href}>{app.action}</ActionLink>
+                  <ActionLink
+                    href={
+                      app.href === "#service-connections" && !selectedMcpProject
+                        ? "/?surface=work"
+                        : app.href
+                    }
+                  >
+                    {app.href === "#service-connections" && !selectedMcpProject
+                      ? "Выбрать проект"
+                      : app.action}
+                  </ActionLink>
                 </>
               ) : (
                 <span className={styles.unavailable}>Интеграция ещё недоступна</span>
@@ -912,9 +932,9 @@ function Apps({ onNavigate, activeProjectId, projects }: Props) {
         </Empty>
       )}
       {selectedMcpProject && (
-        <div className={styles.note}>
+        <div className={integrationStyles.project}>
           <label>
-            Проект для MCP
+            Проект для интеграций
             <select
               value={selectedMcpProject.id}
               onChange={(event) => setMcpProject(event.target.value)}
@@ -926,7 +946,16 @@ function Apps({ onNavigate, activeProjectId, projects }: Props) {
               ))}
             </select>
           </label>
-          <McpIntegration key={selectedMcpProject.id} project={selectedMcpProject.id} />
+          <McpIntegration
+            key={selectedMcpProject.id}
+            project={selectedMcpProject.id}
+            onCompose={onCompose}
+          />
+          <ServiceIntegrations
+            key={`services:${selectedMcpProject.id}`}
+            project={selectedMcpProject.id}
+            onCompose={onCompose}
+          />
         </div>
       )}
       <div className={styles.note}>
@@ -938,8 +967,8 @@ function Apps({ onNavigate, activeProjectId, projects }: Props) {
         </p>
       </div>
       <FutureHint onNavigate={onNavigate}>
-        Состояние подключений берётся из реестра коннекторов; новые сервисы и привязка транспорта
-        появятся после согласования владельцем.
+        Сервисы с готовым API требуют доступа к вашему аккаунту. Запланированные записи не выполняют
+        внешних запросов. Совместимый сервер можно подключить через MCP.
       </FutureHint>
     </>
   );

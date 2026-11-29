@@ -1,5 +1,6 @@
 import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
 import { configuredMcpDiscovery } from "./mcp-discovery.js";
+import { configuredServiceConnections } from "./service-integrations.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
 import {
   ElevenLabsMediaAdapter,
@@ -339,6 +340,7 @@ try {
   });
   app = buildApp({
     mcpDiscovery: configuredMcpDiscovery(process.env),
+    serviceConnections: configuredServiceConnections(process.env),
     scheduledDispatchStore,
     automationStore,
     projectCorrectionRuleStore,

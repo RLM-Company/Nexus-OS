@@ -248,7 +248,10 @@ import { registerCanvasRoutes } from "./canvas/canvas-routes.js";
 import type { CanvasArtifactStore } from "@cosmora/db";
 import type { MediaService } from "./media/media-service.js";
 
+import type { ServiceConnection } from "./service-integrations.js";
+
 export interface AppDependencies {
+  serviceConnections?: readonly ServiceConnection[];
   mcpDiscovery?: McpDiscovery | undefined;
   indexedRecall?: IndexedMemoryRecall | undefined;
   semanticRanker?: ContextMemoryRanker | undefined;
@@ -911,7 +914,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.googleDrive,
     dependencies.httpConnectorTransport,
     dependencies.githubIntegration,
-    dependencies.fixtureServiceAdapters
+    dependencies.fixtureServiceAdapters,
+    dependencies.serviceConnections
   );
   if (dependencies.projectStore) registerApexRoutes(app, dependencies.projectStore, identityFor);
   if (dependencies.payStore)
