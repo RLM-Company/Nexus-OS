@@ -3,9 +3,8 @@
 - **База:** main `132e609d7c6c47b13097437e3b56fe2bb5187ed7`.
 - **Ветка:** `completion/voice-meetings-20261128`, изолированный worktree `voice-meetings`.
 - **PR:** [#710](https://github.com/RLM-Company/Nexus-OS/pull/710) — `MERGEABLE / OPEN`.
-- **HEAD SHA:** `c501f3b15037c8a194bc88410f3bc39916238629` (срез 1: `1889043b`; срез 2: `c501f3b1`).
-- **CI точного SHA:** run `46199772120` — 3/3 pass (`Browser acceptance` 15m38s, `Verify monorepo` 6m29s, sandbox).
-- **Статус:** готово к интеграции по срезам 1–2; реальный meeting adapter — следующий шаг.
+- **HEAD SHA:** `01317faf919288a609703f44f3c07ed8be57bf57` (код: `1889043b` срез 1, `c501f3b1` срез 2, `3f943361` срез 3).
+- **CI:** Verify monorepo / sandbox / identity — pass на `01317faf`; Browser acceptance на этом SHA упал в чужом e2e `document-library.spec.ts` (OCR/PDF-импорт — зона #697, мои файлы её не касаются); в предыдущих прогонах PR Browser acceptance был зелёным (run `46199772120` — 3/3).
 
 ## Что сделано
 
@@ -33,6 +32,14 @@ assistant показывает явную пару «Поставить зада
 `worker_role: analyst`, общие права). Без проекта — честное сообщение о
 недоступности голосовой постановки. Поздние действия после stop уже
 отбрасываются turn counter'ом машины.
+
+## Срез 3 — постоянные встречи через API
+
+Миграция 0084 + `MeetingStore`: owner-scoped, CAS по версии, история сохраняется.
+HTTP `POST/GET /api/v1/meetings`, `/:id/events`, `/:id/minutes`: create/serve
+через чистое ядро; `expected_version` обязателен и проверяется до apply, revoked
+capability даёт 403 в момент следующего события, чужой владелец — 404, restart
+через реальный SQLite reopen сохраняет transcript/tasks/minutes.
 
 ## Проверки
 
