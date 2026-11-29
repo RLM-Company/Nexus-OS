@@ -1511,7 +1511,7 @@ describe("durable Manager work", () => {
     expect(f.calls).toHaveLength(1);
     expect(events).toEqual(["reserve", "uncertain"]);
   });
-  it("reopens a disk checkpoint through the API, waits for resume and does not replay the completed plan", async () => {
+  it("resumes an interrupted document from disk, downloads it, and never replays its completed plan", async () => {
     const directory = mkdtempSync(join(tmpdir(), "kosmora-api-recovery-"));
     const path = join(directory, "state.db");
     const first = await fixture({
@@ -1561,7 +1561,21 @@ describe("durable Manager work", () => {
       await vi.waitFor(() => expect(reopened!.get().status).toBe("completed"), { timeout: 3000 });
       expect(reopened.calls).toEqual(["manager_work_draft"]);
       const history = await app.inject({ url: base + "/work/" + reopened.work.id + "/runtime" });
-      expect(history.json<{ checkpoints: unknown[] }>().checkpoints.length).toBeGreaterThan(3);
+      expect(history.statusCode).toBe(200);
+      const result = history.json<{
+        checkpoints: unknown[];
+        artifacts: { id: string; version: number }[];
+      }>();
+      expect(result.checkpoints.length).toBeGreaterThan(3);
+      expect(result.artifacts).toHaveLength(1);
+      expect(result.artifacts[0]?.version).toBe(1);
+      const download = await app.inject(
+        base + "/work-artifacts/" + result.artifacts[0]!.id + "/download"
+      );
+      expect(download.statusCode).toBe(200);
+      expect(download.headers["content-disposition"]).toContain("result.md");
+      expect(download.body).toBe("# Useful\nComplete document.");
+      expect(reopened.calls).toEqual(["manager_work_draft"]);
     } finally {
       await reopened?.coordinator.stop();
       await app?.close();

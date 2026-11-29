@@ -61,6 +61,19 @@ describe("ordinary chat API", () => {
     database.close();
   });
 
+  it("returns a cache-disabled draft namespace for the authenticated browser owner", async () => {
+    const url = "/api/v1/ui/composer-draft-scope";
+    const local = await app.inject(url);
+    expect(local.statusCode, local.body).toBe(200);
+    expect(local.headers["cache-control"]).toBe("private, no-store");
+    expect(local.json()).toEqual({ scope: "local" });
+    const headers = { "x-test-owner": "other" };
+    const shared = await app.inject({ url, headers });
+    expect(shared.statusCode, shared.body).toBe(200);
+    expect(shared.json<{ scope: string }>().scope).toMatch(/^[a-f0-9]{64}$/u);
+    expect(shared.json()).toEqual((await app.inject({ url, headers })).json());
+  });
+
   it("reconciles accepted sends using owner-scoped read-only receipts without dispatching a run", async () => {
     const generalUrl = "/api/v1/chat-send-receipts/lost-general";
     const projectId = crypto.randomUUID();

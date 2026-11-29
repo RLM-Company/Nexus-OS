@@ -923,3 +923,35 @@ test("reconciles an accepted new chat after losing the POST response without res
   await expect(page.locator(".message.assistant")).toHaveCount(1);
   expect(sends).toBe(1);
 });
+
+test("never restores or persists a confidential chat draft in browser storage", async ({
+  page,
+  request
+}) => {
+  const created = await request.post("/api/v1/chats", {
+    data: { initial_message: "Конфиденциальный чат", client_message_id: crypto.randomUUID() }
+  });
+  expect(created.status()).toBe(201);
+  const result = (await created.json()) as { chat: { id: string }; stream_url: string };
+  await request.get(result.stream_url);
+  expect(
+    (
+      await request.patch("/api/v1/chats/" + result.chat.id, { data: { confidential: true } })
+    ).status()
+  ).toBe(200);
+  const key = "cosmora:composer-draft:chat:" + result.chat.id;
+  await page.addInitScript(
+    (draftKey) => localStorage.setItem(draftKey, "Old unprotected text"),
+    key
+  );
+  await page.goto("/?chat=" + result.chat.id);
+  const editor = page.getByLabel("Сообщение Kosmora");
+  await expect(editor).toBeEnabled();
+  await expect(editor).toHaveValue("");
+  await editor.fill("Text available only within the current tab");
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await expect
+    .poll(() => page.evaluate((draftKey) => localStorage.getItem(draftKey), key))
+    .toBeNull();
+  await expect(editor).toHaveValue("Text available only within the current tab");
+});

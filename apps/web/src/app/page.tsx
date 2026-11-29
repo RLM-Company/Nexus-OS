@@ -40,6 +40,7 @@ import { QuickSwitcher } from "./quick-switcher";
 import { pinsFirst } from "./pinned-navigation";
 import {
   DRAFT_LIMITS,
+  browserComposerDraftKey,
   captureComposerDraft,
   clearComposerDraft,
   clearComposerDraftIfUnchanged,
@@ -580,6 +581,7 @@ export default function Home() {
   const [draftActions, setDraftActions] = useState(
     () => new Map<string, KosmoraComposerActionsValue>()
   );
+  const [draftOwnerScope, setDraftOwnerScope] = useState<string | null | undefined>(undefined);
   const [draftStorageReadyKey, setDraftStorageReadyKey] = useState<string | null>(null);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [draftRecoveryNotice, setDraftRecoveryNotice] = useState<string | null>(null);
@@ -680,6 +682,10 @@ export default function Home() {
   const composerDraftKey = pendingProjectId
     ? `${COMPOSER_DRAFT_STORAGE_PREFIX}project-new-chat:${pendingProjectId}`
     : composerDraftStorageKey(activeProject?.id ?? selectedProjectRef.current, activeLocalChatId);
+  const accountDraftKey = browserComposerDraftKey(composerDraftKey, draftOwnerScope ?? null);
+  const privateChatDraft = activeLocalChat?.confidential === true;
+  const browserDraftKey =
+    privateChatDraft || (activeLocalChatId && !activeLocalChat) ? null : accountDraftKey;
   const taskPlan = useChatTaskPlan(
     activeProject?.id ?? null,
     projectView === "chat" && surface === "manager"
@@ -701,7 +707,8 @@ export default function Home() {
         : next;
     });
   };
-  const chatAttachments = useChatAttachments(`${composerDraftKey}:${viewEpochRef.current}`);
+  const attachmentScope = `${composerDraftKey}:${draftOwnerScope ?? "_"}:${privateChatDraft}:${viewEpochRef.current}`;
+  const chatAttachments = useChatAttachments(attachmentScope);
   const pendingComposeRef = useRef<{
     prompt: string;
     files: ChatAttachment[];
@@ -715,11 +722,11 @@ export default function Home() {
   } | null>(null);
   const pendingComposerFocusRef = useRef(false);
   const draftRecoveryKeyRef = useRef<string | null>(null);
-  const attachmentScope = `${composerDraftKey}:${viewEpochRef.current}`;
   const draftEpoch = viewEpochRef.current;
   const saveBrowserDraft = useBrowserComposerDraft(() => {
     if (
       desktopDraftBridge(window) ||
+      !browserDraftKey ||
       draftStorageReadyKey !== attachmentScope ||
       viewEpochRef.current !== draftEpoch
     )
@@ -733,7 +740,7 @@ export default function Home() {
     )
       return null;
     return {
-      key: composerDraftKey,
+      key: browserDraftKey,
       text: latest.text,
       revision: latest.revision,
       files: chatAttachments.snapshotFiles(),
@@ -806,13 +813,34 @@ export default function Home() {
         cancelled = true;
       };
     }
+    if (draftOwnerScope === undefined || (activeLocalChatId && !activeLocalChat)) return;
+    if (!browserDraftKey) {
+      setDraft("");
+      chatAttachments.replace([]);
+      setDraftRecoveryNotice(null);
+      setDraftNotice(
+        privateChatDraft
+          ? "Черновик конфиденциального чата хранится только в этой вкладке."
+          : "Черновик не сохранится без подтверждённого профиля."
+      );
+      if (privateChatDraft && accountDraftKey) {
+        try {
+          clearComposerDraft(window.localStorage, accountDraftKey);
+        } catch {
+          /* Browser policy may block storage. */
+        }
+      }
+      setDraftStorageReadyKey(attachmentScope);
+      return;
+    }
+    setDraftNotice(null);
     try {
-      const saved = readComposerDraft(window.localStorage, composerDraftKey);
+      const saved = readComposerDraft(window.localStorage, browserDraftKey);
       setDraft(saved.text);
       chatAttachments.replace(saved.files);
       if ("actions" in saved && saved.actions) updateDraftActions(composerDraftKey, saved.actions);
-      const sameScope = draftRecoveryKeyRef.current === composerDraftKey;
-      draftRecoveryKeyRef.current = composerDraftKey;
+      const sameScope = draftRecoveryKeyRef.current === browserDraftKey;
+      draftRecoveryKeyRef.current = browserDraftKey;
       // Strict-mode remount/reconciliation must not erase a recovery warning after
       // the available text has already been saved without the damaged materials.
       setDraftRecoveryNotice((current) => saved.notice ?? (sameScope ? current : null));
@@ -820,7 +848,7 @@ export default function Home() {
       setDraftRecoveryNotice("Сохранение черновика в этом браузере недоступно.");
     }
     setDraftStorageReadyKey(attachmentScope);
-  }, [attachmentScope]);
+  }, [attachmentScope, browserDraftKey]);
   useLocalVaultContext(
     initialRouteReady &&
       !loading &&
@@ -997,13 +1025,25 @@ export default function Home() {
     setLocalChatsHydrated(true);
   }, []);
 
+  const draftScopeRequestRef = useRef(0);
   const reloadShellData = useCallback(async (): Promise<void> => {
+    const scopeRequest = ++draftScopeRequestRef.current;
     setLoading(true);
     setError(null);
     try {
       await Promise.all([
         loadProjects(),
         loadGeneralChats(),
+        api<{ scope: string }>("/api/v1/ui/composer-draft-scope", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(3000)
+        })
+          .then((data) => {
+            if (scopeRequest === draftScopeRequestRef.current) setDraftOwnerScope(data.scope);
+          })
+          .catch(() => {
+            if (scopeRequest === draftScopeRequestRef.current) setDraftOwnerScope(null);
+          }),
         api<ModelRuntimeStatus>("/api/v1/model-runtime").then(setRuntime),
         api<{ settings?: GreetingProfile }>("/api/v1/personal-settings")
           .then((data) => setGreetingProfile(data.settings ?? null))
@@ -2004,8 +2044,8 @@ export default function Home() {
       void nativeDraft.save(nativeScope, recoverableDraft).catch(() => undefined);
     let stored: ReturnType<typeof captureComposerDraft> | null = null;
     try {
-      if (!desktopDraftBridge(window))
-        stored = captureComposerDraft(window.localStorage, composerDraftKey);
+      if (!desktopDraftBridge(window) && browserDraftKey)
+        stored = captureComposerDraft(window.localStorage, browserDraftKey);
     } catch {
       /* Unavailable storage must not block sending. */
     }
@@ -2025,8 +2065,8 @@ export default function Home() {
       }
       if (native && scope) void native.clear(scope).catch(() => undefined);
       try {
-        if (stored)
-          return clearComposerDraftIfUnchanged(window.localStorage, composerDraftKey, stored);
+        if (stored && browserDraftKey)
+          return clearComposerDraftIfUnchanged(window.localStorage, browserDraftKey, stored);
       } catch {
         /* Acceptance is authoritative when storage is unavailable. */
       }
@@ -2360,7 +2400,7 @@ export default function Home() {
           ?.clear(scope)
           .catch(() => undefined);
       try {
-        clearComposerDraft(window.localStorage, composerDraftKey);
+        if (browserDraftKey) clearComposerDraft(window.localStorage, browserDraftKey);
       } catch {
         /* Still clear the current view. */
       }

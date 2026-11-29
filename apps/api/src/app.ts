@@ -179,7 +179,7 @@ import {
   type ModelGateway,
   type ModelGatewayStreamEvent
 } from "@cosmora/model-gateway";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import {
@@ -953,6 +953,24 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         timestamp: new Date().toISOString()
       };
       return reply.status(database === "ok" ? 200 : 503).send(response);
+    }
+  );
+
+  app.get(
+    "/api/v1/ui/composer-draft-scope",
+    { schema: { response: { 200: Type.Object({ scope: Type.String() }) } } },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      const identity = identityFor(request);
+      return {
+        scope:
+          identity.assurance === "local" &&
+          identity.owner_id === LOCAL_DEVELOPMENT_IDENTITY.owner_id
+            ? "local"
+            : createHash("sha256")
+                .update("kosmora-browser-draft:" + identity.owner_id)
+                .digest("hex")
+      };
     }
   );
 
