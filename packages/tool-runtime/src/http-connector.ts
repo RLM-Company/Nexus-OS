@@ -48,7 +48,12 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
   } catch {
     throw new Error("INVALID_CONNECTOR_BASE_URL");
   }
-  if (base.protocol !== "https:" && base.protocol !== "http:")
+  if (
+    (base.protocol !== "https:" && base.protocol !== "http:") ||
+    base.username ||
+    base.password ||
+    base.hash
+  )
     throw new Error("INVALID_CONNECTOR_BASE_URL");
   const prefixes = options.allowedPrefixes ?? [base.pathname.replace(/\/$/, "") + "/"];
   const maxBytes = options.maxResponseBytes ?? DEFAULT_MAX_BYTES;
@@ -61,13 +66,26 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
       const method = value.method ?? "GET";
       if (!SAFE_METHODS.has(method)) throw new Error("INVALID_CONNECTOR_METHOD");
       const url = new URL(value.path, base);
-      if (url.origin !== base.origin || !prefixes.some((prefix) => url.pathname.startsWith(prefix)))
+      if (
+        url.username ||
+        url.password ||
+        url.hash ||
+        url.origin !== base.origin ||
+        !prefixes.some((prefix) => url.pathname.startsWith(prefix))
+      )
         throw new Error("CONNECTOR_PATH_NOT_ALLOWED");
-      const headers: Record<string, string> = { ...(value.headers ?? {}) };
+      const headers: Record<string, string> = {};
       // Never forward an authorization header from untrusted input; credentials
       // belong to the vetted transport, not to a model-supplied payload.
-      delete headers.authorization;
-      delete headers["x-api-key"];
+      for (const [name, header] of Object.entries(value.headers ?? {})) {
+        if (
+          ["authorization", "proxy-authorization", "x-api-key", "cookie", "host"].includes(
+            name.toLowerCase()
+          )
+        )
+          continue;
+        headers[name] = header;
+      }
       let body: string | undefined;
       if (value.body !== undefined) {
         body = JSON.stringify(value.body);
@@ -79,7 +97,8 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
         ...(body === undefined ? {} : { body })
       });
       const text = await response.text();
-      if (text.length > maxBytes) throw new Error("CONNECTOR_RESPONSE_TOO_LARGE");
+      if (new TextEncoder().encode(text).byteLength > maxBytes)
+        throw new Error("CONNECTOR_RESPONSE_TOO_LARGE");
       return {
         status: response.status,
         ok: response.status >= 200 && response.status < 300,

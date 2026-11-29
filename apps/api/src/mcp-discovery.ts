@@ -7,6 +7,7 @@ const LIMIT = 64 * 1024;
 const NAME = /^[A-Za-z0-9_.-]{1,128}$/u;
 
 export type McpDocumentSource = { id: string; name: string; uri: string };
+export type McpApprovedTool = { id: string; name: string; kind: "read" | "write" };
 
 export interface McpDiscovery {
   projectId: string;
@@ -14,6 +15,12 @@ export interface McpDiscovery {
   revision: string;
   document?: { name: string; uri: string };
   documents?: readonly McpDocumentSource[];
+  approvedTools?: readonly McpApprovedTool[];
+  callTool?(
+    this: void,
+    id: string,
+    args: Record<string, unknown>
+  ): Promise<Record<string, unknown>>;
   readDocument?(this: void, documentId?: string): Promise<string>;
   discover(): Promise<{ tools: string[]; hasMore: boolean }>;
 }
@@ -92,6 +99,33 @@ export function configuredMcpDiscovery(
     return;
 
   const uri = env.KOSMORA_MCP_DOCUMENT_URI;
+  const approvedTools: McpApprovedTool[] = [];
+  if (env.KOSMORA_MCP_TOOLS_JSON !== undefined) {
+    try {
+      const raw: unknown = JSON.parse(env.KOSMORA_MCP_TOOLS_JSON);
+      if (!Array.isArray(raw) || raw.length > 32) return;
+      const seen = new Set<string>();
+      for (const item of raw) {
+        const entry = record(item);
+        if (
+          Object.keys(entry).sort().join(",") !== "kind,name" ||
+          typeof entry.name !== "string" ||
+          !NAME.test(entry.name) ||
+          !["read", "write"].includes(String(entry.kind)) ||
+          seen.has(entry.name)
+        )
+          return;
+        seen.add(entry.name);
+        approvedTools.push({
+          id: "tool_" + createHash("sha256").update(entry.name).digest("hex").slice(0, 24),
+          name: entry.name,
+          kind: entry.kind as "read" | "write"
+        });
+      }
+    } catch {
+      return;
+    }
+  }
   const name = env.KOSMORA_MCP_DOCUMENT_NAME;
   const repo = env.KOSMORA_MCP_DEEPWIKI_REPO;
   const deepWiki = endpoint.href === "https://mcp.deepwiki.com/mcp" && !KOSMORA_MCP_BEARER;
@@ -253,11 +287,34 @@ export function configuredMcpDiscovery(
           KOSMORA_MCP_PROJECT,
           KOSMORA_MCP_OWNER,
           env.KOSMORA_MCP_REVISION ?? "1",
+          approvedTools,
           documents
         ])
       )
       .digest("hex")
       .slice(0, 32),
+    ...(approvedTools.length
+      ? {
+          approvedTools,
+          callTool: (id: string, args: Record<string, unknown>) => {
+            const tool = approvedTools.find((item) => item.id === id);
+            if (!tool) return Promise.reject(new Error("MCP_TOOL_NOT_APPROVED"));
+            const bytes = Buffer.byteLength(JSON.stringify(args), "utf8");
+            if (bytes > 16_384) return Promise.reject(new Error("MCP_ARGUMENT_LIMIT"));
+            return run(async (capabilities, call) => {
+              record(capabilities.tools);
+              const result = await call("tools/call", { name: tool.name, arguments: args });
+              if (
+                (result.isError !== undefined && result.isError !== false) ||
+                !Array.isArray(result.content) ||
+                (KOSMORA_MCP_BEARER && JSON.stringify(result).includes(KOSMORA_MCP_BEARER))
+              )
+                throw new Error("MCP_TOOL_FAILED");
+              return result;
+            });
+          }
+        }
+      : {}),
     discover: () =>
       run(async (capabilities, call) => {
         if (!Object.hasOwn(capabilities, "tools")) return { tools: [], hasMore: false };

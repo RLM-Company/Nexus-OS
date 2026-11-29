@@ -1,0 +1,149 @@
+{
+  "scope": "Existing CSS modules; only neutral visual tokens, no task or API changes",
+  "files": [
+    {
+      "file": "apps/web/src/app/canvas-editor/canvas-editor.module.css",
+      "declarations": 7
+    },
+    {
+      "file": "apps/web/src/app/canvas-editor/canvas-search.module.css",
+      "declarations": 1
+    },
+    {
+      "file": "apps/web/src/app/canvas-editor/markdown-toolbar.module.css",
+      "declarations": 1
+    },
+    {
+      "file": "apps/web/src/app/canvas-editor/report-canvas.module.css",
+      "declarations": 2
+    },
+    {
+      "file": "apps/web/src/app/chat-code.module.css",
+      "declarations": 3
+    },
+    {
+      "file": "apps/web/src/app/chat-item-menu.module.css",
+      "declarations": 2
+    },
+    {
+      "file": "apps/web/src/app/chat-search.module.css",
+      "declarations": 5
+    },
+    {
+      "file": "apps/web/src/app/chat-workspace.module.css",
+      "declarations": 13
+    },
+    {
+      "file": "apps/web/src/app/code-agent/code-agent.module.css",
+      "declarations": 12
+    },
+    {
+      "file": "apps/web/src/app/create-project-dialog.module.css",
+      "declarations": 6
+    },
+    {
+      "file": "apps/web/src/app/games/game-source.module.css",
+      "declarations": 6
+    },
+    {
+      "file": "apps/web/src/app/github/github.module.css",
+      "declarations": 2
+    },
+    {
+      "file": "apps/web/src/app/interface-kit/showcase.module.css",
+      "declarations": 1
+    },
+    {
+      "file": "apps/web/src/app/koscode-navigation.module.css",
+      "declarations": 3
+    },
+    {
+      "file": "apps/web/src/app/library-file-preview.module.css",
+      "declarations": 3
+    },
+    {
+      "file": "apps/web/src/app/media-generation/media-panel.module.css",
+      "declarations": 14
+    },
+    {
+      "file": "apps/web/src/app/media-generation/media-workbench.module.css",
+      "declarations": 8
+    },
+    {
+      "file": "apps/web/src/app/notifications/notifications.module.css",
+      "declarations": 17
+    },
+    {
+      "file": "apps/web/src/app/personal-settings/personal-settings.module.css",
+      "declarations": 28
+    },
+    {
+      "file": "apps/web/src/app/personal-settings/usage-analytics.module.css",
+      "declarations": 3
+    },
+    {
+      "file": "apps/web/src/app/presentations/presentations.module.css",
+      "declarations": 34
+    },
+    {
+      "file": "apps/web/src/app/project-context.module.css",
+      "declarations": 3
+    },
+    {
+      "file": "apps/web/src/app/research-workspace/research-workspace.module.css",
+      "declarations": 30
+    },
+    {
+      "file": "apps/web/src/app/search/search.module.css",
+      "declarations": 12
+    },
+    {
+      "file": "apps/web/src/app/sites/sites.module.css",
+      "declarations": 10
+    },
+    {
+      "file": "apps/web/src/app/studio-files-library.module.css",
+      "declarations": 4
+    },
+    {
+      "file": "apps/web/src/app/studio-files.module.css",
+      "declarations": 8
+    },
+    {
+      "file": "apps/web/src/app/ui/code-text.module.css",
+      "declarations": 1
+    },
+    {
+      "file": "apps/web/src/app/ui/effort-slider.module.css",
+      "declarations": 3
+    },
+    {
+      "file": "apps/web/src/app/ui/kosmora-controls.module.css",
+      "declarations": 6
+    },
+    {
+      "file": "apps/web/src/app/ui/terminal-output.module.css",
+      "declarations": 2
+    },
+    {
+      "file": "apps/web/src/app/voice/voice-assistant.module.css",
+      "declarations": 1
+    },
+    {
+      "file": "apps/web/src/app/voice/voice.module.css",
+      "declarations": 2
+    },
+    {
+      "file": "apps/web/src/app/work-timeline-card.module.css",
+      "declarations": 2
+    },
+    {
+      "file": "apps/web/src/app/workspace-navigation.module.css",
+      "declarations": 2
+    },
+    {
+      "file": "apps/web/src/app/workspace-sections.module.css",
+      "declarations": 18
+    }
+  ]
+}

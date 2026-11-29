@@ -17,12 +17,12 @@ export const hashOwnerPassword = (password) => {
   return `scrypt:${salt}:${scryptSync(password, salt, 32, scryptOptions).toString("hex")}`;
 };
 const style = `
-:root{color-scheme:light;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f7f7f7;color:#171717}
+:root{color-scheme:light;font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f8f8f8;color:#202020}
 *{box-sizing:border-box}
-body{margin:0;min-width:320px;min-height:100svh;display:grid;place-items:center;padding:32px 20px;background:radial-gradient(ellipse at 50% 35%,#fff 0,#f7f7f7 70%);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
-main{width:min(100%,400px);padding:32px;border:1px solid #e5e5e5;border-radius:20px;background:#fff;box-shadow:0 2px 4px rgb(0 0 0 / 2%),0 16px 48px -20px rgb(0 0 0 / 12%);animation:enter 200ms ease-out both}
+body{margin:0;min-width:320px;min-height:100svh;display:grid;place-items:center;padding:32px 20px;background:#f8f8f8;font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+main{width:min(100%,400px);padding:32px;border:1px solid #e9e9e9;border-radius:20px;background:#fff;box-shadow:0 4px 24px #00000005;animation:enter 360ms cubic-bezier(.16,1,.3,1) both}
 .brand{display:flex;align-items:center;gap:10px;margin-bottom:30px;color:#171717;font-size:17px;font-weight:650;letter-spacing:-.035em}
-.brand svg{display:block;flex:none;width:38px;height:38px;padding:3px;background:#171717;border:1px solid #242424;border-radius:11px}
+.brand svg{display:block;flex:none;width:32px;height:32px;padding:0;background:transparent;border:0;border-radius:0}
 h1{margin:0;font-size:23px;font-weight:600;line-height:1.3;letter-spacing:-.04em;text-wrap:balance}
 p{margin:8px 0 24px;color:#737373;font-size:13px;line-height:1.6}
 form{margin:0}
@@ -49,7 +49,7 @@ input:-webkit-autofill:focus-visible{outline:2px solid #555;outline-offset:3px}
 .secondary:hover{background:#f7f7f7;border-color:#ccc}
 .error{margin:18px 0 4px;padding:11px 12px;border:1px solid #d8d8d8;border-radius:10px;background:#f7f7f7;color:#333;font-size:13px;overflow-wrap:anywhere}
 small{display:block;margin-top:24px;padding-top:18px;border-top:1px solid #eee;color:#858585;font-size:11px;line-height:1.6;text-align:center}
-@keyframes enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes enter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @media(max-width:480px){body{padding:20px 16px}main{padding:26px 24px;border-radius:18px}.brand{margin-bottom:24px}input{font-size:16px}}
 @media(max-height:600px){body{align-items:start;padding-top:20px}}
 @media(prefers-reduced-motion:reduce){main{animation:none}input,button,.link{transition:none}button:active,.link:active{transform:none}}

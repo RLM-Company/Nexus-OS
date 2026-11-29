@@ -1,5 +1,8 @@
 import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
 import { configuredMcpDiscovery } from "./mcp-discovery.js";
+import { configuredServiceConnections } from "./service-integrations.js";
+import { configuredServiceAccounts } from "./integrations/oauth-runtime.js";
+import { serviceAccountsPrivacy } from "./integrations/oauth-privacy.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
 import {
   ElevenLabsMediaAdapter,
@@ -50,6 +53,7 @@ import {
   StoredStepUpProofConsumer
 } from "./identity.js";
 import { GeneralChatBackgroundRunCoordinator } from "./general-chat-background-run-coordinator.js";
+import type { ServiceToolAccess } from "./integrations/chat-tools.js";
 import { createDeveloperIdentityResolver } from "./developer-api/developer-key-resolver.js";
 import { GeneralChatRuntimeStore } from "./general-chat-runtime-store.js";
 import { ManagerBackgroundRunCoordinator } from "./manager-background-run-coordinator.js";
@@ -115,6 +119,7 @@ let semanticRanker: LocalMemoryRanker | undefined;
 let semanticIndex: SemanticHistoryIndex | undefined;
 let managerBackgroundCoordinator: ManagerBackgroundRunCoordinator | undefined;
 let generalChatBackgroundCoordinator: GeneralChatBackgroundRunCoordinator | undefined;
+let integrationServiceTools: ServiceToolAccess | undefined;
 let managerWorkCoordinator: ManagerWorkCoordinator | undefined;
 let shuttingDown = false;
 let researchCoordinator: ResearchCoordinator | null = null;
@@ -326,6 +331,8 @@ try {
   ownerPrivacy.register(intelligenceGraphPrivacyAdapter(graphRepository));
   ownerPrivacy.register(new ProjectAutomationPrivacy(database.sqlite));
   const googleDrive = configuredGoogleDrive(database.sqlite, config.webOrigin);
+  const serviceAccounts = configuredServiceAccounts(database.sqlite, config.webOrigin);
+  if (serviceAccounts) ownerPrivacy.register(serviceAccountsPrivacy(serviceAccounts));
   ownerPrivacy.register(
     googleDrivePrivacyAdapter(
       database.sqlite,
@@ -339,6 +346,11 @@ try {
   });
   app = buildApp({
     mcpDiscovery: configuredMcpDiscovery(process.env),
+    serviceConnections: configuredServiceConnections(process.env),
+    ...(serviceAccounts ? { serviceAccounts } : {}),
+    serviceToolsCreated: (tools) => {
+      integrationServiceTools = tools;
+    },
     scheduledDispatchStore,
     automationStore,
     projectCorrectionRuleStore,
@@ -487,6 +499,7 @@ try {
     logger: app.log
   });
   generalChatBackgroundCoordinator = new GeneralChatBackgroundRunCoordinator({
+    ...(integrationServiceTools ? { serviceTools: integrationServiceTools } : {}),
     studio: (owner, run, prompt, signal) => runChatStudio(mediaService, owner, run, prompt, signal),
     imageGeneration: (owner, prompt, signal, references, run) =>
       generateChatImage(mediaService, owner, prompt, signal, references, run),

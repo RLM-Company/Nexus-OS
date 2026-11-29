@@ -55,7 +55,14 @@ describe("HTTP/MCP-compatible connector transport", () => {
         path: "/v1/tools/search/call",
         method: "POST",
         body: { q: "term" },
-        headers: { authorization: "Bearer leaked", "x-api-key": "secret", "x-ok": "1" }
+        headers: {
+          Authorization: "fixture-credential",
+          "X-Api-Key": "fixture",
+          Cookie: "fixture",
+          Host: "other.example",
+          "Proxy-Authorization": "fixture",
+          "x-ok": "1"
+        }
       },
       context
     );
@@ -63,6 +70,7 @@ describe("HTTP/MCP-compatible connector transport", () => {
     expect(calls[0]!.init.headers.authorization).toBeUndefined();
     expect(calls[0]!.init.headers["x-api-key"]).toBeUndefined();
     expect(calls[0]!.init.headers["x-ok"]).toBe("1");
+    expect(Object.keys(calls[0]!.init.headers).sort()).toEqual(["content-type", "x-ok"]);
     expect(calls[0]!.init.headers["content-type"]).toBe("application/json");
     await expect(transport.execute({ path: "https://evil.test/v1/x" }, context)).rejects.toThrow(
       "INVALID_CONNECTOR_PATH"
@@ -73,6 +81,27 @@ describe("HTTP/MCP-compatible connector transport", () => {
     await expect(
       transport.execute({ path: "/v1/x", method: "PATCH" as "GET" }, context)
     ).rejects.toThrow("INVALID_CONNECTOR_METHOD");
+  });
+
+  it("rejects credentials in URLs and counts UTF-8 bytes rather than characters", async () => {
+    expect(() =>
+      createHttpConnectorTransport({
+        baseUrl: "https://user:pass@api.example.test",
+        fetchImpl: emptyFetch
+      })
+    ).toThrow("INVALID_CONNECTOR_BASE_URL");
+    const transport = createHttpConnectorTransport({
+      baseUrl: "https://api.example.test",
+      maxResponseBytes: 4,
+      fetchImpl: () => Promise.resolve({ status: 200, text: () => Promise.resolve("яяя") })
+    });
+    const context = {} as Parameters<typeof transport.execute>[1];
+    await expect(
+      transport.execute({ path: "//user:pass@api.example.test/file" }, context)
+    ).rejects.toThrow("CONNECTOR_PATH_NOT_ALLOWED");
+    await expect(transport.execute({ path: "/file" }, context)).rejects.toThrow(
+      "CONNECTOR_RESPONSE_TOO_LARGE"
+    );
   });
 
   it("creates a namespaced MCP tool call and bounds oversized responses", async () => {

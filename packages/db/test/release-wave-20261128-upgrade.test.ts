@@ -64,7 +64,8 @@ it.each([null, 77, 78, 79, 80, 81, 82])(
         ).toEqual(before);
       expect(db.sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       expect(db.sqlite.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
-      const additions = journal.entries.filter((entry) => entry.idx >= 78);
+      // This assertion describes the November 28 wave, not the growing journal tail.
+      const additions = journal.entries.filter((entry) => entry.idx >= 78 && entry.idx <= 83);
       expect(additions.map((entry) => entry.idx)).toEqual([78, 79, 80, 81, 82, 83]);
       expect(new Set(additions.map((entry) => entry.tag)).size).toBe(6);
       for (let i = 1; i < journal.entries.length; i++)

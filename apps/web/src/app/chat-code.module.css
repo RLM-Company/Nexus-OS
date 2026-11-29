@@ -1,8 +1,8 @@
 .panel {
   overflow: hidden;
   margin: 14px 0;
-  border: 1px solid var(--line, #e5e5e5);
-  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   background: var(--surface, #fff);
 }
 .toolbar {
@@ -11,7 +11,7 @@
   gap: 8px;
   min-height: 38px;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--line, #e5e5e5);
+  border-bottom: 1px solid var(--line);
   background: var(--bg-subtle, #f8f8f8);
   color: var(--muted, #646464);
   font-size: 12px;

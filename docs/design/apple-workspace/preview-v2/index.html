@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Kosmora — дизайн-превью</title
+  ><link rel="stylesheet" href="style.css" /><link rel="stylesheet" href="apple-site.css" />
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="panel" viewBox="0 0 24 24">
+        <rect x="3" y="4" width="18" height="16" rx="3" />
+        <path d="M9 4v16" />
+      </symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="search" viewBox="0 0 24 24">
+        <circle cx="10.5" cy="10.5" r="6.5" />
+        <path d="m16 16 4.5 4.5" />
+      </symbol>
+      <symbol id="folder" viewBox="0 0 24 24">
+        <path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9H5a2 2 0 0 1-2-2Z" />
+      </symbol>
+      <symbol id="grid" viewBox="0 0 24 24">
+        <rect x="4" y="4" width="6" height="6" rx="1.5" />
+        <rect x="14" y="4" width="6" height="6" rx="1.5" />
+        <rect x="4" y="14" width="6" height="6" rx="1.5" />
+        <rect x="14" y="14" width="6" height="6" rx="1.5" />
+      </symbol>
+      <symbol id="chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4" /></symbol>
+      <symbol id="more" viewBox="0 0 24 24">
+        <circle cx="5" cy="12" r=".6" />
+        <circle cx="12" cy="12" r=".6" />
+        <circle cx="19" cy="12" r=".6" />
+      </symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6" /></symbol>
+      <symbol id="audio" viewBox="0 0 24 24">
+        <path d="M4 10v4m4-7v10m4-13v16m4-13v10m4-7v4" />
+      </symbol>
+      <symbol id="mic" viewBox="0 0 24 24">
+        <rect x="9" y="3" width="6" height="12" rx="3" />
+        <path d="M6 11v1a6 6 0 0 0 12 0v-1m-6 7v3m-3 0h6" />
+      </symbol>
+      <symbol id="bolt" viewBox="0 0 24 24"><path d="m14 3-9 11h7l-2 7 9-11h-7Z" /></symbol>
+      <symbol id="settings" viewBox="0 0 24 24">
+        <path d="M4 7h16M4 17h16" />
+        <circle cx="9" cy="7" r="2.5" fill="var(--paper)" />
+        <circle cx="15" cy="17" r="2.5" fill="var(--paper)" />
+      </symbol>
+      <symbol id="copy" viewBox="0 0 24 24">
+        <rect x="8" y="8" width="12" height="12" rx="2.5" />
+        <path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" />
+      </symbol>
+      <symbol id="retry" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6" /></symbol>
+      <symbol id="edit" viewBox="0 0 24 24">
+        <path d="m14 5 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14Z" />
+      </symbol>
+      <symbol id="canvas" viewBox="0 0 24 24">
+        <rect x="4" y="4" width="16" height="16" rx="3" />
+        <path d="M10 4v16m4-11h3m-3 4h3" />
+      </symbol>
+      <symbol id="link" viewBox="0 0 24 24">
+        <path d="m9 15 6-6m-4-3 2-2a5 5 0 0 1 7 7l-3 3m-4 4-2 2a5 5 0 0 1-7-7l3-3" />
+      </symbol>
+      <symbol id="image" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <circle cx="8" cy="8" r="1.5" />
+        <path d="m3 17 5-5 4 4 4-6 5 7" />
+      </symbol>
+      <symbol id="trash" viewBox="0 0 24 24">
+        <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5" />
+      </symbol>
+    </defs>
+  </svg>
+  <aside class="sidebar" aria-label="Боковая панель">
+    <div class="brandline">
+      <button class="brand" id="brand" aria-expanded="false">
+        Kosmora <i data-icon="chevron"></i></button
+      ><button class="icon" data-action="collapse" aria-label="Свернуть панель">
+        <i data-icon="panel"></i>
+      </button>
+    </div>
+    <div id="modes" class="popover mode-menu" hidden>
+      <button data-mode="Kosmora">Kosmora<span>Повседневные задачи</span></button
+      ><button data-mode="Koswork">Koswork<span>Работа и планирование</span></button
+      ><button data-mode="Koscode">Koscode<span>Разработка</span></button
+      ><button data-mode="Stars">Stars<span>Команда агентов</span></button>
+    </div>
+    <nav>
+      <button class="nav new" id="new-chat"><i data-icon="plus"></i>Новый чат</button
+      ><button class="nav" data-action="search"><i data-icon="search"></i>Поиск</button
+      ><button class="nav" data-demo="Проекты"><i data-icon="folder"></i>Проекты</button
+      ><button class="nav" data-demo="Студия"><i data-icon="grid"></i>Студия</button
+      ><button class="nav" data-demo="Интеграции"><i data-icon="link"></i>Интеграции</button>
+    </nav>
+    <section class="recent">
+      <h2>Закреплённые</h2>
+      <button class="chat" data-demo="Архитектура Kosmora">
+        Архитектура Kosmora<i data-icon="more"></i>
+      </button>
+      <h2>Сегодня</h2>
+      <div class="chat selected">
+        <button class="chat-title" id="sample-chat">Подготовка к запуску</button
+        ><button
+          class="icon small"
+          id="chat-more"
+          aria-label="Действия с чатом"
+          aria-expanded="false"
+        >
+          <i data-icon="more"></i>
+        </button>
+      </div>
+      <button class="chat" data-demo="Рабочие заметки">Рабочие заметки</button
+      ><button class="chat" data-demo="Идеи для презентации">Идеи для презентации</button>
+      <h2>Вчера</h2>
+      <button class="chat" data-demo="План на неделю">План на неделю</button
+      ><button class="chat" data-demo="Сравнение подходов">Сравнение подходов</button>
+    </section>
+    <button class="profile" data-demo="Настройки аккаунта">
+      <span class="avatar">А</span><span>Александр<small>Личный аккаунт</small></span
+      ><i data-icon="more"></i>
+    </button>
+  </aside>
+  <main>
+    <header>
+      <div class="heading">
+        <button class="icon reveal" data-action="collapse" aria-label="Открыть панель">
+          <i data-icon="panel"></i></button
+        ><span id="chat-title">Подготовка к запуску</span>
+      </div>
+      <div class="segmented" aria-label="Режим работы">
+        <button class="active" data-chatmode="Чат" aria-pressed="true">Чат</button
+        ><button data-chatmode="Работа" aria-pressed="false">Работа</button>
+      </div>
+      <div class="header-actions">
+        <button class="icon" data-action="search" aria-label="Поиск в переписке">
+          <i data-icon="search"></i></button
+        ><button class="icon" data-demo="Настройки чата" aria-label="Настройки чата">
+          <i data-icon="settings"></i>
+        </button>
+      </div>
+    </header>
+    <div class="searchline" hidden>
+      <i data-icon="search"></i
+      ><input aria-label="Найти в переписке" placeholder="Найти в переписке…" /><button
+        class="text-button"
+        id="close-search"
+      >
+        Закрыть
+      </button>
+    </div>
+    <div class="thread" id="thread">
+      <div class="conversation" id="conversation">
+        <div class="date">Сегодня</div>
+        <div class="user-message">
+          Помоги подготовиться к запуску Kosmora. Хочу понятный план: что проверить и с чего начать.
+        </div>
+        <article class="answer">
+          <p>
+            Начнём с главного: первый пользователь должен быстро получить полезный результат и
+            понимать, что происходит.
+          </p>
+          <h1>Четыре шага перед запуском</h1>
+          <ol>
+            <li>
+              <strong>Пройти основной сценарий.</strong> От нового чата до готового результата — без
+              подсказок разработчика.
+            </li>
+            <li>
+              <strong>Проверить важные состояния.</strong> Загрузка, отмена, потеря соединения и
+              восстановление переписки.
+            </li>
+            <li>
+              <strong>Подготовить рабочую демонстрацию.</strong> Одна задача, реальный результат и
+              понятное объяснение пользы.
+            </li>
+            <li>
+              <strong>Собрать обратную связь.</strong> Записать, где человек остановился и что
+              оказалось непонятно.
+            </li>
+          </ol>
+          <p>Предлагаю начать с обычного чата, затем проверить тот же путь в Koswork.</p>
+          <div class="message-actions">
+            <button class="icon" id="copy-answer" aria-label="Скопировать ответ">
+              <i data-icon="copy"></i></button
+            ><button class="icon" data-demo="Озвучить ответ" aria-label="Озвучить ответ">
+              <i data-icon="audio"></i></button
+            ><button class="icon" data-demo="Открыть Canvas" aria-label="Открыть Canvas">
+              <i data-icon="canvas"></i></button
+            ><button class="icon" data-demo="Повторить ответ" aria-label="Повторить ответ">
+              <i data-icon="retry"></i>
+            </button>
+          </div>
+        </article>
+      </div>
+      <div class="welcome" hidden>
+        <div class="welcome-mark" aria-hidden="true">
+          <div class="sphere"></div>
+          <div class="orbit"></div>
+        </div>
+        <h1>Что создадим<br />сегодня?</h1>
+        <p>Твои идеи. Твои задачи. Больше возможностей.</p>
+        <div class="suggestions">
+          <button data-prompt="Помоги написать текст">Написать текст</button
+          ><button data-prompt="Давай разберём мою идею">Разобрать идею</button
+          ><button data-prompt="Помоги спланировать день">Спланировать день</button>
+        </div>
+      </div>
+    </div>
+    <div class="composer-area">
+      <form id="composer">
+        <label class="sr-only" for="prompt">Сообщение Kosmora</label
+        ><textarea
+          id="prompt"
+          rows="1"
+          placeholder="Спроси что-нибудь или поставь задачу…"
+        ></textarea>
+        <div class="composer-bar">
+          <div class="left-controls">
+            <div class="anchor">
+              <button
+                type="button"
+                class="icon"
+                id="attach"
+                aria-expanded="false"
+                aria-label="Добавить вложение или инструмент"
+              >
+                <i data-icon="plus"></i>
+              </button>
+              <div class="popover tools" id="tools" hidden>
+                <button data-demo="Прикрепить фото или файл">
+                  <i data-icon="folder"></i>Фото или файл</button
+                ><button data-demo="Глубинный поиск">
+                  <i data-icon="search"></i>Глубинный поиск</button
+                ><button data-demo="Создать изображение">
+                  <i data-icon="image"></i>Создать изображение
+                </button>
+              </div>
+            </div>
+            <div class="anchor">
+              <button type="button" id="model" class="model" aria-expanded="false">
+                Saturnus <i data-icon="chevron"></i>
+              </button>
+              <div class="popover model-menu" id="model-menu" hidden>
+                <h2>Модель Kosmora</h2>
+                <button class="chosen" data-demo="Saturnus">Saturnus <span>Выбрана</span></button
+                ><label for="effort">Усилие <output id="effort-label">Высокое</output></label
+                ><input id="effort" type="range" min="0" max="3" value="2" />
+                <div class="range-hints"><span>Быстрее</span><span>Глубже</span></div>
+                <label for="autonomy"
+                  >Автономность <output id="autonomy-label">Средняя</output></label
+                ><input id="autonomy" type="range" min="0" max="3" value="1" />
+              </div>
+            </div>
+            <button
+              type="button"
+              class="icon fast"
+              id="fast"
+              aria-pressed="false"
+              aria-label="Ускоренный режим"
+            >
+              <i data-icon="bolt"></i>
+            </button>
+          </div>
+          <div class="right-controls">
+            <button type="button" class="icon" data-demo="Диктовка" aria-label="Диктовка">
+              <i data-icon="mic"></i></button
+            ><button class="send" id="send" aria-label="Голосовой помощник">
+              <i data-icon="audio"></i>
+            </button>
+          </div>
+        </div>
+      </form>
+      <p class="disclaimer">Проверяй важную информацию.</p>
+    </div>
+  </main>
+  <div class="popover chat-menu" id="chat-menu" hidden>
+    <button data-demo="Закрепить чат"><i data-icon="folder"></i>Закрепить</button
+    ><button data-demo="Переименовать чат"><i data-icon="edit"></i>Переименовать</button
+    ><button data-demo="Переместить в проект"><i data-icon="folder"></i>В проект</button
+    ><button data-demo="Удалить чат"><i data-icon="trash"></i>Удалить</button>
+  </div>
+  <div class="reviewbar">
+    <span>Превью C · Silver — тестовые данные</span><button id="variant-a">Чат</button
+    ><button id="variant-b">Новый чат</button>
+  </div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="preview.js"></script>
+</html>

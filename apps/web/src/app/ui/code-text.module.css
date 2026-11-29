@@ -1,6 +1,6 @@
 .keyword {
   font-weight: 650;
-  color: #222;
+  color: var(--text);
 }
 .string {
   color: #555;

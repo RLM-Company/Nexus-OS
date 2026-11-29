@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useOrbitArrival } from "./ui/orbit-motion";
+import { OrbitModeSwitch } from "./ui/orbit-mode-switch";
 import { KoscodeNavigation } from "./koscode-navigation";
 import koscodeStyles from "./koscode-navigation.module.css";
 import {
@@ -623,6 +625,8 @@ export default function Home() {
   const [workspaceSurfaceHydrated, setWorkspaceSurfaceHydrated] = useState(false);
   const streamRef = useRef<EventSource | null>(null);
   const terminalRunRef = useRef<TerminalRunObservation | null>(null);
+  const workspaceRef = useRef<HTMLElement | null>(null);
+  useOrbitArrival(workspaceRef, `${surface}:${activeLocalChatId ?? activeProject?.id ?? "new"}`);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const followMessagesRef = useRef(true);
   const focusedHistoryTarget = useRef<string | null>(null);
@@ -1127,9 +1131,10 @@ export default function Home() {
   }, [activeLocalChatId, activeProject?.id]);
   useEffect(() => {
     if (!followMessagesRef.current) return;
-    const frame = requestAnimationFrame(() =>
-      messagesEndRef.current?.scrollIntoView({ behavior: "instant", block: "end" })
-    );
+    const frame = requestAnimationFrame(() => {
+      const area = messagesEndRef.current?.closest<HTMLElement>(".messages");
+      if (area) area.scrollTo({ top: area.scrollHeight, behavior: "instant" });
+    });
     return () => cancelAnimationFrame(frame);
   }, [localChatMessages, messages]);
 
@@ -2841,6 +2846,7 @@ export default function Home() {
               : "workspace"
         }
         id="workspace"
+        ref={workspaceRef}
       >
         <header
           className={`topbar${surface === "manager" && !activeProject && !activeLocalChatId && !codeSpace ? " has-mode-switch" : ""}`}
@@ -2864,22 +2870,10 @@ export default function Home() {
             </h1>
           </div>
           {surface === "manager" && !activeProject && !activeLocalChatId && !codeSpace && (
-            <div className="chat-mode-switch" role="group" aria-label="Режим нового чата">
-              <button
-                type="button"
-                aria-pressed={chatMode === "kosmora"}
-                onClick={() => selectSurface("manager")}
-              >
-                Чат
-              </button>
-              <button
-                type="button"
-                aria-pressed={chatMode === "work"}
-                onClick={() => selectSurface("work")}
-              >
-                Работа
-              </button>
-            </div>
+            <OrbitModeSwitch
+              mode={chatMode === "work" ? "work" : "kosmora"}
+              onChange={(mode) => selectSurface(mode === "work" ? "work" : "manager")}
+            />
           )}
           <div className="topbar-actions">
             <InstallApp />

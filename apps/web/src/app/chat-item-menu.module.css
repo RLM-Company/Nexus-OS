@@ -33,7 +33,7 @@
   border: 1px solid var(--line);
   background: var(--bg, #fff);
   color: var(--text, #171717);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-popover);
   z-index: 250;
   overflow-y: auto;
@@ -69,7 +69,7 @@
 }
 .panel hr {
   border: 0;
-  border-top: 1px solid var(--line, #ddd);
+  border-top: 1px solid var(--line);
   margin: 6px 4px;
 }
 .heading {

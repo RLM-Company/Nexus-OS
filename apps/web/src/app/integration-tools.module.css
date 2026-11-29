@@ -1,0 +1,160 @@
+.project {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 20px;
+  margin-top: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-container);
+}
+.project > label {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.project > label > select {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--bg);
+  font: inherit;
+}
+.root {
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.root h3,
+.root p {
+  margin: 0;
+}
+.root h3 {
+  font-size: 16px;
+  font-weight: 550;
+  letter-spacing: -0.3px;
+}
+.root label {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.root :is(input, select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.root textarea {
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.root :is(pre, small) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.root pre {
+  margin-top: 12px;
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  font: 12px/1.6 var(--font-mono);
+}
+.root details {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.root summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.root details > p {
+  margin-top: 10px;
+  color: var(--muted);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.account > div {
+  min-width: 0;
+}
+.account small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  max-width: 30rem;
+}
+.account .actions {
+  align-items: center;
+}
+.root .permission {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  max-width: 100%;
+  gap: 8px;
+  cursor: pointer;
+}
+.root .permission input {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--text);
+}
+.root .permission input:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+.actions button {
+  transition:
+    transform var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) ease;
+}
+.actions button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+@media (prefers-reduced-motion: reduce) {
+  .actions button {
+    transition: none;
+  }
+  .actions button:active:not(:disabled) {
+    transform: none;
+  }
+}

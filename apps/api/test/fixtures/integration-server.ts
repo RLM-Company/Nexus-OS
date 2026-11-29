@@ -3,12 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Keep inherited local credentials and provider registries out of this fixture.
+for (const key of Object.keys(process.env))
+  if (key.startsWith("KOSMORA_INTEGRATION_")) delete process.env[key];
 for (const key of [
   "MODEL_API_KEY",
   "MODEL_BASE_URL",
   "MODEL_REGISTRY_PATH",
   "GITHUB_TOKEN",
   "GITHUB_API_TOKEN",
+  "KOSMORA_SERVICE_CONNECTIONS_JSON",
+  "KOSMORA_MCP_TOOLS_JSON",
   "KOSMORA_MEDIA_OPENAI_API_KEY",
   "KOSMORA_MEDIA_USE_CHAT_CREDENTIAL",
   "KOSMORA_MEDIA_ELEVENLABS_API_KEY",

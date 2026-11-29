@@ -36,7 +36,7 @@ test("sidebar fully collapses, survives reload and restores its layout", async (
   await expect(page.locator(".sidebar")).toBeHidden();
   expect(
     await page.locator(".workspace").evaluate((e) => Math.round(e.getBoundingClientRect().left))
-  ).toBe(0);
+  ).toBe(12);
   await page.reload();
   await expect(page.locator(".sidebar")).toBeHidden();
   await page.getByRole("button", { name: "Развернуть боковую панель", exact: true }).click();

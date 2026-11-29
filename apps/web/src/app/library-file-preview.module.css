@@ -4,7 +4,7 @@
   margin: auto;
   padding: 22px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-container);
   background: var(--bg);
   color: var(--text);
   overflow: auto;
@@ -47,7 +47,7 @@
   max-width: 100%;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--bg);
   color: inherit;
   font: inherit;
@@ -66,7 +66,7 @@
   overflow: auto;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--panel);
   font: 13px/1.7 var(--font-mono, monospace);
 }

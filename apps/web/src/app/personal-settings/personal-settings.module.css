@@ -5,8 +5,8 @@
 }
 .page {
   min-height: 100vh;
-  background: #fff;
-  color: #111;
+  background: var(--bg);
+  color: var(--text);
   max-width: 960px;
   margin: auto;
   padding: 42px 22px;
@@ -15,7 +15,7 @@
     sans-serif;
 }
 .page a {
-  color: #222;
+  color: var(--text);
 }
 .page h1 {
   font-size: clamp(24px, 3vw, 30px);
@@ -29,7 +29,7 @@
 }
 .page section {
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-container);
   background: var(--bg);
   padding: 24px;
   margin: 18px 0;
@@ -46,10 +46,10 @@
   width: 100%;
   max-width: 600px;
   border: 1px solid #aaa;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding: 11px;
-  background: #fff;
-  color: #111;
+  background: var(--bg);
+  color: var(--text);
   font: inherit;
 }
 .page button,
@@ -57,9 +57,9 @@
   display: inline-block;
   padding: 10px 16px;
   border: 1px solid #222;
-  border-radius: 8px;
-  color: #111;
-  background: #fff;
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--bg);
   cursor: pointer;
   font: inherit;
   margin: 5px 10px 5px 0;
@@ -67,14 +67,14 @@
 }
 .page button:hover,
 .download:hover {
-  background: #eee;
+  background: var(--surface);
 }
 .page button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 .muted {
-  color: #666;
+  color: var(--muted);
 }
 .check {
   display: flex !important;
@@ -97,7 +97,7 @@
 }
 .scroll td,
 .scroll th {
-  border-bottom: 1px solid #ddd;
+  border-bottom: 1px solid var(--line);
   padding: 9px;
 }
 .danger {
@@ -113,13 +113,13 @@
   margin: 22px 0;
   padding: 5px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--panel);
   box-shadow: 0 2px 7px #00000004;
 }
 .sectionsNav a {
   padding: 7px 11px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   text-decoration: none;
   font-size: 12px;
 }
@@ -175,29 +175,29 @@
   top: 24px;
   padding: 7px;
   margin: 0;
-  background: #f6f6f6;
+  background: var(--panel);
   border: 0;
   box-shadow: none;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
 }
 .page .sectionsNav a {
   display: block;
   padding: 11px 13px;
   color: #616161;
   font-size: 13px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   transition:
     background 0.15s ease,
     color 0.15s ease;
 }
 .page .sectionsNav a:hover {
-  background: #fff;
-  color: #111;
+  background: var(--bg);
+  color: var(--text);
 }
 .page > section {
   margin: 0 0 24px;
   padding: 24px;
-  border-color: #e8e8e8;
+  border-color: var(--line);
   box-shadow: 0 2px 8px #00000003;
 }
 .page section h2 {
@@ -215,15 +215,15 @@
 }
 .page select,
 .page input:not([type="checkbox"]):not([type="range"]) {
-  background: #fafafa;
+  background: var(--panel);
   border-color: #e0e0e0;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   font-size: 13px;
 }
 .page button {
   font-size: 12px;
   border-color: #dedede;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
 }
 .page input[type="range"] {
   border: 0;
@@ -266,7 +266,7 @@
   width: 100%;
   min-width: 0;
   padding: 7px;
-  border: 1px solid var(--line, #ddd);
+  border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--bg, #fff);
   color: inherit;
@@ -285,7 +285,7 @@
 .scheduleActions button,
 .scheduleList button {
   padding: 6px 10px;
-  border: 1px solid var(--line, #ddd);
+  border: 1px solid var(--line);
   border-radius: 6px;
   background: transparent;
   color: inherit;
@@ -306,8 +306,8 @@
 }
 .scheduleList li {
   padding: 9px 11px;
-  border: 1px solid var(--line, #ddd);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
 }
 .scheduleList strong,
 .scheduleList small {

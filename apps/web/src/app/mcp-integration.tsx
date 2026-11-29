@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { McpImportHistory } from "./mcp-import-history";
 import { McpDocument } from "./mcp-document";
+import { McpToolRunner } from "./mcp-tool-runner";
+import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 
 type Availability = {
   configured: boolean;
@@ -12,10 +14,17 @@ type Availability = {
   document?: string;
   document_id?: string;
   documents?: { id: string; name: string }[];
+  approved_tools?: { id: string; name: string; kind: "read" | "write" }[];
 };
 type Discovery = { status: string; tools?: string[]; hasMore?: boolean; operation_id?: string };
 
-export function McpIntegration({ project }: { project: string }) {
+export function McpIntegration({
+  project,
+  onCompose
+}: {
+  project: string;
+  onCompose?: (prompt: string, files?: ChatAttachment[]) => void;
+}) {
   const [availability, setAvailability] = useState<Availability | null>(null);
   const [importsRefresh, refreshImports] = useState(0);
   const onImported = () => refreshImports((value) => value + 1);
@@ -147,6 +156,15 @@ export function McpIntegration({ project }: { project: string }) {
         </>
       )}
       <McpImportHistory path={path} refresh={importsRefresh} />
+      {availability?.configured && (
+        <McpToolRunner
+          project={project}
+          path={path}
+          tools={availability.approved_tools ?? []}
+          stopped={availability.stopped}
+          {...(onCompose ? { onCompose } : {})}
+        />
+      )}
       {message && <p role="alert">{message}</p>}
       {result?.status === "WAITING_CONFIRMATION" && (
         <p role="status">

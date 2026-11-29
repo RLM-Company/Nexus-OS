@@ -2,8 +2,8 @@
   display: grid;
   gap: 0.5rem;
   padding: 0.9rem;
-  border: 1px solid var(--line, #ddd);
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
   background: var(--surface, #fff);
   color: var(--text, inherit);
   font: inherit;
