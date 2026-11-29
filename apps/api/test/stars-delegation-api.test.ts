@@ -42,7 +42,7 @@ const setup = async () => {
     dag: {
       create: (projectId: string, owner: string, actor: string, input: never) =>
         dagStore.create(projectId, owner, actor, input),
-      get: (id: string, owner: string, _projectId: string) => dagStore.get(id, owner),
+      get: (id: string, owner: string) => dagStore.get(id, owner),
       control: (id: string, owner: string) =>
         dagStore.save(dagStore.get(id, owner)!, "run_plan accepted"),
       advance: () => undefined
