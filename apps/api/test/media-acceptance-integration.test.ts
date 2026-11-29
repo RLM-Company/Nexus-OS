@@ -327,6 +327,68 @@ describe("reviewed Gemini media integration", () => {
       transition.mockRestore();
     }
   });
+  it("sends an owner-confirmed PNG mask through the real multipart adapter once", async () => {
+    const maskBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({ data: [{ b64_json: maskBase64 }] })
+    );
+    const path = directory();
+    const ownerBudget = budget();
+    const service = create({
+      directory: path,
+      imageEditingEnabled: true,
+      adapter: new OpenAIMediaAdapter("fixture-only", fetchImpl),
+      ownerBudget
+    });
+    const app = Fastify();
+    registerMediaRoutes(app, service, () => ({ owner_id: "alice" }) as never);
+    const submit = (mask_base64: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/media/images",
+        headers: { "x-kosmora-media-consent": "explicit", "idempotency-key": "masked-fixture" },
+        payload: {
+          prompt: "правка по маске",
+          explicit_paid_consent: true,
+          mask_base64,
+          references: [
+            {
+              kind: "image",
+              name: "source.png",
+              media_type: "image/png",
+              data_base64: maskBase64
+            }
+          ]
+        }
+      });
+    try {
+      const invalid = await submit(png.toString("base64"));
+      expect(invalid.statusCode, invalid.body).toBe(400);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(ownerBudget.reserve).not.toHaveBeenCalled();
+      const accepted = await submit(maskBase64);
+      expect(accepted.statusCode, accepted.body).toBe(202);
+      const id = accepted.json<{ id: string }>().id;
+      const job = await settle(service, id);
+      expect(job.status).toBe("done");
+      const replay = await submit(maskBase64);
+      expect(replay.json<{ id: string }>().id).toBe(id);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(fetchImpl.mock.calls[0]?.[0]).toBe("https://api.openai.com/v1/images/edits");
+      const form = fetchImpl.mock.calls[0]?.[1]?.body as FormData;
+      const mask = form.get("mask") as File;
+      expect(mask.type).toBe("image/png");
+      expect(Buffer.from(await mask.arrayBuffer()).toString("base64")).toBe(maskBase64);
+      expect(job.parameters?.mask_sha256).toMatch(/^[a-f0-9]{64}$/u);
+      expect(readFileSync(join(path, `${id}.json`), "utf8")).not.toContain(maskBase64);
+      expect(service.asset(id, "alice")?.bytes).toEqual(Buffer.from(maskBase64, "base64"));
+      expect(service.asset(id, "bob")).toBeNull();
+    } finally {
+      await app.close();
+    }
+  });
+
   it("serves parameters and stable request IDs through the owner HTTP boundary without cached private metadata", async () => {
     const service = create();
     const app = Fastify();

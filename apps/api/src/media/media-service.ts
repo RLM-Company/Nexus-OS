@@ -15,7 +15,9 @@ import {
   validateSpeechParameters,
   validateTranscriptionParameters,
   verifyAudioRecordingSignature,
+  imageMaskMatches,
   type ImageAdapterOptions,
+  type ImageEditAdapterOptions,
   type ImageGenerationParametersInput,
   type MediaAudioMime,
   type MediaCapability,
@@ -50,12 +52,13 @@ type GeneratedBinary = Awaited<ReturnType<OpenAIMediaAdapter["generateImage"]>> 
   usage?: CanonicalMediaUsage;
 };
 export type MediaAdapter = {
+  readonly supportsImageMask?: boolean;
   editImage?(
     prompt: string,
     references: readonly ChatImageAttachment[],
     model: "gpt-image-1",
     signal: AbortSignal,
-    options?: ImageAdapterOptions
+    options?: ImageEditAdapterOptions
   ): Promise<GeneratedBinary>;
   generateImage(
     prompt: string,
@@ -103,6 +106,7 @@ export interface MediaOptions {
 
 export interface EnqueueImageRequest extends ImageGenerationParametersInput {
   readonly source_job_id?: string | undefined;
+  readonly mask_base64?: string | undefined;
   readonly client_request_id?: string | undefined;
 }
 
@@ -255,6 +259,12 @@ export class MediaService {
       (!this.imageEditingEnabled || !this.adapter?.editImage ? "EDITING_UNAVAILABLE" : null);
     result.image_editing = { ready: reason === null, model: result.image_generation.model, reason };
     return result;
+  }
+
+  imageMaskCapability() {
+    const editing = this.capabilities().image_editing;
+    const reason = editing.reason ?? (this.adapter?.supportsImageMask ? null : "MASK_UNAVAILABLE");
+    return { ...editing, ready: reason === null, reason };
   }
 
   creativeCapability(kind: CreativeAudioKind | "video") {
@@ -515,6 +525,25 @@ export class MediaService {
 
     if (kind === "image") {
       if (trimmed.length > 2000) throw new MediaCapabilityError("PROMPT_TOO_LONG");
+      const encodedMask = (requestOptions as EnqueueImageRequest).mask_base64;
+      let mask: Buffer | undefined;
+      if (encodedMask !== undefined) {
+        if (!this.imageMaskCapability().ready) throw new Error("IMAGE_MASK_UNAVAILABLE");
+        if (
+          source ||
+          inputs[0]?.media_type !== "image/png" ||
+          encodedMask.length > 2_000_000 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/u.test(encodedMask)
+        )
+          throw new Error("IMAGE_MASK_INVALID");
+        mask = Buffer.from(encodedMask, "base64");
+        if (
+          mask.toString("base64") !== encodedMask ||
+          !imageMaskMatches(mask, Buffer.from(inputs[0].data_base64, "base64"))
+        )
+          throw new Error("IMAGE_MASK_INVALID");
+      }
+      const maskDigest = mask && sha256Hex(mask);
       const validated = validateImageParameters(route, requestOptions);
       const fingerprint = sha256Hex(
         JSON.stringify({
@@ -526,6 +555,7 @@ export class MediaService {
           format: validated.format,
           count: validated.count,
           ...(source ? { source_job_id: source } : {}),
+          ...(maskDigest ? { mask_sha256: maskDigest } : {}),
           references: inputs.map((reference) => ({
             mime: reference.media_type,
             sha256: sha256Hex(Buffer.from(reference.data_base64, "base64"))
@@ -541,6 +571,7 @@ export class MediaService {
           request_fingerprint: fingerprint,
           parameters: {
             ...(source ? { source_job_id: source } : {}),
+            ...(maskDigest ? { mask_sha256: maskDigest } : {}),
             prompt_sha256: sha256Hex(trimmed),
             prompt_length: trimmed.length,
             size: validated.size,
@@ -555,7 +586,8 @@ export class MediaService {
             ? this.adapter!.editImage!(trimmed, inputs, "gpt-image-1", signal, {
                 size: validated.size,
                 quality: validated.quality,
-                format: validated.format
+                format: validated.format,
+                ...(mask ? { mask } : {})
               })
             : this.adapter!.generateImage(trimmed, "gpt-image-1", signal, {
                 size: validated.size,
