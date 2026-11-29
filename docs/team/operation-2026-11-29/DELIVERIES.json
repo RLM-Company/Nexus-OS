@@ -1,0 +1,603 @@
+{
+  "date": "2026-11-29",
+  "repository": "RLM-Company/Nexus-OS",
+  "baseline_sha": "1e0cea3df2140884700421a25f4a787d78b93d03",
+  "scope": "read-only delivery audit; no integration or deployment",
+  "planned": 11,
+  "received": 10,
+  "missing": ["07_OPENCODE"],
+  "summary": {
+    "open_prs": 12,
+    "all_published_checks_green": 10,
+    "failed_ci_prs": [709, 710],
+    "patch_applies_without_textual_conflict": 7,
+    "patch_requires_adaptation": [707, 708, 710, 712, 717],
+    "raw_additions": 16921,
+    "raw_deletions": 674,
+    "unique_changed_paths": 191
+  },
+  "deliveries": [
+    {
+      "pr": 721,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/721",
+      "head": "f9ec1939f37df3b31915d705605b084efd03a663",
+      "base": "05498003d220ffe0abf257c74db81637fe9d1b3a",
+      "branch": "feature/integrations-accounts-20261129",
+      "state": "MERGED",
+      "files": 34,
+      "additions": 3527,
+      "deletions": 111,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46279408356/job/141397930716"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46279408354/job/141397931106"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46279408354/job/141397930951"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46279408354/job/141397931090"
+        }
+      ],
+      "patch_check": null
+    },
+    {
+      "pr": 720,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/720",
+      "head": "ae9aa2a679389ac2ea8af7f5e4f10f180e009774",
+      "base": "05498003d220ffe0abf257c74db81637fe9d1b3a",
+      "branch": "feature/kosmora-writing-quality",
+      "state": "OPEN",
+      "files": 8,
+      "additions": 131,
+      "deletions": 3,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46273444706/job/141379266581"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46273444711/job/141379350526"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46273444711/job/141379350256"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46273444711/job/141379350547"
+        }
+      ],
+      "patch_check": {
+        "pr": 720,
+        "head": "ae9aa2a679389ac2ea8af7f5e4f10f180e009774",
+        "applies": true,
+        "diagnostic": "",
+        "runtimeFiles": 4
+      }
+    },
+    {
+      "pr": 719,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/719",
+      "head": "195d3203efcea5d6c2986ca85a6aa28d5ee19753",
+      "base": "05498003d220ffe0abf257c74db81637fe9d1b3a",
+      "branch": "completion/memory-skills-files-20261128",
+      "state": "OPEN",
+      "files": 14,
+      "additions": 1209,
+      "deletions": 10,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46272519155/job/141376371750"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46272519055/job/141376372295"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46272519055/job/141376372216"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46272519055/job/141376371912"
+        }
+      ],
+      "patch_check": {
+        "pr": 719,
+        "head": "195d3203efcea5d6c2986ca85a6aa28d5ee19753",
+        "applies": true,
+        "diagnostic": "",
+        "runtimeFiles": 8
+      }
+    },
+    {
+      "pr": 718,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/718",
+      "head": "d80e411908e62f79c27a9267f234e9696eb512d0",
+      "base": "ff539503d7cebab487e16152875710311640bf7e",
+      "branch": "feature/integration-directory-20261129",
+      "state": "MERGED",
+      "files": 24,
+      "additions": 2302,
+      "deletions": 22,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46233441916/job/141254132176"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46233441962/job/141254132276"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46233441962/job/141254132322"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46233441962/job/141254132181"
+        }
+      ],
+      "patch_check": null
+    },
+    {
+      "pr": 717,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/717",
+      "head": "bcf0648a6d1ec6f5ca79239f21c339959120a42c",
+      "base": "ff539503d7cebab487e16152875710311640bf7e",
+      "branch": "completion/integrations-20261128",
+      "state": "OPEN",
+      "files": 36,
+      "additions": 4945,
+      "deletions": 45,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46206831799/job/141171339081"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46206831792/job/141171339150"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46206831792/job/141171339312"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46206831792/job/141171339342"
+        }
+      ],
+      "patch_check": {
+        "pr": 717,
+        "head": "bcf0648a6d1ec6f5ca79239f21c339959120a42c",
+        "applies": false,
+        "diagnostic": "error: patch failed: apps/api/src/app.ts:247\nerror: apps/api/src/app.ts: patch does not apply\nerror: patch failed: apps/api/src/connector-routes.ts:15\nerror: apps/api/src/connector-routes.ts: patch does not apply\nerror: patch failed: apps/api/src/server.ts:326\nerror: apps/api/src/server.ts: patch does not apply\nerror: patch failed: packages/tool-runtime/src/http-connector.ts:50\nerror: packages/tool-runtime/src/http-connector.ts: patch does not apply\n",
+        "runtimeFiles": 24
+      }
+    },
+    {
+      "pr": 716,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/716",
+      "head": "ee9e0f688f8a5430cb2f0690536efd89c9673dbc",
+      "base": "ff539503d7cebab487e16152875710311640bf7e",
+      "branch": "completion/stars-20261128",
+      "state": "OPEN",
+      "files": 12,
+      "additions": 851,
+      "deletions": 4,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46236446139/job/141263421935"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46236446133/job/141263422305"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46236446133/job/141263422108"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46236446133/job/141263422332"
+        }
+      ],
+      "patch_check": {
+        "pr": 716,
+        "head": "ee9e0f688f8a5430cb2f0690536efd89c9673dbc",
+        "applies": true,
+        "diagnostic": "",
+        "runtimeFiles": 4
+      }
+    },
+    {
+      "pr": 715,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/715",
+      "head": "1f5f604794b0a019ffbb07ebe947b9cefc5c8090",
+      "base": "132e609d7c6c47b13097437e3b56fe2bb5187ed7",
+      "branch": "dot/kosmora-speed-benchmark",
+      "state": "OPEN",
+      "files": 2,
+      "additions": 620,
+      "deletions": 0,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46194750146/job/141133305589"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46194750133/job/141142094979"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46194750133/job/141142068227"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46194750133/job/141142069022"
+        }
+      ],
+      "patch_check": {
+        "pr": 715,
+        "head": "1f5f604794b0a019ffbb07ebe947b9cefc5c8090",
+        "applies": true,
+        "diagnostic": "",
+        "runtimeFiles": 1
+      }
+    },
+    {
+      "pr": 714,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/714",
+      "head": "39e4e1904dfd6b4656653ac21353e5845453ea03",
+      "base": "132e609d7c6c47b13097437e3b56fe2bb5187ed7",
+      "branch": "design/apple-workspace-20261128",
+      "state": "MERGED",
+      "files": 76,
+      "additions": 5192,
+      "deletions": 514,
+      "checks": [
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46193913573/job/141130761993"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46193913573/job/141130761907"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46193913573/job/141130761713"
+        }
+      ],
+      "patch_check": null
+    },
+    {
+      "pr": 713,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/713",
+      "head": "2c5af93249ab0d3263b34fd9c57bec42a56371f6",
+      "base": "132e609d7c6c47b13097437e3b56fe2bb5187ed7",
+      "branch": "completion/koscode-20261128",
+      "state": "OPEN",
+      "files": 12,
+      "additions": 516,
+      "deletions": 11,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46191967921/job/141124581973"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46191967945/job/141124583429"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46191967945/job/141124583232"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46191967945/job/141124583516"
+        }
+      ],
+      "patch_check": {
+        "pr": 713,
+        "head": "2c5af93249ab0d3263b34fd9c57bec42a56371f6",
+        "applies": true,
+        "diagnostic": "",
+        "runtimeFiles": 4
+      }
+    },
+    {
+      "pr": 712,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/712",
+      "head": "684d3e4d15544a1c2db5f7b585c9da654f24d93f",
+      "base": "132e609d7c6c47b13097437e3b56fe2bb5187ed7",
+      "branch": "completion/automation-20261128",
+      "state": "OPEN",
+      "files": 12,
+      "additions": 1117,
+      "deletions": 10,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46179347361/job/141085145954"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46179347252/job/141085145898"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46179347252/job/141085146075"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46179347252/job/141085145662"
+        }
+      ],
+      "patch_check": {
+        "pr": 712,
+        "head": "684d3e4d15544a1c2db5f7b585c9da654f24d93f",
+        "applies": false,
+        "diagnostic": "error: patch failed: apps/api/src/server.ts:116\nerror: apps/api/src/server.ts: patch does not apply\n",
+        "runtimeFiles": 5
+      }
+    },
+    {
+      "pr": 711,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/711",
+      "head": "e57c7fb4652ddccdcd10fb0f76f439f27142e61c",
+      "base": "132e609d7c6c47b13097437e3b56fe2bb5187ed7",
+      "branch": "completion/games-sites-20261128",
+      "state": "OPEN",
+      "files": 28,
+      "additions": 2825,
+      "deletions": 374,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46207999648/job/141175017477"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46207999673/job/141175017717"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46207999673/job/141175017950"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46207999673/job/141175017976"
+        }
+      ],
+      "patch_check": {
+        "pr": 711,
+        "head": "e57c7fb4652ddccdcd10fb0f76f439f27142e61c",
+        "applies": true,
+        "diagnostic": "",
+        "runtimeFiles": 17
+      }
+    },
+    {
+      "pr": 710,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/710",
+      "head": "2a09cfde8460b17230f19135c7e4e538bb981661",
+      "base": "132e609d7c6c47b13097437e3b56fe2bb5187ed7",
+      "branch": "completion/voice-meetings-20261128",
+      "state": "OPEN",
+      "files": 22,
+      "additions": 1801,
+      "deletions": 7,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46233485974/job/141254271512"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46233486026/job/141254271741"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46233486026/job/141254271658"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46233486026/job/141254271768"
+        }
+      ],
+      "patch_check": {
+        "pr": 710,
+        "head": "2a09cfde8460b17230f19135c7e4e538bb981661",
+        "applies": false,
+        "diagnostic": "error: patch failed: packages/db/migrations/meta/_journal.json:561\nerror: packages/db/migrations/meta/_journal.json: patch does not apply\nerror: patch failed: packages/db/test/release-wave-20261128-upgrade.test.ts:65\nerror: packages/db/test/release-wave-20261128-upgrade.test.ts: patch does not apply\n",
+        "runtimeFiles": 16
+      }
+    },
+    {
+      "pr": 709,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/709",
+      "head": "89ef5f67ec794cf100ac4d894a81a9a6ebefc01a",
+      "base": "132e609d7c6c47b13097437e3b56fe2bb5187ed7",
+      "branch": "completion/desktop-browser-20261128",
+      "state": "OPEN",
+      "files": 13,
+      "additions": 857,
+      "deletions": 1,
+      "checks": [
+        {
+          "name": "Test, build and lifecycle-test NSIS installer",
+          "result": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46175193340/job/141072180975"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46175193387/job/141072264325"
+        },
+        {
+          "name": "Live server acceptance smoke",
+          "result": "SKIPPED",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46175193340/job/141073329559"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46175193387/job/141072264177"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46175193387/job/141072263800"
+        }
+      ],
+      "patch_check": {
+        "pr": 709,
+        "head": "89ef5f67ec794cf100ac4d894a81a9a6ebefc01a",
+        "applies": true,
+        "diagnostic": "",
+        "runtimeFiles": 5
+      }
+    },
+    {
+      "pr": 708,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/708",
+      "head": "1249bad411fd063ad501d89b049083875b485899",
+      "base": "132e609d7c6c47b13097437e3b56fe2bb5187ed7",
+      "branch": "completion/developer-api-20261128",
+      "state": "OPEN",
+      "files": 17,
+      "additions": 1381,
+      "deletions": 109,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46161939305/job/141030963618"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46161939323/job/141030963780"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46161939323/job/141030964123"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46161939323/job/141030964198"
+        }
+      ],
+      "patch_check": {
+        "pr": 708,
+        "head": "1249bad411fd063ad501d89b049083875b485899",
+        "applies": false,
+        "diagnostic": "error: patch failed: packages/db/migrations/meta/_journal.json:561\nerror: packages/db/migrations/meta/_journal.json: patch does not apply\nerror: patch failed: packages/db/test/release-wave-20261128-upgrade.test.ts:64\nerror: packages/db/test/release-wave-20261128-upgrade.test.ts: patch does not apply\n",
+        "runtimeFiles": 9
+      }
+    },
+    {
+      "pr": 707,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/707",
+      "head": "6e49040ddcfd9d3a7e820aa724a62cbfdb01edee",
+      "base": "132e609d7c6c47b13097437e3b56fe2bb5187ed7",
+      "branch": "completion/research-20261128",
+      "state": "OPEN",
+      "files": 25,
+      "additions": 668,
+      "deletions": 100,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46143326143/job/140973870973"
+        },
+        {
+          "name": "Verify monorepo",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46143326146/job/140973871583"
+        },
+        {
+          "name": "Browser acceptance",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46143326146/job/140973871405"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "result": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46143326146/job/140973871692"
+        }
+      ],
+      "patch_check": {
+        "pr": 707,
+        "head": "6e49040ddcfd9d3a7e820aa724a62cbfdb01edee",
+        "applies": false,
+        "diagnostic": "error: patch failed: apps/api/src/general-chat-routes.ts:52\nerror: apps/api/src/general-chat-routes.ts: patch does not apply\n",
+        "runtimeFiles": 12
+      }
+    }
+  ]
+}
