@@ -24,6 +24,16 @@
       "types": "./src/game-project-v2.ts",
       "default": "./dist/game-project-v2.js"
     },
+    "./game-project-v2-edits": {
+      "development": "./src/game-project-v2-edits.ts",
+      "types": "./src/game-project-v2-edits.ts",
+      "default": "./dist/game-project-v2-edits.js"
+    },
+    "./site-project": {
+      "development": "./src/site-project.ts",
+      "types": "./src/site-project.ts",
+      "default": "./dist/site-project.js"
+    },
     "./game-package": {
       "development": "./src/game-package.ts",
       "types": "./src/game-package.ts",

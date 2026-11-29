@@ -247,6 +247,7 @@ import type { ResearchCoordinator } from "./research/research-coordinator.js";
 import type { ResearchStore } from "./research/research-store.js";
 import { registerMediaRoutes } from "./media/media-routes.js";
 import { registerCanvasRoutes } from "./canvas/canvas-routes.js";
+import { registerGameSiteEditRoutes } from "./games/games-sites-edit-routes.js";
 import type { CanvasArtifactStore } from "@cosmora/db";
 import type { MediaService } from "./media/media-service.js";
 
@@ -1085,6 +1086,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   }
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
   if (dependencies.canvasStore) registerCanvasRoutes(app, dependencies.canvasStore, identityFor);
+  if (dependencies.canvasStore)
+    registerGameSiteEditRoutes(app, dependencies.canvasStore, identityFor);
   if (dependencies.projectStore)
     registerProjectMaterialsRoutes(
       app,
