@@ -17,7 +17,8 @@ const tables = [
   "automation_triggers",
   "automation_event_inbox",
   "kosmora_service_accounts",
-  "developer_task_work_bindings"
+  "developer_task_work_bindings",
+  "meetings"
 ];
 
 it.each([null, 77, 78, 79, 80, 81, 82, 83, 84])(
@@ -81,9 +82,9 @@ it.each([null, 77, 78, 79, 80, 81, 82, 83, 84])(
         ).toEqual({ grant_ciphertext: retainedGrant });
       expect(
         journal.entries
-          .filter((entry) => entry.idx === 84 || entry.idx === 85)
+          .filter((entry) => entry.idx >= 84 && entry.idx <= 86)
           .map((entry) => entry.tag)
-      ).toEqual(["0084_service_accounts", "0085_developer_task_work_binding"]);
+      ).toEqual(["0084_service_accounts", "0085_developer_task_work_binding", "0086_meetings"]);
       // This assertion describes the November 28 wave, not the growing journal tail.
       const additions = journal.entries.filter((entry) => entry.idx >= 78 && entry.idx <= 83);
       expect(additions.map((entry) => entry.idx)).toEqual([78, 79, 80, 81, 82, 83]);

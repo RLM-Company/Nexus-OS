@@ -190,11 +190,12 @@ import {
 } from "./identity.js";
 import { EmergencyStopActivatedError, RuntimeMetrics } from "./operations.js";
 import type { DemoManagerCoordinator } from "./demo-manager-coordinator.js";
-import type { ManagerWorkStore, StarsMissionStore, StarsOrgStore } from "@cosmora/db";
+import type { ManagerWorkStore, StarsMissionStore, StarsOrgStore, MeetingStore } from "@cosmora/db";
 import { registerArtifactContextRoutes } from "./artifact-context-routes.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { registerManagerWorkRoutes } from "./manager-work-routes.js";
 import { registerStarsMissionRoutes } from "./stars-mission-routes.js";
+import { registerMeetingRoutes } from "./meeting-routes.js";
 import { registerIntelligenceGraphWorkspaceRoutes } from "./intelligence-graph-workspace-routes.js";
 import type { IntelligenceGraphWorkspaceService } from "@cosmora/core";
 import {
@@ -298,6 +299,7 @@ export interface AppDependencies {
   managerWorkStore?: ManagerWorkStore;
   starsMissionStore?: StarsMissionStore;
   starsOrgStore?: StarsOrgStore;
+  meetingStore?: MeetingStore;
   projectAutomationStore?: ProjectAutomationStore;
   payStore?: PayStore;
   payGateway?: PayGateway;
@@ -1007,8 +1009,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       dependencies.documentAnswerService,
       identityFor,
       // Harness 2: project-level file exclusions are enforced before extraction.
-      (projectId, owner) =>
-        projectSourceStore?.excludedDocumentFileIds(projectId, owner) ?? []
+      (projectId, owner) => projectSourceStore?.excludedDocumentFileIds(projectId, owner) ?? []
     );
   if (dependencies.chatHistorySearchStore)
     registerChatHistorySearchRoutes(app, dependencies.chatHistorySearchStore, identityFor);
@@ -1611,6 +1612,15 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       ...(dependencies.agentTeamRunStore ? { teamRuns: dependencies.agentTeamRunStore } : {}),
       ...(dependencies.starsOrgStore ? { orgStore: dependencies.starsOrgStore } : {}),
       identityFor
+    });
+
+  if (dependencies.meetingStore)
+    registerMeetingRoutes({
+      app,
+      store: dependencies.meetingStore,
+      identityFor,
+      ownerActive: (ownerId) =>
+        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active"
     });
 
   if (dependencies.computerControl?.enabled) {

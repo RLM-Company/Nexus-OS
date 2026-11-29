@@ -1,3 +1,4 @@
+import { meetingPrivacy } from "./meeting-privacy.js";
 import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
 import { configuredMcpDiscovery } from "./mcp-discovery.js";
 import { configuredServiceConnections } from "./service-integrations.js";
@@ -28,6 +29,7 @@ import {
   ManagerWorkStore,
   StarsMissionStore,
   StarsOrgStore,
+  MeetingStore,
   EmergencyStopStore,
   IdentityStore,
   openDatabase,
@@ -194,15 +196,18 @@ try {
   const notificationStore = new NotificationStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
   const researchStore = new ResearchStore(database.sqlite);
+  const meetingStore = new MeetingStore(database.sqlite);
   const ownerPrivacy = new OwnerPrivacyCoordinator(database.sqlite, {
     required: [
       ...REQUIRED_PRIVACY_STORES,
       "intelligence-graphs",
       "project-automation",
       "computer-control",
-      "cloud-storage"
+      "cloud-storage",
+      "meetings"
     ]
   });
+  ownerPrivacy.register(meetingPrivacy(database.sqlite, meetingStore));
   const graphRepository = new SqliteIntelligenceGraphWorkspaceRepository(database.sqlite);
   const graphService = new IntelligenceGraphWorkspaceService(graphRepository);
   const demoManagerStore = new DemoManagerStore(database.sqlite);
@@ -449,6 +454,7 @@ try {
     managerWorkStore,
     starsMissionStore,
     starsOrgStore: new StarsOrgStore(database.sqlite),
+    meetingStore,
     projectAutomationStore: new ProjectAutomationStore(database.sqlite),
     // Merchant activation is a separate release. This integration exposes read-only accounting and a disabled checkout.
     payStore: new PayStore(database.sqlite),

@@ -3867,6 +3867,35 @@ export default function Home() {
           <VoiceAssistant
             onClose={() => setVoiceAssistantOpen(false)}
             onSend={(text) => submit(undefined, text)}
+            onCreateTask={
+              activeProject
+                ? async (task) => {
+                    const response = await fetch(
+                      `/api/v1/projects/${encodeURIComponent(activeProject.id)}/work`,
+                      {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        credentials: "same-origin",
+                        cache: "no-store",
+                        body: JSON.stringify({
+                          client_request_id: crypto.randomUUID(),
+                          goal: task,
+                          worker_role: "analyst"
+                        })
+                      }
+                    );
+                    if (!response.ok) {
+                      const detail = (await response.json().catch(() => null)) as {
+                        error?: string;
+                      } | null;
+                      throw new Error(
+                        detail?.error ?? `Ошибка постановки задачи (${response.status})`
+                      );
+                    }
+                    return (await response.json()) as { id: string };
+                  }
+                : undefined
+            }
             busy={sending || loading}
             canSend={
               initialRouteReady &&
