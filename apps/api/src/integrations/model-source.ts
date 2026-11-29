@@ -36,12 +36,13 @@ export function serviceSourceForModel(
   const metadata = headers(payload).filter((h) =>
     ["from", "to", "cc", "date", "subject", "message-id"].includes(h.name)
   );
-  const parts: { mime_type: string; text: string }[] = [],
+  const parts: { mime_type: string; text: string; alternative: number }[] = [],
     attachments: { name: string; mime_type: string }[] = [];
   let visited = 0,
+    alternatives = 0,
     bytes = 0,
     unavailable = false;
-  const visit = (value: unknown, depth: number) => {
+  const visit = (value: unknown, depth: number, inheritedAlternative = 0) => {
     const part = object(value);
     if (!part || depth > 12 || ++visited > 128) throw Error("unsupported");
     const mime = typeof part.mimeType === "string" ? part.mimeType.toLowerCase() : "";
@@ -49,7 +50,9 @@ export function serviceSourceForModel(
       attachments.push({ name: part.filename, mime_type: mime });
       return;
     }
-    if (Array.isArray(part.parts)) for (const child of part.parts) visit(child, depth + 1);
+    const alternative = mime === "multipart/alternative" ? ++alternatives : inheritedAlternative;
+    if (Array.isArray(part.parts))
+      for (const child of part.parts) visit(child, depth + 1, alternative);
     if (mime !== "text/plain" && mime !== "text/html") return;
     const body = object(part.body),
       data = body?.data;
@@ -70,7 +73,7 @@ export function serviceSourceForModel(
     } catch {
       throw Error("unsupported");
     }
-    parts.push({ mime_type: mime, text });
+    parts.push({ mime_type: mime, text, alternative });
   };
   try {
     visit(payload, 0);
@@ -83,8 +86,21 @@ export function serviceSourceForModel(
         "Message body could not be supplied completely; no partial body is included. Attachments were not downloaded."
     };
   }
-  const plain = parts.filter((part) => part.mime_type === "text/plain"),
-    chosen = plain.length ? plain : parts;
+  // Prefer plain text only inside the same alternative representation. An HTML
+  // section of multipart/mixed may contain additional material and must survive.
+  const plainAlternatives = new Set(
+    parts
+      .filter((part) => part.alternative && part.mime_type === "text/plain")
+      .map((part) => part.alternative)
+  );
+  const chosen = parts
+    .filter(
+      (part) =>
+        part.mime_type !== "text/html" ||
+        !part.alternative ||
+        !plainAlternatives.has(part.alternative)
+    )
+    .map(({ mime_type, text }) => ({ mime_type, text }));
   return {
     ...identity,
     headers: metadata,

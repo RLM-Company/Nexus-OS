@@ -44,6 +44,27 @@ it("keeps HTML as labelled untrusted source text rather than executing or preten
     body_parts: [{ mime_type: "text/html", text: markup }]
   });
 });
+it("preserves supplementary HTML sections and separate alternative groups", () => {
+  const input = message({
+    mimeType: "multipart/mixed",
+    parts: [
+      {
+        mimeType: "multipart/alternative",
+        parts: [text("Primary text"), text("<p>Primary text</p>", "text/html")]
+      },
+      text("<p>Additional terms</p>", "text/html"),
+      { mimeType: "multipart/alternative", parts: [text("<p>HTML only note</p>", "text/html")] }
+    ]
+  });
+  expect(serviceSourceForModel("gmail", "read", input)).toMatchObject({
+    content_status: "available",
+    body_parts: [
+      { text: "Primary text" },
+      { text: "<p>Additional terms</p>" },
+      { text: "<p>HTML only note</p>" }
+    ]
+  });
+});
 it.each(["not base64!", encoded("x").slice(0, -1)])(
   "rejects malformed or non-canonical Gmail encoding %s",
   (data) => {
