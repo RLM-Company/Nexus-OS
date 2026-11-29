@@ -109,3 +109,49 @@
   white-space: nowrap;
   border: 0;
 }
+.meeting {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.9rem;
+  border: 1px solid var(--line, #ddd);
+  border-radius: 10px;
+  color: var(--text, inherit);
+  font: inherit;
+}
+.meeting h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.meetingNote {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted, #777);
+}
+.meeting input {
+  padding: 6px;
+  border: 1px solid var(--line, #ddd);
+  border-radius: 6px;
+  background: var(--bg, #fff);
+  color: inherit;
+  font: inherit;
+}
+.meeting button {
+  padding: 6px 10px;
+  border: 1px solid var(--line, #ddd);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.meeting button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.meeting ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 12px;
+}

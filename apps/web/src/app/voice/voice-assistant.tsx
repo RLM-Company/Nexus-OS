@@ -9,6 +9,7 @@ import {
   type VoiceAgentSnapshot
 } from "./voice-agent-core";
 import { recognizeVoiceIntent } from "./voice-intents-core";
+import { MeetingPanel } from "./meeting-panel";
 import styles from "./voice-assistant.module.css";
 
 type Recognition = {
@@ -329,6 +330,7 @@ export function VoiceAssistant({
           </div>
         </section>
       )}
+      <MeetingPanel />
       <div className={styles.actions}>
         {listening || speaking ? (
           <button type="button" onClick={stop}>
