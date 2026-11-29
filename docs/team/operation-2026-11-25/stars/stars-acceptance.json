@@ -4,13 +4,16 @@
     "team_scope": "team-stars",
     "version": 11,
     "goal": "Подготовить сравнение предложений поставщиков",
+    "brief": null,
     "stage": "completed",
     "agents": [
       {
         "id": "manager",
         "role": "manager",
         "task": "собрать общий итог",
-        "context_scopes": ["team-stars"],
+        "context_scopes": [
+          "team-stars"
+        ],
         "status": "assigned",
         "replaced_by": null,
         "handoff": null
@@ -19,7 +22,9 @@
         "id": "extractor",
         "role": "executor",
         "task": "извлечь предложения",
-        "context_scopes": ["team-stars"],
+        "context_scopes": [
+          "team-stars"
+        ],
         "status": "replaced",
         "replaced_by": "extractor-2",
         "handoff": "извлечь предложения"
@@ -28,7 +33,9 @@
         "id": "reviewer",
         "role": "executor",
         "task": "проверить комплектность",
-        "context_scopes": ["team-stars"],
+        "context_scopes": [
+          "team-stars"
+        ],
         "status": "completed",
         "replaced_by": null,
         "handoff": null
@@ -37,14 +44,18 @@
         "id": "extractor-2",
         "role": "executor",
         "task": "извлечь предложения",
-        "context_scopes": ["team-stars"],
+        "context_scopes": [
+          "team-stars"
+        ],
         "status": "completed",
         "replaced_by": null,
         "handoff": "извлечь предложения"
       }
     ],
     "dependencies": {
-      "reviewer": ["extractor-2"]
+      "reviewer": [
+        "extractor-2"
+      ]
     },
     "messages": [
       {
@@ -52,7 +63,7 @@
         "from": "manager",
         "to": "extractor-2",
         "text": "Добавить валюту",
-        "at": 1795701982601
+        "at": 1795882838938
       }
     ],
     "results": [
@@ -72,6 +83,10 @@
       }
     ],
     "combined_result": "Общий итог: предложения сравнены, расходы указаны",
+    "accepted_by_human": null,
+    "stop_reason": null,
+    "conflicts": [],
+    "resolution": null,
     "question": null,
     "history": [
       "mission created",
