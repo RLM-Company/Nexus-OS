@@ -12,6 +12,7 @@ import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 import type { ServiceId } from "./service-integrations.js";
 import { registerServiceOAuthRoutes } from "./integrations/oauth-routes.js";
 import type { ServiceToolAccess } from "./integrations/chat-tools.js";
+import { serviceSourceForModel } from "./integrations/model-source.js";
 
 export function registerServiceIntegrationRoutes(
   app: FastifyInstance,
@@ -265,7 +266,10 @@ export function registerServiceIntegrationRoutes(
                 status: outcome.status,
                 operation_id: outcome.verdict.operation_id,
                 ...(outcome.status === "EXECUTED"
-                  ? { result: outcome.result, replayed: outcome.replayed }
+                  ? {
+                      result: serviceSourceForModel(service.id, operation.id, outcome.result),
+                      replayed: outcome.replayed
+                    }
                   : {})
               };
             }
