@@ -82,9 +82,10 @@ describe("task hand-off between two isolated runners", () => {
     expect(handoff.target.status).toBe("active");
     expect(handoff.target.holder).toBe("agent-b");
     expect(JSON.stringify(handoff.checkpoint)).not.toContain("must-not-travel");
-    expect(Object.keys(handoff.checkpoint)).not.toContain("device_handle");
-    expect(Object.keys(handoff.checkpoint)).not.toContain("credentials");
-    expect(handoff.checkpoint.completed).toEqual(["prepare"]);
+    const carriedKeys = Object.keys(handoff.checkpoint ?? {});
+    expect(carriedKeys).not.toContain("device_handle");
+    expect(carriedKeys).not.toContain("credentials");
+    expect((handoff.checkpoint ?? {})["completed"]).toEqual(["prepare"]);
 
     // Worker B resumes from the transferred checkpoint in its own workspace and
     // finishes the remaining steps exactly once: no duplicate artifacts.
