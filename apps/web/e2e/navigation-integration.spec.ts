@@ -65,6 +65,9 @@ async function fixture(page: Page, owner = "local-owner") {
   );
   await page.route("**/api/v1/chats", (route) => route.fulfill({ json: { items: chats } }));
   await page.route("**/api/v1/projects", (route) => route.fulfill({ json: { items: [project] } }));
+  await page.route(`**/api/v1/projects/${projectId}/integrations/services`, (route) =>
+    route.fulfill({ json: { stopped: false, services: [] } })
+  );
   await page.route("**/api/v1/chats/*", (route) => {
     const chat = chats.find((item) => new URL(route.request().url()).pathname.endsWith(item.id));
     return chat
@@ -131,11 +134,146 @@ test("integrations show the discovered MCP tool catalog and journal operation", 
     });
   });
   await page.goto("/?surface=apps");
-  await expect(page.getByLabel("Проект для MCP")).toHaveValue(projectId);
+  await expect(page.getByLabel("Проект для интеграций")).toHaveValue(projectId);
   const panel = page.getByRole("region", { name: "MCP", exact: true });
   await panel.getByRole("button", { name: "Проверить MCP и показать инструменты" }).click();
   await expect(panel.getByText("read_fixture", { exact: true })).toBeVisible();
   await expect(panel.getByText(operation, { exact: true })).toBeVisible();
+});
+
+test("approved MCP calls wait for confirmation and preserve one request across reload", async ({
+  page
+}) => {
+  await fixture(page);
+  const tool = "tool_" + "a".repeat(24),
+    operation = "ef130001-0001-4000-8000-000000000009";
+  await page.route(`**/api/v1/projects/${projectId}/integrations/mcp`, (route) =>
+    route.fulfill({
+      json: {
+        configured: true,
+        stopped: false,
+        approved_tools: [{ id: tool, name: "create_task", kind: "write" }]
+      }
+    })
+  );
+  const requests: string[] = [];
+  await page.route(
+    `**/api/v1/projects/${projectId}/integrations/mcp/tools/${tool}/call`,
+    (route) => {
+      const payload = route.request().postDataJSON() as { request_id: string; arguments: unknown };
+      expect(payload.arguments).toEqual({ title: "Тестовая задача" });
+      requests.push(payload.request_id);
+      return route.fulfill({
+        json:
+          requests.length === 1
+            ? { status: "WAITING_CONFIRMATION", operation_id: operation }
+            : {
+                status: "EXECUTED",
+                operation_id: operation,
+                result: { text: "Синтетическая задача создана" }
+              }
+      });
+    }
+  );
+  await page.goto("/?surface=apps");
+  const panel = page.getByRole("region", { name: "Инструменты сервиса", exact: true });
+  await panel.getByLabel("Аргументы JSON").fill('{"title":"Тестовая задача"}');
+  await panel.getByRole("button", { name: "Выполнить операцию", exact: true }).click();
+  await expect(panel.getByRole("link", { name: "Открыть подтверждения" })).toHaveAttribute(
+    "href",
+    `/control-center?project=${projectId}#pending-confirmations`
+  );
+  await page.reload();
+  await expect(panel).toBeVisible();
+  expect(requests).toHaveLength(1);
+  await panel.getByLabel("Аргументы JSON").fill('{"title":"Тестовая задача"}');
+  await panel.getByRole("button", { name: "Выполнить операцию", exact: true }).click();
+  await expect(panel).toContainText("Синтетическая задача создана");
+  expect(requests[1]).toBe(requests[0]);
+  await panel.getByRole("button", { name: "Новая операция", exact: true }).click();
+  await panel.getByRole("button", { name: "Выполнить операцию", exact: true }).click();
+  await expect.poll(() => requests.length).toBe(3);
+  expect(requests[2]).not.toBe(requests[1]);
+  const stored = await page.evaluate(() => JSON.stringify(sessionStorage));
+  expect(stored).not.toContain("Тестовая задача");
+});
+
+test("native service search is explicit, escapes supplier text and fits mobile", async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture(page);
+  let calls = 0;
+  await page.route(`**/api/v1/projects/${projectId}/integrations/services`, (route) =>
+    route.fulfill({
+      json: {
+        stopped: false,
+        services: [
+          {
+            id: "gmail",
+            app: "Gmail",
+            configured: true,
+            operations: [{ id: "search", kind: "read" }]
+          }
+        ]
+      }
+    })
+  );
+  await page.route(
+    `**/api/v1/projects/${projectId}/integrations/services/gmail/tools/search/call`,
+    (route) => {
+      calls++;
+      expect(route.request().postDataJSON()).toMatchObject({ arguments: { query: "план" } });
+      return route.fulfill({
+        json: {
+          status: "EXECUTED",
+          operation_id: projectId,
+          result: {
+            data: {
+              snippet:
+                '<img src=x onerror="window.INTEGRATION_XSS=1">' + "длинное_название_".repeat(20)
+            }
+          }
+        }
+      });
+    }
+  );
+  await page.goto("/?surface=apps");
+  const services = page.getByRole("region", { name: "Подключения сервисов проекта", exact: true });
+  await expect(services).toContainText("Доступ настроен");
+  expect(calls).toBe(0);
+  await services.getByText("Поиск", { exact: true }).click();
+  await services.getByLabel("Поисковый запрос").fill("план");
+  await services.getByRole("button", { name: "Выполнить операцию", exact: true }).click();
+  await expect(services).toContainText("Операция выполнена");
+  expect(calls).toBe(1);
+  expect(await page.evaluate(() => "INTEGRATION_XSS" in window)).toBe(false);
+  const overflow = await services.evaluate((node) => node.scrollWidth > node.clientWidth + 1);
+  expect(overflow).toBe(false);
+  await page.evaluate(() => document.fonts.ready);
+  await services.screenshot({ path: "../../qa/integration-tools-mobile.png" });
+  await services.getByRole("button", { name: "Создать чат с результатом", exact: true }).click();
+  await expect(page.getByLabel("Сообщение Kosmora", { exact: true })).toHaveValue(
+    /Проанализируй приложенный результат/
+  );
+  await expect(page.getByText("integration-search.json", { exact: true })).toBeVisible();
+  expect(calls).toBe(1);
+});
+
+test("planned directory entries never pretend to be connected or expose a launch action", async ({
+  page
+}) => {
+  await fixture(page);
+  await page.goto("/?surface=apps");
+  await page.getByLabel("Поиск приложений").fill("Figma");
+  const card = page
+    .getByRole("article")
+    .filter({ has: page.getByRole("heading", { name: "Figma", exact: true }) });
+  await expect(card).toContainText("Запланировано");
+  await expect(card.getByRole("button")).toHaveCount(0);
+  await expect(card.getByRole("link")).toHaveCount(0);
+  await page.getByRole("button", { name: "Доступные", exact: true }).click();
+  await expect(card).toHaveCount(0);
 });
 
 test("imports a reviewed MCP document and explains access loss", async ({ page }) => {

@@ -112,6 +112,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Preserve integration tool preview
+        # Integration previews contain only synthetic fixtures, never account data.
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-tools-preview
+          path: qa/integration-tools-mobile.png
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Preserve failed browser diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

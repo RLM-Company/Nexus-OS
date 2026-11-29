@@ -15,6 +15,8 @@ import { driveConnectorTransports } from "./drive-connector-transport.js";
 import type { GoogleDriveRuntime } from "./cloud-storage/google-drive-runtime.js";
 import type { GithubIntegration } from "./github-integration.js";
 import { githubConnectorTransports } from "./github-connector-transport.js";
+import { registerServiceIntegrationRoutes } from "./service-integration-routes.js";
+import { SERVICE_CONNECTORS, type ServiceConnection } from "./service-integrations.js";
 
 /** The general catalog lists descriptors. MCP uses its own project-scoped route. */
 export function registerConnectorRoutes(
@@ -25,7 +27,8 @@ export function registerConnectorRoutes(
   drive?: GoogleDriveRuntime,
   http?: ConnectorTransport,
   github?: GithubIntegration,
-  fixtures?: { transports: Record<string, ConnectorTransport> }
+  fixtures?: { transports: Record<string, ConnectorTransport> },
+  services?: readonly ServiceConnection[]
 ) {
   const runtime = policyStore ? new GuardedToolRuntime(policyStore) : undefined;
   const registry = runtime ? new ConnectorRegistry(runtime) : undefined;
@@ -53,6 +56,7 @@ export function registerConnectorRoutes(
       registry?.bindTransport(toolId, transport);
   }
   registerMcpRoutes(app, registry, { ...mcp, policy: policyStore });
+  registerServiceIntegrationRoutes(app, registry, mcp, services);
   registry?.bindToRuntime();
 
   app.get<{ Querystring: { capabilities?: string } }>(
@@ -85,7 +89,12 @@ export function registerConnectorRoutes(
         const status = registry.status(projectId);
         return {
           ...status,
-          connectors: status.connectors.filter(({ id }) => id !== "mcp" && id !== "mcp-document")
+          connectors: status.connectors.filter(
+            ({ id }) =>
+              id !== "mcp" &&
+              id !== "mcp-document" &&
+              !SERVICE_CONNECTORS.some((service) => service.id === id)
+          )
         };
       }
       const connectors = FIRST_SLICE_CONNECTORS.map((descriptor) => ({
