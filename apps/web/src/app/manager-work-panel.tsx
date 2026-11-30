@@ -4,18 +4,31 @@ import { AcceptedSkillView } from "./accepted-skill-view";
 import { CodeFiles } from "./ui/code-files";
 
 import Link from "next/link";
+import { WorkResultSources } from "./work-result-sources";
+import { SupplierWorkResult } from "./supplier-work-result";
 import { WorkManagerDag } from "./work-manager-dag";
+import { WorkClarificationForm } from "./clarification-card";
 import { WorkManagerProgress } from "./work-manager-progress";
 import { WorkManagerMemory } from "./work-manager-memory";
 import { DesktopComputerButton } from "./desktop-computer-button";
 import { useEffect, useRef, useState } from "react";
-import { MANAGER_WORK_CONTROL_EVENTS, type CreateManagerWork } from "@cosmora/contracts";
+import {
+  MANAGER_WORK_CONTROL_EVENTS,
+  type CreateManagerWork,
+  type ManagerWork,
+  type WorkDag
+} from "@cosmora/contracts";
 import { startVisibleReadPolling } from "./visible-read-poller";
 import { executionGateLabels, useExecutionGate } from "./use-execution-gate";
+import { aiWorkChainGoal, aiWorkChainSource, requestsAiWorkChain } from "./ai-work-chain";
 
 type Work = {
   id: string;
-  request?: { goal: string };
+  request?: Pick<CreateManagerWork, "goal" | "output_contract">;
+  supplier_handoff?: ManagerWork["supplier_handoff"];
+  supplier_clarification?: ManagerWork["supplier_clarification"];
+  materials?: ManagerWork["materials"];
+  result_sources?: ManagerWork["result_sources"];
   version: number;
   status: string;
   stage: string;
@@ -29,6 +42,47 @@ type Work = {
   result_accepted_at?: string | null;
   events: { sequence: number; message: string; at: string }[];
 };
+const businessLabels = {
+  supplier_comparison: "Сравнить поставщиков",
+  pdf_field_register: "Извлечь поля из PDF",
+  version_change_report: "Сравнить версии данных"
+} as const;
+
+type BusinessKind = keyof typeof businessLabels;
+
+function businessKind(request?: Work["request"]): BusinessKind | "" {
+  const kind = request?.output_contract?.kind;
+  return kind === "supplier_comparison" ||
+    kind === "pdf_field_register" ||
+    kind === "version_change_report"
+    ? kind
+    : "";
+}
+
+function requestInput(request: CreateManagerWork): string {
+  const output = request.output_contract;
+  return output && "input" in output ? output.input : request.goal;
+}
+
+const supplierExample = {
+  requirements: [{ itemId: "item-1", label: "Крепёж", quantity: 10, unit: "шт" }],
+  offers: [
+    {
+      supplier: "Поставщик А",
+      currency: "RUB",
+      deliveryDays: 3,
+      additionalCosts: [],
+      lines: [{ itemId: "item-1", quantity: 10, unit: "шт", unitPrice: 25 }]
+    },
+    {
+      supplier: "Поставщик Б",
+      currency: "RUB",
+      deliveryDays: 5,
+      lines: [{ itemId: "item-1", quantity: 8, unit: "шт", unitPrice: 22 }]
+    }
+  ]
+};
+
 const isActive = (item: Work) => !["completed", "failed", "cancelled"].includes(item.status);
 const labels: Record<string, string> = {
   queued: "В очереди",
@@ -40,7 +94,16 @@ const labels: Record<string, string> = {
   failed: "Остановлено с ошибкой",
   cancelled: "Отменено"
 };
+function workStatusLabel(work: Work): string {
+  return work.status === "blocked" && work.error_code === "SUPPLIER_ANSWER_REQUIRED"
+    ? "Нужно уточнение"
+    : (labels[work.status] ?? "Состояние неизвестно");
+}
 const errors: Record<string, string> = {
+  INVALID_SUPPLIER_ANSWER: "Добавьте недостающие данные в JSON. Исходные позиции сохраняются.",
+  INVALID_BUSINESS_INPUT: "Проверьте исходные данные выбранного отчёта и запустите задачу снова.",
+  BUSINESS_REPORT_TOO_LARGE:
+    "Отчёт слишком большой. Сократите число позиций и запустите сравнение снова.",
   INVALID_MODEL_OUTPUT:
     "Модель вернула результат неподходящего формата. Автоматического платного повтора не будет.",
   EXECUTION_BUDGET_EXCEEDED: "Достигнут заданный предел запросов или токенов.",
@@ -107,11 +170,16 @@ async function json<T>(url: string, init?: RequestInit, onMissing?: () => T): Pr
 function readPendingWork(key: string): CreateManagerWork | null {
   try {
     const raw = window.sessionStorage.getItem(key);
-    if (!raw || raw.length > 50_000) return null;
+    if (!raw || raw.length > 1_500_000) return null;
     const draft = JSON.parse(raw) as Partial<CreateManagerWork> | null;
     if (
       !draft ||
-      ![4, 7].includes(Object.keys(draft).length) ||
+      ![4, 5, 7].includes(Object.keys(draft).length) ||
+      (Object.keys(draft).length === 5 && !businessKind(draft as CreateManagerWork)) ||
+      (draft.output_contract &&
+        "input" in draft.output_contract &&
+        (typeof draft.output_contract.input !== "string" ||
+          draft.output_contract.input.length > 240_000)) ||
       typeof draft.client_request_id !== "string" ||
       !/^[a-f0-9-]{36}$/.test(draft.client_request_id) ||
       typeof draft.goal !== "string" ||
@@ -164,14 +232,38 @@ function saveWorkSelection(key: string, id: string | null) {
   }
 }
 
+function workFromUrl(projectId: string): string | null {
+  const params = new URLSearchParams(window.location.search);
+  return params.get("project") === projectId ? params.get("work") : null;
+}
+
+function replaceSelectedWork(projectId: string, work: Work) {
+  const url = new URL(window.location.href);
+  if (work.supplier_handoff || workFromUrl(projectId)) {
+    url.searchParams.set("work", work.id);
+    window.history.replaceState(window.history.state, "", url);
+  }
+}
+
 export function ManagerWorkPanel({
   projectId,
-  initialGoal
+  initialGoal,
+  onPlanSnapshot
 }: {
   projectId: string;
   initialGoal: string;
+  onPlanSnapshot: (graph: WorkDag) => void;
 }) {
   const [goal, setGoal] = useState(initialGoal);
+  const [reportKind, setReportKind] = useState<BusinessKind | "">("");
+  const supplierComparison = reportKind === "supplier_comparison";
+  const [pdfFields, setPdfFields] = useState("");
+  const [pdfStatus, setPdfStatus] = useState("");
+  const [beforeFile, setBeforeFile] = useState<File | null>(null);
+  const [afterFile, setAfterFile] = useState<File | null>(null);
+  const [beforeKey, setBeforeKey] = useState("1");
+  const [afterKey, setAfterKey] = useState("1");
+  const extraction = useRef<AbortController | null>(null);
   const [role, setRole] = useState<CreateManagerWork["worker_role"]>("analyst");
   const [critic, setCritic] = useState(true);
   const [work, setWork] = useState<Work | null>(null);
@@ -195,13 +287,24 @@ export function ManagerWorkPanel({
   const pendingKey = "kosmora:manager-work-pending:v1:" + projectId;
   const selectionKey = "kosmora:manager-work-selection:v1:" + projectId;
   const draft = pending.current;
+  const chainGoal = aiWorkChainGoal(goal);
   const pendingRequest =
     draft &&
-    draft.goal === goal &&
+    (requestInput(draft) === goal || (!reportKind && draft.goal === chainGoal)) &&
     draft.worker_role === role &&
-    Boolean(draft.require_critic) === critic
+    Boolean(draft.require_critic) === critic &&
+    businessKind(draft) === reportKind
       ? draft
       : null;
+  const chainRequested =
+    !reportKind && (requestsAiWorkChain(goal) || pendingRequest?.goal === chainGoal);
+  const creationBlocked =
+    busy ||
+    Boolean(pdfStatus) ||
+    !goal.trim() ||
+    !runtime ||
+    !historyLoaded ||
+    executionGate !== "clear";
   useEffect(() => {
     let active = true;
     queueMicrotask(() => {
@@ -209,8 +312,11 @@ export function ManagerWorkPanel({
       const saved = readPendingWork(pendingKey);
       if (!saved) return;
       pending.current = saved;
-      setGoal(saved.goal);
+      setGoal(
+        businessKind(saved) ? requestInput(saved) : (aiWorkChainSource(saved.goal) ?? saved.goal)
+      );
       setRole(saved.worker_role);
+      setReportKind(businessKind(saved));
       setCritic(Boolean(saved.require_critic));
       setError("Подтверждение предыдущего запуска потеряно. Повтор отправит тот же запрос.");
     });
@@ -229,7 +335,8 @@ export function ManagerWorkPanel({
           })
         ]);
         // History is bounded. Its window moving is not a change of selection.
-        const wanted = selectedWorkId ?? readWorkSelection(selectionKey);
+        const linked = workFromUrl(projectId);
+        const wanted = linked ?? selectedWorkId ?? readWorkSelection(selectionKey);
         const selected = wanted
           ? (list.items.find((item) => item.id === wanted) ??
             (await json<Work | null>(
@@ -246,7 +353,7 @@ export function ManagerWorkPanel({
         if (!signal.aborted && epoch === mutationEpoch.current && !lock.current) {
           if (wanted && !selected) saveWorkSelection(selectionKey, null);
           setSelectedWorkId(selected?.id ?? null);
-          const latest = selected ?? items[0] ?? null;
+          const latest = selected ?? (linked ? null : (items[0] ?? null));
           setWorks((current) =>
             items.map((item) => {
               const previous = current.find((candidate) => candidate.id === item.id);
@@ -260,7 +367,7 @@ export function ManagerWorkPanel({
           );
           setRuntime(model);
           setHistoryLoaded(true);
-          setReadError("");
+          setReadError(linked && !selected ? "Задача по этой ссылке недоступна." : "");
         }
       },
       {
@@ -268,7 +375,7 @@ export function ManagerWorkPanel({
         onError: () => setReadError("Состояние временно недоступно. Работа сохраняется на сервере.")
       }
     );
-  }, [base, selectedWorkId, selectionKey]);
+  }, [base, projectId, selectedWorkId, selectionKey]);
   const recordMutation = (updated: Work, epoch: number) => {
     setWorks((current) =>
       current.some((item) => item.id === updated.id)
@@ -281,13 +388,105 @@ export function ManagerWorkPanel({
     // updates its own history row without switching the selected task back.
     if (epoch === mutationEpoch.current) {
       saveWorkSelection(selectionKey, updated.id);
+      replaceSelectedWork(projectId, updated);
       setSelectedWorkId(updated.id);
       setWork((previous) =>
         previous?.id === updated.id && previous.version > updated.version ? previous : updated
       );
     }
   };
-  const act = async (action?: keyof typeof MANAGER_WORK_CONTROL_EVENTS) => {
+  useEffect(() => () => extraction.current?.abort(), []);
+  const importPdf = async (files: File[]) => {
+    if (!files.length || extraction.current) return;
+    const fields = pdfFields
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => ({ label: line.replace(/^!\s*/, ""), critical: line.startsWith("!") }));
+    if (
+      !fields.length ||
+      fields.length > 24 ||
+      fields.some(({ label }) => !label || label.length > 80)
+    ) {
+      setError("Укажите от 1 до 24 названий полей длиной до 80 символов.");
+      return;
+    }
+    const controller = new AbortController();
+    extraction.current = controller;
+    setPdfStatus("Читаем PDF…");
+    setGoal("");
+    setError("");
+    try {
+      const { extractLibraryPages } = await import("./studio-files-library-client");
+      const pages = [];
+      for (const file of files) {
+        if (!/\.pdf$/i.test(file.name)) throw Error("Выберите PDF, в том числе PDF со сканами.");
+        for (const page of await extractLibraryPages(file, controller.signal, setPdfStatus)) {
+          if (page.page !== null)
+            pages.push({
+              file_name: file.name,
+              page: page.page,
+              text: page.text,
+              source: page.source
+            });
+        }
+      }
+      controller.signal.throwIfAborted();
+      const input = JSON.stringify({ fields, pages });
+      if (input.length > 240_000 || pages.length > 250)
+        throw Error(
+          "В реестр помещается до 250 страниц и 240 000 символов входных данных. Выберите меньший пакет."
+        );
+      setGoal(input);
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setError(cause instanceof Error ? cause.message : "Не удалось прочитать PDF.");
+    } finally {
+      extraction.current = null;
+      if (!controller.signal.aborted) setPdfStatus("");
+    }
+  };
+  const prepareVersions = async () => {
+    if (!beforeFile || !afterFile || busy || extraction.current) return;
+    const columns = (value: string) => value.split(",").map((part) => Number(part.trim()));
+    const beforeColumns = columns(beforeKey);
+    const afterColumns = columns(afterKey);
+    if (
+      beforeColumns.length !== afterColumns.length ||
+      [...beforeColumns, ...afterColumns].some((value) => !Number.isSafeInteger(value) || value < 1)
+    ) {
+      setError("Укажите одинаковое число номеров колонок для обеих версий.");
+      return;
+    }
+    if (beforeFile.size + afterFile.size > 240_000) {
+      setError("Выберите экспорты Studio Data общим размером до 240 КБ.");
+      return;
+    }
+    const controller = new AbortController();
+    extraction.current = controller;
+    setPdfStatus("Читаем версии…");
+    setError("");
+    setGoal("");
+    try {
+      const [before, after] = await Promise.all([beforeFile.text(), afterFile.text()]);
+      controller.signal.throwIfAborted();
+      const input = JSON.stringify({
+        before: { label: beforeFile.name, source: before },
+        after: { label: afterFile.name, source: after },
+        key: { before_columns: beforeColumns, after_columns: afterColumns }
+      });
+      if (input.length > 240_000)
+        throw Error("Размер данных для сравнения превышает 240 000 символов.");
+      setGoal(input);
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setError(cause instanceof Error ? cause.message : "Не удалось прочитать данные.");
+    } finally {
+      extraction.current = null;
+      if (!controller.signal.aborted) setPdfStatus("");
+    }
+  };
+  const act = async (action?: keyof typeof MANAGER_WORK_CONTROL_EVENTS, plan = false) => {
     if ((!action || action === "resume" || action === "approve") && executionGate !== "clear")
       return;
     if (lock.current || (action && !work)) return;
@@ -303,14 +502,20 @@ export function ManagerWorkPanel({
         url += "/" + encodeURIComponent(work.id) + "/control";
         body = { version: work.version, action };
       } else {
-        if (!pendingRequest)
+        const requestedGoal = plan ? chainGoal : goal;
+        if (!pendingRequest || requestInput(pendingRequest) !== requestedGoal)
           pending.current = {
             client_request_id: crypto.randomUUID(),
-            goal,
+            goal: reportKind && !supplierComparison ? businessLabels[reportKind] : requestedGoal,
             worker_role: role,
-            require_critic: critic
+            require_critic: critic,
+            ...(reportKind === "supplier_comparison"
+              ? { output_contract: { kind: reportKind } }
+              : reportKind
+                ? { output_contract: { kind: reportKind, input: requestedGoal } }
+                : {})
           };
-        body = pendingRequest ?? pending.current;
+        body = pending.current;
         savePendingWork(pendingKey, pending.current);
       }
       const updated = await json<Work>(url, {
@@ -398,6 +603,83 @@ export function ManagerWorkPanel({
       setBusy(false);
     }
   };
+  const answerSupplierQuestion = async (questionWork: Work, answer: string) => {
+    if (lock.current || executionGate !== "clear") return;
+    const epoch = ++mutationEpoch.current;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    const url = base + "/" + encodeURIComponent(questionWork.id);
+    try {
+      const updated = await json<Work>(url + "/supplier-answer", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ expected_version: questionWork.version, answer })
+      });
+      recordMutation(updated, epoch);
+    } catch (cause) {
+      if (!(cause instanceof WorkHttpError && cause.status < 500 && cause.status !== 409)) {
+        const current = await json<Work>(url).catch(() => null);
+        if (current?.id === questionWork.id && current.version >= questionWork.version) {
+          recordMutation(current, epoch);
+          if (current.supplier_clarification?.answer === answer) return;
+        }
+      }
+      if (epoch === mutationEpoch.current)
+        setError(cause instanceof Error ? cause.message : "Не удалось сохранить уточнение.");
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
+  const resultControls =
+    work?.status === "completed" ? (
+      <>
+        <ul className="manager-work-files" aria-label="Готовые файлы">
+          {work.draft?.files.map((file) => (
+            <li key={file.name}>
+              <a
+                download
+                href={
+                  base +
+                  "/" +
+                  encodeURIComponent(work.id) +
+                  "/files/" +
+                  encodeURIComponent(file.name)
+                }
+              >
+                {file.name}
+              </a>
+            </li>
+          ))}
+        </ul>
+        {work.result_accepted_at ? (
+          <p className="manager-work-accepted" role="status">
+            Результат принят владельцем {new Date(work.result_accepted_at).toLocaleString("ru-RU")}.
+          </p>
+        ) : (
+          <button
+            className="manager-work-action primary"
+            disabled={busy || executionGate !== "clear"}
+            onClick={() => void acceptResult()}
+          >
+            Принять результат
+          </button>
+        )}
+      </>
+    ) : null;
+  const workIsSupplier = businessKind(work?.request) === "supplier_comparison";
+  const sourcePanel =
+    work?.status === "completed" ? (
+      <WorkResultSources
+        key={work.id}
+        projectId={projectId}
+        runIds={[
+          ...(workIsSupplier ? [work.id] : []),
+          ...(work.result_sources ?? []).map((source) => source.run_id)
+        ]}
+      />
+    ) : null;
   const active = work && isActive(work);
   const projectHasActiveWork = Boolean(active) || works.some(isActive);
   return (
@@ -408,7 +690,7 @@ export function ManagerWorkPanel({
           <strong>Создать результат с Manager</strong>
         </div>
         <span className={`manager-work-status ${work?.status ?? "new"}`} role="status">
-          {work ? labels[work.status] : "Новая задача"}
+          {work ? workStatusLabel(work) : "Новая задача"}
         </span>
       </header>
       <p className="manager-work-runtime">
@@ -442,16 +724,132 @@ export function ManagerWorkPanel({
         />
       </details>
       <label className="manager-work-field">
-        Задача
+        Тип задачи
+        <select
+          value={reportKind}
+          onChange={(event) => {
+            const value = event.target.value as BusinessKind | "";
+            setReportKind(value);
+            if (value) setCritic(false);
+            if (reportKind) setGoal("");
+          }}
+          disabled={busy || Boolean(pdfStatus) || !historyLoaded}
+        >
+          <option value="">Обычная задача</option>
+          {Object.entries(businessLabels).map(([kind, label]) => (
+            <option value={kind} key={kind}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {reportKind === "pdf_field_register" && (
+        <>
+          <label className="manager-work-field">
+            Названия полей по одному на строку. Начните с ! для критичного поля
+            <textarea
+              value={pdfFields}
+              onChange={(event) => setPdfFields(event.target.value)}
+              rows={3}
+              disabled={busy || Boolean(pdfStatus)}
+            />
+          </label>
+          <label className="manager-work-field">
+            PDF и сканы в PDF
+            <input
+              type="file"
+              accept=".pdf"
+              multiple
+              disabled={busy || Boolean(pdfStatus) || !historyLoaded}
+              onChange={(event) => {
+                const files = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = "";
+                void importPdf(files);
+              }}
+            />
+          </label>
+          <p>Значения извлекаются из строк вида «Название: значение».</p>
+        </>
+      )}
+      {reportKind === "version_change_report" && (
+        <>
+          <label className="manager-work-field">
+            Прежняя версия Studio Data
+            <input
+              type="file"
+              accept=".json"
+              disabled={busy || Boolean(pdfStatus)}
+              onChange={(event) => {
+                setBeforeFile(event.target.files?.[0] ?? null);
+                setGoal("");
+              }}
+            />
+          </label>
+          <label className="manager-work-field">
+            Новая версия Studio Data
+            <input
+              type="file"
+              accept=".json"
+              disabled={busy || Boolean(pdfStatus)}
+              onChange={(event) => {
+                setAfterFile(event.target.files?.[0] ?? null);
+                setGoal("");
+              }}
+            />
+          </label>
+          <label className="manager-work-field">
+            Колонки ключа в прежней версии, через запятую
+            <input
+              value={beforeKey}
+              disabled={busy || Boolean(pdfStatus)}
+              onChange={(event) => {
+                setBeforeKey(event.target.value);
+                setGoal("");
+              }}
+            />
+          </label>
+          <label className="manager-work-field">
+            Колонки ключа в новой версии, через запятую
+            <input
+              value={afterKey}
+              disabled={busy || Boolean(pdfStatus)}
+              onChange={(event) => {
+                setAfterKey(event.target.value);
+                setGoal("");
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            disabled={busy || Boolean(pdfStatus) || !beforeFile || !afterFile}
+            onClick={() => void prepareVersions()}
+          >
+            Подготовить версии
+          </button>
+        </>
+      )}
+      {pdfStatus && <p role="status">{pdfStatus}</p>}
+      <label className="manager-work-field">
+        {reportKind ? "Данные отчёта (JSON)" : "Задача"}
         <textarea
-          aria-label="Задача для выполнения"
+          aria-label={reportKind ? "Данные отчёта (JSON)" : "Задача для выполнения"}
+          placeholder={supplierComparison ? '{"requirements":[…],"offers":[…]}' : undefined}
           value={goal}
-          maxLength={8000}
+          maxLength={reportKind && !supplierComparison ? 240_000 : 8000}
           rows={4}
           onChange={(e) => setGoal(e.target.value)}
-          disabled={busy || !historyLoaded}
+          disabled={busy || Boolean(pdfStatus) || !historyLoaded}
         />
       </label>
+      {supplierComparison && !goal.trim() && (
+        <button
+          type="button"
+          disabled={busy || !historyLoaded}
+          onClick={() => setGoal(JSON.stringify(supplierExample, null, 2))}
+        >
+          Вставить пример предложений
+        </button>
+      )}
       <label className="manager-work-field">
         Исполнитель{" "}
         <select
@@ -479,11 +877,24 @@ export function ManagerWorkPanel({
       <button
         type="button"
         className="manager-work-submit"
-        disabled={busy || !goal.trim() || !runtime || !historyLoaded || executionGate !== "clear"}
-        onClick={() => void act()}
+        disabled={creationBlocked || (chainRequested && chainGoal.length > 8000)}
+        onClick={() => void act(undefined, chainRequested)}
       >
-        Создать файлы
+        {reportKind
+          ? businessLabels[reportKind]
+          : chainRequested
+            ? "Построить цепочку с ИИ"
+            : "Создать файлы"}
       </button>
+      {!chainRequested && !reportKind && (
+        <button
+          type="button"
+          disabled={creationBlocked || chainGoal.length > 8000 || Boolean(pendingRequest)}
+          onClick={() => void act(undefined, true)}
+        >
+          Построить цепочку с ИИ
+        </button>
+      )}
       <DesktopComputerButton
         projectId={projectId}
         goal={goal}
@@ -507,13 +918,20 @@ export function ManagerWorkPanel({
                 onClick={() => {
                   mutationEpoch.current++;
                   saveWorkSelection(selectionKey, item.id);
+                  replaceSelectedWork(projectId, item);
                   setSelectedWorkId(item.id);
                   setWork(item);
                   setError("");
                 }}
               >
-                <span>{item.request?.goal ?? `Задача ${index + 1}`}</span>
-                <small>{labels[item.status] ?? "Состояние неизвестно"}</small>
+                <span>
+                  {businessKind(item.request)
+                    ? businessLabels[businessKind(item.request) as BusinessKind]
+                    : item.request?.goal
+                      ? (aiWorkChainSource(item.request.goal) ?? item.request.goal)
+                      : `Задача ${index + 1}`}
+                </span>
+                <small>{workStatusLabel(item)}</small>
               </button>
             ))}
           </div>
@@ -522,11 +940,28 @@ export function ManagerWorkPanel({
           )}
         </div>
       )}
-      <WorkManagerDag key={"dag:" + projectId} projectId={projectId} />
+      <WorkManagerDag
+        key={"dag:" + projectId}
+        projectId={projectId}
+        onPlanSnapshot={onPlanSnapshot}
+        aiPlanWorkId={
+          work?.status === "completed" &&
+          work.stage === "done" &&
+          work.request?.goal &&
+          aiWorkChainSource(work.request.goal)
+            ? work.id
+            : null
+        }
+      />
       <WorkManagerMemory key={projectId} projectId={projectId} />
       {work && (
         <>
-          <WorkManagerProgress projectId={projectId} workId={work.id} version={work.version} />
+          <WorkManagerProgress
+            projectId={projectId}
+            workId={work.id}
+            version={work.version}
+            goal={work.request?.goal}
+          />
           <AcceptedSkillView
             key={work.id}
             path={base + "/" + encodeURIComponent(work.id) + "/skills"}
@@ -559,7 +994,7 @@ export function ManagerWorkPanel({
               Критик: {work.review.verdict}. {work.review.reason}
             </p>
           )}
-          {work.error_code && (
+          {work.error_code && work.error_code !== "SUPPLIER_ANSWER_REQUIRED" && (
             <p className="manager-work-error" role="alert">
               {errors[work.error_code] ??
                 "Работа остановлена. Сохранённые этапы доступны; автоматического повтора нет."}
@@ -583,15 +1018,16 @@ export function ManagerWorkPanel({
               {work.pause_requested ? "Ожидается пауза" : "Пауза"}
             </button>
           )}
-          {["paused", "blocked"].includes(work.status) && (
-            <button
-              className="manager-work-action primary"
-              disabled={busy || executionGate !== "clear"}
-              onClick={() => void act("resume")}
-            >
-              Продолжить
-            </button>
-          )}
+          {["paused", "blocked"].includes(work.status) &&
+            work.error_code !== "SUPPLIER_ANSWER_REQUIRED" && (
+              <button
+                className="manager-work-action primary"
+                disabled={busy || executionGate !== "clear"}
+                onClick={() => void act("resume")}
+              >
+                Продолжить
+              </button>
+            )}
           {active && (
             <button
               className="manager-work-action"
@@ -601,7 +1037,7 @@ export function ManagerWorkPanel({
               Остановить задачу
             </button>
           )}
-          {work.status === "blocked" && (
+          {work.status === "blocked" && work.error_code !== "SUPPLIER_ANSWER_REQUIRED" && (
             <Link
               className="manager-work-permissions"
               href={"/control-center?project=" + encodeURIComponent(projectId)}
@@ -609,40 +1045,36 @@ export function ManagerWorkPanel({
               Разрешения проекта
             </Link>
           )}
-          {work.status === "completed" && (
+          {work.status === "blocked" &&
+            work.error_code === "SUPPLIER_ANSWER_REQUIRED" &&
+            work.supplier_clarification && (
+              <WorkClarificationForm
+                key={work.id + ":" + work.supplier_clarification.question}
+                question={work.supplier_clarification.question}
+                busy={busy || executionGate !== "clear"}
+                submit={(answer) => answerSupplierQuestion(work, answer)}
+              />
+            )}
+          {workIsSupplier ? (
+            <SupplierWorkResult
+              projectId={projectId}
+              workId={work.id}
+              source={work.supplier_handoff}
+              instructions={work.materials?.instructions ?? ""}
+              evidence={
+                work.status === "completed"
+                  ? work.draft?.files.find((file) => file.name === "supplier-evidence.json")
+                      ?.content
+                  : undefined
+              }
+            >
+              {sourcePanel}
+              {resultControls}
+            </SupplierWorkResult>
+          ) : (
             <>
-              <ul className="manager-work-files" aria-label="Готовые файлы">
-                {work.draft?.files.map((file) => (
-                  <li key={file.name}>
-                    <a
-                      download
-                      href={
-                        base +
-                        "/" +
-                        encodeURIComponent(work.id) +
-                        "/files/" +
-                        encodeURIComponent(file.name)
-                      }
-                    >
-                      {file.name}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-              {work.result_accepted_at ? (
-                <p className="manager-work-accepted" role="status">
-                  Результат принят владельцем{" "}
-                  {new Date(work.result_accepted_at).toLocaleString("ru-RU")}.
-                </p>
-              ) : (
-                <button
-                  className="manager-work-action primary"
-                  disabled={busy || executionGate !== "clear"}
-                  onClick={() => void acceptResult()}
-                >
-                  Принять результат
-                </button>
-              )}
+              {sourcePanel}
+              {resultControls}
             </>
           )}
         </>

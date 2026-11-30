@@ -1,3 +1,5 @@
+import { ProjectCorrectionRuleStore } from "./project-correction-rule-store.js";
+import { ProjectSourceStore } from "./project-source-store.js";
 import { WorkSkillStore } from "./work-skill-store.js";
 import { WorkflowStore } from "./workflow-store.js";
 import { WorkDagStore } from "./work-dag-store.js";
@@ -30,6 +32,8 @@ export class ManagerWorkStore {
   readonly memory: ProjectMemoryStore;
   readonly contextMemory: ContextMemoryStore;
   readonly runtime: WorkRuntimeStore;
+  readonly correctionRules: ProjectCorrectionRuleStore;
+  readonly sources: ProjectSourceStore;
   private readonly maxConcurrentWork: number;
   constructor(
     private readonly sqlite: DatabaseSync,
@@ -45,6 +49,8 @@ export class ManagerWorkStore {
     this.memory = new ProjectMemoryStore(sqlite);
     this.contextMemory = new ContextMemoryStore(sqlite);
     this.runtime = new WorkRuntimeStore(sqlite);
+    this.correctionRules = new ProjectCorrectionRuleStore(sqlite);
+    this.sources = new ProjectSourceStore(sqlite);
   }
 
   /** Durable privacy fence: prevents a queued Work task from starting during export/delete. */
@@ -222,10 +228,19 @@ export class ManagerWorkStore {
     actorId: string,
     request: CreateManagerWork,
     dormant = false,
-    dagBinding?: ManagerWork["dag_binding"]
+    dagBinding?: ManagerWork["dag_binding"],
+    supplierHandoff?: ManagerWork["supplier_handoff"]
   ): ManagerWork | null {
     return this.transaction(() =>
-      this.createAccepted(projectId, ownerId, actorId, request, dormant, dagBinding)
+      this.createAccepted(
+        projectId,
+        ownerId,
+        actorId,
+        request,
+        dormant,
+        dagBinding,
+        supplierHandoff
+      )
     );
   }
 
@@ -235,7 +250,8 @@ export class ManagerWorkStore {
     actorId: string,
     request: CreateManagerWork,
     dormant: boolean,
-    dagBinding?: ManagerWork["dag_binding"]
+    dagBinding?: ManagerWork["dag_binding"],
+    supplierHandoff?: ManagerWork["supplier_handoff"]
   ): ManagerWork | null {
     this.assertWritable(ownerId);
     const mode = this.dag.projectMode(projectId, ownerId);
@@ -255,7 +271,11 @@ export class ManagerWorkStore {
       .get(projectId, ownerId, request.client_request_id) as { state_json: string } | undefined;
     if (existing) {
       const state = JSON.parse(existing.state_json) as ManagerWork;
-      if (JSON.stringify(state.request) !== JSON.stringify(request) || state.actor_id !== actorId)
+      if (
+        JSON.stringify(state.request) !== JSON.stringify(request) ||
+        state.actor_id !== actorId ||
+        JSON.stringify(state.supplier_handoff) !== JSON.stringify(supplierHandoff)
+      )
         throw new ManagerWorkConflict("IDEMPOTENCY_CONFLICT");
       return state;
     }
@@ -272,6 +292,20 @@ export class ManagerWorkStore {
       .run(projectId, ownerId);
     const at = new Date().toISOString();
     const materials = new ProjectStore(this.sqlite).getMaterials(projectId, ownerId);
+    if (supplierHandoff && materials?.version !== supplierHandoff.materials_version)
+      throw new ManagerWorkConflict("STALE_SUPPLIER_MATERIALS");
+    const rules =
+      request.output_contract?.kind === "supplier_comparison"
+        ? this.correctionRules
+            .active(projectId, ownerId)
+            .map(({ id, name, instructions, version, enabled }) => ({
+              id,
+              name,
+              instructions,
+              version,
+              enabled
+            }))
+        : [];
     const state: ManagerWork = {
       id: randomUUID(),
       project_id: projectId,
@@ -279,13 +313,20 @@ export class ManagerWorkStore {
       actor_id: actorId,
       ...(dagBinding ? { dag_binding: dagBinding } : {}),
       request,
+      ...(supplierHandoff ? { supplier_handoff: supplierHandoff } : {}),
+      ...(rules.length ? { correction_rules: rules } : {}),
       ...(materials && (materials.instructions || materials.attachments.length)
         ? {
-            materials: { instructions: materials.instructions, attachments: materials.attachments }
+            materials: {
+              version: materials.version,
+              instructions: materials.instructions,
+              attachments: materials.attachments
+            }
           }
         : {}),
       memory_snapshot: this.memory.snapshot(projectId, ownerId),
       status: dormant || mode === "paused" ? "paused" : "queued",
+      ...(!dormant && mode !== "paused" ? { queued_since: at } : {}),
       stage: "plan",
       version: 1,
       pause_requested: false,
@@ -365,6 +406,29 @@ export class ManagerWorkStore {
     const next = structuredClone(state);
     next.version++;
     next.updated_at = new Date().toISOString();
+    // A marker is written on the actual state transition, never inferred
+    // from created_at/updated_at on old records or a dormant child's pause.
+    const phases = [
+      [next.status === "queued", "queued", "queued_since", "queue_ms"],
+      [next.status === "paused" && next.pause_requested, "paused", "paused_since", "pause_ms"],
+      [next.status === "awaiting_approval", "awaiting_approval", "approval_since", "await_owner_ms"]
+    ] as const;
+    const previousStatus = phases.some(([open, , marker]) => open && next[marker] === undefined)
+      ? this.get(state.id, state.owner_id)?.status
+      : undefined;
+    for (const [open, status, marker, total] of phases) {
+      if (open) {
+        if (next[marker] === undefined && previousStatus !== status) next[marker] = next.updated_at;
+        continue;
+      }
+      const since = next[marker];
+      if (since === undefined) continue;
+      delete next[marker];
+      const elapsed = Date.parse(next.updated_at) - Date.parse(since);
+      const accumulated = (next.measured_timing?.[total] ?? 0) + elapsed;
+      if (elapsed >= 0 && Number.isSafeInteger(accumulated))
+        next.measured_timing = { ...next.measured_timing, [total]: accumulated };
+    }
     if (message)
       next.events.push({
         sequence: next.events.length + 1,

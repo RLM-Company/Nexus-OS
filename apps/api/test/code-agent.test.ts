@@ -171,6 +171,7 @@ async function fixture(
     [];
   let loseResponse = false,
     prExists = false;
+  let branchHead = options.baseSha ?? head;
   const github = new GithubIntegration({
     token: "fixture-token",
     fetchImplementation: (input, init) => {
@@ -191,11 +192,11 @@ async function fixture(
       if (path.startsWith("/git/ref/heads/"))
         value = {
           ref: `refs/heads/${decodeURIComponent(path.slice(15))}`,
-          object: { type: "commit", sha: options.baseSha ?? head }
+          object: { type: "commit", sha: branchHead }
         };
       else if (path.startsWith("/commits/"))
         value = {
-          sha: options.baseSha ?? head,
+          sha: path === "/commits/" + branchHead ? branchHead : (options.baseSha ?? head),
           commit: { tree: { sha: options.baseTree ?? tree } }
         };
       else if (path.startsWith("/git/trees/")) {
@@ -446,6 +447,9 @@ async function fixture(
     review,
     check,
     base: `/api/v1/projects/${project}/code-agent`,
+    moveBaseBranch: () => {
+      branchHead = "9".repeat(40);
+    },
     losePrResponse: () => {
       loseResponse = true;
     },
@@ -1958,6 +1962,29 @@ describe("Code agent real gateway/GitHub/policy vertical", () => {
     );
   });
 
+  it("refuses a confirmed publication when the upstream branch moved after the check", async () => {
+    const f = await fixture();
+    const id = await f.start();
+    const review = await f.review(id);
+    const hash = review.draft!.plan.review_hash;
+    await f.check(id, hash);
+    f.moveBaseBranch();
+    const result = await f.app.inject({
+      method: "POST",
+      url: `${f.base}/${id}/publish`,
+      payload: { review_hash: hash, publication_token: f.get(id).publication_token!, approve: true }
+    });
+    expect(result.statusCode, result.body).toBe(409);
+    expect(result.json()).toEqual({ error: { code: "GITHUB_BASE_CHANGED" } });
+    expect(f.githubCalls.every((call) => call.method === "GET")).toBe(true);
+    expect(f.get(id)).toMatchObject({ status: "checked", error: "GITHUB_BASE_CHANGED" });
+    expect(f.get(id).publication_token).toBeUndefined();
+    const reread = await f.service.reconcile(id, owner);
+    expect(reread.error).toBe("GITHUB_BASE_CHANGED");
+    expect(reread.draft?.plan.review_hash).toBe(hash);
+    expect(reread.publication_token).toBeUndefined();
+  });
+
   it("reconciles a lost publication response by reading GitHub without repeating writes", async () => {
     const f = await fixture(),
       id = await f.start(),
@@ -1965,26 +1992,74 @@ describe("Code agent real gateway/GitHub/policy vertical", () => {
       hash = review.draft!.plan.review_hash;
     await f.check(id, hash);
     f.losePrResponse();
-    expect(
-      (
-        await f.service.publish(id, owner, {
-          review_hash: hash,
-          publication_token: f.get(id).publication_token ?? randomUUID(),
-          approve: true
-        })
-      ).status
-    ).toBe("uncertain");
+    const approval = {
+      review_hash: hash,
+      publication_token: f.get(id).publication_token!,
+      approve: true as const
+    };
+    expect((await f.service.publish(id, owner, approval)).status).toBe("uncertain");
     const writes = f.githubCalls.filter((c) => c.method === "POST").length;
     await expect(
       f.service.publish(id, owner, {
         review_hash: hash,
-        publication_token: f.get(id).publication_token ?? randomUUID(),
+        publication_token: randomUUID(),
         approve: true
       })
     ).rejects.toThrow("STALE_REVIEW");
-    expect((await f.service.reconcile(id, owner)).status).toBe("published");
+    const recovered = await f.service.publish(id, owner, approval);
+    expect(recovered.error).toBeUndefined();
+    expect(recovered).toMatchObject({
+      status: "published",
+      draft: { status: "published", pr_url: "https://github.com/RLM-Company/Nexus-OS/pull/1000" }
+    });
     expect(f.githubCalls.filter((c) => c.method === "POST")).toHaveLength(writes);
     expect(f.githubCalls.at(-1)).toMatchObject({ path: "/pulls", method: "GET" });
+    const calls = f.githubCalls.length;
+    expect(await f.service.publish(id, owner, approval)).toEqual(recovered);
+    expect(await f.service.reconcile(id, owner)).toEqual(recovered);
+    expect(f.githubCalls).toHaveLength(calls);
+  });
+
+  it("joins a publication already in progress for the same approval", async () => {
+    let release = () => {};
+    let entered = false;
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const f = await fixture({
+      githubBarrier: (path, method) => {
+        if (path === "/pulls" && method === "POST") {
+          entered = true;
+          return barrier;
+        }
+        return Promise.resolve();
+      }
+    });
+    const id = await f.start();
+    const review = await f.review(id);
+    const hash = review.draft!.plan.review_hash;
+    const checked = await f.check(id, hash);
+    const payload = {
+      review_hash: hash,
+      publication_token: checked.publication_token!,
+      approve: true as const
+    };
+    const publish = () => f.service.publish(id, owner, payload);
+    const original = publish();
+    try {
+      await expect.poll(() => entered).toBe(true);
+      const repeat = publish();
+      release();
+      const [first, second] = await Promise.all([original, repeat]);
+      expect(first.status).toBe("published");
+      expect(second).toEqual(first);
+      expect(
+        f.githubCalls.filter((call) => call.method === "POST" && call.path === "/pulls")
+      ).toHaveLength(1);
+    } finally {
+      release();
+      await original;
+    }
   });
 
   it("uses strict text JSON fallback through actual gateway when registry forbids tool calling", async () => {
@@ -2132,6 +2207,7 @@ describe("Code agent real gateway/GitHub/policy vertical", () => {
     expect(view.snapshot).toBeUndefined();
     expect(view.workspace_scope).toBeUndefined();
     expect(view.owner_id).toBeUndefined();
+    expect(view.output_checkpoint).toBeUndefined();
     const other = f.projects.createProject("Other", randomUUID()).project.id;
     expect(
       (await f.app.inject({ url: `/api/v1/projects/${other}/code-agent/${id}` })).statusCode
@@ -2139,6 +2215,52 @@ describe("Code agent real gateway/GitHub/policy vertical", () => {
     f.requestOwner("someone-else");
     expect((await f.app.inject({ url: `${f.base}/${id}` })).statusCode).toBe(404);
     expect(f.store.get(id, "someone-else")).toBeNull();
+  });
+
+  it("never exposes an unvalidated model output checkpoint through a run view", async () => {
+    // A cancelled stream keeps raw, unvalidated assistant text on the durable run
+    // for recovery. That internal artifact must not appear in any owner-facing
+    // GET/POST view: it is untrusted data and can contain partial credentials.
+    const secretTail = "sk-proj-OC5LEAK12";
+    const f = await fixture({
+      toolCalling: false,
+      providerResponse: () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  sse({
+                    choices: [{ delta: { content: '{"summary":"' + secretTail } }]
+                  })
+                )
+              );
+            }
+          }),
+          { headers: { "content-type": "text/event-stream" } }
+        )
+    });
+    const id = f.service.create(f.project, LOCAL_DEVELOPMENT_IDENTITY, {
+      client_request_id: randomUUID(),
+      task: "Fix",
+      base_branch: "main",
+      files: ["src/add.js"]
+    }).id;
+    await vi.waitFor(() => expect(f.get(id).output_checkpoint?.text).toContain(secretTail));
+    await nextTurn();
+    f.service.cancel(id, owner);
+    await f.service.whenIdle();
+    // Sanity: the durable run really keeps the checkpoint, so the assertion below
+    // proves the view is redacted rather than merely absent by accident.
+    expect(f.get(id).output_checkpoint?.text).toContain(secretTail);
+    const view = (await f.app.inject({ url: `${f.base}/${id}` })).json<Record<string, unknown>>();
+    expect(view.output_checkpoint).toBeUndefined();
+    expect(JSON.stringify(view)).not.toContain(secretTail);
+    expect(JSON.stringify(view)).not.toContain("unvalidated_model_output");
+    // Other owner-facing recovery state survives the projection.
+    expect(view.status).toBe("cancelled");
+    expect(view.id).toBe(id);
+    expect(f.githubCalls.every((call) => call.method === "GET")).toBe(true);
   });
 
   it("cancels an in-flight approved check without a late-result overwrite or GitHub write", async () => {
@@ -3671,13 +3793,24 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
     const blobShas = Object.fromEntries(
       Object.keys(originals).map((path) => [path, git("rev-parse", `HEAD:${path}`).trim()])
     );
-    const runner = createCodeAgentWorkspaceRunner({
+    const ociRunner = createCodeAgentWorkspaceRunner({
       runtime: "docker",
       image: process.env.CODE_AGENT_TEST_IMAGE!,
       ...(process.env.CODE_AGENT_TEST_EXECUTABLE
         ? { executable: process.env.CODE_AGENT_TEST_EXECUTABLE }
         : {}),
       limits: { timeoutMs: 30000 }
+    });
+    const executorToken = randomUUID().replaceAll("-", "");
+    const sidecar = createCodeAgentExecutorServer({ token: executorToken, runner: ociRunner });
+    await new Promise<void>((resolve) => sidecar.server.listen(0, "127.0.0.1", resolve));
+    const address = sidecar.server.address();
+    if (!address || typeof address === "string") throw new Error("NO_ADDRESS");
+    resources.push(() => sidecar.stop());
+    const runner = createCodeAgentHttpExecutor({
+      url: `http://127.0.0.1:${address.port}`,
+      token: executorToken,
+      pollMs: 20
     });
     const f = await fixture({
       responses: repairResponses(),
@@ -3721,6 +3854,49 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
       review_hash: fresh.draft!.plan.review_hash
     });
     expect(fresh.publication_token).toBeTruthy();
+    const publication = {
+      review_hash: fresh.draft!.plan.review_hash,
+      publication_token: fresh.publication_token!,
+      approve: true
+    };
+    const published = await f.app.inject({
+      method: "POST",
+      url: `${f.base}/${id}/publish`,
+      payload: publication
+    });
+    expect(published.statusCode).toBe(200);
+    const publishedView = published.json<{
+      status: string;
+      version: number;
+      draft: { status: string; pr_url: string };
+    }>();
+    expect(publishedView).toMatchObject({
+      status: "published",
+      draft: { status: "published", pr_url: "https://github.com/RLM-Company/Nexus-OS/pull/1000" }
+    });
+    expect(publishedView.version).toBeGreaterThan(fresh.version);
+    const writes = f.githubCalls.filter((call) => call.method === "POST");
+    expect(writes.map((call) => call.path)).toEqual([
+      "/git/trees",
+      "/git/commits",
+      "/git/refs",
+      "/pulls"
+    ]);
+    expect(writes[0]!.body).toMatchObject({ base_tree: baseTree });
+    expect(writes.at(-1)!.body).toMatchObject({ draft: true, base: "main" });
+    const repeated = await f.app.inject({
+      method: "POST",
+      url: `${f.base}/${id}/publish`,
+      payload: publication
+    });
+    expect(repeated.statusCode).toBe(200);
+    expect(repeated.json()).toEqual(publishedView);
+    expect(f.githubCalls.filter((call) => call.method === "POST")).toHaveLength(writes.length);
+    expect(f.get(id).status).toBe("published");
+    expect(git("rev-parse", "HEAD").trim()).toBe(baseSha);
+    expect(await readFile(join(directory, "README.md"), "utf8")).toBe(
+      "Keep owner file 00123 untouched.\n"
+    );
     if (process.env.CODE_AGENT_REPAIR_REPORT_DIR) {
       const out = process.env.CODE_AGENT_REPAIR_REPORT_DIR;
       await mkdir(out, { recursive: true });
@@ -3736,6 +3912,17 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
               after: after.proposal_check,
               model_calls: 4,
               repair_calls: 1,
+              executor_transport: "authenticated_loopback_http",
+              checkpoint_status: f.get(id).status,
+              publication: {
+                adapter_fixture: true,
+                status: publishedView.status,
+                draft_pr_url: publishedView.draft.pr_url,
+                post_paths: writes.map((call) => call.path),
+                duplicate_status: repeated.statusCode,
+                duplicate_added_writes: 0
+              },
+              original_git_head_preserved: git("rev-parse", "HEAD").trim() === baseSha,
               real_model_called: false,
               github_published: false,
               readme_preserved: true

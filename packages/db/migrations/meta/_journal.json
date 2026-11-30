@@ -484,6 +484,83 @@
       "when": 1795435200000,
       "tag": "0070_scheduled_dispatches",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1795521600000,
+      "tag": "0071_document_answer_retry_link",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1795608000000,
+      "tag": "0072_project_correction_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1795608000001,
+      "tag": "0073_project_sources",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "6",
+      "when": 1795608000003,
+      "tag": "0075_stars_missions",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "6",
+      "when": 1795608000005,
+      "tag": "0077_project_intake_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "6",
+      "when": 1795608000006,
+      "tag": "0078_project_material_authorship",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "6",
+      "when": 1795694400000,
+      "tag": "0079_stars_org_snapshots",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "6",
+      "when": 1795694400001,
+      "tag": "0080_document_answer_batches",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "6",
+      "when": 1795694400002,
+      "tag": "0081_developer_api",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "6",
+      "when": 1795694400003,
+      "tag": "0082_automation_runtime",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "6",
+      "when": 1795694400004,
+      "tag": "0083_automation_event_inbox",
+      "breakpoints": true
     }
   ]
 }

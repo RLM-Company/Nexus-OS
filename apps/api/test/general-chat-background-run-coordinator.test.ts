@@ -13,6 +13,7 @@ import { GeneralChatRuntimeStore } from "../src/general-chat-runtime-store.js";
 import { buildModelRuntime } from "../src/model-runtime.js";
 import { RuntimeMetrics } from "../src/operations.js";
 import { AccountStore } from "../src/account-settings/account-store.js";
+import { largeTaskBrief } from "./fixtures/chat-task-decomposition.js";
 import { seedCompactionHistory } from "./fixtures/compaction-history.js";
 
 describe("GeneralChatBackgroundRunCoordinator", () => {
@@ -56,6 +57,27 @@ describe("GeneralChatBackgroundRunCoordinator", () => {
     await coordinator.stop();
     database.close();
   });
+  it("decomposes large tasks in one detached execution and preserves the saved brief", async () => {
+    const owner = "local-owner";
+    const settings = accountStore.get(owner);
+    accountStore.update(owner, {
+      ...settings,
+      expected_version: settings.version,
+      task_decomposition: true
+    });
+    const spy = vi.spyOn(runtime.gateway, "stream");
+    const accepted = store.createChat(largeTaskBrief, "chat-background-task-split");
+    await vi.waitFor(() => expect(store.getRun(accepted.run.id)?.status).toBe("succeeded"), {
+      timeout: 3_000
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]?.[0].messages.at(-1)?.content).toContain("[[step:3]]");
+    expect(store.listMessages(accepted.chat.id, owner)[0]?.content).toBe(largeTaskBrief);
+    expect(store.getModelUsageForRun(accepted.run.id)).toEqual([
+      expect.objectContaining({ status: "committed", provider_id: "mock" })
+    ]);
+  });
+
   it("uses verified history compaction in detached execution with one model call", async () => {
     await coordinator.stop();
     const seeded = seedCompactionHistory(database);
@@ -168,6 +190,36 @@ describe("GeneralChatBackgroundRunCoordinator", () => {
     ]);
     expect(textModel).not.toHaveBeenCalled();
     expect(store.getAssistantMessage(accepted.run.id)?.content).toContain("/api/v1/media/assets/");
+  });
+
+  it("uses the selected chat action even when the text resembles an image request", async () => {
+    await coordinator.stop();
+    const imageGeneration = vi.fn().mockResolvedValue("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    const textModel = vi.spyOn(runtime.gateway, "stream");
+    coordinator = new GeneralChatBackgroundRunCoordinator({
+      store,
+      modelGateway: runtime.gateway,
+      chat: runtime.chat,
+      runtimeMetrics: metrics,
+      accountStore,
+      imageGeneration,
+      pollIntervalMs: 10
+    });
+    coordinator.start();
+    const accepted = store.createChat(
+      "Нарисуй монохромный постер",
+      "explicit-chat-action",
+      "local-owner",
+      [],
+      "kosmora",
+      { web_search: false, text_action: { kind: "explain" } }
+    );
+    await vi.waitFor(() => expect(store.getRun(accepted.run.id)?.status).toBe("succeeded"), {
+      timeout: 5000
+    });
+    expect(imageGeneration).not.toHaveBeenCalled();
+    expect(textModel).toHaveBeenCalledTimes(1);
+    expect(textModel.mock.calls[0]?.[0].messages.at(-1)?.content).toContain("kind: explain");
   });
 
   it("dispatches explicit attached-photo edits without invoking the text model", async () => {
@@ -299,6 +351,14 @@ describe("GeneralChatBackgroundRunCoordinator", () => {
   });
 
   it("lets multiple SSE observers follow one server-owned execution", async () => {
+    // Observer replay does not need the real sleeps used by cancellation tests.
+    // A gated, real-HTTP disconnect test separately covers active concurrency.
+    const fastRuntime = await buildModelRuntime(
+      loadServerConfig({ NODE_ENV: "test", MOCK_PROVIDER_MODE: "success" })
+    );
+    const stream = vi
+      .spyOn(runtime.gateway, "stream")
+      .mockImplementation(fastRuntime.gateway.stream.bind(fastRuntime.gateway));
     const app = buildApp({
       config,
       database,
@@ -332,6 +392,7 @@ describe("GeneralChatBackgroundRunCoordinator", () => {
       expect(second.statusCode).toBe(200);
       expect(first.body).toContain("event: run.completed");
       expect(second.body).toContain("event: run.completed");
+      expect(stream).toHaveBeenCalledTimes(1);
       expect(store.getModelUsageForRun(body.run_id)).toEqual([
         expect.objectContaining({ status: "committed", provider_id: "mock" })
       ]);

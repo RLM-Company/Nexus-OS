@@ -30,6 +30,7 @@ type Manifest = {
       file: string;
       incomplete: Array<{ name: string; reason: string }>;
       skipped: Array<{ name: string; reason: string }>;
+      nested_expanded: Array<{ name: string; inner_name: string; imported_as: string }>;
     };
   };
 };
@@ -140,8 +141,9 @@ describe("synthetic Studio package through real deep analysis", () => {
         ])
       );
       expect(manifest.archives.extended.skipped).toEqual(
-        expect.arrayContaining([expect.objectContaining({ reason: "nested_archive_not_expanded" })])
+        expect.arrayContaining([expect.objectContaining({ reason: "unsupported_extension" })])
       );
+      expect(manifest.archives.extended.nested_expanded).toHaveLength(2);
       expect(
         readFileSync(join(fixtureDir, manifest.archives.extended.file)).length
       ).toBeGreaterThan(0);

@@ -13,19 +13,28 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+type CheckFixture = {
+  exitCode?: number | null;
+  cleanupVerified?: boolean;
+  status?: string;
+  check_type?: "syntax" | "node-test";
+};
+
 async function scenario(
   page: Page,
-  lostPublish: false | "after-start" | "before-start" = false,
-  proof: {
-    exitCode?: number | null;
-    cleanupVerified?: boolean;
-    status?: string;
-    check_type?: "syntax" | "node-test";
-  } = {},
+  lostPublish:
+    | false
+    | "after-start"
+    | "after-start-pending"
+    | "after-commit"
+    | "before-start"
+    | "base-changed" = false,
+  proof: CheckFixture | ((check: number) => CheckFixture) = {},
   expectedReview: (review: number) => string = () => "export const value = 3;",
   repairCapability: boolean | number = false
 ) {
   let publications = 0;
+  let reconciliations = 0;
   let checks = 0;
   let reviews = 0;
   let repairs = 0;
@@ -160,7 +169,7 @@ async function scenario(
           exitCode: 0,
           cleanupVerified: true,
           journal: [{ event: "completed" }],
-          ...proof
+          ...(typeof proof === "function" ? proof(checks) : proof)
         }
       };
       data = run;
@@ -218,8 +227,19 @@ async function scenario(
         publication_token: run.publication_token,
         approve: true
       });
-      if (lostPublish && publications === 1) {
-        if (lostPublish === "after-start") run = { ...run, status: "uncertain" };
+      if (lostPublish === "base-changed") {
+        run = {
+          ...run,
+          version: Number(run.version) + 1,
+          error: "GITHUB_BASE_CHANGED",
+          publication_token: undefined
+        };
+        await route.abort("failed");
+        return;
+      }
+      if (lostPublish && lostPublish !== "after-commit" && publications === 1) {
+        if (lostPublish !== "before-start")
+          run = { ...run, status: "uncertain", error: "RECONCILIATION_REQUIRED" };
         await route.abort("failed");
         return;
       }
@@ -232,15 +252,23 @@ async function scenario(
           pr_url: "https://github.com/RLM-Company/Nexus-OS/pull/1000"
         }
       };
+      if (lostPublish === "after-commit" && publications === 1) {
+        await route.abort("failed");
+        return;
+      }
       data = run;
     } else if (url.pathname.endsWith("/reconcile")) {
-      if (lostPublish === "before-start") {
+      reconciliations++;
+      if (lostPublish === "after-start-pending" && reconciliations === 1) {
+        data = run;
+      } else if (lostPublish === "before-start") {
         run = { ...run, status: "checked", publication_token: "publication-token-2" };
         data = run;
       } else {
         run = {
           ...run,
           status: "published",
+          error: undefined,
           draft: {
             ...(run.draft as object),
             status: "published",
@@ -258,6 +286,7 @@ async function scenario(
   });
   return {
     publications: () => publications,
+    reconciliations: () => reconciliations,
     checks: () => checks,
     repairs: () => repairs,
     snapshot: () => structuredClone(run),
@@ -291,13 +320,14 @@ async function scenario(
   };
 }
 
-async function prepare(page: Page, navigate = true) {
+async function prepare(page: Page, navigate = true, editProposal = true) {
   if (navigate) await page.goto("/code-agent");
   await page.getByLabel("Задача", { exact: true }).fill("Исправь неверный результат");
   await page.getByRole("button", { name: "Предложить исправление" }).click();
   await expect(page.getByLabel("Просмотр изменений")).toContainText("export const value = 1;");
   await page.getByRole("checkbox", { name: "src/unrelated.js", exact: true }).uncheck();
-  await page.getByLabel("+ Итоговое содержимое: src/value.js").fill("export const value = 3;");
+  if (editProposal)
+    await page.getByLabel("+ Итоговое содержимое: src/value.js").fill("export const value = 3;");
   await page.getByRole("button", { name: "Сохранить выбранные изменения" }).click();
   const check = page.getByRole("button", { name: "Запустить проверку", exact: true });
   await expect(check).toBeDisabled();
@@ -321,6 +351,39 @@ async function prepare(page: Page, navigate = true) {
   );
   await page.screenshot({ path: "../../qa/koswork-code-terminal.png", fullPage: true });
 }
+
+test("starts a task with the chosen GitHub branch and repository files", async ({ page }) => {
+  const state = await scenario(page);
+  await page.route("**/api/v1/github/branches", (route) =>
+    route.fulfill({ json: { items: [{ name: "fixture-branch" }], next_page: null } })
+  );
+  await page.route("**/api/v1/projects/project-1/code-agent", async (route) => {
+    if (route.request().method() === "GET") return route.fallback();
+    expect(route.request().postDataJSON()).toEqual({
+      client_request_id: expect.any(String),
+      task: "Исправь неверный результат",
+      base_branch: "fixture-branch",
+      files: ["src/value.js"]
+    });
+    await route.fulfill({ json: { ...state.snapshot(), base_branch: "fixture-branch" } });
+  });
+  await page.goto("/code-agent");
+  await expect(page.getByLabel("Разрешённый репозиторий")).toHaveValue("RLM-Company/Nexus-OS");
+  await page.getByRole("button", { name: "Загрузить список веток" }).click();
+  await expect(page.locator("#code-agent-branches option")).toHaveAttribute(
+    "value",
+    "fixture-branch"
+  );
+  await page.getByLabel("Базовая ветка").fill("fixture-branch");
+  await page.getByLabel("Файлы для чтения", { exact: false }).fill("src/value.js");
+  await page.getByLabel("Задача", { exact: true }).fill("Исправь неверный результат");
+  await page.getByRole("button", { name: "Предложить исправление" }).click();
+  await expect(page.getByRole("region", { name: "Состояние задачи" })).toContainText(
+    "fixture-branch"
+  );
+  await expect(page).toHaveURL(/run=run-1$/);
+});
+
 test("creates a Code project directly without starting a model task", async ({ page }) => {
   await scenario(page);
   let posts = 0;
@@ -501,7 +564,7 @@ test("same-document Forward can be cancelled with exact edits retained, then exp
   });
   await page.evaluate(() => history.forward());
   await expect.poll(() => dialogs, { timeout: 5000 }).toBe(1);
-  await expect(page).toHaveURL(/\/code-agent$/);
+  await expect(page).toHaveURL(/\/code-agent\?project=project-1&run=run-1$/);
   await expect(page.getByLabel("+ Итоговое содержимое: src/value.js")).toHaveValue(
     "export const value = 4;"
   );
@@ -522,8 +585,8 @@ test("browser Back can be cancelled with edits visible, then explicitly confirme
 }) => {
   await page.goto("/?surface=code");
   const link = page
-    .locator(".coscode-space-tools")
-    .getByRole("link", { name: "Репозиторий и изменения", exact: true });
+    .locator("aside.sidebar")
+    .getByRole("link", { name: "Рабочая область", exact: true });
   await expect(link).toHaveAttribute("href", "/code-agent");
   const state = await scenario(page);
   await link.click();
@@ -551,7 +614,7 @@ test("browser Back can be cancelled with edits visible, then explicitly confirme
   });
   await page.goBack({ waitUntil: "commit", timeout: 2000 }).catch(() => null);
   expect(declined).toBe(1);
-  await expect(page).toHaveURL(/\/code-agent$/);
+  await expect(page).toHaveURL(/\/code-agent\?project=project-1&run=run-1$/);
   await expect(editor).toBeVisible();
   await expect(editor).toHaveValue("export const value = 4;");
   await page.unroute("**/api/v1/**");
@@ -568,19 +631,104 @@ test("browser Back can be cancelled with edits visible, then explicitly confirme
   expect(state.publications()).toBe(0);
 });
 
-test("does not retry lost publication and reconciles it explicitly", async ({ page }) => {
+test("restores the Draft PR automatically when the upstream publication result is unknown", async ({
+  page
+}) => {
+  test.setTimeout(60_000);
   const state = await scenario(page, "after-start");
   await prepare(page);
   await page
     .getByRole("checkbox", { name: "Подтверждаю создание этой ветки", exact: false })
     .check();
-  await page.getByRole("button", { name: "Создать черновик PR в GitHub" }).click();
-  await expect(page.getByRole("button", { name: "Создать черновик PR в GitHub" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Сверить результат с GitHub" })).toBeEnabled();
+  const publish = page.getByRole("button", { name: "Создать черновик PR в GitHub" });
+  await publish.click({ clickCount: 2 });
+  const link = page.getByRole("link", { name: "Открыть созданный PR" });
+  await expect(link).toHaveAttribute("href", "https://github.com/RLM-Company/Nexus-OS/pull/1000");
   await page.reload();
-  await expect(page.getByRole("button", { name: "Создать черновик PR в GitHub" })).toBeDisabled();
-  await page.getByRole("button", { name: "Сверить результат с GitHub" }).click();
+  await expect(link).toBeVisible();
+  await expect(publish).toBeDisabled();
+  expect(state.publications()).toBe(1);
+});
+
+test("allows explicit read-only reconciliation when the first lookup cannot confirm the PR", async ({
+  page
+}) => {
+  const state = await scenario(page, "after-start-pending");
+  await prepare(page);
+  await page
+    .getByRole("checkbox", { name: "Подтверждаю создание этой ветки", exact: false })
+    .check();
+  await page.getByRole("button", { name: "Создать черновик PR в GitHub" }).click();
+  const reconcile = page.getByRole("button", { name: "Сверить результат с GitHub" });
+  await expect.poll(state.reconciliations).toBe(1);
+  await expect(reconcile).toBeEnabled();
+  await reconcile.click();
   await expect(page.getByRole("link", { name: "Открыть созданный PR" })).toBeVisible();
+  expect(state.publications()).toBe(1);
+  expect(state.reconciliations()).toBe(2);
+});
+
+test("restores a definitive upstream branch conflict without retrying publication", async ({
+  page
+}) => {
+  const state = await scenario(page, "base-changed");
+  await prepare(page);
+  await page
+    .getByRole("checkbox", { name: "Подтверждаю создание этой ветки", exact: false })
+    .check();
+  const publish = page.getByRole("button", { name: "Создать черновик PR в GitHub" });
+  await publish.click({ clickCount: 2 });
+  const conflict = page.getByText("Базовая ветка изменилась.", { exact: false });
+  await expect(conflict).toBeVisible();
+  await page.reload();
+  await expect(conflict).toBeVisible();
+  await expect(publish).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Сверить результат с GitHub" })).toHaveCount(0);
+  expect(state.publications()).toBe(1);
+  expect(state.reconciliations()).toBe(0);
+});
+
+test("checks the model proposal, restores it after reload and shows an already created Draft PR after a lost response", async ({
+  page
+}) => {
+  const state = await scenario(page, "after-commit", {}, () => "export const value = 2;");
+  let generations = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/code-agent"))
+      generations++;
+  });
+  await page.goto("/code-agent?project=project-1");
+  await expect(page.getByRole("combobox", { name: "Проект", exact: true })).toHaveValue(
+    "project-1"
+  );
+  await page.getByLabel("Базовая ветка").fill("main");
+  await page.getByLabel("Задача", { exact: true }).fill("Исправь неверный результат");
+  await page.getByRole("button", { name: "Предложить исправление" }).click();
+  await expect(page.getByLabel("Просмотр изменений")).toContainText("+export const value = 2;");
+  await page.getByRole("checkbox", { name: "src/unrelated.js", exact: true }).uncheck();
+  await page.getByRole("button", { name: "Сохранить выбранные изменения" }).click();
+  await page
+    .getByRole("checkbox", { name: "Разрешаю запуск выбранной проверки для этих изменений" })
+    .check();
+  await page.getByRole("button", { name: "Запустить проверку", exact: true }).click();
+  await expect(page.getByLabel("Результат проверки")).toContainText("syntax checked");
+  await page.reload();
+  await expect(page).toHaveURL(/project=project-1&run=run-1$/);
+  await expect(page.getByLabel("Просмотр изменений")).toContainText("+export const value = 2;");
+  await expect(page.getByLabel("Результат проверки")).toContainText("syntax checked");
+  const publish = page.getByRole("button", { name: "Создать черновик PR в GitHub" });
+  await expect(publish).toBeDisabled();
+  await page
+    .getByRole("checkbox", { name: "Подтверждаю создание этой ветки", exact: false })
+    .check();
+  await publish.click({ clickCount: 2 });
+  const link = page.getByRole("link", { name: "Открыть созданный PR" });
+  await expect(link).toHaveAttribute("href", "https://github.com/RLM-Company/Nexus-OS/pull/1000");
+  await page.reload();
+  await expect(link).toHaveAttribute("href", "https://github.com/RLM-Company/Nexus-OS/pull/1000");
+  await expect(publish).toBeDisabled();
+  expect(generations).toBe(1);
+  expect(state.checks()).toBe(1);
   expect(state.publications()).toBe(1);
 });
 
@@ -694,7 +842,7 @@ test("dirty project changes and new tasks require an explicit discard; cancellin
   expect(state.publications()).toBe(0);
 });
 
-test("dirty history selection can be cancelled; confirmed discard opens only the selected saved task", async ({
+test("confirmed history selection survives reload and refuses another task's response", async ({
   page
 }) => {
   const state = await scenario(page);
@@ -723,6 +871,17 @@ test("dirty history selection can be cancelled; confirmed discard opens only the
   await expect(editor).toHaveValue("export const value = 99;");
   page.once("dialog", (d) => d.accept());
   await page.getByRole("combobox", { name: "Сохранённые задачи" }).selectOption("run-2");
+  await expect(editor).toHaveValue("export const value = 2;");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Вторая задача", exact: true })).toBeVisible();
+  await expect(editor).toHaveValue("export const value = 2;");
+  await page.route("**/api/v1/projects/project-1/code-agent/run-2", (route) =>
+    route.fulfill({ json: first })
+  );
+  await page.getByRole("button", { name: "Обновить состояние" }).click();
+  await expect(
+    page.getByText("Ответ не подтверждает запрошенную задачу.", { exact: false })
+  ).toBeVisible();
   await expect(editor).toHaveValue("export const value = 2;");
   expect(state.publications()).toBe(0);
 });
@@ -762,7 +921,7 @@ test("the Code page GitHub link respects a declined discard", async ({ page }) =
   await editor.fill("export const value = 99;");
   page.once("dialog", (d) => d.dismiss());
   await page.getByRole("link", { name: "GitHub", exact: true }).click();
-  await expect(page).toHaveURL(/\/code-agent$/);
+  await expect(page).toHaveURL(/\/code-agent\?project=project-1&run=run-1$/);
   await expect(editor).toHaveValue("export const value = 99;");
 });
 
@@ -1038,9 +1197,19 @@ test("an unavailable project from a link cannot fall back to another owned proje
   page
 }) => {
   const state = await scenario(page);
-  let runReads = 0;
+  // Network-boundary assertion: only API calls to a scoped Code-agent task
+  // count. The document and its CSS/JS chunks also live under /code-agent but
+  // are page loading, not an attempt to read another project's task.
+  const scopedApiReads: Array<{ method: string; path: string; type: string }> = [];
   page.on("request", (r) => {
-    if (new URL(r.url()).pathname.includes("/code-agent")) runReads++;
+    const url = new URL(r.url());
+    if (/\/api\/v1\/projects\/[^/]+\/code-agent/.test(url.pathname)) {
+      scopedApiReads.push({
+        method: r.method(),
+        path: url.pathname + url.search,
+        type: r.resourceType()
+      });
+    }
   });
   await page.goto(
     "/code-agent?project=unavailable-project&run=00000000-0000-4000-8000-000000000001"
@@ -1050,21 +1219,22 @@ test("an unavailable project from a link cannot fall back to another owned proje
   );
   await expect(page.getByRole("combobox", { name: "Проект", exact: true })).toHaveValue("");
   await expect(page.getByRole("region", { name: "Состояние задачи" })).toHaveCount(0);
-  expect(runReads).toBe(1); // The document itself; no scoped Code API request was made.
+  // An unavailable project must not trigger ANY scoped Code-agent API request.
+  expect(scopedApiReads).toEqual([]);
   expect(state.publications()).toBe(0);
 });
 
-test("explicit bounded repair requires approval, shows a new diff and requires a fresh review", async ({
+test("model repair replaces failed proof and publishes the freshly checked diff only once", async ({
   page
 }) => {
   const state = await scenario(
     page,
-    false,
-    { status: "failed", exitCode: 1, check_type: "syntax" },
-    (n) => `export const value = ${n === 1 ? 3 : 4};`,
+    "after-start",
+    (check) => (check === 1 ? { status: "failed", exitCode: 1, check_type: "syntax" } : {}),
+    (n) => `export const value = ${n === 1 ? 2 : 4};`,
     true
   );
-  await prepare(page);
+  await prepare(page, true, false);
   const repair = page.getByRole("button", {
     name: "Исправить по результату проверки",
     exact: true
@@ -1093,6 +1263,20 @@ test("explicit bounded repair requires approval, shows a new diff and requires a
   expect(state.repairs()).toBe(1);
   expect(state.publications()).toBe(0);
   expect(state.checks()).toBe(1);
+  await page
+    .getByRole("checkbox", { name: "Разрешаю запуск выбранной проверки для этих изменений" })
+    .check();
+  await page.getByRole("button", { name: "Запустить проверку", exact: true }).click();
+  await expect(page.getByLabel("Результат проверки")).toContainText("syntax checked");
+  await page
+    .getByRole("checkbox", { name: "Подтверждаю создание этой ветки", exact: false })
+    .check();
+  await page.getByRole("button", { name: "Создать черновик PR в GitHub" }).click({ clickCount: 2 });
+  const link = page.getByRole("link", { name: "Открыть созданный PR" });
+  await expect(link).toHaveAttribute("href", "https://github.com/RLM-Company/Nexus-OS/pull/1000");
+  expect(state.checks()).toBe(2);
+  expect(state.publications()).toBe(1);
+  expect(state.reconciliations()).toBe(1);
 });
 
 test("a server without repair capability never receives the new command", async ({ page }) => {
@@ -1166,4 +1350,427 @@ test("legacy repair v1 capability never sends a versioned v2 command", async ({ 
     page.getByRole("button", { name: "Исправить по результату проверки", exact: true })
   ).toHaveCount(0);
   expect(state.repairs()).toBe(0);
+});
+
+for (const variant of ["versioned", "legacy", "higher durable version"] as const) {
+  test(`Code polling never rewinds a newer response: ${variant}`, async ({ page }, info) => {
+    const state = await scenario(page);
+    const initial: Record<string, unknown> = {
+      ...state.snapshot(),
+      status: "running",
+      summary: "Initial snapshot"
+    };
+    if (variant === "legacy") delete initial.version;
+    const olderRequest = {
+      ...initial,
+      ...(variant === "legacy" ? {} : { version: variant === "higher durable version" ? 5 : 2 }),
+      summary: "Delayed first response"
+    };
+    const laterRequest = {
+      ...initial,
+      ...(variant === "legacy" ? {} : { version: variant === "higher durable version" ? 4 : 3 }),
+      summary: "Second response already displayed"
+    };
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    const mutations: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") mutations.push(new URL(request.url()).pathname);
+    });
+    await page.route("**/api/v1/projects/project-1/code-agent", (route) =>
+      route.fulfill({ json: { items: [initial] } })
+    );
+    await page.route("**/api/v1/projects/project-1/code-agent/run-1", async (route) => {
+      if (++reads === 1) {
+        await held;
+        await route.fulfill({ json: olderRequest });
+      } else await route.fulfill({ json: laterRequest });
+    });
+    try {
+      await page.goto("/code-agent");
+      await expect(page.getByText(laterRequest.summary, { exact: true })).toBeVisible();
+      const delayed = page.waitForResponse(
+        async (response) =>
+          response.url().endsWith("/code-agent/run-1") &&
+          ((await response.json()) as { summary: string }).summary === olderRequest.summary
+      );
+      release();
+      await (await delayed).finished();
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+          )
+      );
+      const expected =
+        variant === "higher durable version" ? olderRequest.summary : laterRequest.summary;
+      const result = {
+        variant,
+        reads,
+        mutations,
+        displayed: await page
+          .getByRole("region", { name: "Состояние задачи" })
+          .locator("p")
+          .allTextContents(),
+        expected,
+        real_model_called: false
+      };
+      const { writeFileSync } = await import("node:fs");
+      const path = info.outputPath("snapshot-order-readback.json");
+      writeFileSync(path, JSON.stringify(result, null, 2) + "\n");
+      await info.attach("snapshot-order-readback", { path, contentType: "application/json" });
+      expect(result.displayed).toContain(expected);
+      expect(mutations).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+}
+
+test("Code manual refresh cannot replace a newer durable version with an older snapshot", async ({
+  page
+}, info) => {
+  const state = await scenario(page);
+  const fresh = { ...state.snapshot(), version: 8, summary: "Durable version 8" };
+  const stale = { ...fresh, version: 7, summary: "Stale version 7" };
+  await page.route("**/api/v1/projects/project-1/code-agent", (route) =>
+    route.fulfill({ json: { items: [fresh] } })
+  );
+  await page.route("**/api/v1/projects/project-1/code-agent/run-1", (route) =>
+    route.fulfill({ json: stale })
+  );
+  await page.goto("/code-agent");
+  await expect(page.getByText(fresh.summary, { exact: true })).toBeVisible();
+  const response = page.waitForResponse((reply) => reply.url().endsWith("/code-agent/run-1"));
+  await page.getByRole("button", { name: "Обновить состояние", exact: true }).click();
+  await (await response).finished();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      )
+  );
+  const result = {
+    expected: fresh.summary,
+    displayed: await page
+      .getByRole("region", { name: "Состояние задачи" })
+      .locator("p")
+      .allTextContents(),
+    real_model_called: false
+  };
+  const { writeFileSync } = await import("node:fs");
+  const path = info.outputPath("manual-refresh-readback.json");
+  writeFileSync(path, JSON.stringify(result, null, 2) + "\n");
+  await info.attach("manual-refresh-readback", { path, contentType: "application/json" });
+  await expect(page.getByText(fresh.summary, { exact: true })).toBeVisible({ timeout: 1000 });
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Получено устаревшее состояние задачи" })
+  ).toContainText("устаревшее состояние");
+});
+
+test("Code keeps a late access refusal visible without rewinding the accepted snapshot", async ({
+  page
+}, info) => {
+  const state = await scenario(page);
+  const initial = {
+    ...state.snapshot(),
+    status: "running",
+    version: 1,
+    summary: "Initial access snapshot"
+  };
+  const fresh = { ...initial, version: 3, summary: "Last authorized snapshot" };
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reads = 0;
+  const mutations: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") mutations.push(new URL(request.url()).pathname);
+  });
+  await page.route("**/api/v1/projects/project-1/code-agent", (route) =>
+    route.fulfill({ json: { items: [initial] } })
+  );
+  await page.route("**/api/v1/projects/project-1/code-agent/run-1", async (route) => {
+    if (++reads === 1) {
+      await held;
+      await route.fulfill({
+        status: 403,
+        json: { error: { code: "FORBIDDEN", message: "Доступ к задаче отозван." } }
+      });
+    } else await route.fulfill({ json: fresh });
+  });
+  try {
+    await page.goto("/code-agent");
+    await expect(page.getByText(fresh.summary, { exact: true })).toBeVisible();
+    const refused = page.waitForResponse(
+      (response) => response.url().endsWith("/code-agent/run-1") && response.status() === 403
+    );
+    release();
+    await (await refused).finished();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Доступ к задаче отозван." })
+    ).toBeVisible();
+    await expect(page.getByText(fresh.summary, { exact: true })).toBeVisible();
+    const result = {
+      expected: fresh.summary,
+      displayed: await page
+        .getByRole("region", { name: "Состояние задачи" })
+        .locator("p")
+        .allTextContents(),
+      access_refusal_visible: true,
+      mutations,
+      real_model_called: false
+    };
+    const { writeFileSync } = await import("node:fs");
+    const path = info.outputPath("access-refusal-readback.json");
+    writeFileSync(path, JSON.stringify(result, null, 2) + "\n");
+    await info.attach("access-refusal-readback", { path, contentType: "application/json" });
+    expect(mutations).toEqual([]);
+  } finally {
+    release();
+  }
+});
+
+for (const kind of ["file", "raw diff", "poll", "stale reload", "revoked reload"] as const) {
+  test(`Code refresh preserves unsaved ${kind} until explicit saved-edit reload`, async ({
+    page
+  }, info) => {
+    const state = await scenario(page);
+    await prepare(page);
+    const file = page.getByLabel("+ Итоговое содержимое: src/value.js");
+    const local = "// 19 700 · 00123 · 2026-11-13 · кроме доставки\nexport const value = 77;";
+    if (kind === "raw diff")
+      await page.getByText("Редактировать минимальный diff", { exact: true }).click();
+    const editor =
+      kind === "raw diff" ? page.getByLabel("Редактируемый unified diff", { exact: true }) : file;
+    const invalidated = page.waitForResponse((r) => r.url().endsWith("/invalidate-review"));
+    await editor.fill(local);
+    await (await invalidated).finished();
+    if (kind === "raw diff") {
+      await page
+        .getByRole("button", { name: "Сохранить выбранные изменения", exact: true })
+        .click();
+      await expect(page.getByText("Текст diff ещё не перенесён", { exact: false })).toBeVisible();
+    }
+    const previous = state.snapshot();
+    const remote = {
+      ...previous,
+      version: Number(previous.version) + 2,
+      status: "proposed",
+      proposal_hash: "q".repeat(64),
+      draft: undefined,
+      check: undefined,
+      publication_token: undefined,
+      summary: "Another tab saved a new proposal",
+      proposal: [
+        {
+          path: "src/value.js",
+          before: "export const value = 1;",
+          content: "export const value = 44;"
+        }
+      ],
+      proposal_diff:
+        "--- a/src/value.js\n+++ b/src/value.js\n@@ -1 +1 @@\n-export const value = 1;\n+export const value = 44;\n"
+    };
+    let reads = 0;
+    let staleReload = false;
+    let revokedReload = false;
+    const writes: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() !== "GET" && r.url().includes("/code-agent"))
+        writes.push(new URL(r.url()).pathname);
+    });
+    await page.route("**/api/v1/projects/project-1/code-agent/run-1", (route) => {
+      reads++;
+      if (revokedReload)
+        return route.fulfill({
+          status: 403,
+          json: { error: { code: "FORBIDDEN", message: "Доступ к задаче отозван." } }
+        });
+      return route.fulfill({
+        json: staleReload
+          ? previous
+          : kind === "poll" && reads === 1
+            ? { ...previous, version: Number(previous.version) + 1, status: "checking" }
+            : remote
+      });
+    });
+    const received = page.waitForResponse(
+      (r) => r.url().endsWith("/code-agent/run-1") && (kind !== "poll" || reads >= 2)
+    );
+    await page.getByRole("button", { name: "Обновить состояние", exact: true }).click();
+    await (await received).finished();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        )
+    );
+    const result = {
+      kind,
+      expected: local,
+      displayed: await editor.inputValue(),
+      reads,
+      writes,
+      real_model_called: false
+    };
+    const { writeFileSync } = await import("node:fs");
+    const path = info.outputPath("unsaved-refresh-readback.json");
+    writeFileSync(path, JSON.stringify(result, null, 2) + "\n");
+    await info.attach("unsaved-refresh-readback", { path, contentType: "application/json" });
+    await expect(editor).toHaveValue(local, { timeout: 1000 });
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Предложение на сервере изменилось" })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Сохранить выбранные изменения", exact: true })
+    ).toBeDisabled();
+    const restore = page.getByRole("button", { name: "Загрузить сохранённые правки", exact: true });
+    await expect(restore).toBeEnabled();
+    const before = reads;
+    page.once("dialog", (d) => d.dismiss());
+    await restore.click();
+    await expect(editor).toHaveValue(local);
+    expect(reads).toBe(before);
+    if (kind === "stale reload") {
+      staleReload = true;
+      page.once("dialog", (d) => d.accept());
+      await restore.click();
+      await expect(editor).toHaveValue(local);
+      await expect(
+        page.getByRole("alert").filter({ hasText: "Получено устаревшее состояние задачи" })
+      ).toBeVisible();
+      staleReload = false;
+    }
+    if (kind === "revoked reload") {
+      revokedReload = true;
+      page.once("dialog", (d) => d.accept());
+      await restore.click();
+      await expect(editor).toHaveValue(local);
+      await expect(
+        page.getByRole("alert").filter({ hasText: "Доступ к задаче отозван" })
+      ).toBeVisible();
+    } else {
+      page.once("dialog", (d) => d.accept());
+      await restore.click();
+      await expect(file).toHaveValue("export const value = 44;");
+      await expect(
+        page.getByRole("alert").filter({ hasText: "Предложение на сервере изменилось" })
+      ).toHaveCount(0);
+    }
+    const recoveryPath = info.outputPath("unsaved-recovery-readback.json");
+    writeFileSync(
+      recoveryPath,
+      JSON.stringify(
+        {
+          kind,
+          restored: kind !== "revoked reload",
+          displayed: await file.inputValue(),
+          cancelled_reload_sent_read: false,
+          access_refusal_visible: kind === "revoked reload",
+          reads,
+          writes,
+          real_model_called: false
+        },
+        null,
+        2
+      ) + "\n"
+    );
+    await info.attach("unsaved-recovery-readback", {
+      path: recoveryPath,
+      contentType: "application/json"
+    });
+    expect(writes).toEqual([]);
+    expect(state.publications()).toBe(0);
+    expect(state.repairs()).toBe(0);
+  });
+}
+
+test("Code refresh accepts a new proposal when the editor has no unsaved changes", async ({
+  page
+}) => {
+  const state = await scenario(page);
+  await prepare(page);
+  const previous = state.snapshot();
+  await page.route("**/api/v1/projects/project-1/code-agent/run-1", (route) =>
+    route.fulfill({
+      json: {
+        ...previous,
+        version: Number(previous.version) + 1,
+        proposal_hash: "q".repeat(64),
+        draft: undefined,
+        check: undefined,
+        status: "proposed",
+        publication_token: undefined,
+        proposal: [
+          {
+            path: "src/value.js",
+            before: "export const value = 1;",
+            content: "export const value = 44;"
+          }
+        ]
+      }
+    })
+  );
+  await page.getByRole("button", { name: "Обновить состояние", exact: true }).click();
+  await expect(page.getByLabel("+ Итоговое содержимое: src/value.js")).toHaveValue(
+    "export const value = 44;"
+  );
+  expect(state.publications()).toBe(0);
+});
+
+test("Koscode workbench uses a project-session sidebar and real diff workspace", async ({
+  page
+}) => {
+  await scenario(page);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/code-agent");
+  const sidebar = page.getByRole("complementary", { name: "Рабочее пространство Koscode" });
+  await expect(sidebar.getByRole("button", { name: "Проект", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Новая задача", exact: true })).toBeVisible();
+  await page.getByLabel("Задача", { exact: true }).fill("Исправь неверный результат");
+  await page.getByRole("button", { name: "Предложить исправление", exact: true }).click();
+  await expect(page.getByLabel("+ Итоговое содержимое: src/value.js")).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: /Исправь неверный результат/ })).toHaveAttribute(
+    "aria-current",
+    "page"
+  );
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: "../../qa/koscode-workbench-desktop.png", fullPage: true });
+});
+
+test("Koscode sidebar navigation preserves the unsaved-edit confirmation", async ({ page }) => {
+  await scenario(page);
+  await prepare(page);
+  await page.getByLabel("+ Итоговое содержимое: src/value.js").fill("export const value = 99;");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page
+    .getByRole("complementary", { name: "Рабочее пространство Koscode" })
+    .getByRole("link", { name: "Репозитории GitHub" })
+    .click();
+  await expect(page).toHaveURL(/code-agent/);
+  await expect(page.getByLabel("+ Итоговое содержимое: src/value.js")).toHaveValue(
+    "export const value = 99;"
+  );
+});
+
+test("Koscode mobile navigation opens and closes without horizontal overflow", async ({ page }) => {
+  await scenario(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/code-agent");
+  await page.getByRole("button", { name: "Развернуть боковую панель", exact: true }).click();
+  const sidebar = page.getByRole("complementary", { name: "Рабочее пространство Koscode" });
+  await expect(sidebar.getByRole("button", { name: "Новая задача", exact: true })).toBeVisible();
+  await sidebar.getByRole("button", { name: "Скрыть навигацию Koscode" }).click();
+  await expect(
+    page.getByRole("button", { name: "Развернуть боковую панель", exact: true })
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
+  ).toBe(true);
+  await page.screenshot({ path: "../../qa/koscode-workbench-mobile.png", fullPage: true });
 });

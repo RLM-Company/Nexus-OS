@@ -10,7 +10,12 @@ import {
   parseWorkPlanPackageText,
   type WorkPlanPackage
 } from "@cosmora/contracts/work-plan-package";
-import type { WorkDag, WorkDagNodeInput, WorkDagControl } from "@cosmora/contracts";
+import {
+  pendingWorkDagRepair,
+  type WorkDag,
+  type WorkDagNodeInput,
+  type WorkDagControl
+} from "@cosmora/contracts/work-dag";
 import type { WorkPriority } from "@cosmora/contracts/work-schedule";
 import {
   filterWorkSteps,
@@ -21,6 +26,8 @@ import {
   type WorkDueFilter
 } from "./work-schedule-ui";
 import { useExecutionGate } from "./use-execution-gate";
+import { notifyWorkPlanSelection } from "./use-chat-task-plan";
+import { AI_WORK_CHAIN_FILE, parseAiWorkChain } from "./ai-work-chain";
 import styles from "./work-manager.module.css";
 
 const statuses: Record<string, string> = {
@@ -67,6 +74,7 @@ const reasons: Record<string, string> = {
   PLAN_EDITED: "План изменён. Подтвердите выполнение обновлённых шагов",
   PLAN_REQUEST_LIMIT: "Достигнут общий лимит запросов. Можно явно продолжить с увеличенным лимитом",
   INVALID_PLAN_BUDGET: "Укажите общий лимит от 3 до 96 запросов",
+  REPAIR_PENDING: "Критик отклонил результат. Исправление ожидает запуска",
   STEP_FAILED: "Шаг завершился ошибкой. Повторите только его после проверки причины",
   STOPPED_BY_OWNER: "Автозапуск остановлен; сохранённые результаты доступны",
   RESTART_REQUIRES_RESUME: "Сервер перезапустился. Для новых шагов подтвердите продолжение",
@@ -108,7 +116,15 @@ const freshStep = (): WorkDagNodeInput => ({
   depends_on: []
 });
 
-export function WorkManagerDag({ projectId }: { projectId: string }) {
+export function WorkManagerDag({
+  projectId,
+  onPlanSnapshot,
+  aiPlanWorkId
+}: {
+  projectId: string;
+  onPlanSnapshot: (graph: WorkDag) => void;
+  aiPlanWorkId: string | null;
+}) {
   const base = "/api/v1/projects/" + encodeURIComponent(projectId) + "/work-dags";
   const gate = useExecutionGate(projectId);
   const [graphs, setGraphs] = useState<WorkDag[]>([]);
@@ -145,6 +161,7 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
     checked: boolean;
   } | null>(null);
   const [readingImport, setReadingImport] = useState(false);
+  const importPanel = useRef<HTMLDetailsElement>(null);
   const importEpoch = useRef(0);
   const [retry, setRetry] = useState<string | null>(null);
   const [cancellation, setCancellation] = useState<{
@@ -155,6 +172,11 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
   } | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
   const [autoConfirmed, setAutoConfirmed] = useState(false);
+  const [repairDraft, setRepairDraft] = useState<{
+    graphId: string;
+    enabled: boolean;
+    limit: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [readError, setReadError] = useState("");
@@ -168,7 +190,24 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
         text.toLocaleLowerCase("ru-RU").includes(search.trim().toLocaleLowerCase("ru-RU"))
       )
   );
-  const graph = visibleGraphs.find((g) => g.id === selected) ?? visibleGraphs[0] ?? null;
+  // Search filters the list, not the identity of the selected plan. A missing
+  // deep link must not expose actions for some other matching plan.
+  const graph = selected
+    ? (visibleGraphs.find((item) => item.id === selected) ?? null)
+    : (visibleGraphs[0] ?? null);
+  const pinned = selected ? graphs.find((item) => item.id === selected) : graph;
+  useEffect(() => {
+    if (!pinned || pinned.project_id !== projectId) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("project") !== projectId) return;
+    // Treat the initial default like any other selection once it is pinned.
+    if (!selected) setSelected(pinned.id);
+    onPlanSnapshot(pinned);
+    if (url.searchParams.get("plan") === pinned.id) return;
+    url.searchParams.set("plan", pinned.id);
+    window.history.replaceState(window.history.state, "", url);
+    notifyWorkPlanSelection();
+  }, [pinned, selected, onPlanSnapshot, projectId]);
   useEffect(() => {
     const openPlan = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId: string; id: string }>).detail;
@@ -204,6 +243,18 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
     Boolean(cancellation) ||
     readingImport;
   const automatic = graph?.execution && ["running", "waiting"].includes(graph.execution.status);
+  const repairOptions = graph && {
+    graphId: graph.id,
+    enabled: graph.execution?.auto_repair === true,
+    limit: String(
+      graph.execution?.max_model_requests ?? Math.min(96, (graph.nodes.length + 1) * 3)
+    ),
+    ...(repairDraft?.graphId === graph.id ? repairDraft : {})
+  };
+  const repairLimit = Number(repairOptions?.limit);
+  const invalidRepairLimit =
+    repairOptions?.enabled &&
+    (!Number.isInteger(repairLimit) || repairLimit < 3 || repairLimit > 96);
   useEffect(() => {
     setRetry(null);
     setCancellation(null);
@@ -431,7 +482,9 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
           const latest = await request<WorkDag>(url.slice(0, -"/control".length));
           if (
             latest.version > (control.version ?? 0) &&
-            (latest.execution?.max_model_requests ?? undefined) === control.max_model_requests
+            latest.execution &&
+            (latest.execution.max_model_requests ?? undefined) === control.max_model_requests &&
+            latest.execution.auto_repair === control.auto_repair
           ) {
             setGraphs((current) => [latest, ...current.filter((g) => g.id !== latest.id)]);
             setSelected(latest.id);
@@ -472,6 +525,26 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
       if (epoch === importEpoch.current) setReadingImport(false);
     }
   }
+  async function readAiPlan(workId: string) {
+    if (browsingLocked) return;
+    setReadingImport(true);
+    setError("");
+    const source = `/api/v1/projects/${encodeURIComponent(projectId)}/work/${encodeURIComponent(workId)}/files/${AI_WORK_CHAIN_FILE}`;
+    try {
+      const response = await fetch(source, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(15000)
+      });
+      if (!response.ok) throw Error("AI_WORK_CHAIN_UNAVAILABLE");
+      const plan = parseAiWorkChain(await response.text());
+      setImportDraft({ package: plan, requestId: "ai-chain:" + workId, checked: false });
+      if (importPanel.current) importPanel.current.open = true;
+    } catch {
+      setError("Не удалось прочитать цепочку из результата ИИ. Проверьте задачу планирования.");
+    } finally {
+      setReadingImport(false);
+    }
+  }
   function act(action: WorkDagControl["action"], nodeId?: string) {
     if (
       !graph ||
@@ -480,13 +553,16 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
         gate !== "clear")
     )
       return;
-    if (action === "run_plan" && !autoConfirmed) return;
+    if (action === "run_plan" && (!autoConfirmed || invalidRepairLimit)) return;
     void mutate(base + "/" + graph.id + "/control", "POST", {
       version: graph.version,
       action,
       ...(nodeId ? { node_id: nodeId } : {}),
       ...(action === "retry" ? { acknowledge_cost: true } : {}),
-      ...(action === "run_plan" ? { acknowledge_cost: true } : {})
+      ...(action === "run_plan" ? { acknowledge_cost: true } : {}),
+      ...(action === "run_plan" && repairOptions?.enabled
+        ? { auto_repair: true, max_model_requests: repairLimit }
+        : {})
     });
   }
   function update(index: number, change: Partial<WorkDagNodeInput>) {
@@ -505,6 +581,15 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
         Бюджеты и разрешения проверяются перед выполнением. Повторы запускаются вручную.
       </p>
       <div className={styles.actions}>
+        {aiPlanWorkId && (
+          <button
+            type="button"
+            disabled={browsingLocked}
+            onClick={() => void readAiPlan(aiPlanWorkId)}
+          >
+            Посмотреть цепочку от ИИ
+          </button>
+        )}
         {graph && (
           <button
             type="button"
@@ -604,11 +689,17 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
                 disabled={browsingLocked}
                 onChange={(e) => {
                   setSelected(e.target.value);
+                  setError("");
                   setRetry(null);
                   setAcknowledged(false);
                   setAutoConfirmed(false);
                 }}
               >
+                {!graph && (
+                  <option value="" disabled>
+                    Выберите план
+                  </option>
+                )}
                 {visibleGraphs.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.title}
@@ -619,7 +710,7 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
           )}
         </>
       )}
-      <details>
+      <details ref={importPanel}>
         <summary>Перенос плана через JSON</summary>
         <p>
           Файл содержит задачи и зависимости. После локального предпросмотра импорт создаст новый
@@ -1112,8 +1203,9 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
             </strong>
             <p>
               Готовые шаги выбираются по приоритету, затем по ближайшему сроку и порядку в плане.
-              Зависимости, подтверждения планов и разрешений остаются явными; ошибки не вызывают
-              автоматического повтора.
+              Зависимости и подтверждения учитываются при каждом шаге.
+              {graph.execution?.auto_repair &&
+                " Для этого запуска разрешено одно исправление после отклонения критиком."}
             </p>
             {graph.execution?.reason && (
               <p role="status">{workDagReason(graph.execution.reason, graph)}</p>
@@ -1124,12 +1216,48 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
                 ? " из " + graph.execution.max_model_requests
                 : ""}
               . Считаются и предыдущие попытки.
+              {graph.execution?.max_model_requests
+                ? ` Осталось по лимиту: ${Math.max(0, graph.execution.max_model_requests - (graph.usage?.model_requests ?? 0))}. Запросы текущих шагов могут быть уже зарезервированы.`
+                : ""}
             </p>
             {!automatic &&
               !graph.archived_at &&
               graph.mode === "active" &&
               graph.nodes.some((node) => !["completed", "cancelled"].includes(node.status)) && (
                 <>
+                  {repairOptions && (
+                    <>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={repairOptions.enabled}
+                          disabled={browsingLocked}
+                          onChange={(event) => {
+                            setAutoConfirmed(false);
+                            setRepairDraft({ ...repairOptions, enabled: event.target.checked });
+                          }}
+                        />
+                        Проверять шаги и один раз исправить результат после замечания критика
+                      </label>
+                      {repairOptions.enabled && (
+                        <label>
+                          Общий лимит запросов модели
+                          <input
+                            type="number"
+                            min={3}
+                            max={96}
+                            step={1}
+                            value={repairOptions.limit}
+                            disabled={browsingLocked}
+                            onChange={(event) => {
+                              setAutoConfirmed(false);
+                              setRepairDraft({ ...repairOptions, limit: event.target.value });
+                            }}
+                          />
+                        </label>
+                      )}
+                    </>
+                  )}
                   <label>
                     <input
                       type="checkbox"
@@ -1144,7 +1272,9 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
                       browsingLocked ||
                       gate !== "clear" ||
                       !autoConfirmed ||
-                      graph.nodes.some((node) => ["failed", "cancelled"].includes(node.status))
+                      invalidRepairLimit ||
+                      (graph.nodes.some((node) => ["failed", "cancelled"].includes(node.status)) &&
+                        !(repairOptions?.enabled && pendingWorkDagRepair(graph)))
                     }
                     onClick={() => act("run_plan")}
                   >
@@ -1209,7 +1339,11 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
           )}
           <ol className={styles.entries}>
             {visibleSteps.map((node) => (
-              <li className={styles.entry} key={node.id}>
+              <li
+                className={styles.entry}
+                key={node.id}
+                aria-current={node.status === "running" ? "step" : undefined}
+              >
                 <strong>
                   {node.title} · {statuses[node.status]}
                 </strong>
@@ -1249,6 +1383,18 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
                   </p>
                 )}
                 <div className={styles.actions}>
+                  {node.status === "completed" && node.artifacts.length > 0 && (
+                    <a
+                      aria-label={`Скачать файлы шага «${node.title}» (ZIP)`}
+                      href={`${base}/${encodeURIComponent(graph.id)}/results.zip?${new URLSearchParams(
+                        {
+                          node_id: node.id
+                        }
+                      )}`}
+                    >
+                      Скачать файлы шага (ZIP)
+                    </a>
+                  )}
                   {!graph.archived_at &&
                     ["pending", "blocked", "running"].includes(node.status) && (
                       <button
@@ -1390,6 +1536,8 @@ export function WorkManagerDag({ projectId }: { projectId: string }) {
                   <small key={a.work_id}>
                     Попытка {a.number}: {a.work_id} ·{" "}
                     {new Date(a.started_at).toLocaleString("ru-RU")}
+                    {a.repair &&
+                      ` · Исправление и повторная проверка после попытки ${a.repair.rejected_attempt}: ${a.repair.reason}`}
                     {a.source_artifact_ids.length
                       ? " · использованные артефакты: " + a.source_artifact_ids.join(", ")
                       : ""}

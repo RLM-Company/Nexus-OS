@@ -30,13 +30,19 @@ export type AnswerReport = {
   answer: string | null;
   status: string;
   error_code: string | null;
+  retry_of?: string | null;
+  retry_request_id?: string | null;
+  created_at?: string;
   coverage?: {
     total_chunks: number;
     analyzed_chunks: number;
+    reused_chunks?: number;
     failed_chunks: number;
     phase: "reading" | "synthesis" | "complete";
     files: Array<{
       name: string;
+      bytes?: number;
+      analyzed_pages?: number;
       chunks: number;
       analyzed_chunks: number;
       failed_chunks: number;
@@ -69,9 +75,13 @@ export function answerCoverageLines(coverage: AnswerReport["coverage"]): string[
       ". Не обработано: " +
       pending +
       ".",
+    ...(coverage.reused_chunks
+      ? [`Повторно использовано проверенных фрагментов: ${coverage.reused_chunks}.`]
+      : []),
     ...coverage.files.map(
       (file) =>
         file.name +
+        (file.bytes === undefined ? "" : ` (${file.bytes} байт)`) +
         " — " +
         file.analyzed_chunks +
         " из " +
@@ -86,7 +96,10 @@ export function answerCoverageLines(coverage: AnswerReport["coverage"]): string[
               " из " +
               file.total_pages +
               "."
-          : ".")
+          : ".") +
+        (file.is_pdf && file.analyzed_pages !== undefined
+          ? ` Страниц с разобранными фрагментами: ${file.analyzed_pages}.`
+          : "")
     )
   ];
 }
@@ -197,6 +210,27 @@ export function createDocxReport(lines: readonly string[]): Blob {
     ],
     { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }
   );
+}
+
+/** Packages the completed report using the same content as the individual exports. */
+export async function createAnswerZipReport(answer: AnswerReport): Promise<Blob> {
+  if (answer.status !== "done") throw new Error("Отчёт ещё не готов к экспорту.");
+  const lines = answerReportLines(answer);
+  const [docx, pdf, csv] = await Promise.all([
+    createDocxReport(lines).arrayBuffer(),
+    createPdfReport(lines).then((file) => file.arrayBuffer()),
+    createAnswerCsvReport(answer).arrayBuffer()
+  ]);
+  const archive = zipSync(
+    {
+      "report.txt": strToU8(lines.join("\n") + "\n"),
+      "report.docx": new Uint8Array(docx),
+      "report.pdf": new Uint8Array(pdf),
+      "report.csv": new Uint8Array(csv)
+    },
+    { level: 0 }
+  );
+  return new Blob([new Uint8Array(archive)], { type: "application/zip" });
 }
 
 /** Browser-based, self-contained PDF pages with embedded JPEG raster text (not OCR/searchable). */

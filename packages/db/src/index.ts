@@ -5,6 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { drizzle, type RemoteCallback, type SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy";
 import { migrate, type ProxyMigrator } from "drizzle-orm/sqlite-proxy/migrator";
 import * as schema from "./schema.js";
+import { upgradeAccountTaskDecomposition } from "./account-profile-upgrade.js";
 
 export type KosmoraDatabase = SqliteRemoteDatabase<typeof schema>;
 
@@ -128,7 +129,9 @@ export const runMigrations = (
       "SQLITE_RETAINED_USAGE_SCHEMA_UPGRADE_REQUIRED: offline schema recovery needed before startup"
     );
   assertDocumentLibraryUpgradeReady(database.sqlite);
-  return migrate(database.db, applyQueries, { migrationsFolder: folder });
+  return migrate(database.db, applyQueries, { migrationsFolder: folder }).then(() => {
+    if (folder === migrationsFolder) upgradeAccountTaskDecomposition(database.sqlite);
+  });
 };
 
 export { schema };
@@ -142,6 +145,8 @@ export * from "./general-chat-store.js";
 export * from "./identity-store.js";
 export * from "./manager-demo-store.js";
 export * from "./manager-work-store.js";
+export * from "./stars-mission-store.js";
+export * from "./stars-org-store.js";
 export * from "./pattern-library-store.js";
 export * from "./policy-store.js";
 export * from "./project-store.js";
@@ -152,11 +157,15 @@ export * from "./project-memory-store.js";
 export * from "./work-runtime-store.js";
 export * from "./work-dag-store.js";
 export * from "./workflow-store.js";
+export * from "./automation-store.js";
 export * from "./document-library-store.js";
 export * from "./canvas-artifact-store.js";
 export * from "./document-answer-store.js";
 export * from "./chat-history-search-store.js";
 export * from "./context-memory-store.js";
+export * from "./project-source-store.js";
+export * from "./project-membership-store.js";
+export * from "./developer-api-store.js";
 export * from "./semantic-memory-types.js";
 export * from "./semantic-index-store.js";
 export * from "./presentation-store.js";
@@ -167,5 +176,11 @@ export * from "./chat-workspace-store.js";
 export * from "./chat-skill-store.js";
 export * from "./work-skill-store.js";
 export * from "./project-automation-store.js";
+export * from "./project-correction-rule-store.js";
 export * from "./scheduled-dispatch-store.js";
 export * from "./pay-store.js";
+
+export {
+  upgradeAccountProfileColumns,
+  upgradeAccountTaskDecomposition
+} from "./account-profile-upgrade.js";

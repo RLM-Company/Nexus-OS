@@ -48,6 +48,30 @@ import { CodeAgentError, type CodeAgentStore, type CodeAgentRun } from "./store.
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export const safeCodePath = isSafeCodeContextPath;
+/**
+ * Owner-facing projection of a durable run. Immutable source, internal identity and
+ * scope fences, and raw unvalidated model output stay on the server: they are recovery
+ * artifacts, not trusted results. `publication_token` is deliberately retained as the
+ * owner's one-time proof for the confidential publication confirmation.
+ */
+export function codeAgentViewState(run: CodeAgentRun) {
+  const {
+    snapshot,
+    owner_id,
+    actor_id,
+    workspace_scope,
+    repository_paths,
+    output_checkpoint,
+    ...visible
+  } = run;
+  void snapshot;
+  void owner_id;
+  void actor_id;
+  void workspace_scope;
+  void repository_paths;
+  void output_checkpoint;
+  return visible;
+}
 const validFiles = (files: GithubFileChange[]) =>
   files.length > 0 &&
   files.length <= 8 &&
@@ -169,12 +193,7 @@ export class CodeAgentService {
     return run;
   }
   view(run: CodeAgentRun) {
-    const { snapshot, owner_id, actor_id, workspace_scope, repository_paths, ...visible } = run;
-    void repository_paths;
-    void snapshot;
-    void owner_id;
-    void actor_id;
-    void workspace_scope;
+    const visible = codeAgentViewState(run);
     const ledger = (run.model_run_ids ?? []).flatMap((id) =>
       this.deps.projects.getModelUsageForRun(id, run.owner_id)
     );
@@ -1436,6 +1455,7 @@ export class CodeAgentService {
     input: { review_hash: string; check: "node-test" | "syntax"; approve: true }
   ) {
     const run = this.current(id, owner);
+    if (run.error === "GITHUB_BASE_CHANGED") throw new CodeAgentError(run.error);
     if (!["review", "checked", "failed"].includes(run.status))
       throw new CodeAgentError("STALE_REVIEW");
     this.reviewed(run, input.review_hash);
@@ -1694,10 +1714,31 @@ export class CodeAgentService {
     id: string,
     owner: string,
     input: { review_hash: string; publication_token: string; approve: true }
-  ) {
-    return this.externalOperation(this.current(id, owner), () =>
-      this.publishAccepted(id, owner, input)
-    );
+  ): Promise<ReturnType<CodeAgentService["view"]>> {
+    const run = this.current(id, owner);
+    if (["publishing", "uncertain", "published"].includes(run.status)) {
+      this.live(run);
+      this.assertSafeContext(run);
+      const draft = run.draft_id ? this.deps.drafts.get(run.draft_id, owner) : null;
+      if (
+        !draft ||
+        draft.plan.review_hash !== input.review_hash ||
+        run.publication_token !== input.publication_token
+      )
+        throw new CodeAgentError("STALE_REVIEW");
+      for (const file of draft.plan.files) assertCodeContextContentSafe(file.content);
+      if (run.status === "published") {
+        if (draft.status !== "published" || !draft.pr_url) throw new CodeAgentError("STALE_REVIEW");
+        return this.view(run);
+      }
+      const inFlight = this.external.get(run.id);
+      if (inFlight) {
+        await inFlight.done;
+        return this.publish(id, owner, input);
+      }
+      return this.reconcile(id, owner);
+    }
+    return this.externalOperation(run, () => this.publishAccepted(id, owner, input));
   }
   private async publishAccepted(
     id: string,
@@ -1774,6 +1815,18 @@ export class CodeAgentService {
               return { status: "uncertain" as const };
             }
             this.deps.drafts.release(draft.id, owner);
+            if (error instanceof GithubIntegrationError && error.code === "GITHUB_BASE_CHANGED") {
+              this.deps.store.save(
+                {
+                  ...this.current(id, owner),
+                  status: "checked",
+                  error: error.code,
+                  publication_token: undefined
+                },
+                "Публикация остановлена до записи: базовая ветка изменилась"
+              );
+              throw new CodeAgentError(error.code);
+            }
             this.deps.store.save(
               { ...this.current(id, owner), status: "checked" },
               "Публикация не началась"
@@ -1810,6 +1863,7 @@ export class CodeAgentService {
     const run = this.current(id, owner);
     if (run.status === "published") return this.view(run);
     if (run.status === "checked") {
+      if (run.error === "GITHUB_BASE_CHANGED") return this.view(run);
       // Invalidate any delayed request that carries the previous approval token.
       return this.view(
         this.deps.store.save(
@@ -1844,7 +1898,7 @@ export class CodeAgentService {
       this.deps.drafts.reconcile(draft.id, owner, url);
       return this.view(
         this.deps.store.save(
-          { ...this.current(id, owner), status: "published" },
+          { ...this.current(id, owner), status: "published", error: undefined },
           "Результат подтверждён чтением GitHub"
         )
       );

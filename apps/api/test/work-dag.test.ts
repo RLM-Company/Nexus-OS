@@ -5,6 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelRequest, WorkDag, WorkDagNodeInput, WorkOwnerBudget } from "@cosmora/contracts";
 import {
+  AgentBlueprintStore,
+  AgentInstanceStore,
+  AgentTeamRunStore,
+  AgentTeamStore,
+  PatternLibraryStore,
+  StarsMissionStore,
   OwnerSkillStore,
   EmergencyStopStore,
   ManagerWorkStore,
@@ -22,13 +28,17 @@ import {
   type ModelProviderAdapter,
   type ProviderStreamEvent
 } from "@cosmora/model-gateway";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { ManagerWorkCoordinator } from "../src/manager-work-coordinator.js";
 import { buildModelRuntime, loadModelRegistryDocument } from "../src/model-runtime.js";
 import { AccountStore } from "../src/account-settings/account-store.js";
 import { ProjectAutomation } from "../src/project-automation.js";
 import { ProjectKnowledge } from "../src/project-knowledge.js";
+import { TeamGraphAdapter } from "../src/team-graph-adapter.js";
+import { registerStarsMissionRoutes } from "../src/stars-mission-routes.js";
+import { registerWorkDagRoutes } from "../src/work-dag-routes.js";
+import Fastify from "fastify";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -124,6 +134,7 @@ async function fixture(
     [],
     {
       maxAttemptsPerRoute: 5,
+      now: () => Date.now(),
       retryBaseDelayMs: 1,
       retryMaxDelayMs: 1,
       circuitFailureThreshold: 10,
@@ -171,6 +182,300 @@ async function fixture(
     config
   };
 }
+
+it("binds a Stars mission to a confirmed team and delivers the verified runtime results", async () => {
+  let rejectFirstWorkerOutput = true;
+  const f = await fixture({
+    maxConcurrentWork: 2,
+    output: (model) => {
+      if (model.task_type === "manager_work_plan")
+        return {
+          summary: "Файл",
+          instructions: "Верни результат",
+          complexity: "simple",
+          needs_critic: false,
+          requires_external_actions: false
+        };
+      if (model.task_type === "manager_work_review")
+        return { verdict: "PASS", reason: "Проверено" };
+      if (rejectFirstWorkerOutput && JSON.stringify(model).includes("Извлеки реквизиты")) {
+        rejectFirstWorkerOutput = false;
+        return { files: [] };
+      }
+      return { files: [{ name: "result.md", content: "# Exact\nVerified source file" }] };
+    }
+  });
+  const scoped = {
+    owner_id: owner,
+    actor_id: owner,
+    actor_kind: "owner" as const,
+    session_id: owner,
+    assurance: "local" as const,
+    authenticated_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 60_000).toISOString()
+  };
+  const pid = f.project.id;
+  const patterns = new PatternLibraryStore(f.db.sqlite);
+  const fn = patterns.createFunction(scoped, {
+    project_id: pid,
+    name: "Проверка материалов",
+    description: "Сверка материалов проекта",
+    result_contract: "Данные и выводы"
+  });
+  const pattern = patterns.createPattern(scoped, {
+    project_id: pid,
+    name: "Проверка чисел",
+    description: "Работа с данными",
+    instructions: "Сверь исходные числа.",
+    allowed_function_ids: [fn.function_id],
+    known_limitations: [],
+    test_status: "untested"
+  });
+  const blueprints = new AgentBlueprintStore(f.db.sqlite);
+  const blueprint = (task: string) =>
+    blueprints.createBlueprint(scoped, {
+      project_id: pid,
+      function_ref: { id: fn.function_id, version: 1 },
+      behavior_pattern_ref: { id: pattern.pattern_id, version: 1 },
+      model_profile_ref: { id: "cosmora-mars", version: 1 },
+      grant: {
+        project_id: pid,
+        capability_ids: [],
+        tool_ids: [],
+        data_scope_ids: [],
+        object_ids: [],
+        budget: { currency: "USD", money_minor: 0, tokens: 10_000, operations: 0 },
+        delegation_depth: 0,
+        valid_until: new Date(Date.now() + 60_000).toISOString()
+      },
+      memory_scope: { read_mode: "task", source_ids: [], write_back: "result_only" },
+      task_contract: task,
+      start_condition: "Явный запуск",
+      close_conditions: ["Файл сохранён"]
+    });
+  for (const task of ["Собери итог из двух файлов", "Извлеки реквизиты", "Проверь стоимость"])
+    blueprint(task);
+  const instances = new AgentInstanceStore(f.db.sqlite, {
+    delegationValidator: () => ({ allowed: true, reasons: [] })
+  });
+  const teams = new AgentTeamStore(f.db.sqlite, { blueprints, instances });
+  const planned = teams.plan(scoped, pid);
+  const roster = teams.confirm(
+    scoped,
+    pid,
+    planned.items.map(({ instance_id }) => instance_id)
+  );
+  const manager = roster.items.find((item) => item.blueprint.task_contract.startsWith("Собери"))!;
+  const teamRuns = new AgentTeamRunStore(f.db.sqlite, {
+    instances,
+    graph: new TeamGraphAdapter(f.dag, f.store)
+  });
+  const store = new StarsMissionStore(f.db.sqlite);
+  const app = Fastify();
+  const identityFor = (request: { headers: { [key: string]: unknown } }) =>
+    request.headers["x-fixture-owner"]
+      ? { ...scoped, owner_id: "another-owner", actor_id: "another-owner" }
+      : scoped;
+  registerStarsMissionRoutes({
+    app,
+    store,
+    teamRuns,
+    projects: f.projects,
+    dag: f.dag,
+    identityFor
+  });
+  registerWorkDagRoutes({ app, projects: f.projects, coordinator: f.dag, identityFor });
+  try {
+    const base = "/api/v1/stars/missions";
+    type MissionFixture = { id: string; version: number; goal: string };
+    type RunFixture = MissionFixture & {
+      execution: { graph_id: string; manager_node_id: string };
+      runtime: {
+        version: number;
+        status: string;
+        nodes: { id: string; status: string; instance_id: string; attempts: number }[];
+      };
+    };
+    const post = async <T = MissionFixture>(
+      url: string,
+      payload: Record<string, unknown>,
+      status = 200
+    ) => {
+      const response = await app.inject({ method: "POST", url, payload });
+      expect(response.statusCode, response.body).toBe(status);
+      return response.json<T>();
+    };
+    const newMission = async (suffix: string) => {
+      const mission = await post(base, {
+        client_request_id: "fixture-" + suffix,
+        team_scope: pid,
+        goal: "Сравнить предложения"
+      });
+      const url = base + "/" + mission.id;
+      const brief = await post(url + "/events", {
+        type: "brief",
+        goal: mission.goal,
+        expected_version: mission.version
+      });
+      const state = await post(url + "/events", {
+        type: "plan",
+        expected_version: brief.version,
+        agents: [
+          { id: "manager", role: "manager", task: "Итог", context_scopes: [] },
+          { id: "a", role: "executor", task: "Реквизиты", context_scopes: [] },
+          { id: "b", role: "executor", task: "Стоимость", context_scopes: [] }
+        ]
+      });
+      return { url, state };
+    };
+    const { url, state } = await newMission("team");
+    const body = {
+      expected_version: state.version,
+      composition_id: roster.composition_id,
+      manager_instance_id: manager.instance_id
+    };
+    const bound = await post<RunFixture>(url + "/execution", body);
+    expect((await post<RunFixture>(url + "/execution", body)).execution).toEqual(bound.execution);
+    expect(f.dag.list(pid, owner)).toHaveLength(1);
+    const other = await newMission("other");
+    await post(other.url + "/execution", { ...body, expected_version: other.state.version }, 409);
+    await post(
+      url + "/events",
+      {
+        type: "result",
+        expected_version: bound.version,
+        agent_id: "manager",
+        summary: "False result"
+      },
+      409
+    );
+    const denied = await app.inject({ url, headers: { "x-fixture-owner": "foreign" } });
+    expect(denied.statusCode).toBe(404);
+    const { graph_id, manager_node_id } = bound.execution;
+    const dagUrl = `/api/v1/projects/${pid}/work-dags/${graph_id}`;
+    let graph = f.dag.get(graph_id, owner)!;
+    const getManager = () => graph.nodes.find(({ id }) => id === manager_node_id)!;
+    expect(getManager().status).toBe("blocked");
+    expect(getManager().depends_on).toHaveLength(2);
+    expect(f.calls).toHaveLength(0);
+    await post(
+      dagUrl + "/control",
+      { version: graph.version, action: "run_plan", max_model_requests: 9 },
+      409
+    );
+    graph = await post<WorkDag>(dagUrl + "/control", {
+      version: graph.version,
+      action: "run_plan",
+      max_model_requests: 9,
+      acknowledge_cost: true
+    });
+    const tick = async () => {
+      f.dag.advance();
+      for (const child of f.store.pending()) await f.coordinator.execute(child.id, owner);
+      graph = f.dag.get(graph_id, owner)!;
+    };
+    await tick();
+    const failed = graph.nodes.find((node) => node.status === "failed")!;
+    expect(failed.goal).toContain("Извлеки реквизиты");
+    expect(getManager().attempts).toHaveLength(0);
+    const view = (await app.inject(url)).json<RunFixture>();
+    const previous = view.runtime.nodes.find(
+      (node: { id: string }) => node.id === failed.id
+    )!.instance_id;
+    const replace = { node_id: failed.id, expected_instance_id: previous };
+    const replacement = await post<RunFixture>(url + "/execution/replace", replace);
+    const updated = replacement.runtime.nodes.find((node) => node.id === failed.id)!;
+    expect(updated.instance_id).not.toBe(previous);
+    expect(updated.attempts).toBe(1);
+    expect((await post<RunFixture>(url + "/execution/replace", replace)).runtime).toEqual(
+      replacement.runtime
+    );
+    // The node retains its original instructions, dependencies and failed attempt.
+    graph = await post<WorkDag>(dagUrl + "/control", {
+      version: graph.version,
+      action: "retry",
+      node_id: failed.id,
+      acknowledge_cost: true
+    });
+    await tick();
+    graph = await post<WorkDag>(dagUrl + "/control", {
+      version: graph.version,
+      action: "run_plan",
+      max_model_requests: 15,
+      acknowledge_cost: true
+    });
+    for (let i = 0; i < 5 && graph.execution?.status !== "completed"; i++) await tick();
+    expect(graph.execution?.status).toBe("completed");
+    expect(getManager().result?.review?.verdict).toBe("PASS");
+    expect(
+      graph.nodes.every(
+        (node) =>
+          node.attempts.length === (node.id === failed.id ? 2 : 1) && node.artifacts.length === 1
+      )
+    ).toBe(true);
+    const reads = f.calls.filter((call) =>
+      JSON.stringify(call).includes("published_bytes_readback")
+    );
+    expect(reads.length).toBeGreaterThan(0);
+    const saved = (await app.inject(url)).json<RunFixture>();
+    expect(saved.execution).toEqual(bound.execution);
+    expect(
+      saved.runtime.nodes.every((node: { status: string }) => node.status === "completed")
+    ).toBe(true);
+    const result = (await app.inject(dagUrl + "/results")).json<{
+      files: { sha256: string; content: string }[];
+    }>();
+    expect(result.files).toHaveLength(3);
+    for (const artifact of result.files) {
+      expect(artifact.sha256).toBe(createHash("sha256").update(artifact.content).digest("hex"));
+    }
+    const zip = await app.inject(dagUrl + "/results.zip");
+    expect(zip.statusCode).toBe(200);
+    expect(zip.rawPayload.subarray(0, 4)).toEqual(Buffer.from([80, 75, 3, 4]));
+    const another = f.dag.get(f.create().id, owner)!;
+    const second = await newMission("cancel");
+    const extra = blueprint("Проверь сроки");
+    const extraPart = instances.proposeRoot(scoped, {
+      project_id: pid,
+      blueprint_ref: { id: extra.blueprint_id, version: extra.version }
+    });
+    const updatedRoster = teams.confirm(scoped, pid, [
+      manager.instance_id,
+      roster.items.find((item) => item.instance_id !== manager.instance_id)!.instance_id,
+      extraPart.instance_id
+    ]);
+    const active = await post<RunFixture>(second.url + "/execution", {
+      ...body,
+      expected_version: second.state.version,
+      composition_id: updatedRoster.composition_id
+    });
+    const secondGraph = active.execution.graph_id;
+    await post(`/api/v1/projects/${pid}/work-dags/${secondGraph}/control`, {
+      version: active.runtime.version,
+      action: "run_plan",
+      max_model_requests: 9,
+      acknowledge_cost: true
+    });
+    f.dag.advance();
+    const pending = f.dag.get(secondGraph, owner)!;
+    expect(pending.nodes.some((node) => node.status === "running")).toBe(true);
+    const callsBeforeCancel = f.calls.length;
+    const cancel = { expected_version: pending.version };
+    const cancelled = await post<RunFixture>(second.url + "/execution/cancel", cancel);
+    expect(
+      cancelled.runtime.nodes.every((node: { status: string }) => node.status === "cancelled")
+    ).toBe(true);
+    expect((await post<RunFixture>(second.url + "/execution/cancel", cancel)).runtime).toEqual(
+      cancelled.runtime
+    );
+    f.dag.advance();
+    expect(f.store.pending()).toHaveLength(0);
+    expect(f.calls).toHaveLength(callsBeforeCancel);
+    expect(f.dag.get(another.id, owner)).toEqual(another);
+  } finally {
+    await app.close();
+  }
+});
 
 describe("Work priorities and deadlines", () => {
   it("selects ready steps by priority after explicit launch, without bypassing dependencies", async () => {
@@ -375,6 +680,151 @@ describe("executable durable Work DAG", () => {
     expect(graph.nodes[1]?.status).toBe("completed");
     expect(f.dag.get(other.id, owner)?.execution?.status).toBe("running");
   });
+  it("keeps completed attempt timings stable across reads and recovery replay", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-11-24T09:00:00Z"));
+      const f = await fixture();
+      const plan = f.create();
+      const queued = f.dag.control(plan.id, owner, {
+        version: plan.version,
+        action: "run",
+        node_id: "brief"
+      });
+      const attempt = queued.nodes[0]!.attempts[0]!;
+      expect(queued.nodes[0]!.result?.timing).toBeUndefined();
+      expect(f.store.get(attempt.work_id, owner)?.queued_since).toBe("2026-11-24T09:00:00.000Z");
+      vi.setSystemTime(new Date("2026-11-24T09:00:00.250Z"));
+      const pending = f.store.get(attempt.work_id, owner)!;
+      const paused = f.coordinator.control(pending.id, owner, pending.version, "pause")!;
+      expect(paused.measured_timing?.queue_ms).toBe(250);
+      expect(paused.queued_since).toBeUndefined();
+      vi.setSystemTime(new Date("2026-11-24T09:00:01.000Z"));
+      f.coordinator.control(paused.id, owner, paused.version, "resume");
+      vi.setSystemTime(new Date("2026-11-24T09:00:02.000Z"));
+      await f.coordinator.execute(attempt.work_id, owner);
+      expect(f.store.get(attempt.work_id, owner)?.error_code).toBeNull();
+      const done = f.dag.get(plan.id, owner)!;
+      const measured = done.nodes[0]!.result?.timing;
+      expect(measured).toEqual({
+        work_id: attempt.work_id,
+        attempt: 1,
+        queue_ms: 1250,
+        model_ms: 0,
+        pause_ms: 750,
+        tool_ms: expect.any(Number) as number
+      });
+      expect(measured?.tool_ms).toBeGreaterThan(0);
+      expect(done.nodes[1]!.result?.timing).toBeUndefined();
+      expect(f.dag.get(plan.id, "foreign-owner")).toBeNull();
+      const before = f.calls.length;
+      vi.setSystemTime(new Date("2026-11-24T09:05:00Z"));
+      expect(f.dag.get(plan.id, owner)).toEqual(done);
+      await f.coordinator.execute(attempt.work_id, owner);
+      expect(f.dag.get(plan.id, owner)).toEqual(done);
+      expect(f.calls).toHaveLength(before);
+      // Simulate an uncertain publication checkpoint with an existing successful
+      // GuardedToolRuntime operation. Replayed bytes are not a fresh tool interval.
+      const prior = f.store.get(attempt.work_id, owner)!;
+      delete prior.measured_timing;
+      f.store.save({ ...prior, stage: "publish", status: "queued" });
+      await f.coordinator.execute(attempt.work_id, owner);
+      expect(f.store.get(attempt.work_id, owner)?.measured_timing?.tool_ms).toBeUndefined();
+      expect(f.store.runtime.artifacts(plan.project_id, owner, attempt.work_id)).toHaveLength(1);
+      expect(f.calls).toHaveLength(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("separates completed model calls, plan approval, effective pause and queue time across a restart", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const start = Date.parse("2026-11-24T10:00:00Z");
+      const at = (offset: number) => vi.setSystemTime(start + offset);
+      at(0);
+      const f = await fixture({
+        onCall: () => {
+          vi.setSystemTime(Date.now() + 400);
+          return Promise.resolve();
+        },
+        output: (request) =>
+          request.task_type === "manager_work_plan"
+            ? {
+                summary: "Requires owner approval",
+                instructions: "Prepare the file",
+                complexity: "complex",
+                needs_critic: true,
+                requires_external_actions: false
+              }
+            : undefined
+      });
+      const graph = f.create();
+      const queued = f.dag.control(graph.id, owner, {
+        version: graph.version,
+        action: "run",
+        node_id: "brief"
+      });
+      const id = queued.nodes[0]!.attempts[0]!.work_id;
+      at(250);
+      await f.coordinator.execute(id, owner);
+
+      const waiting = f.dag.get(graph.id, owner)!;
+      expect(waiting.nodes[0]!.blocked_reason).toBe("AWAITING_APPROVAL");
+      expect(waiting.nodes[0]!.result?.timing).toEqual({
+        work_id: id,
+        attempt: 1,
+        queue_ms: 250,
+        model_ms: 400
+      });
+      expect(f.calls).toHaveLength(1);
+
+      // A new coordinator sees the same open marker from SQLite. A read does
+      // not count an unfinished interval, even at a much later wall clock.
+      const restarted = new ManagerWorkCoordinator(f.deps);
+      at(2650);
+      expect(restarted.dag.get(graph.id, owner)).toEqual(waiting);
+      restarted.dag.control(graph.id, owner, {
+        version: waiting.version,
+        action: "approve_step",
+        node_id: "brief"
+      });
+      at(2900);
+      const admitted = f.store.get(id, owner)!;
+      const paused = restarted.control(id, owner, admitted.version, "pause")!;
+      expect(paused.measured_timing).toEqual({
+        queue_ms: 500,
+        model_ms: 400,
+        await_owner_ms: 2000
+      });
+      at(4000);
+      const stillPaused = restarted.control(id, owner, paused.version, "pause")!;
+      expect(stillPaused.paused_since).toBe(paused.paused_since);
+      expect(stillPaused.measured_timing).toEqual(paused.measured_timing);
+      at(4500);
+      restarted.control(id, owner, stillPaused.version, "resume");
+      at(4750);
+      await restarted.execute(id, owner);
+      expect(f.store.get(id, owner)?.error_code).toBeNull();
+      const finished = restarted.dag.get(graph.id, owner)!;
+      expect(finished.nodes[0]!.status).toBe("completed");
+      expect(finished.nodes[0]!.result?.timing).toEqual({
+        work_id: id,
+        attempt: 1,
+        queue_ms: 750,
+        model_ms: 1200,
+        pause_ms: 1600,
+        await_owner_ms: 2000,
+        tool_ms: expect.any(Number) as number
+      });
+      expect(f.calls).toHaveLength(3);
+      expect(finished.nodes[1]!.result?.timing).toBeUndefined();
+      expect(restarted.dag.get(graph.id, owner)).toEqual(finished);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cancels a queued step while the project is paused without resuming or invoking a model", async () => {
     const f = await fixture();
     let graph = f.create();
@@ -517,6 +967,53 @@ describe("executable durable Work DAG", () => {
     expect(graph.execution?.status).toBe("failed");
     expect(graph.nodes[2]?.attempts).toHaveLength(0);
     expect(f.calls).toHaveLength(0);
+  });
+  it("uses the URL project boundary before reconciling an observed child completion", async () => {
+    const f = await fixture();
+    const graph = f.create();
+    const admitted = f.dag.control(graph.id, owner, {
+      version: graph.version,
+      action: "run",
+      node_id: "brief"
+    });
+    const childId = admitted.nodes[0]!.attempts[0]!.work_id;
+    await f.coordinator.execute(childId, owner);
+    expect(f.store.get(childId, owner)?.status).toBe("completed");
+    const before = f.store.dag.get(graph.id, owner)!;
+    expect(before.nodes[0]!.status).toBe("running");
+    const other = f.projects.createProject("Other owned project", "other-request", owner).project;
+    const app = buildApp({
+      config: f.config,
+      database: f.db,
+      projectStore: f.projects,
+      managerWorkStore: f.store,
+      projectAutomationStore: new ProjectAutomationStore(f.db.sqlite),
+      managerWorkCoordinator: f.coordinator
+    });
+    try {
+      const scopes = ["/work-dags/", "/automation/missions/"];
+      for (const scope of scopes) {
+        const denied = await app.inject({
+          url: `/api/v1/projects/${other.id}${scope}${graph.id}`
+        });
+        expect(denied.statusCode).toBe(404);
+        expect(denied.json()).toEqual({
+          error: scope === "/work-dags/" ? "DAG_NOT_FOUND" : "AUTOMATION_NOT_FOUND"
+        });
+        expect(f.store.dag.get(graph.id, owner)).toEqual(before);
+      }
+      const allowed = await app.inject({
+        url: `/api/v1/projects/${f.project.id}/work-dags/${graph.id}`
+      });
+      expect(allowed.statusCode).toBe(200);
+      expect(allowed.headers["cache-control"]).toBe("private, no-store");
+      const after = allowed.json<WorkDag>();
+      expect(after.nodes[0]!.status).toBe("completed");
+      expect(after.version).toBe(before.version + 1);
+      expect(f.store.dag.get(graph.id, owner)).toEqual(after);
+    } finally {
+      await app.close();
+    }
   });
   it("protects step cancellation with owner scope, version, terminal/archive and privacy checks", async () => {
     const f = await fixture();
@@ -921,6 +1418,58 @@ describe("executable durable Work DAG", () => {
     for (const child of f.store.pending()) await f.coordinator.execute(child.id, owner);
     return f.dag.get(id, owner)!;
   }
+  it("runs two parts of an existing Agent Studio team through Work and exports both verified files", async () => {
+    const f = await fixture();
+    const adapter = new TeamGraphAdapter(f.dag, f.store);
+    const input = {
+      ownerId: owner,
+      actorId: owner,
+      projectId: f.project.id,
+      compositionId: "fixture-team",
+      parts: nodes.slice(0, 2).map((node) => ({
+        instanceId: "instance-" + node.id,
+        nodeId: node.id,
+        title: node.title,
+        goal: node.goal
+      }))
+    };
+    const { graphId } = adapter.createOrGet(input);
+    expect(adapter.createOrGet(input).graphId).toBe(graphId);
+    expect(f.calls).toHaveLength(0);
+    arm(f, f.dag.get(graphId, owner)!, 6);
+    await autoTick(f, graphId);
+    await autoTick(f, graphId);
+    const parts = adapter.nodesOf(graphId, owner, f.project.id);
+    expect(parts.map(({ id, status }) => ({ id, status }))).toEqual(
+      input.parts.map(({ nodeId }) => ({ id: nodeId, status: "completed" }))
+    );
+    expect(parts.every(({ workId }) => typeof workId === "string")).toBe(true);
+    expect(adapter.nodesOf(graphId, owner, "another-project")).toEqual([]);
+    const app = buildApp({
+      config: f.config,
+      database: f.db,
+      projectStore: f.projects,
+      managerWorkStore: f.store,
+      managerWorkCoordinator: f.coordinator
+    });
+    try {
+      const base = "/api/v1/projects/" + f.project.id + "/work-dags/" + graphId;
+      const response = await app.inject({ url: base + "/results" });
+      expect(response.statusCode).toBe(200);
+      const result = response.json<{
+        files: { node_id: string; content: string; sha256: string }[];
+      }>();
+      expect(result.files.map(({ node_id }) => node_id).sort()).toEqual(["brief", "document"]);
+      for (const file of result.files)
+        expect(createHash("sha256").update(file.content).digest("hex")).toBe(file.sha256);
+      const archive = await app.inject({ url: base + "/results.zip" });
+      expect(archive.statusCode).toBe(200);
+      expect(archive.rawPayload.readUInt32LE(0)).toBe(0x04034b50);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("automatically follows dependencies, enforces requested Critic review and exports exact completed results", async () => {
     const f = await fixture();
     let graph = f.dag.create(f.project.id, owner, owner, {
@@ -1098,6 +1647,119 @@ describe("executable durable Work DAG", () => {
     expect(graph.usage?.model_requests).toBe(6);
     expect(graph.nodes.map((node) => node.attempts.length)).toEqual([1, 1, 1]);
   });
+  it("corrects a rejected result once, rechecks it, then runs the dependent goal", async () => {
+    let reviews = 0;
+    const repairReason = "Добавьте обязательный итог по сумме 19 700.";
+    const f = await fixture({
+      output: (request) =>
+        request.task_type === "manager_work_review" && ++reviews === 1
+          ? { verdict: "FAIL", reason: repairReason }
+          : request.task_type === "manager_work_draft" && reviews > 0
+            ? { files: [{ name: "result.md", content: "Итог: 19 700" }] }
+            : undefined
+    });
+    let graph = f.dag.create(f.project.id, owner, owner, {
+      client_request_id: "adaptive-plan",
+      title: "Проверенное предложение",
+      nodes: nodes.slice(0, 2)
+    });
+    const settings = { action: "run_plan", acknowledge_cost: true, auto_repair: true } as const;
+    expect(() => f.dag.control(graph.id, owner, { version: graph.version, ...settings })).toThrow(
+      "INVALID_PLAN_BUDGET"
+    );
+    graph = f.dag.control(graph.id, owner, {
+      version: graph.version,
+      ...settings,
+      max_model_requests: 9
+    });
+    graph = await autoTick(f, graph.id);
+    expect(graph.execution).toMatchObject({ status: "running", reason: "REPAIR_PENDING" });
+    expect(graph.nodes[1]!.attempts).toHaveLength(0);
+    expect(f.dag.results(graph.id, owner).files).toEqual([]);
+
+    f.dag.get(graph.id, owner);
+    expect(f.calls).toHaveLength(3);
+    expect(f.store.pending()).toHaveLength(0);
+    f.dag.advance();
+    f.dag.advance();
+    graph = f.dag.get(graph.id, owner)!;
+    expect(graph.nodes[0]!.attempts[1]?.repair).toEqual({
+      rejected_attempt: 1,
+      reason: repairReason
+    });
+    expect(f.store.pending()).toHaveLength(1);
+    expect(graph.events.some((event) => event.message.includes("Добавлено исправление"))).toBe(
+      true
+    );
+
+    graph = await autoTick(f, graph.id);
+    expect(graph.nodes[0]!.status).toBe("completed");
+    expect(graph.nodes[0]!.result?.review?.verdict).toBe("PASS");
+    expect(f.calls[3]?.messages.at(-1)?.content).toContain(repairReason);
+    expect(f.calls).toHaveLength(6);
+    graph = await autoTick(f, graph.id);
+    expect(graph.execution?.status).toBe("completed");
+    expect(graph.usage?.model_requests).toBe(9);
+    expect(graph.nodes.map((node) => node.attempts.length)).toEqual([2, 1]);
+    expect(f.dag.results(graph.id, owner).files).toHaveLength(2);
+    expect(JSON.stringify(f.dag.results(graph.id, owner).files)).toContain("Итог: 19 700");
+  });
+
+  it("holds a repair at the budget boundary and stops after a second rejection", async () => {
+    const f = await fixture({
+      output: (request) =>
+        request.task_type === "manager_work_review"
+          ? { verdict: "FAIL", reason: "Отклонено в фикстуре" }
+          : undefined
+    });
+    const armRepair = (graph: WorkDag, limit: number) =>
+      f.dag.control(graph.id, owner, {
+        version: graph.version,
+        action: "run_plan",
+        acknowledge_cost: true,
+        auto_repair: true,
+        max_model_requests: limit
+      });
+    let graph = armRepair(f.create(), 3);
+    graph = await autoTick(f, graph.id);
+    graph = await autoTick(f, graph.id);
+    expect(graph.execution).toMatchObject({ status: "stopped", reason: "PLAN_REQUEST_LIMIT" });
+    expect(graph.nodes[0]!.attempts).toHaveLength(1);
+    expect(f.calls).toHaveLength(3);
+    expect(() => armRepair(graph, 5)).toThrow("PLAN_REQUEST_LIMIT");
+    graph = armRepair(graph, 12);
+    graph = await autoTick(f, graph.id);
+    graph = await autoTick(f, graph.id);
+    expect(graph.execution).toMatchObject({ status: "failed", reason: "STEP_FAILED" });
+    expect(graph.nodes.map((node) => node.attempts.length)).toEqual([2, 0, 0]);
+    expect(f.calls).toHaveLength(6);
+    expect(f.dag.results(graph.id, owner).files).toEqual([]);
+  });
+
+  it("does not launch a pending repair after the owner stops automation", async () => {
+    const f = await fixture({
+      output: (request) =>
+        request.task_type === "manager_work_review"
+          ? { verdict: "FAIL", reason: "Нужно дополнить результат" }
+          : undefined
+    });
+    let graph = f.create();
+    graph = f.dag.control(graph.id, owner, {
+      version: graph.version,
+      action: "run_plan",
+      acknowledge_cost: true,
+      auto_repair: true,
+      max_model_requests: 12
+    });
+    graph = await autoTick(f, graph.id);
+    expect(graph.execution?.reason).toBe("REPAIR_PENDING");
+    graph = f.dag.control(graph.id, owner, { version: graph.version, action: "stop_plan" });
+    graph = await autoTick(f, graph.id);
+    expect(graph.execution?.reason).toBe("STOPPED_BY_OWNER");
+    expect(graph.nodes[0]!.attempts).toHaveLength(1);
+    expect(f.calls).toHaveLength(3);
+  });
+
   it("never retries a failed model step or starts an independent step behind it", async () => {
     let fail = true;
     const f = await fixture({
@@ -1249,6 +1911,159 @@ describe("executable durable Work DAG", () => {
     expect(archive.includes(Buffer.from("steps/01/001-result.md"))).toBe(true);
     expect(archive.includes(Buffer.from("steps/02/002-result.md"))).toBe(true);
     expect(f.calls).toHaveLength(4);
+  });
+
+  // Stage-three instruction, item 2: one dataset, one coherent journey through
+  // normal launch, pause, restart, explicit retry and honest partial export.
+  // Cancellation is terminal and retry needs a failed step, so those two are a
+  // short separate branch on the same fixture (below), not a forced fake state.
+  it("walks one material set through launch, pause, restart, explicit retry and an honest partial archive", async () => {
+    const f = await fixture();
+    const materials = f.projects.setMaterials(f.project.id, owner, {
+      version: 0,
+      instructions: "Original project brief",
+      attachments: [{ name: "source.txt", content: "Original source evidence" }]
+    })!;
+    let graph = f.dag.create(f.project.id, owner, owner, {
+      client_request_id: "stage3-one-dataset",
+      title: "Stage-three coherent plan",
+      nodes: nodes.slice(0, 2).map((node) => ({ ...node, requires_critic: true }))
+    });
+    // Owner must explicitly accept the cost before any dispatcher runs.
+    expect(() =>
+      f.dag.control(graph.id, owner, {
+        version: graph.version,
+        action: "run_plan",
+        max_model_requests: 9
+      })
+    ).toThrow("EXPLICIT_RETRY_REQUIRED");
+    graph = arm(f, graph, 9);
+
+    // Normal launch: the first wave completes the brief and admits the dependent
+    // document child into the queue, but does not run it yet (cap = 1).
+    graph = await autoTick(f, graph.id);
+    expect(graph.nodes.map((node) => node.status)).toEqual(["completed", "pending"]);
+    const briefArtifact = graph.nodes[0]!.artifacts[0]!;
+    for (const call of f.calls) {
+      expect(call.messages[1]!.content).toContain("Original project brief");
+      expect(call.messages[1]!.content).toContain("Original source evidence");
+    }
+
+    // Honest partial export BEFORE the plan finishes: only the completed brief,
+    // with complete:false and an accurate completed_steps counter.
+    const partial = f.dag.resultsArchive(graph.id, owner);
+    expect(partial.readUInt32LE(0)).toBe(0x04034b50);
+    expect(partial.includes(Buffer.from('"complete": false'))).toBe(true);
+    expect(partial.includes(Buffer.from('"completed_steps": 1'))).toBe(true);
+    expect(partial.includes(Buffer.from("steps/01/001-result.md"))).toBe(true);
+    expect(partial.includes(Buffer.from("steps/02/002-result.md"))).toBe(false);
+    const partialJson = await (async () => {
+      const app = buildApp({
+        config: f.config,
+        database: f.db,
+        projectStore: f.projects,
+        managerWorkStore: f.store,
+        managerWorkCoordinator: f.coordinator
+      });
+      try {
+        const base = "/api/v1/projects/" + f.project.id + "/work-dags/" + graph.id;
+        const response = await app.inject({ url: base + "/results" });
+        expect(response.statusCode).toBe(200);
+        return response.json<{ files: { content: string; sha256: string }[] }>();
+      } finally {
+        await app.close();
+      }
+    })();
+    expect(partialJson.files).toHaveLength(1);
+    for (const file of partialJson.files)
+      expect(createHash("sha256").update(file.content).digest("hex")).toBe(file.sha256);
+
+    // Pause is a real project-mode transition; the admitted dependent child is
+    // held, no new model call is made while paused.
+    const callsBeforePause = f.calls.length;
+    graph = f.dag.control(graph.id, owner, { version: graph.version, action: "pause" });
+    expect(graph.mode).toBe("paused");
+    expect(f.calls).toHaveLength(callsBeforePause);
+    graph = f.dag.control(graph.id, owner, { version: graph.version, action: "resume" });
+    expect(graph.mode).toBe("active");
+
+    // Restart: a fresh coordinator reads the durable checkpoint, refuses to
+    // auto-resume and preserves the already completed brief (no replay).
+    f.dag.advance();
+    const queued = f.store.pending()[0]!;
+    expect(queued.dag_binding?.node_id).toBe("document");
+    const restarted = new ManagerWorkCoordinator(f.deps);
+    restarted.dag.recoverAutomation();
+    restarted.dag.advance();
+    graph = restarted.dag.get(graph.id, owner)!;
+    expect(graph.execution).toMatchObject({ status: "paused", reason: "RESTART_REQUIRES_RESUME" });
+    expect(graph.nodes[1]).toMatchObject({ status: "blocked", blocked_reason: "PAUSED" });
+    const callsBeforeResume = f.calls.length;
+    await restarted.execute(queued.id, owner);
+    expect(f.calls).toHaveLength(callsBeforeResume); // no generation without explicit consent
+    expect(restarted.dag.results(graph.id, owner).files.map((file) => file.id)).toEqual([
+      briefArtifact.id
+    ]);
+
+    // Explicit retry/continuation of the dependent step: same attempt, original
+    // materials, real dependency file content, no regenerated brief.
+    graph = restarted.dag.control(graph.id, owner, {
+      version: graph.version,
+      action: "resume_step",
+      node_id: "document"
+    });
+    await restarted.execute(queued.id, owner);
+    graph = restarted.dag.get(graph.id, owner)!;
+    expect(graph.nodes[1]!.status).toBe("completed");
+    expect(graph.nodes[1]!.attempts.map((attempt) => attempt.work_id)).toEqual([queued.id]);
+    expect(graph.nodes[0]!.artifacts[0]!.sha256).toBe(briefArtifact.sha256);
+    expect(f.calls.at(-1)!.messages[1]!.content).toContain("Dependency evidence in a real file");
+    expect(f.calls.at(-1)!.messages[1]!.content).toContain("Original source evidence");
+    expect(f.calls.at(-1)!.messages[1]!.content).not.toContain("Revised project brief");
+    const full = restarted.dag.resultsArchive(graph.id, owner);
+    expect(full.includes(Buffer.from('"complete": true'))).toBe(true);
+    expect(full.includes(Buffer.from('"completed_steps": 2'))).toBe(true);
+    expect(full.includes(Buffer.from("steps/02/002-result.md"))).toBe(true);
+
+    // Materials were edited mid-flight; the dependent step still used the
+    // original snapshot pinned to the plan, never the revised text.
+    f.projects.setMaterials(f.project.id, owner, {
+      version: materials.version,
+      instructions: "Revised project brief",
+      attachments: [{ name: "source.txt", content: "Revised source evidence" }]
+    });
+    for (const call of f.calls) {
+      expect(call.messages[1]!.content).not.toContain("Revised project brief");
+      expect(call.messages[1]!.content).not.toContain("Revised source evidence");
+    }
+  });
+
+  // Cancellation is a terminal branch of the same dataset: it must not invoke a
+  // paid dispatcher, must keep the completed sibling result and must refuse an
+  // implicit retry (EXPLICIT_RETRY_REQUIRED).
+  it("keeps the one-dataset journey honest for the cancellation branch", async () => {
+    const f = await fixture();
+    let graph = await f.execute(f.create(), "independent");
+    const preserved = structuredClone(graph.nodes[2]);
+    graph = arm(f, graph);
+    const calls = f.calls.length;
+    graph = f.dag.control(graph.id, owner, {
+      version: graph.version,
+      action: "cancel_step",
+      node_id: "brief"
+    });
+    expect(graph.execution).toMatchObject({ status: "stopped", reason: "STEP_CANCELLED_BY_OWNER" });
+    expect(graph.nodes.map((node) => node.status)).toEqual(["cancelled", "blocked", "completed"]);
+    expect(graph.nodes[2]).toEqual(preserved);
+    expect(f.calls).toHaveLength(calls);
+    expect(() =>
+      f.dag.control(graph.id, owner, {
+        version: graph.version,
+        action: "retry",
+        node_id: "brief",
+        acknowledge_cost: true
+      })
+    ).toThrow("EXPLICIT_RETRY_REQUIRED");
   });
 
   it("invalidates autostart consent when an unstarted goal is edited while paused", async () => {
@@ -1415,6 +2230,9 @@ describe("executable durable Work DAG", () => {
     const successfulId = g.nodes[2]!.attempts[0]!.work_id;
     g = await f.execute(g, "brief");
     expect(g.nodes[0]!.status).toBe("failed");
+    expect(g.nodes[0]!.result?.timing?.attempt).toBe(1);
+    expect(g.nodes[0]!.result?.timing?.tool_ms).toBeUndefined();
+    expect(g.nodes[0]!.result?.timing?.model_ms).toBeUndefined();
     expect(g.nodes[1]!.status).toBe("blocked");
     expect(f.calls).toHaveLength(3);
     f.dag.reconcileAll();
@@ -1441,6 +2259,8 @@ describe("executable durable Work DAG", () => {
     g = f.dag.get(g.id, owner)!;
     expect(g.nodes[0]!.status).toBe("completed");
     expect(g.nodes[0]!.attempts).toHaveLength(2);
+    expect(g.nodes[0]!.result?.timing?.attempt).toBe(2);
+    expect(g.nodes[0]!.result?.timing?.work_id).toBe(g.nodes[0]!.attempts[1]!.work_id);
     expect(g.nodes[2]!.attempts[0]!.work_id).toBe(successfulId);
     expect(g.nodes[2]!.attempts).toHaveLength(1);
     expect(f.calls).toHaveLength(5);
@@ -1998,5 +2818,189 @@ describe("executable durable Work DAG", () => {
       // The dependent step is still pending until the next wave reconciles it.
       expect(f.dag.get(graph.id, owner)!.nodes[1]!.attempts).toHaveLength(0);
     });
+
+    it("koswork lifecycle: materials -> plan -> approval -> dependent steps -> verified download, including pause/restart/lost start response", async () => {
+      const exactReport =
+        "# Сверка заказа 00123\nQ1=19700, Q2=1300, итого 21000 [S1]\nИсточник: values.csv, anchor.txt";
+      const materials = {
+        version: 0,
+        instructions:
+          "Сложить Q1 и Q2 по строке 00123. Использовать только загруженные исходники и якорную проверку.",
+        attachments: [
+          { name: "values.csv", content: "ID,Q1,Q2\n00123,19700,1300\n" },
+          { name: "anchor.txt", content: "Якорь: 00123 = 21000." }
+        ]
+      };
+      const f = await fixture({
+        maxConcurrentWork: 1,
+        output: (request) => {
+          if (request.task_type === "manager_work_plan")
+            return {
+              summary: "Проверить расчёт 19700+1300 и подготовить отчёт",
+              instructions: "Использовать values.csv и anchor.txt",
+              complexity: "simple",
+              needs_critic: false,
+              requires_external_actions: false
+            };
+          if (request.task_type === "manager_work_review")
+            return { verdict: "PASS", reason: "Проверено по якорю" };
+          return { files: [{ name: "report.md", content: exactReport }] };
+        }
+      });
+      f.projects.setMaterials(f.project.id, owner, materials);
+
+      const planNodes: WorkDagNodeInput[] = [
+        {
+          id: "read",
+          title: "Прочитать значения",
+          goal: "Прочитать values.csv и anchor.txt",
+          depends_on: []
+        },
+        {
+          id: "sum",
+          title: "Сложить Q1 и Q2",
+          goal: "Проверить 19700+1300=21000",
+          depends_on: ["read"]
+        },
+        {
+          id: "report",
+          title: "Подготовить отчёт",
+          goal: "Собрать отчёт с источниками S1",
+          depends_on: ["sum"]
+        }
+      ];
+
+      // 1) Входные материалы и план: без одобрения ни один dispatch не запускается.
+      let graph = f.dag.create(f.project.id, owner, owner, {
+        client_request_id: "koswork-lifecycle-v1",
+        title: "Сверка заказа 00123",
+        nodes: planNodes
+      });
+      expect(() =>
+        f.dag.control(graph.id, owner, {
+          version: graph.version,
+          action: "run_plan",
+          max_model_requests: 9
+        })
+      ).toThrow("EXPLICIT_RETRY_REQUIRED");
+      const callsBeforeApproval = f.calls.length;
+      graph = arm(f, graph, 9);
+      expect(f.calls).toHaveLength(callsBeforeApproval);
+      // Потеря ответа при старте: повтор того же управления на старой версии
+      // должен быть отклонён, а не создавать второе разрешение/запуск.
+      expect(() =>
+        f.dag.control(graph.id, owner, {
+          version: graph.version - 1,
+          action: "run_plan",
+          acknowledge_cost: true,
+          max_model_requests: 9
+        })
+      ).toThrow("STALE_DAG");
+
+      // 2) Первый зависимый шаг завершён, materials pinned в исходном снимке.
+      graph = await autoTick(f, graph.id);
+      expect(graph.nodes.map((node) => node.status)).toEqual(["completed", "pending", "blocked"]);
+      const firstArtifact = graph.nodes[0]!.artifacts[0]!;
+      for (const call of f.calls) expect(call.messages[1]!.content).toContain("ID,Q1,Q2");
+
+      // 3) Пауза: очередь держится, модель не вызывается.
+      const callsBeforePause = f.calls.length;
+      graph = f.dag.control(graph.id, owner, { version: graph.version, action: "pause" });
+      expect(graph.mode).toBe("paused");
+      expect(f.calls).toHaveLength(callsBeforePause);
+      graph = f.dag.control(graph.id, owner, { version: graph.version, action: "resume" });
+
+      // 4) Потеря ответа при старте + рестарт API: нapproved/duplicate dispatch.
+      f.dag.advance();
+      const admitted = f.store.pending()[0]!;
+      expect(admitted.dag_binding?.node_id).toBe("sum");
+      const callsBeforeRestart = f.calls.length;
+      const restarted = new ManagerWorkCoordinator(f.deps);
+      // Имитация потери ответа: повторный вызов recover/advance с тем же чекпоинтом.
+      restarted.dag.recoverAutomation();
+      restarted.dag.advance();
+      restarted.dag.recoverAutomation();
+      restarted.dag.advance();
+      graph = restarted.dag.get(graph.id, owner)!;
+      expect(graph.execution).toMatchObject({
+        status: "paused",
+        reason: "RESTART_REQUIRES_RESUME"
+      });
+      expect(graph.nodes[0]!.artifacts[0]!.sha256).toBe(firstArtifact.sha256);
+      // Потеря ответа/двойной recover не создали вторую очередь и не дублировали
+      // разрешение: ровно один ожидающий child и одно событие разрешения.
+      expect(
+        f.store
+          .list(f.project.id, owner)
+          .filter((item) => item.dag_binding?.node_id === "sum" && item.status !== "completed")
+          .map((item) => item.id)
+      ).toEqual([admitted.id]);
+      expect(
+        graph.events.filter((event) => event.message.includes("разрешил выполнение плана"))
+      ).toHaveLength(1);
+      await restarted.execute(admitted.id, owner);
+      expect(f.calls).toHaveLength(callsBeforeRestart); // без явного разрешения модель не зовётся
+
+      // 5) Явное продолжение: тот же attempt, без повторного admission.
+      graph = restarted.dag.control(graph.id, owner, {
+        version: graph.version,
+        action: "resume_step",
+        node_id: "sum"
+      });
+      await restarted.execute(admitted.id, owner);
+      graph = await autoTick(f, graph.id);
+      // After a restart the plan stays paused; one explicit continuation covers
+      // the rest of the wave. It does not re-plan or re-admit finished steps.
+      graph = restarted.dag.control(graph.id, owner, {
+        version: restarted.dag.get(graph.id, owner)!.version,
+        action: "run_plan",
+        acknowledge_cost: true,
+        max_model_requests: 9
+      });
+      expect(graph.execution).toMatchObject({ status: "running" });
+      // The third step is admitted only after the second one is terminal.
+      restarted.dag.advance();
+      for (const child of f.store.pending()) await restarted.execute(child.id, owner);
+      graph = restarted.dag.get(graph.id, owner)!;
+      expect(graph.nodes.map((node) => node.status)).toEqual([
+        "completed",
+        "completed",
+        "completed"
+      ]);
+      expect(graph.nodes[1]!.attempts.map((attempt) => attempt.work_id)).toEqual([admitted.id]);
+      expect(graph.nodes[0]!.artifacts[0]!.sha256).toBe(firstArtifact.sha256);
+      expect(f.calls.at(-1)!.messages[1]!.content).toContain("anchor.txt");
+      expect(f.calls.at(-1)!.messages[1]!.content).not.toContain("Revised");
+
+      // 6) Проверка содержимого и скачивание: байты совпадают с сохранённым артефактом.
+      const results = restarted.dag.results(graph.id, owner).files;
+      expect(results).toHaveLength(3);
+      const report = results.find((file) => file.name === "report.md")!;
+      expect(report.content).toContain("19700");
+      expect(report.content).toContain("1300");
+      expect(report.content).toContain("21000 [S1]");
+      expect(createHash("sha256").update(Buffer.from(report.content)).digest("hex")).toBe(
+        report.sha256
+      );
+      const storedArchive = restarted.dag.resultsArchive(graph.id, owner);
+      expect(storedArchive.includes(Buffer.from(exactReport))).toBe(true);
+      expect(storedArchive.includes(Buffer.from('"complete": true'))).toBe(true);
+
+      const app = buildApp({
+        config: f.config,
+        database: f.db,
+        projectStore: f.projects,
+        managerWorkStore: f.store,
+        managerWorkCoordinator: restarted
+      });
+      try {
+        const base = "/api/v1/projects/" + f.project.id + "/work-dags/" + graph.id;
+        const downloaded = await app.inject({ url: base + "/results.zip" });
+        expect(downloaded.statusCode).toBe(200);
+        expect(Buffer.from(downloaded.rawPayload)).toEqual(storedArchive);
+      } finally {
+        await app.close();
+      }
+    }, 60_000);
   });
 });

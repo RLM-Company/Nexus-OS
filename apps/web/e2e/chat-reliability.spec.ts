@@ -89,23 +89,27 @@ test("restores text and files after closing the tab, isolates chats, removes and
   page,
   context,
   request
-}, testInfo) => {
+}) => {
+  // This case needs an idle chat, not successful seed generation. Use the held
+  // fixture and confirm owner cancellation before exercising draft persistence.
   const response = await request.post("/api/v1/chats", {
-    data: { initial_message: "Чат для черновика", client_message_id: crypto.randomUUID() }
+    data: {
+      initial_message: "Останови этот тестовый запуск",
+      client_message_id: crypto.randomUUID()
+    }
   });
-  const { chat } = (await response.json()) as { chat: { id: string } };
-  await expect
-    .poll(async () => {
-      const detail = await request.get(`/api/v1/chats/${chat.id}`);
-      if (!detail.ok()) return false;
-      const { messages } = (await detail.json()) as {
-        messages: { role: string; status: string }[];
-      };
-      return messages.some(
-        (message) => message.role === "assistant" && message.status === "completed"
-      );
-    })
-    .toBe(true);
+  expect(response.status()).toBe(201);
+  const { chat, run_id } = (await response.json()) as { chat: { id: string }; run_id: string };
+  const cancelled = await request.post(`/api/v1/chat-runs/${run_id}/cancel`);
+  expect(cancelled.status()).toBe(200);
+  expect(await cancelled.json()).toEqual({ run_id, status: "cancelled" });
+  const seed = await request.get(`/api/v1/chats/${chat.id}`);
+  expect(seed.ok()).toBe(true);
+  expect((await seed.json()).messages).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ role: "assistant", run_id, status: "cancelled" })
+    ])
+  );
   await page.goto(`/?chat=${chat.id}`);
   const editor = page.getByRole("textbox", { name: "Сообщение Kosmora" });
   await editor.fill("Несохранённый текст");
@@ -147,49 +151,20 @@ test("restores text and files after closing the tab, isolates chats, removes and
     accepted.ok(),
     `HTTP ${accepted.status()}: ${acceptedBody.error?.code ?? "accepted"}`
   ).toBe(true);
-  try {
-    await expect(reopened.getByRole("status")).toHaveText(/Ответ получен/);
-  } catch (error) {
-    // Preserve the original assertion even if diagnostic retrieval itself fails.
-    await request
-      .get(`/api/v1/chats/${chat.id}`, { timeout: 3000 })
-      .then(async (detail) => {
-        const body = await detail.json();
-        await testInfo.attach("draft-chat-terminal-state", {
-          body: JSON.stringify(
-            {
-              status: detail.status(),
-              messages: body.messages?.map(
-                (message: { role: string; status: string; error_code: string | null }) => ({
-                  role: message.role,
-                  status: message.status,
-                  error_code: message.error_code
-                })
-              )
-            },
-            null,
-            2
-          ),
-          contentType: "application/json"
-        });
+  // Draft acknowledgement follows the durable user write. Background provider
+  // completion and network recovery are verified by the stream scenarios below.
+  await expect(reopened.getByLabel("Сообщение Kosmora")).toHaveValue("");
+  const persisted = await request.get(`/api/v1/chats/${chat.id}`);
+  expect(persisted.ok()).toBe(true);
+  expect((await persisted.json()).messages).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        role: "user",
+        content: "Несохранённый текст",
+        attachments: [{ name: "draft.ts", content: "export const saved = true;" }]
       })
-      // The assertion below still fails the test; this only records why the
-      // best-effort diagnostic snapshot could not be attached, instead of
-      // silently swallowing that diagnostic failure.
-      .catch(async (diagnosticError: unknown) => {
-        const detail =
-          diagnosticError instanceof Error
-            ? diagnosticError.message
-            : typeof diagnosticError === "string"
-              ? diagnosticError
-              : "unknown diagnostic error";
-        await testInfo.attach("draft-chat-diagnostic-unavailable", {
-          body: detail,
-          contentType: "text/plain"
-        });
-      });
-    throw error;
-  }
+    ])
+  );
   await reopened.reload();
   await expect(reopened.getByLabel("Сообщение Kosmora")).toHaveValue("");
   await expect(reopened.getByRole("list", { name: "Прикреплённые файлы" })).toHaveCount(0);
@@ -215,6 +190,70 @@ test("retains project materials across reload without leaking into the new-chat 
   await page.locator(".sidebar").getByRole("button", { name: "Новый чат", exact: true }).click();
   await expect(page.getByLabel("Сообщение Kosmora")).toHaveValue("");
   await expect(page.getByRole("list", { name: "Прикреплённые файлы" })).toHaveCount(0);
+});
+
+test("moves a chat into a project and back without losing its link, history or attachment", async ({
+  page,
+  request
+}) => {
+  const projectResponse = await request.post("/api/v1/projects", {
+    data: { initial_message: "Проект для переноса", client_message_id: crypto.randomUUID() }
+  });
+  expect(projectResponse.status()).toBe(201);
+  const { project } = (await projectResponse.json()) as { project: { id: string; title: string } };
+  const message = "Перенос чата с вложением";
+  const attachment = { name: "transfer-note.txt", content: "Материалы останутся в чате." };
+  const chatResponse = await request.post("/api/v1/chats", {
+    data: {
+      initial_message: message,
+      client_message_id: crypto.randomUUID(),
+      attachments: [attachment]
+    }
+  });
+  expect(chatResponse.status()).toBe(201);
+  const { chat, run_id } = (await chatResponse.json()) as {
+    chat: { id: string; title: string };
+    run_id: string;
+  };
+  const chatApi = `/api/v1/chats/${chat.id}`;
+  expect((await request.post(`/api/v1/chat-runs/${run_id}/cancel`)).ok()).toBe(true);
+
+  const link = `/?chat=${chat.id}`;
+  await page.goto(link);
+  await expect(page.locator(".message.user")).toContainText(message);
+  const sidebar = page.locator(".sidebar");
+  const menuTrigger = sidebar.getByLabel(`Действия с чатом «${chat.title}»`);
+  const menu = page.getByRole("dialog", { name: `Меню чата «${chat.title}»` });
+  await menuTrigger.click();
+  await menu.getByRole("button", { name: "В проект / переместить" }).click();
+  await menu.getByRole("combobox", { name: "Проект", exact: true }).selectOption(project.id);
+  await expect(menu.getByText("Чат перенесён в проект.")).toBeVisible();
+
+  await page.goto(link);
+  await expect(page.locator(".message.user")).toContainText(message);
+  await sidebar
+    .getByRole("button")
+    .filter({ has: page.locator(`[id="pin-project-${project.id}"]`) })
+    .click();
+  const projectFolder = sidebar.getByLabel(`Чаты проекта ${project.title}`);
+  await projectFolder.getByRole("button", { name: chat.title, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`[?&]chat=${chat.id}(?:&|$)`));
+  await expect(page.locator(".message.user")).toContainText(message);
+
+  await menuTrigger.click();
+  await menu.getByRole("button", { name: "Вернуть в общий список" }).click();
+  await expect(menu.getByText("Чат возвращён в общий список.")).toBeVisible();
+  await expect(projectFolder.getByRole("button", { name: chat.title, exact: true })).toHaveCount(0);
+  await page.goto(link);
+  await expect(page.locator(".message.user")).toContainText(message);
+  const detail = await request.get(chatApi);
+  expect(detail.ok()).toBe(true);
+  expect(await detail.json()).toMatchObject({
+    chat: { id: chat.id, project_id: null },
+    messages: expect.arrayContaining([
+      expect.objectContaining({ role: "user", attachments: [expect.objectContaining(attachment)] })
+    ])
+  });
 });
 
 test("recovers text with invalid saved materials and retains a draft on rejected submission", async ({

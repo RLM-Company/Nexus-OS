@@ -1,6 +1,12 @@
 import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
+import { configuredMcpDiscovery } from "./mcp-discovery.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
-import { RuntimeClock } from "@cosmora/model-gateway";
+import {
+  ElevenLabsMediaAdapter,
+  GeminiVideoMediaAdapter,
+  RuntimeClock,
+  validGeminiVideoProject
+} from "@cosmora/model-gateway";
 import {
   AgentBlueprintStore,
   DocumentLibraryStore,
@@ -17,14 +23,21 @@ import {
   AgentTeamRunStore,
   DemoManagerStore,
   ManagerWorkStore,
+  StarsMissionStore,
+  StarsOrgStore,
   EmergencyStopStore,
   IdentityStore,
   openDatabase,
   PolicyStore,
   PatternLibraryStore,
   ScheduledDispatchStore,
+  AutomationStore,
+  ProjectCorrectionRuleStore,
   runMigrations,
+  upgradeAccountProfileColumns,
   StepUpProofStore,
+  ProjectMembershipStore,
+  DeveloperApiStore,
   UsageStore
 } from "@cosmora/db";
 import { validateAgentDelegation } from "@cosmora/policy-engine";
@@ -37,6 +50,7 @@ import {
   StoredStepUpProofConsumer
 } from "./identity.js";
 import { GeneralChatBackgroundRunCoordinator } from "./general-chat-background-run-coordinator.js";
+import { createDeveloperIdentityResolver } from "./developer-api/developer-key-resolver.js";
 import { GeneralChatRuntimeStore } from "./general-chat-runtime-store.js";
 import { ManagerBackgroundRunCoordinator } from "./manager-background-run-coordinator.js";
 import { DemoManagerCoordinator } from "./demo-manager-coordinator.js";
@@ -50,6 +64,7 @@ import { AccountStore } from "./account-settings/account-store.js";
 import { loadModelRegistryDocument } from "./model-runtime.js";
 import { ResearchStore } from "./research/research-store.js";
 import { MediaService } from "./media/media-service.js";
+import { runChatStudio } from "./media/chat-studio.js";
 import { generateChatImage } from "./media/chat-images.js";
 import { AccountMediaBudget } from "./media/account-media-budget.js";
 import { resolve } from "node:path";
@@ -87,6 +102,8 @@ import { OwnerSkillPrivacyAdapter } from "./owner-skill-privacy.js";
 import { EmailChangePrivacyAdapter } from "./email-change-privacy.js";
 import { canvasPrivacyAdapter } from "./canvas/canvas-privacy.js";
 import { ProjectAutomationStore } from "@cosmora/db";
+import { AutomationScheduler } from "./automation-scheduler.js";
+import { AutomationRunner } from "./automation-runner.js";
 import { PayStore } from "@cosmora/db";
 import { LocalMemoryRanker } from "./semantic-memory/local-ranker.js";
 import { SemanticHistoryIndex } from "./semantic-memory/index-service.js";
@@ -101,6 +118,7 @@ let semanticIndex: SemanticHistoryIndex | undefined;
 let managerBackgroundCoordinator: ManagerBackgroundRunCoordinator | undefined;
 let generalChatBackgroundCoordinator: GeneralChatBackgroundRunCoordinator | undefined;
 let managerWorkCoordinator: ManagerWorkCoordinator | undefined;
+let automationScheduler: AutomationScheduler | undefined;
 let shuttingDown = false;
 let researchCoordinator: ResearchCoordinator | null = null;
 const stopResearchCoordinator = (): Promise<void> | undefined => researchCoordinator?.stop();
@@ -121,6 +139,7 @@ const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
     managerBackgroundCoordinator?.stop(),
     generalChatBackgroundCoordinator?.stop(),
     managerWorkCoordinator?.stop(),
+    automationScheduler?.stop(),
     stopResearchCoordinator()
   ]);
   await app.close();
@@ -132,8 +151,11 @@ process.once("SIGTERM", () => void shutdown("SIGTERM"));
 
 try {
   await runMigrations(database);
+  upgradeAccountProfileColumns(database.sqlite);
   const accountStore = new AccountStore(database.sqlite);
   const scheduledDispatchStore = new ScheduledDispatchStore(database.sqlite);
+  const automationStore = new AutomationStore(database.sqlite);
+  const projectCorrectionRuleStore = new ProjectCorrectionRuleStore(database.sqlite);
   const recoveredAccountHolds = accountStore.reconcileKnownCanonicalHolds();
   const modelRuntime = await buildModelRuntime(config, {
     clock: new RuntimeClock({ timeZone: process.env.KOSMORA_TIME_ZONE ?? "Europe/Moscow" }),
@@ -151,6 +173,7 @@ try {
   generalChatStore.contextMemory.indexedRecall = semanticIndex;
   const sharedBudget = new SharedOwnerBudget(accountStore, projectStore);
   const documentLibrary = new DocumentLibraryStore(database.sqlite);
+  const projectMembershipStore = new ProjectMembershipStore(database.sqlite);
   const canvasStore = new CanvasArtifactStore(database.sqlite);
   const documentAnswerStore = new DocumentAnswerStore(database.sqlite);
   const documentAnswerService = new DocumentAnswerService(
@@ -180,16 +203,18 @@ try {
   const demoManagerStore = new DemoManagerStore(database.sqlite);
   const emergencyStopStore = new EmergencyStopStore(database.sqlite);
   const identityStore = new IdentityStore(database.sqlite);
+  const developerApiStore = new DeveloperApiStore(database.sqlite);
   const stepUpProofStore = new StepUpProofStore(database.sqlite);
   const runtimeMetrics = new RuntimeMetrics();
   if (recoveredAccountHolds > 0)
     process.stdout.write(
       `Reconciled ${recoveredAccountHolds} verified owner holds after restart\n`
     );
-  const identityResolver =
+  const baseIdentityResolver =
     config.nodeEnv === "production"
       ? new BearerSessionIdentityResolver(identityStore)
       : new StaticIdentityResolver(LOCAL_DEVELOPMENT_IDENTITY);
+  const identityResolver = createDeveloperIdentityResolver(developerApiStore, baseIdentityResolver);
   if (config.runtimeEmergencyStop) {
     emergencyStopStore.activateProcess(
       "RUNTIME_EMERGENCY_STOP environment switch",
@@ -235,7 +260,19 @@ try {
     runner: configuredCodeAgentExecutor(),
     ownerBudget: sharedBudget
   });
+  const elevenLabsCredential = process.env.KOSMORA_MEDIA_ELEVENLABS_API_KEY?.trim();
+  const videoProject = process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_PROJECT?.trim();
+  const videoCredential = process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_ACCESS_TOKEN?.trim();
   const mediaService = new MediaService({
+    ...(process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_ENABLED === "true" &&
+    videoProject &&
+    validGeminiVideoProject(videoProject) &&
+    videoCredential
+      ? { video: new GeminiVideoMediaAdapter(videoProject, videoCredential) }
+      : {}),
+    ...(process.env.KOSMORA_MEDIA_ELEVENLABS_ENABLED === "true" && elevenLabsCredential
+      ? { creativeAudio: new ElevenLabsMediaAdapter(elevenLabsCredential) }
+      : {}),
     imageEditingEnabled: process.env.KOSMORA_MEDIA_EDIT_ENABLED === "true",
     ownerBudget: new AccountMediaBudget(
       accountStore,
@@ -304,8 +341,12 @@ try {
   const agentInstanceStore = new AgentInstanceStore(database.sqlite, {
     delegationValidator: validateAgentDelegation
   });
+  const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
+    mcpDiscovery: configuredMcpDiscovery(process.env),
     scheduledDispatchStore,
+    automationStore,
+    projectCorrectionRuleStore,
     indexedRecall: semanticIndex,
     semanticRanker,
     googleDrive,
@@ -323,6 +364,7 @@ try {
     },
     documentLibrary,
     documentAnswerService,
+    projectMembershipStore,
     chatHistorySearchStore,
     presentationStore,
     notificationStore,
@@ -393,6 +435,8 @@ try {
     projectStore,
     demoManagerStore,
     managerWorkStore,
+    starsMissionStore,
+    starsOrgStore: new StarsOrgStore(database.sqlite),
     projectAutomationStore: new ProjectAutomationStore(database.sqlite),
     // Merchant activation is a separate release. This integration exposes read-only accounting and a disabled checkout.
     payStore: new PayStore(database.sqlite),
@@ -414,6 +458,7 @@ try {
     }),
     agentStudioMutationStore: new AgentStudioMutationStore(database.sqlite),
     modelGateway: modelRuntime.gateway,
+    developerApiStore,
     chat: modelRuntime.chat,
     manager: modelRuntime.manager,
     modelRegistryVersion: modelRuntime.registryVersion,
@@ -447,11 +492,13 @@ try {
     logger: app.log
   });
   generalChatBackgroundCoordinator = new GeneralChatBackgroundRunCoordinator({
-    imageGeneration: (owner, prompt, signal, references) =>
-      generateChatImage(mediaService, owner, prompt, signal, references),
+    studio: (owner, run, prompt, signal) => runChatStudio(mediaService, owner, run, prompt, signal),
+    imageGeneration: (owner, prompt, signal, references, run) =>
+      generateChatImage(mediaService, owner, prompt, signal, references, run),
     search: new WebSearch(process.env.WEB_SEARCH_ORIGIN),
     store: generalChatStore,
     modelGateway: modelRuntime.gateway,
+    taskSplitRoutes: config.chatTaskSplitRoutes,
     chat: modelRuntime.chat,
     runtimeMetrics,
     emergencyStopStore,
@@ -469,11 +516,28 @@ try {
   managerWorkCoordinator.start();
   managerBackgroundCoordinator.start();
   generalChatBackgroundCoordinator.start();
+  automationScheduler = new AutomationScheduler({
+    store: automationStore,
+    runner: new AutomationRunner({
+      store: automationStore,
+      workflows: managerWorkStore,
+      coordinator: managerWorkCoordinator,
+      projects: projectStore,
+      stars: starsMissionStore
+    }),
+    coordinator: managerWorkCoordinator,
+    logger: app.log,
+    ...(process.env.KOSMORA_AUTOMATION_TICK_MS
+      ? { intervalMs: Number(process.env.KOSMORA_AUTOMATION_TICK_MS) }
+      : {})
+  });
+  automationScheduler.start();
 } catch (error) {
   await Promise.all([
     managerBackgroundCoordinator?.stop(),
     generalChatBackgroundCoordinator?.stop(),
     managerWorkCoordinator?.stop(),
+    automationScheduler?.stop(),
     stopResearchCoordinator()
   ]);
   if (app) {

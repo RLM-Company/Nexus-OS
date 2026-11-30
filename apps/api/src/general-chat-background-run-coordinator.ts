@@ -1,7 +1,8 @@
 import {
   ContextTooLargeError,
   MemoryContextIncompleteError,
-  contextMemoryUsage
+  contextMemoryUsage,
+  selectContextBundle
 } from "@cosmora/core";
 import type { ChatService } from "@cosmora/core";
 import type { ChatImageAttachment } from "@cosmora/contracts";
@@ -11,6 +12,7 @@ import {
   type ModelGateway,
   type ModelGatewayStreamEvent
 } from "@cosmora/model-gateway";
+import type { ServerConfig } from "@cosmora/config";
 import type { FastifyBaseLogger } from "fastify";
 import type {
   GeneralChatRuntimeStore,
@@ -20,6 +22,11 @@ import { EmergencyStopActivatedError, type RuntimeMetrics } from "./operations.j
 import type { AccountStore } from "./account-settings/account-store.js";
 import { ownerIdentityPrompt } from "./account-settings/owner-identity.js";
 import { imageCreationPrompt, ChatImageError } from "./media/chat-images.js";
+import {
+  ChatStudioError,
+  isChatStudioCommand,
+  type ChatStudioRunner
+} from "./media/chat-studio.js";
 import type { WebSearch } from "./web-search.js";
 import { applyKosmoraActions, ChatActionError } from "./kosmora-actions.js";
 import {
@@ -32,6 +39,7 @@ import {
 export interface GeneralChatBackgroundRunCoordinatorOptions {
   store: GeneralChatRuntimeStore;
   modelGateway: ModelGateway;
+  taskSplitRoutes?: ServerConfig["chatTaskSplitRoutes"];
   chat: ChatService;
   runtimeMetrics: RuntimeMetrics;
   emergencyStopStore?: EmergencyStopStore;
@@ -42,11 +50,13 @@ export interface GeneralChatBackgroundRunCoordinatorOptions {
   accountStore?: AccountStore;
   /** Explicit web search action support; absent means the run fails with SEARCH_UNAVAILABLE. */
   search?: WebSearch;
+  studio?: ChatStudioRunner;
   imageGeneration?: (
     ownerId: string,
     prompt: string,
     signal: AbortSignal,
-    references?: readonly ChatImageAttachment[]
+    references?: readonly ChatImageAttachment[],
+    runId?: string
   ) => Promise<string>;
 }
 
@@ -62,6 +72,7 @@ const positiveInteger = (value: number | undefined, fallback: number): number =>
 export class GeneralChatBackgroundRunCoordinator {
   readonly #store: GeneralChatRuntimeStore;
   readonly #accountStore: AccountStore | undefined;
+  readonly #studio: GeneralChatBackgroundRunCoordinatorOptions["studio"];
   readonly #imageGeneration: GeneralChatBackgroundRunCoordinatorOptions["imageGeneration"];
   readonly #relay: RelayExecution | undefined;
   readonly #modelGateway: ModelGateway;
@@ -81,9 +92,10 @@ export class GeneralChatBackgroundRunCoordinator {
   constructor(options: GeneralChatBackgroundRunCoordinatorOptions) {
     this.#store = options.store;
     this.#accountStore = options.accountStore;
+    this.#studio = options.studio;
     this.#imageGeneration = options.imageGeneration;
     this.#relay = options.accountStore
-      ? new RelayExecution(options.accountStore, options.modelGateway)
+      ? new RelayExecution(options.accountStore, options.modelGateway, options.taskSplitRoutes)
       : undefined;
     this.#modelGateway = options.modelGateway;
     this.#chat = options.chat;
@@ -215,12 +227,32 @@ export class GeneralChatBackgroundRunCoordinator {
       }
 
       const latestUser = conversation.findLast((message) => message.role === "user");
+      if (
+        latestUser &&
+        !latestUser.web_search &&
+        !latestUser.text_action &&
+        isChatStudioCommand(latestUser.content)
+      ) {
+        if (!this.#studio) throw new ChatStudioError("STUDIO_UNAVAILABLE");
+        if (latestUser.attachments?.length) throw new ChatStudioError("STUDIO_COMMAND_INVALID");
+        const result = await this.#studio(
+          queued.owner_id,
+          queued.run_id,
+          latestUser.content,
+          controller.signal
+        );
+        controller.signal.throwIfAborted();
+        if (this.#store.completeStudioRun(queued.run_id, queued.owner_id, result))
+          this.#runtimeMetrics.runCompleted();
+        return;
+      }
       const references = (latestUser?.attachments ?? []).filter(
         (file): file is ChatImageAttachment => "data_base64" in file
       );
-      const imagePrompt = latestUser
-        ? imageCreationPrompt(latestUser.content, references.length > 0)
-        : null;
+      const imagePrompt =
+        latestUser && !latestUser.web_search && !latestUser.text_action
+          ? imageCreationPrompt(latestUser.content, references.length > 0)
+          : null;
       if (imagePrompt) {
         if (latestUser?.attachments?.some((file) => !("data_base64" in file)))
           throw new ChatImageError("IMAGE_REFERENCES_UNSUPPORTED");
@@ -229,7 +261,8 @@ export class GeneralChatBackgroundRunCoordinator {
           queued.owner_id,
           imagePrompt,
           controller.signal,
-          references
+          references,
+          queued.run_id
         );
         controller.signal.throwIfAborted();
         if (this.#store.completeImageRun(queued.run_id, queued.owner_id, assetId))
@@ -246,12 +279,17 @@ export class GeneralChatBackgroundRunCoordinator {
           : {}),
         messages: await this.#applyKosmoraActions(conversation, controller.signal),
         historyCompaction: this.#store.historyCompactionForRun(queued.run_id, queued.owner_id),
-        recalledMemory: await this.#store.recallForRunAsync(
-          queued.run_id,
-          queued.owner_id,
-          conversation.slice(-8).map((m) => m.id),
-          controller.signal
-        ),
+        recalledMemory: await (async () => {
+          const recalled = await this.#store.recallForRunAsync(
+            queued.run_id,
+            queued.owner_id,
+            conversation.slice(-8).map((m) => m.id),
+            controller.signal
+          );
+          const query =
+            [...conversation].reverse().find((message) => message.role === "user")?.content ?? "";
+          return selectContextBundle(recalled, { owner: queued.owner_id, query });
+        })(),
         memoryNotes: this.#store.getChatMemory(queued.chat_id, queued.owner_id)?.memory_notes ?? "",
         skills: this.#store.skills.forRun(queued.run_id, queued.owner_id)?.items ?? []
       });
@@ -270,7 +308,10 @@ export class GeneralChatBackgroundRunCoordinator {
             queued.chat_id,
             queued.run_id,
             modelRequest,
-            controller.signal
+            controller.signal,
+            this.#store.getChat(queued.chat_id, queued.owner_id)?.mode === "kosmora"
+              ? latestUser
+              : undefined
           )
         : { request: modelRequest, relay: false };
       modelRequest = prepared.request;
@@ -439,7 +480,7 @@ export class GeneralChatBackgroundRunCoordinator {
         "Background general chat run completed"
       );
     } catch (error) {
-      if (error instanceof ChatImageError) {
+      if (error instanceof ChatImageError || error instanceof ChatStudioError) {
         this.#store.failRun(queued.run_id, error.code);
         this.#runtimeMetrics.runFailed("PROVIDER_ERROR");
         return;

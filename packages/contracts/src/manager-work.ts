@@ -20,6 +20,17 @@ export const CreateManagerWorkSchema = Type.Object(
           { additionalProperties: false }
         ),
         Type.Object({ kind: Type.Literal("website") }, { additionalProperties: false }),
+        Type.Object({ kind: Type.Literal("supplier_comparison") }, { additionalProperties: false }),
+        Type.Object(
+          {
+            kind: Type.Union([
+              Type.Literal("pdf_field_register"),
+              Type.Literal("version_change_report")
+            ]),
+            input: Type.String({ minLength: 1, maxLength: 240_000 })
+          },
+          { additionalProperties: false }
+        ),
         Type.Object({ kind: Type.Literal("game_project") }, { additionalProperties: false }),
         Type.Object(
           {
@@ -104,13 +115,68 @@ export type ManagerWorkStatus =
   | "completed"
   | "failed"
   | "cancelled";
+/** Only closed server measurements. Missing duration means no observation. */
+export interface WorkMeasuredTiming {
+  queue_ms?: number;
+  tool_ms?: number;
+  model_ms?: number;
+  pause_ms?: number;
+  await_owner_ms?: number;
+}
+export const CreateSupplierWorkHandoffSchema = Type.Object(
+  {
+    client_request_id: EntityIdSchema,
+    chat_id: EntityIdSchema,
+    message_id: EntityIdSchema,
+    attachment_indexes: Type.Array(Type.Integer({ minimum: 0, maximum: 3 }), {
+      maxItems: 4,
+      uniqueItems: true
+    }),
+    materials_version: Type.Integer({ minimum: 0 })
+  },
+  { additionalProperties: false }
+);
+export type CreateSupplierWorkHandoff = Static<typeof CreateSupplierWorkHandoffSchema>;
+
+export interface SupplierWorkHandoff {
+  chat_id: string;
+  message_id: string;
+  message: string;
+  attachment_indexes: number[];
+  materials_version: number;
+  inputs: { name: string; sha256: string }[];
+}
+
+export interface WorkCorrectionRule {
+  id: string;
+  name: string;
+  instructions: string;
+  version: number;
+  enabled: boolean;
+}
+
+export interface SupplierWorkEvidence {
+  format: "kosmora.supplier-comparison-evidence.v1";
+  input_sha256: string;
+  source_files: SupplierWorkHandoff["inputs"];
+  applied_rule_versions?: { id: string; name: string; version: number; effect: string }[];
+  ignored_rules?: { id: string; name: string; version: number }[];
+  conflicting_rules?: SupplierWorkEvidence["applied_rule_versions"];
+  checks: string[];
+  disputes: { supplier: string; item_id: string | null; reason: string }[];
+}
+
 export interface ManagerWork {
   id: string;
   project_id: string;
   owner_id: string;
   actor_id: string;
   request: CreateManagerWork;
+  supplier_handoff?: SupplierWorkHandoff;
+  supplier_clarification?: { question: string; answer?: string };
+  correction_rules?: WorkCorrectionRule[];
   materials?: {
+    version?: number;
     instructions: string;
     attachments: ChatTextAttachment[];
   };
@@ -130,6 +196,10 @@ export interface ManagerWork {
   result_accepted_at?: string | null;
   result_accepted_by?: string | null;
   inflight_run_id: string | null;
+  queued_since?: string;
+  paused_since?: string;
+  approval_since?: string;
+  measured_timing?: WorkMeasuredTiming;
   /** Bounded recovery text, never a validated artifact, plan or publication grant. */
   output_checkpoint?: ModelOutputCheckpoint;
   model_requests: number;

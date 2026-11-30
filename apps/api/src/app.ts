@@ -1,14 +1,18 @@
+import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; // Harness 2 wiring (2 lines)
 import { registerDocumentWorkspaceRoutes } from "./document-workspace-routes.js";
 import { registerGithubIssueRoutes } from "./github-issue-routes.js";
 import type { ContextMemoryRanker } from "@cosmora/contracts";
-import type { IndexedMemoryRecall } from "@cosmora/db";
+import type { IndexedMemoryRecall, ProjectMembershipStore } from "@cosmora/db";
 import { registerRuntimeClockRoutes } from "./runtime-clock-routes.js";
 import { registerContextMemoryRoutes } from "./context-memory-routes.js";
+import { registerProjectSourceRoutes } from "./project-source-routes.js";
+import { registerProjectMembershipRoutes } from "./project-membership-routes.js";
 import { registerHistoryCompactionRoutes } from "./history-compaction-routes.js";
 import { ComputerControlService } from "./computer-control/service.js";
 import { registerComputerControlRoutes } from "./computer-control/routes.js";
 import { registerApexRoutes } from "./apex-routes.js";
 import { registerConnectorRoutes } from "./connector-routes.js";
+import type { McpDiscovery } from "./mcp-discovery.js";
 import { registerProjectKnowledgeRoutes } from "./project-knowledge-routes.js";
 import { registerProjectAutomationRoutes } from "./project-automation-routes.js";
 import { ProjectAutomation } from "./project-automation.js";
@@ -165,6 +169,9 @@ import {
   type UsageStore
 } from "@cosmora/db";
 import type { ScheduledDispatchStore } from "@cosmora/db";
+import type { AutomationStore } from "@cosmora/db";
+import { registerAutomationRoutes } from "./automation-routes.js";
+import type { ProjectCorrectionRuleStore, ProjectSourceStore } from "@cosmora/db";
 import {
   GatewayRunError,
   type ModelGateway,
@@ -182,26 +189,30 @@ import {
 } from "./identity.js";
 import { EmergencyStopActivatedError, RuntimeMetrics } from "./operations.js";
 import type { DemoManagerCoordinator } from "./demo-manager-coordinator.js";
-import type { ManagerWorkStore } from "@cosmora/db";
+import type { ManagerWorkStore, StarsMissionStore, StarsOrgStore } from "@cosmora/db";
 import { registerArtifactContextRoutes } from "./artifact-context-routes.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { registerManagerWorkRoutes } from "./manager-work-routes.js";
+import { registerStarsMissionRoutes } from "./stars-mission-routes.js";
 import { registerIntelligenceGraphWorkspaceRoutes } from "./intelligence-graph-workspace-routes.js";
 import type { IntelligenceGraphWorkspaceService } from "@cosmora/core";
 import {
   autonomyProfileStepUpChallenge,
   projectUsageLimitStepUpChallenge
 } from "./step-up-challenge.js";
+import { registerDeveloperApiRoutes } from "./developer-api/routes.js";
+import type { DeveloperApiStore } from "@cosmora/db";
 import { registerGeneralChatRoutes, type ActiveModelRun } from "./general-chat-routes.js";
 import { registerCodeAgentRoutes } from "./code-agent/routes.js";
 import { CodeAgentService } from "./code-agent/service.js";
 import { CodeAgentStore } from "./code-agent/store.js";
-import type { CodeAgentWorkspaceRunner } from "@cosmora/tool-runtime";
+import type { CodeAgentWorkspaceRunner, ConnectorTransport } from "@cosmora/tool-runtime";
 import { configuredCodeAgentExecutor } from "./code-agent/executor.js";
 import { GithubIntegration, type GithubDraftStore } from "./github-integration.js";
 import { registerGithubRoutes } from "./github-routes.js";
 import { WebSearch, registerWebSearchRoutes } from "./web-search.js";
 import { registerProjectMaterialsRoutes } from "./project-materials-routes.js";
+import { projectAccess } from "./project-access.js";
 import { registerAccountRoutes } from "./account-settings/routes.js";
 import { registerPrivacyRoutes } from "./account-settings/privacy/routes.js";
 import type { OwnerPrivacyCoordinator } from "./account-settings/privacy/coordinator.js";
@@ -213,6 +224,7 @@ import { registerPresentationWorkRoutes } from "./presentation-work-routes.js";
 import { registerPresentationRoutes } from "./presentation-routes.js";
 import { registerNotificationRoutes } from "./notification-routes.js";
 import { registerScheduledDispatchRoutes } from "./scheduled-dispatch-routes.js";
+import { registerProjectCorrectionRuleRoutes } from "./project-correction-rule-routes.js";
 import { registerOwnerSkillRoutes } from "./owner-skill-routes.js";
 import { registerRegistrationRoutes, type RegistrationOptions } from "./registration-routes.js";
 import { registerGoogleDriveRoutes, safeDriveLogUrl } from "./cloud-storage/google-drive-routes.js";
@@ -237,9 +249,16 @@ import type { CanvasArtifactStore } from "@cosmora/db";
 import type { MediaService } from "./media/media-service.js";
 
 export interface AppDependencies {
+  mcpDiscovery?: McpDiscovery | undefined;
   indexedRecall?: IndexedMemoryRecall | undefined;
   semanticRanker?: ContextMemoryRanker | undefined;
   googleDrive?: GoogleDriveRuntime;
+  /** Owner-approved HTTP connector transport; injected by the server, never from descriptors. */
+  httpConnectorTransport?: ConnectorTransport;
+  /** Fixture-only Calendar/Mail transports for controlled test contours. */
+  fixtureServiceAdapters?: {
+    transports: Record<string, ConnectorTransport>;
+  };
   computerControl?: { enabled: boolean };
   runtimeClock?: RuntimeClock;
   config: ServerConfig;
@@ -258,13 +277,19 @@ export interface AppDependencies {
   accountModel?: { provider: string; model: string; capabilities: Record<string, boolean> };
   database: DatabaseHealth;
   scheduledDispatchStore?: ScheduledDispatchStore;
+  automationStore?: AutomationStore;
+  projectCorrectionRuleStore?: ProjectCorrectionRuleStore;
   identityStore?: IdentityStore;
   registration?: RegistrationOptions;
   generalChatStore?: GeneralChatStore;
   projectStore?: ProjectStore;
+  projectSourceStore?: ProjectSourceStore;
+  projectMembershipStore?: ProjectMembershipStore;
   demoManagerStore?: DemoManagerStore;
   demoManagerCoordinator?: DemoManagerCoordinator;
   managerWorkStore?: ManagerWorkStore;
+  starsMissionStore?: StarsMissionStore;
+  starsOrgStore?: StarsOrgStore;
   projectAutomationStore?: ProjectAutomationStore;
   payStore?: PayStore;
   payGateway?: PayGateway;
@@ -280,6 +305,7 @@ export interface AppDependencies {
   agentTeamStore?: AgentTeamStore;
   agentTeamRunStore?: AgentTeamRunStore;
   modelGateway?: ModelGateway;
+  developerApiStore?: DeveloperApiStore;
   chat?: ChatService;
   manager?: ManagerService;
   modelRegistryVersion?: string;
@@ -710,7 +736,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
               "req.headers.authorization",
               "req.headers.cookie",
               "req.headers.x-step-up-token",
-              "req.headers.x-kosmora-computer-token"
+              "req.headers.x-kosmora-computer-token",
+              "req.headers.x-api-key"
             ]
           }
   }).withTypeProvider<TypeBoxTypeProvider>();
@@ -719,6 +746,11 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   const runObservers = new Set<AbortController>();
   const managerRunsExecuteInBackground = dependencies.managerRunExecutionMode === "background";
   const runtimeMetrics = dependencies.runtimeMetrics ?? new RuntimeMetrics();
+  const projectSourceStore =
+    dependencies.projectSourceStore ?? dependencies.managerWorkStore?.sources;
+  const projectMembershipStore = dependencies.projectMembershipStore;
+  const projectCorrectionRuleStore =
+    dependencies.projectCorrectionRuleStore ?? dependencies.managerWorkStore?.correctionRules;
   const requestIdentities = new WeakMap<FastifyRequest, IdentityContext>();
   const identityFor = (request: FastifyRequest): IdentityContext => {
     const identity = requestIdentities.get(request);
@@ -727,8 +759,11 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   };
 
   app.addHook("onRequest", async (request, reply) => {
-    const path = request.url.split("?", 1)[0];
+    const path = request.url.split("?", 1)[0] ?? "";
     if (path === "/api/v1/health") return;
+    // Signed inbound webhook deliveries authenticate with HMAC inside the route.
+    if (request.method === "POST" && path.startsWith("/api/v1/developer/v1/webhooks/receive/"))
+      return;
     if (
       dependencies.registration &&
       (path === "/login" ||
@@ -795,6 +830,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     });
   }
 
+  registerBusinessScenarioRoutes({ app, identityFor }); // Harness 2 wiring (line 2 of 2)
   app.get(
     "/api/v1/navigation-context",
     {
@@ -859,7 +895,24 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     identityFor
   );
   registerRuntimeClockRoutes(app, dependencies.runtimeClock ?? new RuntimeClock());
-  registerConnectorRoutes(app, dependencies.policyStore, "owner");
+  registerConnectorRoutes(
+    app,
+    dependencies.policyStore,
+    "owner",
+    {
+      pilot: dependencies.mcpDiscovery,
+      projects: dependencies.projectStore,
+      stop: dependencies.emergencyStopStore,
+      ownerActive: (ownerId) =>
+        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+      origin: dependencies.config.webOrigin,
+      identityFor
+    },
+    dependencies.googleDrive,
+    dependencies.httpConnectorTransport,
+    dependencies.githubIntegration,
+    dependencies.fixtureServiceAdapters
+  );
   if (dependencies.projectStore) registerApexRoutes(app, dependencies.projectStore, identityFor);
   if (dependencies.payStore)
     registerPayRoutes(app, {
@@ -964,6 +1017,28 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       store: dependencies.scheduledDispatchStore,
       chats: dependencies.generalChatStore,
       projects: dependencies.projectStore,
+      ...(dependencies.managerWorkStore ? { works: dependencies.managerWorkStore } : {}),
+      identityFor
+    });
+  if (
+    dependencies.automationStore &&
+    dependencies.projectStore &&
+    dependencies.managerWorkStore &&
+    dependencies.managerWorkCoordinator
+  )
+    registerAutomationRoutes({
+      app,
+      store: dependencies.automationStore,
+      workflows: dependencies.managerWorkStore,
+      projects: dependencies.projectStore,
+      coordinator: dependencies.managerWorkCoordinator,
+      ...(dependencies.starsMissionStore ? { stars: dependencies.starsMissionStore } : {}),
+      identityFor
+    });
+  if (projectCorrectionRuleStore)
+    registerProjectCorrectionRuleRoutes({
+      app,
+      store: projectCorrectionRuleStore,
       identityFor
     });
   registerWebSearchRoutes(app, dependencies.webSearch ?? new WebSearch());
@@ -978,6 +1053,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       projects: dependencies.projectStore,
       policy: dependencies.policyStore,
       identityFor,
+      excludedSourceIds: (run) =>
+        new Set(
+          projectSourceStore
+            ?.exclusions(run.project_id, run.owner_id)
+            .items.filter((source) => source.source_kind === "research_page")
+            .map((source) => source.source_id)
+        ),
       ...(dependencies.emergencyStopStore ? { emergency: dependencies.emergencyStopStore } : {})
     });
     dependencies.researchCoordinatorCreated?.(coordinator);
@@ -986,7 +1068,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
   if (dependencies.canvasStore) registerCanvasRoutes(app, dependencies.canvasStore, identityFor);
   if (dependencies.projectStore)
-    registerProjectMaterialsRoutes(app, dependencies.projectStore, identityFor);
+    registerProjectMaterialsRoutes(
+      app,
+      dependencies.projectStore,
+      identityFor,
+      projectMembershipStore
+    );
   if (dependencies.projectStore)
     registerProjectKnowledgeRoutes(
       app,
@@ -1478,8 +1565,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerManagerWorkRoutes({
       app,
       store: dependencies.managerWorkStore,
+      ...(dependencies.generalChatStore ? { chats: dependencies.generalChatStore } : {}),
       coordinator: dependencies.managerWorkCoordinator,
       projects: dependencies.projectStore,
+      ...(dependencies.projectMembershipStore
+        ? { membership: dependencies.projectMembershipStore }
+        : {}),
       nodeBudget: {
         max_input_tokens: Math.min(3_000_000, (dependencies.modelContextWindowTokens ?? 32000) * 3),
         max_output_tokens: Math.min(300_000, dependencies.config.managerMaxOutputTokens * 3)
@@ -1487,6 +1578,19 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       identityFor
     });
   }
+
+  if (dependencies.starsMissionStore)
+    registerStarsMissionRoutes({
+      app,
+      store: dependencies.starsMissionStore,
+      ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+      ...(dependencies.managerWorkCoordinator
+        ? { dag: dependencies.managerWorkCoordinator.dag }
+        : {}),
+      ...(dependencies.agentTeamRunStore ? { teamRuns: dependencies.agentTeamRunStore } : {}),
+      ...(dependencies.starsOrgStore ? { orgStore: dependencies.starsOrgStore } : {}),
+      identityFor
+    });
 
   if (dependencies.computerControl?.enabled) {
     if (
@@ -1523,7 +1627,28 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerPrivacyRoutes(app, dependencies.ownerPrivacy, dependencies.accountStore, identityFor);
 
   if (dependencies.generalChatStore)
-    registerContextMemoryRoutes(app, dependencies.generalChatStore.contextMemory, identityFor);
+    registerContextMemoryRoutes(
+      app,
+      dependencies.generalChatStore.contextMemory,
+      identityFor,
+      (target, owner) =>
+        target.kind === "project" && projectSourceStore
+          ? projectSourceStore.excludedSourceIds(target.id, owner)
+          : []
+    );
+  if (projectSourceStore)
+    registerProjectSourceRoutes(app, projectSourceStore, identityFor, projectMembershipStore);
+  if (projectMembershipStore)
+    registerProjectMembershipRoutes(app, projectMembershipStore, identityFor);
+  if (dependencies.developerApiStore && dependencies.modelGateway && dependencies.chat) {
+    registerDeveloperApiRoutes({
+      app,
+      store: dependencies.developerApiStore,
+      identityFor,
+      gateway: dependencies.modelGateway,
+      chat: dependencies.chat
+    });
+  }
   if (dependencies.generalChatStore && dependencies.modelGateway && dependencies.chat) {
     registerHistoryCompactionRoutes(
       app,
@@ -1535,9 +1660,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       app,
       store: dependencies.generalChatStore,
       modelGateway: dependencies.modelGateway,
+      taskSplitRoutes: dependencies.config.chatTaskSplitRoutes,
       chat: dependencies.chat,
       ...(dependencies.accountStore ? { accountStore: dependencies.accountStore } : {}),
       ...(dependencies.projectStore ? { projectStore: dependencies.projectStore } : {}),
+      ...(dependencies.projectMembershipStore
+        ? { projectMembership: dependencies.projectMembershipStore }
+        : {}),
       ...(dependencies.managerWorkStore
         ? { projectMemory: dependencies.managerWorkStore.memory }
         : {}),
@@ -2392,8 +2521,17 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       "/api/v1/projects",
       { schema: { response: { 200: ProjectListResponseSchema } } },
       (request) => {
+        const owner = identityFor(request).owner_id;
+        const owned = store.listProjects(owner);
+        const membership = dependencies.projectMembershipStore;
+        const shared = membership
+          ? membership
+              .sharedWith(owner)
+              .filter((project) => !owned.some((item) => item.id === project.id))
+              .map((project) => project as ProjectListResponse["items"][number])
+          : [];
         const response: ProjectListResponse = {
-          items: store.listProjects(identityFor(request).owner_id)
+          items: [...owned, ...shared]
         };
         return response;
       }
@@ -3055,14 +3193,21 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
             required: ["projectId"],
             additionalProperties: false
           },
+          querystring: Type.Object({
+            q: Type.Optional(Type.String({ minLength: 1, maxLength: 200 }))
+          }),
           response: { 200: ProjectDetailResponseSchema, 404: ApiErrorSchema }
         }
       },
       async (request, reply) => {
-        const ownerId = identityFor(request).owner_id;
-        const project = store.getProject(request.params.projectId, ownerId);
-        const chatId = store.getMainChatId(request.params.projectId, ownerId);
-        if (!project || !chatId) {
+        const access = projectAccess(
+          projectMembershipStore,
+          request.params.projectId,
+          identityFor(request).owner_id
+        );
+        const project = access && store.getProject(access.projectId, access.ownerId);
+        const chatId = access && store.getMainChatId(access.projectId, access.ownerId);
+        if (!access || !project || !chatId) {
           return reply
             .status(404)
             .send(errorBody(request.id, "PROJECT_NOT_FOUND", "Project not found"));
@@ -3070,8 +3215,14 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         const response: ProjectDetailResponse = {
           project,
           chat_id: chatId,
-          messages: store.listMessages(project.id, ownerId)
+          messages: store.listMessages(project.id, access.ownerId)
         };
+        const query = request.query.q?.trim().toLocaleLowerCase();
+        if (query)
+          response.messages = response.messages.filter((message) =>
+            message.content.toLocaleLowerCase().includes(query)
+          );
+        reply.header("Cache-Control", "private, no-store");
         return response;
       }
     );

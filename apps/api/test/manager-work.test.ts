@@ -195,6 +195,145 @@ async function fixture(
 }
 
 describe("durable Manager work", () => {
+  it("creates the PDF register and version report as downloadable Work files", async () => {
+    const f = await fixture();
+    const app = buildApp({
+      config: f.config,
+      database: f.database,
+      projectStore: f.projects,
+      managerWorkStore: f.store,
+      managerWorkCoordinator: f.coordinator
+    });
+    const base = "/api/v1/projects/" + f.project.id + "/work";
+    const workspace = (value: string) =>
+      JSON.stringify({
+        schema: "kosmora.studio.data",
+        version: 1,
+        name: "fixture",
+        table: { delimiter: ",", headers: ["ID", "Qty"], rows: [["a", value]] },
+        settings: {
+          types: ["text", "text"],
+          columns: [0, 1],
+          filters: [],
+          sort: null,
+          group: null,
+          measure: 0,
+          chart: { kind: "line", x: 0, y: 0 }
+        }
+      });
+    const cases = [
+      {
+        kind: "pdf_field_register",
+        file: "pdf-field-register.csv",
+        expected: ["contract.pdf,2,ocr,critical_unverified", "'=17", "Основание,,,,"],
+        input: {
+          fields: [{ label: "Сумма (руб.)", critical: true }, { label: "Основание" }],
+          pages: [{ file_name: "contract.pdf", page: 2, text: "Сумма (руб.): =17", source: "ocr" }]
+        }
+      },
+      {
+        kind: "version_change_report",
+        file: "version-change-report.md",
+        expected: ["CHANGED", "before row 1", '"17"', '"19"'],
+        input: {
+          before: { label: "Прежняя", source: workspace("17"), period: "2026-10" },
+          after: { label: "Новая", source: workspace("19"), period: "2026-11" },
+          key: { before_columns: [1], after_columns: [1] }
+        }
+      }
+    ];
+    try {
+      for (const entry of cases) {
+        const response = await app.inject({
+          method: "POST",
+          url: base,
+          payload: {
+            client_request_id: entry.kind,
+            goal: "Проверочный отчёт",
+            worker_role: "analyst",
+            output_contract: { kind: entry.kind, input: JSON.stringify(entry.input) }
+          }
+        });
+        expect(response.statusCode).toBe(201);
+        const { id } = response.json<{ id: string }>();
+        await f.coordinator.execute(id, "local-owner");
+        expect((await app.inject(base + "/" + id)).json()).toMatchObject({
+          status: "completed",
+          model_requests: 0
+        });
+        const downloaded = await app.inject(base + "/" + id + "/files/" + entry.file);
+        expect(downloaded.statusCode).toBe(200);
+        expect(downloaded.headers["content-disposition"]).toContain(entry.file);
+        for (const fragment of entry.expected) expect(downloaded.body).toContain(fragment);
+      }
+      expect(f.calls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("publishes a supplier comparison through Work without spending model requests", async () => {
+    const f = await fixture();
+    const app = buildApp({
+      config: f.config,
+      database: f.database,
+      projectStore: f.projects,
+      managerWorkStore: f.store,
+      managerWorkCoordinator: f.coordinator
+    });
+    const base = `/api/v1/projects/${f.project.id}/work`;
+    const payload = {
+      client_request_id: "supplier-pilot",
+      worker_role: "analyst",
+      output_contract: { kind: "supplier_comparison" },
+      goal: JSON.stringify({
+        requirements: [{ itemId: "bolt", label: "Болт", quantity: 3, unit: "шт" }],
+        offers: [
+          {
+            supplier: "Поставщик А",
+            currency: "RUB",
+            additionalCosts: [],
+            lines: [{ itemId: "bolt", quantity: 3, unit: "шт", unitPrice: 2.5 }]
+          },
+          { supplier: "Поставщик Б", currency: "EUR", lines: [] }
+        ]
+      })
+    };
+    try {
+      const accepted = await app.inject({ method: "POST", url: base, payload });
+      expect(accepted.statusCode).toBe(201);
+      const { id } = accepted.json<{ id: string }>();
+      const duplicate = await app.inject({ method: "POST", url: base, payload });
+      expect(duplicate.json<{ id: string }>().id).toBe(id);
+      await f.coordinator.execute(id, "local-owner");
+      expect((await app.inject(`${base}/${id}`)).json()).toMatchObject({
+        status: "completed",
+        model_requests: 0
+      });
+      expect(f.calls).toEqual([]);
+      const csv = await app.inject(`${base}/${id}/files/supplier-comparison.csv`);
+      expect(csv.statusCode).toBe(200);
+      expect(csv.headers["content-disposition"]).toContain("supplier-comparison.csv");
+      expect(csv.body).toContain("7.5");
+      expect(csv.body).toContain("позиция отсутствует");
+      const invalid = await app.inject({
+        method: "POST",
+        url: base,
+        payload: { ...payload, client_request_id: "invalid-supplier-pilot", goal: '{"offers":[]}' }
+      });
+      const invalidId = invalid.json<{ id: string }>().id;
+      await f.coordinator.execute(invalidId, "local-owner");
+      expect((await app.inject(`${base}/${invalidId}`)).json()).toMatchObject({
+        status: "failed",
+        error_code: "INVALID_BUSINESS_INPUT",
+        model_requests: 0
+      });
+      expect(f.calls).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("verifies both single-file download paths and refuses a missing modern version without model replay", async () => {
     const f = await fixture();
     const app = buildApp({
@@ -434,6 +573,14 @@ describe("durable Manager work", () => {
   });
   it("validates a relay-wrapped plan without granting its requested external actions", async () => {
     const f = await fixture({
+      onCall: (modelRequest) => {
+        const system = modelRequest.messages.find((message) => message.role === "system")?.content;
+        expect(system).toContain(
+          "Calculating from supplied data and returning a downloadable result file are supported project actions."
+        );
+        expect(system).toContain("Mark requires_external_actions=true");
+        return Promise.resolve();
+      },
       chunks: [
         `<escape>${JSON.stringify({ ...defaultPlan, requires_external_actions: true })}</escape>`
       ]
@@ -518,6 +665,99 @@ describe("durable Manager work", () => {
       });
     }
     expect(JSON.stringify(rows)).not.toContain("Use plain language");
+  });
+
+  it("uses project exclusions in the normal model request and preserves the earlier receipt", async () => {
+    const supplied: string[] = [];
+    const f = await fixture({
+      onCall: (modelRequest) => {
+        supplied.push(JSON.stringify(modelRequest.messages));
+        return Promise.resolve();
+      }
+    });
+    const owner = "local-owner";
+    const projectId = f.project.id;
+    f.coordinator.control(f.work.id, owner, f.work.version, "cancel");
+    f.projects.cancelRun(f.initialRun.id, owner);
+    const source = f.projects.createMessage(
+      projectId,
+      "SUPPLIER-EXCLUDE-19700",
+      "exclude-origin",
+      owner
+    )!;
+    f.projects.cancelRun(source.run.id, owner);
+    f.store.contextMemory.create(
+      {
+        scope: "project",
+        scope_id: projectId,
+        kind: "constraint",
+        title: "Порог поставщика",
+        content: "SUPPLIER-EXCLUDE-19700",
+        pinned: true,
+        expires_at: null,
+        source: {
+          kind: "project_message",
+          message_id: source.userMessage.id,
+          quote: "SUPPLIER-EXCLUDE-19700"
+        }
+      },
+      owner
+    );
+    f.store.contextMemory.updateSettings(
+      { kind: "project", id: projectId },
+      {
+        enabled: true,
+        use_personal: false,
+        source_chat_ids: [],
+        project_ids: [projectId],
+        expected_version: 0
+      },
+      owner
+    );
+
+    const first = f.store.create(projectId, owner, owner, {
+      ...request,
+      client_request_id: "with-source"
+    })!;
+    await f.coordinator.execute(first.id, owner);
+    const firstRun = f.store.get(first.id, owner)?.result_sources?.[0]?.run_id;
+    expect(firstRun).toBeTruthy();
+    expect(supplied).toHaveLength(2);
+    expect(supplied[0]).toContain("SUPPLIER-EXCLUDE-19700");
+    expect(f.store.sources.runSources(projectId, owner, firstRun!).sources).toContainEqual(
+      expect.objectContaining({ source_kind: "project_message", source_id: source.userMessage.id })
+    );
+
+    f.store.sources.updateExclusions(projectId, owner, {
+      expected_version: 1,
+      exclusions: [
+        {
+          source_kind: "project_message",
+          source_id: source.userMessage.id,
+          reason: "Заменён",
+          excluded_at: new Date().toISOString()
+        }
+      ]
+    });
+    const second = f.store.create(projectId, owner, owner, {
+      ...request,
+      client_request_id: "without-source"
+    })!;
+    await f.coordinator.execute(second.id, owner);
+    expect(supplied).toHaveLength(4);
+    expect(supplied.slice(2).every((payload) => !payload.includes("SUPPLIER-EXCLUDE-19700"))).toBe(
+      true
+    );
+    const secondRun = f.store.get(second.id, owner)?.result_sources?.[0]?.run_id;
+    expect(secondRun).toBeTruthy();
+    expect(
+      f.store.sources
+        .runSources(projectId, owner, secondRun!)
+        .sources.some((item) => item.source_id === source.userMessage.id)
+    ).toBe(false);
+    expect(f.store.sources.runSources(projectId, owner, firstRun!).excluded_now).toEqual([
+      source.userMessage.id
+    ]);
   });
 
   it("does not create a memory dispatch receipt when the project budget rejects Work", async () => {
@@ -790,6 +1030,8 @@ describe("durable Manager work", () => {
 
   it.each([
     { message: "Provider returned HTTP 503", diagnostic: "HTTP_503" },
+    { message: "Provider reached the output token limit", diagnostic: "OUTPUT_TOKEN_LIMIT" },
+    { message: "Provider completed without visible text", diagnostic: "EMPTY_TEXT_RESPONSE" },
     { message: "untrusted upstream body with SECRET_SENTINEL", diagnostic: undefined }
   ])(
     "records only allowlisted provider diagnostics without retries",

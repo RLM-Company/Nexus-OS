@@ -72,25 +72,54 @@ const assertOptionalVerification = (verification: File["verification"]) => {
     throw new WorkDagConflict("DEPENDENCY_ARTIFACT_MISSING");
 };
 
-/** Deterministic, inert ZIP download from one reconciled graph; no model or filesystem writes. */
-export function buildWorkResultsArchive(graph: WorkDag, files: File[]): Buffer {
+/** Deterministic, inert ZIP download from one reconciled graph; no model or filesystem writes.
+ * `nodeIds` selects a partial delivery; integrity checks still apply to every
+ * included artifact, and the manifest explicitly reports the partial scope. */
+export function buildWorkResultsArchive(
+  graph: WorkDag,
+  files: File[],
+  nodeIds?: readonly string[]
+): Buffer {
+  const selected = nodeIds ? new Set(nodeIds) : null;
+  if (selected) {
+    const knownNodeIds = new Set(graph.nodes.map((node) => node.id));
+    if (!selected.size || [...selected].some((id) => !knownNodeIds.has(id)))
+      throw new WorkDagConflict("RESULTS_INVALID_ARTIFACT");
+  }
+  const scopedFiles = selected ? files.filter((file) => selected.has(file.node_id)) : files;
   const declaredIds = graph.nodes
-    .filter((node) => node.status === "completed")
+    .filter((node) => node.status === "completed" && (!selected || selected.has(node.id)))
     .flatMap((node) => node.artifacts.map((artifact) => artifact.id));
-  if (files.length !== declaredIds.length || new Set(declaredIds).size !== declaredIds.length)
+  if (selected && !declaredIds.length) throw new WorkDagConflict("RESULTS_INVALID_ARTIFACT");
+  if (scopedFiles.length !== declaredIds.length || new Set(declaredIds).size !== declaredIds.length)
     throw new WorkDagConflict("DEPENDENCY_ARTIFACT_MISSING");
   const emitted = new Set<string>();
   const entries: { path: string; bytes: Buffer }[] = [];
-  const manifestFiles = files.map((file, index) => {
+  const manifestFiles = scopedFiles.map((file, index) => {
     if (emitted.has(file.id)) throw new WorkDagConflict("DEPENDENCY_ARTIFACT_MISSING");
     emitted.add(file.id);
     const nodeIndex = graph.nodes.findIndex((node) => node.id === file.node_id);
+    // Reject path traversal/control characters before normalization, while
+    // allowing owner-visible library breadcrumb names ("tables › budget.csv").
     if (
       nodeIndex < 0 ||
-      !/^[a-zA-Z0-9][a-zA-Z0-9_-]*\.(md|txt|json|html|css|js|ts|py|csv)$/.test(file.name) ||
-      file.name.length > 100
+      !file.name ||
+      file.name.length > 100 ||
+      // eslint-disable-next-line no-control-regex -- Archive names must not contain control characters.
+      /[/\\\u0000-\u001f\u007f]/u.test(file.name) ||
+      !/^[a-zA-Z0-9 ._›-]+\.[a-zA-Z0-9]{1,8}$/.test(file.name) ||
+      !/\.(md|txt|json|html|css|js|ts|py|csv|pdf|docx)$/i.test(file.name)
     )
       throw new WorkDagConflict("RESULTS_INVALID_ARTIFACT");
+    // Privacy archive paths are intentionally conservative ASCII-only. Build a
+    // stable slug for the ZIP path; the exact name stays in `original_name`.
+    const slug = file.name
+      .normalize("NFKD")
+      .replace(/[^\x20-\x7e]/g, "")
+      .replace(/[^a-zA-Z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .toLowerCase();
+    if (!slug || slug.length > 80) throw new WorkDagConflict("RESULTS_INVALID_ARTIFACT");
     const node = graph.nodes[nodeIndex]!;
     const declared = node.artifacts.find((artifact) => artifact.id === file.id);
     const bytes = Buffer.from(file.content, "utf8");
@@ -116,7 +145,7 @@ export function buildWorkResultsArchive(graph: WorkDag, files: File[]): Buffer {
     assertOptionalIntegrity(file.integrity, graph, file, digest, bytes.length, attempt);
     assertOptionalVerification(file.verification);
     // Numeric folders/prefixes isolate duplicate names and exclude untrusted IDs/titles from paths.
-    const path = `steps/${String(nodeIndex + 1).padStart(2, "0")}/${String(index + 1).padStart(3, "0")}-${file.name}`;
+    const path = `steps/${String(nodeIndex + 1).padStart(2, "0")}/${String(index + 1).padStart(3, "0")}-${slug}`;
     entries.push({ path, bytes });
     const publicIntegrity = {
       published: true,
@@ -159,7 +188,9 @@ export function buildWorkResultsArchive(graph: WorkDag, files: File[]): Buffer {
     title: graph.title,
     updated_at: graph.updated_at,
     archived: Boolean(graph.archived_at),
-    complete: completed === graph.nodes.length,
+    complete: !selected && completed === graph.nodes.length,
+    partial: selected ? true : false,
+    selected_node_ids: selected ? [...selected].sort() : null,
     completed_steps: completed,
     total_steps: graph.nodes.length,
     verification_legend: {

@@ -123,7 +123,7 @@ test("reaches every primary workspace from the phone navigation", async ({ page 
       .getByRole("button", { name: new RegExp(`^${label}(?:\\s|$)`) })
       .click();
     await expect(page.locator(".topbar h1")).toHaveText(
-      ["Koscode", "Koswork"].includes(label) ? "Новый чат" : label
+      label === "Koscode" ? "Новая сессия" : label === "Koswork" ? "Новый чат" : label
     );
   }
 
@@ -227,6 +227,7 @@ test("shows a readable API failure and preserves the unsent message", async ({ p
 test("keeps sidebar focus on keyboard-operated controls", async ({ page }) => {
   await installShellFixture(page);
   await page.goto("/");
+  await expect(page.getByLabel("Сообщение Kosmora", { exact: true })).toBeEnabled();
 
   const sidebar = page.locator(".sidebar");
   const newChat = sidebar.getByRole("button", { name: "Новый чат" });
@@ -251,7 +252,9 @@ test("keeps sidebar focus on keyboard-operated controls", async ({ page }) => {
     await page.keyboard.press("Enter");
     await expect(modeMenu).not.toHaveAttribute("open");
     await expect(modeTrigger).toBeFocused();
-    await expect(page.locator(".topbar h1")).toHaveText("Новый чат");
+    await expect(page.locator(".topbar h1")).toHaveText(
+      name === "Koscode" ? "Новая сессия" : "Новый чат"
+    );
   }
   // Return from the separate Koscode workspace before testing shared navigation.
   await modeTrigger.click();
