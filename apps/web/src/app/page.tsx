@@ -707,12 +707,15 @@ export default function Home() {
         : next;
     });
   };
-  const attachmentScope = `${composerDraftKey}:${draftOwnerScope ?? "_"}:${privateChatDraft}:${viewEpochRef.current}`;
+  // No confirmed browser owner is a usable in-memory scope, not a pending lookup.
+  const attachmentOwner = draftOwnerScope === undefined ? "pending" : (draftOwnerScope ?? "memory");
+  const attachmentScope = `${composerDraftKey}:${attachmentOwner}:${privateChatDraft}:${viewEpochRef.current}`;
   const chatAttachments = useChatAttachments(attachmentScope);
   const pendingComposeRef = useRef<{
     prompt: string;
     files: ChatAttachment[];
     epoch: number;
+    ownerScope: typeof draftOwnerScope;
   } | null>(null);
   const acceptedDraftRef = useRef<{
     key: string;
@@ -863,8 +866,10 @@ export default function Home() {
     const pending = pendingComposeRef.current;
     if (
       !pending ||
+      pending.epoch !== draftEpoch ||
       pending.epoch !== viewEpochRef.current ||
-      attachmentScope !== `${composerDraftKey}:${pending.epoch}` ||
+      pending.ownerScope !== draftOwnerScope ||
+      composerDraftKey !== composerDraftStorageKey(null, null) ||
       draftStorageReadyKey !== attachmentScope
     )
       return;
@@ -873,7 +878,14 @@ export default function Home() {
     chatAttachments.replace(pending.files);
     pendingComposerFocusRef.current = true;
     // Consume only after the new chat scope and its draft hydration have settled.
-  }, [attachmentScope, chatAttachments, composerDraftKey, draftStorageReadyKey]);
+  }, [
+    attachmentScope,
+    chatAttachments,
+    composerDraftKey,
+    draftEpoch,
+    draftOwnerScope,
+    draftStorageReadyKey
+  ]);
 
   useEffect(() => {
     if (
@@ -1034,16 +1046,26 @@ export default function Home() {
       await Promise.all([
         loadProjects(),
         loadGeneralChats(),
-        api<{ scope: string }>("/api/v1/ui/composer-draft-scope", {
-          cache: "no-store",
-          signal: AbortSignal.timeout(3000)
-        })
-          .then((data) => {
-            if (scopeRequest === draftScopeRequestRef.current) setDraftOwnerScope(data.scope);
-          })
-          .catch(() => {
-            if (scopeRequest === draftScopeRequestRef.current) setDraftOwnerScope(null);
-          }),
+        // The Windows bridge owns its draft identity. A browser scope changing
+        // while its IPC read is pending must not restart native hydration.
+        desktopDraftBridge(window)
+          ? Promise.resolve()
+          : api<{ scope?: unknown } | null>("/api/v1/ui/composer-draft-scope", {
+              cache: "no-store",
+              signal: AbortSignal.timeout(3000)
+            })
+              .then((data) => {
+                if (scopeRequest !== draftScopeRequestRef.current) return;
+                const scope = data?.scope;
+                setDraftOwnerScope(
+                  typeof scope === "string" && (scope === "local" || /^[a-f0-9]{64}$/u.test(scope))
+                    ? scope
+                    : null
+                );
+              })
+              .catch(() => {
+                if (scopeRequest === draftScopeRequestRef.current) setDraftOwnerScope(null);
+              }),
         api<ModelRuntimeStatus>("/api/v1/model-runtime").then(setRuntime),
         api<{ settings?: GreetingProfile }>("/api/v1/personal-settings")
           .then((data) => setGreetingProfile(data.settings ?? null))
@@ -3985,7 +4007,12 @@ export default function Home() {
             onNavigate={selectSurface}
             onCompose={(prompt, files = []) => {
               newChat();
-              pendingComposeRef.current = { prompt, files, epoch: viewEpochRef.current };
+              pendingComposeRef.current = {
+                prompt,
+                files,
+                epoch: viewEpochRef.current,
+                ownerScope: draftOwnerScope
+              };
             }}
             preferences={preferences}
             onPreferences={updatePreferences}

@@ -49,6 +49,8 @@ const fixture = async (page: Page) => {
     let body: unknown;
     if (path === "/api/v1/navigation-context") {
       body = { owner_id: "local-owner" };
+    } else if (path === "/api/v1/ui/composer-draft-scope") {
+      body = { scope: "local" };
     } else if (["/api/v1/chat-navigation", "/api/v1/chat-navigation/import-pins"].includes(path)) {
       body = { folders: [], assignments: [], chats: [], projects: [] };
     } else if (route.request().method() === "POST" && path === "/api/v1/chats") {
@@ -237,6 +239,20 @@ test("does not append a streamed delta twice when polling already contains it", 
   await emit(1, "B");
   await expect(page.locator(".message.assistant p")).toHaveText("AB");
   await expect(page.getByRole("button", { name: "Остановить" })).toBeEnabled();
+});
+
+test("malformed draft identity permits editing but never persists the draft", async ({ page }) => {
+  await fixture(page);
+  await page.route("**/api/v1/ui/composer-draft-scope", (route) =>
+    route.fulfill({ json: { unexpected: "value" } })
+  );
+  await page.goto("/");
+  const editor = page.getByLabel("Сообщение Kosmora");
+  await editor.fill("Текст без подтверждённого профиля");
+  await expect(page.getByText("Черновик не сохранится без подтверждённого профиля.")).toBeVisible();
+  await page.reload();
+  await expect(editor).toBeEnabled();
+  await expect(editor).toHaveValue("");
 });
 
 test("preserves an accepted run when only the sidebar refresh fails", async ({ page }) => {

@@ -556,6 +556,7 @@ test("a later send in the same chat cannot erase the retry of an accepted messag
   const posts: unknown[] = [];
   const statuses: number[] = [];
   let acceptedStream = "";
+  await page.route("**/chat-send-receipts/*", (route) => route.abort("connectionreset"));
   await page.route(`**/api/v1/chats/${chat.id}/messages`, async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     posts.push(route.request().postDataJSON());
@@ -820,6 +821,7 @@ test("a lost acknowledgement reload restores the exact text action before retryi
   const { chat } = (await created.json()) as { chat: { id: string } };
   const posts: Array<Record<string, unknown>> = [];
   const statuses: number[] = [];
+  await page.route("**/chat-send-receipts/*", (route) => route.abort("connectionreset"));
   await page.route(`**/api/v1/chats/${chat.id}/messages`, async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     posts.push(route.request().postDataJSON() as Record<string, unknown>);
