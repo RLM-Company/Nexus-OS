@@ -44,7 +44,9 @@ export type DocumentAnswer = {
   updated_at: string;
 };
 export class DocumentAnswerError extends Error {
-  constructor(readonly code: "NOT_FOUND" | "CONFLICT" | "INVALID_SOURCES" | "QUIESCED") {
+  constructor(
+    readonly code: "NOT_FOUND" | "CONFLICT" | "INVALID_SOURCES" | "QUIESCED" | "SOURCE_EXCLUDED"
+  ) {
     super(code);
   }
 }

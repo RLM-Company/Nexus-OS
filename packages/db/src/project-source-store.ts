@@ -49,7 +49,10 @@ export class ProjectSourceStore {
     return 1;
   }
 
-  isSharedSource(projectId: string, source: Pick<UsedSource, "source_kind" | "source_id">) {
+  isSharedSource(
+    projectId: string,
+    source: Pick<UsedSource, "source_id"> & { source_kind: string }
+  ) {
     return (
       source.source_kind === "research_page" ||
       (source.source_kind === "project_message" &&
@@ -57,6 +60,12 @@ export class ProjectSourceStore {
           .prepare("SELECT 1 FROM messages WHERE project_id=? AND id=?")
           .get(projectId, source.source_id))
     );
+  }
+
+  /** A whole library file is shared content: non-owner roles may see that the
+   * exclusion exists, not the owner's private reason. */
+  isSharedExclusion(projectId: string, source: { source_kind: string; source_id: string }) {
+    return this.isSharedSource(projectId, source) || source.source_kind === "document_file";
   }
 
   exclusions(projectId: string, owner: string): SourceExclusionsView {
@@ -175,6 +184,21 @@ export class ProjectSourceStore {
       this.db
         .prepare(
           "SELECT DISTINCT source_id FROM project_source_exclusions WHERE owner_id=? AND project_id=? AND source_kind IN ('chat_message','project_message')"
+        )
+        .all(owner, projectId) as { source_id: string }[]
+    ).map((e) => e.source_id);
+  }
+
+  /** Document library file ids excluded for this project. The document answer
+   * service must apply this BEFORE any extraction: an excluded file is rejected
+   * even when the caller names it explicitly. */
+  excludedDocumentFileIds(projectId: string, owner: string): string[] {
+    this.active(owner);
+    this.project(projectId, owner);
+    return (
+      this.db
+        .prepare(
+          "SELECT DISTINCT source_id FROM project_source_exclusions WHERE owner_id=? AND project_id=? AND source_kind='document_file'"
         )
         .all(owner, projectId) as { source_id: string }[]
     ).map((e) => e.source_id);

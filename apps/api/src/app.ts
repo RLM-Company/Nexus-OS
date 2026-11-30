@@ -201,7 +201,6 @@ import {
   projectUsageLimitStepUpChallenge
 } from "./step-up-challenge.js";
 import { registerDeveloperApiRoutes } from "./developer-api/routes.js";
-import { DeveloperTaskRuntime } from "./developer-api/task-runtime.js";
 import type { DeveloperApiStore } from "@cosmora/db";
 import { registerGeneralChatRoutes, type ActiveModelRun } from "./general-chat-routes.js";
 import { registerCodeAgentRoutes } from "./code-agent/routes.js";
@@ -991,7 +990,14 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   if (dependencies.documentLibrary)
     registerDocumentLibraryRoutes(app, dependencies.documentLibrary, identityFor);
   if (dependencies.documentAnswerService)
-    registerDocumentAnswerRoutes(app, dependencies.documentAnswerService, identityFor);
+    registerDocumentAnswerRoutes(
+      app,
+      dependencies.documentAnswerService,
+      identityFor,
+      // Harness 2: project-level file exclusions are enforced before extraction.
+      (projectId, owner) =>
+        dependencies.projectSourceStore?.excludedDocumentFileIds(projectId, owner) ?? []
+    );
   if (dependencies.chatHistorySearchStore)
     registerChatHistorySearchRoutes(app, dependencies.chatHistorySearchStore, identityFor);
   if (dependencies.presentationStore)
@@ -1642,36 +1648,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   if (projectMembershipStore)
     registerProjectMembershipRoutes(app, projectMembershipStore, identityFor);
   if (dependencies.developerApiStore && dependencies.modelGateway && dependencies.chat) {
-    const tasks =
-      dependencies.managerWorkStore &&
-      dependencies.managerWorkCoordinator &&
-      dependencies.projectStore
-        ? new DeveloperTaskRuntime({
-            tasks: dependencies.developerApiStore,
-            works: dependencies.managerWorkStore,
-            coordinator: dependencies.managerWorkCoordinator,
-            projects: dependencies.projectStore,
-            inputTokens: Math.min(3_000_000, (dependencies.modelContextWindowTokens ?? 32000) * 3),
-            outputTokens: Math.min(300_000, dependencies.config.managerMaxOutputTokens * 3)
-          })
-        : undefined;
-    if (tasks) {
-      app.addHook("onReady", () => {
-        tasks.start();
-        return Promise.resolve();
-      });
-      app.addHook("onClose", () => {
-        tasks.stop();
-        return Promise.resolve();
-      });
-    }
     registerDeveloperApiRoutes({
       app,
       store: dependencies.developerApiStore,
       identityFor,
       gateway: dependencies.modelGateway,
-      chat: dependencies.chat,
-      ...(tasks ? { tasks } : {})
+      chat: dependencies.chat
     });
   }
   if (dependencies.generalChatStore && dependencies.modelGateway && dependencies.chat) {
