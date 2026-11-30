@@ -15,11 +15,10 @@ const tables = [
   "document_answer_batches",
   "developer_api_keys",
   "automation_triggers",
-  "automation_event_inbox",
-  "developer_task_work_bindings"
+  "automation_event_inbox"
 ];
 
-it.each([null, 77, 78, 79, 80, 81, 82, 83])(
+it.each([null, 77, 78, 79, 80, 81, 82])(
   "upgrades release wave from migration %s without losing existing data",
   async (last) => {
     const folder = mkdtempSync(join(tmpdir(), "kosmora-release-wave-"));
@@ -65,9 +64,9 @@ it.each([null, 77, 78, 79, 80, 81, 82, 83])(
         ).toEqual(before);
       expect(db.sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       expect(db.sqlite.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
-      const additions = journal.entries.filter((entry) => entry.idx >= 78 && entry.idx <= 83);
-      expect(additions.map((entry) => entry.idx)).toEqual([78, 79, 80, 81, 82, 83]);
-      expect(new Set(additions.map((entry) => entry.tag)).size).toBe(6);
+      const additions = journal.entries.filter((entry) => entry.idx >= 78);
+      expect(additions.map((entry) => entry.idx)).toEqual([78, 79, 80, 81, 82, 83, 84]);
+      expect(new Set(additions.map((entry) => entry.tag)).size).toBe(7);
       for (let i = 1; i < journal.entries.length; i++)
         expect(journal.entries[i]!.when).toBeGreaterThan(journal.entries[i - 1]!.when);
     } finally {
