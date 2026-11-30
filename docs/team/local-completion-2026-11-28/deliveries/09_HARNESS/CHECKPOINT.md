@@ -1,8 +1,10 @@
 # CHECKPOINT — 09_HARNESS
 
-Ветка: `completion/memory-skills-files-20261128`.
+Ветка: `verify/719-707-collab` (изолированный worktree `verify-719-707`).
 База: main `132e609d7c6c47b13097437e3b56fe2bb5187ed7`.
-HEAD на момент checkpoint: `0c868403b6a6ec89fb6042b3bcb595a35ddf11dd` + поставочные файлы (см. DELIVERY.md).
+HEAD: `db4921b1` = `origin/pr-719-head` (`195d3203`) + мерж `origin/pr-707-head`
+(`6e49040d`, research: уточнение вопроса, проверяемые источники и быстрый поиск).
+Совместная работа #719 и #707 проверена без конфликтов слияния.
 
 ## Состояние по направлениям
 
@@ -37,6 +39,27 @@ HEAD на момент checkpoint: `0c868403b6a6ec89fb6042b3bcb595a35ddf11dd` + 
   не применяется), исключение файла до извлечения (`SOURCE_EXCLUDED`, 409),
   два владельца (NOT_FOUND для чужого файла).
 
+### Совместная работа #719 + #707: ГОТОВО
+
+- Мерж `pr-707-head` в `pr-719-head` прошёл без конфликтов (26 файлов,
+  670+/102- строк, research coordinator, web-search, research-synthesis,
+  research-store, e2e-фикстуры, research-canvas spec).
+- Typecheck: contracts, core, db, api — 0.
+- Lint (eslint) по изменённым файлам — 0.
+- Prettier check — 0.
+- Приёмка `harness09-acceptance.mjs` — **40/40 assertion, exit 0**:
+  - исключённый источник не попадает в модель (`SOURCE_EXCLUDED` до извлечения,
+    `модель вызывалась только для разрешённых файлов`);
+  - цитаты открываются (источник объясним (M:id), source hash (provenance),
+    адресная ссылка на чанк, точная цитата в решении);
+  - противоречия сохраняются (`constraint сохраняется и обязателен`,
+    `constraint выживает в tight budget`);
+  - отмена и восстановление (`отмена фиксируется durably`,
+    `retry доведён до done`, `старый checkpoint не применяется к изменённому
+    содержимому`);
+  - живой поиск: `deep run завершён`, `coverage complete`,
+    `все чанки проанализированы`, `run1 status: done error: null`, 4 model calls.
+
 ## Осталось
 
 - Честные границы перечислены в `harness09-journal.json` (`not_checked`):
@@ -44,4 +67,19 @@ HEAD на момент checkpoint: `0c868403b6a6ec89fb6042b3bcb595a35ddf11dd` + 
   HTTP-wiring, semantic ranker/embeddings, Drive upload (OC2).
 - OCR/сканы: реестр BIZ-040 помечает сомнительные символы; живой OCR-прогон
   не выполнялся.
+- Живой поиск после настройки поискового сервиса: пока deep-run приёмка
+  пройдена с mock-моделью; настройка живого поискового сервиса и прогон
+  против реального провайдера — отдельная задача, не заявлена в этой волне.
 - Регистрация в общем реестре миграций не требуется — новых миграций нет.
+
+## Воспроизводимый прогон
+
+```
+node --preserve-symlinks --preserve-symlinks-main --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \
+  scripts/harness09-acceptance.mjs
+→ 09_HARNESS ACCEPTANCE PASS — 40 assertions, exit 0
+```
+Требует предварительно собранных `packages/*/dist` (turbo build) и
+`apps/api/dist` (запускаются из dist; `--experimental-strip-types` не
+разбирает TS parameter properties в исходниках).
+Журнал: `harness09-journal.json`.
