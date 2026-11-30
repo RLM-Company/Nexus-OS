@@ -101,7 +101,8 @@ export type DeveloperUsage = Static<typeof DeveloperUsageSchema>;
 
 export const DeveloperTaskRequestSchema = Type.Object(
   {
-    goal: Type.String({ minLength: 2, maxLength: 4000 }),
+    project_id: Type.Optional(id),
+    goal: Type.String({ minLength: 2, maxLength: 4000, pattern: "\\S" }),
     files: Type.Optional(Type.Array(id, { maxItems: 20 })),
     client_request_id: id
   },
@@ -123,7 +124,24 @@ export const DeveloperTaskViewSchema = Type.Object(
     goal: Type.String({ maxLength: 4000 }),
     created_at: IsoDateTimeSchema,
     updated_at: IsoDateTimeSchema,
-    result_file: Type.Union([id, Type.Null()])
+    result_file: Type.Union([id, Type.Null()]),
+    project_id: Type.Optional(id),
+    work_id: Type.Optional(id),
+    execution_status: Type.Optional(Type.String({ maxLength: 64 })),
+    error_code: Type.Optional(Type.Union([Type.String({ maxLength: 128 }), Type.Null()])),
+    files: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            name: id,
+            bytes: Type.Integer({ minimum: 0 }),
+            sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+            download_url: Type.String({ maxLength: 1000 })
+          },
+          { additionalProperties: false }
+        )
+      )
+    )
   },
   { additionalProperties: false }
 );

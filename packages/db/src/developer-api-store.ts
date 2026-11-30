@@ -27,7 +27,12 @@ export class DeveloperApiError extends Error {
       | "TASK_CONFLICT"
       | "TASK_NOT_FOUND"
       | "WEBHOOK_NOT_FOUND"
-      | "OWNER_DATA_FENCED",
+      | "OWNER_DATA_FENCED"
+      | "TASK_EXECUTOR_UNAVAILABLE"
+      | "PROJECT_REQUIRED"
+      | "PROJECT_NOT_FOUND"
+      | "FILES_UNSUPPORTED"
+      | "FILE_NOT_FOUND",
     message = code
   ) {
     super(message);
@@ -115,8 +120,17 @@ export class DeveloperApiStore {
 
   requireScope(keyId: string, scope: DeveloperScope) {
     const row = this.db
-      .prepare("SELECT scopes_json FROM developer_api_keys WHERE key_id=?")
-      .get(keyId) as { scopes_json: string } | undefined;
+      .prepare(
+        "SELECT scopes_json,owner_id,expires_at,revoked_at FROM developer_api_keys WHERE key_id=?"
+      )
+      .get(keyId) as
+      | { scopes_json: string; owner_id: string; expires_at: string; revoked_at: string | null }
+      | undefined;
+    if (row) {
+      this.active(row.owner_id);
+      if (row.revoked_at) throw new DeveloperApiError("KEY_REVOKED");
+      if (Date.parse(row.expires_at) <= Date.now()) throw new DeveloperApiError("KEY_EXPIRED");
+    }
     if (!row || !(JSON.parse(row.scopes_json) as DeveloperScope[]).includes(scope))
       throw new DeveloperApiError("SCOPE_DENIED");
   }
@@ -159,34 +173,52 @@ export class DeveloperApiStore {
     if (!Value.Check(DeveloperTaskRequestSchema, input))
       throw new DeveloperApiError("INVALID_REQUEST");
     const request = input;
-    const hash = bodyHash({ goal: request.goal, files: request.files ?? [] });
+    const hash = bodyHash({
+      goal: request.goal,
+      files: request.files ?? [],
+      ...(request.project_id ? { project_id: request.project_id } : {})
+    });
+    const scopedRequestId = "dkreq_" + bodyHash([keyId, request.client_request_id]);
     const prior = this.db
       .prepare(
-        "SELECT task_id,request_hash,status,goal,created_at,updated_at,result_file FROM developer_api_tasks WHERE owner_id=? AND client_request_id=?"
+        "SELECT task_id,request_hash,status,goal,created_at,updated_at,result_file FROM developer_api_tasks WHERE owner_id=? AND key_id=? AND client_request_id IN (?,?)"
       )
-      .get(ownerId, request.client_request_id) as
+      .get(ownerId, keyId, scopedRequestId, request.client_request_id) as
       (Omit<DeveloperTaskView, "owner_id"> & { request_hash: string }) | undefined;
     if (prior) {
       if (prior.request_hash !== hash) throw new DeveloperApiError("TASK_CONFLICT");
-      return { ...prior, owner_id: ownerId };
+      return this.getTask(ownerId, prior.task_id);
     }
     const taskId = "dt_" + randomBytes(16).toString("hex");
     const at = now.toISOString();
-    this.db
-      .prepare(
-        "INSERT INTO developer_api_tasks(task_id,owner_id,key_id,client_request_id,goal,files_json,status,request_hash,result_file,created_at,updated_at) VALUES(?,?,?,?,?,?, 'queued', ?,NULL,?,?)"
-      )
-      .run(
-        taskId,
-        ownerId,
-        keyId,
-        request.client_request_id,
-        request.goal,
-        JSON.stringify(request.files ?? []),
-        hash,
-        at,
-        at
-      );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare(
+          "INSERT INTO developer_api_tasks(task_id,owner_id,key_id,client_request_id,goal,files_json,status,request_hash,result_file,created_at,updated_at) VALUES(?,?,?,?,?,?, 'queued', ?,NULL,?,?)"
+        )
+        .run(
+          taskId,
+          ownerId,
+          keyId,
+          scopedRequestId,
+          request.goal,
+          JSON.stringify(request.files ?? []),
+          hash,
+          at,
+          at
+        );
+      if (request.project_id)
+        this.db
+          .prepare(
+            "INSERT INTO developer_task_work_bindings(task_id,owner_id,key_id,project_id,work_id) VALUES(?,?,?,?,NULL)"
+          )
+          .run(taskId, ownerId, keyId, request.project_id);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
     return this.getTask(ownerId, taskId);
   }
 
@@ -202,13 +234,106 @@ export class DeveloperApiStore {
     return row;
   }
 
-  listTasks(ownerId: string): DeveloperTaskView[] {
+  listTasks(ownerId: string, keyId?: string): DeveloperTaskView[] {
     this.active(ownerId);
     return this.db
       .prepare(
-        "SELECT task_id,owner_id,status,goal,created_at,updated_at,result_file FROM developer_api_tasks WHERE owner_id=? ORDER BY created_at DESC LIMIT 100"
+        "SELECT task_id,owner_id,status,goal,created_at,updated_at,result_file FROM developer_api_tasks WHERE owner_id=? AND (? IS NULL OR key_id=?) ORDER BY created_at DESC LIMIT 100"
       )
-      .all(ownerId) as DeveloperTaskView[];
+      .all(ownerId, keyId ?? null, keyId ?? null) as unknown as DeveloperTaskView[];
+  }
+
+  taskForKey(ownerId: string, keyId: string, taskId: string): DeveloperTaskView {
+    this.active(ownerId);
+    if (
+      !this.db
+        .prepare("SELECT 1 FROM developer_api_tasks WHERE task_id=? AND owner_id=? AND key_id=?")
+        .get(taskId, ownerId, keyId)
+    )
+      throw new DeveloperApiError("TASK_NOT_FOUND");
+    return this.getTask(ownerId, taskId);
+  }
+
+  bindTask(ownerId: string, keyId: string, taskId: string, projectId: string) {
+    this.taskForKey(ownerId, keyId, taskId);
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO developer_task_work_bindings(task_id,owner_id,key_id,project_id,work_id) VALUES(?,?,?,?,NULL)"
+      )
+      .run(taskId, ownerId, keyId, projectId);
+    const binding = this.taskBinding(ownerId, keyId, taskId);
+    if (!binding || binding.project_id !== projectId) throw new DeveloperApiError("TASK_CONFLICT");
+    return binding;
+  }
+
+  taskBinding(ownerId: string, keyId: string, taskId: string) {
+    this.taskForKey(ownerId, keyId, taskId);
+    return (
+      (this.db
+        .prepare(
+          "SELECT task_id,owner_id,key_id,project_id,work_id,last_error FROM developer_task_work_bindings WHERE task_id=? AND owner_id=? AND key_id=?"
+        )
+        .get(taskId, ownerId, keyId) as
+        | {
+            task_id: string;
+            owner_id: string;
+            key_id: string;
+            project_id: string;
+            work_id: string | null;
+            last_error: string | null;
+          }
+        | undefined) ?? null
+    );
+  }
+
+  attachWork(ownerId: string, keyId: string, taskId: string, workId: string) {
+    this.taskForKey(ownerId, keyId, taskId);
+    this.db
+      .prepare(
+        "UPDATE developer_task_work_bindings SET work_id=? WHERE task_id=? AND owner_id=? AND key_id=? AND (work_id IS NULL OR work_id=?)"
+      )
+      .run(workId, taskId, ownerId, keyId, workId);
+    if (this.taskBinding(ownerId, keyId, taskId)?.work_id !== workId)
+      throw new DeveloperApiError("TASK_CONFLICT");
+  }
+
+  recoverTaskWork(ownerId: string, keyId: string, taskId: string): string | null {
+    const binding = this.taskBinding(ownerId, keyId, taskId);
+    if (!binding) return null;
+    const row = this.db
+      .prepare(
+        `SELECT w.id FROM manager_work w
+      JOIN projects p ON p.id=w.project_id AND p.owner_id=w.owner_id
+      WHERE w.project_id=? AND w.owner_id=? AND w.client_request_id=?
+        AND json_extract(w.state_json,'$.actor_id')=?`
+      )
+      .get(binding.project_id, ownerId, "developer-task-" + taskId, keyId) as
+      { id: string } | undefined;
+    return row?.id ?? null;
+  }
+
+  setTaskBindingError(ownerId: string, keyId: string, taskId: string, error: string | null) {
+    this.taskForKey(ownerId, keyId, taskId);
+    this.db
+      .prepare(
+        "UPDATE developer_task_work_bindings SET last_error=? WHERE task_id=? AND owner_id=? AND key_id=?"
+      )
+      .run(error, taskId, ownerId, keyId);
+  }
+
+  pendingTaskBindings(afterTaskId = "") {
+    return this.db
+      .prepare(
+        "SELECT b.task_id,b.owner_id,b.key_id,b.project_id,b.work_id,b.last_error FROM developer_task_work_bindings b JOIN developer_api_tasks t ON t.task_id=b.task_id WHERE t.status NOT IN ('completed','failed','cancelled') AND b.task_id>? ORDER BY b.task_id LIMIT 100"
+      )
+      .all(afterTaskId) as {
+      task_id: string;
+      owner_id: string;
+      key_id: string;
+      project_id: string;
+      work_id: string | null;
+      last_error: string | null;
+    }[];
   }
 
   setTaskStatus(
@@ -220,7 +345,7 @@ export class DeveloperApiStore {
     this.active(ownerId);
     this.db
       .prepare(
-        "UPDATE developer_api_tasks SET status=?, result_file=COALESCE(?,result_file), updated_at=? WHERE task_id=? AND owner_id=?"
+        "UPDATE developer_api_tasks SET status=?, result_file=COALESCE(?,result_file), updated_at=? WHERE task_id=? AND owner_id=? AND status NOT IN ('completed','failed','cancelled')"
       )
       .run(status, resultFile, new Date().toISOString(), taskId, ownerId);
     return this.getTask(ownerId, taskId);
@@ -330,13 +455,34 @@ export class DeveloperApiStore {
       );
   }
 
-  listUsage(ownerId: string) {
+  /** Read-only Work ledger projection; checkpoints retain failed/cancelled run IDs. */
+  taskUsage(ownerId: string, keyId: string, taskId: string) {
+    this.taskForKey(ownerId, keyId, taskId);
+    return this.db
+      .prepare(
+        `
+      SELECT u.run_id, u.attempt, u.status, u.model_resolved AS model,
+        u.actual_input_tokens AS input_tokens, u.actual_output_tokens AS output_tokens,
+        u.calculated_cost_amount, u.currency, u.error_code, u.created_at, u.updated_at
+      FROM model_usage_ledger u
+      JOIN projects p ON p.id=u.project_id AND p.owner_id=?
+      JOIN developer_task_work_bindings b ON b.project_id=p.id AND b.task_id=? AND b.owner_id=? AND b.key_id=?
+      JOIN manager_work w ON w.id=b.work_id AND w.owner_id=b.owner_id AND w.project_id=b.project_id
+      WHERE u.run_id IN (SELECT DISTINCT json_extract(c.state_json, '$.inflight_run_id')
+        FROM work_checkpoints c WHERE c.work_id=b.work_id)
+      ORDER BY u.created_at, u.run_id, u.attempt
+    `
+      )
+      .all(ownerId, taskId, ownerId, keyId);
+  }
+
+  listUsage(ownerId: string, keyId?: string) {
     this.active(ownerId);
     return this.db
       .prepare(
-        "SELECT request_id,run_id,model,input_tokens,output_tokens,first_token_ms,total_ms,created_at FROM developer_api_usage WHERE owner_id=? ORDER BY created_at DESC LIMIT 100"
+        "SELECT request_id,run_id,model,input_tokens,output_tokens,first_token_ms,total_ms,created_at FROM developer_api_usage WHERE owner_id=? AND (? IS NULL OR key_id=?) ORDER BY created_at DESC LIMIT 100"
       )
-      .all(ownerId);
+      .all(ownerId, keyId ?? null, keyId ?? null);
   }
 
   ownerOfWebhook(webhookId: string): string | null {

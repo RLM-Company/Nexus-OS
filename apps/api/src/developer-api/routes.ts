@@ -6,6 +6,7 @@ import {
   DeveloperChatRequestSchema,
   DeveloperTaskRequestSchema,
   type DeveloperChatRequest,
+  type DeveloperTaskRequest,
   type DeveloperScope,
   type IdentityContext
 } from "@cosmora/contracts";
@@ -13,6 +14,7 @@ import { DeveloperApiStore, DeveloperApiError } from "@cosmora/db";
 import { runParallelRoute } from "./parallel-route.js";
 import type { ModelGateway } from "@cosmora/model-gateway";
 import type { ChatService } from "@cosmora/core";
+import type { DeveloperTaskRuntime } from "./task-runtime.js";
 
 export interface DeveloperApiDependencies {
   app: FastifyInstance;
@@ -20,6 +22,7 @@ export interface DeveloperApiDependencies {
   identityFor: (request: FastifyRequest) => IdentityContext;
   gateway: ModelGateway;
   chat: ChatService;
+  tasks?: DeveloperTaskRuntime;
 }
 
 /** External v1 surface. Owners administer keys with session auth; client keys only use scopes. */
@@ -34,13 +37,17 @@ export function registerDeveloperApiRoutes(deps: DeveloperApiDependencies) {
         return reply.code(400).send({ error: { code: "INVALID_REQUEST" } });
       if (error instanceof DeveloperApiError) {
         const status =
-          error.code === "SCOPE_DENIED"
-            ? 403
-            : error.code === "TASK_CONFLICT"
-              ? 409
-              : error.code.startsWith("KEY_")
-                ? 401
-                : 400;
+          error.code === "TASK_EXECUTOR_UNAVAILABLE"
+            ? 503
+            : error.code.endsWith("NOT_FOUND")
+              ? 404
+              : error.code === "SCOPE_DENIED" || error.code === "OWNER_DATA_FENCED"
+                ? 403
+                : error.code === "TASK_CONFLICT"
+                  ? 409
+                  : error.code.startsWith("KEY_")
+                    ? 401
+                    : 400;
         return reply.code(status).send({
           error: { type: "developer_api_error", code: error.code, message: error.message }
         });
@@ -284,8 +291,24 @@ export function registerDeveloperApiRoutes(deps: DeveloperApiDependencies) {
 
     routes.get(`${base}/usage`, (request) => {
       const identity = scopes(request, "chat.read");
-      return { usage: store.listUsage(identity.owner_id) };
+      return { usage: store.listUsage(identity.owner_id, identity.actor_id) };
     });
+
+    routes.get(
+      `${base}/tasks/:taskId/usage`,
+      {
+        schema: { params: Type.Object({ taskId: Type.String() }) }
+      },
+      (request) => {
+        const identity = scopes(request, "tasks.read");
+        const id = (request.params as { taskId: string }).taskId;
+        if (deps.tasks) deps.tasks.get(identity.owner_id, identity.actor_id, id);
+        return {
+          source: "model_usage_ledger",
+          usage: store.taskUsage(identity.owner_id, identity.actor_id, id)
+        };
+      }
+    );
 
     routes.post(
       `${base}/chat/completions/:requestId/cancel`,
@@ -311,20 +334,33 @@ export function registerDeveloperApiRoutes(deps: DeveloperApiDependencies) {
       { schema: { body: DeveloperTaskRequestSchema } },
       (request, reply) => {
         const identity = scopes(request, "tasks.write");
-        const task = store.createTask(identity.owner_id, identity.actor_id, request.body);
+        if (!deps.tasks) throw new DeveloperApiError("TASK_EXECUTOR_UNAVAILABLE");
+        const task = deps.tasks.create(
+          identity.owner_id,
+          identity.actor_id,
+          request.body as DeveloperTaskRequest
+        );
         return reply.code(201).send(task);
       }
     );
     routes.get(`${base}/tasks`, (request) => {
       const identity = scopes(request, "tasks.read");
-      return { tasks: store.listTasks(identity.owner_id) };
+      return {
+        tasks:
+          deps.tasks?.list(identity.owner_id, identity.actor_id) ??
+          store.listTasks(identity.owner_id, identity.actor_id)
+      };
     });
     routes.get(
       `${base}/tasks/:taskId`,
       { schema: { params: Type.Object({ taskId: Type.String() }) } },
       (request) => {
         const identity = scopes(request, "tasks.read");
-        return store.getTask(identity.owner_id, (request.params as { taskId: string }).taskId);
+        const id = (request.params as { taskId: string }).taskId;
+        return (
+          deps.tasks?.get(identity.owner_id, identity.actor_id, id) ??
+          store.taskForKey(identity.owner_id, identity.actor_id, id)
+        );
       }
     );
     routes.post(
@@ -332,11 +368,44 @@ export function registerDeveloperApiRoutes(deps: DeveloperApiDependencies) {
       { schema: { params: Type.Object({ taskId: Type.String() }) } },
       (request) => {
         const identity = scopes(request, "tasks.write");
+        const id = (request.params as { taskId: string }).taskId;
+        if (deps.tasks) return deps.tasks.cancel(identity.owner_id, identity.actor_id, id);
+        store.taskForKey(identity.owner_id, identity.actor_id, id);
         return store.setTaskStatus(
           identity.owner_id,
           (request.params as { taskId: string }).taskId,
           "cancelled"
         );
+      }
+    );
+
+    routes.get(
+      `${base}/tasks/:taskId/files/:fileName`,
+      {
+        schema: {
+          params: Type.Object(
+            {
+              taskId: Type.String({ minLength: 1, maxLength: 128 }),
+              fileName: Type.String({
+                minLength: 1,
+                maxLength: 100,
+                pattern: "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.(md|txt|json|html|css|js|ts|py|csv)$"
+              })
+            },
+            { additionalProperties: false }
+          )
+        }
+      },
+      (request, reply) => {
+        const identity = scopes(request, "tasks.read");
+        store.requireScope(identity.actor_id, "files.read");
+        if (!deps.tasks) throw new DeveloperApiError("TASK_EXECUTOR_UNAVAILABLE");
+        const { taskId, fileName } = request.params as { taskId: string; fileName: string };
+        const content = deps.tasks.file(identity.owner_id, identity.actor_id, taskId, fileName);
+        return reply
+          .header("Content-Disposition", `attachment; filename="${fileName}"`)
+          .type("application/octet-stream")
+          .send(content);
       }
     );
 

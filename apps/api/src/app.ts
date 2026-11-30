@@ -12,7 +12,6 @@ import { ComputerControlService } from "./computer-control/service.js";
 import { registerComputerControlRoutes } from "./computer-control/routes.js";
 import { registerApexRoutes } from "./apex-routes.js";
 import { registerConnectorRoutes } from "./connector-routes.js";
-import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
 import { registerProjectKnowledgeRoutes } from "./project-knowledge-routes.js";
 import { registerProjectAutomationRoutes } from "./project-automation-routes.js";
@@ -202,6 +201,7 @@ import {
   projectUsageLimitStepUpChallenge
 } from "./step-up-challenge.js";
 import { registerDeveloperApiRoutes } from "./developer-api/routes.js";
+import { DeveloperTaskRuntime } from "./developer-api/task-runtime.js";
 import type { DeveloperApiStore } from "@cosmora/db";
 import { registerGeneralChatRoutes, type ActiveModelRun } from "./general-chat-routes.js";
 import { registerCodeAgentRoutes } from "./code-agent/routes.js";
@@ -249,12 +249,7 @@ import { registerCanvasRoutes } from "./canvas/canvas-routes.js";
 import type { CanvasArtifactStore } from "@cosmora/db";
 import type { MediaService } from "./media/media-service.js";
 
-import type { ServiceConnection } from "./service-integrations.js";
-import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
-
 export interface AppDependencies {
-  serviceAccounts?: ServiceAccounts;
-  serviceConnections?: readonly ServiceConnection[];
   mcpDiscovery?: McpDiscovery | undefined;
   indexedRecall?: IndexedMemoryRecall | undefined;
   semanticRanker?: ContextMemoryRanker | undefined;
@@ -311,7 +306,6 @@ export interface AppDependencies {
   agentTeamStore?: AgentTeamStore;
   agentTeamRunStore?: AgentTeamRunStore;
   modelGateway?: ModelGateway;
-  serviceToolsCreated?: (tools: ServiceToolAccess) => void;
   developerApiStore?: DeveloperApiStore;
   chat?: ChatService;
   manager?: ManagerService;
@@ -902,7 +896,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     identityFor
   );
   registerRuntimeClockRoutes(app, dependencies.runtimeClock ?? new RuntimeClock());
-  const serviceTools = registerConnectorRoutes(
+  registerConnectorRoutes(
     app,
     dependencies.policyStore,
     "owner",
@@ -918,11 +912,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.googleDrive,
     dependencies.httpConnectorTransport,
     dependencies.githubIntegration,
-    dependencies.fixtureServiceAdapters,
-    dependencies.serviceConnections,
-    dependencies.serviceAccounts
+    dependencies.fixtureServiceAdapters
   );
-  dependencies.serviceToolsCreated?.(serviceTools);
   if (dependencies.projectStore) registerApexRoutes(app, dependencies.projectStore, identityFor);
   if (dependencies.payStore)
     registerPayRoutes(app, {
@@ -1651,12 +1642,36 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   if (projectMembershipStore)
     registerProjectMembershipRoutes(app, projectMembershipStore, identityFor);
   if (dependencies.developerApiStore && dependencies.modelGateway && dependencies.chat) {
+    const tasks =
+      dependencies.managerWorkStore &&
+      dependencies.managerWorkCoordinator &&
+      dependencies.projectStore
+        ? new DeveloperTaskRuntime({
+            tasks: dependencies.developerApiStore,
+            works: dependencies.managerWorkStore,
+            coordinator: dependencies.managerWorkCoordinator,
+            projects: dependencies.projectStore,
+            inputTokens: Math.min(3_000_000, (dependencies.modelContextWindowTokens ?? 32000) * 3),
+            outputTokens: Math.min(300_000, dependencies.config.managerMaxOutputTokens * 3)
+          })
+        : undefined;
+    if (tasks) {
+      app.addHook("onReady", () => {
+        tasks.start();
+        return Promise.resolve();
+      });
+      app.addHook("onClose", () => {
+        tasks.stop();
+        return Promise.resolve();
+      });
+    }
     registerDeveloperApiRoutes({
       app,
       store: dependencies.developerApiStore,
       identityFor,
       gateway: dependencies.modelGateway,
-      chat: dependencies.chat
+      chat: dependencies.chat,
+      ...(tasks ? { tasks } : {})
     });
   }
   if (dependencies.generalChatStore && dependencies.modelGateway && dependencies.chat) {
@@ -1667,7 +1682,6 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       identityFor
     );
     registerGeneralChatRoutes({
-      serviceTools,
       app,
       store: dependencies.generalChatStore,
       modelGateway: dependencies.modelGateway,
@@ -3666,12 +3680,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
             materials: store.getMaterialsForRun(run.id, ownerId),
             messages: conversation
           });
-          for await (const event of streamWithServices(
-            modelGateway,
-            modelRequest,
-            serviceTools.forChat(ownerId, run.project_id),
-            controller.signal
-          )) {
+          for await (const event of modelGateway.stream(modelRequest, controller.signal)) {
             if (event.type === "route.selected") {
               runtimeMetrics.routeSelected();
               app.log.info(
@@ -3742,28 +3751,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
                 }
               });
             } else if (event.type === "response.completed") {
-              if (event.finishReason === "tool_calls") {
-                if (
-                  !store.commitModelTurn(run.id, ownerId, event.model, event.usage, {
-                    attempt: event.route.attempt,
-                    calculatedCost: event.calculatedCost
-                  })
-                )
-                  throw new GatewayRunError(
-                    "INTERRUPTED",
-                    "integrations",
-                    "Run is no longer active",
-                    false
-                  );
-                const hold = accountHolds.get(event.route.attempt);
-                if (hold)
-                  dependencies.accountStore?.completeReservation(
-                    hold,
-                    "main",
-                    event.usage.inputTokens,
-                    event.usage.outputTokens
-                  );
-              } else completed = event;
+              completed = event;
             }
           }
           if (!completed) {
