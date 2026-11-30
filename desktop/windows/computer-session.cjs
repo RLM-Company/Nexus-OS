@@ -5,6 +5,7 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { WorkRetryGuard } = require("./work-retry-guard.cjs");
 const { classifyDeviceFailure } = require("./computer-recovery-events.cjs");
 const { serializeToolResult } = require("./tool-result.cjs");
+const { createExecutorBridge } = require("./executor-bridge.cjs");
 
 class ComputerSession {
   constructor({
@@ -100,6 +101,12 @@ class ComputerSession {
         (context.owner !== expectedContext.owner || context.origin !== expectedContext.origin)
       )
         throw Error("COMPUTER_IDENTITY_CHANGED");
+      // Capability authorization target for every dispatched action (see
+      // executor-bridge.cjs). Pure capability check; enforcement unchanged.
+      state.bridge = createExecutorBridge({
+        ownerId: context.owner,
+        workspaceId: state.workspace?.id ?? null
+      });
       if (recovery) {
         if (!this.history) throw Error("COMPUTER_RECOVERY_UNAVAILABLE");
         recovery = this.history.recovery(context, recovery.taskId);
@@ -557,6 +564,9 @@ class ComputerSession {
           throw Error("COMPUTER_ACTION_AUTHORIZATION_EXPIRED");
         // One action per observation. Driver independently refuses stale foreground targets.
         await this.assertLive(state);
+        // Typed capability authorization against the verified target. Fail-closed:
+        // a mismatch means runtime/target disagreement and stops the session.
+        if (state.bridge) state.bridge.authorize(action);
         state.journal?.mark(step + 1, "dispatching");
         if (this.now() - authorizationStarted >= 10000)
           throw Error("COMPUTER_ACTION_AUTHORIZATION_EXPIRED");
