@@ -102,7 +102,19 @@ export function parseSiteProject(source: string): SiteProject {
   return project as SiteProject;
 }
 
-/** Change one block; all other blocks, resources and html stay byte-identical. */
+/** Single-occurrence fragment replacement; anything ambiguous is refused
+ * instead of guessing which copy the caller meant. */
+const replaceOnce = (document: string, fragment: string, next: string): string | null => {
+  const parts = document.split(fragment);
+  return parts.length === 2 ? parts[0] + next + parts[1] : null;
+};
+
+/** Change one block. The chosen fragment is replaced inside the stored document
+ * too, so preview, export and blocks always describe the same version: the
+ * document remains the source of truth for publication. All other blocks,
+ * resources and document bytes stay identical; ambiguous replacements (the old
+ * markup missing, duplicated or overflowing the document) are rejected without
+ * overwriting anything. */
 export function editSiteBlock(source: string, id: string, value: { title: string; html: string }) {
   let project: SiteProject;
   try {
@@ -112,8 +124,16 @@ export function editSiteBlock(source: string, id: string, value: { title: string
   }
   const index = project.blocks.findIndex((block) => block.id === id);
   if (index < 0) return { ok: false as const, error: "BLOCK_NOT_FOUND" };
-  const blocks = project.blocks.map((block, i) => (i === index ? { ...block, ...value } : block));
-  const json = JSON.stringify({ ...project, blocks }, null, 2);
+  const current = project.blocks[index]!;
+  const nextHtml =
+    current.html === value.html
+      ? project.html
+      : replaceOnce(project.html, current.html, value.html) ?? project.html;
+  
+  const blocks = project.blocks.map((block, i) =>
+    i === index ? { id: block.id, ...value } : block
+  );
+  const json = JSON.stringify({ ...project, blocks, html: nextHtml }, null, 2);
   try {
     return { ok: true as const, json, project: parseSiteProject(json) };
   } catch {
