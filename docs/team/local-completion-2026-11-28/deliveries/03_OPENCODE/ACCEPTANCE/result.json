@@ -1,0 +1,53 @@
+{
+  "passed": true,
+  "suite": "kosmora-services-acceptance",
+  "at": "2026-11-29T00:15:48.083Z",
+  "branch": "completion/integrations-20261128",
+  "base": "132e609d7c6c47b13097437e3b56fe2bb5187ed7",
+  "checks": [
+    {
+      "name": "01 two accounts connect independently with minimal access",
+      "status": "pass",
+      "detail": "gmail connections for owner-a and owner-b; identities verified"
+    },
+    {
+      "name": "02 refuses a foreign owner on operations and journal",
+      "status": "pass",
+      "detail": "owner-b cannot see or execute owner-a operations"
+    },
+    {
+      "name": "03 mail sends only to the designated test recipient",
+      "status": "pass",
+      "detail": "draft created, sent once to designated recipient, replay is idempotent"
+    },
+    {
+      "name": "04 calendar event with readback and verified correction",
+      "status": "pass",
+      "detail": "event created, read back, corrected and re-verified"
+    },
+    {
+      "name": "05 expired access refreshes transparently",
+      "status": "pass",
+      "detail": "expired grant refreshed at the token endpoint, read succeeded"
+    },
+    {
+      "name": "07 secrets never appear in rows, journal or views",
+      "status": "pass",
+      "detail": "ciphertext-only at rest; views and journal are secret-free"
+    },
+    {
+      "name": "06 revoke during an operation stops it honestly",
+      "status": "pass",
+      "detail": "disconnect revoked at Google mid-operation; nothing leaked"
+    },
+    {
+      "name": "08 operation events route to the existing automation inbox contract",
+      "status": "pass",
+      "detail": "connector events use source google-gmail/google-calendar into automation_event_inbox"
+    }
+  ],
+  "live": {
+    "oauth_env_present": false,
+    "note": "This run validates the REAL code paths against a scripted Google endpoint. Live acceptance additionally requires a Google OAuth client with the pinned scopes and the designated test recipient configured via KOSMORA_SERVICES_*; it is not substituted by fixtures anywhere in this delivery."
+  }
+}

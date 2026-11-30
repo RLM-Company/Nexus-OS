@@ -163,6 +163,69 @@ const mailFixture: ConnectorDescriptor = parseConnectorDescriptor({
   ]
 });
 
+/** Real Google Mail (Gmail API v1) connector; transport lives in
+ * apps/api/src/cloud-storage/google-mail-calendar-service.ts and is bound only
+ * when the owner enabled KOSMORA_GOOGLE_SERVICES_ENABLED with valid OAuth and
+ * encryption configuration. Sends go only to the designated test recipient. */
+const googleGmail: ConnectorDescriptor = parseConnectorDescriptor({
+  id: "google-gmail",
+  version: 1,
+  app: "Google Mail (Gmail)",
+  implementation: "apps/api/src/cloud-storage/google-mail-calendar-service.ts",
+  auth_kind: "oauth.pkce",
+  state: "not_connected",
+  operations: [
+    {
+      id: "read_messages",
+      kind: "read",
+      summary: "Read recent message metadata from the connected Gmail account.",
+      capability_ids: ["context.project.read", "integration.private.use"],
+      result_checks: ["fresh_observation"]
+    },
+    {
+      id: "send_message",
+      kind: "write",
+      summary: "Send the reviewed draft to the designated test recipient after owner confirmation.",
+      capability_ids: ["integration.private.use", "external.communicate"],
+      result_checks: ["version", "fresh_observation"]
+    }
+  ]
+});
+
+/** Real Google Calendar (Calendar API v3) connector; same lifecycle. */
+const googleCalendar: ConnectorDescriptor = parseConnectorDescriptor({
+  id: "google-calendar",
+  version: 1,
+  app: "Google Calendar",
+  implementation: "apps/api/src/cloud-storage/google-mail-calendar-service.ts",
+  auth_kind: "oauth.pkce",
+  state: "not_connected",
+  operations: [
+    {
+      id: "read_events",
+      kind: "read",
+      summary: "Read upcoming events from the connected primary calendar.",
+      capability_ids: ["context.project.read", "integration.private.use"],
+      result_checks: ["fresh_observation"]
+    },
+    {
+      id: "create_event",
+      kind: "write",
+      summary: "Create the reviewed test event after owner confirmation and verify by readback.",
+      capability_ids: ["integration.private.use", "external.communicate"],
+      result_checks: ["version", "fresh_observation"]
+    }
+  ]
+});
+
+/** Real OAuth-backed service connectors. Registered and transport-bound only
+ * when the owner enabled the Google services runtime; the descriptor itself
+ * never claims a connection and holds no endpoints, tokens or secrets. */
+export const REAL_SERVICE_CONNECTORS: readonly ConnectorDescriptor[] = Object.freeze([
+  googleGmail,
+  googleCalendar
+]);
+
 /** Frozen, validated first-slice catalog; never pretend a grant is connected. */
 export const FIRST_SLICE_CONNECTORS: readonly ConnectorDescriptor[] = Object.freeze([
   github,

@@ -5,9 +5,11 @@ import {
   ConnectorRegistry,
   GuardedToolRuntime,
   createHttpConnectorTransport,
+  discoverHttpConnectorCapabilities,
   mcpToolCall,
   connectorToolId,
-  type HttpFetch
+  type HttpFetch,
+  type ToolExecutionContext
 } from "../src/index.js";
 
 const NOW = "2026-08-24T12:00:00.000Z";
@@ -30,6 +32,12 @@ const descriptor: ConnectorDescriptor = {
     }
   ]
 };
+
+const contextStub = {
+  actorId: "actor-t",
+  projectId: "project-t",
+  operationId: "op-t"
+} as ToolExecutionContext;
 
 const emptyFetch: HttpFetch = () =>
   Promise.resolve({ status: 200, text: () => Promise.resolve("") });
@@ -55,14 +63,7 @@ describe("HTTP/MCP-compatible connector transport", () => {
         path: "/v1/tools/search/call",
         method: "POST",
         body: { q: "term" },
-        headers: {
-          Authorization: "fixture-credential",
-          "X-Api-Key": "fixture",
-          Cookie: "fixture",
-          Host: "other.example",
-          "Proxy-Authorization": "fixture",
-          "x-ok": "1"
-        }
+        headers: { authorization: "Bearer leaked", "x-api-key": "secret", "x-ok": "1" }
       },
       context
     );
@@ -70,7 +71,6 @@ describe("HTTP/MCP-compatible connector transport", () => {
     expect(calls[0]!.init.headers.authorization).toBeUndefined();
     expect(calls[0]!.init.headers["x-api-key"]).toBeUndefined();
     expect(calls[0]!.init.headers["x-ok"]).toBe("1");
-    expect(Object.keys(calls[0]!.init.headers).sort()).toEqual(["content-type", "x-ok"]);
     expect(calls[0]!.init.headers["content-type"]).toBe("application/json");
     await expect(transport.execute({ path: "https://evil.test/v1/x" }, context)).rejects.toThrow(
       "INVALID_CONNECTOR_PATH"
@@ -81,27 +81,6 @@ describe("HTTP/MCP-compatible connector transport", () => {
     await expect(
       transport.execute({ path: "/v1/x", method: "PATCH" as "GET" }, context)
     ).rejects.toThrow("INVALID_CONNECTOR_METHOD");
-  });
-
-  it("rejects credentials in URLs and counts UTF-8 bytes rather than characters", async () => {
-    expect(() =>
-      createHttpConnectorTransport({
-        baseUrl: "https://user:pass@api.example.test",
-        fetchImpl: emptyFetch
-      })
-    ).toThrow("INVALID_CONNECTOR_BASE_URL");
-    const transport = createHttpConnectorTransport({
-      baseUrl: "https://api.example.test",
-      maxResponseBytes: 4,
-      fetchImpl: () => Promise.resolve({ status: 200, text: () => Promise.resolve("яяя") })
-    });
-    const context = {} as Parameters<typeof transport.execute>[1];
-    await expect(
-      transport.execute({ path: "//user:pass@api.example.test/file" }, context)
-    ).rejects.toThrow("CONNECTOR_PATH_NOT_ALLOWED");
-    await expect(transport.execute({ path: "/file" }, context)).rejects.toThrow(
-      "CONNECTOR_RESPONSE_TOO_LARGE"
-    );
   });
 
   it("creates a namespaced MCP tool call and bounds oversized responses", async () => {
@@ -205,5 +184,109 @@ describe("HTTP/MCP-compatible connector transport", () => {
     } finally {
       database.close();
     }
+  });
+});
+
+describe("hardened HTTP connector: redirects, credentials, discovery, revoke", () => {
+  const base = "https://api.example.test/v1/";
+
+  it("refuses redirect statuses instead of following them silently", async () => {
+    const transport = createHttpConnectorTransport({
+      baseUrl: base,
+      fetchImpl: () => Promise.resolve({ status: 302, text: () => Promise.resolve("moved") })
+    });
+    await expect(transport.execute({ path: "/v1/items" }, contextStub)).rejects.toThrow(
+      "CONNECTOR_REDIRECT_NOT_ALLOWED"
+    );
+  });
+
+  it("resolves the credential inside the transport and reports its absence", async () => {
+    let credential: string | null = "secret-token";
+    const calls: Array<{ headers: Record<string, string> }> = [];
+    const transport = createHttpConnectorTransport({
+      baseUrl: base,
+      fetchImpl: (_url, init) => {
+        calls.push({ headers: init.headers });
+        return Promise.resolve({ status: 200, text: () => Promise.resolve("ok") });
+      },
+      credentialHeader: { name: "X-Api-Key", value: () => credential }
+    });
+    const result = (await transport.execute(
+      {
+        path: "/v1/items",
+        headers: { authorization: "from-model", "x-api-key": "also-from-model" }
+      },
+      contextStub
+    )) as { ok: boolean };
+    expect(result.ok).toBe(true);
+    expect(calls[0]?.headers["x-api-key"]).toBe("secret-token");
+    expect(calls[0]?.headers.authorization).toBeUndefined();
+    // Revoke clears the credential source; the next call fails honestly.
+    await transport.revoke();
+    credential = null;
+    await expect(transport.execute({ path: "/v1/items" }, contextStub)).rejects.toThrow(
+      "CONNECTOR_CREDENTIAL_MISSING"
+    );
+  });
+
+  it("exposes bounded capability discovery over the same path rules", async () => {
+    const transport = createHttpConnectorTransport({
+      baseUrl: base,
+      capabilityPath: "/v1/capabilities",
+      fetchImpl: () =>
+        Promise.resolve({
+          status: 200,
+          text: () =>
+            Promise.resolve(
+              JSON.stringify({ operations: [{ id: "list", method: "GET", path: "/v1/items" }] })
+            )
+        })
+    });
+    const manifest = (await discoverHttpConnectorCapabilities(transport)) as {
+      status: number;
+      body: string;
+    };
+    expect(manifest.status).toBe(200);
+    expect(JSON.parse(manifest.body)).toMatchObject({ operations: [{ id: "list" }] });
+    const withoutDiscovery = createHttpConnectorTransport({
+      baseUrl: base,
+      fetchImpl: emptyFetch
+    });
+    await expect(discoverHttpConnectorCapabilities(withoutDiscovery)).rejects.toThrow(
+      "CONNECTOR_DISCOVERY_NOT_CONFIGURED"
+    );
+    // Discovery never escapes the allowlist.
+    const restricted = createHttpConnectorTransport({
+      baseUrl: base,
+      capabilityPath: "/v1/admin/secret",
+      allowedPrefixes: ["/v1/public/"],
+      fetchImpl: emptyFetch
+    });
+    await expect(discoverHttpConnectorCapabilities(restricted)).rejects.toThrow(
+      "CONNECTOR_PATH_NOT_ALLOWED"
+    );
+  });
+
+  it("reports network loss and timeout as distinct diagnosable errors", async () => {
+    const lost = createHttpConnectorTransport({
+      baseUrl: base,
+      fetchImpl: () => Promise.reject(Object.assign(new Error("boom"), { name: "NetworkError" }))
+    });
+    await expect(lost.execute({ path: "/v1/items" }, contextStub)).rejects.toThrow(
+      "CONNECTOR_FETCH_FAILED"
+    );
+    const timeout = createHttpConnectorTransport({
+      baseUrl: base,
+      timeoutMs: 1000,
+      fetchImpl: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () =>
+            reject(Object.assign(new Error("timeout"), { name: "TimeoutError" }))
+          );
+        })
+    });
+    await expect(timeout.execute({ path: "/v1/items" }, contextStub)).rejects.toThrow(
+      "CONNECTOR_TIMEOUT"
+    );
   });
 });

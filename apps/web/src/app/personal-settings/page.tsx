@@ -11,6 +11,7 @@ import { ScheduledDispatches } from "./scheduled-dispatches";
 import { AutomationSettings } from "./automation-settings";
 import { LocalVaultSettings } from "./local-vault-settings";
 import { GoogleDriveSettings } from "./google-drive-settings";
+import { GoogleServicesSettings } from "./google-services-settings";
 
 type Gender = "masculine" | "feminine" | "neutral";
 type Preferences = {
@@ -124,7 +125,7 @@ export default function PersonalSettings() {
         <a href="#relay-settings">English Relay</a>
         <a href="#account-usage">Использование</a>
         <a href="#account-data">Данные</a>
-        <a href="#drive-storage">Google Drive</a>
+        <a href="#google-services">Mail и Calendar</a>
       </nav>
       {!prefs ? (
         <p>Загрузка настроек…</p>
@@ -313,6 +314,7 @@ export default function PersonalSettings() {
           <AutomationSettings />
           <LocalVaultSettings />
           <GoogleDriveSettings />
+          <GoogleServicesSettings />
           <div id="account-data">
             <PrivacyPanel />
           </div>
