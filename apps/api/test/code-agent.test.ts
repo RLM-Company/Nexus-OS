@@ -4011,3 +4011,101 @@ it("requires a valid source version before reserving a repair and rejects a chan
   expect(replay.version).toBe(complete.version);
   expect(f.providerCalls).toHaveLength(4);
 });
+
+describe("reopen of cancelled and interrupted tasks", () => {
+  it("returns a cancelled run with a preserved proposal to re-editing; history and artifacts stay bound", async () => {
+    const f = await fixture();
+    const id = await f.start();
+    await f.wait(id, "proposed");
+    const before = f.get(id);
+    f.service.cancel(id, owner);
+    expect(f.get(id).status).toBe("cancelled");
+    const reopened = await f.service.reopen(id, owner);
+    expect(reopened.status).toBe("proposed");
+    expect(reopened.proposal_hash).toBe(before.proposal_hash);
+    expect(reopened.proposal_diff).toBe(before.proposal_diff);
+    expect(reopened.reopen_count).toBe(1);
+    expect(reopened.error).toBeUndefined();
+    // Idempotent replay of the same reopen request changes nothing.
+    expect((await f.service.reopen(id, owner)).version).toBe(reopened.version);
+    // The preserved result is still editable and reviewable on the same task.
+    const reviewed = await f.review(id);
+    expect(reviewed.status).toBe("review");
+    expect(f.githubCalls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
+  it(
+    "restarts a cancelled propose attempt explicitly after a fresh tree read inside the same task",
+    { timeout: 30000 },
+    async () => {
+      const f = await fixture({
+        responses: [
+          toolResponse("list_files", {}, "list"),
+          toolResponse("read_file", { path: "src/add.test.js" }, "read"),
+          proposalResponse(),
+          toolResponse("list_files", {}, "list-2"),
+          toolResponse("read_file", { path: "src/add.test.js" }, "read-2"),
+          proposalResponse()
+        ],
+        providerDelayMs: 50
+      });
+      const id = await f.start();
+      // Cancel only after the first attempt reached its model call, so the
+      // interrupt and the settle-wait are exercised in the model phase.
+      await expect.poll(() => f.providerCalls.length, { timeout: 5000 }).toBeGreaterThan(0);
+      f.service.cancel(id, owner);
+      expect(f.get(id).status).toBe("cancelled");
+      const opened = await f.service.reopen(id, owner);
+      expect(opened.status).toBe("running");
+      expect(opened.reopen_count).toBe(1);
+      const run = await f.wait(id, "proposed");
+      // The restarted attempt re-read the tree and proposed from the fresh snapshot.
+      expect(run.proposal!.map((file) => file.path).sort()).toEqual([
+        "src/add.js",
+        "src/add.test.js"
+      ]);
+      // Model attempts continue inside the same durable run: history stays linked.
+      expect(run.model_run_ids!.length).toBeGreaterThanOrEqual(2);
+      expect(f.get(id).log.some((entry) => entry.event.includes("повторно открыта"))).toBe(true);
+    }
+  );
+
+  it(
+    "refuses reopen outside attempt-terminal states and never forks a second publication path",
+    { timeout: 30000 },
+    async () => {
+      const f = await fixture();
+      const id = await f.start();
+      await f.wait(id, "proposed");
+      // Reopen is a no-op for a live proposed result, not a duplicate attempt.
+      const before = f.get(id);
+      expect((await f.service.reopen(id, owner)).version).toBe(before.version);
+      // A run with a created draft keeps its review/repair path; reopen must not fork it.
+      await f.review(id);
+      f.service.cancel(id, owner);
+      await expect(f.service.reopen(id, owner)).rejects.toThrow("REOPEN_DRAFT_EXISTS");
+      // Terminal publication states keep the reconciliation requirement.
+      f.store.save({ ...f.get(id), status: "publishing" as const });
+      await expect(f.service.reopen(id, owner)).rejects.toThrow("RECONCILIATION_REQUIRED");
+    }
+  );
+
+  it("bounds repeated restarts of a propose attempt", { timeout: 60000 }, async () => {
+    const f = await fixture({
+      // Every provider turn throws: attempts stay proposal-less, so only the
+      // bounded restart counter applies.
+      responses: []
+    });
+    const id = await f.start();
+    await f.service.whenIdle();
+    expect(f.get(id).status).toBe("failed");
+    expect(f.get(id).proposal).toBeUndefined();
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const opened = await f.service.reopen(id, owner);
+      expect(opened.reopen_count).toBe(attempt);
+      await f.service.whenIdle();
+      expect(f.get(id).status).toBe("failed");
+    }
+    await expect(f.service.reopen(id, owner)).rejects.toThrow("REOPEN_LIMIT");
+  });
+});

@@ -60,6 +60,7 @@ type Run = {
   };
   patch_diagnostic?: { code: string; path?: string; line?: number };
   error?: string;
+  reopen_count?: number;
   draft?: {
     id: string;
     status: string;
@@ -123,7 +124,11 @@ const errors: Record<string, string> = {
   CHECK_RESULT_INVALID:
     "Исполнитель вернул противоречивый или повреждённый результат. Успех не подтверждён; повторите разрешённую проверку.",
   CODE_AGENT_EXECUTOR_UNAVAILABLE:
-    "Изолированный исполнитель недоступен на сервере. Проверка не запускалась."
+    "Изолированный исполнитель недоступен на сервере. Проверка не запускалась.",
+  REOPEN_DRAFT_EXISTS:
+    "Задача уже имеет сохранённый просмотр публикации. Повторное открытие не создаёт второй путь публикации.",
+  REOPEN_LIMIT: "Достигнут лимит повторных запусков подготовки правок (3). Создайте новую задачу.",
+  WORKSPACE_BUSY: "Исполнитель занят другой задачей. Дождитесь завершения и повторите действие."
 };
 class ApiFailure extends Error {
   constructor(
@@ -1044,6 +1049,18 @@ export default function CodeAgentPage() {
                         }
                       >
                         Отменить операцию
+                      </button>
+                    )}
+                    {["cancelled", "failed"].includes(run.status) && !run.draft && (
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          void action(() =>
+                            api<Run>(`${root}/${encodeURIComponent(run.id)}/reopen`, {})
+                          )
+                        }
+                      >
+                        {run.proposal ? "Открыть задачу для правок" : "Повторить запуск подготовки"}
                       </button>
                     )}
                   </div>

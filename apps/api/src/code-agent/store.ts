@@ -41,7 +41,7 @@ export interface CodeAgentRun {
   proposal_diff?: string;
   proposal_snapshot_digest?: string;
   proposal_normalizations?: Array<{ path: string; line: number; before: string; after: string }>;
-  patch_diagnostic?: { code: string; path?: string; line?: number };
+  patch_diagnostic?: { code: string; path?: string; line?: number } | undefined;
   /** Owner-only recovery draft. Never validated, executed or published as a proposal. */
   rejected_proposal_text?: string;
   output_checkpoint?: ModelOutputCheckpoint;
@@ -66,6 +66,9 @@ export interface CodeAgentRun {
     source_check: CodeAgentCheckResult;
     state: "started" | "proposed";
   };
+  /** Owner-initiated reopen counter for cancelled/failed attempts. Not an
+   * automatic retry: each increment is an explicit action recorded in the log. */
+  reopen_count?: number | undefined;
   error?: string | undefined;
   provider_diagnostic?: string | undefined;
   log: Array<{ at: string; event: string }>;
