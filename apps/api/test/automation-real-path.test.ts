@@ -177,17 +177,16 @@ describe("Real production path for repeatable procedures", () => {
     expect(started.statusCode).toBe(200);
     const dagId = started.json<{ dagId: string | null }>().dagId;
     expect(dagId).toBeTruthy();
+    // The runner arms the plan through the canonical run_plan gate; the
+    // coordinator's admission (normally its 200 ms timer) is invoked here
+    // explicitly, then the single node executes with the real manager executor.
+    f.coordinator.dag.advance();
     const graph = f.store.dag.get(dagId!, owner)!;
     expect(graph.project_id).toBe(f.project.id);
     expect(graph.nodes).toHaveLength(1);
-    // Execute the single node with the real manager executor and a mock gateway.
-    const queued = f.coordinator.dag.control(graph.id, owner, {
-      version: graph.version,
-      action: "run",
-      node_id: graph.nodes[0]!.id
-    });
-    const workId = queued.nodes[0]!.attempts.at(-1)!.work_id;
-    await f.coordinator.execute(workId, owner);
+    const queued = f.store.pending()[0]!;
+    expect(queued.dag_binding?.graph_id).toBe(dagId);
+    await f.coordinator.execute(queued.id, owner);
     // Verify a real published artifact with byte checks.
     const bundle = f.coordinator.dag.results(graph.id, owner);
     expect(bundle.files.some((file) => file.name === "report.md" && file.published)).toBe(true);

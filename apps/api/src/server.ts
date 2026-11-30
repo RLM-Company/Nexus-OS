@@ -1,8 +1,5 @@
 import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
 import { configuredMcpDiscovery } from "./mcp-discovery.js";
-import { configuredServiceConnections } from "./service-integrations.js";
-import { configuredServiceAccounts } from "./integrations/oauth-runtime.js";
-import { serviceAccountsPrivacy } from "./integrations/oauth-privacy.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
 import {
   ElevenLabsMediaAdapter,
@@ -53,7 +50,6 @@ import {
   StoredStepUpProofConsumer
 } from "./identity.js";
 import { GeneralChatBackgroundRunCoordinator } from "./general-chat-background-run-coordinator.js";
-import type { ServiceToolAccess } from "./integrations/chat-tools.js";
 import { createDeveloperIdentityResolver } from "./developer-api/developer-key-resolver.js";
 import { GeneralChatRuntimeStore } from "./general-chat-runtime-store.js";
 import { ManagerBackgroundRunCoordinator } from "./manager-background-run-coordinator.js";
@@ -106,6 +102,8 @@ import { OwnerSkillPrivacyAdapter } from "./owner-skill-privacy.js";
 import { EmailChangePrivacyAdapter } from "./email-change-privacy.js";
 import { canvasPrivacyAdapter } from "./canvas/canvas-privacy.js";
 import { ProjectAutomationStore } from "@cosmora/db";
+import { AutomationScheduler } from "./automation-scheduler.js";
+import { AutomationRunner } from "./automation-runner.js";
 import { PayStore } from "@cosmora/db";
 import { LocalMemoryRanker } from "./semantic-memory/local-ranker.js";
 import { SemanticHistoryIndex } from "./semantic-memory/index-service.js";
@@ -119,8 +117,8 @@ let semanticRanker: LocalMemoryRanker | undefined;
 let semanticIndex: SemanticHistoryIndex | undefined;
 let managerBackgroundCoordinator: ManagerBackgroundRunCoordinator | undefined;
 let generalChatBackgroundCoordinator: GeneralChatBackgroundRunCoordinator | undefined;
-let integrationServiceTools: ServiceToolAccess | undefined;
 let managerWorkCoordinator: ManagerWorkCoordinator | undefined;
+let automationScheduler: AutomationScheduler | undefined;
 let shuttingDown = false;
 let researchCoordinator: ResearchCoordinator | null = null;
 const stopResearchCoordinator = (): Promise<void> | undefined => researchCoordinator?.stop();
@@ -141,6 +139,7 @@ const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
     managerBackgroundCoordinator?.stop(),
     generalChatBackgroundCoordinator?.stop(),
     managerWorkCoordinator?.stop(),
+    automationScheduler?.stop(),
     stopResearchCoordinator()
   ]);
   await app.close();
@@ -331,8 +330,6 @@ try {
   ownerPrivacy.register(intelligenceGraphPrivacyAdapter(graphRepository));
   ownerPrivacy.register(new ProjectAutomationPrivacy(database.sqlite));
   const googleDrive = configuredGoogleDrive(database.sqlite, config.webOrigin);
-  const serviceAccounts = configuredServiceAccounts(database.sqlite, config.webOrigin);
-  if (serviceAccounts) ownerPrivacy.register(serviceAccountsPrivacy(serviceAccounts));
   ownerPrivacy.register(
     googleDrivePrivacyAdapter(
       database.sqlite,
@@ -344,13 +341,9 @@ try {
   const agentInstanceStore = new AgentInstanceStore(database.sqlite, {
     delegationValidator: validateAgentDelegation
   });
+  const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
     mcpDiscovery: configuredMcpDiscovery(process.env),
-    serviceConnections: configuredServiceConnections(process.env),
-    ...(serviceAccounts ? { serviceAccounts } : {}),
-    serviceToolsCreated: (tools) => {
-      integrationServiceTools = tools;
-    },
     scheduledDispatchStore,
     automationStore,
     projectCorrectionRuleStore,
@@ -442,7 +435,7 @@ try {
     projectStore,
     demoManagerStore,
     managerWorkStore,
-    starsMissionStore: new StarsMissionStore(database.sqlite),
+    starsMissionStore,
     starsOrgStore: new StarsOrgStore(database.sqlite),
     projectAutomationStore: new ProjectAutomationStore(database.sqlite),
     // Merchant activation is a separate release. This integration exposes read-only accounting and a disabled checkout.
@@ -499,7 +492,6 @@ try {
     logger: app.log
   });
   generalChatBackgroundCoordinator = new GeneralChatBackgroundRunCoordinator({
-    ...(integrationServiceTools ? { serviceTools: integrationServiceTools } : {}),
     studio: (owner, run, prompt, signal) => runChatStudio(mediaService, owner, run, prompt, signal),
     imageGeneration: (owner, prompt, signal, references, run) =>
       generateChatImage(mediaService, owner, prompt, signal, references, run),
@@ -524,11 +516,28 @@ try {
   managerWorkCoordinator.start();
   managerBackgroundCoordinator.start();
   generalChatBackgroundCoordinator.start();
+  automationScheduler = new AutomationScheduler({
+    store: automationStore,
+    runner: new AutomationRunner({
+      store: automationStore,
+      workflows: managerWorkStore,
+      coordinator: managerWorkCoordinator,
+      projects: projectStore,
+      stars: starsMissionStore
+    }),
+    coordinator: managerWorkCoordinator,
+    logger: app.log,
+    ...(process.env.KOSMORA_AUTOMATION_TICK_MS
+      ? { intervalMs: Number(process.env.KOSMORA_AUTOMATION_TICK_MS) }
+      : {})
+  });
+  automationScheduler.start();
 } catch (error) {
   await Promise.all([
     managerBackgroundCoordinator?.stop(),
     generalChatBackgroundCoordinator?.stop(),
     managerWorkCoordinator?.stop(),
+    automationScheduler?.stop(),
     stopResearchCoordinator()
   ]);
   if (app) {
