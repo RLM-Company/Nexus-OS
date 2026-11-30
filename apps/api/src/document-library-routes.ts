@@ -59,8 +59,23 @@ export function registerDocumentLibraryRoutes(
     },
     (request, reply) => {
       try {
-        if (!Buffer.isBuffer(request.body))
+        // Accept both Buffer and Uint8Array bodies. fflate's unzipSync returns
+        // Uint8Array, which Buffer.isBuffer() rejects; normalise to Buffer here.
+        // ArrayBuffer.isView() works across V8 realms (app.inject / fetch),
+        // unlike instanceof / Object.prototype.toString checks.
+        let body: Buffer;
+        if (Buffer.isBuffer(request.body)) {
+          body = request.body;
+        } else if (ArrayBuffer.isView(request.body)) {
+          const view = request.body as {
+            buffer: ArrayBufferLike;
+            byteOffset: number;
+            byteLength: number;
+          };
+          body = Buffer.from(view.buffer, view.byteOffset, view.byteLength);
+        } else {
           return reply.code(415).send({ error: { code: "INVALID_FILE" } });
+        }
         const raw = request.headers["x-kosmora-file-name"];
         if (typeof raw !== "string" || raw.length > 1_600)
           return reply.code(400).send({ error: { code: "INVALID_FILE" } });
@@ -74,7 +89,7 @@ export function registerDocumentLibraryRoutes(
           request.params.projectId,
           identityFor(request).owner_id,
           name,
-          request.body
+          body
         );
         return reply.code(201).send(file);
       } catch (error) {
