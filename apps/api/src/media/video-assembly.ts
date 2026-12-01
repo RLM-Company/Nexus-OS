@@ -37,12 +37,32 @@ export async function videoAssembler(
   if (!ffmpeg || !isAbsolute(ffmpeg)) return undefined;
   const binaries = tools(ffmpeg);
   try {
-    await Promise.all(Object.values(binaries).map((path) => access(path, constants.X_OK)));
+    await Promise.all(
+      Object.values(binaries).map(async (path) => {
+        if (!(await stat(path)).isFile()) throw Error("VIDEO_ASSEMBLER_UNAVAILABLE");
+        await access(path, constants.X_OK);
+      })
+    );
   } catch {
     return undefined;
   }
   return (clips, signal) => assemble(binaries, clips, signal);
 }
+
+// Remuxing may change the timescale and the reported average rate. The
+// playback format and presence of an audio track must remain unchanged.
+const playbackLayout = (streams: Stream[]) =>
+  JSON.stringify(
+    streams.map((stream) => [
+      stream.codec_type,
+      stream.codec_name,
+      stream.width,
+      stream.height,
+      stream.pix_fmt,
+      stream.sample_rate,
+      stream.channels
+    ])
+  );
 
 async function assemble(
   binaries: ReturnType<typeof tools>,
@@ -108,6 +128,7 @@ async function assemble(
     let bytes = 0;
     let duration = 0;
     let signature: string | undefined;
+    let playback: string | undefined;
     const entries: string[] = [];
     for (const [index, load] of clips.entries()) {
       signal.throwIfAborted();
@@ -122,6 +143,7 @@ async function assemble(
       const layout = JSON.stringify(streams);
       if (signature !== undefined && signature !== layout) throw Error("VIDEO_CLIPS_INCOMPATIBLE");
       signature = layout;
+      playback ??= playbackLayout(streams);
       duration += seconds;
       entries.push(`file '${file}'`);
     }
@@ -157,7 +179,8 @@ async function assemble(
     const result = await stat(join(directory, "assembled.mp4"));
     if (result.size >= MAX_STUDIO_VIDEO_BYTES) throw Error("VIDEO_ASSEMBLY_LIMIT");
     const output = await inspect("assembled.mp4");
-    if (Math.abs(output.seconds - duration) > 0.3) throw Error("VIDEO_CLIPS_INCOMPATIBLE");
+    if (Math.abs(output.seconds - duration) > 0.3 || playbackLayout(output.streams) !== playback)
+      throw Error("VIDEO_CLIPS_INCOMPATIBLE");
     await invoke(binaries.ffmpeg, [
       "-v",
       "error",
