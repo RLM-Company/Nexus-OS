@@ -53,6 +53,7 @@ const mapMediaRouteError = (reply: FastifyReply, error: unknown, fallbackCode: s
   if (
     code === "TEXT_REQUIRED" ||
     code === "IMAGE_REFERENCES_INVALID" ||
+    code === "IMAGE_MASK_INVALID" ||
     code === "CREATIVE_OPTIONS_INVALID" ||
     code === "REQUEST_ID_CONFLICT" ||
     code === "INVALID_CLIENT_REQUEST_ID" ||
@@ -63,7 +64,11 @@ const mapMediaRouteError = (reply: FastifyReply, error: unknown, fallbackCode: s
   ) {
     return bad(reply, 400, code);
   }
-  if (code === "MEDIA_UNAVAILABLE" || code === "IMAGE_EDITING_UNAVAILABLE")
+  if (
+    code === "MEDIA_UNAVAILABLE" ||
+    code === "IMAGE_EDITING_UNAVAILABLE" ||
+    code === "IMAGE_MASK_UNAVAILABLE"
+  )
     return bad(reply, 503, code);
   return bad(reply, fallbackCode === "TRANSCRIPTION_FAILED" ? 400 : 503, fallbackCode);
 };
@@ -105,7 +110,7 @@ export function registerMediaRoutes(
   app.get("/api/v1/media/capabilities", () => ({
     capabilities: {
       ...service.capabilities(),
-      image_region_editing: unsupported,
+      image_region_editing: service.imageMaskCapability(),
       video_generation: service.creativeCapability("video"),
       video_scene_regeneration: unsupported,
       sound_effects: service.creativeCapability("sfx"),
@@ -262,6 +267,7 @@ export function registerMediaRoutes(
         body: Type.Object(
           {
             prompt: Type.String({ minLength: 1, maxLength: 2000 }),
+            mask_base64: Type.Optional(Type.String({ minLength: 1, maxLength: 2_000_000 })),
             references: Type.Optional(Type.Array(ChatImageAttachmentSchema, { maxItems: 2 })),
             source_job_id: Type.Optional(Type.String({ format: "uuid" })),
             explicit_paid_consent: Type.Boolean(),
@@ -285,6 +291,7 @@ export function registerMediaRoutes(
     async (request, reply) => {
       const body = request.body as {
         prompt: string;
+        mask_base64?: string;
         references?: ChatImageAttachment[];
         source_job_id?: string;
         explicit_paid_consent: boolean;
@@ -311,6 +318,7 @@ export function registerMediaRoutes(
           {
             client_request_id: extractHeaderRequestId(request),
             source_job_id: body.source_job_id,
+            mask_base64: body.mask_base64,
             size: body.size,
             resolution: body.resolution,
             aspect_ratio: body.aspect_ratio,
