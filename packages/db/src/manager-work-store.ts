@@ -7,6 +7,9 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   WORK_EXECUTION_CONCURRENCY,
+  isValidChatAttachments,
+  type ChatTextAttachment,
+  type DriveWorkSource,
   type CreateManagerWork,
   type ManagerWork,
   type ManagerWorkFiles
@@ -17,6 +20,11 @@ import { WorkRuntimeStore } from "./work-runtime-store.js";
 import { ProjectStore } from "./project-store.js";
 
 export class ManagerWorkConflict extends Error {}
+type VerifiedDriveMaterial = {
+  source: DriveWorkSource;
+  attachment: ChatTextAttachment;
+  assertCurrent: () => void;
+};
 type WorkPrivacySnapshot = Readonly<{
   owner_id: string;
   work_epoch: number;
@@ -222,6 +230,14 @@ export class ManagerWorkStore {
     });
   }
 
+  findRequest(projectId: string, ownerId: string, requestId: string) {
+    return this.sqlite
+      .prepare(
+        "SELECT state_json FROM manager_work WHERE project_id = ? AND owner_id = ? AND client_request_id = ?"
+      )
+      .get(projectId, ownerId, requestId) as { state_json: string } | undefined;
+  }
+
   create(
     projectId: string,
     ownerId: string,
@@ -229,7 +245,8 @@ export class ManagerWorkStore {
     request: CreateManagerWork,
     dormant = false,
     dagBinding?: ManagerWork["dag_binding"],
-    supplierHandoff?: ManagerWork["supplier_handoff"]
+    supplierHandoff?: ManagerWork["supplier_handoff"],
+    driveMaterial?: VerifiedDriveMaterial
   ): ManagerWork | null {
     return this.transaction(() =>
       this.createAccepted(
@@ -239,7 +256,8 @@ export class ManagerWorkStore {
         request,
         dormant,
         dagBinding,
-        supplierHandoff
+        supplierHandoff,
+        driveMaterial
       )
     );
   }
@@ -251,7 +269,8 @@ export class ManagerWorkStore {
     request: CreateManagerWork,
     dormant: boolean,
     dagBinding?: ManagerWork["dag_binding"],
-    supplierHandoff?: ManagerWork["supplier_handoff"]
+    supplierHandoff?: ManagerWork["supplier_handoff"],
+    driveMaterial?: VerifiedDriveMaterial
   ): ManagerWork | null {
     this.assertWritable(ownerId);
     const mode = this.dag.projectMode(projectId, ownerId);
@@ -264,11 +283,7 @@ export class ManagerWorkStore {
         .get(projectId, ownerId)
     )
       return null;
-    const existing = this.sqlite
-      .prepare(
-        "SELECT state_json FROM manager_work WHERE project_id = ? AND owner_id = ? AND client_request_id = ?"
-      )
-      .get(projectId, ownerId, request.client_request_id) as { state_json: string } | undefined;
+    const existing = this.findRequest(projectId, ownerId, request.client_request_id);
     if (existing) {
       const state = JSON.parse(existing.state_json) as ManagerWork;
       if (
@@ -278,6 +293,19 @@ export class ManagerWorkStore {
       )
         throw new ManagerWorkConflict("IDEMPOTENCY_CONFLICT");
       return state;
+    }
+    if (request.drive_source) {
+      if (!driveMaterial) throw new ManagerWorkConflict("WORK_DRIVE_MATERIAL_REQUIRED");
+      const { id, sha256, source_version, connection_id } = driveMaterial.source;
+      const ref = request.drive_source;
+      if (
+        id !== ref.id ||
+        sha256 !== ref.sha256 ||
+        source_version !== ref.source_version ||
+        connection_id !== ref.connection_id
+      )
+        throw new ManagerWorkConflict("WORK_DRIVE_SOURCE_CHANGED");
+      driveMaterial.assertCurrent();
     }
     const outstanding = this.sqlite
       .prepare(
@@ -294,6 +322,15 @@ export class ManagerWorkStore {
     const materials = new ProjectStore(this.sqlite).getMaterials(projectId, ownerId);
     if (supplierHandoff && materials?.version !== supplierHandoff.materials_version)
       throw new ManagerWorkConflict("STALE_SUPPLIER_MATERIALS");
+    const attachments = [...(materials?.attachments ?? [])];
+    if (driveMaterial) {
+      const match = attachments.find((file) => file.name === driveMaterial.attachment.name);
+      if (match && match.content !== driveMaterial.attachment.content)
+        throw new ManagerWorkConflict("WORK_DRIVE_NAME_CONFLICT");
+      if (!match) attachments.push(driveMaterial.attachment);
+      if (!isValidChatAttachments(attachments))
+        throw new ManagerWorkConflict("WORK_DRIVE_MATERIAL_LIMIT");
+    }
     const rules =
       request.output_contract?.kind === "supplier_comparison"
         ? this.correctionRules
@@ -315,12 +352,13 @@ export class ManagerWorkStore {
       request,
       ...(supplierHandoff ? { supplier_handoff: supplierHandoff } : {}),
       ...(rules.length ? { correction_rules: rules } : {}),
-      ...(materials && (materials.instructions || materials.attachments.length)
+      ...(driveMaterial || materials?.instructions || attachments.length
         ? {
             materials: {
-              version: materials.version,
-              instructions: materials.instructions,
-              attachments: materials.attachments
+              version: materials?.version,
+              instructions: materials?.instructions ?? "",
+              attachments,
+              ...(driveMaterial ? { drive_source: driveMaterial.source } : {})
             }
           }
         : {}),

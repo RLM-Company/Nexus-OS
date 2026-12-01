@@ -1,3 +1,5 @@
+import type { GoogleDriveBundles } from "./cloud-storage/google-drive-bundles.js";
+import { DriveStorageError } from "./cloud-storage/google-drive.js";
 import { registerSupplierWorkHandoff } from "./supplier-work-handoff.js";
 import { registerSupplierWorkDelivery } from "./supplier-work-delivery.js";
 import { registerWorkSkillRoutes } from "./work-skill-routes.js";
@@ -26,6 +28,7 @@ export function registerManagerWorkRoutes(options: {
   app: FastifyInstance;
   store: ManagerWorkStore;
   chats?: GeneralChatStore;
+  drive?: GoogleDriveBundles;
   projects: ProjectStore;
   coordinator: ManagerWorkCoordinator;
   identityFor: (request: FastifyRequest) => IdentityContext;
@@ -79,26 +82,84 @@ export function registerManagerWorkRoutes(options: {
     if (!owned(request)) return reply.code(404).send({ error: "PROJECT_NOT_FOUND" });
     return { items: store.list(request.params.projectId, identityFor(request).owner_id) };
   });
+  const driveOwner = (identity: IdentityContext) =>
+    identity.actor_kind === "owner" && identity.actor_id === identity.owner_id;
+  const driveFailure = (error: DriveStorageError) => ({
+    status:
+      error.code === "BACKUP_NOT_FOUND"
+        ? 404
+        : error.code === "BACKUP_BUSY"
+          ? 429
+          : error.code === "DRIVE_NOT_CONFIGURED"
+            ? 503
+            : /^(DRIVE_AUTH_|DRIVE_CONNECTION_|DRIVE_GRANT_|WORK_DRIVE_|OWNER_DATA_|BACKUP_CACHE_)/.test(
+                  error.code
+                )
+              ? 409
+              : 502,
+    error: error.code
+  });
+  app.get<{ Params: Params }>(
+    base + "/drive-materials",
+    { schema: { params } },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      const identity = identityFor(request);
+      if (!owned(request) || !driveOwner(identity))
+        return reply.code(404).send({ error: "PROJECT_NOT_FOUND" });
+      if (!options.drive) return { items: [] };
+      try {
+        return { items: options.drive.workFiles(identity.owner_id) };
+      } catch (error) {
+        if (!(error instanceof DriveStorageError)) throw error;
+        if (error.code === "DRIVE_AUTH_REQUIRED") return { items: [] };
+        const failure = driveFailure(error);
+        return reply.code(failure.status).send({ error: failure.error });
+      }
+    }
+  );
   app.post<{ Params: Params; Body: CreateManagerWork }>(
     base,
     {
       validatorCompiler: TypeBoxValidatorCompiler,
       schema: { params, body: CreateManagerWorkSchema }
     },
-    (request, reply) => {
+    async (request, reply) => {
       const identity = identityFor(request);
       if (!owned(request)) return reply.code(404).send({ error: "PROJECT_NOT_FOUND" });
+      const ref = request.body.drive_source;
+      if (ref && !driveOwner(identity)) return reply.code(404).send({ error: "PROJECT_NOT_FOUND" });
       try {
+        let material;
+        if (
+          ref &&
+          !store.findRequest(
+            request.params.projectId,
+            identity.owner_id,
+            request.body.client_request_id
+          )
+        ) {
+          if (!options.drive) throw new DriveStorageError("DRIVE_NOT_CONFIGURED");
+          material = await options.drive.readForWork(identity.owner_id, ref);
+        }
         const result = store.create(
           request.params.projectId,
           identity.owner_id,
           identity.actor_id,
-          request.body
+          request.body,
+          false,
+          undefined,
+          undefined,
+          material
         );
         return result
           ? reply.code(201).send(result)
           : reply.code(409).send({ error: "PROJECT_INACTIVE" });
       } catch (error) {
+        if (error instanceof DriveStorageError) {
+          const failure = driveFailure(error);
+          return reply.code(failure.status).send({ error: failure.error });
+        }
         if (error instanceof ManagerWorkConflict)
           return reply.code(409).send({ error: error.message });
         throw error;
