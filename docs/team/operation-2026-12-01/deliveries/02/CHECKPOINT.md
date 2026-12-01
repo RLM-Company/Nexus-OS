@@ -23,3 +23,50 @@
 - `KOSMORA_E2E_PRODUCTION=1 KOSMORA_E2E_CHROMIUM_EXECUTABLE=/path/to/chromium pnpm --filter @cosmora/web exec playwright test -c playwright.acceptance.config.ts chat-branches.spec.ts chat-reliability.spec.ts kosmora-chat-actions.spec.ts chat-workspace.spec.ts chat-skills.spec.ts supplier-work-handoff.spec.ts chat-task-plan.spec.ts clarification-card.spec.ts manager-work-stops.spec.ts chat-polish-20261025.spec.ts --grep-invert 'Studio submits|sidebar fully|settings can disable' --workers=2` — 66/66.
 - Отдельный проход на базе `playwright.context-memory.config.ts` с Chromium 158, изолированной временной SQLite и заранее созданным чатом второго владельца — 6/6. Четыре сценария памяти, прямая ссылка на чужое сообщение и повтор сквозной приёмки.
 - Production build, проверки типов API и web, ESLint изменённых модулей, проверка diff и секретов прошли. Модель и веб-поиск в локальных прогонах работали через фикстуры. Живой провайдер и GitHub CI учитываются отдельно.
+
+## Продолжение ветки №2
+
+- **BASE_SHA** `c4b835f5964d19b3b2281923ed7aa2c9e45f76c6` (#723). **Точка продолжения** `06f70d6ea8e7dff02aa98603de7f654772eb98b3`. При сверке `main` указывал на `1e0cea3df2140884700421a25f4a787d78b93d03`.
+- **HEAD_SHA кода** `7d84fc18a3c621b1731c02ba12c5bfd736148e3f`. Проверка памяти и этот чекпойнт добавлены следующим коммитом.
+- **Пользовательский вход** «Начать новый чат с этого ответа» → «Сравнить поставщиков в Koswork» → предпросмотр проекта → «Создать задачу сравнения» → «Исходное сообщение Kosmora» → «Исходный ответ».
+- **Клиент** `apps/web/src/app/supplier-work-handoff.tsx` хранит выбранный проект, индексы и ключ отправки в текущей вкладке. После потерянного ответа использует ранее отправленную версию материалов для того же выбора. После явного отказа `STALE_SUPPLIER_MATERIALS` показывает обновлённые материалы в существующем проекте. Предпросмотр показывает номер версии, инструкции, выбранный JSON и имена проектных материалов.
+- **Тестовые изменения** `apps/web/e2e/{chat-branches,chat-reliability,context-memory,supplier-work-handoff}.spec.ts`, `apps/api/test/fixtures/e2e-server.ts` и `packages/db/test/chat-branch-fork-upgrade.test.ts`. Вторая личность создаётся только в локальном E2E-сервере, HTTP-запросы проходят штатную изоляцию приложения. Серверный контракт и SQL в этом цикле сохранены.
+
+### Проверяемый выход
+
+Форки личного, проектного и конфиденциального чатов сохранены. В проектном и конфиденциальном вариантах сохранены длинный ответ свыше 35 000 символов, вложение, проект, приватность и адрес исходного ответа. Форк после потерянного ответа POST создан один раз и не запускал модель. Чужие прямые ссылки на источник и форк вернули 404. Две вкладки одного аккаунта восстановили один и тот же ID сообщения, запуска и завершённого ответа после отключения сети. Просроченный ответ истории не попал в другой чат.
+
+Фикстура handoff сочетает два JSON расчёта, текстовые представления DOCX/PDF в материалах проекта и отдельный JSON, превышающий общий лимит расчёта при включении. После 400 и отмены сохранены черновик и выбор. После принятого POST и потерянного ответа версия v2 исключила PDF и изменила инструкцию. Повтор вернул единственный Work с исходной v1, где остались оба документа и исходная инструкция. Идентификаторы локального прогона:
+
+```json
+{
+  "original_chat_id": "374b056e-1819-4cec-a621-22d853021407",
+  "original_answer_id": "7a346e10-107f-4ea9-ae22-bd104e352518",
+  "fork_chat_id": "760e5cd8-1940-45d2-8dc0-97ba54104e78",
+  "handoff_message_id": "7d698536-b6cd-42b3-ba54-8cbd0abbc8f6",
+  "work_id": "f977251f-ca1c-4ab8-8ed5-cb60a4d71d79",
+  "materials_version": 1,
+  "material_version_after_post": 2,
+  "posts": 2,
+  "accepted_work": 1
+}
+```
+
+Старый сценарий без исправления потерял ID выбранного проекта уже при повторном открытии предпросмотра. Защита после исправления проверяет сначала повтор исходной попытки и только после окончательного отказа допускает новый запуск с обновлённой версией.
+
+### Проверки продолжения
+
+- `pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/chat-branches.test.ts test/general-chat-api.test.ts test/kosmora-actions-integration.test.ts test/supplier-work-handoff.test.ts test/identity-boundary.test.ts test/context-memory.test.ts test/web-search.test.ts test/profile-chat-path.test.ts` — 61/61.
+- `pnpm --filter @cosmora/db exec vitest run test/chat-branch-fork-upgrade.test.ts test/release-wave-20261128-upgrade.test.ts` — 10/10. На старой схеме сохранены ID, rowid и история варианта. После обновления из него создан один форк без запуска, повтор миграции идемпотентен, `foreign_key_check` пуст. Начальная версия фикстуры падала из-за отсутствия резервирования модельной попытки. Фикстура теперь использует штатное резервирование.
+- `KOSMORA_E2E_PRODUCTION=1 pnpm --filter @cosmora/web exec playwright test -c playwright.acceptance.config.ts chat-branches.spec.ts chat-reliability.spec.ts kosmora-chat-actions.spec.ts supplier-work-handoff.spec.ts chat-task-plan.spec.ts clarification-card.spec.ts manager-work-stops.spec.ts --workers=2` — 57/57 до добавления отдельного сценария нового проекта. Проверены восстановление плана, уточнения и остановка, три результата поиска без POST в Research, отличия четырёх учебных действий и две версии переписанного фрагмента. Первый расширенный прогон выявил неверное сравнение DOM-текста, следующий — потерю контекста метода `Response.url` в тесте. Обе ошибки были в тестовых утверждениях и устранены.
+- `pnpm --filter @cosmora/web exec playwright test -c playwright.acceptance.config.ts chat-polish-20261025.spec.ts -g 'task decomposition can' --workers=1` — 1/1. Переключатель сохраняется после reload и отключается. API-проверка подтвердила применение настроек маршрута и возврат к обычной отправке.
+- `pnpm --filter @cosmora/web exec playwright test -c playwright.acceptance.config.ts supplier-work-handoff.spec.ts work-manager-dag.spec.ts --workers=1` — 7/7 на отдельной локальной паре HTTP-портов с Chromium 158. Проверены новый проект, отвергнутая v0, предпросмотр v1 и принятие в том же проекте, а также исполнение и возобновление плана.
+- `pnpm --filter @cosmora/web exec playwright test -c playwright.context-memory.config.ts --workers=1` — 5/5 на отдельной SQLite с локальным Chromium 158. Память OFF сохранилась и следующая модельная попытка не получила ранее разрешённый источник. Первая попытка использовала готовую веб-сборку с маршрутом API на 3100, а изолированный API работал на 3226. Повтор запустил Next с правильным портом API.
+- Производственная сборка web, типизация API и web, целевой ESLint, `git diff --check` и сканирование секретов локально прошли.
+
+### Общая база и следующий прогон
+
+- №1 получил [точные пути API/SQL и запрос порядка](https://github.com/RLM-Company/Nexus-OS/pull/723#issuecomment-7316959595). У форка #729 и миграции #732 совпадают `idx=87` и время журнала, хотя SQL имеет разные имена. [№5 воспроизвёл конфликт обновлений](https://github.com/RLM-Company/Nexus-OS/pull/723#issuecomment-7317047177). Канонический номер и процедура обновления с обеих опубликованных веток остаются за №1.
+- С №3 [подтверждён формат отдельного списка версионированных ссылок](https://github.com/RLM-Company/Nexus-OS/pull/723#issuecomment-7317198862). Для подключения клиента ждём опубликованный вход Work с точным именем поля, enum, лимитом и кодами ошибок. Пока DOCX/PDF доступны как материалы задачи, а расчёт BIZ‑013 использует JSON.
+- С №6 [сверена семантика короткого поиска](https://github.com/RLM-Company/Nexus-OS/pull/728#issuecomment-7316961679). На начальной голове #729 [Browser acceptance](https://github.com/RLM-Company/Nexus-OS/actions/runs/46680355009/job/142759873876) отметила flaky в `research-canvas.spec.ts` при восстановлении отметки S1. `Verify monorepo`, `Code sandbox isolation` и отдельная identity-проверка прошли.
+- Для итогового прогона нужны согласованный интеграционный SHA и стенд от №1, опубликованный вход смешанного BIZ‑013 от №3 и отдельные тестовые аккаунты. После объединения повторяется тот же путь с отказом по старой ссылке после отзыва. Локальные данные и внешние ответы синтетические. Живой стенд и общий SHA пока не проверены.
