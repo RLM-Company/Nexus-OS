@@ -166,17 +166,40 @@ describe("profile path: registration -> first dialog", () => {
 
   it("splits eligible requests in one metered call and stops when the setting is disabled", async () => {
     const run = async (brief: string) => {
+      const before = requests.length;
       const created = await app.inject({
         method: "POST",
         url: "/api/v1/chats",
         payload: { initial_message: brief, client_message_id: crypto.randomUUID() }
       });
       expect(created.statusCode, created.body).toBe(201);
-      const { stream_url, chat } = created.json<{ stream_url: string; chat: { id: string } }>();
+      const { stream_url, chat, run_id } = created.json<{
+        stream_url: string;
+        chat: { id: string };
+        run_id: string;
+      }>();
       const response = await app.inject({ method: "GET", url: stream_url });
       expect(response.body).toContain("run.completed");
       expect(store.listMessages(chat.id, LOCAL_OWNER_ID)[0]?.content).toBe(brief);
-      return requests.at(-1)!;
+      expect(requests).toHaveLength(before + 1);
+      const assistant = store.getAssistantMessage(run_id);
+      expect(assistant?.status).toBe("completed");
+      expect(assistant?.content).toMatch(/\S/u);
+      const usage = store.getModelUsageForRun(run_id);
+      expect(usage).toEqual([
+        expect.objectContaining({ status: "committed", provider_id: "mock" })
+      ]);
+      const request = requests.at(-1)!;
+      process.stdout.write(
+        JSON.stringify({
+          calls: requests.length - before,
+          estimated_input_tokens: request.routing.estimated_input_tokens,
+          resolved_model: usage[0]?.model_resolved,
+          input_tokens: usage[0]?.actual_input_tokens,
+          output_tokens: usage[0]?.actual_output_tokens
+        }) + "\n"
+      );
+      return request;
     };
     const userText = (request: ModelRequest) =>
       request.messages.findLast((message) => message.role === "user")!.content;

@@ -109,6 +109,7 @@ const errors: Record<string, string> = {
     "Отчёт слишком большой. Сократите число позиций и запустите сравнение снова.",
   INVALID_MODEL_OUTPUT:
     "Модель вернула результат неподходящего формата. Автоматического платного повтора не будет.",
+  TASK_TIME_BUDGET: "Достигнут лимит времени. Сохранённые этапы доступны.",
   EXECUTION_BUDGET_EXCEEDED: "Достигнут заданный предел запросов или токенов.",
   PROJECT_TOKEN_LIMIT_EXCEEDED: "Достигнут лимит токенов проекта.",
   USAGE_LIMIT_EXCEEDED: "Достигнут личный лимит токенов. Проверьте расходы и лимиты аккаунта.",
@@ -648,7 +649,7 @@ export function ManagerWorkPanel({
     }
   };
   const answerSupplierQuestion = async (questionWork: Work, answer: string) => {
-    if (lock.current || executionGate !== "clear") return;
+    if (lock.current || executionGate !== "clear") return false;
     const epoch = ++mutationEpoch.current;
     lock.current = true;
     setBusy(true);
@@ -660,17 +661,25 @@ export function ManagerWorkPanel({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ expected_version: questionWork.version, answer })
       });
+      if (
+        updated.id !== questionWork.id ||
+        updated.version < questionWork.version ||
+        updated.supplier_clarification?.answer !== answer
+      )
+        throw Error("Ответ не подтверждён сервером.");
       recordMutation(updated, epoch);
+      return true;
     } catch (cause) {
       if (!(cause instanceof WorkHttpError && cause.status < 500 && cause.status !== 409)) {
         const current = await json<Work>(url).catch(() => null);
         if (current?.id === questionWork.id && current.version >= questionWork.version) {
           recordMutation(current, epoch);
-          if (current.supplier_clarification?.answer === answer) return;
+          if (current.supplier_clarification?.answer === answer) return true;
         }
       }
       if (epoch === mutationEpoch.current)
         setError(cause instanceof Error ? cause.message : "Не удалось сохранить уточнение.");
+      return false;
     } finally {
       lock.current = false;
       setBusy(false);
@@ -1159,6 +1168,7 @@ export function ManagerWorkPanel({
               <WorkClarificationForm
                 key={work.id + ":" + work.supplier_clarification.question}
                 question={work.supplier_clarification.question}
+                workId={work.id}
                 busy={busy || executionGate !== "clear"}
                 submit={(answer) => answerSupplierQuestion(work, answer)}
               />

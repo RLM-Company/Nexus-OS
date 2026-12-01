@@ -4,7 +4,8 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import type {
   ChatBranchList,
   GeneralChatDetailResponse,
-  GeneralChatMessageAcceptedResponse
+  GeneralChatMessageAcceptedResponse,
+  ManagerWork
 } from "@cosmora/contracts";
 
 const api = "http://127.0.0.1:3100";
@@ -505,6 +506,7 @@ test("hands two copied files to Koswork, retries after reload and returns to the
   await expect(editor).toHaveValue("Неотправленный черновик в новом чате");
   await openPreview(true);
   await expect(preview.getByText("Новая редакция материалов.")).toBeVisible();
+  await expect(preview.getByText("Текущие инструкции и материалы проекта")).toBeVisible();
   await expect(preview).toContainText("Версия материалов проекта 2");
   await expect(preview).toContainText("условия.docx");
   await expect(preview).not.toContainText("сроки.pdf");
@@ -753,14 +755,18 @@ test("preserves a dated Research snapshot alongside chat files through Work acce
   await expect(receipt).toContainText("offers.json");
   const workResponse = await request.get(base + "/work/" + workId);
   expect(workResponse.status()).toBe(200);
-  const acceptedWork = (await workResponse.json()) as {
-    materials: { version: number; attachments: { name: string; content: string }[] };
-    supplier_handoff: { inputs: { name: string; sha256: string }[] };
-  };
-  expect(acceptedWork.supplier_handoff.inputs.map((file) => file.sha256)).toEqual(hashes);
-  expect(acceptedWork.materials.version).toBe(1);
-  expect(acceptedWork.materials.attachments).toEqual([research.attachment]);
-  expect(sha256(acceptedWork.materials.attachments[0]!.content)).toBe(research.attachment_sha256);
+  const acceptedWork = (await workResponse.json()) as ManagerWork;
+  expect(acceptedWork.supplier_handoff).toMatchObject({
+    chat_id: forkChat,
+    message: question,
+    materials_version: 1
+  });
+  expect(acceptedWork.supplier_handoff?.inputs.map((file) => file.sha256)).toEqual(hashes);
+  expect(acceptedWork.materials).toEqual({
+    version: 1,
+    instructions: "Отдельно показать доставку.",
+    attachments: [research.attachment]
+  });
   const delivery = page.getByRole("region", { name: "Сдача сравнения поставщиков" });
   const download = page.waitForEvent("download");
   await delivery.getByRole("link", { name: "supplier-comparison.csv", exact: true }).click();
@@ -779,6 +785,9 @@ test("preserves a dated Research snapshot alongside chat files through Work acce
   await expect(
     page.getByRole("status").filter({ hasText: "Результат принят владельцем" })
   ).toBeVisible();
+  const finalWork = (await (await request.get(base + "/work/" + workId)).json()) as ManagerWork;
+  expect(finalWork.result_accepted_at).toBeTruthy();
+  expect(finalWork.version).toBeGreaterThan(acceptedWork.version);
   await test.info().attach("supplier-comparison.csv", {
     body: downloadedCsv,
     contentType: "text/csv"
@@ -787,12 +796,20 @@ test("preserves a dated Research snapshot alongside chat files through Work acce
     body: JSON.stringify(
       {
         research: {
+          id: researchId,
           version: 1,
           export_sha256: sha256(markdown),
           attachment_sha256: research.attachment_sha256
         },
+        source_chat_id: finalWork.supplier_handoff?.chat_id,
+        source_message_id: finalWork.supplier_handoff?.message_id,
+        original_answer: originUrl,
+        materials_version: finalWork.materials?.version,
+        input_files: finalWork.supplier_handoff?.inputs,
         result: metadata.files,
-        work_id: workId
+        work_id: workId,
+        accepted_work_version: finalWork.version,
+        accepted_at: finalWork.result_accepted_at
       },
       null,
       2
@@ -801,6 +818,13 @@ test("preserves a dated Research snapshot alongside chat files through Work acce
   });
   await page.getByRole("link", { name: "Исходное сообщение Kosmora" }).click();
   await expect(page).toHaveURL(new RegExp("chat=" + forkChat + "&message="));
+  const progress = page.getByRole("region", { name: "Поручение из этого сообщения" });
+  await expect(progress.locator("[data-work-id]")).toHaveAttribute("data-work-id", workId!);
+  await expect(progress).toContainText("Результат готов");
+  await expect(progress).toContainText("Результат принят владельцем");
+  await expect(progress.getByRole("region", { name: "Прогресс Work" })).toContainText(
+    "supplier-comparison.csv"
+  );
   await expect(origin).toHaveAttribute("href", originUrl);
   await origin.click();
   await expect(page).toHaveURL((url) => url.pathname + url.search === originUrl);

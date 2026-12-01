@@ -36,7 +36,9 @@ export function SupplierWorkResult({
       new URLSearchParams({
         chat: source.chat_id,
         message: source.message_id,
-        mode: "kosmora"
+        mode: "kosmora",
+        work: workId,
+        work_project: projectId
       }).toString()
     : null;
   return (

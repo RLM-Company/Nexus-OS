@@ -555,17 +555,239 @@ test("reviewing a rejected new-project handoff reuses the project and reloads it
   });
 });
 
-test("resumes an incomplete comparison in the same task after reload and a lost answer response", async ({
+for (const cancelAtPermission of [false, true]) {
+  test(
+    cancelAtPermission
+      ? "reviews inputs, restores a mandatory answer, reconnects and cancels the same Work"
+      : "resumes an incomplete comparison in the same task after reload and a lost answer response",
+    async ({ page, request }) => {
+      test.setTimeout(60000);
+      const created = await request.post("/api/v1/projects/empty", {
+        data: { title: "Уточнение " + crypto.randomUUID(), client_project_id: crypto.randomUUID() }
+      });
+      expect(created.status()).toBe(201);
+      const { project } = (await created.json()) as { project: { id: string } };
+      const base = "/api/v1/projects/" + project.id;
+      expect(
+        (
+          await request.put(base + "/autonomy-profile", {
+            data: {
+              base_level: cancelAtPermission ? "A1" : "A2",
+              overrides: [],
+              expected_version: 1
+            }
+          })
+        ).status()
+      ).toBe(200);
+      const requirement = { itemId: "00123", label: "Крепёж", quantity: 10, unit: "шт" };
+      const offer = (supplier: string, unitPrice: number) => ({
+        supplier,
+        currency: "RUB",
+        deliveryDays: 4,
+        additionalCosts: [],
+        lines: [{ itemId: requirement.itemId, quantity: 10, unit: "шт", unitPrice }]
+      });
+      const initial = JSON.stringify({
+        requirements: [requirement],
+        offers: [offer("Альфа", 1970)]
+      });
+      const answer = JSON.stringify({ offers: [offer("Бета", 1800)] });
+      await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+      await page.goto("/?mode=kosmora");
+      const composer = page.getByLabel("Сообщение Kosmora");
+      await expect(composer).toBeEnabled();
+      await composer.fill("Сверь спецификацию и предложение.");
+      await page.getByLabel("Текстовые файлы и код").setInputFiles([
+        {
+          name: "requirements.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify({ requirements: [requirement] }))
+        },
+        {
+          name: "offers.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify({ offers: [offer("Альфа", 1970)] }))
+        }
+      ]);
+      const attachments = page.getByRole("list", { name: "Прикреплённые файлы" });
+      await expect(attachments).toContainText("requirements.json");
+      await expect(attachments).toContainText("offers.json");
+      await page.getByRole("button", { name: "Отправить", exact: true }).click();
+      await page.getByRole("button", { name: "Сравнить поставщиков в Koswork" }).click();
+      const preview = page.getByRole("region", { name: "Передача в Koswork" });
+      await preview.getByRole("combobox", { name: "Проект" }).selectOption(project.id);
+      await expect(
+        preview.getByRole("list", { name: "Выбранные вложения сообщения" }).locator("code")
+      ).toHaveCount(2);
+      await preview.getByRole("button", { name: "Создать задачу сравнения" }).click();
+
+      if (cancelAtPermission)
+        await page.getByRole("button", { name: "Подтвердить план", exact: true }).click();
+      const clarification = page.getByRole("form", { name: "Уточнение сравнения поставщиков" });
+      await expect(clarification).toContainText("дополнительное предложение");
+      const permalink = page.url();
+      const workId = new URL(permalink).searchParams.get("work");
+      expect(workId).toBeTruthy();
+      const workUrl = base + "/work/" + workId;
+      const before = await (await request.get(workUrl)).json();
+      expect(before.status).toBe("blocked");
+      expect((await request.get(workUrl + "/files/supplier-comparison.csv")).status()).toBe(404);
+      const editor = clarification.getByLabel("Недостающие данные JSON");
+      await editor.fill('{"offers":[]}');
+      await page.getByRole("link", { name: "Исходное сообщение Kosmora" }).click();
+      const status = page.getByRole("region", { name: "Поручение из этого сообщения" });
+      await expect(status.locator("[data-work-id]")).toHaveAttribute("data-work-id", workId!);
+      await expect(status).toContainText("Нужно уточнение");
+      await expect(status).toContainText("дополнительное предложение");
+      await page.reload();
+      await status.getByRole("link", { name: "Ответить в Koswork" }).click();
+      await expect(clarification).toBeVisible();
+      await expect(page).toHaveURL(permalink);
+      await expect(editor).toHaveValue('{"offers":[]}');
+      const submit = clarification.getByRole("button", { name: "Продолжить сравнение" });
+      await submit.click();
+      await expect(
+        page.getByText("Добавьте недостающие данные в JSON.", { exact: false })
+      ).toBeVisible();
+      await expect(editor).toHaveValue('{"offers":[]}');
+      const stale = await request.post(workUrl + "/supplier-answer", {
+        data: { expected_version: before.version + 1, answer }
+      });
+      expect(stale.status()).toBe(409);
+      expect(await stale.json()).toEqual({ error: "STALE_EXECUTION" });
+
+      let posts = 0;
+      let responseStatus = 0;
+      await page.route("**/supplier-answer", async (route) => {
+        posts++;
+        responseStatus = (await route.fetch()).status();
+        await route.abort();
+      });
+      await editor.fill(answer);
+      await submit.click();
+      const section = page.getByRole("region", { name: "Сдача сравнения поставщиков" });
+      if (cancelAtPermission) {
+        await expect(
+          page.getByText("Профиль проекта запрещает сохранение файлов.", { exact: true })
+        ).toBeVisible();
+        const afterAnswer = (await (await request.get(workUrl)).json()) as ManagerWork;
+        expect(afterAnswer).toMatchObject({
+          id: workId,
+          status: "blocked",
+          stage: "publish",
+          error_code: "DENIED",
+          supplier_clarification: { question: before.supplier_clarification.question, answer }
+        });
+        expect(
+          afterAnswer.draft?.files.some((file) => file.name === "supplier-comparison.csv")
+        ).toBe(true);
+        await page.getByRole("link", { name: "Исходное сообщение Kosmora" }).click();
+        await expect(status.locator("[data-work-version]")).toHaveAttribute(
+          "data-work-version",
+          String(afterAnswer.version)
+        );
+        const drop = async (route: import("@playwright/test").Route) =>
+          route.abort("connectionreset");
+        await page.route("**" + workUrl, drop);
+        await page.evaluate(() => window.dispatchEvent(new Event("online")));
+        await expect(status.getByRole("alert")).toContainText("Связь прервана");
+        await page.unroute("**" + workUrl, drop);
+        await page.evaluate(() => window.dispatchEvent(new Event("online")));
+        await expect(status.getByRole("alert")).toHaveCount(0);
+        await status.getByRole("link", { name: "Открыть задачу в Koswork" }).click();
+        await page.getByRole("button", { name: "Остановить задачу", exact: true }).click();
+        await expect(page.getByRole("status").filter({ hasText: /^Отменено$/ })).toBeVisible();
+        const cancelled = (await (await request.get(workUrl)).json()) as ManagerWork;
+        expect(cancelled).toMatchObject({
+          id: workId,
+          status: "cancelled",
+          draft: afterAnswer.draft
+        });
+        expect(
+          cancelled.events.filter((event) => event.message === "Уточнение владельца принято")
+        ).toHaveLength(1);
+        expect((await request.get(workUrl + "/files/supplier-comparison.csv")).status()).toBe(404);
+        expect(posts).toBe(1);
+        expect(responseStatus).toBe(200);
+        await page.getByRole("link", { name: "Исходное сообщение Kosmora" }).click();
+        await expect(status).toContainText("Задача отменена");
+        await test.info().attach("mandatory-answer-cancel-proof", {
+          body: JSON.stringify(
+            {
+              work_id: workId,
+              chat_id: before.supplier_handoff.chat_id,
+              message_id: before.supplier_handoff.message_id,
+              materials_version: before.supplier_handoff.materials_version,
+              version_at_question: before.version,
+              version_at_permission: afterAnswer.version,
+              cancelled_version: cancelled.version,
+              answer_posts: posts
+            },
+            null,
+            2
+          ),
+          contentType: "application/json"
+        });
+        return;
+      }
+      await expect(section.getByRole("link", { name: "supplier-comparison.csv" })).toBeVisible();
+      expect(posts).toBe(1);
+      expect(responseStatus).toBe(200);
+
+      const final = await (await request.get(workUrl)).json();
+      expect(final).toMatchObject({
+        id: workId,
+        request: { goal: initial },
+        supplier_handoff: before.supplier_handoff,
+        supplier_clarification: { question: before.supplier_clarification.question, answer }
+      });
+      const input = await (await request.get(workUrl + "/files/supplier-input.json")).json();
+      expect(input).toEqual({
+        requirements: [requirement],
+        offers: [offer("Альфа", 1970), offer("Бета", 1800)]
+      });
+      const duplicate = await request.post(workUrl + "/supplier-answer", {
+        data: { expected_version: before.version, answer }
+      });
+      expect((await duplicate.json()).version).toBe(final.version);
+      await expect(page).toHaveURL(permalink);
+      await expect(section).toContainText("Уточнение владельца");
+      await test.info().attach("clarification-proof", {
+        body: JSON.stringify(
+          {
+            work_id: workId,
+            message_id: before.supplier_handoff.message_id,
+            chat_id: before.supplier_handoff.chat_id,
+            input_version: before.supplier_handoff.materials_version,
+            version_at_question: before.version,
+            final_version: final.version,
+            posts
+          },
+          null,
+          2
+        ),
+        contentType: "application/json"
+      });
+    }
+  );
+}
+
+test("keeps two handoff links isolated and rejects a late snapshot after cancellation", async ({
   page,
-  request
+  request,
+  context
 }) => {
-  test.setTimeout(60000);
-  const created = await request.post("/api/v1/projects/empty", {
-    data: { title: "Уточнение " + crypto.randomUUID(), client_project_id: crypto.randomUUID() }
-  });
-  expect(created.status()).toBe(201);
-  const { project } = (await created.json()) as { project: { id: string } };
-  const base = "/api/v1/projects/" + project.id;
+  test.setTimeout(60_000);
+  await context.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+  const project = crypto.randomUUID();
+  expect(
+    (
+      await request.post("/api/v1/projects/empty", {
+        data: { title: "Приёмка двух поручений", client_project_id: project }
+      })
+    ).status()
+  ).toBe(201);
+  const base = "/api/v1/projects/" + project;
   expect(
     (
       await request.put(base + "/autonomy-profile", {
@@ -573,81 +795,125 @@ test("resumes an incomplete comparison in the same task after reload and a lost 
       })
     ).status()
   ).toBe(200);
-  const requirement = { itemId: "00123", label: "Крепёж", quantity: 10, unit: "шт" };
-  const offer = (supplier: string, unitPrice: number) => ({
-    supplier,
-    currency: "RUB",
-    deliveryDays: 4,
-    additionalCosts: [],
-    lines: [{ itemId: requirement.itemId, quantity: 10, unit: "шт", unitPrice }]
-  });
-  const initial = JSON.stringify({ requirements: [requirement], offers: [offer("Альфа", 1970)] });
-  const answer = JSON.stringify({ offers: [offer("Бета", 1800)] });
-  await page.goto("/?mode=kosmora");
-  await page.getByLabel("Сообщение Kosmora").fill(initial);
-  await page.getByRole("button", { name: "Отправить", exact: true }).click();
-  await page.getByRole("button", { name: "Сравнить поставщиков в Koswork" }).click();
-  const preview = page.getByRole("region", { name: "Передача в Koswork" });
-  await preview.getByRole("combobox", { name: "Проект" }).selectOption(project.id);
-  await preview.getByRole("button", { name: "Создать задачу сравнения" }).click();
+  const start = async (label: string) => {
+    const chat = await request.post("/api/v1/chats", {
+      data: {
+        client_message_id: crypto.randomUUID(),
+        initial_message: JSON.stringify({
+          requirements: [{ itemId: label, label, quantity: 1, unit: "шт" }],
+          offers: []
+        })
+      }
+    });
+    expect(chat.status()).toBe(201);
+    const accepted = (await chat.json()) as { chat: { id: string }; user_message: { id: string } };
+    const created = await request.post(base + "/work/supplier-handoff", {
+      data: {
+        client_request_id: crypto.randomUUID(),
+        chat_id: accepted.chat.id,
+        message_id: accepted.user_message.id,
+        attachment_indexes: [],
+        materials_version: 0
+      }
+    });
+    expect(created.status()).toBe(201);
+    const work = (await created.json()) as ManagerWork;
+    const chatUrl =
+      "/?" +
+      new URLSearchParams({
+        chat: accepted.chat.id,
+        message: accepted.user_message.id,
+        mode: "kosmora",
+        work: work.id,
+        work_project: project
+      }).toString();
+    return { work, chatUrl, path: base + "/work/" + work.id };
+  };
+  const first = await start("FIRST-00123");
+  const second = await start("SECOND-00124");
+  const other = await context.newPage();
+  const firstPanel = page.getByRole("region", { name: "Поручение из этого сообщения" });
+  const secondPanel = other.getByRole("region", { name: "Поручение из этого сообщения" });
+  await page.goto(first.chatUrl);
+  await expect(firstPanel).toContainText("Нужно уточнение");
+  await other.goto(second.chatUrl);
+  await expect(secondPanel).toContainText("Нужно уточнение");
+  await expect(secondPanel.locator("[data-work-id]")).toHaveAttribute(
+    "data-work-id",
+    second.work.id
+  );
 
-  const clarification = page.getByRole("form", { name: "Уточнение сравнения поставщиков" });
-  await expect(clarification).toContainText("дополнительное предложение");
-  const permalink = page.url();
-  const workId = new URL(permalink).searchParams.get("work");
-  expect(workId).toBeTruthy();
-  const workUrl = base + "/work/" + workId;
-  const before = await (await request.get(workUrl)).json();
-  expect(before.status).toBe("blocked");
-  expect((await request.get(workUrl + "/files/supplier-comparison.csv")).status()).toBe(404);
+  const old = (await (await request.get(first.path)).json()) as ManagerWork;
+  let mode: "offline" | "late" | "normal" = "offline";
+  let lateReads = 0;
+  await page.route("**" + first.path, async (route) => {
+    if (mode === "offline") await route.abort("connectionreset");
+    else if (mode === "late") {
+      lateReads++;
+      await route.fulfill({ json: old });
+    } else await route.continue();
+  });
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(firstPanel.getByRole("alert")).toContainText("Связь прервана");
+  const control = await firstPanel
+    .getByRole("link", { name: "Ответить в Koswork" })
+    .getAttribute("href");
+  await other.goto(control!);
+  const stopped = other.waitForResponse(
+    (response) => new URL(response.url()).pathname === first.path + "/control"
+  );
+  await other.getByRole("button", { name: "Остановить задачу", exact: true }).click();
+  const stoppedResponse = await stopped;
+  expect(stoppedResponse.status()).toBe(200);
+  const cancelled = (await stoppedResponse.json()) as ManagerWork;
+
+  mode = "normal";
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(firstPanel.locator("[data-work-id]")).toContainText("Задача отменена");
+  await expect(firstPanel.locator("[data-work-id]")).toHaveAttribute(
+    "data-work-version",
+    String(cancelled.version)
+  );
+  mode = "late";
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => lateReads).toBeGreaterThan(0);
+  await expect(firstPanel.locator("[data-work-id]")).toContainText("Задача отменена");
+  await expect(firstPanel.locator("[data-work-id]")).toHaveAttribute(
+    "data-work-version",
+    String(cancelled.version)
+  );
+  await expect(firstPanel).not.toContainText("Результат готов");
+
+  mode = "normal";
   await page.reload();
-  await expect(clarification).toBeVisible();
-  await expect(page).toHaveURL(permalink);
-
-  const submit = clarification.getByRole("button", { name: "Продолжить сравнение" });
-  const editor = clarification.getByLabel("Недостающие данные JSON");
-  await editor.fill('{"offers":[]}');
-  await submit.click();
-  await expect(
-    page.getByText("Добавьте недостающие данные в JSON.", { exact: false })
-  ).toBeVisible();
-  await expect(editor).toHaveValue('{"offers":[]}');
-  const stale = await request.post(workUrl + "/supplier-answer", {
-    data: { expected_version: before.version + 1, answer }
+  await expect(firstPanel).toContainText("Задача отменена");
+  await other.bringToFront();
+  const wrong = new URL(first.chatUrl, page.url());
+  wrong.searchParams.set("work", second.work.id);
+  await other.goto(wrong.toString());
+  await expect(secondPanel).toContainText("Поручение по этой ссылке недоступно");
+  await expect(secondPanel.locator("[data-work-id]")).toHaveCount(0);
+  await other.goto(second.chatUrl);
+  await expect(secondPanel).toContainText("Нужно уточнение");
+  await expect(secondPanel.locator("[data-work-id]")).toHaveAttribute(
+    "data-work-id",
+    second.work.id
+  );
+  await test.info().attach("cancel-reconnect-proof", {
+    body: JSON.stringify(
+      {
+        cancelled_work_id: first.work.id,
+        other_work_id: second.work.id,
+        stale_version: old.version,
+        cancelled_version: cancelled.version,
+        late_reads: lateReads
+      },
+      null,
+      2
+    ),
+    contentType: "application/json"
   });
-  expect(stale.status()).toBe(409);
-  expect(await stale.json()).toEqual({ error: "STALE_EXECUTION" });
-
-  let posts = 0;
-  let responseStatus = 0;
-  await page.route("**/supplier-answer", async (route) => {
-    posts++;
-    responseStatus = (await route.fetch()).status();
-    await route.abort();
-  });
-  await editor.fill(answer);
-  await submit.click();
-  const section = page.getByRole("region", { name: "Сдача сравнения поставщиков" });
-  await expect(section.getByRole("link", { name: "supplier-comparison.csv" })).toBeVisible();
-  expect(posts).toBe(1);
-  expect(responseStatus).toBe(200);
-
-  const final = await (await request.get(workUrl)).json();
-  expect(final).toMatchObject({
-    id: workId,
-    request: { goal: initial },
-    supplier_handoff: before.supplier_handoff,
-    supplier_clarification: { question: before.supplier_clarification.question, answer }
-  });
-  const input = await (await request.get(workUrl + "/files/supplier-input.json")).json();
-  expect(input).toEqual({
-    requirements: [requirement],
-    offers: [offer("Альфа", 1970), offer("Бета", 1800)]
-  });
-  const duplicate = await request.post(workUrl + "/supplier-answer", {
-    data: { expected_version: before.version, answer }
-  });
-  expect((await duplicate.json()).version).toBe(final.version);
-  await expect(page).toHaveURL(permalink);
-  await expect(section).toContainText("Уточнение владельца");
+  await other.close();
 });

@@ -187,6 +187,8 @@ export function SupplierWorkHandoff({
       ? priorVersion
       : undefined;
   const pendingVersion = retryVersion(projectId);
+  const recoveringEarlierVersion =
+    preview && pendingVersion !== undefined && pendingVersion !== preview.version;
   const remember = (
     selectedProject = projectId,
     selectedIndexes = indexes,
@@ -379,7 +381,11 @@ export function SupplierWorkHandoff({
           <p>Вложения вне расчёта — {excludedAttachments.map((file) => file.name).join(", ")}.</p>
         )}
         <details open>
-          <summary>Инструкции и материалы проекта</summary>
+          <summary>
+            {recoveringEarlierVersion
+              ? "Текущие инструкции и материалы проекта"
+              : "Инструкции и материалы проекта"}
+          </summary>
           {preview ? (
             <>
               <p>Версия материалов проекта {preview.version}.</p>
@@ -404,14 +410,18 @@ export function SupplierWorkHandoff({
           ) : (
             <p>Инструкции пока недоступны.</p>
           )}
-          <p>
-            Инструкции и материалы сохраняются в состоянии задачи. Расчёт использует только
-            выбранные JSON-данные.
-          </p>
+          {recoveringEarlierVersion ? (
+            <p>
+              При повторе проверяется прежняя отправка с версией материалов {pendingVersion}.
+              Показанная редакция доступна для новой отправки после проверки прежней.
+            </p>
+          ) : (
+            <p>
+              Инструкции и материалы сохраняются в состоянии задачи. Расчёт использует только
+              выбранные JSON-данные.
+            </p>
+          )}
         </details>
-        {preview && pendingVersion !== undefined && pendingVersion !== preview.version && (
-          <p>При повторе проверяется прежняя отправка с версией материалов {pendingVersion}.</p>
-        )}
         <p>
           Переносится одно сообщение. Другие сообщения, память чата и его разрешения остаются в
           чате.
