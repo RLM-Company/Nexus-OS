@@ -11,7 +11,7 @@ import {
 import { validateCodeAgentCheckResult } from "../src/code-agent-result.js";
 
 it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
-  "real temporary Git repository: exact multi-file patch, real failure/success/cancel and preserved source",
+  "real temporary Git repository: exact patch, failed and successful checks, timeout, cancellation and recovery",
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "coscode-git-"));
     const git = (...args: string[]) =>
@@ -47,19 +47,22 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
       );
       const base = git("rev-parse", "HEAD").trim(),
         digest = computeCodeAgentSnapshotDigest(snapshot);
-      const runner = createCodeAgentWorkspaceRunner({
-        runtime: "docker",
-        ...(process.env.CODE_AGENT_TEST_EXECUTABLE
-          ? { executable: process.env.CODE_AGENT_TEST_EXECUTABLE }
-          : {}),
-        image: process.env.CODE_AGENT_TEST_IMAGE!,
-        limits: { timeoutMs: 30_000 }
-      });
+      const makeRunner = (timeoutMs: number) =>
+        createCodeAgentWorkspaceRunner({
+          runtime: process.env.CODE_AGENT_TEST_RUNTIME === "podman" ? "podman" : "docker",
+          ...(process.env.CODE_AGENT_TEST_EXECUTABLE
+            ? { executable: process.env.CODE_AGENT_TEST_EXECUTABLE }
+            : {}),
+          image: process.env.CODE_AGENT_TEST_IMAGE!,
+          limits: { timeoutMs }
+        });
+      const runner = makeRunner(30_000);
       const before = validateCodeAgentCheckResult(
         await runner.run({ files: snapshot, check: "node-test", expectedDigest: digest }),
         digest
       );
       expect(before).toMatchObject({ status: "failed", exitCode: 1, cleanupVerified: true });
+      expect(before.stdout).toMatch(/-1 !== 5|expected: 5/iu);
       const changes = snapshot.map((f) => ({
         ...f,
         before: f.content,
@@ -101,16 +104,42 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
         "Do not modify this file.\n"
       );
       for (const file of applied.files) expect(git("show", ":" + file.path)).toBe(file.content);
+      const waitFiles = [{ path: "wait.test.mjs", content: "setInterval(() => {}, 1000);\n" }];
+      const waitDigest = computeCodeAgentSnapshotDigest(waitFiles);
+      const shortRunner = makeRunner(5_000);
+      const timedOut = validateCodeAgentCheckResult(
+        await shortRunner.run({ files: waitFiles, check: "node-test", expectedDigest: waitDigest }),
+        waitDigest
+      );
+      expect(timedOut).toMatchObject({ status: "timed_out", cleanupVerified: true });
+      const afterTimeout = validateCodeAgentCheckResult(
+        await shortRunner.run({
+          files: applied.files,
+          check: "node-test",
+          expectedDigest: afterDigest
+        }),
+        afterDigest
+      );
+      expect(afterTimeout).toMatchObject({ status: "passed", exitCode: 0, cleanupVerified: true });
+
       const controller = new AbortController();
       const running = runner.run({
-        files: [{ path: "wait.test.mjs", content: "setInterval(()=>{},1000);\n" }],
+        files: waitFiles,
         check: "node-test",
+        expectedDigest: waitDigest,
         signal: controller.signal
       });
       const timer = setTimeout(() => controller.abort(), 1000);
-      const cancelled = await running;
-      clearTimeout(timer);
+      const cancelled = validateCodeAgentCheckResult(
+        await running.finally(() => clearTimeout(timer)),
+        waitDigest
+      );
       expect(cancelled).toMatchObject({ status: "cancelled", cleanupVerified: true });
+      const afterCancel = validateCodeAgentCheckResult(
+        await runner.run({ files: applied.files, check: "node-test", expectedDigest: afterDigest }),
+        afterDigest
+      );
+      expect(afterCancel).toMatchObject({ status: "passed", exitCode: 0, cleanupVerified: true });
       if (process.env.CODE_AGENT_GIT_REPORT_DIR) {
         const out = process.env.CODE_AGENT_GIT_REPORT_DIR;
         await mkdir(out, { recursive: true });
@@ -124,7 +153,10 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
               output_snapshot_digest: afterDigest,
               before,
               after,
+              timed_out: timedOut,
+              after_timeout: afterTimeout,
               cancelled,
+              after_cancel: afterCancel,
               changed_files: applied.files.map((f) => f.path),
               original_readme_preserved: true,
               real_model_called: false,
