@@ -257,22 +257,49 @@ it("rejects prior argument versions, protects project/owner, and persists cancel
   expect(f.counts().writes).toBe(0);
 });
 
-it("looks up the provider after an ambiguous acknowledgement and never repeats the mutation", async () => {
-  const f = await fixture();
-  await f.connect();
-  const preview = (await f.preview()).json<WriteReceipt>();
-  f.setMode("lost");
-  expect((await f.action(preview)).json()).toMatchObject({ status: "uncertain" });
-  await f.restart();
-  expect((await f.action(preview)).json()).toMatchObject({ status: "uncertain" });
-  expect((await f.action(preview, "reconcile")).json()).toMatchObject({
-    status: "observed",
-    reason: "SERVICE_EFFECT_OBSERVED",
-    automation_inbox_id: null
-  });
-  expect((await f.action(preview)).json()).toMatchObject({ status: "observed" });
-  expect(f.counts().writes).toBe(1);
-});
+it.each(["gmail", "google-calendar"] as const)(
+  "looks up %s after an ambiguous acknowledgement and never repeats the mutation",
+  async (service) => {
+    const f = await fixture(service);
+    await f.connect();
+    const preview = (await f.preview()).json<WriteReceipt>();
+    f.setMode("lost");
+    expect((await f.action(preview)).json()).toMatchObject({ status: "uncertain" });
+    await f.restart();
+    expect((await f.action(preview)).json()).toMatchObject({ status: "uncertain" });
+    expect((await f.action(preview, "reconcile")).json()).toMatchObject({
+      status: "observed",
+      reason: "SERVICE_EFFECT_OBSERVED",
+      automation_inbox_id: null
+    });
+    expect((await f.action(preview)).json()).toMatchObject({ status: "observed" });
+    expect(f.counts().writes).toBe(1);
+  }
+);
+
+it.each(["gmail", "google-calendar"] as const)(
+  "records an interrupted %s dispatch as uncertain when readback cannot prove a change",
+  async (service) => {
+    const f = await fixture(service);
+    expect((await f.connect()).statusCode).toBe(200);
+    const preview = (await f.preview()).json<WriteReceipt>();
+    // Simulate process loss after the durable dispatch claim, before an acknowledgement.
+    f.db.sqlite
+      .prepare(
+        "UPDATE kosmora_service_write_operations SET status='running',updated_at=? WHERE id=?"
+      )
+      .run(new Date(Date.now() - 61_000).toISOString(), preview.operation_id);
+    await f.restart();
+    expect((await f.action(preview, "reconcile")).json()).toMatchObject({
+      operation_id: preview.operation_id,
+      status: "uncertain",
+      reason: "SERVICE_WRITE_UNCERTAIN",
+      automation_inbox_id: null
+    });
+    expect((await f.action(preview)).json()).toMatchObject({ status: "uncertain" });
+    expect(f.counts().writes).toBe(0);
+  }
+);
 
 it("completes reconciliation from the durable acknowledgement when initial readback fails", async () => {
   const f = await fixture();
