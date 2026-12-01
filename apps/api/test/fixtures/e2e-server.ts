@@ -1,5 +1,5 @@
 import { MockProviderAdapter } from "@cosmora/model-gateway";
-import { ResearchPageReader } from "../../src/research/page-reader.js";
+import { ResearchNetworkError, ResearchPageReader } from "../../src/research/page-reader.js";
 import { WebSearch } from "../../src/web-search.js";
 import { installPresentationWorkFixture } from "./presentation-work-provider.js";
 import { installChatReliabilityFixture } from "./chat-reliability-provider.js";
@@ -10,6 +10,30 @@ const researchQuestion = "Какой код указан в архиве лун�
 const refinedResearchQuestion = "Какой код архива лунной станции указан в реестре?";
 const researchUrl = "https://example.org/lunar-station-archive";
 const researchEvidence = "Код архива лунной станции — SELENE-047.";
+
+const coverageOrigin = "https://example.org/research-alpha/";
+const alphaPrice = "Тариф Alpha: 50 рублей, в архиве указано действие с 1 декабря.";
+const coveragePages = new Map([
+  ["archive", alphaPrice],
+  ["mirror-a", alphaPrice],
+  ["mirror-b", alphaPrice],
+  ["comparison", "Тариф Alpha: 5000 рублей, сравнение указывает 10 декабря."]
+]);
+const coverageHits = [
+  "archive?utm_source=fixture",
+  "archive",
+  "mirror-a",
+  "mirror-a#copy",
+  "mirror-b",
+  "missing",
+  "comparison",
+  "comparison?gclid=fixture",
+  "other-price",
+  "other-date",
+  "unread",
+  "late"
+];
+
 // Retain the prototype methods for the fixture and forward their original receiver with .call.
 // eslint-disable-next-line @typescript-eslint/unbound-method
 const originalSearch = WebSearch.prototype.search;
@@ -39,6 +63,13 @@ WebSearch.prototype.search = async function (query, signal, engine) {
     );
     return originalSearch.call(fixture, query, signal);
   }
+  if (query.startsWith("Alpha: ")) {
+    return {
+      query,
+      searched_at: new Date().toISOString(),
+      items: coverageHits.map((path) => ({ title: path, url: coverageOrigin + path, snippet: "" }))
+    };
+  }
   if (query === researchQuestion || query === refinedResearchQuestion) {
     return {
       query,
@@ -50,6 +81,12 @@ WebSearch.prototype.search = async function (query, signal, engine) {
   return originalSearch.call(this, query, signal, engine);
 };
 ResearchPageReader.prototype.read = function (url, signal) {
+  if (url.startsWith(coverageOrigin)) {
+    const path = url.slice(coverageOrigin.length);
+    const text = coveragePages.get(path);
+    if (text) return Promise.resolve(text);
+    return Promise.reject(new ResearchNetworkError("HTTP_404"));
+  }
   if (url === researchUrl) {
     return Promise.resolve(researchEvidence + " Запись подтверждена реестром станции.");
   }
@@ -122,19 +159,38 @@ MockProviderAdapter.prototype.stream = async function* (request, signal) {
     };
     return;
   }
-  if (request.task_type === "research_synthesis" && prompt?.content.includes(researchQuestion)) {
-    const hasSnapshot = prompt.content.includes(researchEvidence);
+  if (
+    request.task_type === "research_synthesis" &&
+    (prompt?.content.includes(researchQuestion) || prompt?.content.includes("Alpha: "))
+  ) {
+    const alpha = prompt.content.includes("Alpha: ");
+    const archive = prompt.content.includes(alpha ? alphaPrice : researchEvidence);
+    const comparison = alpha && prompt.content.includes("5000 рублей");
     yield {
       type: "text.delta",
       delta: JSON.stringify({
         summary: [
           {
-            text: "Код архива указан в реестре станции.",
-            citations: [{ source_id: hasSnapshot ? "S1" : "S9", excerpt_id: "E1" }]
+            text: alpha
+              ? "Архив указывает 50 рублей с 1 декабря."
+              : "Код архива указан в реестре станции.",
+            citations: [{ source_id: archive ? "S1" : "S9", excerpt_id: "E1" }]
           }
         ],
-        disagreements: [],
-        gaps: []
+        disagreements: comparison
+          ? [
+              {
+                text: "Архив указывает 50 рублей с 1 декабря, сравнение — 5000 рублей с 10 декабря.",
+                citations: [
+                  { source_id: "S1", excerpt_id: "E1" },
+                  { source_id: "S5", excerpt_id: "E1" }
+                ]
+              }
+            ]
+          : [],
+        gaps: comparison
+          ? ["Нельзя установить, относятся ли две даты к одному набору условий."]
+          : []
       })
     };
     yield {

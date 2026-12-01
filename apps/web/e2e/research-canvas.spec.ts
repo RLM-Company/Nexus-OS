@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { expect, test, type Page, type APIRequestContext, type Route } from "@playwright/test";
 
 const timestamp = "2026-10-22T00:00:00.000Z";
@@ -471,4 +471,227 @@ test("follows up on a persisted report and restores its origin after reload", as
   await expect(page.getByRole("heading", { name: question, exact: true })).toBeVisible();
   await expect(page.getByText("S1 · Первичный источник (отметка владельца)")).toBeVisible();
   expect(new URL(page.url()).searchParams.get("run_id")).toBe(original);
+});
+
+test("reopens and exports bounded Research with dated claims, mirrors and a refusal", async ({
+  page,
+  request
+}, testInfo) => {
+  test.setTimeout(75_000);
+  const projectId = await project(request);
+  const base = `/api/v1/projects/${projectId}`;
+  expect(
+    (
+      await request.put(base + "/autonomy-profile", {
+        data: { base_level: "A2", overrides: [], expected_version: 1 }
+      })
+    ).status()
+  ).toBe(200);
+  const question = "Alpha: какие цены и даты действия указаны для тарифа?";
+  await page.goto("/research-workspace");
+  await page.getByRole("combobox", { name: "Проект", exact: true }).selectOption(projectId);
+  await page.getByRole("textbox", { name: "Вопрос", exact: true }).fill(question);
+  await page.getByRole("checkbox", { name: /Синтезировать ответ моделью/ }).check();
+  await page.getByRole("button", { name: "Исследовать", exact: true }).click();
+  await expect(page.getByRole("heading", { name: question, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Уточнить вопрос", exact: true })).toBeVisible();
+  const id = new URL(page.url()).searchParams.get("run_id")!;
+  const path = "/api/v1/research/" + id;
+  const saved = await request.get(path);
+  expect(saved.status(), await saved.text()).toBe(200);
+  const before = (await saved.json()) as {
+    candidates: { url: string }[];
+    sources: { url: string; status: string; failure_reason?: string; project_source_id?: string }[];
+    next_index: number;
+  };
+  expect(before.candidates).toHaveLength(5);
+  expect(before.next_index).toBe(5);
+  expect(before.sources.map(({ status }) => status)).toEqual([
+    "read",
+    "duplicate",
+    "duplicate",
+    "unavailable",
+    "read"
+  ]);
+  expect(before.sources[3]).toMatchObject({ failure_reason: "HTTP_404" });
+  await expect(
+    page.getByText("5 из 5 адресов проверено · 2 страниц прочитано", { exact: false })
+  ).toBeVisible();
+  await expect(page.getByText(/совпадает со снимком S1/)).toHaveCount(2);
+  await expect(page.getByText("HTTP 404", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Нельзя установить, относятся ли две даты к одному набору условий.")
+  ).toBeVisible();
+  await page.getByRole("link", { name: "[S5:E1]", exact: true }).click();
+  await expect(page.locator("#research-" + id + "-S5-E1")).toContainText(
+    "Тариф Alpha: 5000 рублей, сравнение указывает 10 декабря."
+  );
+  const permalink = page.url();
+  await page.reload();
+  await expect(page).toHaveURL(permalink);
+  await expect(page.getByRole("heading", { name: question, exact: true })).toBeVisible();
+
+  for (const [label, format, contentType] of [
+    ["Markdown ↓", "md", "text/markdown"],
+    ["HTML ↓", "html", "text/html"]
+  ] as const) {
+    const download = page.waitForEvent("download");
+    await page.getByRole("link", { name: label, exact: true }).click();
+    const file = await download;
+    const exported = await request.get(path + "/export/" + format);
+    const bytes = await exported.body();
+    expect(bytes.toString()).toContain("50 рублей, в архиве указано действие с 1 декабря");
+    expect(bytes.toString()).toContain("5000 рублей, сравнение указывает 10 декабря");
+    expect(bytes.toString()).toContain("HTTP_404");
+    expect(bytes.toString()).toContain("Прочитано 2 из 5 кандидатов");
+    expect(bytes.toString()).toContain(
+      "Нельзя установить, относятся ли две даты к одному набору условий."
+    );
+    await testInfo.attach("Alpha." + format, { path: (await file.path())!, contentType });
+  }
+
+  const exclusions = await request.get(base + "/sources/exclusions");
+  const sourceId = before.sources[4]?.project_source_id;
+  expect(sourceId).toBeTruthy();
+  expect(
+    (
+      await request.put(base + "/sources/exclusions", {
+        data: {
+          expected_version: (await exclusions.json()).version,
+          exclusions: [
+            {
+              source_kind: "research_page",
+              source_id: sourceId,
+              excluded_at: timestamp,
+              reason: "Фикстура с неподтверждёнными условиями"
+            }
+          ]
+        }
+      })
+    ).status()
+  ).toBe(200);
+  const refined = "Alpha: что можно подтвердить по архивной цене и дате?";
+  await page.getByRole("button", { name: "Уточнить вопрос", exact: true }).click();
+  await page.getByRole("textbox", { name: "Вопрос", exact: true }).fill(refined);
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "Вопрос", exact: true })).toHaveValue(refined);
+  await page.getByRole("checkbox", { name: /Синтезировать ответ моделью/ }).check();
+  await page.getByRole("button", { name: "Исследовать", exact: true }).click();
+  await expect(page.getByRole("heading", { name: refined, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Уточнить вопрос", exact: true })).toBeVisible();
+  await expect(
+    page.getByText("4 из 4 адресов проверено · 1 страниц прочитано", { exact: false })
+  ).toBeVisible();
+  expect(((await (await request.get(path)).json()) as typeof before).sources).toEqual(
+    before.sources
+  );
+  const revisedId = new URL(page.url()).searchParams.get("run_id")!;
+  const revisedPath = "/api/v1/research/" + revisedId;
+  const revisedRun = await request.get(revisedPath);
+  expect(await revisedRun.json()).toMatchObject({ parent_run_id: id, status: "completed" });
+  expect(await revisedRun.text()).not.toContain("5000 рублей");
+
+  const markdown = await request.get(revisedPath + "/export/md");
+  expect(markdown.status()).toBe(200);
+  const bytes = await markdown.body();
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const source = { kind: "research", id: revisedId, version: 1, sha256 };
+  const preview = await request.post(base + "/materials/artifacts/preview", {
+    data: { source, selection: { kind: "full" } }
+  });
+  expect(preview.status(), await preview.text()).toBe(200);
+  const snapshot = (await preview.json()) as {
+    source: typeof source;
+    attachment: { name: string; content: string };
+    attachment_sha256: string;
+  };
+  expect(snapshot.source).toMatchObject(source);
+  expect(snapshot.attachment.content.endsWith(bytes.toString())).toBe(true);
+  const currentMaterials = (await (await request.get(base + "/materials")).json()) as {
+    version: number;
+  };
+  const materials = await request.put(base + "/materials", {
+    data: {
+      version: currentMaterials.version,
+      instructions: "",
+      attachments: [snapshot.attachment]
+    }
+  });
+  expect(materials.status(), await materials.text()).toBe(200);
+  const work = await request.post(base + "/work", {
+    data: {
+      client_request_id: randomUUID(),
+      goal: "Create result.md with a short complete report",
+      worker_role: "analyst",
+      max_model_requests: 3,
+      max_input_tokens: 32000,
+      max_output_tokens: 6000
+    }
+  });
+  expect(work.status(), await work.text()).toBe(201);
+  const workId = ((await work.json()) as { id: string }).id;
+  const workPath = base + "/work/" + workId;
+  const getWork = async () =>
+    (await (await request.get(workPath)).json()) as {
+      status: string;
+      version: number;
+    };
+  await expect.poll(async () => (await getWork()).status, { timeout: 20_000 }).toBe("completed");
+  const expectedVersion = (await getWork()).version;
+  const accept = await request.post(workPath + "/result/accept", {
+    data: { expected_version: expectedVersion }
+  });
+  expect(accept.status(), await accept.text()).toBe(200);
+  expect(await accept.json()).toMatchObject({
+    result_accepted_at: expect.any(String),
+    materials: { attachments: [snapshot.attachment] }
+  });
+  await page.goto(`/?project=${projectId}&view=plan`);
+  const inputs = page.getByRole("region", { name: "Источники запуска" });
+  await expect(inputs).toContainText(snapshot.attachment_sha256);
+});
+
+test("keeps the selected report when a previous synthesis arrives late", async ({
+  page,
+  request
+}) => {
+  const projectId = await project(request);
+  const old = run(projectId, "Отчёт с незавершённым синтезом");
+  const selected = run(projectId, "Другой открытый отчёт");
+  const completed = {
+    ...old,
+    updated_at: "2026-10-22T00:00:01.000Z",
+    answer: {
+      summary: [{ text: "Запоздалый вывод", citations: [{ source_id: "S1", excerpt_id: "E1" }] }],
+      disagreements: [],
+      gaps: []
+    }
+  };
+  let lists = 0;
+  const waiting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/v1/research", async (route) => {
+    lists++;
+    if (lists === 1) {
+      await route.fulfill({ json: { items: [{ ...old, status: "synthesizing" }, selected] } });
+      return;
+    }
+    waiting.resolve();
+    await release.promise;
+    await route.fulfill({ json: { items: [completed, selected] } });
+  });
+  await page.goto("/research-workspace?run_id=" + old.id);
+  try {
+    await expect(page.getByRole("heading", { name: old.question, exact: true })).toBeVisible();
+    await waiting.promise;
+    await page.getByRole("button", { name: new RegExp(selected.question) }).click();
+    await expect(page.getByRole("heading", { name: selected.question, exact: true })).toBeVisible();
+  } finally {
+    release.resolve();
+  }
+  await expect(page).toHaveURL(new RegExp("[?&]run_id=" + selected.id));
+  await expect(page.getByText("Запоздалый вывод", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Обновить", exact: true }).click();
+  await page.getByRole("button", { name: new RegExp(old.question) }).click();
+  await expect(page.getByText("Запоздалый вывод", { exact: false })).toBeVisible();
 });
