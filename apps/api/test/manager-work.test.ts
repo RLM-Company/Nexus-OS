@@ -417,7 +417,7 @@ describe("durable Manager work", () => {
       expect(opened.headers["cache-control"]).toBe("private, no-store");
       expect(opened.body).not.toContain(source.chat.id);
       expect(opened.body).not.toContain(source.userMessage.content);
-      const report = opened.json<{ version: number }>();
+      const report = opened.json<{ version: number; files: Array<{ name: string }> }>();
       const copy = await editor.inject(csv);
       expect(copy.statusCode).toBe(200);
       expect(copy.body).toContain("00123");
@@ -430,14 +430,12 @@ describe("durable Manager work", () => {
           source_files: [
             { name: "offers.json", sha256: createHash("sha256").update(input).digest("hex") }
           ]
-        },
-        files: expect.arrayContaining([
-          {
-            name: "supplier-comparison.csv",
-            version: 1,
-            sha256: createHash("sha256").update(copy.rawPayload).digest("hex")
-          }
-        ])
+        }
+      });
+      expect(report.files.find(({ name }) => name === "supplier-comparison.csv")).toEqual({
+        name: "supplier-comparison.csv",
+        version: 1,
+        sha256: createHash("sha256").update(copy.rawPayload).digest("hex")
       });
       expect((await editor.inject(delivery + "/files/supplier-input.json")).statusCode).toBe(404);
       expect((await editor.inject(`${base}/${id}`)).statusCode).toBe(404);
@@ -449,11 +447,10 @@ describe("durable Manager work", () => {
       expect((await accept(editor, report.version - 1)).json()).toEqual({ error: "STALE_WORK" });
       const accepted = await accept(editor, report.version);
       expect(accepted.statusCode, accepted.body).toBe(200);
-      expect(accepted.json()).toMatchObject({
-        version: report.version + 1,
-        accepted_at: expect.any(String)
-      });
-      expect((await editor.inject(delivery)).json()).toMatchObject(accepted.json());
+      const receipt = accepted.json<{ version: number; accepted_at: string }>();
+      expect(receipt.version).toBe(report.version + 1);
+      expect(Number.isFinite(Date.parse(receipt.accepted_at))).toBe(true);
+      expect((await editor.inject(delivery)).json()).toMatchObject(receipt);
       expect((await editor.inject(csv)).rawPayload).toEqual(copy.rawPayload);
       expect(f.store.get(id, owner)?.result_accepted_by).toBe("editor");
       members.revoke(project, owner, "editor");

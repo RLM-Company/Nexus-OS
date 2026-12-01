@@ -5,7 +5,7 @@ import {
   type ManagerWorkStore,
   type ProjectMembershipStore
 } from "@cosmora/db";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { projectAccess } from "./project-access.js";
 
@@ -27,7 +27,7 @@ export function registerSupplierWorkDelivery({
   const base = "/api/v1/projects/:projectId/work/:id/supplier-delivery";
   const keys = { projectId: Type.String({ minLength: 1 }), id: Type.String({ minLength: 1 }) };
   const params = Type.Object(keys);
-  const owner = (request: FastifyRequest<{ Params: Params }>, canAccept = false) => {
+  const deliveryScope = (request: FastifyRequest<{ Params: Params }>, canAccept = false) => {
     const { projectId, id } = request.params;
     const access = projectAccess(
       membership,
@@ -46,7 +46,7 @@ export function registerSupplierWorkDelivery({
       return null;
     return { work, access };
   };
-  const run = (reply: import("fastify").FastifyReply, handler: () => unknown): unknown => {
+  const run = (reply: FastifyReply, handler: () => unknown): unknown => {
     reply.header("Cache-Control", "private, no-store");
     try {
       return handler() ?? reply.code(404).send({ error: "WORK_NOT_FOUND" });
@@ -59,7 +59,7 @@ export function registerSupplierWorkDelivery({
 
   app.get<{ Params: Params }>(base, { schema: { params } }, (request, reply) =>
     run(reply, () => {
-      const scope = owner(request);
+      const scope = deliveryScope(request);
       if (!scope) return;
       const { work, access } = scope;
       const evidence = store.file(work.id, access.ownerId, evidenceName);
@@ -93,7 +93,7 @@ export function registerSupplierWorkDelivery({
     },
     (request, reply) =>
       run(reply, () => {
-        const scope = owner(request);
+        const scope = deliveryScope(request);
         const name = request.params.name ?? "";
         if (!scope || !sharedFiles.includes(name)) return;
         if (store.file(scope.work.id, scope.access.ownerId, evidenceName) === null) return;
@@ -121,7 +121,7 @@ export function registerSupplierWorkDelivery({
     },
     (request, reply) =>
       run(reply, () => {
-        const scope = owner(request, true);
+        const scope = deliveryScope(request, true);
         if (!scope || store.file(scope.work.id, scope.access.ownerId, evidenceName) === null)
           return;
         const accepted = store.acceptResult(
