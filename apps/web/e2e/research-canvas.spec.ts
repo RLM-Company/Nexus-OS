@@ -449,7 +449,19 @@ test("follows up on a persisted report and restores its origin after reload", as
   await expect(field).toHaveValue(question);
   await expect(start).toBeDisabled();
   await field.fill(revised);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Уточнение вопроса" })).toBeVisible();
+  await expect(field).toHaveValue(revised);
+  const started = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/research"
+  );
   await start.click();
+  expect((await started).postDataJSON()).toMatchObject({
+    project_id: projectId,
+    parent_run_id: original,
+    question: revised
+  });
   await expect(page.getByRole("heading", { name: revised, exact: true })).toBeVisible();
   await expect(refine).toBeVisible();
   expect(new URL(page.url()).searchParams.get("run_id")).not.toBe(original);
