@@ -70,6 +70,7 @@ import { AccountStore } from "./account-settings/account-store.js";
 import { loadModelRegistryDocument } from "./model-runtime.js";
 import { ResearchStore } from "./research/research-store.js";
 import { MediaService } from "./media/media-service.js";
+import { videoAssembler } from "./media/video-assembly.js";
 import { runChatStudio } from "./media/chat-studio.js";
 import { generateChatImage } from "./media/chat-images.js";
 import { AccountMediaBudget } from "./media/account-media-budget.js";
@@ -273,7 +274,9 @@ try {
   const elevenLabsCredential = process.env.KOSMORA_MEDIA_ELEVENLABS_API_KEY?.trim();
   const videoProject = process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_PROJECT?.trim();
   const videoCredential = process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_ACCESS_TOKEN?.trim();
+  const localVideoAssembler = await videoAssembler(process.env.KOSMORA_MEDIA_FFMPEG);
   const mediaService = new MediaService({
+    ...(localVideoAssembler ? { videoAssembler: localVideoAssembler } : {}),
     ...(process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_ENABLED === "true" &&
     videoProject &&
     validGeminiVideoProject(videoProject) &&
