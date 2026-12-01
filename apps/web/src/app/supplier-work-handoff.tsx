@@ -1,14 +1,14 @@
 "use client";
 
-import type { CreateSupplierWorkHandoff } from "@cosmora/contracts";
-import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
+import type { ChatBranchList, CreateSupplierWorkHandoff } from "@cosmora/contracts";
+import type { ChatAttachment, ChatTextAttachment } from "@cosmora/contracts/chat-attachments";
 import { useEffect, useRef, useState } from "react";
 
 type Materials = {
   project_id: string;
   version: number;
   instructions: string;
-  attachments: { name: string }[];
+  attachments: ChatTextAttachment[];
 };
 type Source = { id: string; content: string; attachments?: ChatAttachment[] };
 type ProjectChoice = { id: string; title: string };
@@ -48,7 +48,37 @@ export function supplierWorkUrl(projectId: string, workId: string): string {
 
 function jsonFiles(message: Source) {
   return (message.attachments ?? []).flatMap((file, index) =>
-    "content" in file && /\.json$/i.test(file.name) ? [{ name: file.name, index }] : []
+    "content" in file && /\.json$/i.test(file.name) ? [{ ...file, index }] : []
+  );
+}
+
+function FileFingerprint({ content }: { content: string }) {
+  const [result, setResult] = useState<{ content: string; hash: string | null } | null>(null);
+  useEffect(() => {
+    let active = true;
+    const digest = async () => {
+      try {
+        const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
+        const hash = Array.from(new Uint8Array(bytes), (byte) =>
+          byte.toString(16).padStart(2, "0")
+        ).join("");
+        if (active) setResult({ content, hash });
+      } catch {
+        if (active) setResult({ content, hash: null });
+      }
+    };
+    void digest();
+    return () => {
+      active = false;
+    };
+  }, [content]);
+  if (result?.content !== content) return <small>Вычисляем SHA-256…</small>;
+  return result.hash ? (
+    <small style={{ overflowWrap: "anywhere" }}>
+      SHA-256 <code>{result.hash}</code>
+    </small>
+  ) : (
+    <small>SHA-256 недоступен в этом браузере.</small>
   );
 }
 
@@ -85,6 +115,7 @@ export function SupplierWorkHandoff({
       .filter((index) => !Array.isArray(stored) || stored.includes(index));
   });
   const [materials, setMaterials] = useState<Materials | null>(null);
+  const [origin, setOrigin] = useState<ChatBranchList["fork_origin"]>();
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -94,6 +125,20 @@ export function SupplierWorkHandoff({
   const submission = useRef<AbortController | null>(null);
 
   useEffect(() => () => submission.current?.abort(), []);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(`/api/v1/chats/${encodeURIComponent(chatId)}/branches`, {
+      cache: "no-store",
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])
+    })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const family = (await response.json()) as ChatBranchList;
+        if (!controller.signal.aborted) setOrigin(family.fork_origin);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [chatId]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -286,6 +331,16 @@ export function SupplierWorkHandoff({
         <details open>
           <summary>Исходное сообщение</summary>
           <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message.content}</p>
+          {origin && (
+            <a
+              href={
+                "/?" +
+                new URLSearchParams({ chat: origin.chat_id, message: origin.message_id }).toString()
+              }
+            >
+              Ответ, из которого начат чат
+            </a>
+          )}
         </details>
         {files.length > 0 && (
           <fieldset disabled={busy}>
@@ -309,6 +364,17 @@ export function SupplierWorkHandoff({
             ))}
           </fieldset>
         )}
+        {files.some((file) => indexes.includes(file.index)) && (
+          <ul aria-label="Выбранные вложения сообщения">
+            {files
+              .filter((file) => indexes.includes(file.index))
+              .map((file) => (
+                <li key={file.index}>
+                  {file.name} · <FileFingerprint content={file.content} />
+                </li>
+              ))}
+          </ul>
+        )}
         {excludedAttachments.length > 0 && (
           <p>Вложения вне расчёта — {excludedAttachments.map((file) => file.name).join(", ")}.</p>
         )}
@@ -321,9 +387,18 @@ export function SupplierWorkHandoff({
                 {preview.instructions || "Сохранённых инструкций нет."}
               </p>
               {preview.attachments.length > 0 && (
-                <p>
-                  Материалы проекта — {preview.attachments.map((file) => file.name).join(", ")}.
-                </p>
+                <>
+                  <p>
+                    Материалы проекта — {preview.attachments.map((file) => file.name).join(", ")}.
+                  </p>
+                  <ul aria-label="Файлы версии материалов проекта">
+                    {preview.attachments.map((file, index) => (
+                      <li key={index}>
+                        {file.name} · <FileFingerprint content={file.content} />
+                      </li>
+                    ))}
+                  </ul>
+                </>
               )}
             </>
           ) : (
