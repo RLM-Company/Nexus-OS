@@ -72,7 +72,8 @@ test("records why indexed office and PDF evidence cannot start direct BIZ-013 fr
   const note = "Сверь реквизиты, цены и сроки по документам закупки.";
   await page.getByLabel("Сообщение Kosmora").fill(note);
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
-  await expect(page.getByText(note, { exact: true })).toBeVisible();
+  const sentMessage = page.locator(".message.user").getByText(note, { exact: true });
+  await expect(sentMessage).toBeVisible();
   await expect(page.getByRole("button", { name: "Сравнить поставщиков в Koswork" })).toHaveCount(0);
   await writeFile(
     info.outputPath("mixed-entry-gap.json"),
