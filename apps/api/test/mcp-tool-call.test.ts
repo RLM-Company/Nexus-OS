@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { configuredMcpDiscovery } from "../src/mcp-discovery.js";
 import { buildApp } from "../src/app.js";
+import { LOCAL_DEVELOPMENT_IDENTITY, StaticIdentityResolver } from "../src/identity.js";
 import { loadServerConfig } from "@cosmora/config";
 import {
   openDatabase,
@@ -292,6 +293,8 @@ it("revokes MCP durably, fences an in-flight call and invalidates confirmations 
   const write = { id: "tool_" + "d".repeat(24), name: "change_record", kind: "write" as const };
   let pause = false;
   let effects = 0;
+  let revision = "fixture";
+  let approvedTools: (typeof read | typeof write)[] = [read, write];
   let openHandshake!: () => void;
   let resumeHandshake!: () => void;
   const handshake = new Promise<void>((resolve) => {
@@ -300,19 +303,26 @@ it("revokes MCP durably, fences an in-flight call and invalidates confirmations 
   const released = new Promise<void>((resolve) => {
     resumeHandshake = resolve;
   });
-  const build = () =>
+  const build = (owner = "local-owner") =>
     buildApp({
       config: loadServerConfig({ NODE_ENV: "test", WEB_ORIGIN: "https://kosmora.example" }),
       database: db,
       projectStore: projects,
       policyStore: policy,
       emergencyStopStore: stop,
+      identityResolver: new StaticIdentityResolver({
+        ...LOCAL_DEVELOPMENT_IDENTITY,
+        owner_id: owner,
+        actor_id: owner,
+        session_id: owner + "-session"
+      }),
       mcpDiscovery: {
         projectId: project.id,
         ownerId: "local-owner",
-        revision: "fixture",
-        approvedTools: [read, write],
-        discover: () => Promise.resolve({ tools: [read.name, write.name], hasMore: false }),
+        revision,
+        approvedTools,
+        discover: () =>
+          Promise.resolve({ tools: approvedTools.map(({ name }) => name), hasMore: false }),
         callTool: async (_id, _args, assertActive) => {
           if (pause) {
             openHandshake();
@@ -365,6 +375,38 @@ it("revokes MCP durably, fences an in-flight call and invalidates confirmations 
     expect((await call(read.id)).statusCode).toBe(503);
     expect((await post("/connection", { enabled: true })).json()).toEqual({ configured: true });
     expect((await call(write.id, writeRequest)).json()).toMatchObject({ status: "PAUSED" });
+    expect(effects).toBe(1);
+
+    const waiting = randomUUID();
+    expect((await call(write.id, waiting)).json()).toMatchObject({
+      status: "WAITING_CONFIRMATION"
+    });
+    approveCall(policy, project.id, write.id, waiting);
+    await app.close();
+    revision = "replacement";
+    approvedTools = [write];
+    app = build();
+    expect((await post("/discover", { request_id: randomUUID() })).json()).toMatchObject({
+      status: "EXECUTED",
+      tools: [write.name]
+    });
+    expect((await call(read.id)).json()).toEqual({ error: { code: "MCP_TOOL_NOT_APPROVED" } });
+    expect((await call(write.id, waiting)).json()).toMatchObject({ status: "PAUSED" });
+    const foreign = build("other-owner");
+    try {
+      expect(
+        (
+          await foreign.inject({
+            method: "POST",
+            url: base + `/tools/${write.id}/call`,
+            headers: { origin: "https://kosmora.example" },
+            payload: { request_id: waiting, arguments: {} }
+          })
+        ).statusCode
+      ).toBe(404);
+    } finally {
+      await foreign.close();
+    }
     expect(effects).toBe(1);
   } finally {
     resumeHandshake();

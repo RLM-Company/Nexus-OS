@@ -171,16 +171,24 @@ describe("Drive copies through real transport and durable journal", () => {
     expect(fixture.uploadWrites).toBe(1);
   });
 
-  it("rechecks a previously verified folder and surfaces revoked or limited access without creating it again", async () => {
+  it("keeps a limited Drive grant and retires a rejected credential without recreating the folder", async () => {
     await connected();
-    for (const [status, code] of [
-      [401, "DRIVE_AUTH_REQUIRED"],
-      [403, "DRIVE_ACCESS_DENIED"]
-    ] as const) {
-      fixture.request.mockResolvedValueOnce(json({ error: "fixture" }, status));
-      await expect(backups.initializeFolder("owner-a")).rejects.toMatchObject({ code });
-    }
+    fixture.request.mockResolvedValueOnce(json({ error: "fixture" }, 403));
+    await expect(backups.initializeFolder("owner-a")).rejects.toMatchObject({
+      code: "DRIVE_ACCESS_DENIED"
+    });
     await backups.initializeFolder("owner-a");
+
+    fixture.request.mockResolvedValueOnce(json({ error: "fixture" }, 401));
+    await expect(backups.initializeFolder("owner-a")).rejects.toMatchObject({
+      code: "DRIVE_AUTH_REQUIRED"
+    });
+    const requests = fixture.request.mock.calls.length;
+    expect(store.status("owner-a")?.connection_id).toBeNull();
+    await expect(backups.initializeFolder("owner-a")).rejects.toMatchObject({
+      code: "DRIVE_AUTH_REQUIRED"
+    });
+    expect(fixture.request.mock.calls).toHaveLength(requests);
     expect(fixture.folderWrites).toBe(1);
     expect(fixture.uploadWrites).toBe(0);
   });

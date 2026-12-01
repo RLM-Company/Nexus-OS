@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { loadServerConfig } from "@cosmora/config";
 import {
@@ -17,6 +17,8 @@ import {
   serviceWriteScope
 } from "../src/integrations/oauth-providers.js";
 import { ServiceAccounts } from "../src/integrations/oauth-runtime.js";
+import { serviceAccountsPrivacy } from "../src/integrations/oauth-privacy.js";
+import { OwnerPrivacyCoordinator } from "../src/account-settings/privacy/coordinator.js";
 import { ServiceAccountStore, ServiceGrantCipher } from "../src/integrations/oauth-store.js";
 
 const origin = "https://kosmora.example";
@@ -64,6 +66,7 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
     refreshes = 0,
     token = "synthetic-token";
   let readbackUnavailable = false;
+  let authorized = true;
   const request = vi.fn<typeof fetch>(async (url, init) => {
     await Promise.resolve();
     expect(init?.redirect).toBe("error");
@@ -110,6 +113,7 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
       return Response.json({ id: "item_123" });
     }
     reads++;
+    if (!authorized) return Response.json({}, { status: 401 });
     if (readbackUnavailable && writes) return Response.json({}, { status: 503 });
     return Response.json(
       service === "gmail"
@@ -124,15 +128,18 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
           }
     );
   });
-  const createApp = () =>
-    buildApp({
+  let accounts: ServiceAccounts;
+  const createApp = () => {
+    accounts = new ServiceAccounts(store, providers, origin, request);
+    return buildApp({
       config: loadServerConfig({ NODE_ENV: "test", WEB_ORIGIN: origin }),
       database: db,
       projectStore: projects,
       policyStore: policy,
       emergencyStopStore: stop,
-      serviceAccounts: new ServiceAccounts(store, providers, origin, request)
+      serviceAccounts: accounts
     });
+  };
   let app = createApp();
   cleanups.push(async () => {
     await app.close();
@@ -158,11 +165,15 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
     other,
     foreign,
     store,
+    privacy: () => serviceAccountsPrivacy(accounts),
     connect,
     post,
     root,
     writesPath,
     counts: () => ({ writes, reads, refreshes }),
+    revokeAtProvider() {
+      authorized = false;
+    },
     setReadbackUnavailable(value: boolean) {
       readbackUnavailable = value;
     },
@@ -196,19 +207,23 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
   };
 }
 
+function createReceiptWorkflow(db: ReturnType<typeof openDatabase>, project: string) {
+  return new WorkflowStore(db.sqlite).create(project, owner, {
+    name: "Synthetic receipt",
+    description: "Test",
+    parameters: [],
+    nodes: [{ id: "result", title: "Result", goal: "Record the receipt", depends_on: [] }],
+    requirements: ["work.files.create"],
+    expected_results: ["result.md"]
+  });
+}
+
 it.each(["gmail", "google-calendar"] as const)(
   "executes the reviewed %s change once and keeps one inbox receipt after reload",
   async (service) => {
     const f = await fixture(service);
     expect((await f.connect()).statusCode).toBe(200);
-    const workflow = new WorkflowStore(f.db.sqlite).create(f.project, owner, {
-      name: "Synthetic receipt",
-      description: "Test",
-      parameters: [],
-      nodes: [{ id: "result", title: "Result", goal: "Record the receipt", depends_on: [] }],
-      requirements: ["work.files.create"],
-      expected_results: ["result.md"]
-    });
+    const workflow = createReceiptWorkflow(f.db, f.project);
     const preview = (
       await f.preview(true, randomUUID(), { id: workflow.id, version: workflow.version })
     ).json<WriteReceipt>();
@@ -301,23 +316,46 @@ it.each(["gmail", "google-calendar"] as const)(
   }
 );
 
-it("completes reconciliation from the durable acknowledgement when initial readback fails", async () => {
-  const f = await fixture();
-  await f.connect();
-  const preview = (await f.preview()).json<WriteReceipt>();
-  f.setReadbackUnavailable(true);
-  expect((await f.action(preview)).json()).toMatchObject({
-    status: "uncertain",
-    provider_acknowledged: true
-  });
-  await f.restart();
-  f.setReadbackUnavailable(false);
-  expect((await f.action(preview, "reconcile")).json()).toMatchObject({
-    status: "completed",
-    provider_acknowledged: true
-  });
-  expect(f.counts().writes).toBe(1);
-});
+it.each(["gmail", "google-calendar"] as const)(
+  "completes %s from the durable acknowledgement and emits a single inbox event",
+  async (service) => {
+    const f = await fixture(service);
+    expect((await f.connect()).statusCode).toBe(200);
+    const workflow = createReceiptWorkflow(f.db, f.project);
+    const preview = (
+      await f.preview(true, randomUUID(), { id: workflow.id, version: workflow.version })
+    ).json<WriteReceipt>();
+    f.setReadbackUnavailable(true);
+    expect((await f.action(preview)).json()).toMatchObject({
+      status: "uncertain",
+      provider_acknowledged: true,
+      automation_inbox_id: null
+    });
+    const inbox = new AutomationStore(f.db.sqlite);
+    expect(inbox.listEventReceipts(owner, f.project)).toEqual([]);
+    await f.restart();
+    f.setReadbackUnavailable(false);
+    const reconciled = await Promise.all([
+      f.action(preview, "reconcile"),
+      f.action(preview, "reconcile")
+    ]);
+    const result = reconciled[0].json<WriteReceipt>();
+    expect(result).toMatchObject({
+      status: "completed",
+      provider_acknowledged: true
+    });
+    expect(result.automation_inbox_id).toBeTruthy();
+    expect(reconciled[1].json()).toEqual(result);
+    expect(inbox.listEventReceipts(owner, f.project)).toMatchObject([
+      {
+        id: result.automation_inbox_id,
+        receipt_id: preview.operation_id,
+        event_id: preview.operation_id
+      }
+    ]);
+    expect(f.counts().writes).toBe(1);
+  }
+);
 
 it("records provider refusal and blocks a pending change after revoke and same-project reconnect", async () => {
   const f = await fixture();
@@ -340,6 +378,29 @@ it("records provider refusal and blocks a pending change after revoke and same-p
   expect(f.counts().writes).toBe(1);
 });
 
+it.each(["gmail", "google-calendar"] as const)(
+  "refuses the reviewed %s mutation when the provider revokes before confirmation",
+  async (service) => {
+    const f = await fixture(service);
+    expect((await f.connect()).statusCode).toBe(200);
+    const reviewed = (await f.preview()).json<WriteReceipt>();
+    f.revokeAtProvider();
+    const denied = await f.action(reviewed);
+    expect(denied.json()).toEqual({ error: { code: "SERVICE_RECONNECT_REQUIRED" } });
+    expect(f.store.row(f.scope)).toMatchObject({
+      status: "reauth_required",
+      grant_ciphertext: null
+    });
+    const once = f.counts();
+    await f.restart();
+    expect((await f.action(reviewed)).json()).toEqual({
+      error: { code: "SERVICE_RECONNECT_REQUIRED" }
+    });
+    expect(f.counts()).toEqual({ ...once, writes: 0 });
+    expect((await f.journal()).json()).toEqual({ operations: [reviewed] });
+  }
+);
+
 it("requires the separate write scope and closes access if refresh returns a reduced grant", async () => {
   const f = await fixture();
   f.setGrant(gmailRead);
@@ -351,4 +412,49 @@ it("requires the separate write scope and closes access if refresh returns a red
   expect((await f.preview()).json()).toEqual({ error: { code: "SERVICE_RECONNECT_REQUIRED" } });
   expect(f.store.row(f.scope)).toMatchObject({ status: "reauth_required", grant_ciphertext: null });
   expect(f.counts()).toEqual({ writes: 0, reads: 0, refreshes: 1 });
+});
+
+it("exports an owner receipt without OAuth credentials and deletes it with the revoked grant", async () => {
+  const f = await fixture();
+  expect((await f.connect()).statusCode).toBe(200);
+  const reviewed = (await f.preview()).json<WriteReceipt>();
+  expect((await f.action(reviewed)).json()).toMatchObject({ status: "completed" });
+  const privacy = new OwnerPrivacyCoordinator(f.db.sqlite, {
+    required: ["account-core", "service-accounts"]
+  });
+  privacy.register({
+    id: "account-core",
+    quiesce: (_owner, epoch) => Promise.resolve({ drained: true, fence_epoch: epoch }),
+    export: () => Promise.resolve({ complete: true, records: {}, originals: [] }),
+    delete: () => Promise.resolve({ deleted_records: 0 })
+  });
+  privacy.register(f.privacy());
+  const exported = await privacy.export(owner);
+  expect(JSON.stringify(exported)).toContain(reviewed.operation_id);
+  expect(JSON.stringify(exported)).not.toMatch(
+    /synthetic-token|synthetic-refresh|grant_ciphertext/
+  );
+  await f.post(f.root(f.project) + "/gmail/disconnect");
+  expect((await f.journal()).json()).toMatchObject({
+    operations: [{ operation_id: reviewed.operation_id, status: "completed" }]
+  });
+
+  const other = { ownerId: "foreign-owner", projectId: f.foreign, service: "gmail" as const };
+  f.store.begin(other);
+  const token = "fixture-delete-confirmation-token";
+  f.db.sqlite
+    .prepare("INSERT INTO kosmora_data_delete_challenges(owner_id,digest,expires_at) VALUES(?,?,?)")
+    .run(
+      owner,
+      createHash("sha256").update(token).digest("hex"),
+      new Date(Date.now() + 60_000).toISOString()
+    );
+  expect((await privacy.delete(owner, token, "УДАЛИТЬ МОИ ДАННЫЕ")).deleted).toBe(true);
+  expect(f.store.row(f.scope)).toBeUndefined();
+  expect(f.store.row(other)).toBeDefined();
+  expect(
+    f.db.sqlite
+      .prepare("SELECT id FROM kosmora_service_write_operations WHERE id=?")
+      .get(reviewed.operation_id)
+  ).toBeUndefined();
 });
