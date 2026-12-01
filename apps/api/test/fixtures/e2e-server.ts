@@ -92,7 +92,11 @@ MockProviderAdapter.prototype.stream = async function* (request, signal) {
                     input.includes("length: shorter") &&
                     input.includes("Ответьте, пожалуйста, сегодня.")
                   ? "Просим ответить сегодня."
-                  : "Обычный ответ B5.";
+                  : input.includes("kind: rewrite") &&
+                      input.includes("tone: дружелюбный") &&
+                      input.includes("Ответьте, пожалуйста, сегодня.")
+                    ? "Пожалуйста, дайте знать сегодня. Спасибо!"
+                    : "Обычный ответ B5.";
     yield { type: "text.delta", delta: answer };
     yield {
       type: "response.completed",

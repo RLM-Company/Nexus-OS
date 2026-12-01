@@ -335,7 +335,7 @@ export function ChatBranches({
             new URLSearchParams({
               chat: family.fork_origin.chat_id,
               message: family.fork_origin.message_id
-            })
+            }).toString()
           }
         >
           Исходный ответ
