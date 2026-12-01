@@ -148,7 +148,7 @@ function createKosworkWorkspaceService({
   function assertRootIdentity(session) {
     let stat;
     try {
-      stat = fs.lstatSync(session.canonicalRoot);
+      stat = fs.lstatSync(session.canonicalRoot, { bigint: true });
     } catch {
       throw new KosworkWorkspaceError(
         ERROR_CODES.WORKSPACE_ROOT_CHANGED,
@@ -297,7 +297,8 @@ function createKosworkWorkspaceService({
     }
 
     const { canonicalRoot, rootName } = inspectRootDirectory(candidatePath, { userDataPath });
-    const rootIdentity = fs.lstatSync(canonicalRoot);
+    // The Windows file ID can exceed Number.MAX_SAFE_INTEGER.
+    const rootIdentity = fs.lstatSync(canonicalRoot, { bigint: true });
     const workspaceId = crypto
       .createHash("sha256")
       .update(
