@@ -143,10 +143,11 @@ test("compares dated Orion reports and traces an accepted Work field to its save
 
   const reviewer = await browser.newPage();
   try {
-    await reviewer.goto(new URL(route(before.id), page.url()).href);
+    const fragment = `#research-${before.id}-S4-E1`;
+    await reviewer.goto(new URL(route(before.id) + fragment, page.url()).href);
     await reviewer.reload();
-    await reviewer.getByRole("link", { name: "[S4:E1]", exact: true }).click();
-    const excerpt = reviewer.locator(`#research-${before.id}-S4-E1`);
+    const excerpt = reviewer.locator(fragment);
+    await expect(excerpt).toBeFocused();
     const exact = before.sources[3]!.passages[0]!;
     expect(exact).toContain("5000 рублей за штуку с 10 декабря");
     expect(sha256(exact)).toBe(
@@ -263,6 +264,7 @@ test("compares dated Orion reports and traces an accepted Work field to its save
   expect(reopened.materials).toEqual(work.materials);
 
   const proof = {
+    previous_dispute: before.receipts?.find(({ source_id }) => source_id === "S4"),
     reports: [
       { id: before.id, sha256: sha256(olderExport) },
       { id, sha256: source.sha256 }

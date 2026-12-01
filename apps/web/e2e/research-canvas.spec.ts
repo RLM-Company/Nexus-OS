@@ -96,6 +96,8 @@ test("restores a selected report from its URL without launching research", async
     page.getByRole("alert").filter({ hasText: "Выбранный отчёт недоступен." })
   ).toBeVisible();
   await expect(page.getByRole("heading", { name: first.question, exact: true })).toHaveCount(0);
+  await page.goto(`/research-workspace?run_id=${older.id}#research-${older.id}-S1-E1`);
+  await expect(page.locator(`#research-${older.id}-S1-E1`)).toBeFocused();
   expect(starts).toBe(0);
 });
 
