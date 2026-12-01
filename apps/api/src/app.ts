@@ -190,7 +190,7 @@ import {
 } from "./identity.js";
 import { EmergencyStopActivatedError, RuntimeMetrics } from "./operations.js";
 import type { DemoManagerCoordinator } from "./demo-manager-coordinator.js";
-import type { ManagerWorkStore, StarsMissionStore, StarsOrgStore } from "@cosmora/db";
+import type { ManagerWorkStore, StarsMissionStore, StarsOrgStore, MeetingStore } from "@cosmora/db";
 import { registerArtifactContextRoutes } from "./artifact-context-routes.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { registerManagerWorkRoutes } from "./manager-work-routes.js";
@@ -227,6 +227,7 @@ import { registerNotificationRoutes } from "./notification-routes.js";
 import { registerScheduledDispatchRoutes } from "./scheduled-dispatch-routes.js";
 import { registerProjectCorrectionRuleRoutes } from "./project-correction-rule-routes.js";
 import { registerOwnerSkillRoutes } from "./owner-skill-routes.js";
+import { registerMeetingRoutes } from "./meeting-routes.js";
 import { registerRegistrationRoutes, type RegistrationOptions } from "./registration-routes.js";
 import { registerGoogleDriveRoutes, safeDriveLogUrl } from "./cloud-storage/google-drive-routes.js";
 import type { GoogleDriveRuntime } from "./cloud-storage/google-drive-runtime.js";
@@ -276,6 +277,7 @@ export interface AppDependencies {
   presentationStore?: PresentationStore;
   notificationStore?: NotificationStore;
   ownerSkillStore?: OwnerSkillStore;
+  meetingStore?: MeetingStore;
   researchBudget?: ResearchOwnerBudget;
   ownerBudget?: CodeOwnerBudget;
   codeAgentService?: CodeAgentService;
@@ -1017,6 +1019,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerNotificationRoutes(app, dependencies.notificationStore, identityFor);
   if (dependencies.ownerSkillStore)
     registerOwnerSkillRoutes(app, dependencies.ownerSkillStore, identityFor);
+  if (dependencies.meetingStore)
+    registerMeetingRoutes({
+      app,
+      store: dependencies.meetingStore,
+      identityFor
+    });
   if (
     dependencies.generalChatStore &&
     dependencies.projectStore &&
