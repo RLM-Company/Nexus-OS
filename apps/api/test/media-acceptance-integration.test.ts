@@ -400,11 +400,15 @@ describe("reviewed Gemini media integration", () => {
     );
     const mask =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
-    const fetchImpl = vi.fn<typeof fetch>(async (url) =>
-      Response.json({
-        data: [{ b64_json: (String(url).endsWith("/edits") ? edited : source).toString("base64") }]
-      })
-    );
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      expect([
+        "https://api.openai.com/v1/images/generations",
+        "https://api.openai.com/v1/images/edits"
+      ]).toContain(url);
+      const bytes = url.endsWith("/edits") ? edited : source;
+      return Response.json({ data: [{ b64_json: bytes.toString("base64") }] });
+    });
     const options = {
       directory: directory(),
       imageEditingEnabled: true,
