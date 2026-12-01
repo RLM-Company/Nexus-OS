@@ -89,6 +89,8 @@ export interface ResearchRun {
   status: ResearchStatus;
   stage: string;
   candidates: ResearchCandidate[];
+  /** Provider result rows before the bounded candidate selection. */
+  discovery_count?: number;
   next_index: number;
   sources: ResearchSource[];
   attempts: number;

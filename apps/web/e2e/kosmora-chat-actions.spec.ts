@@ -149,3 +149,21 @@ test("B5 cancelled action restores its original input and action", async ({ page
   await expect(editor(page)).toHaveValue("B5 ожидание");
   await expect(page.getByRole("button", { name: "Дать подсказку", exact: true })).toBeVisible();
 });
+
+test("B5 cancels while quick search waits and restores the explicit search option", async ({
+  page
+}) => {
+  const submitted: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") submitted.push(new URL(request.url()).pathname);
+  });
+  const input = "B5 ожидание поиска";
+  await editor(page).fill(input);
+  await page.getByRole("checkbox", { name: "Искать в интернете" }).check();
+  await send(page);
+  await page.getByRole("button", { name: "Остановить", exact: true }).click();
+  await page.getByRole("button", { name: /Вернуть запрос в редактор/ }).click();
+  await expect(editor(page)).toHaveValue(input);
+  await expect(page.getByRole("checkbox", { name: "Искать в интернете" })).toBeChecked();
+  expect(submitted).not.toContain("/api/v1/research");
+});

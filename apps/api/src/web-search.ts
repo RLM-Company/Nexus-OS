@@ -24,7 +24,7 @@ export class WebSearch {
     query: string,
     signal?: AbortSignal,
     engine?: "duckduckgo"
-  ): Promise<{ query: string; searched_at: string; items: SearchResult[] }> {
+  ): Promise<{ query: string; searched_at: string; items: SearchResult[]; result_count?: number }> {
     if (!this.configured || !query.trim() || query.length > 240)
       throw new Error("Search unavailable");
     const params = new URLSearchParams({
@@ -108,7 +108,12 @@ export class WebSearch {
         /* Ignore malformed links from the external engine. */
       }
     }
-    return { query: query.trim(), searched_at: new Date().toISOString(), items };
+    return {
+      query: query.trim(),
+      searched_at: new Date().toISOString(),
+      items,
+      result_count: body.results.length
+    };
   }
 }
 export function registerWebSearchRoutes(app: FastifyInstance, search: WebSearch) {
@@ -128,7 +133,12 @@ export function registerWebSearchRoutes(app: FastifyInstance, search: WebSearch)
     },
     async (request, reply) => {
       try {
-        return await search.search(request.body.q, undefined, request.body.engine);
+        const { query, searched_at, items } = await search.search(
+          request.body.q,
+          undefined,
+          request.body.engine
+        );
+        return { query, searched_at, items };
       } catch {
         return reply.code(503).send({
           error: {

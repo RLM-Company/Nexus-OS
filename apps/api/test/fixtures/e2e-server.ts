@@ -1,3 +1,4 @@
+import { orionSearch, orionRead, orionAnswer } from "./research-breakthrough-provider.js";
 import { MockProviderAdapter } from "@cosmora/model-gateway";
 import { ResearchNetworkError, ResearchPageReader } from "../../src/research/page-reader.js";
 import { WebSearch } from "../../src/web-search.js";
@@ -44,6 +45,15 @@ const originalRead = ResearchPageReader.prototype.read;
 const searchOrigin = process.env.WEB_SEARCH_ORIGIN;
 process.env.WEB_SEARCH_ORIGIN = searchOrigin || "http://127.0.0.1:8080";
 WebSearch.prototype.search = async function (query, signal, engine) {
+  const orion = orionSearch(query);
+  if (orion) return orion;
+  if (query === "B5 ожидание поиска") {
+    return await new Promise<never>((_resolve, reject) => {
+      const abort = () => reject(new Error("Fixture quick search stopped"));
+      if (signal?.aborted) abort();
+      else signal?.addEventListener("abort", abort, { once: true });
+    });
+  }
   if (query.startsWith("B5 ")) {
     const fixture = new WebSearch("http://127.0.0.1:8080", () =>
       Promise.resolve(
@@ -83,6 +93,8 @@ WebSearch.prototype.search = async function (query, signal, engine) {
   return originalSearch.call(this, query, signal, engine);
 };
 ResearchPageReader.prototype.read = function (url, signal) {
+  const orion = orionRead(url);
+  if (orion) return orion;
   if (url.startsWith(coverageOrigin)) {
     const path = url.slice(coverageOrigin.length);
     const text = coveragePages.get(path);
@@ -158,6 +170,19 @@ MockProviderAdapter.prototype.stream = async function* (request, signal) {
       model: this.modelId,
       finishReason: "stop",
       usage: { inputTokens: 8, outputTokens: 90 }
+    };
+    return;
+  }
+  const orion =
+    request.task_type === "research_synthesis" && prompt ? orionAnswer(prompt.content) : undefined;
+  if (orion) {
+    yield { type: "text.delta", delta: JSON.stringify(orion) };
+    yield {
+      type: "response.completed",
+      provider: this.id,
+      model: this.modelId,
+      finishReason: "stop",
+      usage: { inputTokens: 90, outputTokens: 35 }
     };
     return;
   }

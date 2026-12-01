@@ -1,0 +1,98 @@
+import { ResearchNetworkError } from "../../src/research/page-reader.js";
+import type { ResearchAnswer } from "@cosmora/core";
+
+const origin = "https://example.org/research-orion/";
+const first = "Закупка Orion: архив устанавливает цену 50 рублей за штуку с 1 декабря.";
+const second = "Закупка Orion: архив устанавливает цену 65 рублей за штуку с 10 декабря.";
+const independent =
+  "Закупка Orion: независимый журнал наблюдений подтверждает 50 рублей за штуку с 1 декабря.";
+const conflicting = "Закупка Orion: обзор указывает 5000 рублей за штуку с 10 декабря.";
+const delivery = "Закупка Orion: доставка учитывается отдельно и занимает 4 рабочих дня.";
+const hits = [
+  "archive",
+  "archive?utm_source=fixture",
+  "mirror",
+  "mirror#copy",
+  "register",
+  "conflict",
+  "delivery",
+  "delivery?gclid=fixture",
+  "reserve",
+  "other",
+  "late",
+  "unread"
+];
+let revised = false;
+
+export function orionSearch(question: string) {
+  if (!question.startsWith("Закупка Orion:")) return;
+  revised = question.includes("10 декабря");
+  return {
+    query: question,
+    searched_at: new Date().toISOString(),
+    items: hits.map((path) => ({
+      title: path.split(/[?#]/u, 1)[0]!,
+      url: origin + path,
+      snippet: ""
+    }))
+  };
+}
+
+export function orionRead(url: string) {
+  if (!url.startsWith(origin)) return;
+  switch (url.slice(origin.length)) {
+    case "archive":
+    case "mirror":
+      return Promise.resolve(revised ? second : first);
+    case "register":
+      return Promise.resolve(independent);
+    case "conflict":
+      return revised
+        ? Promise.reject(new ResearchNetworkError("HTTP_404"))
+        : Promise.resolve(conflicting);
+    case "delivery":
+      return Promise.resolve(delivery);
+    default:
+      return Promise.reject(new ResearchNetworkError("HTTP_404"));
+  }
+}
+
+export function orionAnswer(content: string): ResearchAnswer | undefined {
+  const request = JSON.parse(content) as {
+    question?: string;
+    excerpts?: { source_id: string; excerpt_id: string; excerpt: string }[];
+  };
+  if (!request.question?.startsWith("Закупка Orion:")) return;
+  const cite = (text: string) => {
+    const evidence = request.excerpts?.find(({ excerpt }) => excerpt === text);
+    if (!evidence) throw Error("Orion fixture expected evidence was not read");
+    return { source_id: evidence.source_id, excerpt_id: evidence.excerpt_id };
+  };
+  const latest = request.excerpts?.some(({ excerpt }) => excerpt === second);
+  return {
+    summary: [
+      latest
+        ? {
+            text: "Цена из архива выросла до 65 рублей за штуку с 10 декабря.",
+            citations: [cite(second)]
+          }
+        : {
+            text: "Архив и независимый журнал указывают 50 рублей за штуку с 1 декабря.",
+            citations: [cite(first), cite(independent)]
+          }
+    ],
+    disagreements: latest
+      ? []
+      : [
+          {
+            text: "Обзор указывает 5000 рублей за штуку с 10 декабря.",
+            citations: [cite(first), cite(conflicting)]
+          }
+        ],
+    gaps: [
+      latest
+        ? "Независимый журнал подтверждает только цену с 1 декабря. Актуальную цену независимо сверить пока нельзя."
+        : "Из выдержек нельзя установить, сопоставимы ли условия обзора и архива."
+    ]
+  };
+}
