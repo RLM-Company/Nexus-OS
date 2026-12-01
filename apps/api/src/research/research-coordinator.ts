@@ -238,6 +238,7 @@ export class ResearchCoordinator {
       let passages: string[] = [];
       let contentDigest: string | undefined;
       let duplicateOf: string | undefined;
+      let failureReason: ResearchSource["failure_reason"];
       try {
         const text = await this.reader.read(candidate.url, timed);
         if (timed.aborted) throw new Error("ABORTED");
@@ -254,8 +255,10 @@ export class ResearchCoordinator {
           passages = researchPassages(text, run.question);
           if (passages.length) {
             status = "read";
-            contentDigest = digest;
+          } else {
+            failureReason = "NO_RELEVANT_EXCERPTS";
           }
+          if (text.trim()) contentDigest = digest;
         }
       } catch (error) {
         if (timed.aborted) {
@@ -266,6 +269,7 @@ export class ResearchCoordinator {
             });
           return;
         }
+        failureReason = error instanceof ResearchNetworkError ? error.code : "SOURCE_UNREACHABLE";
         if (error instanceof ResearchNetworkError) {
           if (error.code === "SOURCE_TEMPORARY" && run.attempts < RESEARCH_LIMITS.maxAttempts) {
             this.activeUpdate(id, owner, ["reading"], (state) => {
@@ -291,6 +295,7 @@ export class ResearchCoordinator {
           passages,
           checked_at: new Date().toISOString(),
           ...(contentDigest ? { content_digest: contentDigest } : {}),
+          ...(failureReason ? { failure_reason: failureReason } : {}),
           ...(duplicateOf ? { duplicate_of: duplicateOf } : {})
         });
         state.next_index++;
@@ -332,7 +337,20 @@ export class ResearchCoordinator {
     });
     if (!run || run.status !== "synthesizing" || outer.aborted) return;
     try {
-      const result = await this.synthesis.run(run, modelRunId, timed, (stage, usage) => {
+      const excluded = this.excludedSourceIds(run);
+      // Keep the historical report and source indices intact. Synthesis and citation
+      // validation use the same filtered projection, including on resume and retry.
+      const modelInput = {
+        ...run,
+        sources: run.sources.map((source) =>
+          excluded.has(
+            source.project_source_id ?? createHash("sha256").update(source.url).digest("hex")
+          )
+            ? { ...source, passages: [] }
+            : source
+        )
+      };
+      const result = await this.synthesis.run(modelInput, modelRunId, timed, (stage, usage) => {
         const state = this.activeUpdate(id, owner, ["synthesizing"], (value) => {
           value.stage = stage;
           if (value.model) value.model.usage_state = usage;
@@ -346,7 +364,7 @@ export class ResearchCoordinator {
         // Attach receipts to the user-visible run at the same moment as the
         // answer. No join is required downstream; unverified citations yield
         // no receipt by construction.
-        state.receipts = researchSourceReceipts(run, result.answer);
+        state.receipts = researchSourceReceipts(modelInput, result.answer);
         state.status = "completed";
         state.stage =
           result.usage === "uncertain"

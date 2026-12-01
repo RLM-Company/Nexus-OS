@@ -4,11 +4,113 @@ import { useEffect, useId, useRef, useState } from "react";
 import type {
   ChatBranchList,
   CreateChatBranch,
+  ForkChat,
+  ForkChatResponse,
   GeneralChatMessage,
   GeneralChatMessageAcceptedResponse
 } from "@cosmora/contracts";
 import styles from "./chat-branches.module.css";
 import { WorkspaceIcon } from "./workspace-icons";
+
+export function ChatForkButton({
+  chatId,
+  messageId,
+  confidential,
+  disabled,
+  onOpen,
+  onError
+}: {
+  chatId: string;
+  messageId: string;
+  confidential: boolean;
+  disabled: boolean;
+  onOpen: (id: string) => void;
+  onError: (message: string | null) => void;
+}) {
+  const attempt = useRef<string | null>(null);
+  const active = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => () => active.current?.abort(), []);
+
+  async function fork() {
+    if (active.current) return;
+    const scope = new AbortController();
+    active.current = scope;
+    setBusy(true);
+    onError(null);
+    const key = "cosmora:pending-chat-fork:" + chatId + ":" + messageId;
+    try {
+      if (!confidential) attempt.current ??= sessionStorage.getItem(key);
+    } catch {
+      // The current view still keeps the pending identity.
+    }
+    const id = (attempt.current ??= crypto.randomUUID());
+    const remember = (pending: boolean) => {
+      if (confidential) return;
+      try {
+        if (pending) sessionStorage.setItem(key, id);
+        else sessionStorage.removeItem(key);
+      } catch {
+        // The current view still keeps the pending identity.
+      }
+    };
+    remember(true);
+    const base = "/api/v1/chats/";
+    const input: ForkChat = { kind: "fork", message_id: messageId, client_branch_id: id };
+    try {
+      const response = await fetch(`${base}${encodeURIComponent(chatId)}/branches/fork`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+        signal: AbortSignal.any([scope.signal, AbortSignal.timeout(20_000)])
+      }).catch(() => null);
+      if (response && response.status < 500 && !response.ok && response.status !== 429) {
+        attempt.current = null;
+        remember(false);
+        const detail = (await response.json()) as { error?: { message?: string } };
+        throw new Error(detail.error?.message ?? "Не удалось создать чат.");
+      }
+      const accepted = response?.ok
+        ? ((await response.json().catch(() => null)) as ForkChatResponse | null)
+        : null;
+      if (accepted?.chat.id !== id && !scope.signal.aborted) {
+        const saved = await fetch(base + encodeURIComponent(id) + "/branches", {
+          cache: "no-store",
+          signal: AbortSignal.any([scope.signal, AbortSignal.timeout(8_000)])
+        });
+        const origin = saved.ok ? ((await saved.json()) as ChatBranchList).fork_origin : null;
+        if (origin?.chat_id !== chatId || origin.message_id !== messageId)
+          throw new Error("Не удалось подтвердить создание чата. Нажмите кнопку ещё раз.");
+      }
+      if (!scope.signal.aborted) {
+        remember(false);
+        onOpen(id);
+      }
+    } catch (cause) {
+      if (!scope.signal.aborted)
+        onError(cause instanceof Error ? cause.message : "Не удалось создать чат.");
+    } finally {
+      if (!scope.signal.aborted) {
+        active.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      className="message-action"
+      aria-label="Начать новый чат с этого ответа"
+      title="Начать новый чат с этого ответа"
+      aria-busy={busy}
+      disabled={disabled || busy}
+      onClick={() => void fork()}
+    >
+      <WorkspaceIcon name="new-chat" />
+    </button>
+  );
+}
 
 export function ChatBranchButton({
   assistant,
@@ -225,6 +327,20 @@ export function ChatBranches({
   }, [chatId]);
   return (
     <>
+      {family?.fork_origin && (
+        <a
+          className={styles.selector}
+          href={
+            "/?" +
+            new URLSearchParams({
+              chat: family.fork_origin.chat_id,
+              message: family.fork_origin.message_id
+            }).toString()
+          }
+        >
+          Исходный ответ
+        </a>
+      )}
       {family && family.items.length > 1 && (
         <div className={styles.selector}>
           <label htmlFor={selectorId}>Варианты переписки</label>

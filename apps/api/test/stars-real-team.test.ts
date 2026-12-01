@@ -1,8 +1,10 @@
 /* eslint-disable @typescript-eslint/require-await -- the local model adapter is deterministic. */
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Fastify inject() returns a loosely-typed response; assertions would be stripped by the same lint rule. */
+import { createHash } from "node:crypto";
 import { loadServerConfig } from "@cosmora/config";
 import type { IdentityContext, ModelRequest } from "@cosmora/contracts";
 import {
+  DeveloperApiStore,
   EmergencyStopStore,
   ManagerWorkStore,
   PolicyStore,
@@ -18,6 +20,7 @@ import { buildApp } from "../src/app.js";
 import { ManagerWorkCoordinator } from "../src/manager-work-coordinator.js";
 import { buildModelRuntime, loadModelRegistryDocument } from "../src/model-runtime.js";
 import { StaticIdentityResolver } from "../src/identity.js";
+import { createDeveloperIdentityResolver } from "../src/developer-api/developer-key-resolver.js";
 import { AccountStore as OwnerAccounts } from "../src/account-settings/account-store.js";
 
 const cleanups: Array<() => void> = [];
@@ -87,7 +90,7 @@ const post = (app: Awaited<ReturnType<typeof buildApp>>, url: string, body: unkn
   app.inject({ method: "POST", url, payload: body as never });
 
 describe("real model agents run a Stars mission through WorkDAG", () => {
-  it("delegates to two projects, runs dependent work with a model, verifies and accepts", async () => {
+  it("delegates dependent work, verifies and accepts the same supplier fixture visible through developer API", async () => {
     const db = openDatabase(":memory:");
     cleanups.push(() => db.close());
     await runMigrations(db);
@@ -106,6 +109,8 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     });
     const runtime = await buildModelRuntime(config);
     const calls: ModelRequest[] = [];
+    const csvName = "supplier-comparison.csv";
+    let supplierCsv = "";
     const adapter = {
       id: "mock",
       modelId: "manager-b0.1",
@@ -116,7 +121,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
           request.task_type === "manager_work_plan"
             ? {
                 summary: "Создать смету по поручению",
-                instructions: "Create summary.md",
+                instructions: "Create summary.md and supplier-comparison.csv",
                 complexity: "simple",
                 needs_critic: false,
                 requires_external_actions: false
@@ -130,7 +135,8 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
                       content: goal.includes("Зона: delivery")
                         ? "Доставка: 3 дня\nИтог: 400"
                         : "Поставщик А: 200\nДоставка: 3 дня"
-                    }
+                    },
+                    { name: csvName, content: supplierCsv }
                   ]
                 };
         yield { type: "text.delta" as const, delta: JSON.stringify(payload) };
@@ -169,6 +175,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       ownerBudget: accounts,
       maxConcurrentWork: 1
     });
+    const keys = new DeveloperApiStore(db.sqlite);
     const app = buildApp({
       config,
       database: db,
@@ -177,11 +184,41 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       projectStore: projects,
       managerWorkStore: works,
       managerWorkCoordinator: coordinator,
+      developerApiStore: keys,
       starsMissionStore: new StarsMissionStore(db.sqlite),
       starsOrgStore: new StarsOrgStore(db.sqlite),
-      identityResolver: new StaticIdentityResolver(identity)
+      identityResolver: createDeveloperIdentityResolver(keys, new StaticIdentityResolver(identity))
     });
     cleanups.push(() => void app.close());
+
+    const projectUrl = `/api/v1/projects/${projA}`;
+    const requirement = { itemId: "00123", label: "Крепёж", quantity: 10, unit: "шт" };
+    const offer = (supplier: string, quantity: number, unitPrice: number) => ({
+      supplier,
+      currency: "RUB",
+      deliveryDays: 4,
+      additionalCosts: [],
+      lines: [{ itemId: requirement.itemId, quantity, unit: requirement.unit, unitPrice }]
+    });
+    const business = await post(app, projectUrl + "/work", {
+      client_request_id: "stars-developer-supplier-parity",
+      goal: JSON.stringify({
+        requirements: [requirement],
+        offers: [offer("Альфа", 10, 1970), offer("Бета", 8, 1800)]
+      }),
+      worker_role: "analyst",
+      output_contract: { kind: "supplier_comparison" }
+    });
+    expect(business.statusCode, business.body).toBe(201);
+    const businessId = business.json<{ id: string }>().id;
+    await coordinator.execute(businessId, owner);
+    const businessDownload = await app.inject(`${projectUrl}/work/${businessId}/files/${csvName}`);
+    expect(businessDownload.statusCode, businessDownload.body).toBe(200);
+    supplierCsv = businessDownload.body;
+    expect(supplierCsv).toContain("00123");
+    expect(createHash("sha256").update(supplierCsv).digest("hex")).toBe(
+      "4abb0de560b3db1da6f1c0cb1d7dc3b3a4b37acd83b5099287933257b330e42d"
+    );
 
     // Permanent org: chief over two submanagers, one per project, plus a senior.
     const orgResponse = await post(app, "/api/v1/stars/org/stars-wave", { nodes: orgNodes(projA) });
@@ -281,7 +318,10 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       return response.json();
     };
     for (const [index, agent] of ["ex-a", "ex-b"].entries()) {
-      const artifact = finished.nodes[index]!.artifacts[0]!;
+      const artifact = finished.nodes[index]!.artifacts.find((file) => file.name === csvName)!;
+      const download = await app.inject(`${projectUrl}/work-artifacts/${artifact.id}/download`);
+      expect(download.statusCode, download.body).toBe(200);
+      expect(download.rawPayload).toEqual(businessDownload.rawPayload);
       await postEvent({
         type: "result",
         agent_id: agent,
@@ -310,5 +350,34 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     expect((accepted as unknown as { accepted_by_human: string | null }).accepted_by_human).toBe(
       "owner"
     );
+
+    const key = keys.issue(owner, ["tasks.read", "tasks.write", "files.read"], 600_000);
+    const headers = { authorization: `Bearer ${key.token}` };
+    const developerUrl = "/api/v1/developer/v1/tasks";
+    const submitted = await app.inject({
+      method: "POST",
+      url: developerUrl,
+      headers,
+      payload: {
+        project_id: projA,
+        goal: "Свести ту же смету на локальной фикстуре",
+        client_request_id: "supplier-parity"
+      }
+    });
+    expect(submitted.statusCode, submitted.body).toBe(201);
+    const task = submitted.json<{ task_id: string; work_id: string }>();
+    await coordinator.execute(task.work_id, owner);
+    const projected = await app.inject({ url: `${developerUrl}/${task.task_id}`, headers });
+    expect(projected.statusCode, projected.body).toBe(200);
+    const files = projected.json<{
+      files: Array<{ name: string; download_url: string; sha256: string }>;
+    }>().files;
+    const file = files.find((artifact) => artifact.name === csvName)!;
+    expect(file.sha256).toBe(
+      createHash("sha256").update(businessDownload.rawPayload).digest("hex")
+    );
+    const downloaded = await app.inject({ url: file.download_url, headers });
+    expect(downloaded.statusCode, downloaded.body).toBe(200);
+    expect(downloaded.rawPayload).toEqual(businessDownload.rawPayload);
   }, 120_000);
 });

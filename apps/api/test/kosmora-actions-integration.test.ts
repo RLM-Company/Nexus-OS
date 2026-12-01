@@ -12,8 +12,12 @@ describe("Kosmora actions in the real chat dispatch", () => {
   let app: ReturnType<typeof buildApp>;
   let requests: ModelRequest[];
   let chatId: string;
-  const fetchFixture: typeof fetch = async () => {
+  const fetchFixture: typeof fetch = async (input) => {
     await Promise.resolve();
+    const query = new URL(input instanceof Request ? input.url : input).searchParams.get("q");
+    if (query === "Пустая выдача") return Response.json({ results: [] });
+    if (query === "Сбой поиска")
+      return Response.json({ results: [], unresponsive_engines: [["duckduckgo", "blocked"]] });
     return new Response(
       JSON.stringify({
         results: [
@@ -169,6 +173,25 @@ describe("Kosmora actions in the real chat dispatch", () => {
         )
         .get()
     ).toMatchObject({ web_search: 1 });
+  });
+
+  it.each([
+    ["Пустая выдача", "SEARCH_EMPTY"],
+    ["Сбой поиска", "SEARCH_UNAVAILABLE"]
+  ])("returns %s without model or Research work", async (content, code) => {
+    const accepted = await app.inject({
+      method: "POST",
+      url: `/api/v1/chats/${chatId}/messages`,
+      payload: { content, client_message_id: crypto.randomUUID(), web_search: true }
+    });
+    expect(accepted.statusCode).toBe(202);
+    const stream = await app.inject({ url: accepted.json<{ stream_url: string }>().stream_url });
+    expect(stream.body).toContain("event: run.failed");
+    expect(stream.body).toContain(code);
+    expect(requests).toEqual([]);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS total FROM research_v1_runs").get()).toEqual({
+      total: 0
+    });
   });
 
   it("fails the run with an explicit error when search is unconfigured", async () => {

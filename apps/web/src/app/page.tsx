@@ -25,7 +25,7 @@ import { ModelPicker, SystemMessage } from "./ui/kosmora-controls";
 import { CanvasEditor } from "./canvas-editor/canvas-editor";
 import canvasChat from "./canvas-editor/canvas-chat.module.css";
 import { ChatHistoryActions } from "./chat-history-actions";
-import { ChatBranches, ChatBranchButton } from "./chat-branches";
+import { ChatBranches, ChatBranchButton, ChatForkButton } from "./chat-branches";
 import { useChatNavigation, ChatContextPanel, ChatToCanvas } from "./chat-workspace";
 import { ChatItemMenu } from "./chat-item-menu";
 import { CreateProjectDialog } from "./create-project-dialog";
@@ -2469,7 +2469,7 @@ export default function Home() {
       }
     } catch {
       if (epoch === viewEpochRef.current)
-        setError("Вариант сохранён. Не удалось открыть переписку; выберите её в истории.");
+        setError("Не удалось открыть сохранённую переписку. Выберите её в истории.");
     } finally {
       if (epoch === viewEpochRef.current) setLoading(false);
     }
@@ -3598,6 +3598,20 @@ export default function Home() {
                                 onClick={() =>
                                   setBranchSelection({ chatId: activeLocalChatId, message })
                                 }
+                              />
+                            )}
+                          {chatMode === "kosmora" &&
+                            activeLocalChatId &&
+                            message.role === "assistant" &&
+                            message.status === "completed" && (
+                              <ChatForkButton
+                                key={activeLocalChatId + ":" + message.id}
+                                chatId={activeLocalChatId}
+                                messageId={message.id}
+                                confidential={activeLocalChat?.confidential ?? true}
+                                disabled={loading || executionGate !== "clear"}
+                                onOpen={(id) => void openChatBranch(id)}
+                                onError={setError}
                               />
                             )}
                         </>

@@ -9,19 +9,22 @@ export function SupplierWorkResult({
   source,
   instructions,
   evidence,
-  children
+  children,
+  shared = false
 }: {
   projectId: string;
   workId: string;
   source: SupplierWorkHandoff | undefined;
   instructions: string;
-  evidence: string | undefined;
+  evidence: string | SupplierWorkEvidence | undefined;
   children?: ReactNode;
+  shared?: boolean;
 }) {
   let result: SupplierWorkEvidence | null = null;
   if (evidence) {
     try {
-      const value = JSON.parse(evidence) as SupplierWorkEvidence;
+      const value =
+        typeof evidence === "string" ? (JSON.parse(evidence) as SupplierWorkEvidence) : evidence;
       if (value.format === "kosmora.supplier-comparison-evidence.v1") result = value;
     } catch {
       // A historical or unreadable receipt cannot be treated as a successful check.
@@ -38,14 +41,27 @@ export function SupplierWorkResult({
   return (
     <section className="manager-work-plan" aria-label="Сдача сравнения поставщиков">
       <strong>Сравнение поставщиков</strong>
-      <p>
-        {sourceUrl && (
-          <>
-            <a href={sourceUrl}>Исходное сообщение Kosmora</a> ·{" "}
-          </>
-        )}
-        <a href={supplierWorkUrl(projectId, workId)}>Постоянная ссылка на задачу</a>
-      </p>
+      {!shared && (
+        <p>
+          {sourceUrl && (
+            <>
+              <a href={sourceUrl}>Исходное сообщение Kosmora</a> ·{" "}
+            </>
+          )}
+          <a href={supplierWorkUrl(projectId, workId)}>Постоянная ссылка на задачу</a>
+          {result && (
+            <>
+              {" "}
+              ·{" "}
+              <a
+                href={`/work-delivery/${encodeURIComponent(projectId)}/${encodeURIComponent(workId)}`}
+              >
+                Ссылка на поставку для участников проекта
+              </a>
+            </>
+          )}
+        </p>
+      )}
       {source && (
         <>
           <details>
@@ -134,7 +150,7 @@ export function SupplierWorkResult({
         </>
       )}
       {children}
-      {result && <ProjectCorrectionRules projectId={projectId} />}
+      {result && !shared && <ProjectCorrectionRules projectId={projectId} />}
     </section>
   );
 }

@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -75,6 +76,7 @@ it("continues a multi-format package after restart and exports the exact retaine
   let readers = 0;
   let inFlight = 0;
   let peak = 0;
+  let pauseOnce = true;
   let releasePaused: (() => void) | undefined;
   const gateway: DocumentAnswerTransport = {
     assertRoute: () => undefined,
@@ -88,7 +90,8 @@ it("continues a multi-format package after restart and exports the exact retaine
         readers++;
         inFlight++;
         peak = Math.max(peak, inFlight);
-        if (input.includes("Проверка паузы") && input.includes("Line a-1 item")) {
+        if (pauseOnce && input.includes("Проверка паузы") && input.includes("Line a-1 item")) {
+          pauseOnce = false;
           await new Promise<void>((resolve) => {
             releasePaused = resolve;
           });
@@ -143,9 +146,20 @@ it("continues a multi-format package after restart and exports the exact retaine
     const base = `/api/v1/projects/${project}/document-library`;
     const original = build();
     const fileIds: string[] = [];
+    const inputs: Array<{ name: string; bytes: number; sha256: string; pages: number | null }> = [];
+    const record = (name: string, bytes: Buffer, pages: number | null) =>
+      inputs.push({
+        name,
+        bytes: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        pages
+      });
     let size = 0;
+    const pagesPerPdf = 144;
+    const totalPages = 4 * pagesPerPdf;
+    const totalChunks = totalPages + 2;
     for (const part of ["a", "b", "c", "d"]) {
-      const texts = Array.from({ length: 128 }, (_, index) =>
+      const texts = Array.from({ length: pagesPerPdf }, (_, index) =>
         [
           `Line ${part}-${index + 1} item 00123 amount 19 700`,
           ...(part === "b" && index === 62 ? ["FAIL_BATCH_ONLY"] : []),
@@ -156,12 +170,13 @@ it("continues a multi-format package after restart and exports the exact retaine
         ].join("\n")
       );
       const bytes = pdf(texts);
+      const name = `supplier-${part}.pdf`;
       const added = await original.inject({
         method: "POST",
         url: base,
         headers: {
           "content-type": "application/octet-stream",
-          "x-kosmora-file-name": `supplier-${part}.pdf`
+          "x-kosmora-file-name": name
         },
         payload: bytes
       });
@@ -173,6 +188,7 @@ it("continues a multi-format package after restart and exports the exact retaine
         payload: { pages: texts.map((text, i) => ({ page: i + 1, text })) }
       });
       expect(indexed.statusCode, indexed.body).toBe(200);
+      record(name, bytes, texts.length);
       size += bytes.length;
       fileIds.push(id);
     }
@@ -201,6 +217,7 @@ it("continues a multi-format package after restart and exports the exact retaine
           })
         ).statusCode
       ).toBe(200);
+      record(name, bytes, null);
       size += bytes.length;
       fileIds.push(id);
     }
@@ -225,7 +242,7 @@ it("continues a multi-format package after restart and exports the exact retaine
       { timeout: 7000 }
     );
     expect(first.coverage!.failed_chunks).toBeGreaterThan(0);
-    expect(first.coverage!.total_chunks).toBe(514);
+    expect(first.coverage!.total_chunks).toBe(totalChunks);
     expect(first.coverage!.files.reduce((n, f) => n + (f.bytes ?? 0), 0)).toBe(size);
     expect(size).toBeGreaterThan(500_000);
     expect(peak).toBe(3);
@@ -266,11 +283,12 @@ it("continues a multi-format package after restart and exports the exact retaine
     expect(reloaded.get(project, owner, firstId)).toEqual(first);
     expect(last.coverage).toMatchObject({
       failed_chunks: 0,
-      analyzed_chunks: 514,
+      analyzed_chunks: totalChunks,
       reused_chunks: first.coverage!.analyzed_chunks
     });
-    expect(last.coverage!.files.reduce((n, f) => n + (f.analyzed_pages ?? 0), 0)).toBe(512);
-    expect(readers - firstReaders).toBe(1);
+    expect(last.coverage!.files.reduce((n, f) => n + (f.analyzed_pages ?? 0), 0)).toBe(totalPages);
+    const replayDispatches = readers - firstReaders;
+    expect(replayDispatches).toBe(1);
     expect(last.answer).toContain("00123 amount 19 700");
     const exported = await restarted.inject(`${base}/answers/${newId}/analysis.ndjson`);
     expect(exported.statusCode).toBe(200);
@@ -293,10 +311,10 @@ it("continues a multi-format package after restart and exports the exact retaine
     expect((await restarted.inject(sourceUrl.replace(project, "another-project"))).statusCode).toBe(
       404
     );
-    expect(lines[0]).toContain('"analyzed_pages":128');
+    expect(lines[0]).toContain(`"analyzed_pages":${pagesPerPdf}`);
     expect([...reloaded.batches({ ...last, owner_id: "other-owner" })]).toEqual([]);
     process.stdout.write(
-      `Large document fixture: ${size} bytes, 512 PDF pages, 514 chunks, ${firstReaders} analysis batches, 1 replay dispatch\n`
+      `Large document fixture: ${size} bytes, ${totalPages} PDF pages, ${totalChunks} chunks, ${firstReaders} analysis batches, 1 replay dispatch\n`
     );
     const pauseRun = await restarted.inject({
       method: "POST",
@@ -323,6 +341,66 @@ it("continues a multi-format package after restart and exports the exact retaine
     await vi.waitFor(() => expect(inFlight).toBe(0));
     expect(reloaded.get(project, owner, pausedId)).toEqual(confirmed);
     releasePaused = undefined;
+    await restarted.close();
+    db.close();
+    connection = false;
+
+    db = openDatabase(dbPath);
+    connection = true;
+    await runMigrations(db);
+    const resumedApp = build();
+    const afterPause = await resumedApp.inject({
+      method: "POST",
+      url: `${base}/answers/${pausedId}/retry`,
+      payload: { retry_request_id: "paused-after-restart" }
+    });
+    expect(afterPause.statusCode, afterPause.body).toBe(202);
+    const resumedStore = new DocumentAnswerStore(db.sqlite);
+    const resumedId = afterPause.json<{ id: string }>().id;
+    const resumed = await vi.waitFor(() => {
+      const item = resumedStore.get(project, owner, resumedId)!;
+      expect(item.status, item.error_code ?? "").toBe("done");
+      return item;
+    });
+    expect(resumedStore.get(project, owner, pausedId)).toEqual(confirmed);
+    expect(resumed.coverage).toMatchObject({
+      analyzed_chunks: pagesPerPdf,
+      reused_chunks: confirmed.coverage!.analyzed_chunks,
+      failed_chunks: 0
+    });
+
+    const removedUrl = `${base}/${fileIds[0]}`;
+    expect((await resumedApp.inject({ method: "DELETE", url: removedUrl })).statusCode).toBe(204);
+    const originalAfterRemoval = await resumedApp.inject(removedUrl + "/download");
+    const fragmentAfterRemoval = await resumedApp.inject(sourceUrl);
+    expect(originalAfterRemoval.statusCode).toBe(404);
+    expect(fragmentAfterRemoval.statusCode).toBe(404);
+
+    const evidenceDir = process.env.KOSWORK_DOCUMENT_EVIDENCE_DIR;
+    if (evidenceDir) {
+      mkdirSync(evidenceDir, { recursive: true });
+      writeFileSync(join(evidenceDir, "document-partial.ndjson"), incomplete.rawPayload);
+      writeFileSync(join(evidenceDir, "document-recovered.ndjson"), exported.rawPayload);
+      writeFileSync(
+        join(evidenceDir, "document-run.json"),
+        JSON.stringify(
+          {
+            inputs,
+            total_bytes: size,
+            replay_dispatches: replayDispatches,
+            initial_coverage: first.coverage,
+            recovered_coverage: last.coverage,
+            paused_coverage: confirmed.coverage,
+            resumed_coverage: resumed.coverage,
+            original_http_after_removal: originalAfterRemoval.statusCode,
+            source_fragment_http_after_removal: fragmentAfterRemoval.statusCode,
+            exact_quotes: { item: "00123 amount 19 700", condition: "кроме доставки" }
+          },
+          null,
+          2
+        ) + "\n"
+      );
+    }
   } finally {
     await app?.close();
     if (connection) db.close();

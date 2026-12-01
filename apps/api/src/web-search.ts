@@ -64,11 +64,13 @@ export class WebSearch {
     };
     if (!Array.isArray(body.results)) throw new Error("Invalid search response");
     if (
-      engine &&
       body.results.length === 0 &&
       Array.isArray(body.unresponsive_engines) &&
       body.unresponsive_engines.some(
-        (entry: unknown) => Array.isArray(entry) && entry[0] === engine
+        (entry: unknown) =>
+          Array.isArray(entry) &&
+          typeof entry[0] === "string" &&
+          (engine === undefined || entry[0] === engine)
       )
     )
       throw new Error("Search unavailable");

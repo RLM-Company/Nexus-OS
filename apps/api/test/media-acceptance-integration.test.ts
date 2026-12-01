@@ -389,6 +389,89 @@ describe("reviewed Gemini media integration", () => {
     }
   });
 
+  it("uses the exact saved PNG as the first masked reference and preserves both versions across restart", async () => {
+    const source = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+      "base64"
+    );
+    const edited = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC",
+      "base64"
+    );
+    const mask =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      expect([
+        "https://api.openai.com/v1/images/generations",
+        "https://api.openai.com/v1/images/edits"
+      ]).toContain(url);
+      const bytes = url.endsWith("/edits") ? edited : source;
+      return Response.json({ data: [{ b64_json: bytes.toString("base64") }] });
+    });
+    const options = {
+      directory: directory(),
+      imageEditingEnabled: true,
+      adapter: new OpenAIMediaAdapter("fixture-only", fetchImpl)
+    };
+    const service = create(options);
+    const app = Fastify();
+    registerMediaRoutes(
+      app,
+      service,
+      (request) =>
+        ({ owner_id: request.headers.authorization === "Bearer bob" ? "bob" : "alice" }) as never
+    );
+    const submit = (body: Record<string, unknown>, owner = "alice") =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/media/images",
+        headers: { "x-kosmora-media-consent": "explicit", authorization: `Bearer ${owner}` },
+        payload: { prompt: "изображение", explicit_paid_consent: true, ...body }
+      });
+    try {
+      const first = await submit({ client_request_id: "original" });
+      expect(first.statusCode, first.body).toBe(202);
+      const originalId = first.json<{ id: string }>().id;
+      expect((await settle(service, originalId)).status).toBe("done");
+      const payload = {
+        source_job_id: originalId,
+        mask_base64: mask,
+        client_request_id: "edit-saved"
+      };
+      expect((await submit(payload, "bob")).statusCode).toBe(404);
+      expect((await submit({ ...payload, explicit_paid_consent: false })).statusCode).toBe(403);
+      expect(
+        (await submit({ ...payload, mask_base64: source.toString("base64") })).statusCode
+      ).toBe(400);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      const second = await submit(payload);
+      expect(second.statusCode, second.body).toBe(202);
+      const editedId = second.json<{ id: string }>().id;
+      const result = await settle(service, editedId);
+      expect(result).toMatchObject({
+        status: "done",
+        parameters: {
+          source_job_id: originalId,
+          source_sha256: service.get(originalId, "alice")?.asset?.sha256
+        }
+      });
+      const form = fetchImpl.mock.calls[1]?.[1]?.body as FormData;
+      expect(Buffer.from(await (form.get("image") as File).arrayBuffer())).toEqual(source);
+      expect(Buffer.from(await (form.get("mask") as File).arrayBuffer()).toString("base64")).toBe(
+        mask
+      );
+      expect((await submit(payload)).json<{ id: string }>().id).toBe(editedId);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      const reloaded = new MediaService({ directory: options.directory });
+      expect(reloaded.asset(originalId, "alice")?.bytes).toEqual(source);
+      expect(reloaded.asset(editedId, "alice")?.bytes).toEqual(edited);
+      expect(reloaded.asset(editedId, "bob")).toBeNull();
+    } finally {
+      await app.close();
+    }
+  });
+
   it("serves parameters and stable request IDs through the owner HTTP boundary without cached private metadata", async () => {
     const service = create();
     const app = Fastify();

@@ -92,7 +92,11 @@ MockProviderAdapter.prototype.stream = async function* (request, signal) {
                     input.includes("length: shorter") &&
                     input.includes("Ответьте, пожалуйста, сегодня.")
                   ? "Просим ответить сегодня."
-                  : "Обычный ответ B5.";
+                  : input.includes("kind: rewrite") &&
+                      input.includes("tone: дружелюбный") &&
+                      input.includes("Ответьте, пожалуйста, сегодня.")
+                    ? "Пожалуйста, дайте знать сегодня. Спасибо!"
+                    : "Обычный ответ B5.";
     yield { type: "text.delta", delta: answer };
     yield {
       type: "response.completed",
@@ -115,6 +119,30 @@ MockProviderAdapter.prototype.stream = async function* (request, signal) {
       model: this.modelId,
       finishReason: "stop",
       usage: { inputTokens: 8, outputTokens: 90 }
+    };
+    return;
+  }
+  if (request.task_type === "research_synthesis" && prompt?.content.includes(researchQuestion)) {
+    const hasSnapshot = prompt.content.includes(researchEvidence);
+    yield {
+      type: "text.delta",
+      delta: JSON.stringify({
+        summary: [
+          {
+            text: "Код архива указан в реестре станции.",
+            citations: [{ source_id: hasSnapshot ? "S1" : "S9", excerpt_id: "E1" }]
+          }
+        ],
+        disagreements: [],
+        gaps: []
+      })
+    };
+    yield {
+      type: "response.completed",
+      provider: this.id,
+      model: this.modelId,
+      finishReason: "stop",
+      usage: { inputTokens: 90, outputTokens: 35 }
     };
     return;
   }

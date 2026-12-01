@@ -56,6 +56,8 @@ export function SupplierWorkHandoff({
   const newProject = useRef<string | null>(null);
   const request = useRef<{ signature: string; id: string } | null>(null);
   const submission = useRef<AbortController | null>(null);
+  const storageKey = "cosmora:supplier-handoff:" + chatId + ":" + message.id;
+
   useEffect(() => () => submission.current?.abort(), []);
 
   useEffect(() => {
@@ -100,9 +102,33 @@ export function SupplierWorkHandoff({
     setBusy(true);
     setError("");
     try {
+      try {
+        const saved = sessionStorage.getItem(storageKey);
+        if (saved) {
+          const pending = JSON.parse(saved) as {
+            project?: string | null;
+            request?: { signature: string; id: string } | null;
+          };
+          newProject.current ??= pending.project ?? null;
+          request.current ??= pending.request ?? null;
+        }
+      } catch {
+        // The current view can still retry with its in-memory identity.
+      }
+      const rememberAttempt = () => {
+        try {
+          sessionStorage.setItem(
+            storageKey,
+            JSON.stringify({ project: newProject.current, request: request.current })
+          );
+        } catch {
+          // A storage failure does not invalidate the current submission.
+        }
+      };
       let destination = projectId;
       if (!destination) {
         newProject.current ??= crypto.randomUUID();
+        rememberAttempt();
         const response = await fetch("/api/v1/projects/empty", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -126,6 +152,7 @@ export function SupplierWorkHandoff({
       const signature = JSON.stringify([destination, selection]);
       if (request.current?.signature !== signature)
         request.current = { signature, id: crypto.randomUUID() };
+      rememberAttempt();
       const body: CreateSupplierWorkHandoff = {
         ...selection,
         client_request_id: request.current.id
@@ -152,12 +179,19 @@ export function SupplierWorkHandoff({
           "Выберите входные JSON-файлы со спецификацией и предложениями. Общий ввод — до 8 000 символов."
         );
       if (!response.ok || !work.id) throw Error("Не удалось перенести сообщение в Koswork.");
-      if (!controller.signal.aborted) window.location.assign(supplierWorkUrl(destination, work.id));
+      if (!controller.signal.aborted) {
+        try {
+          sessionStorage.removeItem(storageKey);
+        } catch {
+          // Navigation can proceed after acknowledgement.
+        }
+        window.location.assign(supplierWorkUrl(destination, work.id));
+      }
     } catch (cause) {
       if (!controller.signal.aborted)
         setError(
-          signal.aborted
-            ? "Ответ задерживается. Повторите с тем же выбором, чтобы найти созданную задачу."
+          signal.aborted || cause instanceof TypeError
+            ? "Ответ не получен. Повторите с тем же выбором, чтобы найти созданную задачу."
             : cause instanceof Error
               ? cause.message
               : "Не удалось создать задачу."
