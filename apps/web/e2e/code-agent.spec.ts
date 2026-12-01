@@ -822,6 +822,10 @@ test("dirty project changes and new tasks require an explicit discard; cancellin
   });
   await prepare(page);
   const editor = page.getByLabel("+ Итоговое содержимое: src/value.js");
+  const taskDraft = page.getByRole("textbox", { name: "Задача", exact: true });
+  const readPaths = page.getByPlaceholder("src/example.js");
+  await taskDraft.fill("Контекст первой задачи и проекта");
+  await readPaths.fill("src/private-to-project-one.mjs");
   await editor.fill("export const value = 99;");
   page.once("dialog", (d) => d.dismiss());
   await page.getByRole("combobox", { name: "Проект", exact: true }).selectOption("project-2");
@@ -833,12 +837,16 @@ test("dirty project changes and new tasks require an explicit discard; cancellin
   await page.getByRole("button", { name: "Предложить исправление", exact: true }).click();
   expect(creates).toBe(1);
   await expect(editor).toHaveValue("export const value = 99;");
+  await expect(taskDraft).toHaveValue("Контекст первой задачи и проекта");
+  await expect(readPaths).toHaveValue("src/private-to-project-one.mjs");
   page.once("dialog", (d) => d.accept());
   await page.getByRole("combobox", { name: "Проект", exact: true }).selectOption("project-2");
   await expect(page.getByRole("combobox", { name: "Проект", exact: true })).toHaveValue(
     "project-2"
   );
   await expect(editor).toHaveValue("export const value = 3;");
+  await expect(taskDraft).toHaveValue("");
+  await expect(readPaths).toHaveValue("");
   expect(state.publications()).toBe(0);
 });
 

@@ -434,6 +434,14 @@ export default function CodeAgentPage() {
     };
   }, [project, run?.id, run?.status, editorConflict]);
 
+  function clearTaskInput() {
+    setTask("");
+    setPaths("");
+    setIssueDraft(null);
+    setAutoCheck(false);
+    createAttempt.current = null;
+  }
+
   async function createProject() {
     if (requestBusy.current || !confirmDiscard()) return;
     epoch.current++;
@@ -455,6 +463,7 @@ export default function CodeAgentPage() {
         ...current.filter((p) => p.id !== result.project.id),
         result.project
       ]);
+      clearTaskInput();
       setProject(result.project.id);
       rememberRun(result.project.id);
       projectAttempt.current = null;
@@ -599,7 +608,7 @@ export default function CodeAgentPage() {
     if (busy || id === project || !confirmDiscard()) return;
     epoch.current++;
     linkedRun.current = null;
-    setIssueDraft(null);
+    clearTaskInput();
     setError(null);
     rememberRun(id);
     setProject(id);
@@ -785,15 +794,7 @@ export default function CodeAgentPage() {
                   <select
                     value={project}
                     disabled={busy}
-                    onChange={(event) => {
-                      if (!confirmDiscard()) return;
-                      epoch.current++;
-                      linkedRun.current = null;
-                      setIssueDraft(null);
-                      setError(null);
-                      rememberRun(event.target.value);
-                      setProject(event.target.value);
-                    }}
+                    onChange={(event) => selectCodeProject(event.target.value)}
                   >
                     <option value="">Выберите проект</option>
                     {projects.map((item) => (
