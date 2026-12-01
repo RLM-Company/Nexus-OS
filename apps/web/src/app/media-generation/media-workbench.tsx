@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CHAT_ATTACHMENT_LIMITS, type ChatImageAttachment } from "@cosmora/contracts";
+import { imageDimensions } from "@cosmora/contracts/chat-attachments";
 import { prepareChatImage } from "../prepare-chat-image";
 import { WorkspaceIcon } from "../workspace-icons";
 import {
@@ -36,6 +37,10 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
   const [references, setReferences] = useState<Reference[]>([]);
   const refs = useRef<Reference[]>([]);
   const input = useRef<HTMLInputElement>(null);
+  const maskInput = useRef<HTMLInputElement>(null);
+  const [mask, setMask] = useState<{ sourceId: string; name: string; base64: string }>();
+  const firstReference = references[0];
+  const activeMask = !sourceId && mask?.sourceId === firstReference?.id ? mask : undefined;
   const epoch = useRef(0);
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
@@ -121,11 +126,53 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
     },
     [sourceId]
   );
+  const readMask = async (file: File) => {
+    const reference = refs.current[0];
+    if (
+      sourceId ||
+      reference?.media_type !== "image/png" ||
+      !capabilities?.image_region_editing?.ready
+    )
+      return;
+    const sequence = ++epoch.current;
+    setError("");
+    setMask(undefined);
+    setReading(true);
+    try {
+      if (!file.name.toLowerCase().endsWith(".png") || !file.size || file.size > 1_500_000)
+        throw new Error("Выберите PNG-маску до 1,5 МБ.");
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const size = imageDimensions(bytes, "image/png");
+      const sourceSize = imageDimensions(
+        Uint8Array.from(atob(reference.data_base64), (char) => char.charCodeAt(0)),
+        "image/png"
+      );
+      if (
+        !size ||
+        !sourceSize ||
+        size.width !== sourceSize.width ||
+        size.height !== sourceSize.height
+      )
+        throw new Error("Размер маски должен совпадать с размером подготовленного PNG-референса.");
+      if (bytes[25] !== 4 && bytes[25] !== 6) throw new Error("В маске нужен альфа-канал PNG.");
+      let raw = "";
+      for (let offset = 0; offset < bytes.length; offset += 8192)
+        raw += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+      if (sequence === epoch.current && refs.current[0]?.id === reference.id)
+        setMask({ sourceId: reference.id, name: file.name, base64: btoa(raw) });
+    } catch (cause) {
+      if (sequence === epoch.current)
+        setError(cause instanceof Error ? cause.message : "Не удалось прочитать маску.");
+    } finally {
+      if (sequence === epoch.current) setReading(false);
+    }
+  };
   const selectSource = useCallback((job: MediaJob) => {
     epoch.current++;
     refs.current.forEach((file) => URL.revokeObjectURL(file.url));
     refs.current = [];
     setReferences([]);
+    setMask(undefined);
     setReading(false);
     setError("");
     setSource({
@@ -298,6 +345,39 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                 {reading ? "Проверяем…" : "Добавить референсы"}
                 <small>PNG, JPEG · до 20 МБ</small>
               </button>
+              {capabilities?.image_region_editing?.ready && (
+                <>
+                  <input
+                    ref={maskInput}
+                    type="file"
+                    accept="image/png"
+                    hidden
+                    aria-label="PNG-маска"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) void readMask(file);
+                      event.target.value = "";
+                    }}
+                  />
+                  <button
+                    className={styles.upload}
+                    type="button"
+                    disabled={
+                      reading || Boolean(sourceId) || firstReference?.media_type !== "image/png"
+                    }
+                    onClick={() => maskInput.current?.click()}
+                  >
+                    <WorkspaceIcon name="images" />
+                    {activeMask ? "Заменить маску" : "Добавить маску"}
+                    <small>PNG с альфа-каналом · размер как у первого PNG-референса</small>
+                  </button>
+                  {activeMask && (
+                    <button type="button" onClick={() => setMask(undefined)}>
+                      Убрать маску {activeMask.name}
+                    </button>
+                  )}
+                </>
+              )}
               {source && (
                 <div>
                   <img src={mediaAssetUrl(source.id)} alt="Исходник для правки" width={96} />
@@ -321,6 +401,11 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                         type="button"
                         aria-label={`Убрать референс ${file.name}`}
                         onClick={() => {
+                          if (file.id === refs.current[0]?.id) {
+                            epoch.current++;
+                            setReading(false);
+                            setMask(undefined);
+                          }
                           URL.revokeObjectURL(file.url);
                           refs.current = refs.current.filter((item) => item.id !== file.id);
                           setReferences(refs.current);
@@ -475,6 +560,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               }))}
               onUseResult={selectSource}
               sourceId={sourceId}
+              maskBase64={activeMask?.base64}
               onRestoreParameters={(saved) => {
                 setRatio(saved.aspect_ratio);
                 setQuality(saved.quality);

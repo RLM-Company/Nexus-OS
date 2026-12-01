@@ -522,3 +522,75 @@ test("sends Studio speech options and opens the returned audio format", async ({
   await page.reload();
   await expect(page.getByRole("status").filter({ hasText: "Статус WAV: done" })).toBeVisible();
 });
+
+test("Studio sends the original mask only with the matching PNG and explicit consent", async ({
+  page
+}) => {
+  const b64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
+  const png = Buffer.from(b64, "base64");
+  const ready = { ready: true, model: "gpt-image-1", reason: null };
+  let posts = 0;
+  let job: Record<string, unknown> | null = null;
+  await page.route("**/api/v1/media/capabilities", (route) =>
+    route.fulfill({
+      json: {
+        capabilities: {
+          ...capabilityResponse.capabilities,
+          image_editing: ready,
+          image_region_editing: ready
+        }
+      }
+    })
+  );
+  await page.route("**/api/v1/media/jobs", (route) =>
+    route.fulfill({ json: { items: job ? [job] : [] } })
+  );
+  await page.route(`**/api/v1/media/jobs/${jobId}`, (route) => route.fulfill({ json: job }));
+  await page.route("**/api/v1/media/assets/**", (route) =>
+    route.fulfill({ contentType: "image/png", body: png })
+  );
+  await page.route("**/api/v1/media/images", (route) => {
+    const body = route.request().postDataJSON() as {
+      mask_base64: string;
+      client_request_id: string;
+    };
+    expect(body).toMatchObject({
+      mask_base64: b64,
+      explicit_paid_consent: true,
+      references: [{ kind: "image", media_type: "image/png", data_base64: b64 }]
+    });
+    expect(route.request().headers()["x-kosmora-media-consent"]).toBe("explicit");
+    posts++;
+    job = {
+      id: jobId,
+      kind: "image",
+      status: "done",
+      error_code: null,
+      created_at: "2026-11-29T00:00:00Z",
+      client_request_id: body.client_request_id,
+      asset: { mime: "image/png", extension: "png", bytes: png.length }
+    };
+    return route.fulfill({ status: 202, json: job });
+  });
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.goto("/?surface=images");
+  const addMask = page.getByRole("button", { name: /Добавить маску/ });
+  await expect(addMask).toBeDisabled();
+  await page
+    .getByLabel("Файлы референсов")
+    .setInputFiles({ name: "source.png", mimeType: "image/png", buffer: png });
+  await expect(addMask).toBeEnabled();
+  await page
+    .getByLabel("PNG-маска")
+    .setInputFiles({ name: "mask.png", mimeType: "image/png", buffer: png });
+  await expect(page.getByRole("button", { name: "Убрать маску mask.png" })).toBeVisible();
+  expect(posts).toBe(0);
+  await page.getByLabel("Описание изображения", { exact: true }).fill("Измени выбранную область");
+  await page.getByRole("button", { name: "Изменить изображение", exact: true }).click();
+  await expect(page.getByRole("img", { name: "Сгенерированное изображение" })).toHaveAttribute(
+    "src",
+    new RegExp(jobId)
+  );
+  expect(posts).toBe(1);
+});
