@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import type { ManagerWork, WorkArtifactVersion } from "@cosmora/contracts";
 
 test("hands off a chat message and reopens the verified, accepted supplier comparison", async ({
   browser,
   page,
   request
-}) => {
+}, info) => {
   test.setTimeout(60000);
   const projectTitle = "Закупка " + crypto.randomUUID();
   const created = await request.post("/api/v1/projects/empty", {
@@ -111,6 +112,27 @@ test("hands off a chat message and reopens the verified, accepted supplier compa
     format: "kosmora.supplier-comparison-evidence.v1",
     disputes: [{ supplier: "Бета", item_id: "00123", reason: "недокомплект" }]
   });
+  const runtime = (await (await request.get(workUrl + "/runtime")).json()) as {
+    version: number;
+    artifacts: WorkArtifactVersion[];
+  };
+  const artifact = runtime.artifacts.find((file) => file.name === "supplier-comparison.csv");
+  expect(artifact).toMatchObject({
+    version: 1,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    bytes: bytes.length,
+    published: true
+  });
+  const acceptUrl = workUrl + "/result/accept";
+  const sharedUrl = await section
+    .getByRole("link", { name: "Ссылка на поставку для участников проекта" })
+    .getAttribute("href");
+  expect(sharedUrl).toBe(`/work-delivery/${project.id}/${workId}`);
+  const conflict = await request.post(acceptUrl, {
+    data: { expected_version: runtime.version - 1 }
+  });
+  expect(conflict.status()).toBe(409);
+  expect(await conflict.json()).toEqual({ error: "STALE_WORK" });
   await page.getByRole("button", { name: "Принять результат", exact: true }).click();
   const acceptance = page.getByRole("status").filter({ hasText: /Результат принят владельцем/ });
   await expect(acceptance).toBeVisible();
@@ -118,6 +140,13 @@ test("hands off a chat message and reopens the verified, accepted supplier compa
   await page.reload();
   await expect(page).toHaveURL(permalink);
   await expect(acceptance).toHaveText(receipt!);
+  const accepted = (await (await request.get(workUrl)).json()) as ManagerWork;
+  expect(accepted).toMatchObject({
+    version: runtime.version + 1,
+    result_accepted_by: "local-owner",
+    result_accepted_at: expect.any(String),
+    supplier_handoff: { materials_version: 2 }
+  });
   await expect(section).toContainText("Бета · 00123 · недокомплект");
   const sameBytes = await request.get(workUrl + "/files/supplier-comparison.csv");
   expect(await sameBytes.body()).toEqual(bytes);
@@ -155,6 +184,16 @@ test("hands off a chat message and reopens the verified, accepted supplier compa
     const newCsv = await request.get((await newReport.getAttribute("href"))!);
     expect(await newCsv.text()).toContain("Доставка,Альфа,RUB,4");
     expect(bytes.toString()).not.toContain("Доставка,Альфа,RUB,4");
+    const activeEvidenceLink = nextResult.getByRole("link", {
+      name: "supplier-evidence.json",
+      exact: true
+    });
+    const activeEvidence = await request.get((await activeEvidenceLink.getAttribute("href"))!);
+    expect(await activeEvidence.json()).toMatchObject({
+      applied_rule_versions: [{ version: 1, effect: "delivery_separate_line" }]
+    });
+    await writeFile(info.outputPath("supplier-rule-active.csv"), await newCsv.body());
+    await writeFile(info.outputPath("supplier-rule-active.json"), await activeEvidence.body());
     expect(
       await nextTab.getByRole("link", { name: "Постоянная ссылка на задачу" }).getAttribute("href")
     ).not.toContain(workId);
@@ -175,12 +214,28 @@ test("hands off a chat message and reopens the verified, accepted supplier compa
     expect(await (await request.get((await newReport.getAttribute("href"))!)).body()).toEqual(
       bytes
     );
+    const disabledEvidence = await request.get((await activeEvidenceLink.getAttribute("href"))!);
+    expect(await disabledEvidence.json()).toMatchObject({ applied_rule_versions: [] });
+    await writeFile(info.outputPath("supplier-rule-disabled.json"), await disabledEvidence.body());
   } finally {
     await nextTab.close();
   }
 
   const independentTab = await browser.newPage();
   try {
+    await independentTab.goto(new URL(sharedUrl!, permalink).toString());
+    const shared = independentTab.getByRole("region", { name: "Сдача сравнения поставщиков" });
+    await expect(shared).toContainText("Выполненные проверки");
+    await expect(shared).toContainText("версия материалов 2");
+    await expect(shared).toContainText(artifact!.sha256);
+    await expect(shared.getByRole("status")).toContainText("Результат принят");
+    await expect(shared.getByRole("link", { name: "Исходное сообщение Kosmora" })).toHaveCount(0);
+    const sharedDownload = await shared
+      .getByRole("link", { name: "supplier-comparison.csv" })
+      .getAttribute("href");
+    expect(await (await request.get(sharedDownload!)).body()).toEqual(bytes);
+    await independentTab.reload();
+    await expect(shared.getByRole("status")).toContainText("Результат принят");
     await independentTab.goto(permalink);
     await expect(
       independentTab.getByRole("status").filter({ hasText: /Результат принят владельцем/ })
@@ -191,6 +246,41 @@ test("hands off a chat message and reopens the verified, accepted supplier compa
     await expect(independentTab.locator("#chat-message-" + sourceId)).toContainText(question);
   } finally {
     await independentTab.close();
+  }
+  await downloaded.saveAs(info.outputPath("supplier-comparison.csv"));
+  await writeFile(info.outputPath("supplier-evidence.json"), await evidence.body());
+  await writeFile(
+    info.outputPath("supplier-acceptance.json"),
+    JSON.stringify(
+      {
+        work_id: workId,
+        source_url: original,
+        task_url: new URL(permalink).pathname + new URL(permalink).search,
+        delivery_url: sharedUrl,
+        materials_version: accepted.supplier_handoff?.materials_version,
+        work_version_at_review: runtime.version,
+        work_version_after_acceptance: accepted.version,
+        accepted_at: accepted.result_accepted_at,
+        accepted_by: accepted.result_accepted_by,
+        rejected_stale_version: runtime.version - 1,
+        artifact
+      },
+      null,
+      2
+    ) + "\n"
+  );
+  for (const name of [
+    "supplier-comparison.csv",
+    "supplier-evidence.json",
+    "supplier-acceptance.json",
+    "supplier-rule-active.csv",
+    "supplier-rule-active.json",
+    "supplier-rule-disabled.json"
+  ]) {
+    await info.attach(name, {
+      path: info.outputPath(name),
+      contentType: name.endsWith(".csv") ? "text/csv" : "application/json"
+    });
   }
 });
 

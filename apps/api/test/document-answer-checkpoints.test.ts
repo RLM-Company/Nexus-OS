@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -143,6 +144,14 @@ it("continues a multi-format package after restart and exports the exact retaine
     const base = `/api/v1/projects/${project}/document-library`;
     const original = build();
     const fileIds: string[] = [];
+    const inputs: Array<{ name: string; bytes: number; sha256: string; pages: number | null }> = [];
+    const record = (name: string, bytes: Buffer, pages: number | null) =>
+      inputs.push({
+        name,
+        bytes: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        pages
+      });
     let size = 0;
     for (const part of ["a", "b", "c", "d"]) {
       const texts = Array.from({ length: 128 }, (_, index) =>
@@ -156,12 +165,13 @@ it("continues a multi-format package after restart and exports the exact retaine
         ].join("\n")
       );
       const bytes = pdf(texts);
+      const name = `supplier-${part}.pdf`;
       const added = await original.inject({
         method: "POST",
         url: base,
         headers: {
           "content-type": "application/octet-stream",
-          "x-kosmora-file-name": `supplier-${part}.pdf`
+          "x-kosmora-file-name": name
         },
         payload: bytes
       });
@@ -173,6 +183,7 @@ it("continues a multi-format package after restart and exports the exact retaine
         payload: { pages: texts.map((text, i) => ({ page: i + 1, text })) }
       });
       expect(indexed.statusCode, indexed.body).toBe(200);
+      record(name, bytes, texts.length);
       size += bytes.length;
       fileIds.push(id);
     }
@@ -201,6 +212,7 @@ it("continues a multi-format package after restart and exports the exact retaine
           })
         ).statusCode
       ).toBe(200);
+      record(name, bytes, null);
       size += bytes.length;
       fileIds.push(id);
     }
@@ -270,7 +282,8 @@ it("continues a multi-format package after restart and exports the exact retaine
       reused_chunks: first.coverage!.analyzed_chunks
     });
     expect(last.coverage!.files.reduce((n, f) => n + (f.analyzed_pages ?? 0), 0)).toBe(512);
-    expect(readers - firstReaders).toBe(1);
+    const replayDispatches = readers - firstReaders;
+    expect(replayDispatches).toBe(1);
     expect(last.answer).toContain("00123 amount 19 700");
     const exported = await restarted.inject(`${base}/answers/${newId}/analysis.ndjson`);
     expect(exported.statusCode).toBe(200);
@@ -323,6 +336,37 @@ it("continues a multi-format package after restart and exports the exact retaine
     await vi.waitFor(() => expect(inFlight).toBe(0));
     expect(reloaded.get(project, owner, pausedId)).toEqual(confirmed);
     releasePaused = undefined;
+
+    const removedUrl = `${base}/${fileIds[0]}`;
+    expect((await restarted.inject({ method: "DELETE", url: removedUrl })).statusCode).toBe(204);
+    const originalAfterRemoval = await restarted.inject(removedUrl + "/download");
+    const fragmentAfterRemoval = await restarted.inject(sourceUrl);
+    expect(originalAfterRemoval.statusCode).toBe(404);
+    expect(fragmentAfterRemoval.statusCode).toBe(404);
+
+    const evidenceDir = process.env.KOSWORK_DOCUMENT_EVIDENCE_DIR;
+    if (evidenceDir) {
+      mkdirSync(evidenceDir, { recursive: true });
+      writeFileSync(join(evidenceDir, "document-partial.ndjson"), incomplete.rawPayload);
+      writeFileSync(join(evidenceDir, "document-recovered.ndjson"), exported.rawPayload);
+      writeFileSync(
+        join(evidenceDir, "document-run.json"),
+        JSON.stringify(
+          {
+            inputs,
+            total_bytes: size,
+            replay_dispatches: replayDispatches,
+            initial_coverage: first.coverage,
+            recovered_coverage: last.coverage,
+            original_http_after_removal: originalAfterRemoval.statusCode,
+            source_fragment_http_after_removal: fragmentAfterRemoval.statusCode,
+            exact_quotes: { item: "00123 amount 19 700", condition: "кроме доставки" }
+          },
+          null,
+          2
+        ) + "\n"
+      );
+    }
   } finally {
     await app?.close();
     if (connection) db.close();
