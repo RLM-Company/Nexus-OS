@@ -49,3 +49,7 @@ export * from "./graph-source-usage.js";
 export * from "./graph-citation-refresh.js";
 export * from "./specialization-compiler.js";
 export * from "./business-scenarios.js";
+export * from "./meeting-agent.js";
+export * from "./meeting-adapter.js";
+export * from "./stt-adapter.js";
+export * from "./vad-adapter.js";

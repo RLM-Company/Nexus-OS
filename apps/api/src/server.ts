@@ -30,6 +30,7 @@ import {
   StarsOrgStore,
   EmergencyStopStore,
   IdentityStore,
+  MeetingStore,
   openDatabase,
   PolicyStore,
   PatternLibraryStore,
@@ -174,6 +175,7 @@ try {
   generalChatStore.contextMemory.indexedRecall = semanticIndex;
   const sharedBudget = new SharedOwnerBudget(accountStore, projectStore);
   const documentLibrary = new DocumentLibraryStore(database.sqlite);
+  const meetingStore = new MeetingStore(database.sqlite);
   const projectMembershipStore = new ProjectMembershipStore(database.sqlite);
   const canvasStore = new CanvasArtifactStore(database.sqlite);
   const documentAnswerStore = new DocumentAnswerStore(database.sqlite);
@@ -376,6 +378,7 @@ try {
     presentationStore,
     notificationStore,
     ownerSkillStore,
+    meetingStore,
     ownerPrivacy,
     ownerBudget: sharedBudget,
     codeAgentService,
