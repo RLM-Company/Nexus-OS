@@ -12,6 +12,32 @@ type Materials = {
 };
 type Source = { id: string; content: string; attachments?: ChatAttachment[] };
 type ProjectChoice = { id: string; title: string };
+type Attempt = { signature: string; id: string };
+type StoredHandoff = {
+  project?: string | null;
+  request?: Attempt | null;
+  selection?: { projectId: string; indexes: number[] };
+};
+
+function savedHandoff(key: string): StoredHandoff {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? ((JSON.parse(raw) as StoredHandoff | null) ?? {}) : {};
+  } catch {
+    return {};
+  }
+}
+
+function attemptedVersion(attempt: Attempt | null): number | undefined {
+  if (!attempt) return;
+  try {
+    const [, selection] = JSON.parse(attempt.signature) as [unknown, { materials_version: number }];
+    if (Number.isSafeInteger(selection.materials_version) && selection.materials_version >= 0)
+      return selection.materials_version;
+  } catch {
+    // An unreadable attempt cannot identify the earlier version.
+  }
+}
 
 export function supplierWorkUrl(projectId: string, workId: string): string {
   return (
@@ -46,17 +72,26 @@ export function SupplierWorkHandoff({
   disabled: boolean;
 }) {
   const files = jsonFiles(message);
-  const [projectId, setProjectId] = useState(restrictedProjectId ?? "");
-  const [indexes, setIndexes] = useState(() => files.map((file) => file.index));
+  const storageKey = "cosmora:supplier-handoff:" + chatId + ":" + message.id;
+  const [initial] = useState(() => savedHandoff(storageKey));
+  const [projectId, setProjectId] = useState(() => {
+    const stored = initial.selection?.projectId;
+    return restrictedProjectId ?? (typeof stored === "string" ? stored : "");
+  });
+  const [indexes, setIndexes] = useState(() => {
+    const stored = initial.selection?.indexes;
+    return files
+      .map((file) => file.index)
+      .filter((index) => !Array.isArray(stored) || stored.includes(index));
+  });
   const [materials, setMaterials] = useState<Materials | null>(null);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const newProject = useRef<string | null>(null);
-  const request = useRef<{ signature: string; id: string } | null>(null);
+  const newProject = useRef(initial.project ?? null);
+  const [attempt, setAttempt] = useState(initial.request ?? null);
   const submission = useRef<AbortController | null>(null);
-  const storageKey = "cosmora:supplier-handoff:" + chatId + ":" + message.id;
 
   useEffect(() => () => submission.current?.abort(), []);
 
@@ -93,6 +128,38 @@ export function SupplierWorkHandoff({
     (_, index) => !indexes.includes(index)
   );
   const hasInput = indexes.length > 0 || /^\s*\{/.test(message.content);
+  const selection = (version: number) => ({
+    chat_id: chatId,
+    message_id: message.id,
+    attachment_indexes: indexes.slice().sort((a, b) => a - b),
+    materials_version: version
+  });
+  const signature = (destination: string, version: number) =>
+    JSON.stringify([destination, selection(version)]);
+  const priorVersion = attemptedVersion(attempt);
+  const retryVersion = (destination: string) =>
+    priorVersion !== undefined && attempt?.signature === signature(destination, priorVersion)
+      ? priorVersion
+      : undefined;
+  const pendingVersion = retryVersion(projectId);
+  const remember = (
+    selectedProject = projectId,
+    selectedIndexes = indexes,
+    savedAttempt = attempt
+  ) => {
+    try {
+      sessionStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          project: newProject.current,
+          request: savedAttempt,
+          selection: { projectId: selectedProject, indexes: selectedIndexes }
+        } satisfies StoredHandoff)
+      );
+    } catch {
+      // The current view keeps its selection and retry identity.
+    }
+  };
   const submit = async () => {
     if (lock.current || disabled || !preview || !hasInput) return;
     const controller = new AbortController();
@@ -102,33 +169,10 @@ export function SupplierWorkHandoff({
     setBusy(true);
     setError("");
     try {
-      try {
-        const saved = sessionStorage.getItem(storageKey);
-        if (saved) {
-          const pending = JSON.parse(saved) as {
-            project?: string | null;
-            request?: { signature: string; id: string } | null;
-          };
-          newProject.current ??= pending.project ?? null;
-          request.current ??= pending.request ?? null;
-        }
-      } catch {
-        // The current view can still retry with its in-memory identity.
-      }
-      const rememberAttempt = () => {
-        try {
-          sessionStorage.setItem(
-            storageKey,
-            JSON.stringify({ project: newProject.current, request: request.current })
-          );
-        } catch {
-          // A storage failure does not invalidate the current submission.
-        }
-      };
       let destination = projectId;
       if (!destination) {
         newProject.current ??= crypto.randomUUID();
-        rememberAttempt();
+        remember();
         const response = await fetch("/api/v1/projects/empty", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -143,19 +187,17 @@ export function SupplierWorkHandoff({
         destination = body.project.id;
       }
 
-      const selection = {
-        chat_id: chatId,
-        message_id: message.id,
-        attachment_indexes: indexes.slice().sort((a, b) => a - b),
-        materials_version: preview.version
-      };
-      const signature = JSON.stringify([destination, selection]);
-      if (request.current?.signature !== signature)
-        request.current = { signature, id: crypto.randomUUID() };
-      rememberAttempt();
+      const version = retryVersion(destination) ?? preview.version;
+      const requestSignature = signature(destination, version);
+      const outgoing =
+        attempt?.signature === requestSignature
+          ? attempt
+          : { signature: requestSignature, id: crypto.randomUUID() };
+      setAttempt(outgoing);
+      remember(projectId, indexes, outgoing);
       const body: CreateSupplierWorkHandoff = {
-        ...selection,
-        client_request_id: request.current.id
+        ...selection(version),
+        client_request_id: outgoing.id
       };
       const response = await fetch(
         "/api/v1/projects/" + encodeURIComponent(destination) + "/work/supplier-handoff",
@@ -168,16 +210,22 @@ export function SupplierWorkHandoff({
       );
       const work = (await response.json()) as { id?: string; error?: string };
       if (work.error === "STALE_SUPPLIER_MATERIALS") {
+        setAttempt(null);
+        setProjectId(destination);
+        remember(destination, indexes, null);
         setMaterials(null);
         setRevision((current) => current + 1);
         throw Error(
           "Материалы проекта изменились. Проверьте обновлённые инструкции перед повторным переносом."
         );
       }
-      if (work.error === "INVALID_SUPPLIER_SOURCE")
+      if (work.error === "INVALID_SUPPLIER_SOURCE") {
+        setAttempt(null);
+        remember(projectId, indexes, null);
         throw Error(
           "Выберите входные JSON-файлы со спецификацией и предложениями. Общий ввод — до 8 000 символов."
         );
+      }
       if (!response.ok || !work.id) throw Error("Не удалось перенести сообщение в Koswork.");
       if (!controller.signal.aborted) {
         try {
@@ -213,6 +261,7 @@ export function SupplierWorkHandoff({
             disabled={busy || Boolean(restrictedProjectId)}
             onChange={(event) => {
               setProjectId(event.target.value);
+              remember(event.target.value);
               setMaterials(null);
               setError("");
             }}
@@ -225,10 +274,11 @@ export function SupplierWorkHandoff({
                   {project.title}
                 </option>
               ))}
-            {restrictedProjectId &&
-              !projects.some((project) => project.id === restrictedProjectId) && (
-                <option value={restrictedProjectId}>Проект исходного чата</option>
-              )}
+            {projectId && !projects.some((project) => project.id === projectId) && (
+              <option value={projectId}>
+                {restrictedProjectId ? "Проект исходного чата" : "Сохранённый проект"}
+              </option>
+            )}
           </select>
         </label>
         <details open>
@@ -245,11 +295,11 @@ export function SupplierWorkHandoff({
                   checked={indexes.includes(file.index)}
                   onChange={(event) => {
                     const checked = event.target.checked;
-                    setIndexes((current) =>
-                      checked
-                        ? [...current, file.index]
-                        : current.filter((index) => index !== file.index)
-                    );
+                    const next = checked
+                      ? [...indexes, file.index]
+                      : indexes.filter((index) => index !== file.index);
+                    setIndexes(next);
+                    remember(projectId, next);
                   }}
                 />
                 {file.name}
@@ -264,6 +314,7 @@ export function SupplierWorkHandoff({
           <summary>Инструкции и материалы проекта</summary>
           {preview ? (
             <>
+              <p>Версия материалов проекта {preview.version}.</p>
               <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
                 {preview.instructions || "Сохранённых инструкций нет."}
               </p>
@@ -281,6 +332,9 @@ export function SupplierWorkHandoff({
             выбранные JSON-данные.
           </p>
         </details>
+        {preview && pendingVersion !== undefined && pendingVersion !== preview.version && (
+          <p>При повторе проверяется прежняя отправка с версией материалов {pendingVersion}.</p>
+        )}
         <p>
           Переносится одно сообщение. Другие сообщения, память чата и его разрешения остаются в
           чате.

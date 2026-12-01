@@ -697,9 +697,12 @@ test("reload and lost network recover the same run without duplicate POSTs or me
   const assistantId = before.messages.find((message) => message.role === "assistant")?.id;
   expect(assistantId).toBeTruthy();
   const otherTab = await context.newPage();
+  await otherTab.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+  await otherTab.goto(url);
+  await expect(otherTab.locator("#chat-message-" + accepted.user_message.id)).toBeVisible();
+  await expect(otherTab.locator("#chat-message-" + assistantId)).toContainText("Начало ответа.");
   await otherTab.bringToFront();
   await page.bringToFront();
-  await otherTab.close();
   await page.reload();
   await expect(page.locator(".message.assistant")).toContainText("Начало ответа.");
   await context.setOffline(true);
@@ -719,6 +722,14 @@ test("reload and lost network recover the same run without duplicate POSTs or me
   expect(
     (await page.locator(".message.assistant").innerText()).match(/Начало ответа\./g)
   ).toHaveLength(1);
+  await expect(otherTab.getByRole("status")).toHaveText(/Ответ получен/);
+  await expect(otherTab.locator(".message.user")).toHaveCount(1);
+  await expect(otherTab.locator(".message.assistant")).toHaveCount(1);
+  await expect(otherTab.locator("#chat-message-" + assistantId)).toHaveText(
+    await page.locator("#chat-message-" + assistantId).innerText(),
+    { useInnerText: true }
+  );
+  await otherTab.close();
 });
 
 test("late history and stream cannot affect the newly selected chat", async ({ page }) => {
