@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import type {
   ChatBranchList,
@@ -212,21 +213,64 @@ test("hands two copied files to Koswork, retries after reload and returns to the
   const base = "/api/v1/projects/" + projectId;
   expect(
     (
-      await request.put(base + "/materials", {
-        data: { version: 0, instructions: "Отдельно показать доставку.", attachments: [] }
-      })
-    ).status()
-  ).toBe(200);
-  expect(
-    (
       await request.put(base + "/autonomy-profile", {
         data: { base_level: "A2", overrides: [], expected_version: 1 }
       })
     ).status()
   ).toBe(200);
 
+  const researchStarted = await request.post("/api/v1/research", {
+    data: {
+      project_id: projectId,
+      question: "Какой код указан в архиве лунной станции?",
+      synthesize: true,
+      client_request_id: randomUUID()
+    }
+  });
+  expect(researchStarted.status()).toBe(201);
+  const researchId = ((await researchStarted.json()) as { id: string }).id;
+  const researchPath = "/api/v1/research/" + researchId;
+  await expect
+    .poll(
+      async () =>
+        (
+          (await (await request.get(researchPath)).json()) as {
+            status: string;
+          }
+        ).status
+    )
+    .toBe("completed");
+  const markdown = await (await request.get(researchPath + "/export/md")).text();
+  const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
+  const researchPreview = await request.post(base + "/materials/artifacts/preview", {
+    data: {
+      source: { kind: "research", id: researchId, version: 1, sha256: sha256(markdown) },
+      selection: { kind: "full" }
+    }
+  });
+  expect(researchPreview.status()).toBe(200);
+  const research = (await researchPreview.json()) as {
+    attachment: { name: string; content: string };
+    attachment_sha256: string;
+  };
+  expect(research.attachment.content).toContain("SELENE-047");
+  expect(sha256(research.attachment.content)).toBe(research.attachment_sha256);
+  expect(
+    (
+      await request.put(base + "/materials", {
+        data: {
+          version: 0,
+          instructions: "Отдельно показать доставку.",
+          attachments: [research.attachment]
+        }
+      })
+    ).status()
+  ).toBe(200);
   await page.goto("/");
   const question = "Сверь два документа и выдели расхождения.";
+  const editor = page.getByRole("textbox", { name: "Сообщение Kosmora", exact: true });
+  await expect(editor).toBeEnabled();
+  await editor.fill(question);
   await page.getByLabel("Текстовые файлы и код").setInputFiles([
     {
       name: "requirements.json",
@@ -262,9 +306,16 @@ test("hands two copied files to Koswork, retries after reload and returns to the
       )
     }
   ]);
-  const editor = page.getByRole("textbox", { name: "Сообщение Kosmora", exact: true });
-  await editor.fill(question);
+  const attachments = page.getByRole("list", { name: "Прикреплённые файлы" });
+  await expect(attachments).toContainText("requirements.json");
+  await expect(attachments).toContainText("offers.json");
+  const post = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === "/api/v1/chats" && request.method() === "POST"
+  );
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  expect((await post).postDataJSON()).toMatchObject({
+    attachments: [{ name: "requirements.json" }, { name: "offers.json" }]
+  });
   const fork = page.getByRole("button", { name: "Начать новый чат с этого ответа" });
   await expect(fork).toBeEnabled();
   const originalChat = new URL(page.url()).searchParams.get("chat");
@@ -298,6 +349,9 @@ test("hands two copied files to Koswork, retries after reload and returns to the
     await preview.getByRole("combobox", { name: "Проект" }).selectOption(projectId);
     await expect(preview.getByText(question, { exact: true })).toBeVisible();
     await expect(preview.getByText("Отдельно показать доставку.")).toBeVisible();
+    await expect(
+      preview.getByText("Материалы проекта — " + research.attachment.name + ".")
+    ).toBeVisible();
     await expect(preview.getByRole("checkbox")).toHaveCount(2);
     await expect(preview.getByRole("checkbox", { name: "requirements.json" })).toBeChecked();
     await expect(preview.getByRole("checkbox", { name: "offers.json" })).toBeChecked();
@@ -318,6 +372,52 @@ test("hands two copied files to Koswork, retries after reload and returns to the
   const receipt = page.getByRole("region", { name: "Источники запуска" });
   await expect(receipt).toContainText("requirements.json");
   await expect(receipt).toContainText("offers.json");
+  const workResponse = await request.get(base + "/work/" + workId);
+  expect(workResponse.status()).toBe(200);
+  const acceptedWork = (await workResponse.json()) as {
+    materials: { version: number; attachments: { name: string; content: string }[] };
+  };
+  expect(acceptedWork.materials.version).toBe(1);
+  expect(acceptedWork.materials.attachments).toEqual([research.attachment]);
+  expect(sha256(acceptedWork.materials.attachments[0]!.content)).toBe(research.attachment_sha256);
+  const delivery = page.getByRole("region", { name: "Сдача сравнения поставщиков" });
+  const download = page.waitForEvent("download");
+  await delivery.getByRole("link", { name: "supplier-comparison.csv", exact: true }).click();
+  const downloadedCsv = await readFile(await (await download).path());
+  expect(downloadedCsv.toString()).toContain("00123");
+  const metadataResponse = await request.get(base + "/work/" + workId + "/supplier-delivery");
+  expect(metadataResponse.status()).toBe(200);
+  const metadata = (await metadataResponse.json()) as {
+    files: { name: string; sha256: string; version: number }[];
+  };
+  expect(metadata.files.find((file) => file.name === "supplier-comparison.csv")).toMatchObject({
+    sha256: sha256(downloadedCsv),
+    version: 1
+  });
+  await page.getByRole("button", { name: "Принять результат", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Результат принят владельцем" })
+  ).toBeVisible();
+  await test.info().attach("supplier-comparison.csv", {
+    body: downloadedCsv,
+    contentType: "text/csv"
+  });
+  await test.info().attach("mixed-work-provenance", {
+    body: JSON.stringify(
+      {
+        research: {
+          version: 1,
+          export_sha256: sha256(markdown),
+          attachment_sha256: research.attachment_sha256
+        },
+        result: metadata.files,
+        work_id: workId
+      },
+      null,
+      2
+    ),
+    contentType: "application/json"
+  });
   await page.getByRole("link", { name: "Исходное сообщение Kosmora" }).click();
   await expect(page).toHaveURL(new RegExp("chat=" + forkChat + "&message="));
   await expect(origin).toHaveAttribute("href", originUrl);
