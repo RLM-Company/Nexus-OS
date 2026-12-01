@@ -798,6 +798,18 @@ describe("complete Drive snapshots and restore", () => {
       })
     });
     try {
+      runtime.store.disconnect(owner);
+      const { state: primaryState, proof: primaryProof } = (await post("/connect")).json<{
+        state: string;
+        proof: string;
+      }>();
+      const primaryFinish = await post("/finish", {
+        state: primaryState,
+        proof: primaryProof,
+        code: "owner-code"
+      });
+      expect(primaryFinish.statusCode, primaryFinish.body).toBe(200);
+      expect(primaryFinish.json()).toMatchObject({ state: "connected" });
       const start = await foreignApp.inject({
         method: "POST",
         url: base + "/connect",

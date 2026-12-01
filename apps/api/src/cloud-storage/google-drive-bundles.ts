@@ -155,12 +155,10 @@ export class GoogleDriveBundles {
   workFiles(owner: string) {
     const context = this.drive.context(owner);
     this.drive.readGrant(context);
-    return this.store.workFiles(owner).flatMap((source) => {
-      const archive = this.store.get(owner, source.snapshot_id);
-      return archive.state === "verified" && archive.connection_id === context.connectionId
-        ? [{ ...source, connection_id: context.connectionId }]
-        : [];
-    });
+    return this.store.workFiles(owner, context.connectionId).map((source) => ({
+      ...source,
+      connection_id: context.connectionId
+    }));
   }
   readForWork(owner: string, ref: DriveWorkSourceRef) {
     return this.job(owner, async (context) => {
@@ -171,14 +169,15 @@ export class GoogleDriveBundles {
         this.drive.readGrant(context);
       };
       assertCurrent();
-      const [source] = this.store.workFiles(owner, ref.id);
+      const [source] = this.store.workFiles(owner, context.connectionId, ref.id);
       if (!source) throw new DriveStorageError("BACKUP_NOT_FOUND");
       if (source.source_version !== ref.source_version || source.sha256 !== ref.sha256)
         throw new DriveStorageError("WORK_DRIVE_SOURCE_CHANGED");
       const row = this.store.get(owner, source.snapshot_id);
       if (row.state !== "verified" || row.connection_id !== context.connectionId)
         throw new DriveStorageError("WORK_DRIVE_SOURCE_CHANGED");
-      const payload = await this.readSnapshot(context, row, JSON.parse(row.parts_json));
+      const parts = JSON.parse(row.parts_json) as (string | null)[];
+      const payload = await this.readSnapshot(context, row, parts);
       const file = parseSnapshot(payload).files.find(
         (candidate) =>
           !candidate.encoding &&
