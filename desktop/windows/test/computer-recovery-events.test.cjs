@@ -58,3 +58,29 @@ test("unknown errors are not classified and remain fail-closed", () => {
   assert.equal(classifyDeviceFailure(null), null);
   assert.equal(EVENTS.COMPUTER_WINDOW_CHANGED, "window_changed");
 });
+
+test("a closed target window replans like a window change, not a fatal stop", () => {
+  // Raised by the helper before any input: IsWindow/IsWindowVisible gate on focus.
+  assert.deepEqual(classifyDeviceFailure(Error("COMPUTER_WINDOW_NOT_FOUND")), {
+    kind: "window_changed",
+    reason: "COMPUTER_WINDOW_NOT_FOUND",
+    retryable: true
+  });
+});
+
+test("focus and pointer refusals are typed pre-input events", () => {
+  // Both come from the helper before SendInput (SetForegroundWindow check,
+  // SetCursorPos), so replanning from a fresh observation is always safe.
+  assert.deepEqual(classifyDeviceFailure(Error("COMPUTER_FOCUS_REJECTED")), {
+    kind: "focus_unavailable",
+    reason: "COMPUTER_FOCUS_REJECTED",
+    retryable: true
+  });
+  assert.deepEqual(classifyDeviceFailure({ code: "COMPUTER_POINTER_REJECTED" }), {
+    kind: "pointer_unavailable",
+    reason: "COMPUTER_POINTER_REJECTED",
+    retryable: true
+  });
+  // The genuinely uncertain partial-input error stays fail-closed.
+  assert.equal(classifyDeviceFailure(Error("COMPUTER_INPUT_REJECTED")), null);
+});

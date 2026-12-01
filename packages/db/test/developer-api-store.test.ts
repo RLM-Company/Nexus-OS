@@ -46,6 +46,49 @@ it("replays a task after a lost response without creating a second one", async (
   }
 });
 
+it("isolates idempotency by key, retains legacy requests and never resurrects terminal tasks", async () => {
+  const { db, store } = await setup();
+  try {
+    const input = { goal: "Prepare report", client_request_id: "legacy-client" };
+    const first = store.createTask("owner-a", "key-a", input);
+    db.sqlite
+      .prepare("UPDATE developer_api_tasks SET client_request_id=? WHERE task_id=?")
+      .run(input.client_request_id, first.task_id);
+    expect(store.createTask("owner-a", "key-a", input).task_id).toBe(first.task_id);
+    const second = store.createTask("owner-a", "key-b", input);
+    expect(second.task_id).not.toBe(first.task_id);
+    expect(store.listTasks("owner-a", "key-b").map((t) => t.task_id)).toEqual([second.task_id]);
+    expect(() => store.taskForKey("owner-a", "key-b", first.task_id)).toThrow("TASK_NOT_FOUND");
+    expect(store.getTask("owner-a", first.task_id)).not.toHaveProperty("request_hash");
+    store.setTaskStatus("owner-a", first.task_id, "cancelled");
+    expect(store.setTaskStatus("owner-a", first.task_id, "completed", "result.md").status).toBe(
+      "cancelled"
+    );
+  } finally {
+    db.close();
+  }
+});
+
+it("allows paging past waiting tasks instead of starving later bindings", async () => {
+  const { db, store } = await setup();
+  try {
+    for (let i = 0; i < 101; i++)
+      store.createTask("owner-a", "key-a", {
+        project_id: "project-a",
+        goal: "Prepare report",
+        client_request_id: "client-" + i
+      });
+    const first = store.pendingTaskBindings();
+    const next = store.pendingTaskBindings(first.at(-1)!.task_id);
+    expect(first).toHaveLength(100);
+    expect(next).toHaveLength(1);
+    expect(new Set([...first, ...next].map((t) => t.task_id)).size).toBe(101);
+    expect(store.pendingTaskBindings(next[0]!.task_id)).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
 it("stores webhook subscriptions and deduplicates signed deliveries", async () => {
   const { db, store } = await setup();
   try {

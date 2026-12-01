@@ -39,9 +39,18 @@ export const UsedSourceSchema = Type.Object(
 );
 export type UsedSource = Static<typeof UsedSourceSchema>;
 
+/** Source kinds that may appear in an exclusion record. Superset of UsedSource
+ * kinds: a whole library file can be excluded even though runs only cite
+ * individual chunks of it. */
+export const ExclusionSourceKindSchema = Type.Union([
+  UsedSourceSchema.properties.source_kind,
+  Type.Literal("document_file")
+]);
+export type ExclusionSourceKind = Static<typeof ExclusionSourceKindSchema>;
+
 export const SourceExclusionSchema = Type.Object(
   {
-    source_kind: UsedSourceSchema.properties.source_kind,
+    source_kind: ExclusionSourceKindSchema,
     source_id: id,
     excluded_at: Type.String({ maxLength: 40 }),
     reason: Type.String({ maxLength: 500 })

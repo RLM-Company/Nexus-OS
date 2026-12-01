@@ -208,6 +208,16 @@ export class GoogleDriveStore {
         throw new DriveStorageError("DRIVE_GRANT_CHANGED");
     });
   }
+  /** The stored grant is needed exactly once at disconnect time to revoke it at
+   * Google. Epoch-fenced and server-only, like readGrant. */
+  readGrantForDisconnect(ownerId: string): DriveGrant | null {
+    this.epoch(ownerId);
+    const row = this.db
+      .prepare("SELECT grant_ciphertext FROM kosmora_drive_connections WHERE owner_id=?")
+      .get(ownerId) as { grant_ciphertext: string | null } | undefined;
+    if (!row?.grant_ciphertext || !this.cipher) return null;
+    return this.cipher.open(ownerId, row.grant_ciphertext);
+  }
   disconnect(ownerId: string): void {
     this.transaction(() => {
       this.epoch(ownerId);

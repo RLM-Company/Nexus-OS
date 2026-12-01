@@ -171,12 +171,34 @@ export class GoogleDriveConnection {
         this.#pending.delete(key);
       }
   }
-  async disconnect(ownerId: string) {
+  /** Provider-side revocation of the stored grant, best-effort: a failed or
+   * lost remote revoke never blocks the local disconnect and is reported
+   * through disconnect's result instead of being swallowed. */
+  private async revokeRemoteGrant(ownerId: string): Promise<boolean> {
+    const grant = this.store.readGrantForDisconnect(ownerId);
+    if (!grant) return false;
+    try {
+      const response = await this.request("https://oauth2.googleapis.com/revoke", {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token: grant.accessToken })
+      });
+      await response.body?.cancel();
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+  async disconnect(ownerId: string): Promise<{ remote_revoked: boolean }> {
+    const remoteRevoked = await this.revokeRemoteGrant(ownerId);
     this.cancelOwner(ownerId);
     await Promise.all([
       this.backups.disconnect(ownerId),
       this.#finishing.get(ownerId)?.catch(() => {})
     ]);
+    return { remote_revoked: remoteRevoked };
   }
   async quiesce(ownerId: string) {
     this.#blocked.add(ownerId);

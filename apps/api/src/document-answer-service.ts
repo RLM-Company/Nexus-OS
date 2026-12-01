@@ -143,11 +143,16 @@ export class DocumentAnswerService {
     ownerId: string,
     question: string,
     fileIds: string[],
-    mode: "search" | "deep" = "search"
+    mode: "search" | "deep" = "search",
+    /** Project-level exclusions for whole library files. Applied BEFORE any
+     * extraction: an excluded file is rejected even when named explicitly. */
+    excludedFileIds: readonly string[] = []
   ): Promise<DocumentAnswer> {
     this.assertAvailable();
     if (this.quiesced.has(ownerId)) throw new DocumentAnswerError("QUIESCED");
     const distinct = [...new Set(fileIds)];
+    const excluded = new Set(excludedFileIds);
+    if (distinct.some((id) => excluded.has(id))) throw new DocumentAnswerError("SOURCE_EXCLUDED");
     if (
       question.trim().length < 2 ||
       question.length > 500 ||
@@ -186,7 +191,9 @@ export class DocumentAnswerService {
       void this.execute(run);
       return this.store.get(projectId, ownerId, run.id)!;
     }
-    const rows = this.library.search(projectId, ownerId, libraryTerms(question), distinct);
+    const rows = this.library
+      .search(projectId, ownerId, libraryTerms(question), distinct)
+      .filter((hit) => !excluded.has(hit.file_id));
     const sources: AnswerSource[] = rankLibraryChunks(rows, question).map((hit, i) => ({
       ref: `S${i + 1}`,
       chunk_id: hit.chunk_id,

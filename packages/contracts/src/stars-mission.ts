@@ -141,6 +141,16 @@ export const StarsMissionEventSchema = Type.Union([
   ),
   Type.Object(
     {
+      type: Type.Literal("resolve"),
+      actor: EntityIdSchema,
+      decision: Type.String({ minLength: 1, maxLength: 2000 }),
+      chosen_from: Type.Optional(EntityIdSchema),
+      ...versioned
+    },
+    { additionalProperties: false }
+  ),
+  Type.Object(
+    {
       type: Type.Literal("accept"),
       actor: EntityIdSchema,
       ...versioned

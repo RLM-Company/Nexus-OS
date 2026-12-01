@@ -1,0 +1,8 @@
+{"at":"2026-11-29T00:15:46.719Z","event":"check","name":"01 two accounts connect independently with minimal access","status":"pass","detail":"gmail connections for owner-a and owner-b; identities verified"}
+{"at":"2026-11-29T00:15:46.727Z","event":"check","name":"02 refuses a foreign owner on operations and journal","status":"pass","detail":"owner-b cannot see or execute owner-a operations"}
+{"at":"2026-11-29T00:15:46.731Z","event":"check","name":"03 mail sends only to the designated test recipient","status":"pass","detail":"draft created, sent once to designated recipient, replay is idempotent"}
+{"at":"2026-11-29T00:15:46.743Z","event":"check","name":"04 calendar event with readback and verified correction","status":"pass","detail":"event created, read back, corrected and re-verified"}
+{"at":"2026-11-29T00:15:46.746Z","event":"check","name":"05 expired access refreshes transparently","status":"pass","detail":"expired grant refreshed at the token endpoint, read succeeded"}
+{"at":"2026-11-29T00:15:46.747Z","event":"check","name":"07 secrets never appear in rows, journal or views","status":"pass","detail":"ciphertext-only at rest; views and journal are secret-free"}
+{"at":"2026-11-29T00:15:46.750Z","event":"check","name":"06 revoke during an operation stops it honestly","status":"pass","detail":"disconnect revoked at Google mid-operation; nothing leaked"}
+{"at":"2026-11-29T00:15:48.082Z","event":"check","name":"08 operation events route to the existing automation inbox contract","status":"pass","detail":"connector events use source google-gmail/google-calendar into automation_event_inbox"}

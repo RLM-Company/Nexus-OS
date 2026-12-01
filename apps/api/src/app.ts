@@ -1,4 +1,4 @@
-import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; // Harness 2 wiring (2 lines)
+﻿import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; // Harness 2 wiring (2 lines)
 import { registerDocumentWorkspaceRoutes } from "./document-workspace-routes.js";
 import { registerGithubIssueRoutes } from "./github-issue-routes.js";
 import type { ContextMemoryRanker } from "@cosmora/contracts";
@@ -12,7 +12,9 @@ import { ComputerControlService } from "./computer-control/service.js";
 import { registerComputerControlRoutes } from "./computer-control/routes.js";
 import { registerApexRoutes } from "./apex-routes.js";
 import { registerConnectorRoutes } from "./connector-routes.js";
-import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
+import type { ServiceConnection } from "./service-integrations.js";
+import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
+import type { ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
 import { registerProjectKnowledgeRoutes } from "./project-knowledge-routes.js";
 import { registerProjectAutomationRoutes } from "./project-automation-routes.js";
@@ -190,11 +192,12 @@ import {
 } from "./identity.js";
 import { EmergencyStopActivatedError, RuntimeMetrics } from "./operations.js";
 import type { DemoManagerCoordinator } from "./demo-manager-coordinator.js";
-import type { ManagerWorkStore, StarsMissionStore, StarsOrgStore } from "@cosmora/db";
+import type { ManagerWorkStore, StarsMissionStore, StarsOrgStore, MeetingStore } from "@cosmora/db";
 import { registerArtifactContextRoutes } from "./artifact-context-routes.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { registerManagerWorkRoutes } from "./manager-work-routes.js";
 import { registerStarsMissionRoutes } from "./stars-mission-routes.js";
+import { registerMeetingRoutes } from "./meeting-routes.js";
 import { registerIntelligenceGraphWorkspaceRoutes } from "./intelligence-graph-workspace-routes.js";
 import type { IntelligenceGraphWorkspaceService } from "@cosmora/core";
 import {
@@ -249,18 +252,16 @@ import { registerCanvasRoutes } from "./canvas/canvas-routes.js";
 import type { CanvasArtifactStore } from "@cosmora/db";
 import type { MediaService } from "./media/media-service.js";
 
-import type { ServiceConnection } from "./service-integrations.js";
-import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
-
 export interface AppDependencies {
-  serviceAccounts?: ServiceAccounts;
-  serviceConnections?: readonly ServiceConnection[];
   mcpDiscovery?: McpDiscovery | undefined;
   indexedRecall?: IndexedMemoryRecall | undefined;
   semanticRanker?: ContextMemoryRanker | undefined;
   googleDrive?: GoogleDriveRuntime;
   /** Owner-approved HTTP connector transport; injected by the server, never from descriptors. */
   httpConnectorTransport?: ConnectorTransport;
+  serviceConnections?: ServiceConnection[];
+  serviceAccounts?: ServiceAccounts;
+  serviceToolsCreated?: ServiceToolAccess;
   /** Fixture-only Calendar/Mail transports for controlled test contours. */
   fixtureServiceAdapters?: {
     transports: Record<string, ConnectorTransport>;
@@ -296,6 +297,7 @@ export interface AppDependencies {
   managerWorkStore?: ManagerWorkStore;
   starsMissionStore?: StarsMissionStore;
   starsOrgStore?: StarsOrgStore;
+  meetingStore?: MeetingStore;
   projectAutomationStore?: ProjectAutomationStore;
   payStore?: PayStore;
   payGateway?: PayGateway;
@@ -311,7 +313,6 @@ export interface AppDependencies {
   agentTeamStore?: AgentTeamStore;
   agentTeamRunStore?: AgentTeamRunStore;
   modelGateway?: ModelGateway;
-  serviceToolsCreated?: (tools: ServiceToolAccess) => void;
   developerApiStore?: DeveloperApiStore;
   chat?: ChatService;
   manager?: ManagerService;
@@ -902,7 +903,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     identityFor
   );
   registerRuntimeClockRoutes(app, dependencies.runtimeClock ?? new RuntimeClock());
-  const serviceTools = registerConnectorRoutes(
+  registerConnectorRoutes(
     app,
     dependencies.policyStore,
     "owner",
@@ -918,11 +919,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.googleDrive,
     dependencies.httpConnectorTransport,
     dependencies.githubIntegration,
-    dependencies.fixtureServiceAdapters,
-    dependencies.serviceConnections,
-    dependencies.serviceAccounts
+    dependencies.fixtureServiceAdapters
   );
-  dependencies.serviceToolsCreated?.(serviceTools);
   if (dependencies.projectStore) registerApexRoutes(app, dependencies.projectStore, identityFor);
   if (dependencies.payStore)
     registerPayRoutes(app, {
@@ -1602,6 +1600,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       identityFor
     });
 
+  if (dependencies.meetingStore)
+    registerMeetingRoutes({
+      app,
+      store: dependencies.meetingStore,
+      identityFor
+    });
+
   if (dependencies.computerControl?.enabled) {
     if (
       !dependencies.accountStore ||
@@ -1667,7 +1672,6 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       identityFor
     );
     registerGeneralChatRoutes({
-      serviceTools,
       app,
       store: dependencies.generalChatStore,
       modelGateway: dependencies.modelGateway,
@@ -3666,12 +3670,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
             materials: store.getMaterialsForRun(run.id, ownerId),
             messages: conversation
           });
-          for await (const event of streamWithServices(
-            modelGateway,
-            modelRequest,
-            serviceTools.forChat(ownerId, run.project_id),
-            controller.signal
-          )) {
+          for await (const event of modelGateway.stream(modelRequest, controller.signal)) {
             if (event.type === "route.selected") {
               runtimeMetrics.routeSelected();
               app.log.info(
@@ -3742,28 +3741,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
                 }
               });
             } else if (event.type === "response.completed") {
-              if (event.finishReason === "tool_calls") {
-                if (
-                  !store.commitModelTurn(run.id, ownerId, event.model, event.usage, {
-                    attempt: event.route.attempt,
-                    calculatedCost: event.calculatedCost
-                  })
-                )
-                  throw new GatewayRunError(
-                    "INTERRUPTED",
-                    "integrations",
-                    "Run is no longer active",
-                    false
-                  );
-                const hold = accountHolds.get(event.route.attempt);
-                if (hold)
-                  dependencies.accountStore?.completeReservation(
-                    hold,
-                    "main",
-                    event.usage.inputTokens,
-                    event.usage.outputTokens
-                  );
-              } else completed = event;
+              completed = event;
             }
           }
           if (!completed) {

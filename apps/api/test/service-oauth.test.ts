@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+﻿import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import {
@@ -34,7 +34,7 @@ import { GeneralChatRuntimeStore } from "../src/general-chat-runtime-store.js";
 import { GeneralChatBackgroundRunCoordinator } from "../src/general-chat-background-run-coordinator.js";
 import { AccountStore } from "../src/account-settings/account-store.js";
 import { RuntimeMetrics } from "../src/operations.js";
-import type { ServiceToolAccess } from "../src/integrations/chat-tools.js";
+import type { ServiceToolAccess, ProjectServiceTool } from "../src/integrations/chat-tools.js";
 const origin = "https://kosmora.example",
   owner = "local-owner",
   identity = LOCAL_DEVELOPMENT_IDENTITY;
@@ -632,9 +632,6 @@ it.each([
       accountStore: account,
       runtimeMetrics: metrics,
       generalChatRunExecutionMode: execution,
-      serviceToolsCreated: (tools) => {
-        access = tools;
-      }
     });
     const coordinator = new GeneralChatBackgroundRunCoordinator({
       store: chats,
@@ -685,3 +682,4 @@ it.each([
     }
   }
 );
+

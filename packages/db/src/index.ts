@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+﻿import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -179,8 +179,14 @@ export * from "./project-automation-store.js";
 export * from "./project-correction-rule-store.js";
 export * from "./scheduled-dispatch-store.js";
 export * from "./pay-store.js";
+export * from "./meeting-store.js";
 
 export {
   upgradeAccountProfileColumns,
   upgradeAccountTaskDecomposition
 } from "./account-profile-upgrade.js";
+
+
+
+
+

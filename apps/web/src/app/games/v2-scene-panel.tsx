@@ -1,7 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { parseGameProjectV2 } from "@cosmora/contracts/game-project-v2";
 import { applyV2FieldEdit, readV2Editable } from "./game-project-v2-edits";
+import { importObjModel } from "./game-model-import";
 import styles from "./game-source.module.css";
 
 /** Compact settings form for the right workspace panel of a v2 game project. */
@@ -19,6 +21,8 @@ export function V2ScenePanel({
   const [sceneId, setSceneId] = useState("");
   const [assetName, setAssetName] = useState("");
   const [assetData, setAssetData] = useState("");
+  const [modelError, setModelError] = useState("");
+  const [importing, setImporting] = useState(false);
   if (!editable.ok) return null;
   const { title, launch, scenes, transform, render, modelName, assets } = editable;
   const current = scenes.find((scene) => scene.id === sceneId) ?? scenes[0];
@@ -118,6 +122,56 @@ export function V2ScenePanel({
           </label>
         </div>
       )}
+      <div>
+        <p>Модель OBJ для 3D-сцены</p>
+        <label>
+          Импортировать модель (.obj)
+          <input
+            type="file"
+            accept=".obj"
+            aria-label="Импортировать OBJ-модель"
+            disabled={disabled || importing}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (!file) return;
+              setImporting(true);
+              setModelError("");
+              void (async () => {
+                try {
+                  if (file.size > 131072) throw Error("MODEL_SIZE_REJECTED");
+                  const bytes = new Uint8Array(await file.arrayBuffer());
+                  const model = importObjModel(file.name, bytes);
+                  const project = parseGameProjectV2(content);
+                  const json = JSON.stringify({ ...project, model }, null, 2);
+                  parseGameProjectV2(json);
+                  setError("");
+                  onChange(json);
+                } catch (cause) {
+                  const reason = cause instanceof Error ? cause.message : "MODEL_REJECTED";
+                  setModelError(
+                    "Модель отклонена: " +
+                      (reason === "MODEL_NAME_REJECTED"
+                        ? "нужен файл .obj с простым именем"
+                        : reason === "MODEL_SIZE_REJECTED"
+                          ? "размер больше 128 КиБ"
+                          : reason === "MODEL_ENCODING_REJECTED"
+                            ? "не UTF-8 или двоичные данные"
+                            : reason === "MODEL_LIMIT_REJECTED"
+                              ? "больше 4096 граней"
+                              : reason === "MODEL_CONTENT_REJECTED"
+                                ? "неподдерживаемая геометрия (нужны v и треугольные f)"
+                                : "неизвестная причина")
+                  );
+                } finally {
+                  setImporting(false);
+                }
+              })();
+            }}
+          />
+        </label>
+        {modelError && <p role="alert">{modelError}</p>}
+      </div>
       {transform && modelName && (
         <div>
           <p>Модель {modelName}: исходные вершины сохраняются.</p>

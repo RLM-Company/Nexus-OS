@@ -234,9 +234,19 @@ export class AutomationRunner {
     if (!claimed) throw new AutomationRunError("RUN_NOT_CLAIMABLE");
     const trigger = this.options.store.getTrigger(owner, claimed.trigger_id);
     if (!trigger) throw new AutomationRunError("TRIGGER_NOT_FOUND");
+    // A run with a persisted plan continues it: a restarted process must resume
+    // the same DAG (completed steps stay completed), never create a duplicate.
+    if (claimed.dag_id) {
+      const resumed = this.resume(owner, claimed, actor);
+      if (resumed) return resumed;
+    }
     const definition = this.definitionFor(trigger);
     const confirmationPoints = definition.confirmations ?? [];
-    if (confirmationPoints.length > 0 && claimed.status === "claimed") {
+    if (
+      confirmationPoints.length > 0 &&
+      claimed.status === "claimed" &&
+      !claimed.external_action_id
+    ) {
       const first = confirmationPoints[0]!;
       const updated = this.options.store.transition(owner, runId, claimed.version, {
         status: "awaiting_confirmation",
@@ -249,6 +259,62 @@ export class AutomationRunner {
       return { run: updated, dagId: null, dispatched: false };
     }
     return this.launch(owner, claimed, trigger, definition, actor);
+  }
+
+  /** Continue an existing plan bound to a claimed run. Returns null only when
+   * the persisted plan cannot be found (orphaned id) so a fresh launch can run. */
+  private resume(owner: string, run: AutomationRun, actor: string): StartResult | null {
+    const graph = run.dag_id ? this.options.coordinator.dag.get(run.dag_id, owner) : null;
+    if (!graph) return null;
+    if (graph.mode === "cancelled")
+      return {
+        run: this.options.store.transition(owner, run.id, run.version, {
+          status: "cancelled",
+          reason: "Work plan cancelled",
+          leaseOwner: null,
+          leaseExpiresAt: null,
+          actor
+        }),
+        dagId: graph.id,
+        dispatched: false
+      };
+    const execution = graph.execution;
+    if (execution?.status === "stopped") {
+      const reconciled = this.reconcile(owner, run.id, actor);
+      return { run: reconciled, dagId: graph.id, dispatched: false };
+    }
+    if (execution && execution.status !== "paused") {
+      // Plan is already armed and driven by the coordinator timer; only the
+      // automation run state (fresh lease from claim) needs restoring.
+      const launched = this.options.store.transition(owner, run.id, run.version, {
+        status: "running",
+        reason: "Resumed existing work plan",
+        actor
+      });
+      return { run: launched, dagId: graph.id, dispatched: false };
+    }
+    if (execution && execution.reason !== "RESTART_REQUIRES_RESUME") {
+      // Owner/emergency pause: release the claim and wait; the next tick
+      // retries without spending, never bypassing the block.
+      const queued = this.options.store.transition(owner, run.id, run.version, {
+        status: "queued",
+        reason: `Plan paused: ${execution.reason ?? "PROJECT_PAUSED"}`,
+        leaseOwner: null,
+        leaseExpiresAt: null,
+        actor
+      });
+      return { run: queued, dagId: graph.id, dispatched: false };
+    }
+    // RESTART_REQUIRES_RESUME or an unarmed plan: the automation system is the
+    // explicit continuation. run_plan keeps completed steps and never re-arms
+    // billable stages silently — the scheduler owns this decision.
+    this.armPlan(owner, graph);
+    const launched = this.options.store.transition(owner, run.id, run.version, {
+      status: "running",
+      reason: "Resumed after restart with explicit plan continuation",
+      actor
+    });
+    return { run: launched, dagId: graph.id, dispatched: false };
   }
 
   private launch(
@@ -290,6 +356,7 @@ export class AutomationRunner {
           "Automation: immutably bound procedure version and inputs"
         )
       : graph;
+    this.armPlan(owner, graph);
     const launched = this.options.store.transition(owner, run.id, run.version, {
       status: "running",
       reason: "Work plan created",
@@ -297,6 +364,22 @@ export class AutomationRunner {
       actor
     });
     return { run: launched, dagId: graph.id, dispatched: false };
+  }
+
+  /** Arm a plan through the canonical paid-operation gate (same as an owner
+   * pressing start with acknowledged cost): the coordinator timer then executes
+   * remaining nodes within the shared concurrency cap. Completed steps persist. */
+  private armPlan(
+    owner: string,
+    graph: { id: string; version: number; nodes: { length: number } }
+  ): void {
+    const armed = this.options.coordinator.dag.control(graph.id, owner, {
+      version: graph.version,
+      action: "run_plan",
+      acknowledge_cost: true,
+      max_model_requests: Math.min(96, Math.max(3, graph.nodes.length * 3))
+    });
+    void armed;
   }
 
   /** Owner approval for a confirmation gate. Approval records an external
@@ -447,6 +530,14 @@ export class AutomationRunner {
       return this.options.store.transition(owner, run.id, run.version, {
         status: "cancelled",
         reason: "Work plan cancelled",
+        actor
+      });
+    if (graph.execution?.status === "stopped")
+      return this.options.store.transition(owner, run.id, run.version, {
+        status: "failed",
+        reason: "Work plan stopped; saved results remain available",
+        errorCode: "WORK_PLAN_STOPPED",
+        errorReason: graph.execution.reason ?? "STOPPED",
         actor
       });
     if (allCompleted && allPresent && literal.length > 0)

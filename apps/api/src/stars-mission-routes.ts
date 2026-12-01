@@ -204,7 +204,7 @@ export function registerStarsMissionRoutes({
             plan
           };
         try {
-          const graph = dag.create(owner, owner, owner, {
+          const graph = dag.create(request.body.project_id, owner, owner, {
             client_request_id: `stars-delegation:${mission.id}:${plan.mission_version}:${plan.composition_version}`,
             title:
               typeof mission.goal === "string" && mission.goal ? mission.goal : "Stars mission",
