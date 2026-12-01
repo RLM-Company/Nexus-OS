@@ -723,8 +723,19 @@ test("preserves a dated Research snapshot alongside chat files through Work acce
     await expect(preview.getByRole("checkbox")).toHaveCount(2);
     await expect(preview.getByRole("checkbox", { name: "requirements.json" })).toBeChecked();
     await expect(preview.getByRole("checkbox", { name: "offers.json" })).toBeChecked();
+    await expect(
+      preview.getByRole("link", { name: "Ответ, из которого начат чат" })
+    ).toHaveAttribute("href", originUrl);
+    await expect(
+      preview.getByRole("list", { name: "Файлы версии материалов проекта" })
+    ).toContainText(research.attachment_sha256);
+    const inputHashes = preview
+      .getByRole("list", { name: "Выбранные вложения сообщения" })
+      .locator("code");
+    await expect(inputHashes).toHaveCount(2);
+    return inputHashes.allTextContents();
   };
-  await openPreview();
+  const hashes = await openPreview();
   const create = preview.getByRole("button", { name: "Создать задачу сравнения" });
   await create.click();
   await expect(preview.getByRole("alert")).toContainText("Ответ не получен.");
@@ -744,7 +755,9 @@ test("preserves a dated Research snapshot alongside chat files through Work acce
   expect(workResponse.status()).toBe(200);
   const acceptedWork = (await workResponse.json()) as {
     materials: { version: number; attachments: { name: string; content: string }[] };
+    supplier_handoff: { inputs: { name: string; sha256: string }[] };
   };
+  expect(acceptedWork.supplier_handoff.inputs.map((file) => file.sha256)).toEqual(hashes);
   expect(acceptedWork.materials.version).toBe(1);
   expect(acceptedWork.materials.attachments).toEqual([research.attachment]);
   expect(sha256(acceptedWork.materials.attachments[0]!.content)).toBe(research.attachment_sha256);
