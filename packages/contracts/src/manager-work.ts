@@ -150,6 +150,19 @@ export const CreateSupplierWorkHandoffSchema = Type.Object(
       uniqueItems: true
     }),
     materials_version: Type.Integer({ minimum: 0 }),
+    pdf_sources: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            file_id: EntityIdSchema,
+            version: Type.String({ minLength: 1, maxLength: 40 }),
+            sha256: Type.String({ pattern: "^[a-f0-9]{64}$" })
+          },
+          { additionalProperties: false }
+        ),
+        { minItems: 1, maxItems: 4 }
+      )
+    ),
     office_documents: Type.Optional(
       Type.Array(
         Type.Object(
@@ -182,6 +195,7 @@ export interface SupplierDocumentEvidence {
     name: string;
     sha256: string;
     bytes: number;
+    coverage?: { pages: number | null; indexed_pages: number; chunks: number };
   }[];
   fields: {
     source_id: string;

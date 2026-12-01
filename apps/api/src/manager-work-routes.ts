@@ -15,6 +15,7 @@ import {
 } from "@cosmora/contracts";
 import {
   ManagerWorkConflict,
+  type DocumentLibraryStore,
   type GeneralChatStore,
   type ManagerWorkStore,
   type ProjectStore,
@@ -29,6 +30,7 @@ export function registerManagerWorkRoutes(options: {
   store: ManagerWorkStore;
   chats?: GeneralChatStore;
   drive?: GoogleDriveBundles;
+  library?: DocumentLibraryStore;
   projects: ProjectStore;
   coordinator: ManagerWorkCoordinator;
   identityFor: (request: FastifyRequest) => IdentityContext;
@@ -48,8 +50,7 @@ export function registerManagerWorkRoutes(options: {
   registerProjectMemoryRoutes({ app, memory: store.memory, projects, identityFor });
   registerWorkRuntimeRoutes({ app, store, projects, identityFor });
   registerSupplierWorkDelivery(options);
-  if (options.chats)
-    registerSupplierWorkHandoff({ app, store, projects, identityFor, chats: options.chats });
+  if (options.chats) registerSupplierWorkHandoff({ ...options, chats: options.chats });
   const base = "/api/v1/projects/:projectId/work";
   const params = Type.Object(
     {
