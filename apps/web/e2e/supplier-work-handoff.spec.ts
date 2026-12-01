@@ -382,13 +382,11 @@ test("reviewing a rejected new-project handoff reuses the project and reloads it
 }) => {
   await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
   await page.goto("/?mode=kosmora");
-  await page
-    .getByRole("textbox", { name: "Сообщение Kosmora" })
-    .fill(
-      JSON.stringify({
-        requirements: [{ itemId: "00123", label: "Крепёж", quantity: 10, unit: "шт" }]
-      })
-    );
+  await page.getByRole("textbox", { name: "Сообщение Kosmora" }).fill(
+    JSON.stringify({
+      requirements: [{ itemId: "00123", label: "Крепёж", quantity: 10, unit: "шт" }]
+    })
+  );
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
 
   let projectId: string | undefined;
