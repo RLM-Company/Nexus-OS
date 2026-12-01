@@ -11,6 +11,7 @@ export function CodePatchEditor(props: {
   proposalHash: string;
   initialDiff: string;
   disabled: boolean;
+  isCurrent: () => boolean;
   onDirty: () => Promise<void>;
   onDraftChange?: (dirty: boolean) => void;
   onApply: (preview: CodePatchPreview) => void;
@@ -32,7 +33,7 @@ export function CodePatchEditor(props: {
     setError(null);
     try {
       await props.onDirty();
-      if (version.current !== captured) return;
+      if (version.current !== captured || !props.isCurrent()) return;
       const result = await codePatchRequest<CodePatchPreview>(
         props.project,
         `/${encodeURIComponent(props.id)}/preview-diff`,
@@ -43,12 +44,16 @@ export function CodePatchEditor(props: {
           diff: text
         }
       );
-      if (version.current !== captured) return;
+      if (version.current !== captured || !props.isCurrent()) return;
+      if (result.baseSha !== props.baseSha || result.snapshotDigest !== props.snapshotDigest)
+        throw new Error(
+          "Ответ проверки относится к другому снимку. Загрузите актуальное предложение."
+        );
       setText(result.normalizedDiff);
       setPreview(result);
       props.onApply(result);
     } catch (e) {
-      if (version.current === captured)
+      if (version.current === captured && props.isCurrent())
         setError(e instanceof Error ? e.message : "Патч не подтверждён.");
     } finally {
       setBusy(false);
