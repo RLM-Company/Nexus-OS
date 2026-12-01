@@ -200,7 +200,7 @@ for (const withPdf of [false, true]) {
     }
     await expect(result.getByRole("link", { name: "Исходное сообщение Kosmora" })).toHaveAttribute(
       "href",
-      sourceUrl
+      `${sourceUrl}&work=${id}&work_project=${projectId}`
     );
 
     const workPath = project + "/work/" + id;
@@ -298,7 +298,9 @@ for (const withPdf of [false, true]) {
         version: number;
       };
       const [browserAcceptance, competingAcceptance] = await Promise.all([
-        tab.waitForResponse((response) => new URL(response.url()).pathname === delivery + "/accept"),
+        tab.waitForResponse(
+          (response) => new URL(response.url()).pathname === delivery + "/accept"
+        ),
         member.request.post(delivery + "/accept", { data: { expected_version: version } }),
         shared.getByRole("button", { name: "Принять результат", exact: true }).click()
       ]);

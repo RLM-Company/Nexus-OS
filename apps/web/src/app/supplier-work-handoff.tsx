@@ -1,8 +1,18 @@
 "use client";
 
-import type { ChatBranchList, CreateSupplierWorkHandoff } from "@cosmora/contracts";
+import type { ChatBranchList, CreateSupplierWorkHandoff, ManagerWork } from "@cosmora/contracts";
 import type { ChatAttachment, ChatTextAttachment } from "@cosmora/contracts/chat-attachments";
 import { useEffect, useRef, useState } from "react";
+import {
+  clearAcceptedSupplierOfficeDraft,
+  loadSupplierOfficeDraft,
+  readSupplierOfficeFile,
+  saveSupplierOfficeDraft,
+  SUPPLIER_OFFICE_FILE_LIMIT,
+  supplierFileHash,
+  type SupplierOfficeDraft
+} from "./supplier-office-draft";
+import { SupplierPdfPicker, type SupplierPdfSelection } from "./supplier-pdf-selection";
 
 type Materials = {
   project_id: string;
@@ -13,10 +23,12 @@ type Materials = {
 type Source = { id: string; content: string; attachments?: ChatAttachment[] };
 type ProjectChoice = { id: string; title: string };
 type Attempt = { signature: string; id: string };
+type PdfDraft = { projectId: string; files: SupplierPdfSelection[] };
 type StoredHandoff = {
   project?: string | null;
   request?: Attempt | null;
   selection?: { projectId: string; indexes: number[] };
+  pdf?: PdfDraft | null;
 };
 
 function savedHandoff(key: string): StoredHandoff {
@@ -58,10 +70,7 @@ function FileFingerprint({ content }: { content: string }) {
     let active = true;
     const digest = async () => {
       try {
-        const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
-        const hash = Array.from(new Uint8Array(bytes), (byte) =>
-          byte.toString(16).padStart(2, "0")
-        ).join("");
+        const hash = await supplierFileHash(new TextEncoder().encode(content));
         if (active) setResult({ content, hash });
       } catch {
         if (active) setResult({ content, hash: null });
@@ -91,6 +100,7 @@ export function SupplierWorkHandoff({
   message,
   projects,
   restrictedProjectId,
+  ownerScope,
   onClose,
   disabled
 }: {
@@ -98,11 +108,13 @@ export function SupplierWorkHandoff({
   message: Source;
   projects: ProjectChoice[];
   restrictedProjectId: string | null;
+  ownerScope: string | null;
   onClose: () => void;
   disabled: boolean;
 }) {
   const files = jsonFiles(message);
   const storageKey = "cosmora:supplier-handoff:" + chatId + ":" + message.id;
+  const officeDraftKey = ownerScope ? `${ownerScope}:${chatId}:${message.id}` : null;
   const [initial] = useState(() => savedHandoff(storageKey));
   const [projectId, setProjectId] = useState(() => {
     const stored = initial.selection?.projectId;
@@ -119,12 +131,35 @@ export function SupplierWorkHandoff({
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [officeDraft, setOfficeDraft] = useState<SupplierOfficeDraft[]>([]);
+  const [officeReady, setOfficeReady] = useState(!officeDraftKey);
+  const [officeBusy, setOfficeBusy] = useState(false);
+  const [pdfDraft, setPdfDraft] = useState(initial.pdf ?? null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [offlineNotice, setOfflineNotice] = useState("");
   const lock = useRef(false);
   const newProject = useRef(initial.project ?? null);
   const [attempt, setAttempt] = useState(initial.request ?? null);
   const submission = useRef<AbortController | null>(null);
 
   useEffect(() => () => submission.current?.abort(), []);
+  useEffect(() => {
+    if (!officeDraftKey) return;
+    let active = true;
+    void loadSupplierOfficeDraft(officeDraftKey)
+      .then((draft) => {
+        if (active) setOfficeDraft(draft);
+      })
+      .catch(() => {
+        if (active) setOfflineNotice("Черновик оригиналов не удалось прочитать в этом браузере.");
+      })
+      .finally(() => {
+        if (active) setOfficeReady(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [officeDraftKey]);
   useEffect(() => {
     const controller = new AbortController();
     void fetch(`/api/v1/chats/${encodeURIComponent(chatId)}/branches`, {
@@ -172,7 +207,9 @@ export function SupplierWorkHandoff({
   const excludedAttachments = (message.attachments ?? []).filter(
     (_, index) => !indexes.includes(index)
   );
-  const hasInput = indexes.length > 0 || /^\s*\{/.test(message.content);
+  const hasInput = indexes.length > 0 || officeDraft.length > 0 || /^\s*\{/.test(message.content);
+  const pdfFiles = pdfDraft?.projectId === projectId ? pdfDraft.files : [];
+  const pdfSources = pdfFiles.map(({ file_id, version, sha256 }) => ({ file_id, version, sha256 }));
   const selection = (version: number) => ({
     chat_id: chatId,
     message_id: message.id,
@@ -180,7 +217,12 @@ export function SupplierWorkHandoff({
     materials_version: version
   });
   const signature = (destination: string, version: number) =>
-    JSON.stringify([destination, selection(version)]);
+    JSON.stringify([
+      destination,
+      selection(version),
+      ...(officeDraft.length > 0 ? [officeDraft.map(({ name, sha256 }) => [name, sha256])] : []),
+      ...(pdfSources.length > 0 ? [{ pdfSources }] : [])
+    ]);
   const priorVersion = attemptedVersion(attempt);
   const retryVersion = (destination: string) =>
     priorVersion !== undefined && attempt?.signature === signature(destination, priorVersion)
@@ -192,7 +234,8 @@ export function SupplierWorkHandoff({
   const remember = (
     selectedProject = projectId,
     selectedIndexes = indexes,
-    savedAttempt = attempt
+    savedAttempt = attempt,
+    savedPdf = pdfDraft
   ) => {
     try {
       sessionStorage.setItem(
@@ -200,15 +243,39 @@ export function SupplierWorkHandoff({
         JSON.stringify({
           project: newProject.current,
           request: savedAttempt,
-          selection: { projectId: selectedProject, indexes: selectedIndexes }
+          selection: { projectId: selectedProject, indexes: selectedIndexes },
+          pdf: savedPdf
         } satisfies StoredHandoff)
       );
     } catch {
       // The current view keeps its selection and retry identity.
     }
   };
+  const setOfficeFiles = async (
+    read: () => SupplierOfficeDraft[] | Promise<SupplierOfficeDraft[]>
+  ) => {
+    setOfficeBusy(true);
+    setError("");
+    try {
+      const selected = await read();
+      setOfficeDraft(selected);
+      setOfflineNotice("");
+      if (officeDraftKey) {
+        await saveSupplierOfficeDraft(officeDraftKey, selected).catch(() => {
+          setOfflineNotice("Черновик оригиналов доступен, пока эта форма открыта.");
+        });
+      } else if (selected.length > 0) {
+        setOfflineNotice("Черновик оригиналов доступен, пока эта форма открыта.");
+      }
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : "Не удалось прочитать оригиналы.");
+    } finally {
+      setOfficeBusy(false);
+    }
+  };
   const submit = async () => {
-    if (lock.current || disabled || !preview || !hasInput) return;
+    if (lock.current || disabled || officeBusy || pdfBusy || !officeReady || !preview || !hasInput)
+      return;
     const controller = new AbortController();
     submission.current = controller;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]);
@@ -244,7 +311,11 @@ export function SupplierWorkHandoff({
       remember(projectId, indexes, outgoing);
       const body: CreateSupplierWorkHandoff = {
         ...selection(version),
-        client_request_id: outgoing.id
+        client_request_id: outgoing.id,
+        ...(officeDraft.length > 0
+          ? { office_documents: officeDraft.map(({ name, bytes }) => ({ name, bytes })) }
+          : {}),
+        ...(pdfSources.length > 0 ? { pdf_sources: pdfSources } : {})
       };
       const response = await fetch(
         "/api/v1/projects/" + encodeURIComponent(destination) + "/work/supplier-handoff",
@@ -255,7 +326,9 @@ export function SupplierWorkHandoff({
           signal
         }
       );
-      const work = (await response.json()) as { id?: string; error?: string };
+      const work = (await response.json()) as Partial<
+        Pick<ManagerWork, "id" | "supplier_handoff">
+      > & { error?: string };
       if (work.error === "STALE_SUPPLIER_MATERIALS") {
         setAttempt(null);
         setProjectId(destination);
@@ -273,8 +346,64 @@ export function SupplierWorkHandoff({
           "Выберите входные JSON-файлы со спецификацией и предложениями. Общий ввод — до 8 000 символов."
         );
       }
+      if (work.error === "INVALID_SUPPLIER_DOCUMENT" || work.error === "SUPPLIER_DOCUMENT_LIMIT") {
+        setAttempt(null);
+        remember(projectId, indexes, null);
+        throw Error(
+          work.error === "SUPPLIER_DOCUMENT_LIMIT"
+            ? "Комплект оригиналов превышает лимит. Измените выбор и проверьте его снова."
+            : "Koswork не смог разобрать оригиналы. Проверьте файлы и структуру требований и предложений."
+        );
+      }
+      if (work.error === "SUPPLIER_SOURCE_NOT_FOUND")
+        throw Error(
+          "Исходное сообщение или проект недоступны. Сверьте доступ и повторите с тем же выбором."
+        );
+      if (work.error === "SUPPLIER_DOCUMENT_NOT_FOUND" || work.error === "SUPPLIER_DOCUMENT_STALE")
+        throw Error(
+          work.error === "SUPPLIER_DOCUMENT_NOT_FOUND"
+            ? "Выбранный PDF больше недоступен. Сверьте доступ или замените источник."
+            : "Версия выбранного PDF изменилась. Уберите прежнюю версию и выберите файл снова."
+        );
       if (!response.ok || !work.id) throw Error("Не удалось перенести сообщение в Koswork.");
+      const expectedDocuments = [
+        ...officeDraft.map(({ name, sha256, size }) => ({
+          name,
+          sha256,
+          version: `sha256:${sha256}`,
+          bytes: size,
+          id: `office:${sha256}`
+        })),
+        ...pdfFiles.map(({ file_id, name, sha256, version, bytes }) => ({
+          name,
+          sha256,
+          version,
+          bytes,
+          id: file_id
+        }))
+      ];
+      const accepted = work.supplier_handoff?.documents?.sources;
+      if (
+        expectedDocuments.length > 0 &&
+        (accepted?.length !== expectedDocuments.length ||
+          expectedDocuments.some((file, index) => {
+            const actual = accepted[index];
+            return (
+              actual?.id !== file.id ||
+              actual.name !== file.name ||
+              actual.sha256 !== file.sha256 ||
+              actual.version !== file.version ||
+              actual.bytes !== file.bytes
+            );
+          }))
+      )
+        throw Error("Версии оригиналов не подтверждены. Повторите отправку с тем же выбором.");
       if (!controller.signal.aborted) {
+        if (officeDraftKey && officeDraft.length > 0)
+          await clearAcceptedSupplierOfficeDraft(officeDraftKey, officeDraft).catch(
+            () => undefined
+          );
+        if (controller.signal.aborted) return;
         try {
           sessionStorage.removeItem(storageKey);
         } catch {
@@ -305,7 +434,7 @@ export function SupplierWorkHandoff({
           Проект
           <select
             value={projectId}
-            disabled={busy || Boolean(restrictedProjectId)}
+            disabled={busy || pdfBusy || Boolean(restrictedProjectId)}
             onChange={(event) => {
               const selected = event.target.value;
               if (selected === projectId) return;
@@ -380,6 +509,63 @@ export function SupplierWorkHandoff({
         {excludedAttachments.length > 0 && (
           <p>Вложения вне расчёта — {excludedAttachments.map((file) => file.name).join(", ")}.</p>
         )}
+        <fieldset disabled={busy || officeBusy || !officeReady}>
+          <legend>Оригиналы требований и предложений</legend>
+          <label>
+            Выбрать DOCX и XLSX
+            <input
+              type="file"
+              accept=".docx,.xlsx"
+              multiple
+              onChange={(event) => {
+                const selected = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = "";
+                if (!selected.length) return;
+                void setOfficeFiles(async () => {
+                  if (selected.length > SUPPLIER_OFFICE_FILE_LIMIT)
+                    throw Error("За один раз можно выбрать до четырёх оригиналов.");
+                  return Promise.all(selected.map(readSupplierOfficeFile));
+                });
+              }}
+            />
+          </label>
+          <p>До четырёх файлов, до 2 МиБ каждый.</p>
+          {officeDraft.length > 0 && (
+            <ul aria-label="Выбранные оригиналы DOCX и XLSX">
+              {officeDraft.map((file, index) => (
+                <li key={`${file.sha256}:${index}`}>
+                  {file.name} · {file.size} байт · версия SHA-256{" "}
+                  <code style={{ overflowWrap: "anywhere" }}>{file.sha256}</code>{" "}
+                  <button
+                    type="button"
+                    aria-label={`Убрать ${file.name}`}
+                    onClick={() =>
+                      void setOfficeFiles(() => officeDraft.filter((_, n) => n !== index))
+                    }
+                  >
+                    Убрать
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {offlineNotice && <p role="status">{offlineNotice}</p>}
+        </fieldset>
+        {projectId && (
+          <SupplierPdfPicker
+            key={projectId}
+            projectId={projectId}
+            disabled={busy || pdfBusy}
+            selected={pdfFiles}
+            onBusy={setPdfBusy}
+            onChange={(files) => {
+              const next = { projectId, files };
+              setPdfDraft(next);
+              remember(projectId, indexes, attempt, next);
+              setError("");
+            }}
+          />
+        )}
         <details open>
           <summary>
             {recoveringEarlierVersion
@@ -418,7 +604,7 @@ export function SupplierWorkHandoff({
           ) : (
             <p>
               Инструкции и материалы сохраняются в состоянии задачи. Расчёт использует только
-              выбранные JSON-данные.
+              выбранные входные файлы или JSON в сообщении.
             </p>
           )}
         </details>
@@ -430,12 +616,19 @@ export function SupplierWorkHandoff({
         <div className="proposal-actions">
           <button
             type="button"
-            disabled={busy || disabled || !preview || !hasInput}
+            disabled={
+              busy || officeBusy || pdfBusy || !officeReady || disabled || !preview || !hasInput
+            }
             onClick={() => void submit()}
           >
             Создать задачу сравнения
           </button>
-          <button type="button" className="secondary" disabled={busy} onClick={onClose}>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy || officeBusy || pdfBusy}
+            onClick={onClose}
+          >
             Отмена
           </button>
         </div>

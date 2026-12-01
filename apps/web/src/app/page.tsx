@@ -3667,8 +3667,8 @@ export default function Home() {
                       activeLocalChatId &&
                       message.role === "user" &&
                       message.status === "completed" &&
-                      !localChats.find((chat) => chat.id === activeLocalChatId)?.confidential &&
-                      canStartSupplierWork(message) && (
+                      activeLocalChat &&
+                      !activeLocalChat.confidential && (
                         <>
                           <button
                             type="button"
@@ -3681,13 +3681,17 @@ export default function Home() {
                               })
                             }
                           >
-                            Сравнить поставщиков в Koswork
+                            {canStartSupplierWork(message)
+                              ? "Сравнить поставщиков в Koswork"
+                              : "Сравнить документы поставщиков в Koswork"}
                           </button>
                           {supplierSelection?.chatId === activeLocalChatId &&
                             supplierSelection.messageId === message.id && (
                               <SupplierWorkHandoff
+                                key={`${draftOwnerScope}:${message.id}`}
                                 chatId={activeLocalChatId}
                                 message={message}
+                                ownerScope={draftOwnerScope ?? null}
                                 projects={projects.filter(
                                   (project) =>
                                     project.status === "ACTIVE" || project.status === "DRAFT"
