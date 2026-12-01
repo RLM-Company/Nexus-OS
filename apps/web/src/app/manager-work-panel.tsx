@@ -15,6 +15,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   MANAGER_WORK_CONTROL_EVENTS,
   type CreateManagerWork,
+  type DriveWorkSource,
+  type DriveWorkSourceRef,
   type ManagerWork,
   type WorkDag
 } from "@cosmora/contracts";
@@ -172,10 +174,20 @@ function readPendingWork(key: string): CreateManagerWork | null {
     const raw = window.sessionStorage.getItem(key);
     if (!raw || raw.length > 1_500_000) return null;
     const draft = JSON.parse(raw) as Partial<CreateManagerWork> | null;
+    const source = draft?.drive_source;
+    const fieldCount = Object.keys(draft ?? {}).length - Number(Boolean(source));
     if (
       !draft ||
-      ![4, 5, 7].includes(Object.keys(draft).length) ||
-      (Object.keys(draft).length === 5 && !businessKind(draft as CreateManagerWork)) ||
+      (source &&
+        (typeof source !== "object" ||
+          Object.keys(source).length !== 4 ||
+          !/^[a-f0-9-]{36}$/.test(source.id) ||
+          !/^[a-f0-9-]{36}$/.test(source.connection_id) ||
+          !Number.isSafeInteger(source.source_version) ||
+          source.source_version < 1 ||
+          !/^[a-f0-9]{64}$/.test(source.sha256))) ||
+      ![4, 5, 7].includes(fieldCount) ||
+      (fieldCount === 5 && !businessKind(draft as CreateManagerWork)) ||
       (draft.output_contract &&
         "input" in draft.output_contract &&
         (typeof draft.output_contract.input !== "string" ||
@@ -187,7 +199,7 @@ function readPendingWork(key: string): CreateManagerWork | null {
       draft.goal.length > 8000 ||
       (draft.worker_role !== "analyst" && draft.worker_role !== "architect") ||
       typeof draft.require_critic !== "boolean" ||
-      (Object.keys(draft).length === 7 &&
+      (fieldCount === 7 &&
         (draft.max_model_requests !== 3 ||
           typeof draft.max_input_tokens !== "number" ||
           !Number.isInteger(draft.max_input_tokens) ||
@@ -254,6 +266,16 @@ export function ManagerWorkPanel({
   initialGoal: string;
   onPlanSnapshot: (graph: WorkDag) => void;
 }) {
+  const [driveSelection, setDriveSelection] = useState<{
+    projectId: string;
+    ref: DriveWorkSourceRef;
+  }>();
+  const [driveCatalog, setDriveCatalog] = useState<{
+    projectId: string;
+    items: DriveWorkSource[];
+  }>();
+  const [driveLoading, setDriveLoading] = useState(false);
+  const [driveError, setDriveError] = useState("");
   const [goal, setGoal] = useState(initialGoal);
   const [reportKind, setReportKind] = useState<BusinessKind | "">("");
   const supplierComparison = reportKind === "supplier_comparison";
@@ -286,11 +308,29 @@ export function ManagerWorkPanel({
   const base = "/api/v1/projects/" + encodeURIComponent(projectId) + "/work";
   const pendingKey = "kosmora:manager-work-pending:v1:" + projectId;
   const selectionKey = "kosmora:manager-work-selection:v1:" + projectId;
+  const driveSource =
+    !reportKind && driveSelection?.projectId === projectId ? driveSelection.ref : undefined;
+  const driveFiles = driveCatalog?.projectId === projectId ? driveCatalog.items : [];
+  const loadDriveFiles = async () => {
+    setDriveLoading(true);
+    setDriveError("");
+    try {
+      const { items } = await json<{ items: DriveWorkSource[] }>(base + "/drive-materials");
+      setDriveCatalog({ projectId, items });
+    } catch (cause) {
+      setDriveError(
+        cause instanceof Error ? cause.message : "Не удалось получить материалы Drive."
+      );
+    } finally {
+      setDriveLoading(false);
+    }
+  };
   const draft = pending.current;
   const chainGoal = aiWorkChainGoal(goal);
   const pendingRequest =
     draft &&
     (requestInput(draft) === goal || (!reportKind && draft.goal === chainGoal)) &&
+    JSON.stringify(draft.drive_source) === JSON.stringify(driveSource) &&
     draft.worker_role === role &&
     Boolean(draft.require_critic) === critic &&
     businessKind(draft) === reportKind
@@ -310,12 +350,13 @@ export function ManagerWorkPanel({
     queueMicrotask(() => {
       if (!active) return;
       const saved = readPendingWork(pendingKey);
-      if (!saved) return;
       pending.current = saved;
+      if (!saved) return;
       setGoal(
         businessKind(saved) ? requestInput(saved) : (aiWorkChainSource(saved.goal) ?? saved.goal)
       );
       setRole(saved.worker_role);
+      if (saved.drive_source) setDriveSelection({ projectId, ref: saved.drive_source });
       setReportKind(businessKind(saved));
       setCritic(Boolean(saved.require_critic));
       setError("Подтверждение предыдущего запуска потеряно. Повтор отправит тот же запрос.");
@@ -323,7 +364,7 @@ export function ManagerWorkPanel({
     return () => {
       active = false;
     };
-  }, [pendingKey]);
+  }, [pendingKey, projectId]);
   useEffect(() => {
     return startVisibleReadPolling(
       async (signal) => {
@@ -509,6 +550,7 @@ export function ManagerWorkPanel({
             goal: reportKind && !supplierComparison ? businessLabels[reportKind] : requestedGoal,
             worker_role: role,
             require_critic: critic,
+            ...(driveSource ? { drive_source: driveSource } : {}),
             ...(reportKind === "supplier_comparison"
               ? { output_contract: { kind: reportKind } }
               : reportKind
@@ -526,6 +568,7 @@ export function ManagerWorkPanel({
       recordMutation(updated, epoch);
       if (!action) {
         pending.current = null;
+        setDriveSelection(undefined);
         savePendingWork(pendingKey, null);
       }
     } catch (cause) {
@@ -683,6 +726,7 @@ export function ManagerWorkPanel({
         ]}
       />
     ) : null;
+  const acceptedDriveSource = work?.materials?.drive_source;
   const active = work && isActive(work);
   const projectHasActiveWork = Boolean(active) || works.some(isActive);
   return (
@@ -696,6 +740,12 @@ export function ManagerWorkPanel({
           {work ? workStatusLabel(work) : "Новая задача"}
         </span>
       </header>
+      {acceptedDriveSource && (
+        <p>
+          Google Drive · {acceptedDriveSource.name} · версия {acceptedDriveSource.source_version} ·
+          SHA-256 <code>{acceptedDriveSource.sha256}</code>
+        </p>
+      )}
       <p className="manager-work-runtime">
         {runtime?.mode === "mock"
           ? "Демонстрационный режим: модели не вызываются, файлы помечены mock."
@@ -830,6 +880,53 @@ export function ManagerWorkPanel({
             Подготовить версии
           </button>
         </>
+      )}
+      {!reportKind && (
+        <details
+          onToggle={(event) => {
+            if (event.currentTarget.open) void loadDriveFiles();
+          }}
+        >
+          <summary>Материал из Google Drive</summary>
+          {driveLoading && <p role="status">Загружаем доступные версии…</p>}
+          {driveError && <p role="alert">{driveError}</p>}
+          {driveCatalog?.projectId === projectId && !driveFiles.length && !driveLoading && (
+            <p>Доступных восстановленных текстовых файлов пока нет.</p>
+          )}
+          <label className="manager-work-field">
+            Версия файла
+            <select
+              disabled={busy || driveLoading}
+              value={driveSource?.id ?? ""}
+              onChange={(event) => {
+                const file = driveFiles.find(({ id }) => id === event.target.value);
+                if (!file) return setDriveSelection(undefined);
+                const { id, connection_id, source_version, sha256 } = file;
+                setDriveSelection({
+                  projectId,
+                  ref: { id, connection_id, source_version, sha256 }
+                });
+              }}
+            >
+              <option value="">Без материала Drive</option>
+              {driveSource && !driveFiles.some(({ id }) => id === driveSource.id) && (
+                <option value={driveSource.id}>
+                  Выбранная версия {driveSource.source_version}
+                </option>
+              )}
+              {driveFiles.map(({ id, name, source_version }) => (
+                <option key={id} value={id}>
+                  {name} · версия {source_version}
+                </option>
+              ))}
+            </select>
+          </label>
+          {driveSource && (
+            <p>
+              SHA-256 <code>{driveSource.sha256}</code>
+            </p>
+          )}
+        </details>
       )}
       {pdfStatus && <p role="status">{pdfStatus}</p>}
       <label className="manager-work-field">

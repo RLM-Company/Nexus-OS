@@ -880,21 +880,6 @@ describe("complete Drive snapshots and restore", () => {
         (await foreignApp.inject({ url: `/api/v1/projects/${foreign.id}/materials` })).json()
       ).toMatchObject({ version: 0, attachments: [] });
 
-      const pending = await preview(archive.id);
-      await post("/disconnect");
-      const afterRevoke = google.urls.length;
-      expect(
-        (
-          await post(`/backups/${archive.id}/restore`, {
-            token: pending.token,
-            operation_id: randomUUID()
-          })
-        ).json()
-      ).toEqual({ error: { code: "DRIVE_AUTH_REQUIRED" } });
-      expect(google.urls).toHaveLength(afterRevoke);
-      expect((await foreignApp.inject({ url: base })).json()).toMatchObject({ state: "connected" });
-      expect((await app.inject({ url: materials })).json()).toMatchObject({ version: 1 });
-
       const config = loadServerConfig({ NODE_ENV: "test", WEB_ORIGIN: origin });
       const { gateway, manager } = await buildModelRuntime(config);
       const captured: ModelRequest[] = [];
@@ -920,6 +905,7 @@ describe("complete Drive snapshots and restore", () => {
         config,
         database: db,
         projectStore: projects,
+        googleDrive: runtime,
         managerWorkStore: works,
         managerWorkCoordinator: coordinator,
         policyStore: policy,
@@ -938,27 +924,96 @@ describe("complete Drive snapshots and restore", () => {
         });
         expect(chat.statusCode, chat.body).toBe(202);
         const accepted = chat.json<{ run_id: string; stream_url: string }>();
-        const work = await send("/work", {
+        const catalog = await consumer.inject({ url: path + "/work/drive-materials" });
+        expect(catalog.statusCode, catalog.body).toBe(200);
+        const [source] = catalog.json<{
+          items: {
+            id: string;
+            connection_id: string;
+            source_version: number;
+            sha256: string;
+          }[];
+        }>().items;
+        expect(source).toMatchObject({
+          id: fileId,
+          source_version: selected.version,
+          sha256: selected.sha256,
+          snapshot_id: archive.id
+        });
+        const { id: sourceId, source_version, sha256, connection_id } = source!;
+        const input = {
           client_request_id: randomUUID(),
           goal: "Summarize the restored Drive material",
           worker_role: "analyst",
           max_model_requests: 3,
           max_input_tokens: 32000,
-          max_output_tokens: 6000
+          max_output_tokens: 6000,
+          drive_source: { id: sourceId, source_version, sha256, connection_id }
+        };
+        const beforeStale = google.urls.length;
+        const stale = await send("/work", {
+          ...input,
+          drive_source: { ...input.drive_source, source_version: source_version + 1 }
         });
+        expect(stale.json()).toEqual({ error: "WORK_DRIVE_SOURCE_CHANGED" });
+        const denied = await consumer.inject({
+          method: "POST",
+          url: `/api/v1/projects/${foreign.id}/work`,
+          payload: input,
+          headers: { origin }
+        });
+        expect(denied.statusCode).toBe(404);
+        expect(google.urls).toHaveLength(beforeStale);
+        const cleared = await consumer.inject({
+          method: "PUT",
+          url: materials,
+          payload: { version: 1, instructions: "", attachments: [] },
+          headers: { origin }
+        });
+        expect(cleared.statusCode).toBe(200);
+        const work = await send("/work", input);
+        expect(google.urls.slice(beforeStale).some((url) => url.includes("alt=media"))).toBe(true);
         expect(work.statusCode, work.body).toBe(201);
         const { id, materials: acceptedMaterials } = work.json<ManagerWork>();
         const snapshot = {
           version: 1,
           attachments: [{ name: selected.name, content: download.body }]
         };
-        expect(acceptedMaterials).toMatchObject(snapshot);
+        expect(acceptedMaterials).toMatchObject({
+          ...snapshot,
+          version: 2,
+          drive_source: source
+        });
+        expect(snapshotHash(Buffer.from(acceptedMaterials!.attachments[0]!.content))).toBe(sha256);
+
         expect(projects.getMaterialsForRun(accepted.run_id, owner)).toMatchObject(snapshot);
+
+        const pending = await preview(archive.id);
+        await post("/disconnect");
+        const afterRevoke = google.urls.length;
+        expect(
+          (
+            await post(`/backups/${archive.id}/restore`, {
+              token: pending.token,
+              operation_id: randomUUID()
+            })
+          ).json()
+        ).toEqual({ error: { code: "DRIVE_AUTH_REQUIRED" } });
+        expect(google.urls).toHaveLength(afterRevoke);
+        expect((await foreignApp.inject({ url: base })).json()).toMatchObject({
+          state: "connected"
+        });
+        expect((await app.inject({ url: materials })).json()).toMatchObject({ version: 2 });
+
+        const refused = await send("/work", { ...input, client_request_id: randomUUID() });
+        expect(refused.json()).toEqual({ error: "DRIVE_AUTH_REQUIRED" });
+        expect((await send("/work", input)).json()).toMatchObject({ id });
+        expect(google.urls).toHaveLength(afterRevoke);
 
         const changed = await consumer.inject({
           method: "PUT",
           url: materials,
-          payload: { version: 1, instructions: "replacement-version", attachments: [] },
+          payload: { version: 2, instructions: "replacement-version", attachments: [] },
           headers: { origin }
         });
         expect(changed.statusCode).toBe(200);

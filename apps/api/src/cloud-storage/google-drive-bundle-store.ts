@@ -1,3 +1,4 @@
+import type { DriveWorkSource } from "@cosmora/contracts";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { DriveContext } from "./google-drive-store.js";
@@ -389,6 +390,17 @@ export class GoogleDriveBundleStore {
         "SELECT id,name,source_project,source_version,restore_id,created_at,length(CAST(content AS BLOB)) AS bytes,typeof(content)='blob' AS is_office FROM drive_restored_files WHERE owner_id=? ORDER BY created_at DESC,id LIMIT 200 OFFSET ?"
       )
       .all(owner, offset);
+  }
+  workFiles(owner: string, id?: string) {
+    return this.db
+      .prepare(
+        `SELECT f.id,f.name,f.source_project,f.source_version,f.sha256,r.snapshot_id
+           FROM drive_restored_files f JOIN drive_restores r ON r.id=f.restore_id AND r.owner_id=f.owner_id
+          WHERE f.owner_id=? AND (? IS NULL OR f.id=?) AND typeof(f.content)='text'
+            AND length(f.content) BETWEEN 1 AND 8000 AND length(CAST(f.content AS BLOB)) <= 24000
+          ORDER BY f.created_at DESC,f.id LIMIT 200`
+      )
+      .all(owner, id ?? null, id ?? null) as Omit<DriveWorkSource, "connection_id">[];
   }
   file(owner: string, id: string) {
     return this.db
