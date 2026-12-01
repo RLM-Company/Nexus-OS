@@ -40,12 +40,26 @@ export function registerMcpRoutes(
   registry: ConnectorRegistry | undefined,
   dependencies: McpRouteDependencies
 ) {
-  const { pilot, projects, stop, identityFor } = dependencies;
+  const { pilot, projects, policy, stop, identityFor } = dependencies;
   const origin = new URL(dependencies.origin).origin;
   const toolId = connectorToolId(descriptor.id, "discover");
-  const configured = Boolean(pilot && registry && projects && stop);
+  const configured = Boolean(pilot && registry && projects && policy && stop);
   const stopped = (project: string, owner: string) =>
     !dependencies.ownerActive(owner) || Boolean(stop?.getBlockingStop(project, owner));
+  const assigned = (project: string, owner: string) =>
+    configured && project === pilot?.projectId && owner === pilot.ownerId;
+  const connection = (project: string, owner: string) => policy?.getMcpConnection(project, owner);
+  const enabled = (project: string, owner: string) =>
+    assigned(project, owner) && connection(project, owner)?.enabled !== 0;
+  const revision = () => {
+    if (!pilot) return "";
+    const generation = connection(pilot.projectId, pilot.ownerId)?.generation;
+    return generation ? `${pilot.revision}.${generation}` : pilot.revision;
+  };
+  const guard = (project: string, owner: string, expected: string) => () => {
+    if (!enabled(project, owner) || stopped(project, owner) || revision() !== expected)
+      throw Error("MCP_CONNECTION_CHANGED");
+  };
   if (registry && pilot && configured) {
     registry.register([
       {
@@ -80,20 +94,21 @@ export function registerMcpRoutes(
         registry.bindTransport(connectorToolId("mcp", tool.id), {
           requiresConfirmation: tool.kind === "write",
           async execute(input, context) {
-            if (context.projectId !== pilot.projectId || context.actorId !== pilot.ownerId)
-              throw Error("MCP_SCOPE_DENIED");
-            if (stopped(pilot.projectId, pilot.ownerId)) throw Error("MCP_STOPPED");
-            const result = await pilot.callTool!(tool.id, input as Record<string, unknown>);
-            if (stopped(pilot.projectId, pilot.ownerId)) throw Error("MCP_STOPPED");
+            const call = input as { revision: string; args: Record<string, unknown> };
+            const active = guard(context.projectId, context.actorId, call.revision);
+            active();
+            const result = await pilot.callTool!(tool.id, call.args, active);
+            active();
             return result;
           }
         });
       }
     registry.bindTransport(toolId, {
-      async execute() {
-        if (stopped(pilot.projectId, pilot.ownerId)) throw new Error("MCP_STOPPED");
-        const result = await pilot.discover();
-        if (stopped(pilot.projectId, pilot.ownerId)) throw new Error("MCP_STOPPED");
+      async execute(input, context) {
+        const active = guard(context.projectId, context.actorId, input as string);
+        active();
+        const result = await pilot.discover(active);
+        active();
         return result;
       }
     });
@@ -105,13 +120,11 @@ export function registerMcpRoutes(
   const owned = (request: FastifyRequest<{ Params: Params }>) => {
     const identity = identityFor(request);
     return identity.actor_kind === "owner" &&
+      identity.actor_id === identity.owner_id &&
       projects?.getProject(request.params.projectId, identity.owner_id)
       ? identity
       : null;
   };
-  const enabled = (project: string, owner: string) =>
-    configured && project === pilot?.projectId && owner === pilot.ownerId;
-
   registerMcpDocumentRoutes(app, {
     path,
     registry,
@@ -119,6 +132,8 @@ export function registerMcpRoutes(
     projects,
     owned,
     enabled,
+    revision,
+    guard,
     stopped,
     origin,
     ownerActive: dependencies.ownerActive,
@@ -132,6 +147,7 @@ export function registerMcpRoutes(
     const project = request.params.projectId;
     return {
       configured: enabled(project, identity.owner_id),
+      assigned: assigned(project, identity.owner_id),
       ...(pilot?.callTool && enabled(project, identity.owner_id)
         ? { approved_tools: pilot.approvedTools ?? [] }
         : {}),
@@ -144,6 +160,34 @@ export function registerMcpRoutes(
         : {})
     };
   });
+  app.post<{ Params: Params; Body: { enabled: boolean } }>(
+    path + "/connection",
+    {
+      bodyLimit: 1024,
+      schema: {
+        params,
+        body: Type.Object({ enabled: Type.Boolean() }, { additionalProperties: false })
+      }
+    },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      if (request.headers.origin !== origin)
+        return reply.code(403).send({ error: { code: "MCP_ORIGIN_DENIED" } });
+      const identity = owned(request);
+      if (!identity) return reply.code(404).send({ error: { code: "PROJECT_NOT_FOUND" } });
+      const project = request.params.projectId;
+      if (!assigned(project, identity.owner_id) || !policy)
+        return reply.code(503).send({ error: { code: "MCP_UNAVAILABLE" } });
+      if (
+        !dependencies.ownerActive(identity.owner_id) ||
+        (request.body.enabled && stopped(project, identity.owner_id))
+      )
+        return reply.code(409).send({ error: { code: "MCP_STOPPED" } });
+      if (!request.body.enabled || connection(project, identity.owner_id))
+        policy.setMcpConnection(project, identity.owner_id, request.body.enabled);
+      return { configured: request.body.enabled };
+    }
+  );
   app.post<{
     Params: Params & { toolId: string };
     Body: { request_id: string; arguments: Record<string, unknown> };
@@ -184,22 +228,20 @@ export function registerMcpRoutes(
       } catch {
         return reply.code(400).send({ error: { code: "MCP_INVALID_ARGUMENTS" } });
       }
+      const current = revision();
       const outcome = await registry.invoke({
         toolId: connectorToolId("mcp", request.params.toolId),
         projectId: project,
         actorId: identity.actor_id,
-        objectIds: [
-          project,
-          "mcp:" + pilot.revision,
-          request.params.toolId,
-          "arguments:" + fingerprint
-        ],
+        objectIds: [project, "mcp:" + current, request.params.toolId, "arguments:" + fingerprint],
         purpose: "Call an approved MCP integration tool",
         idempotencyKey: `mcp-call:${request.params.toolId}:${request.body.request_id}`,
-        input: request.body.arguments
+        input: { revision: current, args: request.body.arguments }
       });
       if (stopped(project, identity.owner_id))
         return reply.code(409).send({ error: { code: "MCP_STOPPED" } });
+      if (!enabled(project, identity.owner_id) || current !== revision())
+        return reply.code(409).send({ error: { code: "MCP_CONNECTION_CHANGED" } });
       const common = { status: outcome.status, operation_id: outcome.verdict.operation_id };
       if (outcome.status === "EXECUTED")
         return { ...common, result: outcome.result, replayed: outcome.replayed };
@@ -232,17 +274,20 @@ export function registerMcpRoutes(
         return reply.code(503).send({ error: { code: "MCP_UNAVAILABLE" } });
       if (stopped(project, identity.owner_id))
         return reply.code(409).send({ error: { code: "MCP_STOPPED" } });
-      const result = await registry.invoke<null, Awaited<ReturnType<McpDiscovery["discover"]>>>({
+      const current = revision();
+      const result = await registry.invoke<string, Awaited<ReturnType<McpDiscovery["discover"]>>>({
         toolId,
         projectId: project,
         actorId: identity.actor_id,
-        objectIds: [project, "mcp:" + pilot.revision],
+        objectIds: [project, "mcp:" + current],
         purpose: "Read configured MCP tool catalog",
-        idempotencyKey: `mcp:${pilot.revision}:${request.body.request_id}`,
-        input: null
+        idempotencyKey: `mcp:${current}:${request.body.request_id}`,
+        input: current
       });
       if (stopped(project, identity.owner_id))
         return reply.code(409).send({ error: { code: "MCP_STOPPED" } });
+      if (!enabled(project, identity.owner_id) || current !== revision())
+        return reply.code(409).send({ error: { code: "MCP_CONNECTION_CHANGED" } });
       if (result.status === "EXECUTED")
         return {
           status: result.status,

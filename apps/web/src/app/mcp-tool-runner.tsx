@@ -43,6 +43,7 @@ export function McpToolRunner({
   const request = useRef<{ payload: string; id: string } | null>(null),
     locked = useRef(false),
     lifetime = useRef<AbortController | null>(null);
+  const toolInfo = tools.find((item) => item.id === tool);
   const storageKey = `kosmora:integration-call:${path}`;
   useEffect(() => {
     const controller = new AbortController();
@@ -194,8 +195,9 @@ export function McpToolRunner({
         </label>
       )}
       <p>
-        Доступ определяется разрешениями проекта. Действие изменения данных может потребовать
-        подтверждения.
+        {toolInfo?.kind === "write"
+          ? "Каждое изменение данных требует отдельного подтверждения."
+          : "Доступ определяется разрешениями проекта."}
       </p>
       <div className={styles.actions}>
         <button type="button" disabled={busy || stopped} onClick={() => void call()}>

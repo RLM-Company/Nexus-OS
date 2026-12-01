@@ -259,6 +259,7 @@ it("lists tools through HTTP, confines the pilot to its project, and journals on
   try {
     expect((await app.inject({ url: path })).json()).toEqual({
       configured: true,
+      assigned: true,
       stopped: false,
       documents: [
         { id: primaryId, name: "report.txt" },
@@ -271,7 +272,7 @@ it("lists tools through HTTP, confines the pilot to its project, and journals on
           url: `/api/v1/projects/${another.id}/integrations/mcp`
         })
       ).json()
-    ).toEqual({ configured: false, stopped: false });
+    ).toEqual({ configured: false, assigned: false, stopped: false });
     expect((await discover(randomUUID(), "https://other.example")).statusCode).toBe(403);
     expect((await discover()).json<{ status: string }>().status).toMatch(
       /^(WAITING_CONFIRMATION|DENIED|PAUSED)$/u

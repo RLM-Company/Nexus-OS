@@ -1,6 +1,7 @@
+import { addAbortListener } from "node:events";
 import { request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
-import { resolvePublicAddress } from "./research/page-reader.js";
+import { resolvePublicAddress, type ResolvedAddress } from "./research/page-reader.js";
 
 export async function requestPublicMcp(
   input: string | URL | Request,
@@ -19,7 +20,13 @@ export async function requestPublicMcp(
   )
     throw Error("MCP_NETWORK_DENIED");
   const signal = init.signal ?? AbortSignal.timeout(10_000);
-  const address = await resolvePublicAddress(input.hostname);
+  signal.throwIfAborted();
+  const address = await new Promise<ResolvedAddress>((resolve, reject) => {
+    const listener = addAbortListener(signal, () => reject(Error("MCP_NETWORK_TIMEOUT")));
+    void resolvePublicAddress(input.hostname)
+      .then(resolve, reject)
+      .finally(() => listener[Symbol.dispose]());
+  });
   signal.throwIfAborted();
   assertActive();
   const headers = new Headers(init.headers);

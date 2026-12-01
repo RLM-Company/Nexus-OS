@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, useRef } from "react";
+import { ServiceWriteJournal } from "./service-write-journal";
 import { McpToolRunner } from "./mcp-tool-runner";
 import styles from "./integration-tools.module.css";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
@@ -143,6 +144,16 @@ export function ServiceIntegrations({
           ))}
         </>
       )}
+      {status?.services
+        .filter((item) => item.account?.write_available || item.account?.write_enabled)
+        .map((item) => (
+          <ServiceWriteJournal
+            key={project + item.id}
+            project={project}
+            service={item.id}
+            enabled={Boolean(item.account?.write_enabled) && !status.stopped && !error}
+          />
+        ))}
       <details>
         <summary>Что нужно для подключения</summary>
         <p>

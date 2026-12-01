@@ -296,7 +296,10 @@ export function configuredMcpDiscovery(
           KOSMORA_MCP_OWNER,
           env.KOSMORA_MCP_REVISION ?? "1",
           approvedTools,
-          documents
+          documents,
+          ...(KOSMORA_MCP_BEARER
+            ? [createHash("sha256").update(KOSMORA_MCP_BEARER).digest("hex")]
+            : [])
         ])
       )
       .digest("hex")
