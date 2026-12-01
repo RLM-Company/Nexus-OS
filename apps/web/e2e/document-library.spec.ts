@@ -72,7 +72,10 @@ test("persists original documents, searches cited evidence and exports an editab
   await expect(library).toContainText("В проекте пока нет сохранённых документов.");
 });
 
-test("imports a raster PDF from ZIP and cites the scanned page", async ({ page, request }) => {
+test("imports a raster PDF from ZIP, cites the scanned page and reports the OCR gap", async ({
+  page,
+  request
+}) => {
   test.setTimeout(90_000);
   const project = await request.post("http://127.0.0.1:3100/api/v1/projects", {
     data: { initial_message: "Проверка распознавания", client_message_id: randomUUID() }
@@ -97,7 +100,7 @@ test("imports a raster PDF from ZIP and cites the scanned page", async ({ page, 
   const commands = "q 600 0 0 200 0 0 cm /Im0 Do Q";
   const objects = [
     Buffer.from("<< /Type /Catalog /Pages 2 0 R >>"),
-    Buffer.from("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+    Buffer.from("<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>"),
     Buffer.from(
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>"
     ),
@@ -110,7 +113,9 @@ test("imports a raster PDF from ZIP and cites the scanned page", async ({ page, 
       image,
       Buffer.from("\nendstream")
     ]),
-    Buffer.from("<< /Length " + commands.length + " >>\nstream\n" + commands + "\nendstream")
+    Buffer.from("<< /Length " + commands.length + " >>\nstream\n" + commands + "\nendstream"),
+    Buffer.from("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Contents 7 0 R >>"),
+    Buffer.from("<< /Length 0 >>\nstream\nendstream")
   ];
   const pdf = [Buffer.from("%PDF-1.4\n")];
   let offset = pdf[0]!.length;
@@ -127,9 +132,9 @@ test("imports a raster PDF from ZIP and cites the scanned page", async ({ page, 
   }
   pdf.push(
     Buffer.from(
-      "xref\n0 6\n" +
+      `xref\n0 ${objects.length + 1}\n` +
         xref.join("\n") +
-        "\ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" +
+        `\ntrailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n` +
         offset +
         "\n%%EOF\n"
     )
@@ -140,7 +145,7 @@ test("imports a raster PDF from ZIP and cites the scanned page", async ({ page, 
     mimeType: "application/zip",
     buffer: Buffer.from(zipSync({ "contract/scan.pdf": Buffer.concat(pdf) }))
   });
-  await expect(library).toContainText("Страниц с текстом: 1 из 1", { timeout: 60_000 });
+  await expect(library).toContainText("Страниц с текстом: 1 из 2", { timeout: 60_000 });
   await library.getByLabel("Вопрос к документам").fill("бюджет");
   await library.getByRole("button", { name: "Найти источники", exact: true }).click();
   await expect(library).toContainText("scan.pdf, стр. 1");

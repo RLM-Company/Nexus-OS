@@ -71,6 +71,30 @@ it("pins owner-scoped source files and materials, and preserves the receipt on r
     expect((await submit(project.id, { ...selection, materials_version: 1 })).statusCode).toBe(409);
     expect(store.list(project.id, owner)).toHaveLength(0);
 
+    for (const [index, invalid] of [
+      "null",
+      "[]",
+      "{}",
+      '{"requirements":"00123"}',
+      '{"offers":[],"unexpected":true}'
+    ].entries()) {
+      const source = chats.createChat(invalid, `invalid-supplier-${index}`, owner, [
+        { name: "invalid.json", content: invalid }
+      ]);
+      for (const attachment_indexes of [[], [0]]) {
+        const rejected = await submit(project.id, {
+          ...selection,
+          client_request_id: "supplier-direct",
+          chat_id: source.chat.id,
+          message_id: source.userMessage.id,
+          attachment_indexes
+        });
+        expect(rejected.statusCode, rejected.body).toBe(400);
+        expect(rejected.json()).toEqual({ error: "INVALID_SUPPLIER_SOURCE" });
+      }
+    }
+    expect(store.list(project.id, owner)).toHaveLength(0);
+
     const first = await submit(project.id);
     expect(first.statusCode).toBe(201);
     const work = first.json<{ id: string }>();
@@ -85,7 +109,25 @@ it("pins owner-scoped source files and materials, and preserves the receipt on r
       }
     });
     expect((await submit(project.id)).json<{ id: string }>().id).toBe(work.id);
-    expect(store.list(project.id, owner)).toHaveLength(1);
+
+    const partial =
+      '{\n  "requirements": [{"itemId":"00123","label":"Крепёж","quantity":10,"unit":"шт"}]\n}';
+    const inline = chats.createChat(partial, "supplier-inline", owner);
+    const direct = {
+      ...selection,
+      client_request_id: "supplier-direct",
+      chat_id: inline.chat.id,
+      message_id: inline.userMessage.id,
+      attachment_indexes: []
+    };
+    const accepted = await submit(project.id, direct);
+    expect(accepted.statusCode, accepted.body).toBe(201);
+    expect(accepted.json()).toMatchObject({
+      request: { goal: partial },
+      supplier_handoff: { message: partial, inputs: [], attachment_indexes: [] }
+    });
+    expect((await submit(project.id, direct)).json()).toEqual(accepted.json());
+    expect(store.list(project.id, owner)).toHaveLength(2);
     expect(store.list(otherProject.id, other)).toHaveLength(0);
   } finally {
     await app.close();

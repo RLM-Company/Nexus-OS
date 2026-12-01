@@ -7,6 +7,7 @@ import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import {
   extractLibraryPages,
   libraryFetch,
+  LibrarySourceUnavailableError,
   type LibraryFileView,
   type LibrarySearchHit
 } from "./studio-files-library-client";
@@ -562,6 +563,12 @@ export function StudioDocumentLibrary({ projectId, onCompose, onProjectCreated }
       setActiveAnswerId(created.id);
       setStatus("Повтор deep-анализа запущен.");
     } catch (cause) {
+      if (cause instanceof LibrarySourceUnavailableError) {
+        clearAnswerRetry(projectId, sourceId);
+        setUncertainRetry(null);
+        setError("Повтор не запущен. " + cause.message);
+        return;
+      }
       // Keep the marker: the POST may have reached the server despite the error.
       setUncertainRetry(sourceId);
       setError(

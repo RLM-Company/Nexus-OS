@@ -463,6 +463,33 @@ describe("durable Manager work", () => {
       expect((await editor.inject(csv)).rawPayload).toEqual(copy.rawPayload);
       expect((await viewer.inject(csv)).rawPayload).toEqual(copy.rawPayload);
       expect(f.store.get(id, owner)?.result_accepted_by).toBe("editor");
+
+      const revision = chats.createChat("Уточнённая цена", "share-supplier-refresh", owner, [
+        { name: "offers.json", content: input.replace('"unitPrice":1970', '"unitPrice":1980') }
+      ]);
+      const newResult = await ownerApp.inject({
+        method: "POST",
+        url: base + "/supplier-handoff",
+        payload: {
+          client_request_id: "shared-supplier-refresh",
+          chat_id: revision.chat.id,
+          message_id: revision.userMessage.id,
+          attachment_indexes: [0],
+          materials_version: 0
+        }
+      });
+      expect(newResult.statusCode, newResult.body).toBe(201);
+      const revisionId = newResult.json<{ id: string }>().id;
+      expect(revisionId).not.toBe(id);
+      await f.coordinator.execute(revisionId, owner);
+      const revisedDelivery = `${base}/${revisionId}/supplier-delivery`;
+      expect((await editor.inject(revisedDelivery)).json()).toMatchObject({ accepted_at: null });
+      expect(
+        (await viewer.inject(revisedDelivery + "/files/supplier-comparison.csv")).body
+      ).toContain("19800");
+      expect((await editor.inject(delivery)).json()).toMatchObject(receipt);
+      expect((await editor.inject(csv)).rawPayload).toEqual(copy.rawPayload);
+
       members.revoke(project, owner, "editor");
       expect((await editor.inject(delivery)).statusCode).toBe(404);
       expect((await editor.inject(csv)).statusCode).toBe(404);
