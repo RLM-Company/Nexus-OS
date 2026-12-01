@@ -75,7 +75,12 @@ export class GoogleDriveArchiveTransport {
     let token: string;
     try {
       token = await this.accessToken();
-    } catch {
+    } catch (error) {
+      if (
+        error instanceof DriveStorageError &&
+        ["DRIVE_AUTH_INVALID_GRANT", "DRIVE_TOKEN_EXCHANGE_FAILED"].includes(error.code)
+      )
+        throw error;
       throw new DriveStorageError("DRIVE_AUTH_REQUIRED");
     }
     if (typeof token !== "string" || !token || token.length > 8192 || /[\r\n]/.test(token))

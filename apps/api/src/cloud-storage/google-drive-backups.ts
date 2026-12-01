@@ -32,6 +32,13 @@ export class GoogleDriveBackups {
     this.#active.set(ownerId, pending);
     try {
       return await pending;
+    } catch (error) {
+      if (
+        error instanceof DriveStorageError &&
+        ["DRIVE_AUTH_REQUIRED", "DRIVE_AUTH_INVALID_GRANT"].includes(error.code)
+      )
+        this.preserveError(() => this.store.disconnect(ownerId, context.connectionId));
+      throw error;
     } finally {
       if (this.#active.get(ownerId) === pending) this.#active.delete(ownerId);
     }

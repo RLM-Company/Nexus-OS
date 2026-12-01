@@ -208,14 +208,14 @@ export class GoogleDriveStore {
         throw new DriveStorageError("DRIVE_GRANT_CHANGED");
     });
   }
-  disconnect(ownerId: string): void {
+  disconnect(ownerId: string, expectedConnectionId: string | null = null): void {
     this.transaction(() => {
       this.epoch(ownerId);
       this.db
         .prepare(
-          "UPDATE kosmora_drive_connections SET revision=revision+1,connection_id=NULL,grant_ciphertext=NULL,grant_version=0,folder_id=NULL,folder_state='disconnected',folder_lease=NULL,updated_at=? WHERE owner_id=?"
+          "UPDATE kosmora_drive_connections SET revision=revision+1,connection_id=NULL,grant_ciphertext=NULL,grant_version=0,folder_id=NULL,folder_state='disconnected',folder_lease=NULL,updated_at=? WHERE owner_id=? AND (? IS NULL OR connection_id=?)"
         )
-        .run(this.now(), ownerId);
+        .run(this.now(), ownerId, expectedConnectionId, expectedConnectionId);
       // Preserve receipts (including uncertain ones). No deletion of remote files.
     });
   }
