@@ -125,6 +125,25 @@ async function includeSelectedRun(items: Run[], id: string | null, signal?: Abor
   return { items: [run, ...items], unavailable: false };
 }
 
+const refinementDraftKey = (id: string) => "cosmora:research-refinement:" + id;
+
+function saveRefinementDraft(id: string, value: string | null) {
+  try {
+    if (value === null) sessionStorage.removeItem(refinementDraftKey(id));
+    else sessionStorage.setItem(refinementDraftKey(id), value);
+  } catch {
+    // The form still works when browser storage is disabled.
+  }
+}
+
+function readRefinementDraft(id: string) {
+  try {
+    return sessionStorage.getItem(refinementDraftKey(id))?.slice(0, 240) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function ResearchWorkspaceContent({ embedded = false }: { embedded?: boolean } = {}) {
   const Root = embedded ? "section" : "main";
   const [availability, setAvailability] = useState<ResearchStatus | null>(null);
@@ -189,6 +208,16 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
         setRuns(history.items);
         selectedRun.current = requested ?? history.items[0]?.id ?? null;
         setSelected(selectedRun.current);
+        const parent = history.items.find(
+          (run) => run.id === requested && run.status === "completed"
+        );
+        if (parent) {
+          const draft = readRefinementDraft(parent.id);
+          if (draft !== null) {
+            setRefinement(parent);
+            setQuestion(draft);
+          }
+        }
         if (history.unavailable) setNotice("Выбранный отчёт недоступен.");
       })
       .catch(() => {
@@ -225,6 +254,11 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
     setNotice(null);
     try {
       await api(`/api/v1/research/${current.id}`, { method: "DELETE" });
+      saveRefinementDraft(current.id, null);
+      if (refinement?.id === current.id) {
+        setRefinement(null);
+        setQuestion("");
+      }
       selectRun(null);
       await sync();
     } catch (error) {
@@ -235,10 +269,11 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
   };
   const create = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy || startInFlight.current || !projectId || question.trim().length < 8) return;
+    const destination = refinement?.project_id ?? projectId;
+    if (busy || startInFlight.current || !destination || question.trim().length < 8) return;
     startInFlight.current = true;
     const body = {
-      project_id: refinement?.project_id ?? projectId,
+      project_id: destination,
       question: question.trim(),
       synthesize,
       ...(refinement ? { parent_run_id: refinement.id } : {})
@@ -260,6 +295,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
         body: JSON.stringify({ ...body, client_request_id: id })
       });
       pendingStart.current = null;
+      if (refinement) saveRefinementDraft(refinement.id, null);
       selectRun(run.id);
       setQuestion("");
       setRefinement(null);
@@ -329,7 +365,14 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               <p>
                 Новый отчёт для вопроса «{refinement.question}». Будут применены текущие исключения
                 проекта.
-                <button type="button" disabled={busy} onClick={() => setRefinement(null)}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    saveRefinementDraft(refinement.id, null);
+                    setRefinement(null);
+                  }}
+                >
                   Отменить уточнение
                 </button>
               </p>
@@ -354,7 +397,11 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               <textarea
                 ref={questionInput}
                 value={question}
-                onChange={(event) => setQuestion(event.target.value)}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setQuestion(value);
+                  if (refinement) saveRefinementDraft(refinement.id, value);
+                }}
                 maxLength={240}
                 minLength={8}
                 rows={5}
@@ -483,8 +530,11 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                     type="button"
                     disabled={busy || !availability?.available}
                     onClick={() => {
+                      const draft = readRefinementDraft(current.id) ?? current.question;
+                      selectRun(current.id);
                       setRefinement(current);
-                      setQuestion(current.question);
+                      setQuestion(draft);
+                      saveRefinementDraft(current.id, draft);
                       questionInput.current?.focus();
                     }}
                   >
