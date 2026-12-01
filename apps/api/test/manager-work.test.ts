@@ -445,13 +445,23 @@ describe("durable Manager work", () => {
       expect((await viewer.inject(delivery)).json()).toMatchObject({ can_accept: false });
       expect((await accept(viewer, report.version)).statusCode).toBe(404);
       expect((await accept(editor, report.version - 1)).json()).toEqual({ error: "STALE_WORK" });
-      const accepted = await accept(editor, report.version);
+      const contenders = await Promise.all([
+        accept(editor, report.version),
+        accept(editor, report.version)
+      ]);
+      expect(contenders.map((response) => response.statusCode).sort()).toEqual([200, 409]);
+      expect(contenders.find((response) => response.statusCode === 409)?.json()).toEqual({
+        error: "STALE_WORK"
+      });
+      const accepted = contenders.find((response) => response.statusCode === 200)!;
       expect(accepted.statusCode, accepted.body).toBe(200);
       const receipt = accepted.json<{ version: number; accepted_at: string }>();
       expect(receipt.version).toBe(report.version + 1);
       expect(Number.isFinite(Date.parse(receipt.accepted_at))).toBe(true);
       expect((await editor.inject(delivery)).json()).toMatchObject(receipt);
+      expect((await accept(editor, receipt.version)).json()).toEqual(receipt);
       expect((await editor.inject(csv)).rawPayload).toEqual(copy.rawPayload);
+      expect((await viewer.inject(csv)).rawPayload).toEqual(copy.rawPayload);
       expect(f.store.get(id, owner)?.result_accepted_by).toBe("editor");
       members.revoke(project, owner, "editor");
       expect((await editor.inject(delivery)).statusCode).toBe(404);
