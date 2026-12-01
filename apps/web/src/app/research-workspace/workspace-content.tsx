@@ -727,6 +727,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 <ResearchSourceRecheck
                   key={"recheck-" + current.id}
                   sources={current.sources}
+                  failureLabel={sourceFailureLabel}
                   check={(index, signal) =>
                     api<SourceRecheckResult>(
                       "/api/v1/research/" + encodeURIComponent(current.id) + "/recheck-source",
