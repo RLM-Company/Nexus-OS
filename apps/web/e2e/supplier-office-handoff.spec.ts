@@ -200,7 +200,7 @@ for (const withPdf of [false, true]) {
     }
     await expect(result.getByRole("link", { name: "Исходное сообщение Kosmora" })).toHaveAttribute(
       "href",
-      sourceUrl
+      `${sourceUrl}&work=${id}&work_project=${projectId}`
     );
 
     const workPath = project + "/work/" + id;
