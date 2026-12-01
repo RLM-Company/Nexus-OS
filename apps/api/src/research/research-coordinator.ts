@@ -83,7 +83,8 @@ export class ResearchCoordinator {
     const controller = new AbortController();
     this.active.set(run.id, controller);
     const task = (async () => {
-      let text: string;
+      let text = "";
+      let failureReason: ResearchSource["failure_reason"];
       try {
         text = await this.reader.read(
           source.url,
@@ -92,8 +93,8 @@ export class ResearchCoordinator {
             AbortSignal.timeout(RESEARCH_LIMITS.maxRunMilliseconds)
           ])
         );
-      } catch {
-        text = "";
+      } catch (error) {
+        failureReason = error instanceof ResearchNetworkError ? error.code : "SOURCE_UNREACHABLE";
       }
       if (
         controller.signal.aborted ||
@@ -102,14 +103,31 @@ export class ResearchCoordinator {
         !this.allowed(run)
       )
         return { status: "blocked" } as const;
-      const checked_at = new Date().toISOString();
-      if (!text.trim()) return { status: "unavailable", checked_at } as const;
-      if (!source.content_digest) return { status: "no_baseline", checked_at } as const;
-      const digest = createHash("sha256").update(text).digest("hex");
+      const snapshot = {
+        checked_at: new Date().toISOString(),
+        previous_digest: source.content_digest ?? null
+      };
+      if (!text.trim())
+        return {
+          status: "unavailable",
+          ...snapshot,
+          failure_reason: failureReason ?? "NO_RELEVANT_EXCERPTS"
+        } as const;
+      const content_digest = createHash("sha256").update(text).digest("hex");
+      const status = !source.content_digest
+        ? "no_baseline"
+        : content_digest === source.content_digest
+          ? "unchanged"
+          : "changed";
       return {
-        status: digest === source.content_digest ? "unchanged" : "changed",
-        checked_at
-      } as const;
+        status,
+        ...snapshot,
+        content_digest,
+        missing_excerpts: source.passages.flatMap((passage, index) =>
+          text.includes(passage) ? [] : [`E${index + 1}`]
+        ),
+        new_passages: researchPassages(text, run.question)
+      };
     })();
     this.tasks.add(task);
     try {

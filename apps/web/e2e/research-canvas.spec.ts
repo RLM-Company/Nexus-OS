@@ -114,7 +114,16 @@ test("rechecks a selected research source without replacing saved excerpts", asy
   await page.route("**/api/v1/research/" + saved.id + "/recheck-source", async (route) => {
     expect(route.request().method()).toBe("POST");
     expect(route.request().postDataJSON()).toEqual({ source_index: 1 });
-    await route.fulfill({ json: { status: "changed", checked_at: timestamp } });
+    await route.fulfill({
+      json: {
+        status: "changed",
+        checked_at: timestamp,
+        previous_digest: "a".repeat(64),
+        content_digest: "b".repeat(64),
+        missing_excerpts: ["E1"],
+        new_passages: ["Новая выдержка из перепроверки"]
+      }
+    });
   });
   await page.getByText("Перепроверить источник", { exact: true }).click();
   await page.getByRole("combobox", { name: "Источник для перепроверки" }).selectOption("1");
@@ -123,6 +132,11 @@ test("rechecks a selected research source without replacing saved excerpts", asy
     page.getByRole("status").filter({ hasText: "Прочитанный текст изменился" })
   ).toBeVisible();
   await expect(page.getByText("Исходная цитата", { exact: false }).first()).toBeVisible();
+  const result = page.getByRole("status").filter({ hasText: "Прочитанный текст изменился" });
+  await expect(result).toContainText("S2:E1");
+  await expect(result).toContainText("a".repeat(64));
+  await expect(result).toContainText("b".repeat(64));
+  await expect(result).toContainText("Новая выдержка из перепроверки");
 });
 
 test("compares stored evidence within a project and clears the comparison on navigation", async ({
