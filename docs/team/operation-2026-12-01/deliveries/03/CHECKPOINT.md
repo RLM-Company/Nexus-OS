@@ -2,6 +2,13 @@
 
 База локального прогона — `c4b835f5964d19b3b2281923ed7aa2c9e45f76c6` из [#723](https://github.com/RLM-Company/Nexus-OS/pull/723). Рабочая поставка — [Draft PR #731](https://github.com/RLM-Company/Nexus-OS/pull/731).
 
+## Проверка входа BIZ‑013
+
+- `BASE_SHA` среза `c4f1c68795f1849ec6e516417a728d427ee5adca` в [Draft PR #735](https://github.com/RLM-Company/Nexus-OS/pull/735). Регрессия на действующем POST из Kosmora показала, что текст `null` создавал задачу с 201.
+- Текст сообщения и JSON-вложения теперь используют общий разбор в `apps/api/src/supplier-work-input.ts`. Необъектные значения, пустой объект и неверная форма `requirements` или `offers` возвращают 400 `INVALID_SUPPLIER_SOURCE` до создания Work. Корректная частичная спецификация `00123` сохраняет точный текст и прежний результат повторного запроса.
+- `pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 --testTimeout=25000 test/supplier-work-handoff.test.ts test/manager-work.test.ts` — 97/97. Прошли типизация API, ESLint трёх изменённых файлов, сборка API и `pnpm check:secrets`.
+- Открытый следующий шаг — согласование и запуск смешанного набора Office, PDF, текста и Research через выбранные серверные версии. Этот срез относится к существующему JSON-входу.
+
 ## Продолжение от 0caf307f
 
 - Исходная поставка #731 влита в #723 коммитом `9745b4cf3ea8a7cb0ad9a551ad1b5354d1293349`. Продолжение опубликовано в [Draft PR #734](https://github.com/RLM-Company/Nexus-OS/pull/734) с той же ветки. Первый опубликованный `HEAD_SHA` продолжения `72ed314958d28f6dd373b5bcfcf956075888991a`. Кандидат №1 `bc777f70e9ef9d216c51f2b4a69ad2b761a46f32`; общий предок с продолжением `0caf307f916363e2e2bed0b0e125826950c83da0`.

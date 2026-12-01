@@ -15,6 +15,7 @@ import {
 } from "@cosmora/db";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
+import { parseSupplierWorkPart } from "./supplier-work-input.js";
 
 export function registerSupplierWorkHandoff({
   app,
@@ -58,7 +59,7 @@ export function registerSupplierWorkHandoff({
       const inputs: SupplierWorkHandoff["inputs"] = [];
       try {
         if (indexes.length === 0) {
-          JSON.parse(message.content);
+          parseSupplierWorkPart(message.content);
           goal = message.content;
         } else {
           const requirements: unknown[] = [];
@@ -66,26 +67,9 @@ export function registerSupplierWorkHandoff({
           for (const index of indexes) {
             const file = message.attachments?.[index];
             if (!file || !("content" in file) || !/\.json$/i.test(file.name)) throw Error();
-            const part = JSON.parse(file.content) as {
-              requirements?: unknown;
-              offers?: unknown;
-            } | null;
-            if (
-              !part ||
-              typeof part !== "object" ||
-              Array.isArray(part) ||
-              Object.keys(part).some((key) => key !== "requirements" && key !== "offers") ||
-              (!part.requirements && !part.offers)
-            )
-              throw Error();
-            if (part.requirements !== undefined) {
-              if (!Array.isArray(part.requirements)) throw Error();
-              requirements.push(...(part.requirements as unknown[]));
-            }
-            if (part.offers !== undefined) {
-              if (!Array.isArray(part.offers)) throw Error();
-              offers.push(...(part.offers as unknown[]));
-            }
+            const part = parseSupplierWorkPart(file.content);
+            requirements.push(...(part.requirements ?? []));
+            offers.push(...(part.offers ?? []));
             inputs.push({
               name: file.name,
               sha256: createHash("sha256").update(file.content).digest("hex")

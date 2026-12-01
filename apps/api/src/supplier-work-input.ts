@@ -3,13 +3,14 @@ import { compareSupplierOffers, extractSupplierInput } from "@cosmora/core";
 
 type Input = Parameters<typeof compareSupplierOffers>[0];
 
-function supplierPart(text: string): Partial<Input> {
+export function parseSupplierWorkPart(text: string): Partial<Input> {
   const part = JSON.parse(text) as Partial<Input> | null;
   if (
     !part ||
     typeof part !== "object" ||
     Array.isArray(part) ||
     Object.keys(part).some((key) => key !== "requirements" && key !== "offers") ||
+    (part.requirements === undefined && part.offers === undefined) ||
     (part.requirements !== undefined && !Array.isArray(part.requirements)) ||
     (part.offers !== undefined && !Array.isArray(part.offers))
   )
@@ -21,7 +22,7 @@ export function supplierQuestion(work: ManagerWork): string | undefined {
   if (work.request.output_contract?.kind !== "supplier_comparison" || work.supplier_clarification)
     return;
   try {
-    const input = supplierPart(work.request.goal);
+    const input = parseSupplierWorkPart(work.request.goal);
     if (!input.requirements?.length && !input.offers?.length) return;
     if (!input.requirements?.length || (input.offers?.length ?? 0) < 2)
       return extractSupplierInput([input])
@@ -35,8 +36,8 @@ export function supplierQuestion(work: ManagerWork): string | undefined {
 }
 
 function mergeAnswer(original: string, answer: string): string {
-  const input = supplierPart(original);
-  const part = supplierPart(answer);
+  const input = parseSupplierWorkPart(original);
+  const part = parseSupplierWorkPart(answer);
   const requirements = input.requirements ?? [];
   const offers = input.offers ?? [];
   if (
