@@ -5,6 +5,7 @@ import { CodeFiles } from "./ui/code-files";
 
 import Link from "next/link";
 import { WorkResultSources } from "./work-result-sources";
+import { WorkServiceActions } from "./service-write-journal";
 import { SupplierWorkResult } from "./supplier-work-result";
 import { WorkManagerDag } from "./work-manager-dag";
 import { WorkClarificationForm } from "./clarification-card";
@@ -678,6 +679,13 @@ export function ManagerWorkPanel({
   const resultControls =
     work?.status === "completed" ? (
       <>
+        {work.draft && (
+          <WorkServiceActions
+            key={projectId + ":" + work.id}
+            project={projectId}
+            workResult={{ id: work.id, version: work.version }}
+          />
+        )}
         <ul className="manager-work-files" aria-label="Готовые файлы">
           {work.draft?.files.map((file) => (
             <li key={file.name}>

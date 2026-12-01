@@ -4,6 +4,7 @@ import { loadServerConfig } from "@cosmora/config";
 import {
   AutomationStore,
   EmergencyStopStore,
+  ManagerWorkStore,
   openDatabase,
   PolicyStore,
   ProjectStore,
@@ -129,9 +130,10 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
     );
   });
   let accounts: ServiceAccounts;
+  let dropNextConfirm = false;
   const createApp = () => {
     accounts = new ServiceAccounts(store, providers, origin, request);
-    return buildApp({
+    const instance = buildApp({
       config: loadServerConfig({ NODE_ENV: "test", WEB_ORIGIN: origin }),
       database: db,
       projectStore: projects,
@@ -139,6 +141,16 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
       emergencyStopStore: stop,
       serviceAccounts: accounts
     });
+    instance.addHook("onSend", (request, reply, payload, done) => {
+      if (dropNextConfirm && request.url.endsWith("/confirm")) {
+        dropNextConfirm = false;
+        reply.hijack();
+        reply.raw.destroy();
+        return;
+      }
+      done(null, payload);
+    });
+    return instance;
   };
   let app = createApp();
   cleanups.push(async () => {
@@ -188,15 +200,32 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
       await app.close();
       app = createApp();
     },
-    journal: (id = project) => app.inject({ url: writesPath(id) }),
+    journal: (id = project, workId?: string) =>
+      app.inject({ url: writesPath(id) + (workId ? "?work_id=" + workId : "") }),
     async preview(
       value = true,
       requestId = randomUUID(),
-      binding?: { id: string; version: number }
+      binding?: { id: string; version: number },
+      result?: { id: string; version: number }
     ) {
       return post(writesPath(project) + "/preview", {
         request_id: requestId,
-        arguments: { target_id: "item_123", value, ...(binding ? { workflow: binding } : {}) }
+        arguments: {
+          target_id: "item_123",
+          value,
+          ...(binding ? { workflow: binding } : {}),
+          ...(result ? { work_result: result } : {})
+        }
+      });
+    },
+    async loseClientConfirmation(receipt: WriteReceipt) {
+      const address = await app.listen({ host: "127.0.0.1", port: 0 });
+      dropNextConfirm = true;
+      return fetch(`${address}${writesPath(project)}/${receipt.operation_id}/confirm`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ argument_version: receipt.argument_version }),
+        signal: AbortSignal.timeout(5_000)
       });
     },
     action(receipt: WriteReceipt, action = "confirm", id = project) {
@@ -217,6 +246,69 @@ function createReceiptWorkflow(db: ReturnType<typeof openDatabase>, project: str
     expected_results: ["result.md"]
   });
 }
+
+function mockedWork(db: ReturnType<typeof openDatabase>, project: string) {
+  const store = new ManagerWorkStore(db.sqlite);
+  const started = store.create(project, owner, owner, {
+    client_request_id: randomUUID(),
+    goal: "Summarize synthetic result",
+    worker_role: "analyst"
+  });
+  const draft = { files: [{ name: "result.md", content: "Test result" }] };
+  const ready = store.save({ ...started!, status: "running", stage: "publish", draft });
+  store.publish(ready.id, owner, draft);
+  const result = store.save({ ...ready, status: "completed", stage: "done" });
+  return { store, result, binding: { id: result.id, version: result.version } };
+}
+
+it.each(["gmail", "google-calendar"] as const)(
+  "rejects a stale or cross-project Work result before dispatching %s",
+  async (service) => {
+    const f = await fixture(service);
+    expect((await f.connect()).statusCode).toBe(200);
+    const foreign = mockedWork(f.db, f.other);
+    const denied = await f.preview(true, randomUUID(), undefined, foreign.binding);
+    expect(denied.statusCode).toBe(404);
+    expect(f.counts()).toMatchObject({ writes: 0, reads: 0 });
+    const { store, result, binding } = mockedWork(f.db, f.project);
+    const requestId = randomUUID();
+    const preview = (await f.preview(true, requestId, undefined, binding)).json<WriteReceipt>();
+    const next = store.acceptResult(result.id, owner, owner, result.version);
+    const obsolete = await f.action(preview);
+    expect(obsolete.statusCode, obsolete.body).toBe(409);
+    expect(obsolete.json()).toEqual({ error: { code: "SERVICE_WORK_RESULT_CHANGED" } });
+    expect(f.counts()).toMatchObject({ writes: 0, reads: 1 });
+    const current = (
+      await f.preview(true, requestId, undefined, { id: next.id, version: next.version })
+    ).json<WriteReceipt>();
+    expect(current).toMatchObject({
+      operation_id: preview.operation_id,
+      argument_version: preview.argument_version + 1
+    });
+    expect((await f.action(preview)).statusCode).toBe(409);
+    expect(f.counts().writes).toBe(0);
+    const confirmed = (await f.action(current)).json<{
+      readback?: { value: boolean; observed_at: string; revision: string };
+    }>();
+    expect(confirmed).toMatchObject({
+      status: "completed",
+      arguments: { work_result: { id: next.id, version: next.version } },
+      readback: { value: true }
+    });
+    expect(Number.isFinite(Date.parse(confirmed.readback?.observed_at ?? ""))).toBe(true);
+    expect(confirmed.readback?.revision.length).toBeGreaterThan(0);
+    expect((await f.journal(f.project, result.id)).json()).toMatchObject({
+      operations: [
+        {
+          operation_id: preview.operation_id,
+          status: "completed"
+        }
+      ]
+    });
+    expect((await f.journal(f.project, foreign.result.id)).json()).toEqual({ operations: [] });
+    expect(f.counts().writes).toBe(1);
+  }
+);
 
 it.each(["gmail", "google-calendar"] as const)(
   "executes the reviewed %s change once and keeps one inbox receipt after reload",
@@ -322,18 +414,34 @@ it.each(["gmail", "google-calendar"] as const)(
     const f = await fixture(service);
     expect((await f.connect()).statusCode).toBe(200);
     const workflow = createReceiptWorkflow(f.db, f.project);
+    const { binding } = mockedWork(f.db, f.project);
     const preview = (
-      await f.preview(true, randomUUID(), { id: workflow.id, version: workflow.version })
+      await f.preview(true, randomUUID(), { id: workflow.id, version: workflow.version }, binding)
     ).json<WriteReceipt>();
     f.setReadbackUnavailable(true);
-    expect((await f.action(preview)).json()).toMatchObject({
-      status: "uncertain",
-      provider_acknowledged: true,
-      automation_inbox_id: null
+    await expect(f.loseClientConfirmation(preview)).rejects.toThrow("fetch failed");
+    expect((await f.journal(f.project, binding.id)).json()).toMatchObject({
+      operations: [
+        {
+          operation_id: preview.operation_id,
+          status: "uncertain",
+          provider_acknowledged: true,
+          automation_inbox_id: null
+        }
+      ]
     });
     const inbox = new AutomationStore(f.db.sqlite);
     expect(inbox.listEventReceipts(owner, f.project)).toEqual([]);
     await f.restart();
+    expect((await f.journal(f.project, binding.id)).json()).toMatchObject({
+      operations: [{ operation_id: preview.operation_id, status: "uncertain", readback: null }]
+    });
+    expect((await f.action(preview)).json()).toMatchObject({ status: "uncertain" });
+    expect((await f.action(preview, "reconcile")).json()).toMatchObject({
+      status: "uncertain",
+      readback: null
+    });
+    expect(f.counts().writes).toBe(1);
     f.setReadbackUnavailable(false);
     const reconciled = await Promise.all([
       f.action(preview, "reconcile"),
@@ -342,7 +450,9 @@ it.each(["gmail", "google-calendar"] as const)(
     const result = reconciled[0].json<WriteReceipt>();
     expect(result).toMatchObject({
       status: "completed",
-      provider_acknowledged: true
+      provider_acknowledged: true,
+      arguments: { work_result: binding },
+      readback: { value: true }
     });
     expect(result.automation_inbox_id).toBeTruthy();
     expect(reconciled[1].json()).toEqual(result);

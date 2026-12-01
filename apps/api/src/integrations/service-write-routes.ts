@@ -24,13 +24,21 @@ export function registerServiceWriteRoutes(
     projectId: request.params.projectId,
     service: request.params.serviceId
   });
-  app.get<{ Params: Params }>(path, { schema: { params } }, (request) => ({
-    operations: operations.list(scope(request))
-  }));
+  app.get<{ Params: Params; Querystring: { work_id?: string } }>(
+    path,
+    { schema: { params, querystring: Type.Object({ work_id: Type.Optional(uuid) }) } },
+    (request) => ({ operations: operations.list(scope(request), request.query.work_id) })
+  );
   app.get<{ Params: OperationParams }>(
     path + "/:operationId",
     { schema: { params: byId } },
     (request) => operations.receipt(scope(request), request.params.operationId)
+  );
+  const versionedRef = Type.Optional(
+    Type.Object(
+      { id: uuid, version: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }) },
+      { additionalProperties: false }
+    )
   );
   app.post<{ Params: Params; Body: { request_id: string; arguments: WriteArguments } }>(
     path + "/preview",
@@ -45,15 +53,8 @@ export function registerServiceWriteRoutes(
               {
                 target_id: Type.String({ pattern: "^[a-zA-Z0-9_-]{1,256}$" }),
                 value: Type.Boolean(),
-                workflow: Type.Optional(
-                  Type.Object(
-                    {
-                      id: uuid,
-                      version: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })
-                    },
-                    { additionalProperties: false }
-                  )
-                )
+                workflow: versionedRef,
+                work_result: versionedRef
               },
               { additionalProperties: false }
             )

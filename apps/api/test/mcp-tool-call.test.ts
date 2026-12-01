@@ -408,6 +408,23 @@ it("revokes MCP durably, fences an in-flight call and invalidates confirmations 
       await foreign.close();
     }
     expect(effects).toBe(1);
+    const fresh = randomUUID();
+    expect((await call(write.id, fresh)).json()).toMatchObject({
+      status: "WAITING_CONFIRMATION"
+    });
+    approveCall(policy, project.id, write.id, fresh);
+    const written = (await call(write.id, fresh)).json<{ operation_id: string; status: string }>();
+    expect(written.status).toBe("EXECUTED");
+    await app.close();
+    app = build();
+    expect((await call(write.id, fresh)).json()).toMatchObject({
+      operation_id: written.operation_id,
+      status: "EXECUTED"
+    });
+    expect(policy.listDecisionTrace(project.id)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ operation_id: written.operation_id })])
+    );
+    expect(effects).toBe(2);
   } finally {
     resumeHandshake();
     await app.close();
