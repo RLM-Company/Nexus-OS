@@ -655,7 +655,10 @@ export function ManagerWorkPanel({
         </ul>
         {work.result_accepted_at ? (
           <p className="manager-work-accepted" role="status">
-            Результат принят владельцем {new Date(work.result_accepted_at).toLocaleString("ru-RU")}.
+            {work.events.some((event) => event.message === "Результат принят участником проекта")
+              ? "Результат принят участником проекта"
+              : "Результат принят владельцем"}{" "}
+            {new Date(work.result_accepted_at).toLocaleString("ru-RU")}.
           </p>
         ) : (
           <button

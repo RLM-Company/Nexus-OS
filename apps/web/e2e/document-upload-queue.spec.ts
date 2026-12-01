@@ -9,7 +9,7 @@ import {
 } from "@playwright/test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { unzipSync, strFromU8 } from "fflate";
+import { unzipSync, strFromU8, strToU8, zipSync } from "fflate";
 import { settleRouteAction } from "../src/app/browser-route-teardown";
 
 const apiOrigin = "http://127.0.0.1:3100";
@@ -127,6 +127,55 @@ test("one broken PDF doesn't stop the rest of a real indexed batch", async ({ pa
   expect(manifest.files[0]!.name).toBe("последний.txt");
   expect(strFromU8(entries[manifest.files[0]!.path]!)).toBe("Срок выполнения — октябрь");
   await page.screenshot({ path: "../../qa/kosmora-document-upload-queue.png", fullPage: true });
+});
+
+test("reports a damaged ZIP member and indexes a Unicode supplier document", async ({
+  page,
+  request
+}, info) => {
+  const { library, path } = await project(request, page);
+  const name = "Предложения/Поставщик Б.docx";
+  const damaged = "damaged.txt";
+  const source = await readFile(
+    resolve(process.cwd(), "../../docs/handoff/fixtures/koswork-office/offer.updated.docx")
+  );
+  const original = zipSync({ [damaged]: strToU8("учебная запись"), [name]: source }, { level: 0 });
+  const bytes = Buffer.from(original);
+  const flippedByte = 30 + Buffer.byteLength(damaged);
+  bytes[flippedByte] = bytes[flippedByte]! ^ 1;
+  await library
+    .locator('input[type="file"]')
+    .setInputFiles({ name: "Пакет.zip", mimeType: "application/zip", buffer: bytes });
+  const results = library.getByRole("region", { name: "Результаты загрузки" });
+  await expect(results.locator('li[data-upload-state="failed"]')).toContainText(damaged);
+  await expect(results.locator('li[data-upload-state="ready"]')).toContainText("Поставщик Б.docx");
+  await expect(results).toContainText(/контрольная сумма/);
+  const indexed = (await (await request.get(apiOrigin + path)).json()) as {
+    files: { id: string; name: string }[];
+  };
+  expect(indexed.files).toHaveLength(1);
+  expect(indexed.files[0]!.name).toBe("Предложения › Поставщик Б.docx");
+  const downloaded = await request.get(apiOrigin + path + `/${indexed.files[0]!.id}/download`);
+  expect(await downloaded.body()).toEqual(source);
+  const search = await request.post(apiOrigin + path + "/search", {
+    data: { question: "кроме доставки 00123", file_ids: [indexed.files[0]!.id] }
+  });
+  const { hits } = (await search.json()) as { hits: { content: string }[] };
+  expect(hits.map((hit) => hit.content).join("\n")).toContain(
+    "19 700 ₽; 00123; 07.11.2026; кроме доставки"
+  );
+  const report = {
+    archive: { bytes: bytes.length, sha256: sha256(bytes) },
+    original: { name, bytes: source.length, sha256: sha256(source) },
+    damaged_member: damaged,
+    indexed: indexed.files[0]!.name,
+    hits
+  };
+  await writeFile(info.outputPath("zip-ingestion.json"), JSON.stringify(report, null, 2) + "\n");
+  await info.attach("ZIP ingestion", {
+    path: info.outputPath("zip-ingestion.json"),
+    contentType: "application/json"
+  });
 });
 
 test("cancel stops queued files and a saved original retries without another upload", async ({

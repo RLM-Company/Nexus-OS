@@ -11,9 +11,11 @@ import type {
 import {
   OwnerSkillStore,
   EmergencyStopStore,
+  GeneralChatStore,
   ManagerWorkStore,
   openDatabase,
   PolicyStore,
+  ProjectMembershipStore,
   ProjectStore,
   runMigrations,
   UsageStore
@@ -32,6 +34,7 @@ import { buildApp } from "../src/app.js";
 import { ManagerWorkCoordinator, type WorkOwnerBudget } from "../src/manager-work-coordinator.js";
 import { buildModelRuntime, loadModelRegistryDocument } from "../src/model-runtime.js";
 import { AccountStore } from "../src/account-settings/account-store.js";
+import { StaticIdentityResolver } from "../src/identity.js";
 import { GAME_FIXTURES } from "./fixtures/game-packages.js";
 import type { GameGenre } from "@cosmora/contracts/game-package";
 import { GAME_SOURCE_FILES } from "./fixtures/game-source.js";
@@ -331,6 +334,131 @@ describe("durable Manager work", () => {
       expect(f.calls).toEqual([]);
     } finally {
       await app.close();
+    }
+  });
+
+  it("lets a current project editor accept a verified supplier delivery by version", async () => {
+    const f = await fixture();
+    const chats = new GeneralChatStore(f.database.sqlite);
+    const members = new ProjectMembershipStore(f.database.sqlite);
+    const owner = "local-owner";
+    const project = f.project.id;
+    const time = new Date().toISOString();
+    const app = (account: string) =>
+      buildApp({
+        config: f.config,
+        database: f.database,
+        projectStore: f.projects,
+        projectMembershipStore: members,
+        generalChatStore: chats,
+        managerWorkStore: f.store,
+        managerWorkCoordinator: f.coordinator,
+        identityResolver: new StaticIdentityResolver({
+          owner_id: account,
+          actor_id: account,
+          actor_kind: "owner",
+          session_id: account,
+          assurance: "local",
+          authenticated_at: time,
+          expires_at: time
+        })
+      });
+    const ownerApp = app(owner),
+      editor = app("editor"),
+      viewer = app("viewer"),
+      stranger = app("stranger");
+    try {
+      const input = JSON.stringify({
+        requirements: [{ itemId: "00123", label: "Крепёж", quantity: 10, unit: "шт" }],
+        offers: [
+          {
+            supplier: "Альфа",
+            currency: "RUB",
+            additionalCosts: [],
+            lines: [{ itemId: "00123", quantity: 10, unit: "шт", unitPrice: 1970 }]
+          },
+          { supplier: "Бета", currency: "RUB", additionalCosts: [], lines: [] }
+        ]
+      });
+      const source = chats.createChat("Закрытый исходный контекст", "share-supplier", owner, [
+        { name: "offers.json", content: input }
+      ]);
+      const base = `/api/v1/projects/${project}/work`;
+      const created = await ownerApp.inject({
+        method: "POST",
+        url: base + "/supplier-handoff",
+        payload: {
+          client_request_id: "shared-supplier",
+          chat_id: source.chat.id,
+          message_id: source.userMessage.id,
+          attachment_indexes: [0],
+          materials_version: 0
+        }
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const { id } = created.json<{ id: string }>();
+      const delivery = `${base}/${id}/supplier-delivery`;
+      const csv = delivery + "/files/supplier-comparison.csv";
+      const accept = (client: typeof ownerApp, version: number) =>
+        client.inject({
+          method: "POST",
+          url: delivery + "/accept",
+          payload: { expected_version: version }
+        });
+      members.invite(project, owner, { account_id: "editor", role: "editor" });
+      members.invite(project, owner, { account_id: "viewer", role: "viewer" });
+      members.accept(project, "viewer");
+      expect((await viewer.inject(delivery)).statusCode).toBe(404);
+      await f.coordinator.execute(id, owner);
+      expect((await editor.inject(delivery)).statusCode).toBe(404);
+      members.accept(project, "editor");
+      const opened = await editor.inject(delivery);
+      expect(opened.statusCode, opened.body).toBe(200);
+      expect(opened.headers["cache-control"]).toBe("private, no-store");
+      expect(opened.body).not.toContain(source.chat.id);
+      expect(opened.body).not.toContain(source.userMessage.content);
+      const report = opened.json<{ version: number; files: Array<{ name: string }> }>();
+      const copy = await editor.inject(csv);
+      expect(copy.statusCode).toBe(200);
+      expect(copy.body).toContain("00123");
+      expect(copy.body).toContain("19700");
+      expect(report).toMatchObject({
+        can_accept: true,
+        materials_version: 0,
+        accepted_at: null,
+        evidence: {
+          source_files: [
+            { name: "offers.json", sha256: createHash("sha256").update(input).digest("hex") }
+          ]
+        }
+      });
+      expect(report.files.find(({ name }) => name === "supplier-comparison.csv")).toEqual({
+        name: "supplier-comparison.csv",
+        version: 1,
+        sha256: createHash("sha256").update(copy.rawPayload).digest("hex")
+      });
+      expect((await editor.inject(delivery + "/files/supplier-input.json")).statusCode).toBe(404);
+      expect((await editor.inject(`${base}/${id}`)).statusCode).toBe(404);
+      expect((await stranger.inject(delivery)).statusCode).toBe(404);
+      expect((await stranger.inject(csv)).statusCode).toBe(404);
+      expect((await accept(stranger, report.version)).statusCode).toBe(404);
+      expect((await viewer.inject(delivery)).json()).toMatchObject({ can_accept: false });
+      expect((await accept(viewer, report.version)).statusCode).toBe(404);
+      expect((await accept(editor, report.version - 1)).json()).toEqual({ error: "STALE_WORK" });
+      const accepted = await accept(editor, report.version);
+      expect(accepted.statusCode, accepted.body).toBe(200);
+      const receipt = accepted.json<{ version: number; accepted_at: string }>();
+      expect(receipt.version).toBe(report.version + 1);
+      expect(Number.isFinite(Date.parse(receipt.accepted_at))).toBe(true);
+      expect((await editor.inject(delivery)).json()).toMatchObject(receipt);
+      expect((await editor.inject(csv)).rawPayload).toEqual(copy.rawPayload);
+      expect(f.store.get(id, owner)?.result_accepted_by).toBe("editor");
+      members.revoke(project, owner, "editor");
+      expect((await editor.inject(delivery)).statusCode).toBe(404);
+      expect((await editor.inject(csv)).statusCode).toBe(404);
+      expect((await accept(editor, report.version + 1)).statusCode).toBe(404);
+    } finally {
+      await Promise.all([ownerApp, editor, viewer, stranger].map((client) => client.close()));
     }
   });
 
