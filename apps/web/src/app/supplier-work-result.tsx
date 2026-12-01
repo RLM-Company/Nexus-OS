@@ -30,6 +30,7 @@ export function SupplierWorkResult({
       // A historical or unreadable receipt cannot be treated as a successful check.
     }
   }
+  const documents = result?.documents;
   const sourceUrl = source
     ? "/?" +
       new URLSearchParams({
@@ -93,10 +94,10 @@ export function SupplierWorkResult({
       )}
       {result && (
         <>
-          {result.documents && (
+          {documents && (
             <details>
               <summary>Происхождение значений</summary>
-              {result.documents.sources.map((file) => (
+              {documents.sources.map((file) => (
                 <section key={file.id} aria-label={file.name}>
                   <p>
                     {file.name} · версия {file.version} · {file.bytes} байт
@@ -114,7 +115,7 @@ export function SupplierWorkResult({
                       </tr>
                     </thead>
                     <tbody>
-                      {result.documents.fields
+                      {documents.fields
                         .filter((field) => field.source_id === file.id)
                         .map((field, index) => (
                           <tr key={index}>

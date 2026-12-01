@@ -199,7 +199,14 @@ test("extracts and checks Office supplier originals through Work and an invited 
         client.post(delivery + "/accept", { data: { expected_version: version } })
       )
     );
-    expect(races.map((entry) => entry.status()).sort()).toEqual([200, 409]);
+    expect(races.map((entry) => entry.status())).toEqual([200, 200]);
+    const [first, repeated] = await Promise.all(races.map((entry) => entry.json()));
+    expect(repeated).toEqual(first);
+    const staleOwner = await request.post(delivery + "/accept", {
+      data: { expected_version: version }
+    });
+    expect(staleOwner.status()).toBe(409);
+    expect(await staleOwner.json()).toEqual({ error: "STALE_WORK" });
     const prior = (await (await request.get(workPath)).json()) as {
       result_accepted_at: string;
       result_accepted_by: string;
@@ -251,7 +258,8 @@ test("extracts and checks Office supplier originals through Work and an invited 
         project_id: projectId,
         csv_sha256: sha256(csv),
         bytes: csv.length,
-        concurrent_accepts: [200, 409],
+        concurrent_accepts: [200, 200],
+        other_actor_stale_accept: 409,
         revoked_download: 404
       },
       null,
