@@ -572,9 +572,7 @@ export class ManagerWorkStore {
     // Acceptance can add the first checkpoint to a historical Work result.
     return Boolean(
       this.sqlite
-        .prepare(
-          "SELECT 1 FROM work_checkpoints WHERE work_id = ? AND version <= ? LIMIT 1"
-        )
+        .prepare("SELECT 1 FROM work_checkpoints WHERE work_id = ? AND version <= ? LIMIT 1")
         .get(work.id, work.result_accepted_from_version ?? work.version)
     );
   }

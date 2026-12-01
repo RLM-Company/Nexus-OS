@@ -445,13 +445,13 @@ describe("durable Manager work", () => {
       expect((await viewer.inject(delivery)).json()).toMatchObject({ can_accept: false });
       expect((await accept(viewer, report.version)).statusCode).toBe(404);
       expect((await accept(editor, report.version - 1)).json()).toEqual({ error: "STALE_WORK" });
-      const contenders = await Promise.all([
+      const [accepted, replayed] = await Promise.all([
         accept(editor, report.version),
         accept(editor, report.version)
       ]);
-      expect(contenders.map((response) => response.statusCode)).toEqual([200, 200]);
-      const receipt = contenders[0]!.json<{ version: number; accepted_at: string }>();
-      expect(contenders[1]!.json()).toEqual(receipt);
+      expect([accepted.statusCode, replayed.statusCode]).toEqual([200, 200]);
+      const receipt = accepted.json<{ version: number; accepted_at: string }>();
+      expect(replayed.json()).toEqual(receipt);
       expect(receipt.version).toBe(report.version + 1);
       expect(Number.isFinite(Date.parse(receipt.accepted_at))).toBe(true);
       expect((await editor.inject(delivery)).json()).toMatchObject(receipt);
