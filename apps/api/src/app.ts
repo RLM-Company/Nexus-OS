@@ -1607,6 +1607,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       app,
       store: dependencies.managerWorkStore,
       ...(dependencies.generalChatStore ? { chats: dependencies.generalChatStore } : {}),
+      ...(dependencies.documentLibrary ? { library: dependencies.documentLibrary } : {}),
       coordinator: dependencies.managerWorkCoordinator,
       projects: dependencies.projectStore,
       ...(dependencies.projectMembershipStore
