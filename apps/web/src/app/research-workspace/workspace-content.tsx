@@ -162,6 +162,15 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
   const pendingStart = useRef<{ payload: string; id: string } | null>(null);
   const startInFlight = useRef(false);
   const current = runs.find((run) => run.id === selected) ?? null;
+  const reportId = current?.id;
+  useEffect(() => {
+    if (!reportId) return;
+    const fragment = window.location.hash.slice(1);
+    if (!fragment.startsWith(`research-${reportId}-`)) return;
+    const citation = document.getElementById(fragment);
+    citation?.scrollIntoView();
+    citation?.focus({ preventScroll: true });
+  }, [reportId]);
   function selectRun(id: string | null) {
     selectedRun.current = id;
     setSelected(id);
@@ -714,6 +723,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                         <blockquote
                           id={`research-${current.id}-S${sourceIndex + 1}-E${index + 1}`}
                           key={index}
+                          tabIndex={-1}
                         >
                           <small>
                             S{sourceIndex + 1}:E{index + 1}
