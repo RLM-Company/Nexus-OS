@@ -87,12 +87,49 @@ export function SupplierWorkResult({
               ))}
             </ul>
           ) : (
-            <p>Входные данные взяты из текста сообщения.</p>
+            !source.documents && <p>Входные данные взяты из текста сообщения.</p>
           )}
         </>
       )}
       {result && (
         <>
+          {result.documents && (
+            <details>
+              <summary>Происхождение значений</summary>
+              {result.documents.sources.map((file) => (
+                <section key={file.id} aria-label={file.name}>
+                  <p>
+                    {file.name} · версия {file.version} · {file.bytes} байт
+                  </p>
+                  <p>
+                    SHA‑256 <code style={{ overflowWrap: "anywhere" }}>{file.sha256}</code>
+                  </p>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Место</th>
+                        <th>Поле</th>
+                        <th>Значение</th>
+                        <th>Проверка</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {result.documents.fields
+                        .filter((field) => field.source_id === file.id)
+                        .map((field, index) => (
+                          <tr key={index}>
+                            <td>{field.location}</td>
+                            <td>{field.field}</td>
+                            <td>{field.value || "—"}</td>
+                            <td>{field.reason ?? "Подтверждено по оригиналу"}</td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </section>
+              ))}
+            </details>
+          )}
           <p>
             <strong>Применённые правила</strong>
           </p>
