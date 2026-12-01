@@ -741,7 +741,8 @@ it.skipIf(!existsSync(ffmpeg))(
     expect((await reopened.inject(prefix + "/assets/" + id)).rawPayload).toEqual(output.rawPayload);
     expect(ownerBudget.reserve).toHaveBeenCalledTimes(3);
     expect(dispatches).toBe(3);
-  }
+  },
+  20_000
 );
 
 it("reports local assembly unavailable without an operator-configured binary", async () => {

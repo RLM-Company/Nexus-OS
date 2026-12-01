@@ -178,7 +178,7 @@ export function VideoAssemblyPanel({
             <label key={clip.id}>
               Клип сцены {index + 1}{" "}
               <select
-                disabled={!clip.options.length || busy || active}
+                disabled={!clip.options.length || busy || Boolean(active)}
                 value={clip.selected}
                 onChange={(event) => {
                   const value = event.target.value;
@@ -201,7 +201,7 @@ export function VideoAssemblyPanel({
           {!historyReadable && <p role="status">История клипов пока недоступна.</p>}
           <button
             type="button"
-            disabled={!available || busy || active}
+            disabled={!available || busy || Boolean(active)}
             onClick={() => void assemble()}
           >
             {matching?.status === "done" ? "Открыть MP4" : "Собрать MP4"}
