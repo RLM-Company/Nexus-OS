@@ -1,4 +1,4 @@
-import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; // Harness 2 wiring (2 lines)
+﻿import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; // Harness 2 wiring (2 lines)
 import { registerDocumentWorkspaceRoutes } from "./document-workspace-routes.js";
 import { registerGithubIssueRoutes } from "./github-issue-routes.js";
 import type { ContextMemoryRanker } from "@cosmora/contracts";
@@ -12,6 +12,9 @@ import { ComputerControlService } from "./computer-control/service.js";
 import { registerComputerControlRoutes } from "./computer-control/routes.js";
 import { registerApexRoutes } from "./apex-routes.js";
 import { registerConnectorRoutes } from "./connector-routes.js";
+import type { ServiceConnection } from "./service-integrations.js";
+import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
+import type { ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
 import { registerProjectKnowledgeRoutes } from "./project-knowledge-routes.js";
 import { registerProjectAutomationRoutes } from "./project-automation-routes.js";
@@ -189,11 +192,12 @@ import {
 } from "./identity.js";
 import { EmergencyStopActivatedError, RuntimeMetrics } from "./operations.js";
 import type { DemoManagerCoordinator } from "./demo-manager-coordinator.js";
-import type { ManagerWorkStore, StarsMissionStore, StarsOrgStore } from "@cosmora/db";
+import type { ManagerWorkStore, StarsMissionStore, StarsOrgStore, MeetingStore } from "@cosmora/db";
 import { registerArtifactContextRoutes } from "./artifact-context-routes.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { registerManagerWorkRoutes } from "./manager-work-routes.js";
 import { registerStarsMissionRoutes } from "./stars-mission-routes.js";
+import { registerMeetingRoutes } from "./meeting-routes.js";
 import { registerIntelligenceGraphWorkspaceRoutes } from "./intelligence-graph-workspace-routes.js";
 import type { IntelligenceGraphWorkspaceService } from "@cosmora/core";
 import {
@@ -255,6 +259,9 @@ export interface AppDependencies {
   googleDrive?: GoogleDriveRuntime;
   /** Owner-approved HTTP connector transport; injected by the server, never from descriptors. */
   httpConnectorTransport?: ConnectorTransport;
+  serviceConnections?: ServiceConnection[];
+  serviceAccounts?: ServiceAccounts;
+  serviceToolsCreated?: ServiceToolAccess;
   /** Fixture-only Calendar/Mail transports for controlled test contours. */
   fixtureServiceAdapters?: {
     transports: Record<string, ConnectorTransport>;
@@ -290,6 +297,7 @@ export interface AppDependencies {
   managerWorkStore?: ManagerWorkStore;
   starsMissionStore?: StarsMissionStore;
   starsOrgStore?: StarsOrgStore;
+  meetingStore?: MeetingStore;
   projectAutomationStore?: ProjectAutomationStore;
   payStore?: PayStore;
   payGateway?: PayGateway;
@@ -990,14 +998,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   if (dependencies.documentLibrary)
     registerDocumentLibraryRoutes(app, dependencies.documentLibrary, identityFor);
   if (dependencies.documentAnswerService)
-    registerDocumentAnswerRoutes(
-      app,
-      dependencies.documentAnswerService,
-      identityFor,
-      // Harness 2: project-level file exclusions are enforced before extraction.
-      (projectId, owner) =>
-        dependencies.projectSourceStore?.excludedDocumentFileIds(projectId, owner) ?? []
-    );
+    registerDocumentAnswerRoutes(app, dependencies.documentAnswerService, identityFor);
   if (dependencies.chatHistorySearchStore)
     registerChatHistorySearchRoutes(app, dependencies.chatHistorySearchStore, identityFor);
   if (dependencies.presentationStore)
@@ -1596,6 +1597,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         : {}),
       ...(dependencies.agentTeamRunStore ? { teamRuns: dependencies.agentTeamRunStore } : {}),
       ...(dependencies.starsOrgStore ? { orgStore: dependencies.starsOrgStore } : {}),
+      identityFor
+    });
+
+  if (dependencies.meetingStore)
+    registerMeetingRoutes({
+      app,
+      store: dependencies.meetingStore,
       identityFor
     });
 
