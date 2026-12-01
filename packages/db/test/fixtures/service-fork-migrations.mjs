@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { GeneralChatStore, ProjectStore, openDatabase, runMigrations } from "../../src/index.ts";
 
 // Run from the repository root with the three reviewed commits fetched locally.
 const refs = process.argv.slice(2);
-assert.equal(refs.length, 3, "Pass BASE_SHA SERVICE_SHA FORK_SHA");
+assert.equal(refs.length, 4, "Pass BASE_SHA SERVICE_SHA FORK_SHA CANDIDATE_SHA");
 assert(
   refs.every((ref) => /^[0-9a-f]{40}$/u.test(ref)),
   "Use full commit SHAs"
@@ -29,35 +29,6 @@ function extract(name, ref) {
     const target = join(folder(name), path.slice(migrationsPath.length + 1));
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, execFileSync("git", ["show", `${ref}:${path}`]));
-  }
-}
-
-function combine(name, order, catchup) {
-  cpSync(folder("base"), folder(name), { recursive: true });
-  const journal = manifest("base");
-  for (const branch of order) {
-    const entry = manifest(branch).entries.at(-1);
-    cpSync(join(folder(branch), entry.tag + ".sql"), join(folder(name), entry.tag + ".sql"));
-    append(entry);
-  }
-  if (catchup) {
-    const tag = "fixture_service_catchup";
-    const original = readFileSync(
-      join(folder("service"), "0087_service_write_operations.sql"),
-      "utf8"
-    );
-    // This SQL exists only in the probe. Release numbering belongs to the integrator.
-    writeFileSync(
-      join(folder(name), tag + ".sql"),
-      original.replace(/^CREATE (TABLE|INDEX) /gmu, "CREATE $1 IF NOT EXISTS ")
-    );
-    append({ ...journal.entries.at(-1), tag });
-  }
-  writeFileSync(join(folder(name), ledger), JSON.stringify(journal));
-
-  function append(entry) {
-    const previous = journal.entries.at(-1);
-    journal.entries.push({ ...entry, idx: previous.idx + 1, when: previous.when + 1 });
   }
 }
 
@@ -151,25 +122,25 @@ async function probe(target, start) {
 }
 
 try {
-  ["base", "service", "fork"].forEach((name, index) => extract(name, refs[index]));
+  ["base", "service", "fork", "candidate"].forEach((name, index) => extract(name, refs[index]));
   const [service, fork] = ["service", "fork"].map((name) => manifest(name).entries.at(-1));
   assert.equal(service.when, fork.when);
-  assert.notEqual(
+  const canonical = manifest("candidate").entries;
+  const canonicalFork = canonical.find((entry) => entry.tag === "0087_chat_branch_fork");
+  const canonicalService = canonical.find((entry) => entry.tag === "0088_service_write_operations");
+  assert(canonicalFork && canonicalService && canonicalFork.when === service.when);
+  assert(canonicalService.when > canonicalFork.when);
+  assert.equal(
     createHash("sha256")
       .update(readFileSync(join(folder("service"), service.tag + ".sql")))
       .digest("hex"),
     createHash("sha256")
-      .update(readFileSync(join(folder("fork"), fork.tag + ".sql")))
+      .update(readFileSync(join(folder("candidate"), canonicalService.tag + ".sql")))
       .digest("hex")
   );
-  combine("service-fork", ["service", "fork"], false);
-  combine("fork-service", ["fork", "service"], false);
-  combine("fixture-catchup", ["service", "fork"], true);
-  assert.deepEqual(await probe("service-fork", "fork"), [false, true]);
-  await assert.rejects(probe("fork-service", "service"), /already exists/u);
-  for (const start of ["empty", "base", "service", "fork"]) {
-    assert.deepEqual(await probe("fixture-catchup", start), [true, true]);
-    process.stdout.write(`PASS fixture catch-up and replay from ${start}\n`);
+  for (const start of ["empty", "base", "service", "fork", "candidate"]) {
+    assert.deepEqual(await probe("candidate", start), [true, true]);
+    process.stdout.write(`PASS canonical upgrade and replay from ${start}\n`);
   }
 } finally {
   rmSync(root, { force: true, recursive: true });

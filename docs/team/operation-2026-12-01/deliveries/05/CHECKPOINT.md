@@ -57,18 +57,19 @@ BASE_SHA общей волны — `c4b835f5964d19b3b2281923ed7aa2c9e45f76c6`. �
 
 ## Точное воспроизведение пересечения с #729
 
-`packages/db/test/fixtures/service-fork-migrations.mjs` копирует SQL и журналы трёх указанных коммитов во временные каталоги. Проверяет оба исходных сбоя через штатный мигратор. Затем проверяет предложенный порядок service → fork и догоняющий SQL с `CREATE TABLE/INDEX IF NOT EXISTS` только в одноразовых схемах.
+`packages/db/test/fixtures/service-fork-migrations.mjs` копирует SQL и журналы четырёх указанных коммитов во временные каталоги и запускает текущий штатный мигратор. Учитывается объявленный №1 порядок fork → service.
 
 ```sh
-git fetch origin c4b835f5964d19b3b2281923ed7aa2c9e45f76c6 3b5e2779317632877452064dc4cf54636eee9de0 06f70d6ea8e7dff02aa98603de7f654772eb98b3
+git fetch origin c4b835f5964d19b3b2281923ed7aa2c9e45f76c6 3b5e2779317632877452064dc4cf54636eee9de0 06f70d6ea8e7dff02aa98603de7f654772eb98b3 b8248e6a6e4cf82b6238421a2469f82ca63e4c07
 node --import ./apps/api/node_modules/tsx/dist/loader.mjs --conditions=development \
   packages/db/test/fixtures/service-fork-migrations.mjs \
   c4b835f5964d19b3b2281923ed7aa2c9e45f76c6 \
   3b5e2779317632877452064dc4cf54636eee9de0 \
-  06f70d6ea8e7dff02aa98603de7f654772eb98b3
+  06f70d6ea8e7dff02aa98603de7f654772eb98b3 \
+  b8248e6a6e4cf82b6238421a2469f82ca63e4c07
 ```
 
-Четыре пути с предлагаемым исправлением прошли: чистая БД, #723, #732 и #729. Проверены повтор журнала, `foreign_key_check`, сохранность sealed grant, квитанции `uncertain` и записанного форка. Миграционный SQL в №5 остаётся в исходном коммите `d98cae18`. Схема общего журнала и номер догоняющей миграции ожидают решения №1. Следующий шаг после назначения — заменить временный SQL релизным и повторить этот же переход на объявленном SHA.
+Прошли чистая БД, #723 до включения волны, обе исходные схемы #729 и #732 и уже обновлённый кандидат. Проверены повтор журнала, `foreign_key_check`, сохранность sealed grant, квитанции `uncertain` и записанного форка. Исторический SQL из `d98cae18` совпадает с канонической `0088_service_write_operations` побайтно.
 
 ## Браузерный протокол приёмки
 
@@ -97,3 +98,11 @@ Gmail требует отдельного разрешения `gmail.modify` д
 ## Сверка после объявления общей базы
 
 №1 опубликовал `b8248e6a6e4cf82b6238421a2469f82ca63e4c07` в [#723](https://github.com/RLM-Company/Nexus-OS/pull/723). В общей схеме `0087_chat_branch_fork` → `0088_service_write_operations`. Это заменяет временный порядок в приведённой выше пробе. Первый срез восстановления записей `8bb31466` уже включён в кандидат. Остаток №5 совмещён с объявленной базой для проверки реальных пересечений.
+
+### Совместимость с исходным журналом №5
+
+На объявленном порядке тест до исправления падал при обновлении исходной схемы #732 на повторном создании `kosmora_service_write_operations`. Совместимый срез в `packages/db/src/index.ts` распознаёт точные хеш и timestamp этой записи. В одной транзакции выполняется канонический SQL форка, затем обе миграции отражаются с их утверждёнными хешами и датами. Уже существующие квитанции, grants и состояние MCP остаются на месте. Неполная схема получает `SQLITE_SERVICE_PREVIEW_SCHEMA_INCOMPLETE` с сохранением прежнего журнала. Этот срез не занимает новый номер.
+
+На объединённом worktree прошли 219/219 API в 17 файлах и 19/19 SQLite в 4 файлах. К API-команде из раздела «Воспроизведение» добавлены `test/chat-branches.test.ts test/artifact-context-research.test.ts test/supplier-work-handoff.test.ts`. Команда БД дополнена `test/closure-candidate-upgrade.test.ts`. Отдельно повторена описанная выше проба пяти исходных состояний.
+
+API и его зависимости собраны поверх общего кандидата. Повторный Chromium на объединённой базе — 4/4 (Drive, Gmail, Calendar, MCP). Команда: `pnpm --filter @cosmora/web exec playwright test e2e/navigation-integration.spec.ts e2e/google-drive-settings.spec.ts --grep 'keeps the reviewed version|MCP access stays|connection, copy action'`.
