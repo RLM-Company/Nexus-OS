@@ -84,6 +84,9 @@ describe("manager work result acceptance", () => {
     expect(accepted.version).toBe(8);
     expect(accepted.events.at(-1)?.message).toBe("Результат принят владельцем");
     expect(accepted.status).toBe("completed");
+    expect(store.acceptResult("w1", "a", "owner-a", 7)).toEqual(accepted);
+    expect(() => store.acceptResult("w1", "a", "someone-else", 7)).toThrow("STALE_WORK");
+    expect(() => store.acceptResult("w1", "a", "owner-a", 6)).toThrow("STALE_WORK");
 
     const repeated = store.acceptResult("w1", "a", "someone-else", 8);
     expect(repeated.result_accepted_at).toBe(accepted.result_accepted_at);

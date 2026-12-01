@@ -2293,15 +2293,18 @@ describe("durable Manager work", () => {
 
       await f.coordinator.execute(f.work.id, "local-owner");
       expect(f.get().status).toBe("completed");
-      const accepted = await app.inject({
-        method: "POST",
-        url: path,
-        payload: { expected_version: f.get().version }
-      });
+      const expectedVersion = f.get().version;
+      const accept = () =>
+        app.inject({ method: "POST", url: path, payload: { expected_version: expectedVersion } });
+      const accepted = await accept();
       expect(accepted.statusCode).toBe(200);
       const body = accepted.json<{ result_accepted_at: string; result_accepted_by: string }>();
       expect(body.result_accepted_at).toBeTruthy();
       expect(body.result_accepted_by).toBe("local-owner");
+      expect(body).toHaveProperty("result_accepted_from_version", expectedVersion);
+      const lostAcknowledgementRetry = await accept();
+      expect(lostAcknowledgementRetry.statusCode).toBe(200);
+      expect(lostAcknowledgementRetry.json()).toEqual(body);
 
       const repeated = await app.inject({
         method: "POST",

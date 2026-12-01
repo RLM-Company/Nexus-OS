@@ -195,6 +195,8 @@ export interface ManagerWork {
    * never move the timestamp or author. Separate from plan approval. */
   result_accepted_at?: string | null;
   result_accepted_by?: string | null;
+  /** Work version supplied when this result was first accepted. */
+  result_accepted_from_version?: number;
   inflight_run_id: string | null;
   queued_since?: string;
   paused_since?: string;

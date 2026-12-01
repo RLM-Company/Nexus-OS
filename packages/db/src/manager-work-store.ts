@@ -523,7 +523,11 @@ export class ManagerWorkStore {
       this.assertWritable(ownerId);
       const state = this.get(id, ownerId);
       if (!state) throw new ManagerWorkConflict("WORK_NOT_FOUND");
-      if (!Number.isSafeInteger(expectedVersion) || state.version !== expectedVersion)
+      const replay =
+        Boolean(state.result_accepted_at) &&
+        state.result_accepted_by === actorId &&
+        state.result_accepted_from_version === expectedVersion;
+      if (!Number.isSafeInteger(expectedVersion) || (state.version !== expectedVersion && !replay))
         throw new ManagerWorkConflict("STALE_WORK");
       if (state.status !== "completed" || state.stage !== "done")
         throw new ManagerWorkConflict("WORK_RESULT_NOT_READY");
@@ -556,6 +560,7 @@ export class ManagerWorkStore {
       const next = structuredClone(state);
       next.result_accepted_at = new Date().toISOString();
       next.result_accepted_by = actorId;
+      next.result_accepted_from_version = expectedVersion;
       return this.persist(
         next,
         role === "owner" ? "Результат принят владельцем" : "Результат принят участником проекта"
