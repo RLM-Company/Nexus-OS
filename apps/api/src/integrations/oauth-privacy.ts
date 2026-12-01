@@ -27,6 +27,13 @@ export function serviceAccountsPrivacy(accounts: ServiceAccounts): PrivacyAdapte
               "SELECT project_id,service,revision,status,chat_enabled,updated_at FROM kosmora_service_accounts WHERE owner_id=? ORDER BY project_id,service"
             )
             .all(owner),
+          write_operations: db
+            .prepare(
+              `SELECT id,project_id,service,request_id,argument_version,arguments_json,
+                status,reason,provider_acknowledged,inbox_id,created_at,updated_at
+                FROM kosmora_service_write_operations WHERE owner_id=? ORDER BY created_at,id`
+            )
+            .all(owner),
           credentials: [{ state: "excluded" }]
         },
         originals: [],

@@ -20,6 +20,19 @@ const env = {
     { name: "create_task", kind: "write" }
   ])
 };
+function approveCall(policy: PolicyStore, project: string, tool: string, request: string) {
+  const operation = policy.getOperation(project, `mcp-call:${tool}:${request}`)!;
+  const confirmation = policy.getConfirmation(operation.confirmation_id!)!;
+  expect(
+    policy.decideConfirmation({
+      confirmationId: confirmation.confirmation_id,
+      challengeNonce: confirmation.challenge_nonce,
+      decision: "approve",
+      decidedBy: "local-owner",
+      approvalMethod: "step_up"
+    }).status
+  ).toBe("APPROVED");
+}
 it("does not call a write tool before policy approval or blindly retry an uncertain write", async () => {
   const db = openDatabase(":memory:");
   await runMigrations(db);
@@ -69,6 +82,9 @@ it("does not call a write tool before policy approval or blindly retry an uncert
       issuedAt: new Date().toISOString()
     });
     const id = randomUUID();
+    expect((await post(id)).json<{ status: string }>().status).toBe("WAITING_CONFIRMATION");
+    expect(calls).toBe(0);
+    approveCall(policy, project.id, tool.id, id);
     expect((await post(id)).json<{ status: string }>().status).toBe("RECOVERY_REQUIRED");
     expect(calls).toBe(1);
     expect((await post(id)).json<{ status: string }>().status).toBe("RECOVERY_REQUIRED");
@@ -185,7 +201,16 @@ it("routes approved calls through owner/project policy and replays without a sec
       payload
     });
     expect(first.statusCode).toBe(200);
-    expect(first.json<{ status: string }>().status).toBe("EXECUTED");
+    expect(first.json<{ status: string }>().status).toBe("WAITING_CONFIRMATION");
+    expect(calls).toBe(0);
+    approveCall(policy, project.id, tool.id, payload.request_id);
+    const executed = await app.inject({
+      method: "POST",
+      url: path,
+      headers: { origin: "https://kosmora.example" },
+      payload
+    });
+    expect(executed.json<{ status: string }>().status).toBe("EXECUTED");
     const replay = await app.inject({
       method: "POST",
       url: path,
@@ -244,6 +269,105 @@ it("routes approved calls through owner/project policy and replays without a sec
     ).toBe(409);
     expect(calls).toBe(1);
   } finally {
+    await app.close();
+    db.close();
+  }
+});
+
+it("revokes MCP durably, fences an in-flight call and invalidates confirmations after reconnect", async () => {
+  const db = openDatabase(":memory:");
+  await runMigrations(db);
+  const projects = new ProjectStore(db.sqlite);
+  const policy = new PolicyStore(db.sqlite);
+  const stop = new EmergencyStopStore(db.sqlite);
+  const { project } = projects.createProject("MCP revocation", randomUUID());
+  const profile = policy.ensureProfile(project.id)!;
+  policy.updateProfile({
+    projectId: project.id,
+    expectedVersion: profile.version,
+    baseLevel: "A5",
+    overrides: []
+  });
+  const read = { id: "tool_" + "c".repeat(24), name: "read_record", kind: "read" as const };
+  const write = { id: "tool_" + "d".repeat(24), name: "change_record", kind: "write" as const };
+  let pause = false;
+  let effects = 0;
+  let openHandshake!: () => void;
+  let resumeHandshake!: () => void;
+  const handshake = new Promise<void>((resolve) => {
+    openHandshake = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    resumeHandshake = resolve;
+  });
+  const build = () =>
+    buildApp({
+      config: loadServerConfig({ NODE_ENV: "test", WEB_ORIGIN: "https://kosmora.example" }),
+      database: db,
+      projectStore: projects,
+      policyStore: policy,
+      emergencyStopStore: stop,
+      mcpDiscovery: {
+        projectId: project.id,
+        ownerId: "local-owner",
+        revision: "fixture",
+        approvedTools: [read, write],
+        discover: () => Promise.resolve({ tools: [read.name, write.name], hasMore: false }),
+        callTool: async (_id, _args, assertActive) => {
+          if (pause) {
+            openHandshake();
+            await released;
+          }
+          assertActive?.();
+          effects++;
+          return { content: [{ type: "text", text: "Synthetic result" }] };
+        }
+      }
+    });
+  let app = build();
+  const base = `/api/v1/projects/${project.id}/integrations/mcp`;
+  const post = (url: string, payload: object) =>
+    app.inject({
+      method: "POST",
+      url: base + url,
+      headers: { origin: "https://kosmora.example" },
+      payload
+    });
+  const call = (id: string, request_id = randomUUID()) =>
+    post(`/tools/${id}/call`, { request_id, arguments: {} });
+  try {
+    expect((await post("/discover", { request_id: randomUUID() })).json()).toMatchObject({
+      status: "EXECUTED",
+      tools: [read.name, write.name]
+    });
+    const completed = (await call(read.id)).json<{ operation_id: string }>();
+    expect(completed).toMatchObject({ status: "EXECUTED" });
+    const writeRequest = randomUUID();
+    expect((await call(write.id, writeRequest)).json()).toMatchObject({
+      status: "WAITING_CONFIRMATION"
+    });
+    approveCall(policy, project.id, write.id, writeRequest);
+    pause = true;
+    const inFlight = call(read.id);
+    await handshake;
+    expect((await post("/connection", { enabled: false })).json()).toEqual({ configured: false });
+    resumeHandshake();
+    expect((await inFlight).json()).toEqual({ error: { code: "MCP_CONNECTION_CHANGED" } });
+    await app.close();
+    app = build();
+    expect((await app.inject({ url: base })).json()).toMatchObject({
+      configured: false,
+      assigned: true
+    });
+    expect(policy.listDecisionTrace(project.id)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ operation_id: completed.operation_id })])
+    );
+    expect((await call(read.id)).statusCode).toBe(503);
+    expect((await post("/connection", { enabled: true })).json()).toEqual({ configured: true });
+    expect((await call(write.id, writeRequest)).json()).toMatchObject({ status: "PAUSED" });
+    expect(effects).toBe(1);
+  } finally {
+    resumeHandshake();
     await app.close();
     db.close();
   }

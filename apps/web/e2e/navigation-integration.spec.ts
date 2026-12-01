@@ -775,3 +775,130 @@ test("quick switcher fits mobile and empty searches never dispatch actions", asy
   await page.screenshot({ path: "../../qa/kosmora-quick-switcher-mobile.png" });
   expect(writes).toEqual([]);
 });
+
+test("Gmail writes review the new argument version and restore the receipt from the journal", async ({
+  page
+}) => {
+  await fixture(page);
+  const base = `**/api/v1/projects/${projectId}/integrations/accounts/gmail/writes`;
+  const operationId = "ee120001-0001-4000-8000-000000000005";
+  const receiptUrl = `/?surface=apps#integration_project=${projectId}&service_write=${operationId}`;
+  let requestId: string | undefined;
+  let version = 0;
+  let value = true;
+  let status: "preview" | "completed" = "preview";
+  let confirms = 0;
+  const receipt = () => ({
+    operation_id: operationId,
+    receipt_url: receiptUrl,
+    request_id: requestId,
+    argument_version: version,
+    status,
+    arguments: { target_id: "mail_123", value },
+    previous_value: true,
+    reason: null,
+    automation_inbox_id: null
+  });
+  await page.route(`**/api/v1/projects/${projectId}/integrations/services`, (route) =>
+    route.fulfill({
+      json: {
+        stopped: false,
+        services: [
+          {
+            id: "gmail",
+            app: "Gmail",
+            configured: true,
+            operations: [],
+            account: {
+              oauth_available: true,
+              managed: true,
+              state: "connected",
+              can_disconnect: true,
+              write_available: true,
+              write_enabled: true
+            }
+          }
+        ]
+      }
+    })
+  );
+  await page.route(base, (route) =>
+    route.fulfill({ json: { operations: requestId ? [receipt()] : [] } })
+  );
+  await page.route(base + "/preview", (route) => {
+    const input = route.request().postDataJSON() as {
+      request_id: string;
+      arguments: { value: boolean };
+    };
+    expect(input.request_id).toBe(requestId ?? input.request_id);
+    requestId = input.request_id;
+    value = input.arguments.value;
+    version++;
+    return route.fulfill({ json: receipt() });
+  });
+  await page.route(base + "/*/confirm", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ argument_version: 2 });
+    confirms++;
+    status = "completed";
+    return route.fulfill({ json: receipt() });
+  });
+  await page.goto("/?surface=apps");
+  const journal = page
+    .locator("details")
+    .filter({ has: page.getByText("Gmail · Установить или снять звезду", { exact: true }) });
+  await journal.locator("summary").click();
+  await journal.getByLabel("Идентификатор письма").fill("mail_123");
+  await journal.getByRole("button", { name: "Предпросмотр изменения" }).click();
+  const confirm = journal.getByRole("button", { name: "Подтвердить изменение" });
+  await expect(confirm).toBeEnabled();
+  expect(confirms).toBe(0);
+  await journal.getByLabel("Новое состояние").selectOption("false");
+  await expect(confirm).toBeDisabled();
+  await journal.getByRole("button", { name: "Предпросмотр изменения" }).click();
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(journal).toContainText("со звездой → без звезды · Подтверждено");
+  await page.goto(receiptUrl);
+  await page.reload();
+  await expect(journal.getByRole("link", { name: `Операция ${operationId}` })).toHaveAttribute(
+    "href",
+    receiptUrl
+  );
+  await expect(journal).toContainText("со звездой → без звезды · Подтверждено");
+  expect(confirms).toBe(1);
+});
+
+test("MCP access stays revoked after reload and its journal link remains available", async ({
+  page
+}) => {
+  await fixture(page);
+  const base = `**/api/v1/projects/${projectId}/integrations/mcp`;
+  let connected = true;
+  let changes = 0;
+  await page.route(base, (route) =>
+    route.fulfill({ json: { assigned: true, configured: connected, stopped: false } })
+  );
+  await page.route(base + "/connection", (route) => {
+    connected = (route.request().postDataJSON() as { enabled: boolean }).enabled;
+    changes++;
+    return route.fulfill({ json: { configured: connected } });
+  });
+  await page.goto("/?surface=apps");
+  const panel = page.getByRole("region", { name: "MCP", exact: true });
+  await panel.getByRole("button", { name: "Отозвать доступ MCP" }).click();
+  await expect(panel).toContainText("Доступ MCP для проекта отозван.");
+  await page.reload();
+  await expect(panel).toContainText("Доступ MCP для проекта отозван.");
+  await expect(panel.getByRole("link", { name: "Журнал операций MCP" })).toHaveAttribute(
+    "href",
+    `/control-center?project=${projectId}#policy-decision-trace-title`
+  );
+  await expect(
+    panel.getByRole("button", { name: "Проверить MCP и показать инструменты" })
+  ).toHaveCount(0);
+  await panel.getByRole("button", { name: "Подключить MCP" }).click();
+  await expect(
+    panel.getByRole("button", { name: "Проверить MCP и показать инструменты" })
+  ).toBeVisible();
+  expect(changes).toBe(2);
+});

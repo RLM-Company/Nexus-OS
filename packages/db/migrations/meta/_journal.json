@@ -589,6 +589,13 @@
       "when": 1795939200003,
       "tag": "0087_chat_branch_fork",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "6",
+      "when": 1795939200004,
+      "tag": "0088_service_write_operations",
+      "breakpoints": true
     }
   ]
 }

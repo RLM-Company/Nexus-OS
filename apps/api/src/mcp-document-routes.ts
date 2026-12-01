@@ -16,6 +16,7 @@ type RequestReference = { request_id: string; document_id?: string };
 type Body = RequestReference & { preview_id?: string };
 type Preview = {
   documentId: string;
+  revision: string;
   actor: string;
   text: string;
   version: number;
@@ -30,7 +31,8 @@ type SaveResult =
   | { version: number; already_present: true; existing_name?: string }
   | { error: "MCP_DOCUMENT_NAME_CONFLICT"; copy_name: string }
   | { error: "MCP_MATERIALS_CHANGED" | "MCP_MATERIALS_LIMIT" | "MCP_COPY_NOT_OFFERED" };
-type SaveInput = { previewId: string; documentId: string; asCopy: boolean };
+type SaveInput = { previewId: string; documentId: string; asCopy: boolean; revision: string };
+type ReadInput = { documentId: string; revision: string };
 const ttl = 5 * 60_000;
 const uuid = Type.String({ pattern: "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$" });
 const documentIdSchema = Type.Optional(Type.String({ pattern: "^[a-f0-9]{32}$" }));
@@ -76,6 +78,8 @@ export function registerMcpDocumentRoutes(
     owned: (request: FastifyRequest<{ Params: Params }>) => IdentityContext | null;
     enabled: (project: string, owner: string) => boolean;
     stopped: (project: string, owner: string) => boolean;
+    revision: () => string;
+    guard: (project: string, owner: string, revision: string) => () => void;
   }
 ) {
   const { pilot, registry, projects, policy, owned, enabled, stopped, origin } = options;
@@ -128,14 +132,14 @@ export function registerMcpDocumentRoutes(
     ]);
     registry.bindTransport(read, {
       async execute(input, context): Promise<ReadResult> {
-        const document = findDocument(input);
+        const { documentId, revision } = input as ReadInput;
+        const document = findDocument(documentId);
         if (!document) throw new Error("MCP_DOCUMENT_UNAVAILABLE");
-        if (stopped(projectId, ownerId)) throw new Error("MCP_STOPPED");
-        const text = await readDocument(document.id);
-        if (
-          stopped(projectId, ownerId) ||
-          !isValidChatAttachments([{ name: document.name, content: text }])
-        )
+        const active = options.guard(context.projectId, context.actorId, revision);
+        active();
+        const text = await readDocument(document.id, active);
+        active();
+        if (!isValidChatAttachments([{ name: document.name, content: text }]))
           throw new Error("MCP_DOCUMENT_UNAVAILABLE");
         const materials = projects.getMaterials(projectId, ownerId);
         if (!materials) throw new Error("MCP_PROJECT_UNAVAILABLE");
@@ -145,6 +149,7 @@ export function registerMcpDocumentRoutes(
         if (previews.size >= 16 && !oldest.done) previews.delete(oldest.value);
         previews.set(previewId, {
           documentId: document.id,
+          revision,
           actor: context.actorId,
           text,
           version: materials.version,
@@ -157,9 +162,8 @@ export function registerMcpDocumentRoutes(
     registry.bindTransport(save, {
       mayCompleteInTransaction: true,
       execute(input, context): Promise<SaveResult> {
-        if (stopped(projectId, ownerId) || !input || typeof input !== "object")
-          throw new Error("MCP_STOPPED");
-        const { previewId, documentId, asCopy } = input as SaveInput;
+        const { previewId, documentId, asCopy, revision } = input as SaveInput;
+        options.guard(context.projectId, context.actorId, revision)();
         const preview = previewFor(previewId, context.actorId);
         const document = findDocument(documentId);
         const materials = projects.getMaterials(projectId, ownerId);
@@ -167,6 +171,7 @@ export function registerMcpDocumentRoutes(
           !document ||
           !preview ||
           preview.documentId !== document.id ||
+          preview.revision !== revision ||
           preview.saved ||
           !materials ||
           materials.version !== preview.version
@@ -409,7 +414,8 @@ export function registerMcpDocumentRoutes(
         const document = findDocument(request.body.document_id);
         if (!document) return reply.code(404).send({ error: { code: "MCP_DOCUMENT_UNAVAILABLE" } });
         const previewId = request.body.preview_id;
-        const idempotencyKey = `mcp:${pilot.revision}:${isPreview ? "preview" : "save"}:${request.body.request_id}`;
+        const revision = options.revision();
+        const idempotencyKey = `mcp:${revision}:${isPreview ? "preview" : "save"}:${request.body.request_id}`;
         if (!isPreview) {
           const earlier = policy?.getMcpSaveOperation(
             project,
@@ -419,7 +425,7 @@ export function registerMcpDocumentRoutes(
           if (earlier && (earlier === "AMBIGUOUS" || earlier.idempotency_key !== idempotencyKey))
             return reply.code(409).send({ error: { code: "MCP_SAVE_CONFIGURATION_CHANGED" } });
         }
-        const result = await registry.invoke<string | SaveInput, ReadResult | SaveResult>({
+        const result = await registry.invoke<ReadInput | SaveInput, ReadResult | SaveResult>({
           toolId: isPreview ? read : save,
           projectId: project,
           actorId: identity.actor_id,
@@ -430,10 +436,14 @@ export function registerMcpDocumentRoutes(
               : "Import reviewed MCP document",
           objectIds: [project, documentSourceKey(document.uri), ...(previewId ? [previewId] : [])],
           idempotencyKey,
-          input: previewId ? { previewId, documentId: document.id, asCopy } : document.id
+          input: previewId
+            ? { previewId, documentId: document.id, asCopy, revision }
+            : { documentId: document.id, revision }
         });
         if (stopped(project, identity.owner_id))
           return reply.code(409).send({ error: { code: "MCP_STOPPED" } });
+        if (!enabled(project, identity.owner_id) || revision !== options.revision())
+          return reply.code(409).send({ error: { code: "MCP_CONNECTION_CHANGED" } });
         const operation = { status: result.status, operation_id: result.verdict.operation_id };
         if (result.status === "WAITING_CONFIRMATION") return operation;
         if (result.status !== "EXECUTED")

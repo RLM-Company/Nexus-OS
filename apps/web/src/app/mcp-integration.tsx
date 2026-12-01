@@ -10,6 +10,7 @@ import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 
 type Availability = {
   configured: boolean;
+  assigned?: boolean;
   stopped: boolean;
   document?: string;
   document_id?: string;
@@ -39,6 +40,7 @@ export function McpIntegration({
   const [result, setResult] = useState<Discovery | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [connectionVersion, setConnectionVersion] = useState(0);
   const requestId = useRef<string | null>(null);
   const lifetime = useRef<AbortController | null>(null);
   const path = `/api/v1/projects/${encodeURIComponent(project)}/integrations/mcp`;
@@ -72,7 +74,29 @@ export function McpIntegration({
         if (!controller.signal.aborted) setMessage("Статус MCP недоступен.");
       });
     return () => controller.abort();
-  }, [path, storageKey]);
+  }, [path, storageKey, connectionVersion]);
+
+  async function changeConnection(enabled: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch(path + "/connection", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled })
+      });
+      if (!response.ok) throw Error();
+      rememberRequest(null);
+      setResult(null);
+      setAvailability((current) => current && { ...current, configured: enabled });
+      setConnectionVersion((current) => current + 1);
+    } catch {
+      setMessage("Не удалось изменить доступ MCP. Обновите страницу для проверки.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function discover() {
     const signal = lifetime.current?.signal;
@@ -114,8 +138,19 @@ export function McpIntegration({
             ? "Операции остановлены."
             : availability.configured
               ? "Сервер настроен. Запросите список инструментов."
-              : "Сервер MCP для проекта не настроен."}
+              : availability.assigned
+                ? "Доступ MCP для проекта отозван."
+                : "Сервер MCP для проекта не настроен."}
         </p>
+      )}
+      {availability?.assigned && (
+        <button
+          type="button"
+          disabled={busy || (!availability.configured && availability.stopped)}
+          onClick={() => void changeConnection(!availability.configured)}
+        >
+          {availability.configured ? "Отозвать доступ MCP" : "Подключить MCP"}
+        </button>
       )}
       {availability?.configured && (
         <button
@@ -156,6 +191,15 @@ export function McpIntegration({
         </>
       )}
       <McpImportHistory path={path} refresh={importsRefresh} />
+      {availability?.assigned && (
+        <p>
+          <Link
+            href={`/control-center?project=${encodeURIComponent(project)}#policy-decision-trace-title`}
+          >
+            Журнал операций MCP
+          </Link>
+        </p>
+      )}
       {availability?.configured && (
         <McpToolRunner
           project={project}

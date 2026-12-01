@@ -50,8 +50,18 @@ const requiredScopes = (service: ServiceId): string[] =>
     slack: ["search:read"],
     notion: []
   })[service];
-const requestedScopes = (service: ServiceId) => [
-  ...requiredScopes(service),
+export const serviceWriteScope = (service: ServiceId) =>
+  service === "gmail"
+    ? "https://www.googleapis.com/auth/gmail.modify"
+    : service === "google-calendar"
+      ? "https://www.googleapis.com/auth/calendar.events.owned"
+      : undefined;
+const scopesFor = (service: ServiceId, write: boolean) => {
+  const scope = write ? serviceWriteScope(service) : undefined;
+  return scope ? [scope] : requiredScopes(service);
+};
+const requestedScopes = (service: ServiceId, write: boolean) => [
+  ...scopesFor(service, write),
   ...(serviceProvider(service) === "microsoft" ? ["offline_access"] : [])
 ];
 export function configuredOAuthProviders(origin: string, env: NodeJS.ProcessEnv): OAuthProvider[] {
@@ -100,7 +110,8 @@ export function authorizationUrl(
   provider: OAuthProvider,
   service: ServiceId,
   state: string,
-  verifier: string
+  verifier: string,
+  write = false
 ) {
   const target = new URL(provider.authorize);
   target.search = new URLSearchParams({
@@ -116,12 +127,12 @@ export function authorizationUrl(
       : {})
   }).toString();
   if (provider.id === "google") {
-    target.searchParams.set("scope", requestedScopes(service).join(" "));
+    target.searchParams.set("scope", requestedScopes(service, write).join(" "));
     target.searchParams.set("access_type", "offline");
     target.searchParams.set("prompt", "consent");
     target.searchParams.set("include_granted_scopes", "false");
   } else if (provider.id === "microsoft") {
-    target.searchParams.set("scope", requestedScopes(service).join(" "));
+    target.searchParams.set("scope", requestedScopes(service, write).join(" "));
     target.searchParams.set("response_mode", "query");
   } else if (provider.id === "slack") target.searchParams.set("user_scope", "search:read");
   else target.searchParams.set("owner", "user");
@@ -133,7 +144,8 @@ export async function exchangeOAuth(
   fields: { code: string; verifier: string } | { refreshToken: string },
   request: typeof fetch = fetch,
   now = Date.now,
-  previous?: OAuthGrant
+  previous?: OAuthGrant,
+  write = previous?.scope.some((scope) => scope === serviceWriteScope(service)) ?? false
 ): Promise<OAuthGrant> {
   const refreshing = "refreshToken" in fields;
   const values: Record<string, string> = refreshing
@@ -151,7 +163,7 @@ export async function exchangeOAuth(
     // PKCE code exchange; its desktop-only refresh exemption does not apply here.
     if (provider.id !== "slack" || refreshing) values.client_secret = provider.clientSecret;
   }
-  if (provider.id === "microsoft") values.scope = requestedScopes(service).join(" ");
+  if (provider.id === "microsoft") values.scope = requestedScopes(service, write).join(" ");
   let data: Record<string, unknown>;
   try {
     const response = await request(provider.token, {
@@ -203,9 +215,9 @@ export async function exchangeOAuth(
             .filter(Boolean)
             .map((item) => item.replace(/^https:\/\/graph\.microsoft\.com\//u, ""))
         : [];
-  const allowed = requestedScopes(service);
+  const allowed = requestedScopes(service, write);
   if (
-    requiredScopes(service).some((item) => !scope.includes(item)) ||
+    scopesFor(service, write).some((item) => !scope.includes(item)) ||
     scope.some((item) => !allowed.includes(item))
   )
     throw Error("SERVICE_SCOPE_MISMATCH");

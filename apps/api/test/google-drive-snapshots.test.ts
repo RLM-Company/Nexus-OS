@@ -69,6 +69,15 @@ class GoogleFixture {
       Promise.resolve(new Response(JSON.stringify(v), { status }));
     this.methods.push(init?.method ?? "GET");
     this.urls.push(url.href);
+    if (url.hostname === "oauth2.googleapis.com" && url.pathname === "/token")
+      return json({
+        access_token: "fixture-access",
+        refresh_token: "fixture-refresh",
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope: DRIVE_FILE_SCOPE
+      });
+    if (url.hostname === "oauth2.googleapis.com" && url.pathname === "/revoke") return json({});
     if (url.pathname.endsWith("generateIds")) return json({ ids: [`google_file_${++this.ids}`] });
     if (init?.method === "POST" && url.pathname === "/drive/v3/files") {
       const m = JSON.parse(init.body as string) as { id: string };
@@ -669,6 +678,42 @@ describe("complete Drive snapshots and restore", () => {
     const download = await get(`/restored-files/${String(one.id)}`);
     expect(download.body).toContain("large-one-marker");
     expect(google.urls.every((u) => !new URL(u).searchParams.has("q"))).toBe(true);
+  });
+
+  it("connects, traces one selected file through a Drive restore and journal, and refuses use after revoke", async () => {
+    runtime.store.disconnect(owner);
+    const start = (await post("/connect")).json<{ state: string; proof: string }>();
+    expect(
+      (await post("/finish", { state: start.state, proof: start.proof, code: "fixture-code" }))
+        .statusCode
+    ).toBe(200);
+    const selected = (await loadSources()).files.find((item) => item.name === "report.html")!;
+    expect(selected).toMatchObject({ project: "Original project", version: 1 });
+    const archive = await save({ chat_ids: [], file_ids: [selected.id], include_results: false });
+    expect(archive.state).toBe("verified");
+    const reviewed = await preview(archive.id);
+    expect(reviewed.files).toBe(1);
+    const restored = await post(`/backups/${archive.id}/restore`, {
+      token: reviewed.token,
+      operation_id: randomUUID()
+    });
+    expect(restored.statusCode).toBe(200);
+    const file = restored.json<{ files: { id: string }[] }>().files[0]!;
+    expect(snapshotHash((await get(`/restored-files/${file.id}`)).rawPayload)).toBe(
+      selected.sha256
+    );
+    expect((await get("/backups")).json()).toMatchObject({
+      items: [{ id: archive.id, state: "verified" }]
+    });
+    expect((await post("/disconnect")).json()).toMatchObject({
+      state: "disconnected",
+      remote_revoked: true
+    });
+    const requestsAfterRevoke = google.urls.length;
+    expect((await post(`/backups/${archive.id}/preview`)).json()).toEqual({
+      error: { code: "DRIVE_AUTH_REQUIRED" }
+    });
+    expect(google.urls).toHaveLength(requestsAfterRevoke);
   });
 
   it("rejects a reused operation whose file selection changed", async () => {
