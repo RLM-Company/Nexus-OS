@@ -512,7 +512,13 @@ export class ManagerWorkStore {
 
   /** Owner acceptance of a finished result. One immutable record, separate from
    * plan approval. Acceptance changes no file and publishes nothing. */
-  acceptResult(id: string, ownerId: string, actorId: string, expectedVersion: number): ManagerWork {
+  acceptResult(
+    id: string,
+    ownerId: string,
+    actorId: string,
+    expectedVersion: number,
+    role: "owner" | "editor" = "owner"
+  ): ManagerWork {
     return this.transaction(() => {
       this.assertWritable(ownerId);
       const state = this.get(id, ownerId);
@@ -550,7 +556,10 @@ export class ManagerWorkStore {
       const next = structuredClone(state);
       next.result_accepted_at = new Date().toISOString();
       next.result_accepted_by = actorId;
-      return this.persist(next, "Результат принят владельцем");
+      return this.persist(
+        next,
+        role === "owner" ? "Результат принят владельцем" : "Результат принят участником проекта"
+      );
     });
   }
 

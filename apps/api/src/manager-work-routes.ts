@@ -1,4 +1,5 @@
 import { registerSupplierWorkHandoff } from "./supplier-work-handoff.js";
+import { registerSupplierWorkDelivery } from "./supplier-work-delivery.js";
 import { registerWorkSkillRoutes } from "./work-skill-routes.js";
 import { registerWorkflowRoutes } from "./workflow-routes.js";
 import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
@@ -43,6 +44,7 @@ export function registerManagerWorkRoutes(options: {
   registerWorkSkillRoutes(app, store.skills, identityFor);
   registerProjectMemoryRoutes({ app, memory: store.memory, projects, identityFor });
   registerWorkRuntimeRoutes({ app, store, projects, identityFor });
+  registerSupplierWorkDelivery(options);
   if (options.chats)
     registerSupplierWorkHandoff({ app, store, projects, identityFor, chats: options.chats });
   const base = "/api/v1/projects/:projectId/work";
