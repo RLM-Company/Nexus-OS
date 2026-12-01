@@ -120,6 +120,7 @@ export function buildBusinessWorkFiles(work: ManagerWork): ManagerWorkFiles {
         format: "kosmora.supplier-comparison-evidence.v1",
         input_sha256: createHash("sha256").update(inputText).digest("hex"),
         source_files: work.supplier_handoff?.inputs ?? [],
+        ...(work.supplier_handoff?.documents ? { documents: work.supplier_handoff.documents } : {}),
         applied_rule_versions: ruleResult.applied_rule_versions.flatMap((applied) => {
           const rule = rules.find((item) => item.id === applied.id);
           return rule ? [{ ...applied, name: rule.name }] : [];
