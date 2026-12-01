@@ -260,8 +260,10 @@ export function SupplierWorkHandoff({
             value={projectId}
             disabled={busy || Boolean(restrictedProjectId)}
             onChange={(event) => {
-              setProjectId(event.target.value);
-              remember(event.target.value);
+              const selected = event.target.value;
+              if (selected === projectId) return;
+              setProjectId(selected);
+              remember(selected);
               setMaterials(null);
               setError("");
             }}

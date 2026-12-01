@@ -377,6 +377,9 @@ test("hands two copied files to Koswork, retries after reload and returns to the
 
   await page.goto("/");
   const question = "Сверь два документа и выдели расхождения.";
+  const editor = page.getByRole("textbox", { name: "Сообщение Kosmora", exact: true });
+  await expect(editor).toBeEnabled();
+  await editor.fill(question);
   await page.getByLabel("Текстовые файлы и код").setInputFiles([
     {
       name: "requirements.json",
@@ -417,8 +420,9 @@ test("hands two copied files to Koswork, retries after reload and returns to the
       buffer: Buffer.from(JSON.stringify({ requirements: [{ label: "x".repeat(7780) }] }))
     }
   ]);
-  const editor = page.getByRole("textbox", { name: "Сообщение Kosmora", exact: true });
-  await editor.fill(question);
+  const attached = page.getByRole("list", { name: "Прикреплённые файлы" });
+  for (const name of ["requirements.json", "offers.json", "excluded.json"])
+    await expect(attached).toContainText(name);
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
   const fork = page.getByRole("button", { name: "Начать новый чат с этого ответа" });
   await expect(fork).toBeEnabled();

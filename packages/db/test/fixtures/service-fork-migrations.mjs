@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import process from "node:process";
 import { GeneralChatStore, ProjectStore, openDatabase, runMigrations } from "../../src/index.ts";
 
 // Run from the repository root with the three reviewed commits fetched locally.
