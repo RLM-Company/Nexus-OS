@@ -132,11 +132,49 @@ export const CreateSupplierWorkHandoffSchema = Type.Object(
       maxItems: 4,
       uniqueItems: true
     }),
-    materials_version: Type.Integer({ minimum: 0 })
+    materials_version: Type.Integer({ minimum: 0 }),
+    office_documents: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            name: Type.String({
+              minLength: 6,
+              maxLength: 160,
+              pattern: "^[^/\\\\]+\\.([dD][oO][cC][xX]|[xX][lL][sS][xX])$"
+            }),
+            bytes: Type.String({
+              minLength: 4,
+              maxLength: 2_796_204,
+              pattern: "^[A-Za-z0-9+/]+={0,2}$"
+            })
+          },
+          { additionalProperties: false }
+        ),
+        { minItems: 1, maxItems: 4 }
+      )
+    )
   },
   { additionalProperties: false }
 );
 export type CreateSupplierWorkHandoff = Static<typeof CreateSupplierWorkHandoffSchema>;
+
+export interface SupplierDocumentEvidence {
+  sources: {
+    id: string;
+    version: string;
+    name: string;
+    sha256: string;
+    bytes: number;
+  }[];
+  fields: {
+    source_id: string;
+    location: string;
+    field: string;
+    value: string;
+    status: "confirmed" | "review" | "skipped";
+    reason?: string;
+  }[];
+}
 
 export interface SupplierWorkHandoff {
   chat_id: string;
@@ -145,6 +183,7 @@ export interface SupplierWorkHandoff {
   attachment_indexes: number[];
   materials_version: number;
   inputs: { name: string; sha256: string }[];
+  documents?: SupplierDocumentEvidence;
 }
 
 export interface WorkCorrectionRule {
@@ -159,6 +198,7 @@ export interface SupplierWorkEvidence {
   format: "kosmora.supplier-comparison-evidence.v1";
   input_sha256: string;
   source_files: SupplierWorkHandoff["inputs"];
+  documents?: SupplierDocumentEvidence;
   applied_rule_versions?: { id: string; name: string; version: number; effect: string }[];
   ignored_rules?: { id: string; name: string; version: number }[];
   conflicting_rules?: SupplierWorkEvidence["applied_rule_versions"];
