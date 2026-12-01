@@ -375,6 +375,16 @@ it("continues a multi-format package after restart and exports the exact retaine
     const fragmentAfterRemoval = await resumedApp.inject(sourceUrl);
     expect(originalAfterRemoval.statusCode).toBe(404);
     expect(fragmentAfterRemoval.statusCode).toBe(404);
+    const readersBeforeRefusal = readers;
+    const missingRetry = await resumedApp.inject({
+      method: "POST",
+      url: `${base}/answers/${pausedId}/retry`,
+      payload: { retry_request_id: "after-original-removal" }
+    });
+    expect(missingRetry.statusCode, missingRetry.body).toBe(422);
+    expect(missingRetry.json()).toEqual({ error: { code: "INVALID_SOURCES" } });
+    expect(readers).toBe(readersBeforeRefusal);
+    expect(resumedStore.get(project, owner, pausedId)).toEqual(confirmed);
 
     const evidenceDir = process.env.KOSWORK_DOCUMENT_EVIDENCE_DIR;
     if (evidenceDir) {
@@ -394,6 +404,8 @@ it("continues a multi-format package after restart and exports the exact retaine
             resumed_coverage: resumed.coverage,
             original_http_after_removal: originalAfterRemoval.statusCode,
             source_fragment_http_after_removal: fragmentAfterRemoval.statusCode,
+            retry_http_after_removal: missingRetry.statusCode,
+            retry_error_after_removal: missingRetry.json<{ error: { code: string } }>().error.code,
             exact_quotes: { item: "00123 amount 19 700", condition: "кроме доставки" }
           },
           null,

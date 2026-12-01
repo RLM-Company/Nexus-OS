@@ -244,6 +244,12 @@ export class DocumentAnswerService {
       )
     )
       throw new DocumentAnswerError("INVALID_SOURCES");
+    if (
+      previous.selected_file_ids.some(
+        (fileId) => this.library.get(projectId, ownerId, fileId)?.status !== "ready"
+      )
+    )
+      throw new DocumentAnswerError("INVALID_SOURCES");
     // A cancelled/failed job can still be finishing its async cleanup in `active`;
     // the durable run is already fenced, so it must not block an explicit retry.
     if (
