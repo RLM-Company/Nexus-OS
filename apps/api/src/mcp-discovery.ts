@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
+import { requestPublicMcp } from "./mcp-transport.js";
 
 const VERSION = "2025-11-25";
 const SUPPORTED = new Set([VERSION, "2025-06-18"]);
@@ -19,10 +20,11 @@ export interface McpDiscovery {
   callTool?(
     this: void,
     id: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    assertActive?: () => void
   ): Promise<Record<string, unknown>>;
-  readDocument?(this: void, documentId?: string): Promise<string>;
-  discover(): Promise<{ tools: string[]; hasMore: boolean }>;
+  readDocument?(this: void, documentId?: string, assertActive?: () => void): Promise<string>;
+  discover(assertActive?: () => void): Promise<{ tools: string[]; hasMore: boolean }>;
 }
 
 const record = (value: unknown): Record<string, unknown> => {
@@ -73,7 +75,7 @@ async function responseObject(response: Response, id: string): Promise<Record<st
 /** Configuration belongs to the deploy operator. No URL or credential comes from a request. */
 export function configuredMcpDiscovery(
   env: NodeJS.ProcessEnv,
-  request: typeof fetch = fetch
+  request: typeof fetch = requestPublicMcp
 ): McpDiscovery | undefined {
   const { KOSMORA_MCP_URL, KOSMORA_MCP_PROJECT, KOSMORA_MCP_OWNER, KOSMORA_MCP_BEARER } = env;
   if (!KOSMORA_MCP_URL || !KOSMORA_MCP_PROJECT || !KOSMORA_MCP_OWNER) return;
@@ -198,7 +200,8 @@ export function configuredMcpDiscovery(
     use: (
       capabilities: Record<string, unknown>,
       call: (method: string, params?: object) => Promise<Record<string, unknown>>
-    ) => Promise<Output>
+    ) => Promise<Output>,
+    assertActive: () => void = () => {}
   ): Promise<Output> {
     const signal = AbortSignal.timeout(10_000);
     const headers = new Headers({
@@ -206,8 +209,9 @@ export function configuredMcpDiscovery(
       "content-type": "application/json",
       ...(KOSMORA_MCP_BEARER ? { authorization: `Bearer ${KOSMORA_MCP_BEARER}` } : {})
     });
-    const send = (method: string, params?: object, id?: string) =>
-      request(endpoint, {
+    const send = (method: string, params?: object, id?: string) => {
+      assertActive();
+      const init: RequestInit = {
         method: "POST",
         redirect: "error",
         signal,
@@ -218,7 +222,11 @@ export function configuredMcpDiscovery(
           ...(id ? { id } : {}),
           ...(params ? { params } : {})
         })
-      });
+      };
+      return request === requestPublicMcp
+        ? requestPublicMcp(endpoint, init, assertActive)
+        : request(endpoint, init);
+    };
     const checked = async (response: Response, id: string) => {
       if (!response.ok || response.redirected) {
         await response.body?.cancel();
@@ -296,7 +304,7 @@ export function configuredMcpDiscovery(
     ...(approvedTools.length
       ? {
           approvedTools,
-          callTool: (id: string, args: Record<string, unknown>) => {
+          callTool: (id: string, args: Record<string, unknown>, assertActive?: () => void) => {
             const tool = approvedTools.find((item) => item.id === id);
             if (!tool) return Promise.reject(new Error("MCP_TOOL_NOT_APPROVED"));
             const bytes = Buffer.byteLength(JSON.stringify(args), "utf8");
@@ -311,11 +319,11 @@ export function configuredMcpDiscovery(
               )
                 throw new Error("MCP_TOOL_FAILED");
               return result;
-            });
+            }, assertActive);
           }
         }
       : {}),
-    discover: () =>
+    discover: (assertActive) =>
       run(async (capabilities, call) => {
         if (!Object.hasOwn(capabilities, "tools")) return { tools: [], hasMore: false };
         record(capabilities.tools);
@@ -332,14 +340,14 @@ export function configuredMcpDiscovery(
           tools,
           hasMore: typeof result.nextCursor === "string" && result.nextCursor.length > 0
         };
-      }),
+      }, assertActive),
     ...(documents.length
       ? {
           ...(documents.length === 1
             ? { document: { uri: documents[0]!.uri, name: documents[0]!.name } }
             : {}),
           documents: documents.map(({ id, uri, name }) => ({ id, uri, name })),
-          readDocument: (documentId) => {
+          readDocument: (documentId, assertActive) => {
             const document = documentId
               ? documents.find(({ id }) => id === documentId)
               : documents.length === 1
@@ -384,7 +392,7 @@ export function configuredMcpDiscovery(
               )
                 throw new Error("MCP_INVALID_DOCUMENT");
               return item.text;
-            });
+            }, assertActive);
           }
         }
       : {})

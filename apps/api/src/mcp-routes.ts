@@ -78,6 +78,7 @@ export function registerMcpRoutes(
     if (pilot.callTool)
       for (const tool of pilot.approvedTools ?? []) {
         registry.bindTransport(connectorToolId("mcp", tool.id), {
+          requiresConfirmation: tool.kind === "write",
           async execute(input, context) {
             if (context.projectId !== pilot.projectId || context.actorId !== pilot.ownerId)
               throw Error("MCP_SCOPE_DENIED");

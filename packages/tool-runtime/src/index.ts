@@ -26,6 +26,7 @@ export interface ToolExecutionContext {
 export interface GuardedTool<Input, Output> {
   id: string;
   mayCompleteInTransaction?: boolean;
+  requiresConfirmation?: boolean;
   resolveCapabilities(input: Input): readonly CapabilityId[];
   validateScopedExecution?(input: Input, verdict: PolicyVerdict): boolean;
   execute(input: Input, context: ToolExecutionContext): Promise<Output>;
@@ -248,6 +249,31 @@ export class GuardedToolRuntime {
           ]
         };
       }
+    }
+
+    if (registered.requiresConfirmation && existing?.status === "READY") {
+      const confirmed = existing.confirmation_id
+        ? this.#policyStore.getConfirmation(existing.confirmation_id)
+        : null;
+      if (
+        confirmed?.status !== "APPROVED" ||
+        Date.parse(confirmed.expires_at) < Date.parse(evaluatedAt)
+      )
+        return { status: "PAUSED", verdict };
+    }
+    if (
+      registered.requiresConfirmation &&
+      !existing &&
+      (verdict.verdict === "ALLOW" || verdict.verdict === "ALLOW_WITH_LIMITS")
+    ) {
+      verdict = {
+        ...verdict,
+        verdict: "NEEDS_CONFIRMATION",
+        evaluated_capabilities: verdict.evaluated_capabilities.map((entry, index) =>
+          index === 0 ? { ...entry, mode: "CONFIRM" } : entry
+        ),
+        reasons: [...verdict.reasons, "This operation requires explicit approval for each call."]
+      };
     }
 
     try {

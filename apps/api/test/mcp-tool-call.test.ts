@@ -20,6 +20,19 @@ const env = {
     { name: "create_task", kind: "write" }
   ])
 };
+function approveCall(policy: PolicyStore, project: string, tool: string, request: string) {
+  const operation = policy.getOperation(project, `mcp-call:${tool}:${request}`)!;
+  const confirmation = policy.getConfirmation(operation.confirmation_id!)!;
+  expect(
+    policy.decideConfirmation({
+      confirmationId: confirmation.confirmation_id,
+      challengeNonce: confirmation.challenge_nonce,
+      decision: "approve",
+      decidedBy: "local-owner",
+      approvalMethod: "step_up"
+    }).status
+  ).toBe("APPROVED");
+}
 it("does not call a write tool before policy approval or blindly retry an uncertain write", async () => {
   const db = openDatabase(":memory:");
   await runMigrations(db);
@@ -69,6 +82,9 @@ it("does not call a write tool before policy approval or blindly retry an uncert
       issuedAt: new Date().toISOString()
     });
     const id = randomUUID();
+    expect((await post(id)).json<{ status: string }>().status).toBe("WAITING_CONFIRMATION");
+    expect(calls).toBe(0);
+    approveCall(policy, project.id, tool.id, id);
     expect((await post(id)).json<{ status: string }>().status).toBe("RECOVERY_REQUIRED");
     expect(calls).toBe(1);
     expect((await post(id)).json<{ status: string }>().status).toBe("RECOVERY_REQUIRED");
@@ -185,7 +201,16 @@ it("routes approved calls through owner/project policy and replays without a sec
       payload
     });
     expect(first.statusCode).toBe(200);
-    expect(first.json<{ status: string }>().status).toBe("EXECUTED");
+    expect(first.json<{ status: string }>().status).toBe("WAITING_CONFIRMATION");
+    expect(calls).toBe(0);
+    approveCall(policy, project.id, tool.id, payload.request_id);
+    const executed = await app.inject({
+      method: "POST",
+      url: path,
+      headers: { origin: "https://kosmora.example" },
+      payload
+    });
+    expect(executed.json<{ status: string }>().status).toBe("EXECUTED");
     const replay = await app.inject({
       method: "POST",
       url: path,
