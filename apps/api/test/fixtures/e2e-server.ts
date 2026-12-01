@@ -5,6 +5,8 @@ import { installPresentationWorkFixture } from "./presentation-work-provider.js"
 import { installChatReliabilityFixture } from "./chat-reliability-provider.js";
 import { installSiteWorkFixture } from "./site-work-provider.js";
 import { installGameWorkFixture } from "./game-work-provider.js";
+import { LOCAL_DEVELOPMENT_IDENTITY, StaticIdentityResolver } from "../../src/identity.js";
+import type { FastifyRequest } from "fastify";
 
 const researchQuestion = "Какой код указан в архиве лунной станции?";
 const refinedResearchQuestion = "Какой код архива лунной станции указан в реестре?";
@@ -236,4 +238,21 @@ installChatReliabilityFixture();
 installPresentationWorkFixture();
 installSiteWorkFixture();
 installGameWorkFixture();
+// The browser acceptance server has a second isolated owner for direct-link checks.
+// Production server startup never imports this fixture.
+// eslint-disable-next-line @typescript-eslint/unbound-method -- The fixture calls this with its original receiver.
+const defaultIdentity = StaticIdentityResolver.prototype.resolve;
+const alternateIdentity = {
+  ...LOCAL_DEVELOPMENT_IDENTITY,
+  owner_id: "e2e-chat-owner-b",
+  actor_id: "e2e-chat-owner-b",
+  session_id: "e2e-chat-owner-b-session"
+};
+Object.defineProperty(StaticIdentityResolver.prototype, "resolve", {
+  value(this: StaticIdentityResolver, request: FastifyRequest) {
+    return request.headers["x-kosmora-e2e-chat-owner"] === "b"
+      ? Promise.resolve(alternateIdentity)
+      : defaultIdentity.call(this);
+  }
+});
 await import("../../src/server.js");

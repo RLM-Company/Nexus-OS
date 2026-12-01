@@ -376,6 +376,57 @@ test("hands off a chat message and reopens the verified, accepted supplier compa
   }
 });
 
+test("reviewing a rejected new-project handoff reuses the project and reloads its materials", async ({
+  page,
+  request
+}) => {
+  await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+  await page.goto("/?mode=kosmora");
+  await page
+    .getByRole("textbox", { name: "Сообщение Kosmora" })
+    .fill(
+      JSON.stringify({
+        requirements: [{ itemId: "00123", label: "Крепёж", quantity: 10, unit: "шт" }]
+      })
+    );
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+
+  let projectId: string | undefined;
+  const versions: number[] = [];
+  await page.route("**/api/v1/projects/*/work/supplier-handoff", async (route) => {
+    const path = new URL(route.request().url()).pathname.split("/");
+    const destination = path[4]!;
+    const body = route.request().postDataJSON() as { materials_version: number };
+    versions.push(body.materials_version);
+    if (!projectId) {
+      projectId = destination;
+      const changed = await request.put(`/api/v1/projects/${destination}/materials`, {
+        data: { version: 0, instructions: "Уточнённая инструкция проекта.", attachments: [] }
+      });
+      expect(changed.status()).toBe(200);
+    }
+    expect(destination).toBe(projectId);
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Сравнить поставщиков в Koswork" }).click();
+  const handoff = page.getByRole("region", { name: "Передача в Koswork" });
+  const create = handoff.getByRole("button", { name: "Создать задачу сравнения" });
+  await create.click();
+  await expect(handoff.getByRole("alert")).toContainText("Материалы проекта изменились.");
+  await expect(handoff.getByText("Уточнённая инструкция проекта.")).toBeVisible();
+  await expect(handoff.getByRole("combobox", { name: "Проект" })).toHaveValue(projectId!);
+  await create.click();
+  await expect(page).toHaveURL(/[?&]work=[^&]+/);
+  expect(versions).toEqual([0, 1]);
+  const workId = new URL(page.url()).searchParams.get("work");
+  const accepted = await request.get(`/api/v1/projects/${projectId}/work/${workId}`);
+  expect(accepted.status()).toBe(200);
+  expect(await accepted.json()).toMatchObject({
+    supplier_handoff: { materials_version: 1 },
+    materials: { version: 1, instructions: "Уточнённая инструкция проекта." }
+  });
+});
+
 test("resumes an incomplete comparison in the same task after reload and a lost answer response", async ({
   page,
   request
