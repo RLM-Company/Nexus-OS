@@ -32,6 +32,7 @@ type Row = {
 };
 
 const previewLifetimeMs = 15 * 60_000;
+const dispatchGraceMs = 60_000;
 const previewIsCurrent = (row: Row) => Date.now() - Date.parse(row.updated_at) < previewLifetimeMs;
 const argsFor = (row: Row) => JSON.parse(row.arguments_json) as WriteArguments;
 const snapshotFor = (row: Row) => JSON.parse(row.snapshot_json) as WriteSnapshot;
@@ -280,13 +281,17 @@ export class ServiceWriteOperations {
   }
 
   async reconcile(scope: Scope, id: string, version: number) {
-    const row = this.get(scope, id);
+    let row = this.get(scope, id);
     if (row.argument_version !== version) throw Error("SERVICE_PREVIEW_STALE");
-    if (
-      row.status !== "uncertain" &&
-      (row.status !== "running" || Date.now() - Date.parse(row.updated_at) < 60_000)
-    )
-      return view(row);
+    if (row.status === "running") {
+      if (Date.now() - Date.parse(row.updated_at) < dispatchGraceMs) return view(row);
+      // A process may have stopped after claiming the dispatch. Persist uncertainty
+      // before readback, including when authorization or the provider is unavailable.
+      if (!this.transition(row, "uncertain", "SERVICE_WRITE_UNCERTAIN"))
+        return this.receipt(scope, id);
+      row = this.get(scope, id);
+    }
+    if (row.status !== "uncertain") return view(row);
     const context = this.context(scope, row);
     const args = argsFor(row);
     const observed = await googleWriteAdapter(this.accounts, context, args.target_id).read();
