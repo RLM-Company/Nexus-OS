@@ -104,6 +104,12 @@ export function SupplierWorkResult({
                   <p>
                     {file.name} · версия {file.version} · {file.bytes} байт
                   </p>
+                  {file.coverage && (
+                    <p>
+                      Индексировано страниц {file.coverage.indexed_pages} из{" "}
+                      {file.coverage.pages ?? "?"}, фрагментов {file.coverage.chunks}.
+                    </p>
+                  )}
                   <p>
                     SHA‑256 <code style={{ overflowWrap: "anywhere" }}>{file.sha256}</code>
                   </p>

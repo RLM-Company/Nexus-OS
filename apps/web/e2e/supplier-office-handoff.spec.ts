@@ -2,7 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { indexSupplierScan } from "./supplier-scan-fixture";
 import type { GeneralChatMessageAcceptedResponse, SupplierWorkEvidence } from "@cosmora/contracts";
 
 const requireOffice = createRequire(resolve(process.cwd(), "package.json"));
@@ -60,210 +61,361 @@ function originals() {
   ];
 }
 
-test("extracts and checks Office supplier originals through Work and an invited editor", async ({
-  page,
-  browser,
-  request
-}, info) => {
-  test.setTimeout(60_000);
-  const files = originals();
-  await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
-  const projectId = randomUUID();
-  const created = await request.post("/api/v1/projects/empty", {
-    data: { title: "Синтетические предложения", client_project_id: projectId }
+async function saveResearchMaterial(request: APIRequestContext, projectId: string) {
+  const started = await request.post("/api/v1/research", {
+    data: {
+      project_id: projectId,
+      question: "Какой код указан в архиве лунной станции?",
+      synthesize: true,
+      client_request_id: randomUUID()
+    }
   });
-  expect(created.status()).toBe(201);
-  const project = `/api/v1/projects/${projectId}`;
+  expect(started.status()).toBe(201);
+  const { id } = (await started.json()) as { id: string };
+  const path = "/api/v1/research/" + id;
+  await expect
+    .poll(async () => ((await (await request.get(path)).json()) as { status: string }).status)
+    .toBe("completed");
+  const markdown = await (await request.get(path + "/export/md")).body();
+  const digest = sha256(markdown);
+  const preview = await request.post(`/api/v1/projects/${projectId}/materials/artifacts/preview`, {
+    data: {
+      source: { kind: "research", id, version: 1, sha256: digest },
+      selection: { kind: "full" }
+    }
+  });
+  expect(preview.status()).toBe(200);
+  const { attachment, attachment_sha256 } = (await preview.json()) as {
+    attachment: { name: string; content: string };
+    attachment_sha256: string;
+  };
+  expect(sha256(Buffer.from(attachment.content))).toBe(attachment_sha256);
+  expect(attachment.content).toContain("SELENE-047");
   expect(
     (
-      await request.put(project + "/autonomy-profile", {
-        data: { base_level: "A2", expected_version: 1, overrides: [] }
+      await request.put(`/api/v1/projects/${projectId}/materials`, {
+        data: { version: 0, instructions: "Приложить справочный отчёт.", attachments: [attachment] }
       })
     ).status()
   ).toBe(200);
-  await page.goto("/?mode=kosmora");
-  await page
-    .getByRole("textbox", { name: "Сообщение Kosmora" })
-    .fill("Проверь исходные документы поставки.");
-  const acceptedChat = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/api/v1/chats" && response.request().method() === "POST"
-  );
-  await page.getByRole("button", { name: "Отправить", exact: true }).click();
-  const chat = (await (await acceptedChat).json()) as GeneralChatMessageAcceptedResponse;
-  await expect(page.getByRole("button", { name: "Начать новый чат с этого ответа" })).toBeEnabled();
-  const sourceUrl = `/?chat=${chat.chat.id}&message=${chat.user_message.id}&mode=kosmora`;
-  const handoff = project + "/work/supplier-handoff";
-  const data = {
-    client_request_id: randomUUID(),
-    chat_id: chat.chat.id,
-    message_id: chat.user_message.id,
-    attachment_indexes: [],
-    materials_version: 0,
-    office_documents: files.map(({ name, bytes }) => ({ name, bytes: bytes.toString("base64") }))
-  };
-  const broken = await page.request.post(handoff, {
-    data: {
-      ...data,
-      office_documents: [
-        { name: "broken.docx", bytes: Buffer.from("broken").toString("base64") },
-        data.office_documents[1]
-      ]
-    }
-  });
-  expect(broken.status()).toBe(400);
-  expect(await broken.json()).toEqual({ error: "INVALID_SUPPLIER_DOCUMENT" });
-  const accepted = await page.request.post(handoff, { data });
-  expect(accepted.status(), await accepted.text()).toBe(201);
-  const { id } = (await accepted.json()) as { id: string };
-  expect(await (await request.post(handoff, { data })).json()).toMatchObject({ id });
-  await page.goto(`/?project=${projectId}&view=plan&mode=work&work=${id}`);
-  const result = page.getByRole("region", { name: "Сдача сравнения поставщиков" });
-  await expect(result.getByText("Выполненные проверки")).toBeVisible();
-  await result.getByText("Происхождение значений", { exact: true }).click();
-  await expect(result).toContainText("19 700");
-  await expect(result).toContainText("кроме доставки");
-  await expect(result).toContainText("Формула не пересчитывается");
-  await expect(result).toContainText("Нет текстового артикула");
-  await expect(result.getByRole("link", { name: "Исходное сообщение Kosmora" })).toHaveAttribute(
-    "href",
-    `${sourceUrl}&work=${id}&work_project=${projectId}`
-  );
+  return { id, markdown, digest, attachment, attachment_sha256 };
+}
 
-  const workPath = project + "/work/" + id;
-  const receipt = (await (
-    await request.get(workPath + "/files/supplier-evidence.json")
-  ).json()) as SupplierWorkEvidence;
-  expect(receipt.documents?.sources.map(({ name, sha256 }) => ({ name, sha256 }))).toEqual(
-    files.map(({ name, bytes }) => ({ name, sha256: sha256(bytes) }))
-  );
-  expect(receipt.documents?.fields).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        field: "Артикул",
-        value: "00123",
-        location: expect.stringMatching(/^paragraph:/),
-        status: "confirmed"
-      }),
-      expect.objectContaining({
-        field: "цена за ед.",
-        value: "19 700",
-        location: expect.stringMatching(/Предложения.*!F2$/),
-        status: "confirmed"
-      }),
-      expect.objectContaining({ field: "цена за ед.", value: "SUM(F2:F2)", status: "review" }),
-      expect.objectContaining({ field: "Строка предложения", status: "skipped" })
-    ])
-  );
-  expect(receipt.disputes).toEqual(
-    expect.arrayContaining([
-      { supplier: "Бета", item_id: "00123", reason: "разные единицы" },
-      { supplier: "Бета", item_id: "00124", reason: "недокомплект" },
-      { supplier: "Бета", item_id: "00124", reason: "цена не указана" }
-    ])
-  );
-
-  const csv = await (await request.get(workPath + "/files/supplier-comparison.csv")).body();
-  const report = await (await request.get(workPath + "/files/supplier-comparison.md")).body();
-  const share = await result
-    .getByRole("link", { name: "Ссылка на поставку для участников проекта" })
-    .getAttribute("href");
-  const memberId = "e2e-chat-owner-b";
-  const members = project + "/members";
-  expect(
-    (
-      await request.post(members + "/invite", { data: { account_id: memberId, role: "editor" } })
-    ).status()
-  ).toBe(200);
-  const member = await browser.newContext({
-    baseURL: new URL(page.url()).origin,
-    extraHTTPHeaders: { "x-kosmora-e2e-chat-owner": "b" }
-  });
-  try {
-    expect((await member.request.post(members + "/accept")).status()).toBe(200);
-    const tab = await member.newPage();
-    await tab.goto(share!);
-    const shared = tab.getByRole("region", { name: "Сдача сравнения поставщиков" });
-    await shared.getByText("Происхождение значений", { exact: true }).click();
-    await expect(shared).toContainText("19 700");
-    const csvUrl = (await shared
-      .getByRole("link", { name: "supplier-comparison.csv" })
-      .getAttribute("href"))!;
-    const download = tab.waitForEvent("download");
-    await shared.getByRole("link", { name: "supplier-comparison.csv" }).click();
-    await (await download).saveAs(info.outputPath("supplier-comparison.csv"));
-    const delivery = workPath + "/supplier-delivery";
-    const { version } = (await (await member.request.get(delivery)).json()) as { version: number };
-    const races = await Promise.all(
-      [member.request, member.request].map((client) =>
-        client.post(delivery + "/accept", { data: { expected_version: version } })
-      )
-    );
-    expect(races.map((entry) => entry.status())).toEqual([200, 200]);
-    const [first, repeated] = await Promise.all(races.map((entry) => entry.json()));
-    expect(repeated).toEqual(first);
-    const staleOwner = await request.post(delivery + "/accept", {
-      data: { expected_version: version }
+for (const withPdf of [false, true]) {
+  test(`extracts and checks ${withPdf ? "Office and nested ZIP scan" : "Office"} supplier originals through Work and an invited editor`, async ({
+    page,
+    browser,
+    request
+  }, info) => {
+    test.setTimeout(100_000);
+    const files = originals();
+    await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+    const projectId = randomUUID();
+    const created = await request.post("/api/v1/projects/empty", {
+      data: { title: "Синтетические предложения", client_project_id: projectId }
     });
-    expect(staleOwner.status()).toBe(409);
-    expect(await staleOwner.json()).toEqual({ error: "STALE_WORK" });
-    const prior = (await (await request.get(workPath)).json()) as {
-      result_accepted_at: string;
-      result_accepted_by: string;
-    };
-    expect(prior.result_accepted_by).toBe(memberId);
+    expect(created.status()).toBe(201);
+    const project = `/api/v1/projects/${projectId}`;
     expect(
       (
-        await request.put(project + "/materials", {
-          data: { version: 0, instructions: "Сверить новой версией.", attachments: [] }
+        await request.put(project + "/autonomy-profile", {
+          data: { base_level: "A2", expected_version: 1, overrides: [] }
         })
       ).status()
     ).toBe(200);
-    expect(
-      (await request.post(handoff, { data: { ...data, materials_version: 1 } })).status()
-    ).toBe(409);
-    const next = await request.post(handoff, {
-      data: { ...data, materials_version: 1, client_request_id: randomUUID() }
+    await page.goto("/?mode=kosmora");
+    await page
+      .getByRole("textbox", { name: "Сообщение Kosmora" })
+      .fill("Проверь исходные документы поставки.");
+    const acceptedChat = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/v1/chats" &&
+        response.request().method() === "POST"
+    );
+    await page.getByRole("button", { name: "Отправить", exact: true }).click();
+    const chat = (await (await acceptedChat).json()) as GeneralChatMessageAcceptedResponse;
+    await expect(
+      page.getByRole("button", { name: "Начать новый чат с этого ответа" })
+    ).toBeEnabled();
+    const sourceUrl = `/?chat=${chat.chat.id}&message=${chat.user_message.id}&mode=kosmora`;
+    const scan = withPdf ? await indexSupplierScan(page, request, projectId) : null;
+    const research = withPdf ? await saveResearchMaterial(request, projectId) : null;
+    const materialsVersion = research ? 1 : 0;
+    if (scan) await page.goto(sourceUrl);
+    const handoff = project + "/work/supplier-handoff";
+    const data = {
+      client_request_id: randomUUID(),
+      chat_id: chat.chat.id,
+      message_id: chat.user_message.id,
+      attachment_indexes: [],
+      materials_version: materialsVersion,
+      office_documents: files.map(({ name, bytes }) => ({ name, bytes: bytes.toString("base64") })),
+      ...(scan
+        ? {
+            pdf_sources: [
+              { file_id: scan.saved.id, version: scan.saved.updated_at, sha256: sha256(scan.pdf) }
+            ]
+          }
+        : {})
+    };
+    const broken = await page.request.post(handoff, {
+      data: {
+        ...data,
+        office_documents: [
+          { name: "broken.docx", bytes: Buffer.from("broken").toString("base64") },
+          data.office_documents[1]
+        ]
+      }
     });
-    expect(next.status()).toBe(201);
-    expect((await next.json()) as { id: string }).not.toMatchObject({ id });
-    expect(await (await request.get(workPath)).json()).toMatchObject({
-      result_accepted_by: prior.result_accepted_by,
-      result_accepted_at: prior.result_accepted_at
-    });
-    await tab.reload();
-    await expect(shared.getByRole("status")).toContainText("Результат принят");
-    expect((await request.delete(members + "/" + memberId)).status()).toBe(200);
-    expect((await member.request.get(csvUrl)).status()).toBe(404);
-    await tab.reload();
-    await expect(tab.getByRole("main").getByRole("alert")).toHaveText("Поставка недоступна.");
-    expect((await request.get(workPath + "/files/supplier-comparison.csv")).status()).toBe(200);
-  } finally {
-    await member.close();
-  }
+    expect(broken.status()).toBe(400);
+    expect(await broken.json()).toEqual({ error: "INVALID_SUPPLIER_DOCUMENT" });
+    if (scan) {
+      const stale = await request.post(handoff, {
+        data: {
+          ...data,
+          pdf_sources: [
+            { file_id: scan.saved.id, version: scan.saved.updated_at, sha256: "a".repeat(64) }
+          ]
+        }
+      });
+      expect(stale.status()).toBe(409);
+      expect(await stale.json()).toEqual({ error: "SUPPLIER_DOCUMENT_STALE" });
+    }
+    const accepted = await page.request.post(handoff, { data });
+    expect(accepted.status(), await accepted.text()).toBe(201);
+    const { id } = (await accepted.json()) as { id: string };
+    expect(await (await request.post(handoff, { data })).json()).toMatchObject({ id });
+    await page.goto(`/?project=${projectId}&view=plan&mode=work&work=${id}`);
+    const result = page.getByRole("region", { name: "Сдача сравнения поставщиков" });
+    await expect(result.getByText("Выполненные проверки")).toBeVisible();
+    await result.getByText("Происхождение значений", { exact: true }).click();
+    await expect(result).toContainText("19 700");
+    await expect(result).toContainText("кроме доставки");
+    await expect(result).toContainText("Формула не пересчитывается");
+    await expect(result).toContainText("Нет текстового артикула");
+    if (scan) {
+      await expect(result).toContainText("Индексировано страниц 1 из 1");
+      await expect(result).toContainText(/включая доставку/iu);
+      await expect(result).toContainText("Конфликт с предложением поставщика «Альфа»");
+    }
+    await expect(result.getByRole("link", { name: "Исходное сообщение Kosmora" })).toHaveAttribute(
+      "href",
+      sourceUrl
+    );
 
-  for (const file of files) await writeFile(info.outputPath(file.name), file.bytes);
-  await writeFile(info.outputPath("supplier-comparison.md"), report);
-  await writeFile(
-    info.outputPath("supplier-evidence.json"),
-    JSON.stringify(receipt, null, 2) + "\n"
-  );
-  await writeFile(
-    info.outputPath("supplier-office-run.json"),
-    JSON.stringify(
-      {
-        chat_id: chat.chat.id,
-        message_id: chat.user_message.id,
-        work_id: id,
-        project_id: projectId,
-        csv_sha256: sha256(csv),
-        bytes: csv.length,
-        concurrent_accepts: [200, 200],
-        other_actor_stale_accept: 409,
-        revoked_download: 404
-      },
-      null,
-      2
-    ) + "\n"
-  );
-});
+    const workPath = project + "/work/" + id;
+    const usedSources = page.getByRole("region", { name: "Источники запуска" });
+    for (const file of files) await expect(usedSources).toContainText(sha256(file.bytes));
+    if (scan) await expect(usedSources).toContainText(sha256(scan.pdf));
+    if (research) {
+      expect(await (await request.get(workPath)).json()).toMatchObject({
+        materials: { version: materialsVersion, attachments: [research.attachment] }
+      });
+      await expect(usedSources).not.toContainText(research.attachment.name);
+      await writeFile(info.outputPath("research-report.md"), research.markdown);
+      await writeFile(info.outputPath("research-material.txt"), research.attachment.content);
+    }
+    const receipt = (await (
+      await request.get(workPath + "/files/supplier-evidence.json")
+    ).json()) as SupplierWorkEvidence;
+    expect(receipt.documents?.sources.map(({ name, sha256 }) => ({ name, sha256 }))).toEqual([
+      ...files.map(({ name, bytes }) => ({ name, sha256: sha256(bytes) })),
+      ...(scan ? [{ name: scan.saved.name, sha256: sha256(scan.pdf) }] : [])
+    ]);
+    if (scan)
+      expect(receipt.documents?.sources.at(-1)).toMatchObject({
+        id: scan.saved.id,
+        version: scan.saved.updated_at,
+        coverage: { pages: 1, indexed_pages: 1, chunks: scan.saved.chunks }
+      });
+    expect(receipt.documents?.fields).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          field: "Артикул",
+          value: "00123",
+          location: expect.stringMatching(/^paragraph:/),
+          status: "confirmed"
+        }),
+        expect.objectContaining({
+          field: "цена за ед.",
+          value: "19 700",
+          location: expect.stringMatching(/Предложения.*!F2$/),
+          status: "confirmed"
+        }),
+        expect.objectContaining({ field: "цена за ед.", value: "SUM(F2:F2)", status: "review" }),
+        expect.objectContaining({ field: "Строка предложения", status: "skipped" })
+      ])
+    );
+    expect(receipt.disputes).toEqual(
+      expect.arrayContaining([
+        { supplier: "Бета", item_id: "00123", reason: "разные единицы" },
+        { supplier: "Бета", item_id: "00124", reason: "недокомплект" },
+        { supplier: "Бета", item_id: "00124", reason: "цена не указана" }
+      ])
+    );
+
+    const csv = await (await request.get(workPath + "/files/supplier-comparison.csv")).body();
+    const report = await (await request.get(workPath + "/files/supplier-comparison.md")).body();
+    const share = await result
+      .getByRole("link", { name: "Ссылка на поставку для участников проекта" })
+      .getAttribute("href");
+    const memberId = "e2e-chat-owner-b";
+    const members = project + "/members";
+    expect(
+      (
+        await request.post(members + "/invite", { data: { account_id: memberId, role: "editor" } })
+      ).status()
+    ).toBe(200);
+    const member = await browser.newContext({
+      baseURL: new URL(page.url()).origin,
+      extraHTTPHeaders: { "x-kosmora-e2e-chat-owner": "b" }
+    });
+    let acceptance: {
+      expected_version: number;
+      accepted_version: number;
+      accepted_at: string;
+      actor: string;
+    };
+    try {
+      expect((await member.request.post(members + "/accept")).status()).toBe(200);
+      const foreignHandoff = await member.request.post(handoff, {
+        data: { ...data, client_request_id: randomUUID() }
+      });
+      expect(foreignHandoff.status()).toBe(404);
+      const tab = await member.newPage();
+      await tab.goto(share!);
+      const shared = tab.getByRole("region", { name: "Сдача сравнения поставщиков" });
+      await shared.getByText("Происхождение значений", { exact: true }).click();
+      await expect(shared).toContainText("19 700");
+      const csvUrl = (await shared
+        .getByRole("link", { name: "supplier-comparison.csv" })
+        .getAttribute("href"))!;
+      const download = tab.waitForEvent("download");
+      await shared.getByRole("link", { name: "supplier-comparison.csv" }).click();
+      await (await download).saveAs(info.outputPath("supplier-comparison.csv"));
+      const delivery = workPath + "/supplier-delivery";
+      const { version } = (await (await member.request.get(delivery)).json()) as {
+        version: number;
+      };
+      const [browserAcceptance, competingAcceptance] = await Promise.all([
+        tab.waitForResponse((response) => new URL(response.url()).pathname === delivery + "/accept"),
+        member.request.post(delivery + "/accept", { data: { expected_version: version } }),
+        shared.getByRole("button", { name: "Принять результат", exact: true }).click()
+      ]);
+      const races = [browserAcceptance, competingAcceptance];
+      expect(races.map((entry) => entry.status()).sort()).toEqual([200, 409]);
+      const prior = (await (await request.get(workPath)).json()) as {
+        result_accepted_at: string;
+        result_accepted_by: string;
+      };
+      expect(prior.result_accepted_by).toBe(memberId);
+      const acceptedDelivery = (await races.find((entry) => entry.ok())!.json()) as {
+        version: number;
+        accepted_at: string;
+      };
+      expect(acceptedDelivery.accepted_at).toBe(prior.result_accepted_at);
+      acceptance = {
+        expected_version: version,
+        accepted_version: acceptedDelivery.version,
+        accepted_at: prior.result_accepted_at,
+        actor: prior.result_accepted_by
+      };
+      expect(
+        (
+          await request.put(project + "/materials", {
+            data: {
+              version: materialsVersion,
+              instructions: "Сверить новой версией.",
+              attachments: []
+            }
+          })
+        ).status()
+      ).toBe(200);
+      expect(
+        (
+          await request.post(handoff, {
+            data: { ...data, materials_version: materialsVersion + 1 }
+          })
+        ).status()
+      ).toBe(409);
+      const next = await request.post(handoff, {
+        data: { ...data, materials_version: materialsVersion + 1, client_request_id: randomUUID() }
+      });
+      expect(next.status()).toBe(201);
+      expect((await next.json()) as { id: string }).not.toMatchObject({ id });
+      expect(await (await request.get(workPath)).json()).toMatchObject({
+        result_accepted_by: prior.result_accepted_by,
+        result_accepted_at: prior.result_accepted_at
+      });
+      await tab.reload();
+      await expect(shared.getByRole("status")).toContainText("Результат принят");
+      expect((await request.delete(members + "/" + memberId)).status()).toBe(200);
+      expect((await member.request.get(csvUrl)).status()).toBe(404);
+      await tab.reload();
+      await expect(tab.getByRole("main").getByRole("alert")).toHaveText("Поставка недоступна.");
+      expect((await request.get(workPath + "/files/supplier-comparison.csv")).status()).toBe(200);
+    } finally {
+      await member.close();
+    }
+
+    if (scan) {
+      expect((await request.delete(scan.sourceUrl)).status()).toBe(204);
+      const revoked = await request.post(handoff, {
+        data: { ...data, materials_version: materialsVersion + 1, client_request_id: randomUUID() }
+      });
+      expect(revoked.status()).toBe(404);
+      expect(await revoked.json()).toEqual({ error: "SUPPLIER_DOCUMENT_NOT_FOUND" });
+      expect(await (await request.get(workPath + "/files/supplier-evidence.json")).json()).toEqual(
+        receipt
+      );
+      await writeFile(info.outputPath("supplier-scan.pdf"), scan.pdf);
+      await writeFile(info.outputPath("nested-supplier-fixture.zip"), scan.zip);
+    }
+    for (const file of files) await writeFile(info.outputPath(file.name), file.bytes);
+    await writeFile(info.outputPath("supplier-comparison.md"), report);
+    await writeFile(
+      info.outputPath("supplier-evidence.json"),
+      JSON.stringify(receipt, null, 2) + "\n"
+    );
+    await writeFile(
+      info.outputPath("supplier-office-run.json"),
+      JSON.stringify(
+        {
+          chat_id: chat.chat.id,
+          message_id: chat.user_message.id,
+          work_id: id,
+          project_id: projectId,
+          csv_sha256: sha256(csv),
+          bytes: csv.length,
+          acceptance,
+          ...(research
+            ? {
+                research: {
+                  id: research.id,
+                  version: 1,
+                  export_sha256: research.digest,
+                  attachment_sha256: research.attachment_sha256,
+                  materials_version: materialsVersion
+                }
+              }
+            : {}),
+          ...(scan
+            ? {
+                scan_id: scan.saved.id,
+                scan_pdf_bytes: scan.pdf.length,
+                archive_bytes: scan.zip.length,
+                scan_pages: scan.saved.pdf_pages,
+                indexed_parts: scan.saved.chunks,
+                stale_pdf_http: 409,
+                revoked_pdf_http: 404
+              }
+            : {}),
+          concurrent_accepts: [200, 409],
+          revoked_download: 404
+        },
+        null,
+        2
+      ) + "\n"
+    );
+  });
+}

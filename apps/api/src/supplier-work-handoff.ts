@@ -19,12 +19,14 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { parseSupplierWorkPart } from "./supplier-work-input.js";
 import { extractSupplierOffice } from "./supplier-office-input.js";
+import { readSupplierPdfEvidence } from "./supplier-pdf-evidence.js";
 
 export function registerSupplierWorkHandoff({
   app,
   store,
   projects,
   chats,
+  library,
   identityFor
 }: {
   app: FastifyInstance;
@@ -60,16 +62,22 @@ export function registerSupplierWorkHandoff({
         return reply.code(404).send({ error: "SUPPLIER_SOURCE_NOT_FOUND" });
 
       const indexes = selection.attachment_indexes.slice().sort((a, b) => a - b);
+      const documentInput = Boolean(selection.office_documents || selection.pdf_sources);
       let goal: string;
       let documents: SupplierWorkHandoff["documents"];
       const inputs: SupplierWorkHandoff["inputs"] = [];
       try {
-        if (indexes.length === 0 && !selection.office_documents) {
+        if (indexes.length === 0 && !documentInput) {
           parseSupplierWorkPart(message.content);
           goal = message.content;
         } else {
           const requirements: SupplierComparisonInput["requirements"][number][] = [];
-          const offers: SupplierComparisonInput["offers"][number][] = [];
+          let offers: SupplierComparisonInput["offers"][number][] = [];
+          if (indexes.length === 0 && !selection.office_documents) {
+            const part = parseSupplierWorkPart(message.content);
+            requirements.push(...(part.requirements ?? []));
+            offers.push(...(part.offers ?? []));
+          }
           for (const index of indexes) {
             const file = message.attachments?.[index];
             if (!file || !("content" in file) || !/\.json$/i.test(file.name)) throw Error();
@@ -86,13 +94,32 @@ export function registerSupplierWorkHandoff({
             documents = extracted.documents;
             requirements.push(...extracted.requirements);
             offers.push(...extracted.offers);
+          }
+          if (selection.pdf_sources) {
+            documents ??= { sources: [], fields: [] };
+            offers = readSupplierPdfEvidence(
+              library,
+              projectId,
+              owner,
+              selection.pdf_sources,
+              documents,
+              offers
+            );
+          }
+          if (documents) {
+            if (JSON.stringify(documents, null, 2).length > 45_000)
+              throw Error("SUPPLIER_DOCUMENT_LIMIT");
             compareSupplierOffers({ requirements, offers });
           }
           goal = JSON.stringify({ requirements, offers });
         }
         if (goal.length > 8000 || !goal.trim()) throw Error();
       } catch (cause) {
-        if (selection.office_documents) {
+        if (documentInput) {
+          if (cause instanceof Error && cause.message === "SUPPLIER_DOCUMENT_NOT_FOUND")
+            return reply.code(404).send({ error: "SUPPLIER_DOCUMENT_NOT_FOUND" });
+          if (cause instanceof Error && cause.message === "SUPPLIER_DOCUMENT_STALE")
+            return reply.code(409).send({ error: "SUPPLIER_DOCUMENT_STALE" });
           if (cause instanceof Error && cause.message === "SUPPLIER_DOCUMENT_LIMIT")
             return reply.code(413).send({ error: "SUPPLIER_DOCUMENT_LIMIT" });
           return reply.code(400).send({ error: "INVALID_SUPPLIER_DOCUMENT" });
