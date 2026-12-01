@@ -2468,6 +2468,34 @@ describe("Code agent real gateway/GitHub/policy vertical", () => {
     }
   });
 
+  it("requires a recorded check command before publishing a saved review", async () => {
+    const f = await fixture();
+    const id = await f.start();
+    const reviewHash = (await f.review(id)).draft!.plan.review_hash;
+    const checked = await f.check(id, reviewHash);
+    const { check_type: command, ...proof } = checked.check!;
+    expect(command).toBe("node-test");
+    f.store.save({ ...checked, check: proof }, "Legacy check without a recorded command");
+    const approval = {
+      review_hash: reviewHash,
+      publication_token: checked.publication_token!,
+      approve: true as const
+    };
+    const rejected = await f.app.inject({
+      method: "POST",
+      url: `${f.base}/${id}/publish`,
+      payload: approval
+    });
+    expect(rejected.statusCode).toBe(409);
+    expect(rejected.json()).toEqual({ error: { code: "CHECK_REQUIRED" } });
+    expect(f.githubCalls.every((c) => c.method === "GET")).toBe(true);
+    expect(f.service.view(f.get(id)).publication_token).toBeUndefined();
+    const rechecked = await f.check(id, reviewHash);
+    expect(rechecked.check?.check_type).toBe(command);
+    expect(rechecked.publication_token).toBeTruthy();
+    expect(rechecked.publication_token).not.toBe(approval.publication_token);
+  });
+
   it("registers the feature in the actual API application with its existing dependencies", async () => {
     const f = await fixture();
     const app = buildApp({
@@ -2925,6 +2953,29 @@ describe("one text proposal → exact diff → optional approved automatic check
       expect(f.checked).toHaveLength(0);
       expect(f.githubCalls.every((c) => c.method === "GET")).toBe(true);
     }
+  });
+
+  it("does not promote automatic proof for a different check command", async () => {
+    const f = await fixture({
+      toolCalling: false,
+      responses: [textResponse({ summary: "Fix", diff: wrongCountsDiff })]
+    });
+    const id = f.service.create(f.project, LOCAL_DEVELOPMENT_IDENTITY, {
+      task: "Fix src/add.js",
+      base_branch: "main",
+      files: ["src/add.js"],
+      auto_check: { check: "syntax", approve: true }
+    }).id;
+    await expect.poll(() => f.get(id).proposal_check?.status).toBe("passed");
+    const proposed = f.get(id);
+    f.store.save(
+      { ...proposed, proposal_check: { ...proposed.proposal_check!, check_type: "node-test" } },
+      "Check evidence from a different command"
+    );
+    const review = await f.review(id, [changes[0]!]);
+    expect(review.status).toBe("review");
+    expect(review.check).toBeUndefined();
+    expect(review.publication_token).toBeUndefined();
   });
   it("raw fenced diff works without capabilities or another model request", async () => {
     const f = await fixture({
@@ -3762,7 +3813,7 @@ describe("repair recovery fences", () => {
 });
 
 it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
-  "real OCI API repair: failed check, one fixture model edit, passed recheck, exact Git diff and untouched file",
+  "real OCI API repair: exact Git diff, failed and successful checks, recovered Draft PR",
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "coscode-api-repair-"));
     resources.push(() => rm(directory, { recursive: true, force: true }));
@@ -3859,11 +3910,18 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
       publication_token: fresh.publication_token!,
       approve: true
     };
-    const published = await f.app.inject({
-      method: "POST",
-      url: `${f.base}/${id}/publish`,
-      payload: publication
-    });
+    const publish = () =>
+      f.app.inject({
+        method: "POST",
+        url: `${f.base}/${id}/publish`,
+        payload: publication
+      });
+    f.losePrResponse();
+    const first = await publish();
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({ status: "uncertain" });
+    const writes = f.githubCalls.filter((call) => call.method === "POST");
+    const published = await publish();
     expect(published.statusCode).toBe(200);
     const publishedView = published.json<{
       status: string;
@@ -3875,7 +3933,6 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
       draft: { status: "published", pr_url: "https://github.com/RLM-Company/Nexus-OS/pull/1000" }
     });
     expect(publishedView.version).toBeGreaterThan(fresh.version);
-    const writes = f.githubCalls.filter((call) => call.method === "POST");
     expect(writes.map((call) => call.path)).toEqual([
       "/git/trees",
       "/git/commits",
@@ -3884,11 +3941,11 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
     ]);
     expect(writes[0]!.body).toMatchObject({ base_tree: baseTree });
     expect(writes.at(-1)!.body).toMatchObject({ draft: true, base: "main" });
-    const repeated = await f.app.inject({
-      method: "POST",
-      url: `${f.base}/${id}/publish`,
-      payload: publication
-    });
+    expect(f.githubCalls.at(-1)).toMatchObject({ method: "GET", path: "/pulls" });
+    const reopened = await f.app.inject({ method: "GET", url: `${f.base}/${id}` });
+    expect(reopened.statusCode).toBe(200);
+    expect(reopened.json()).toEqual(publishedView);
+    const repeated = await publish();
     expect(repeated.statusCode).toBe(200);
     expect(repeated.json()).toEqual(publishedView);
     expect(f.githubCalls.filter((call) => call.method === "POST")).toHaveLength(writes.length);
@@ -3916,8 +3973,10 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
               checkpoint_status: f.get(id).status,
               publication: {
                 adapter_fixture: true,
+                first_response_lost: true,
                 status: publishedView.status,
                 draft_pr_url: publishedView.draft.pr_url,
+                reopened_status: reopened.statusCode,
                 post_paths: writes.map((call) => call.path),
                 duplicate_status: repeated.statusCode,
                 duplicate_added_writes: 0

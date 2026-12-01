@@ -53,7 +53,8 @@ const sources: Record<string, string> = {
   "src/add.mjs": "export const add = (a, b) => a - b;\n",
   "src/add.test.mjs":
     "import assert from 'node:assert/strict';\nimport { add } from './add.mjs';\nconst baselineSum = add(2, 3);\nassert.equal(baselineSum, 5, 'baseline sum must be five');\n",
-  "README.md": "# Synthetic workbench fixture\n"
+  "README.md": "# Synthetic workbench fixture\n",
+  ".env": "SYNTHETIC_PRIVATE_VALUE=excluded from the workbench fixture\n"
 };
 const directories: string[] = [];
 afterAll(async () => {
@@ -83,6 +84,7 @@ async function createTestRepository() {
   git("config", "user.name", "OpenCode 5");
   git("config", "core.autocrlf", "false");
   git("add", ".");
+  git("add", "--force", "--", ".env");
   git("commit", "-qm", "baseline: small function and its test");
   return {
     git,
@@ -451,6 +453,19 @@ describe("OC5 Koscode workbench local acceptance", () => {
         truncated: false,
         truncation_approved: false
       };
+      const beforeDenied = f.githubCalls.length;
+      const denied = await f.call(
+        "",
+        {
+          task: "Do not admit a private path",
+          base_branch: "main",
+          files: [".env"]
+        },
+        400
+      );
+      expect(denied).toEqual({ error: { code: "INVALID_INPUT" } });
+      expect(f.githubCalls).toHaveLength(beforeDenied);
+      expect(f.prompts).toHaveLength(0);
       const imported = await f.call("", {
         client_request_id: randomUUID(),
         task: "Fix add() and its failing test, then confirm the draft PR",
@@ -470,6 +485,7 @@ describe("OC5 Koscode workbench local acceptance", () => {
         commit: baseSha,
         untrusted_github_issue_context: issue
       });
+      expect(JSON.stringify(f.prompts)).not.toContain("SYNTHETIC_PRIVATE_VALUE");
       expect(
         f.githubCalls
           .filter(({ path }) => path.startsWith("/git/blobs/"))
@@ -539,10 +555,13 @@ describe("OC5 Koscode workbench local acceptance", () => {
       };
       expect((await f.call(`/${imported.id}/publish`, approval)).status).toBe("uncertain");
       expect(f.writtenPulls).toHaveLength(1);
-      expect((await f.foreign(imported.id)).statusCode).toBe(404);
+      const foreign = await f.foreign(imported.id);
+      expect(foreign.statusCode).toBe(404);
       const writes = f.githubCalls.filter((call) => call.method === "POST");
       await f.reopen();
       expect((await f.call(`/${imported.id}/publish`, approval)).status).toBe("published");
+      const reconciliation = f.githubCalls.at(-1);
+      expect(reconciliation).toEqual({ method: "GET", path: "/pulls" });
       expect(f.githubCalls.filter((call) => call.method === "POST")).toEqual(writes);
       const published = await f.wait(imported.id, "published");
       expect(published.draft_id).toBeTruthy();
@@ -642,6 +661,9 @@ describe("OC5 Koscode workbench local acceptance", () => {
         const evidence = {
           source: "local git, authenticated executor transport and synthetic GitHub",
           base_sha: baseSha,
+          base_branch: opened.base_branch,
+          private_path_blocked: ".env",
+          foreign_direct_link_http: foreign.statusCode,
           issue,
           read_files: opened.snapshot.map(({ path }) => ({
             path,
@@ -656,6 +678,8 @@ describe("OC5 Koscode workbench local acceptance", () => {
           })),
           draft_pr_count: f.writtenPulls.length,
           publication: f.writtenPulls[0],
+          recovered_after_restart: reconciliation,
+          reopened: { status: publishedView.status, pr_url: draft.pr_url },
           blocked_after_base_change: moved,
           write_requests: writes
         };

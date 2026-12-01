@@ -47,6 +47,8 @@ import type { CodeOwnerBudget, CodeOwnerBudgetKey } from "./owner-budget.js";
 import { CodeAgentError, type CodeAgentStore, type CodeAgentRun } from "./store.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const isSupportedCheckCommand = (value: unknown): value is "syntax" | "node-test" =>
+  value === "syntax" || value === "node-test";
 export const safeCodePath = isSafeCodeContextPath;
 /**
  * Owner-facing projection of a durable run. Immutable source, internal identity and
@@ -70,6 +72,8 @@ export function codeAgentViewState(run: CodeAgentRun) {
   void workspace_scope;
   void repository_paths;
   void output_checkpoint;
+  if (run.status === "checked" && !isSupportedCheckCommand(run.check?.check_type))
+    delete visible.publication_token;
   return visible;
 }
 const validFiles = (files: GithubFileChange[]) =>
@@ -1304,6 +1308,8 @@ export class CodeAgentService {
     const automatic = latest.proposal_check;
     const reuse =
       automatic !== undefined &&
+      isSupportedCheckCommand(automatic.check_type) &&
+      automatic.check_type === latest.auto_check_requested &&
       isVerifiedCodeAgentCheck(automatic, computeCodeAgentSnapshotDigest([...merged.values()])) &&
       automatic.proposal_hash === latest.proposal_hash &&
       automatic.snapshotDigest === computeCodeAgentSnapshotDigest([...merged.values()]);
@@ -1634,8 +1640,7 @@ export class CodeAgentService {
       proof.cleanupVerified !== true ||
       !Number.isInteger(proof.exitCode) ||
       proof.exitCode! <= 0 ||
-      !proof.check_type ||
-      !["syntax", "node-test"].includes(proof.check_type) ||
+      !isSupportedCheckCommand(proof.check_type) ||
       /NO_SUPPORTED_CHECK_FILES/u.test(proof.stdout + proof.stderr)
     )
       throw new CodeAgentError("REPAIR_CHECK_REQUIRED");
@@ -1809,6 +1814,7 @@ export class CodeAgentService {
     if (
       run.status !== "checked" ||
       run.check?.status !== "passed" ||
+      !isSupportedCheckCommand(run.check.check_type) ||
       run.check.review_hash !== input.review_hash ||
       run.publication_token !== input.publication_token
     )
