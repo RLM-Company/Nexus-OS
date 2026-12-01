@@ -136,6 +136,9 @@ test("hands off a chat message and reopens the verified, accepted supplier compa
   const offers = JSON.stringify({ offers: [offer("Альфа", 10, 1970), offer("Бета", 8, 1800)] });
   const question = "Сверь предложения поставщиков и выдели расхождения.";
   await page.goto("/?mode=kosmora");
+  const editor = page.getByLabel("Сообщение Kosmora");
+  await expect(editor).toBeEnabled();
+  await editor.fill(question);
   await page.getByLabel("Текстовые файлы и код").setInputFiles([
     { name: "requirements.json", mimeType: "application/json", buffer: Buffer.from(spec) },
     { name: "offers.json", mimeType: "application/json", buffer: Buffer.from(offers) },
@@ -144,7 +147,6 @@ test("hands off a chat message and reopens the verified, accepted supplier compa
   await expect(page.getByRole("list", { name: "Прикреплённые файлы" })).toContainText(
     "offers.json"
   );
-  await page.getByLabel("Сообщение Kosmora").fill(question);
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
 
   await page.getByRole("button", { name: "Сравнить поставщиков в Koswork", exact: true }).click();
