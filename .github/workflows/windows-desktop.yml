@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - "desktop/windows/**"
+      - "apps/api/src/manager-work-routes.ts"
+      - "apps/api/src/supplier-work-delivery.ts"
+      - "packages/contracts/src/manager-work.ts"
+      - "packages/db/src/manager-work-store.ts"
       - ".github/workflows/windows-desktop.yml"
   workflow_dispatch:
 

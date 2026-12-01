@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import type { ManagerWork, WorkArtifactVersion } from "@cosmora/contracts";
 import { zipSync } from "fflate";
 
-test("records why indexed office and PDF evidence cannot start direct BIZ-013 from chat", async ({
+test("verifies Office and PDF originals, then accepts manually confirmed BIZ-013 rows", async ({
   page,
   request
 }, info) => {
@@ -16,6 +16,10 @@ test("records why indexed office and PDF evidence cannot start direct BIZ-013 fr
   expect(projectResponse.status()).toBe(201);
   const { project } = (await projectResponse.json()) as { project: { id: string } };
   const base = `/api/v1/projects/${project.id}`;
+  const policy = await request.put(base + "/autonomy-profile", {
+    data: { base_level: "A2", overrides: [], expected_version: 1 }
+  });
+  expect(policy.status(), await policy.text()).toBe(200);
   const dir = resolve(process.cwd(), "../../docs/handoff/fixtures/koswork-office");
   const [docx, xlsx, pdf] = await Promise.all(
     ["offer.updated.docx", "offer.updated.xlsx", "render/docx/offer.updated.pdf"].map((name) =>
@@ -54,12 +58,34 @@ test("records why indexed office and PDF evidence cannot start direct BIZ-013 fr
     const original = await request.get(`${base}/document-library/${id}/download`);
     expect(await original.body()).toEqual(inputs.find((input) => input.name === name)?.bytes);
   }
-  const sheet = await request.post("/api/v1/document-workspace/inspect", {
-    data: { name: "Расчёт.xlsx", bytes: xlsx!.toString("base64") }
-  });
-  expect(sheet.status(), await sheet.text()).toBe(200);
-  const office = (await sheet.json()) as { sha256: string };
-  expect(office.sha256).toBe(hash(xlsx!));
+  type OfficeTarget = {
+    id: string;
+    text?: string;
+    cells?: { address: string; text: string; formula: string | null }[];
+  };
+  const views = await Promise.all(
+    inputs.slice(0, 2).map(async ({ name, bytes }) => {
+      const response = await request.post("/api/v1/document-workspace/inspect", {
+        data: { name, bytes: bytes.toString("base64") }
+      });
+      expect(response.status(), await response.text()).toBe(200);
+      const view = (await response.json()) as {
+        sha256: string;
+        version: string;
+        targets: OfficeTarget[];
+      };
+      expect(view.sha256).toBe(hash(bytes));
+      return view;
+    })
+  );
+  const [document, sheet] = views;
+  const terms = document!.targets.find(({ id }) => id === "paragraph:3")?.text;
+  expect(terms).toBe("Компания Б — 19 700 ₽; 00123; 07.11.2026; кроме доставки");
+  const cells = sheet!.targets.find(({ id }) => id === "sheet:1")?.cells;
+  const article = cells?.find(({ address }) => address === "A1")?.text;
+  const price = cells?.find(({ address }) => address === "B1");
+  expect(article).toBe("00123");
+  expect(price).toMatchObject({ text: "19700", formula: null });
 
   await library.getByLabel("Вопрос к документам").fill("00123");
   await library.getByRole("button", { name: "Найти источники", exact: true }).click();
@@ -75,8 +101,85 @@ test("records why indexed office and PDF evidence cannot start direct BIZ-013 fr
   const sentMessage = page.locator(".message.user").getByText(note, { exact: true });
   await expect(sentMessage).toBeVisible();
   await expect(page.getByRole("button", { name: "Сравнить поставщиков в Koswork" })).toHaveCount(0);
+  // These rows record the actor's explicit confirmation. They are the BIZ-013 input.
+  // The downloaded office originals and cell locations are evidence for the test.
+  const quantity = 1;
+  const unit = "комплект";
+  const termsPrice = Number(price!.text);
+  const input = JSON.stringify({
+    requirements: [{ itemId: article, label: "Комплект", quantity, unit }],
+    offers: [
+      {
+        supplier: "Компания Б",
+        currency: "RUB",
+        lines: [{ itemId: article, quantity, unit, unitPrice: termsPrice }]
+      },
+      {
+        supplier: "Подтверждённое контрольное предложение",
+        currency: "RUB",
+        lines: [{ itemId: article, quantity, unit, unitPrice: 22000 }]
+      }
+    ]
+  });
+  await page.getByLabel("Сообщение Kosmora").fill(input);
+  const send = page.getByRole("button", { name: "Отправить", exact: true });
+  await expect(send).toBeEnabled();
+  await send.click();
+  const handoff = page.getByRole("button", { name: "Сравнить поставщиков в Koswork", exact: true });
+  await expect(handoff).toHaveCount(1);
+  await handoff.click();
+  const preview = page.getByRole("region", { name: "Передача в Koswork" });
+  await preview.getByRole("combobox", { name: "Проект" }).selectOption(project.id);
+  await preview.getByRole("button", { name: "Создать задачу сравнения" }).click();
+  await expect(page).toHaveURL(/[?&]work=[^&]+/);
+  const workId = new URL(page.url()).searchParams.get("work")!;
+  const workPath = base + "/work/" + workId;
+  const delivery = page.getByRole("region", { name: "Сдача сравнения поставщиков" });
+  await expect(
+    delivery.getByRole("link", { name: "supplier-comparison.csv", exact: true })
+  ).toBeVisible();
+  const csv = await request.get(workPath + "/files/supplier-comparison.csv");
+  expect(csv.status()).toBe(200);
+  const bytes = await csv.body();
+  expect(bytes.toString()).toContain("19700");
+  expect(bytes.toString()).toContain("00123");
+  await writeFile(info.outputPath("confirmed-office-comparison.csv"), bytes);
+
+  const getWork = async () => (await (await request.get(workPath)).json()) as ManagerWork;
+  const completed = await getWork();
+  expect(completed.request.goal).toBe(input);
+  expect(completed.supplier_handoff?.message).toBe(input);
+  await page.route(
+    "**" + workPath + "/result/accept",
+    async (route) => {
+      const accepted = await route.fetch();
+      expect(accepted.status()).toBe(200);
+      await route.abort();
+    },
+    { times: 1 }
+  );
+  await page.getByRole("button", { name: "Принять результат", exact: true }).click();
+  const acceptance = page.getByRole("status").filter({ hasText: /Результат принят владельцем/ });
+  await expect(acceptance).toBeVisible();
+  const replay = await request.post(workPath + "/result/accept", {
+    data: { expected_version: completed.version }
+  });
+  expect(replay.status()).toBe(200);
+  const accepted = await getWork();
+  expect(await replay.json()).toEqual(accepted);
+  expect(accepted).toMatchObject({
+    result_accepted_from_version: completed.version,
+    result_accepted_at: expect.any(String),
+    result_accepted_by: "local-owner"
+  });
+  await page.reload();
+  await expect(acceptance).toBeVisible();
+  expect(await (await request.get(workPath + "/files/supplier-comparison.csv")).body()).toEqual(
+    bytes
+  );
+
   await writeFile(
-    info.outputPath("mixed-entry-gap.json"),
+    info.outputPath("mixed-entry-evidence.json"),
     JSON.stringify(
       {
         archive_sha256: hash(archive),
@@ -86,9 +189,33 @@ test("records why indexed office and PDF evidence cannot start direct BIZ-013 fr
           sha256: hash(bytes)
         })),
         indexed: indexed.files,
-        xlsx_workspace_sha256: office.sha256,
+        office_fields: {
+          article: {
+            version: sheet!.version,
+            sha256: sheet!.sha256,
+            locator: "sheet:1/A1",
+            value: article
+          },
+          price: {
+            version: sheet!.version,
+            sha256: sheet!.sha256,
+            locator: "sheet:1/B1",
+            value: termsPrice
+          },
+          terms: {
+            version: document!.version,
+            sha256: document!.sha256,
+            locator: "paragraph:3",
+            value: terms
+          }
+        },
         note,
-        supplier_handoff_available: false
+        direct_supplier_handoff_available: false,
+        confirmed_input_sha256: hash(Buffer.from(input)),
+        work_id: workId,
+        csv_sha256: hash(bytes),
+        result_accepted_from_version: accepted.result_accepted_from_version,
+        accepted_at: accepted.result_accepted_at
       },
       null,
       2

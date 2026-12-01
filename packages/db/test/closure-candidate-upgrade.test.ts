@@ -91,7 +91,7 @@ function seed(db: DatabaseSync) {
   };
 }
 
-it.each([null, 84, 86, 87])("converges and preserves data from schema %s", async (from) => {
+it.each([null, 84, 86, 87, 88])("converges and preserves data from schema %s", async (from) => {
   const temp = mkdtempSync(join(tmpdir(), "kosmora-closure-upgrade-"));
   const file = join(temp, "candidate.db");
   const backup = join(temp, "backup.db");
