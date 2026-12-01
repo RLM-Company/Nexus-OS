@@ -211,11 +211,7 @@ async function createScheduleTrigger(
       local_time: "09:00",
       due_at: "2026-01-01T00:00:00.000Z",
       enabled: true
-    },
-    status: "enabled",
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-    version: 1
+    }
   });
 }
 describe("Merged scheduler: dependencies, arbitration, replacement, restart, cancel", () => {
@@ -234,7 +230,7 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
     expect(runs.length).toBe(1);
 
     // Verify DAG dependencies are correctly set up
-    const dagRun = runs[0];
+    const dagRun = runs[0]!;
     expect(dagRun.dag_id).not.toBeNull();
 
     const dag = scheduler["coordinator"].dag.get(dagRun.dag_id!, owner);
@@ -250,12 +246,7 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
     const mission = createStarsMission({
       id: "mission-1",
       team_scope: "org-1",
-      title: "Arbitration test mission",
-      goal: "Test conflict resolution",
-      members: [
-        { id: "agent-1", role: "manager" },
-        { id: "agent-2", role: "executor" }
-      ]
+      goal: "Arbitration test mission"
     });
 
     expect(mission.stage).toBe("briefing");
@@ -266,7 +257,6 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
       author: "agent-1",
       responsible: "agent-2",
       goal: "Test conflict resolution",
-      at: new Date().toISOString(),
       expected_version: 1
     });
     expect(briefed.stage).toBe("planning");
@@ -296,6 +286,7 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
     // Resolve conflict
     const resolved = applyStarsMissionEvent(conflicted, {
       type: "resolve",
+      actor: "agent-1",
       decision: "agent-1 approach chosen",
       expected_version: 4
     });
@@ -315,15 +306,15 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
     automationStore.enqueue(owner, project.id, trigger, "system");
     const runs = automationStore.listRuns(owner, project.id);
     expect(runs.length).toBe(1);
-    expect(runs[0].status).toBe("queued");
+    expect(runs[0]!.status).toBe("queued");
 
     // Claim the run
-    const claimed = automationStore.claim(owner, runs[0].id, "scheduler-1", 60_000, "system");
+    const claimed = automationStore.claim(owner, runs[0]!.id, "scheduler-1", 60_000, "system");
     expect(claimed).not.toBeNull();
     expect(claimed!.status).toBe("claimed");
 
     // Simulate crash: manually expire the lease by setting it to the past
-    const expired = automationStore.transition(owner, runs[0].id, claimed.version, {
+    const expired = automationStore.transition(owner, runs[0]!.id, claimed!.version, {
       status: "claimed",
       leaseExpiresAt: new Date(0).toISOString(),
       actor: "system"
@@ -333,7 +324,7 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
     // Recover expired leases - should find and reset the expired lease
     const recovered = automationStore.recoverExpiredLeases(owner, "system");
     // The recovered run goes back to queued
-    const afterRecovery = automationStore.getRun(owner, runs[0].id)!;
+    const afterRecovery = automationStore.getRun(owner, runs[0]!.id)!;
     expect(afterRecovery.status).toBe("queued");
     expect(afterRecovery.version).toBeGreaterThan(expired.version);
   });
@@ -353,7 +344,7 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
     expect(runs.length).toBe(1);
 
     // Cancel the run
-    const cancelled = automationStore.transition(owner, runs[0].id, runs[0].version, {
+    const cancelled = automationStore.transition(owner, runs[0]!.id, runs[0]!.version, {
       status: "cancelled",
       reason: "Owner cancelled before execution",
       actor: "system"
@@ -361,7 +352,7 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
     expect(cancelled.status).toBe("cancelled");
 
     // Verify it stays cancelled - no duplicate
-    const afterCancel = automationStore.getRun(owner, runs[0].id)!;
+    const afterCancel = automationStore.getRun(owner, runs[0]!.id)!;
     expect(afterCancel.status).toBe("cancelled");
   });
 
@@ -380,16 +371,16 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
     expect(runs.length).toBe(1);
 
     // First scheduler claims
-    const first = automationStore.claim(owner, runs[0].id, "scheduler-a", 60_000, "system");
+    const first = automationStore.claim(owner, runs[0]!.id, "scheduler-a", 60_000, "system");
     expect(first).not.toBeNull();
     expect(first!.status).toBe("claimed");
 
     // Second scheduler cannot claim same run
-    const second = automationStore.claim(owner, runs[0].id, "scheduler-b", 60_000, "system");
+    const second = automationStore.claim(owner, runs[0]!.id, "scheduler-b", 60_000, "system");
     expect(second).toBeNull();
 
     // Transfer lease to new executor
-    const transferred = automationStore.transition(owner, runs[0].id, first.version, {
+    const transferred = automationStore.transition(owner, runs[0]!.id, first!.version, {
       status: "claimed",
       leaseOwner: "scheduler-b",
       leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
