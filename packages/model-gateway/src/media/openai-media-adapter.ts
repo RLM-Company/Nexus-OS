@@ -25,7 +25,11 @@ export type NormalizedMediaErrorCode =
   | "provider_error";
 
 export type MediaProviderErrorCode =
-  "ABORTED" | "PROVIDER_ERROR" | "INVALID_ASSET" | NormalizedMediaErrorCode;
+  | "ABORTED"
+  | "PROVIDER_ERROR"
+  | "INVALID_ASSET"
+  | "INVALID_MASK"
+  | NormalizedMediaErrorCode;
 
 /** Strip any credentials, bearer tokens, or query secrets from diagnostics before logging or surfacing. */
 export function sanitizeMediaMessage(input: string): string {
@@ -84,6 +88,12 @@ export interface ImageAdapterOptions {
   readonly size?: MediaImageSize;
   readonly quality?: MediaImageQuality;
   readonly format?: MediaImageFormat;
+  /**
+   * Optional inpainting mask for images/edits: a transparent PNG overlaid on
+   * the FIRST image reference. The provider requires a valid PNG below 4 MiB
+   * with the same dimensions as the image; transparency marks the edited area.
+   */
+  readonly mask?: { readonly data_base64: string; readonly name: string };
 }
 
 export interface SpeechAdapterOptions {
@@ -127,6 +137,17 @@ const providerUsage = (value: unknown): MediaCanonicalUsage | undefined => {
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 const MAX_SPEECH_BYTES = 8 * 1024 * 1024;
 const OPENAI_ORIGIN = "https://api.openai.com";
+
+/** Width/height from the PNG IHDR header; null when the bytes are not a PNG. */
+export const pngDimensions = (bytes: Uint8Array): { width: number; height: number } | null => {
+  if (!isPngBytes(bytes) || bytes.length < 24) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const width = view.getUint32(16);
+  const height = view.getUint32(20);
+  return width > 0 && height > 0 && width <= 8192 && height <= 8192
+    ? { width, height }
+    : null;
+};
 
 export const isPngBytes = (bytes: Uint8Array): boolean =>
   bytes.length > 24 &&
@@ -440,6 +461,50 @@ const SPEECH_FORMAT_EXPECTED: Readonly<
 };
 
 /** Only the two configured provider origins are allowed. URL-only results are never fetched. */
+const MAX_MASK_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Provider rule for images/edits masks: a valid PNG below 4 MiB with the same
+ * dimensions as the first image. The first reference must therefore be a PNG
+ * so both sides can be measured without decoding image data.
+ */
+function decodeEditMask(
+  mask: { data_base64: string; name: string },
+  firstReference: { data_base64: string; media_type: string } | undefined
+): Uint8Array {
+  if (!firstReference || firstReference.media_type !== "image/png")
+    throw new MediaProviderError("INVALID_MASK", "Mask editing needs a PNG image reference", {
+      normalizedCode: "invalid_asset"
+    });
+  const reference = Buffer.from(firstReference.data_base64, "base64");
+  const referenceSize = pngDimensions(reference);
+  if (!referenceSize)
+    throw new MediaProviderError("INVALID_MASK", "Mask editing needs a PNG image reference", {
+      normalizedCode: "invalid_asset"
+    });
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(mask.data_base64) || mask.data_base64.length % 4 !== 0)
+    throw new MediaProviderError("INVALID_MASK", "Mask bytes are invalid", {
+      normalizedCode: "invalid_asset"
+    });
+  const bytes = Buffer.from(mask.data_base64, "base64");
+  if (!bytes.length || bytes.length > MAX_MASK_BYTES)
+    throw new MediaProviderError("INVALID_MASK", "Mask size out of bounds", {
+      normalizedCode: "invalid_asset"
+    });
+  const maskSize = pngDimensions(bytes);
+  if (!maskSize)
+    throw new MediaProviderError("INVALID_MASK", "Mask must be a PNG with an alpha channel", {
+      normalizedCode: "invalid_asset"
+    });
+  if (maskSize.width !== referenceSize.width || maskSize.height !== referenceSize.height)
+    throw new MediaProviderError(
+      "INVALID_MASK",
+      "Mask dimensions must match the edited image",
+      { normalizedCode: "invalid_asset" }
+    );
+  return bytes;
+}
+
 export class OpenAIMediaAdapter {
   private readonly baseUrl: string;
   constructor(
@@ -568,6 +633,14 @@ export class OpenAIMediaAdapter {
         }),
         reference.name
       );
+    if (options.mask) {
+      const mask = decodeEditMask(options.mask, references[0]);
+      form.append(
+        "mask",
+        new Blob([mask], { type: "image/png" }),
+        "mask.png"
+      );
+    }
     return this.decodeImage(
       await this.request("images/edits", form, null, signal),
       signal,

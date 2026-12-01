@@ -15,6 +15,7 @@ import {
   validateSpeechParameters,
   validateTranscriptionParameters,
   verifyAudioRecordingSignature,
+  pngDimensions,
   type ImageAdapterOptions,
   type ImageGenerationParametersInput,
   type MediaAudioMime,
@@ -104,6 +105,12 @@ export interface MediaOptions {
 export interface EnqueueImageRequest extends ImageGenerationParametersInput {
   readonly source_job_id?: string | undefined;
   readonly client_request_id?: string | undefined;
+  /**
+   * Optional inpainting mask for the first reference: a PNG whose transparent
+   * pixels mark the edited area. Only meaningful with a reference or a
+   * source_job_id; validated before the paid provider request.
+   */
+  readonly mask?: ChatImageAttachment | undefined;
 }
 
 export interface EnqueueSpeechRequest extends SpeechGenerationParametersInput {
@@ -137,6 +144,19 @@ const normalizeClientRequestId = (value: string | undefined): string | null => {
   }
   return value;
 };
+
+function isValidMaskAttachment(mask: ChatImageAttachment): boolean {
+  if (mask.kind !== "image" || mask.media_type !== "image/png") return false;
+  if (!isValidChatAttachments([mask])) return false;
+  // The provider requires the mask to be a PNG; measure it without decoding.
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(mask.data_base64, "base64");
+  } catch {
+    return false;
+  }
+  return pngDimensions(bytes) !== null;
+}
 
 export class MediaService {
   private readonly store: MediaFileStore | null;
@@ -505,6 +525,11 @@ export class MediaService {
       throw new Error("IMAGE_EDITING_UNAVAILABLE");
     if ((source && inputs.length >= 2) || (inputs.length && !isValidChatAttachments(inputs)))
       throw new Error("IMAGE_REFERENCES_INVALID");
+    const mask = kind === "image" ? (requestOptions as EnqueueImageRequest).mask : undefined;
+    if (mask && (!editing || !inputs.length))
+      // A mask without an explicit reference cannot be overlaid on anything.
+      throw new Error("IMAGE_MASK_INVALID");
+    if (mask && !isValidMaskAttachment(mask)) throw new Error("IMAGE_MASK_INVALID");
     const capability = kind === "image" ? "image_generation" : "speech";
     const route = this.registry.route(capability);
     if (!route || !this.adapter) throw new Error("MEDIA_UNAVAILABLE");
@@ -529,7 +554,10 @@ export class MediaService {
           references: inputs.map((reference) => ({
             mime: reference.media_type,
             sha256: sha256Hex(Buffer.from(reference.data_base64, "base64"))
-          }))
+          })),
+          ...(mask
+            ? { mask_sha256: sha256Hex(Buffer.from(mask.data_base64, "base64")) }
+            : {})
         })
       );
       return this.submit(
@@ -555,7 +583,10 @@ export class MediaService {
             ? this.adapter!.editImage!(trimmed, inputs, "gpt-image-1", signal, {
                 size: validated.size,
                 quality: validated.quality,
-                format: validated.format
+                format: validated.format,
+                ...(mask
+                  ? { mask: { data_base64: mask.data_base64, name: mask.name } }
+                  : {})
               })
             : this.adapter!.generateImage(trimmed, "gpt-image-1", signal, {
                 size: validated.size,

@@ -89,7 +89,32 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
     },
     []
   );
-  const read = useCallback(
+  const readMask = useCallback(
+  async (file) => {
+    const sequence = ++epoch.current;
+    setError("");
+    try {
+      if (file.type !== "image/png") throw new Error("Маска должна быть PNG.");
+      const prepared = await prepareChatImage(file);
+      if (sequence !== epoch.current) return;
+      if (Buffer.byteLength(prepared.data_base64, "base64") > 4 * 1024 * 1024) throw new Error("Маска больше 4 МБ.");
+      const next = {
+        ...prepared,
+        id: crypto.randomUUID(),
+        url: URL.createObjectURL(new Blob([Uint8Array.from(atob(prepared.data_base64), (character) => character.charCodeAt(0))], { type: prepared.media_type }))
+      };
+      refs.current = refs.current.filter((item) => item.id !== next.id);
+      setMask(next);
+    } catch (cause) {
+      if (sequence === epoch.current) setError(cause instanceof Error ? cause.message : "Не удалось прочитать маску.");
+    } finally {
+      if (sequence === epoch.current) setReading(false);
+    }
+  },
+  [reading, epoch, references.length]
+);
+
+const read = useCallback(
     async (files: File[]) => {
       if (!files.length) return;
       const sequence = ++epoch.current;
@@ -298,6 +323,34 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                 {reading ? "Проверяем…" : "Добавить референсы"}
                 <small>PNG, JPEG · до 20 МБ</small>
               </button>
+              <button
+                className={styles.upload}
+                type="button"
+                disabled={
+                  reading ||
+                  references.length + Number(Boolean(sourceId)) >= 2 ||
+                  capabilities?.image_editing?.ready !== true ||
+                  Boolean(mask)
+                }
+                onClick={() => void maskInput.current?.click()}
+              >
+                <WorkspaceIcon name="image" />
+                {mask ? "Маска применена" : "Добавить маску правки"}
+                <small>PNG · 4 МБ · тот же размер, что референс</small>
+              </button>
+              <input
+                ref={maskInput}
+                type="file"
+                accept="image/png"
+                hidden
+                aria-label="Маска правки"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (!file) return;
+                  void readMask(file);
+                  event.target.value = "";
+                }}
+              />
               {source && (
                 <div>
                   <img src={mediaAssetUrl(source.id)} alt="Исходник для правки" width={96} />
@@ -473,6 +526,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                 media_type,
                 data_base64
               }))}
+              mask={mask}
               onUseResult={selectSource}
               sourceId={sourceId}
               onRestoreParameters={(saved) => {
