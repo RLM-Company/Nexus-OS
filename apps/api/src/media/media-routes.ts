@@ -9,6 +9,7 @@ import {
   type ChatImageAttachment
 } from "@cosmora/contracts";
 import { MediaCapabilityError, type MediaAudioMime } from "@cosmora/model-gateway";
+import { VIDEO_ASSEMBLY_MAX_CLIPS } from "./video-assembly.js";
 import type { MediaService } from "./media-service.js";
 
 const bad = (
@@ -55,6 +56,7 @@ const mapMediaRouteError = (reply: FastifyReply, error: unknown, fallbackCode: s
     code === "IMAGE_REFERENCES_INVALID" ||
     code === "IMAGE_MASK_INVALID" ||
     code === "CREATIVE_OPTIONS_INVALID" ||
+    code === "VIDEO_ASSEMBLY_LIMIT" ||
     code === "REQUEST_ID_CONFLICT" ||
     code === "INVALID_CLIENT_REQUEST_ID" ||
     code === "AUDIO_SIZE_INVALID" ||
@@ -111,6 +113,7 @@ export function registerMediaRoutes(
     capabilities: {
       ...service.capabilities(),
       image_region_editing: service.imageMaskCapability(),
+      video_assembly: service.videoAssemblyCapability(),
       video_generation: service.creativeCapability("video"),
       video_scene_regeneration: unsupported,
       sound_effects: service.creativeCapability("sfx"),
@@ -254,6 +257,43 @@ export function registerMediaRoutes(
           extractHeaderRequestId(request)
         );
         return reply.code(202).send(job);
+      } catch (error) {
+        return mapMediaRouteError(reply, error, "MEDIA_FAILURE");
+      }
+    }
+  );
+
+  app.post<{
+    Body: { storyboard_version: number; clip_job_ids: string[]; client_request_id: string };
+  }>(
+    "/api/v1/media/video-assembly",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        body: Type.Object(
+          {
+            storyboard_version: Type.Integer({ minimum: 1 }),
+            clip_job_ids: Type.Array(Type.String({ format: "uuid" }), {
+              minItems: 2,
+              maxItems: VIDEO_ASSEMBLY_MAX_CLIPS
+            }),
+            client_request_id: Type.String({ minLength: 1, maxLength: 128 })
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      try {
+        return reply
+          .code(202)
+          .send(
+            service.enqueueVideoAssembly(
+              identityFor(request).owner_id,
+              request.body,
+              extractHeaderRequestId(request)
+            )
+          );
       } catch (error) {
         return mapMediaRouteError(reply, error, "MEDIA_FAILURE");
       }

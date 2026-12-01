@@ -310,7 +310,7 @@ export class MediaFileStore {
     id: string,
     ownerId: string,
     binary: MediaBinary,
-    budgetState: "reconciled" | "uncertain"
+    budgetState: "reconciled" | "uncertain" | "none"
   ): MediaJob | null {
     const job = this.get(id, ownerId);
     if (!job || job.status !== "running") return null;

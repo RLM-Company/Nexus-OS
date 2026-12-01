@@ -514,6 +514,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               <VideoStoryboard
                 description={prompt}
                 duration={duration}
+                assembly={capabilities?.video_assembly}
                 onSelect={(next, seconds) => {
                   setPrompt(next);
                   setDuration(seconds);

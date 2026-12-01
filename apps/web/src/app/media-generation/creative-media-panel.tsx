@@ -55,7 +55,12 @@ export function CreativeMediaPanel({
       .then(async (response) => {
         if (!response.ok) throw Error();
         const rows = parseMediaJobListResponse(await response.json());
-        setItems(rows.filter((item) => item.kind === kind && item.status === "done"));
+        setItems(
+          rows.filter(
+            (item) =>
+              item.kind === kind && item.status === "done" && item.parameters?.assembly !== true
+          )
+        );
       })
       .catch(() => {
         if (!controller.signal.aborted) setItems([]);
