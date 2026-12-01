@@ -79,6 +79,9 @@ const fieldInput = Type.Object(
   { additionalProperties: false }
 );
 
+const safeEvidenceText = (value: string) =>
+  value.replace(/[\r\n]/gu, " ").replace(/[\\`*_{}[\]<>]/gu, "\\$&");
+
 export function buildBusinessWorkFiles(work: ManagerWork): ManagerWorkFiles {
   const { request } = work;
   const output = request.output_contract;
@@ -92,9 +95,42 @@ export function buildBusinessWorkFiles(work: ManagerWork): ManagerWorkFiles {
         (rule) => rule.effect === "delivery_separate_line"
       )
     });
+    const documents = work.supplier_handoff?.documents;
+    const documentSection = documents
+      ? "\n## Происхождение значений\n\n" +
+        documents.sources
+          .flatMap((source) => [
+            "- " +
+              safeEvidenceText(source.name) +
+              " · " +
+              source.version +
+              " · SHA-256 " +
+              source.sha256 +
+              " · " +
+              source.bytes +
+              " байт",
+            ...documents.fields
+              .filter((field) => field.source_id === source.id)
+              .map(
+                (field) =>
+                  "  - " +
+                  safeEvidenceText(
+                    field.location +
+                      " · " +
+                      field.field +
+                      " · " +
+                      (field.value || "—") +
+                      " · " +
+                      (field.reason ?? "Подтверждено по оригиналу")
+                  )
+              )
+          ])
+          .join("\n") +
+        "\n"
+      : "";
     const files = [
       { name: "supplier-comparison.csv", content: result.csv },
-      { name: "supplier-comparison.md", content: result.markdown }
+      { name: "supplier-comparison.md", content: result.markdown + documentSection }
     ];
     if (work.supplier_handoff || work.supplier_clarification || rules.length > 0) {
       const disputes: SupplierWorkEvidence["disputes"] = [];

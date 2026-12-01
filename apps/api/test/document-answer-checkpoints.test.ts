@@ -147,13 +147,17 @@ it("continues a multi-format package after restart and exports the exact retaine
     const original = build();
     const fileIds: string[] = [];
     const inputs: Array<{ name: string; bytes: number; sha256: string; pages: number | null }> = [];
-    const record = (name: string, bytes: Buffer, pages: number | null) =>
+    const evidenceDir = process.env.KOSWORK_DOCUMENT_EVIDENCE_DIR;
+    if (evidenceDir) mkdirSync(join(evidenceDir, "originals"), { recursive: true });
+    const record = (name: string, bytes: Buffer, pages: number | null) => {
       inputs.push({
         name,
         bytes: bytes.length,
         sha256: createHash("sha256").update(bytes).digest("hex"),
         pages
       });
+      if (evidenceDir) writeFileSync(join(evidenceDir, "originals", name), bytes);
+    };
     let size = 0;
     const pagesPerPdf = 144;
     const totalPages = 4 * pagesPerPdf;
@@ -386,9 +390,7 @@ it("continues a multi-format package after restart and exports the exact retaine
     expect(readers).toBe(readersBeforeRefusal);
     expect(resumedStore.get(project, owner, pausedId)).toEqual(confirmed);
 
-    const evidenceDir = process.env.KOSWORK_DOCUMENT_EVIDENCE_DIR;
     if (evidenceDir) {
-      mkdirSync(evidenceDir, { recursive: true });
       writeFileSync(join(evidenceDir, "document-partial.ndjson"), incomplete.rawPayload);
       writeFileSync(join(evidenceDir, "document-recovered.ndjson"), exported.rawPayload);
       writeFileSync(
