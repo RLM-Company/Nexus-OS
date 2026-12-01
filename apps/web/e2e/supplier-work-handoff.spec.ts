@@ -1,7 +1,99 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ManagerWork, WorkArtifactVersion } from "@cosmora/contracts";
+import { zipSync } from "fflate";
+
+test("records why indexed office and PDF evidence cannot start direct BIZ-013 from chat", async ({
+  page,
+  request
+}, info) => {
+  test.setTimeout(60_000);
+  const projectResponse = await request.post("/api/v1/projects/empty", {
+    data: { title: "Смешанная закупка", client_project_id: crypto.randomUUID() }
+  });
+  expect(projectResponse.status()).toBe(201);
+  const { project } = (await projectResponse.json()) as { project: { id: string } };
+  const base = `/api/v1/projects/${project.id}`;
+  const dir = resolve(process.cwd(), "../../docs/handoff/fixtures/koswork-office");
+  const [docx, xlsx, pdf] = await Promise.all(
+    ["offer.updated.docx", "offer.updated.xlsx", "render/docx/offer.updated.pdf"].map((name) =>
+      readFile(resolve(dir, name))
+    )
+  );
+  const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+  const inputs = [
+    { name: "Реквизиты.docx", bytes: docx! },
+    { name: "Расчёт.xlsx", bytes: xlsx! },
+    { name: "Условия.pdf", bytes: pdf! }
+  ];
+  await page.goto(`/?project=${project.id}&surface=files`);
+  const library = page.getByRole("region", { name: "Библиотека проекта", exact: true });
+  const archive = Buffer.from(
+    zipSync(Object.fromEntries(inputs.map(({ name, bytes }) => [name, bytes])))
+  );
+  await library.locator('input[type="file"]').setInputFiles({
+    name: "Смешанная закупка.zip",
+    mimeType: "application/zip",
+    buffer: archive
+  });
+  const saved = library.getByRole("group", { name: "Сохранённые документы" });
+  await expect(saved.getByRole("checkbox", { name: /^Реквизиты\.docx Готов/ })).toBeVisible();
+  await expect(saved.getByRole("checkbox", { name: /^Условия\.pdf Готов/ })).toBeVisible();
+  const indexed = (await (await request.get(base + "/document-library")).json()) as {
+    files: { id: string; name: string; status: string }[];
+  };
+  expect(indexed.files.map(({ name, status }) => [name, status]).sort()).toEqual(
+    [
+      ["Реквизиты.docx", "ready"],
+      ["Условия.pdf", "ready"]
+    ].sort()
+  );
+  for (const { id, name } of indexed.files) {
+    const original = await request.get(`${base}/document-library/${id}/download`);
+    expect(await original.body()).toEqual(inputs.find((input) => input.name === name)?.bytes);
+  }
+  const sheet = await request.post("/api/v1/document-workspace/inspect", {
+    data: { name: "Расчёт.xlsx", bytes: xlsx!.toString("base64") }
+  });
+  expect(sheet.status(), await sheet.text()).toBe(200);
+  const office = (await sheet.json()) as { sha256: string };
+  expect(office.sha256).toBe(hash(xlsx!));
+
+  await library.getByLabel("Вопрос к документам").fill("00123");
+  await library.getByRole("button", { name: "Найти источники", exact: true }).click();
+  await library
+    .getByRole("button", { name: "Прикрепить к чату и задать вопрос", exact: true })
+    .click();
+  await expect(page.getByRole("list", { name: "Прикреплённые файлы" })).toContainText(
+    "kosmora-library-sources.txt"
+  );
+  const note = "Сверь реквизиты, цены и сроки по документам закупки.";
+  await page.getByLabel("Сообщение Kosmora").fill(note);
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Сравнить поставщиков в Koswork" })).toHaveCount(0);
+  await writeFile(
+    info.outputPath("mixed-entry-gap.json"),
+    JSON.stringify(
+      {
+        archive_sha256: hash(archive),
+        originals: inputs.map(({ name, bytes }) => ({
+          name,
+          bytes: bytes.length,
+          sha256: hash(bytes)
+        })),
+        indexed: indexed.files,
+        xlsx_workspace_sha256: office.sha256,
+        note,
+        supplier_handoff_available: false
+      },
+      null,
+      2
+    ) + "\n"
+  );
+});
 
 test("hands off a chat message and reopens the verified, accepted supplier comparison", async ({
   browser,
