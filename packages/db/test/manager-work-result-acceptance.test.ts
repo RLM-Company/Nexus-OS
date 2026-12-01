@@ -78,7 +78,11 @@ describe("manager work result acceptance", () => {
 
   it("accepts a finished result once and keeps the first author and time", () => {
     insertWork();
+    db.sqlite
+      .prepare("INSERT INTO manager_work_files (execution_id, name, content) VALUES (?, ?, ?)")
+      .run("w1", "legacy.csv", "item,total\n00123,19700\n");
     const accepted = store.acceptResult("w1", "a", "owner-a", 7);
+    expect(store.file("w1", "a", "legacy.csv")).toBe("item,total\n00123,19700\n");
     expect(accepted.result_accepted_at).toBeTruthy();
     expect(accepted.result_accepted_by).toBe("owner-a");
     expect(accepted.version).toBe(8);

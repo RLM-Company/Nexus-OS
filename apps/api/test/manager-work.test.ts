@@ -459,6 +459,16 @@ describe("durable Manager work", () => {
       expect((await editor.inject(csv)).rawPayload).toEqual(copy.rawPayload);
       expect((await viewer.inject(csv)).rawPayload).toEqual(copy.rawPayload);
       expect(f.store.get(id, owner)?.result_accepted_by).toBe("editor");
+      expect((await accept(ownerApp, report.version)).json()).toEqual({ error: "STALE_WORK" });
+      const updateCsv = f.database.sqlite.prepare(
+        "UPDATE manager_work_files SET content=? WHERE execution_id=? AND name='supplier-comparison.csv'"
+      );
+      updateCsv.run("corrupt", id);
+      const invalidReplay = await accept(editor, report.version);
+      expect(invalidReplay.statusCode).toBe(409);
+      expect(invalidReplay.json()).toEqual({ error: "ARTIFACT_INTEGRITY_MISMATCH" });
+      updateCsv.run(copy.body, id);
+      expect((await accept(editor, report.version)).json()).toEqual(receipt);
 
       const revision = chats.createChat("Уточнённая цена", "share-supplier-refresh", owner, [
         { name: "offers.json", content: input.replace('"unitPrice":1970', '"unitPrice":1980') }
@@ -489,7 +499,7 @@ describe("durable Manager work", () => {
       members.revoke(project, owner, "editor");
       expect((await editor.inject(delivery)).statusCode).toBe(404);
       expect((await editor.inject(csv)).statusCode).toBe(404);
-      expect((await accept(editor, report.version + 1)).statusCode).toBe(404);
+      expect((await accept(editor, report.version)).statusCode).toBe(404);
     } finally {
       await Promise.all([ownerApp, editor, viewer, stranger].map((client) => client.close()));
     }

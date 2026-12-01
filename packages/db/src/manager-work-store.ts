@@ -531,14 +531,12 @@ export class ManagerWorkStore {
         throw new ManagerWorkConflict("STALE_WORK");
       if (state.status !== "completed" || state.stage !== "done")
         throw new ManagerWorkConflict("WORK_RESULT_NOT_READY");
-      // Repeat acceptance returns the stored record without a second event or version.
-      if (state.result_accepted_at) return state;
       // A completion flag alone is not evidence that the modern result is still
       // available. Verify the complete published set in this same transaction.
       // Pre-checkpoint historical records retain their existing acceptance path.
       const modern =
         state.draft !== null ||
-        this.sqlite.prepare("SELECT 1 FROM work_checkpoints WHERE work_id = ? LIMIT 1").get(id) ||
+        this.hasExecutionCheckpoint(state) ||
         this.sqlite
           .prepare("SELECT 1 FROM work_artifact_versions WHERE work_id = ? LIMIT 1")
           .get(id);
@@ -557,6 +555,8 @@ export class ManagerWorkStore {
         )
           throw new ManagerWorkConflict("ARTIFACT_INTEGRITY_MISMATCH");
       }
+      // Repeat acceptance returns the verified record without a second event or version.
+      if (state.result_accepted_at) return state;
       const next = structuredClone(state);
       next.result_accepted_at = new Date().toISOString();
       next.result_accepted_by = actorId;
@@ -566,6 +566,17 @@ export class ManagerWorkStore {
         role === "owner" ? "Результат принят владельцем" : "Результат принят участником проекта"
       );
     });
+  }
+
+  private hasExecutionCheckpoint(work: ManagerWork): boolean {
+    // Acceptance can add the first checkpoint to a historical Work result.
+    return Boolean(
+      this.sqlite
+        .prepare(
+          "SELECT 1 FROM work_checkpoints WHERE work_id = ? AND version <= ? LIMIT 1"
+        )
+        .get(work.id, work.result_accepted_from_version ?? work.version)
+    );
   }
 
   file(id: string, ownerId: string, name: string): string | null {
@@ -587,7 +598,7 @@ export class ManagerWorkStore {
     // Migration 26 deliberately did not invent versions/checkpoints for old
     // downloads. Modern work always has checkpoints: a missing version is not
     // permission to silently downgrade it to an unverified historical file.
-    if (this.sqlite.prepare("SELECT 1 FROM work_checkpoints WHERE work_id = ? LIMIT 1").get(id))
+    if (this.hasExecutionCheckpoint(work))
       throw new ManagerWorkConflict("ARTIFACT_INTEGRITY_MISMATCH");
     return row.content;
   }
