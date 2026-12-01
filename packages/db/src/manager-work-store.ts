@@ -355,7 +355,7 @@ export class ManagerWorkStore {
       ...(driveMaterial || materials?.instructions || attachments.length
         ? {
             materials: {
-              version: materials?.version,
+              ...(materials ? { version: materials.version } : {}),
               instructions: materials?.instructions ?? "",
               attachments,
               ...(driveMaterial ? { drive_source: driveMaterial.source } : {})
