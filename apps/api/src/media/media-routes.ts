@@ -105,7 +105,7 @@ export function registerMediaRoutes(
   app.get("/api/v1/media/capabilities", () => ({
     capabilities: {
       ...service.capabilities(),
-      image_region_editing: unsupported,
+      image_region_editing: service.capabilities().image_editing,
       video_generation: service.creativeCapability("video"),
       video_scene_regeneration: unsupported,
       sound_effects: service.creativeCapability("sfx"),
@@ -263,6 +263,7 @@ export function registerMediaRoutes(
           {
             prompt: Type.String({ minLength: 1, maxLength: 2000 }),
             references: Type.Optional(Type.Array(ChatImageAttachmentSchema, { maxItems: 2 })),
+            mask: Type.Optional(ChatImageAttachmentSchema),
             source_job_id: Type.Optional(Type.String({ format: "uuid" })),
             explicit_paid_consent: Type.Boolean(),
             client_request_id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
@@ -286,6 +287,7 @@ export function registerMediaRoutes(
       const body = request.body as {
         prompt: string;
         references?: ChatImageAttachment[];
+        mask?: ChatImageAttachment;
         source_job_id?: string;
         explicit_paid_consent: boolean;
         client_request_id?: string;
@@ -311,6 +313,7 @@ export function registerMediaRoutes(
           {
             client_request_id: extractHeaderRequestId(request),
             source_job_id: body.source_job_id,
+            mask: body.mask,
             size: body.size,
             resolution: body.resolution,
             aspect_ratio: body.aspect_ratio,
