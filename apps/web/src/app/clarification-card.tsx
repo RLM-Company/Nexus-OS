@@ -223,14 +223,28 @@ export function clearClarificationForTask(taskScope: string) {
 /** The work snapshot supplies the question; only the API can accept the answer. */
 export function WorkClarificationForm({
   question,
+  workId,
   busy,
   submit
 }: {
   question: string;
+  workId: string;
   busy: boolean;
-  submit: (text: string) => Promise<void>;
+  submit: (text: string) => Promise<boolean>;
 }) {
-  const [draft, setDraft] = useState("");
+  const storageKey = "cosmora:work-clarification:" + workId;
+  const [draft, setDraft] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem(storageKey);
+      if (!raw) return "";
+      const value = JSON.parse(raw) as { question?: string; text?: string };
+      return value.question === question && typeof value.text === "string"
+        ? value.text.slice(0, 8000)
+        : "";
+    } catch {
+      return "";
+    }
+  });
   const sending = useRef(false);
 
   return (
@@ -240,9 +254,18 @@ export function WorkClarificationForm({
         event.preventDefault();
         if (busy || sending.current || !draft.trim()) return;
         sending.current = true;
-        void submit(draft).finally(() => {
-          sending.current = false;
-        });
+        void submit(draft)
+          .then((accepted) => {
+            if (!accepted) return;
+            try {
+              sessionStorage.removeItem(storageKey);
+            } catch {
+              // The accepted server snapshot remains authoritative.
+            }
+          })
+          .finally(() => {
+            sending.current = false;
+          });
       }}
     >
       <p>{question}</p>
@@ -251,7 +274,17 @@ export function WorkClarificationForm({
         <textarea
           value={draft}
           maxLength={8000}
-          onChange={(event) => setDraft(event.target.value)}
+          disabled={busy}
+          onChange={(event) => {
+            const text = event.target.value;
+            setDraft(text);
+            try {
+              if (text) sessionStorage.setItem(storageKey, JSON.stringify({ question, text }));
+              else sessionStorage.removeItem(storageKey);
+            } catch {
+              // Keep the draft in this view when storage is disabled.
+            }
+          }}
         />
       </label>
       <button className="manager-work-action primary" disabled={busy || !draft.trim()}>

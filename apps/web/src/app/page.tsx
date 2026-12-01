@@ -67,6 +67,7 @@ import {
 import { ProjectContextPanel } from "./project-context-panel";
 import { ProjectContextPreview } from "./project-context-preview";
 import { ManagerWorkPanel } from "./manager-work-panel";
+import { ChatWorkProgress } from "./chat-work-progress";
 import { canStartSupplierWork, SupplierWorkHandoff } from "./supplier-work-handoff";
 import { useExecutionGate } from "./use-execution-gate";
 import { useLocalVaultContext } from "./use-local-vault";
@@ -260,6 +261,16 @@ const replaceConsoleRoute = (
   const workId = currentParams.get("work");
   if (projectId && view === "plan" && currentParams.get("project") === projectId && workId)
     route += `&work=${encodeURIComponent(workId)}`;
+  const workProject = currentParams.get("work_project");
+  if (
+    generalChatId &&
+    currentParams.get("chat") === generalChatId &&
+    messageId &&
+    workId &&
+    workProject
+  ) {
+    route += `&work=${encodeURIComponent(workId)}&work_project=${encodeURIComponent(workProject)}`;
+  }
   if (currentParams.get("context_preview") === "1")
     route += `${route.includes("?") ? "&" : "?"}context_preview=1`;
   window.history.replaceState(window.history.state, "", route);
@@ -3507,6 +3518,12 @@ export default function Home() {
                 onClose={() => setBranchSelection(null)}
                 onOpen={(id) => void openChatBranch(id)}
                 onCreated={(accepted) => void openChatBranch(accepted.chat.id, accepted)}
+              />
+            )}
+            {chatMode === "kosmora" && activeLocalChat && !activeLocalChat.confidential && (
+              <ChatWorkProgress
+                key={`work-progress:${activeLocalChat.id}`}
+                chatId={activeLocalChat.id}
               />
             )}
             {activeLocalChatId && contextChatId === activeLocalChatId && (
