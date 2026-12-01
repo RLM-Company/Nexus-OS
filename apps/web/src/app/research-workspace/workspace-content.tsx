@@ -38,6 +38,7 @@ type Run = {
   stage: string;
   next_index: number;
   candidates: Array<{ url: string }>;
+  discovery_count?: number;
   sources: Source[];
   attempts: number;
   error_code: string | null;
@@ -342,6 +343,10 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
     </ul>
   );
   const sourceCount = current?.sources.filter((source) => source.status === "read").length ?? 0;
+  const duplicateCount =
+    current?.sources.filter((source) => source.status === "duplicate").length ?? 0;
+  const excerptCount =
+    current?.sources.reduce((count, source) => count + source.passages.length, 0) ?? 0;
   return (
     <Root className={styles.root}>
       <header className={styles.header}>
@@ -524,6 +529,19 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 {current.next_index} из {current.candidates.length} адресов проверено ·{" "}
                 {sourceCount} страниц прочитано · попытка {current.attempts} из 3
               </small>
+              <p className={styles.muted} aria-label="Покрытие исследования">
+                {current.discovery_count !== undefined && (
+                  <>
+                    Строк выдачи: {current.discovery_count} · вне списка адресов:{" "}
+                    {current.discovery_count - current.candidates.length}
+                    {" · "}
+                  </>
+                )}
+                Источников с выдержками: {sourceCount} · зеркал: {duplicateCount} · выдержек:{" "}
+                {excerptCount} · проверено без выдержек:{" "}
+                {current.next_index - sourceCount - duplicateCount} · не проверено из списка:{" "}
+                {current.candidates.length - current.next_index}
+              </p>
               <div className={styles.actions}>
                 {current.status === "completed" && (
                   <button
@@ -721,6 +739,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                       run.status === "completed"
                   )}
                   statusLabels={sourceStatuses}
+                  failureLabel={sourceFailureLabel}
                 />
               )}
               {current.status === "completed" && current.sources.length > 0 && (

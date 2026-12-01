@@ -26,6 +26,7 @@ it("bounds search results and never follows provider links or redirects", async 
     );
   });
   const result = await search.search("TypeScript docs");
+  expect(result.result_count).toBe(8);
   expect(result.items).toEqual([
     { title: "Docs", url: "https://example.org/docs", snippet: "Text" }
   ]);

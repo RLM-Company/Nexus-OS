@@ -215,6 +215,7 @@ export class ResearchCoordinator {
         if (timed.aborted || this.clock() >= deadline) throw new Error("TIME_BUDGET");
         const excluded = this.excludedSourceIds(run);
         run = this.activeUpdate(id, owner, ["searching"], (state) => {
+          state.discovery_count = result.result_count ?? result.items.length;
           state.candidates = deduplicateCandidates(result.items).filter(
             ({ url }) => !excluded.has(createHash("sha256").update(url).digest("hex"))
           );

@@ -388,6 +388,11 @@ it("keeps conflicting evidence and follows up after restart and source exclusion
       previous_digest: original.sources[0]!.content_digest,
       missing_excerpts: ["E1"]
     });
+    expect(await recheck(4)).toMatchObject({
+      status: "unchanged",
+      content_digest: original.sources[4]!.content_digest,
+      missing_excerpts: []
+    });
     expect(await recheck(2)).toMatchObject({ status: "unavailable", failure_reason: "HTTP_404" });
     expect(await get(run.id)).toEqual(original);
   } finally {

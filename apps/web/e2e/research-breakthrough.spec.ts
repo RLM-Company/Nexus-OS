@@ -1,0 +1,294 @@
+import { createHash, randomUUID } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import type { ResearchRun } from "@cosmora/core";
+import { expect, test } from "@playwright/test";
+
+const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
+const firstQuestion = "Закупка Orion: какая цена указана с 1 декабря?";
+const revisedQuestion = "Закупка Orion: какая цена действует с 10 декабря и кто её подтверждает?";
+const root = "/api/v1/research/";
+
+test("compares dated Orion reports and traces an accepted Work field to its saved quote", async ({
+  page,
+  request,
+  browser
+}, info) => {
+  test.setTimeout(85_000);
+  const created = await request.post("/api/v1/projects/empty", {
+    data: { title: "Закупка Orion", client_project_id: randomUUID() }
+  });
+  expect(created.status()).toBe(201);
+  const projectId = ((await created.json()) as { project: { id: string } }).project.id;
+  const project = "/api/v1/projects/" + projectId;
+  expect(
+    await request.put(project + "/autonomy-profile", {
+      data: { base_level: "A2", overrides: [], expected_version: 1 }
+    })
+  ).toBeOK();
+
+  const read = async (id: string) => {
+    const response = await request.get(root + id);
+    expect(response).toBeOK();
+    return (await response.json()) as ResearchRun;
+  };
+  const ready = async (id: string) => {
+    await expect.poll(async () => (await read(id)).status).toBe("completed");
+    return read(id);
+  };
+  const opened = await request.post(root.slice(0, -1), {
+    data: {
+      project_id: projectId,
+      question: firstQuestion,
+      client_request_id: randomUUID(),
+      synthesize: true
+    }
+  });
+  expect(opened.status()).toBe(201);
+  const before = await ready(((await opened.json()) as { id: string }).id);
+  expect(before.sources.map(({ status }) => status)).toEqual([
+    "read",
+    "duplicate",
+    "read",
+    "read",
+    "read"
+  ]);
+  expect(before.sources[1]?.content_digest).toBe(before.sources[0]?.content_digest);
+  expect(before.answer?.summary[0]?.citations).toHaveLength(2);
+  expect(before.answer?.disagreements[0]?.text).toContain("5000 рублей");
+
+  for (const [source_index, role, note] of [
+    [0, "primary", "Архив исходных условий"],
+    [2, "independent", "Самостоятельный журнал закупок"]
+  ]) {
+    expect(
+      await request.put(root + before.id + "/source-origin", {
+        data: { source_index, role, note }
+      })
+    ).toBeOK();
+  }
+  const route = (id: string) => "/research-workspace?run_id=" + id;
+  await page.goto(route(before.id));
+
+  const save = async (name: string, id: string) => {
+    let markdown = "";
+    for (const [label, format] of [
+      ["Markdown ↓", "md"],
+      ["HTML ↓", "html"]
+    ] as const) {
+      const pending = page.waitForEvent("download");
+      await page.getByRole("link", { name: label, exact: true }).click();
+      const path = info.outputPath(name + "." + format);
+      await (await pending).saveAs(path);
+      const content = await readFile(path, "utf8");
+      const response = await request.get(root + id + "/export/" + format);
+      expect(response.headers().etag).toBe('"' + sha256(content) + '"');
+      if (format === "md") markdown = content;
+      await info.attach(name + "." + format, {
+        path,
+        contentType: format === "md" ? "text/markdown" : "text/html"
+      });
+    }
+    return markdown;
+  };
+  const olderExport = await save("orion-before", before.id);
+  await page.getByRole("button", { name: "Уточнить вопрос", exact: true }).click();
+  await page.getByRole("textbox", { name: "Вопрос", exact: true }).fill(revisedQuestion);
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "Вопрос", exact: true })).toHaveValue(
+    revisedQuestion
+  );
+  await page.getByRole("checkbox", { name: /Синтезировать ответ моделью/ }).check();
+  await page.getByRole("button", { name: "Исследовать", exact: true }).click();
+  await expect(page.getByRole("heading", { name: revisedQuestion, exact: true })).toBeVisible();
+  const id = new URL(page.url()).searchParams.get("run_id")!;
+  expect(id).not.toBe(before.id);
+  const after = await ready(id);
+  expect(after.parent_run_id).toBe(before.id);
+  expect(after.discovery_count).toBe(12);
+  expect(after.sources.map(({ status }) => status)).toEqual([
+    "read",
+    "duplicate",
+    "read",
+    "unavailable",
+    "read"
+  ]);
+  expect(after.sources[3]?.failure_reason).toBe("HTTP_404");
+  expect(after.sources[1]?.content_digest).toBe(after.sources[0]?.content_digest);
+  expect(after.sources[0]?.content_digest).not.toBe(before.sources[0]?.content_digest);
+  const quote = after.receipts![0]!;
+  expect(quote.quote).toContain("65 рублей за штуку с 10 декабря");
+  expect(sha256(quote.quote)).toBe(quote.excerpt_sha256);
+  expect(quote.content_digest).toBe(after.sources[0]?.content_digest);
+
+  await page.getByText("Сравнить источники", { exact: true }).click();
+  const comparison = page
+    .locator("details")
+    .filter({ has: page.getByText("Сравнить источники", { exact: true }) });
+  await comparison.getByLabel("Отчёт для сравнения").selectOption(before.id);
+  await expect(
+    comparison.getByText("Архив и независимый журнал указывают 50 рублей за штуку с 1 декабря.", {
+      exact: true
+    })
+  ).toBeVisible();
+  await expect(comparison).toContainText("страница недоступна для сопоставления");
+  await expect(comparison).toContainText(
+    "Цена из архива выросла до 65 рублей за штуку с 10 декабря."
+  );
+  await expect(page.getByLabel("Покрытие исследования")).toContainText(
+    "Строк выдачи: 12 · вне списка адресов: 7 · Источников с выдержками: 3 · зеркал: 1 · выдержек: 3 · проверено без выдержек: 1 · не проверено из списка: 0"
+  );
+  const latestExport = await save("orion-after", id);
+  expect(latestExport).toContain(quote.quote);
+  expect(latestExport).toContain(quote.excerpt_sha256);
+
+  const reviewer = await browser.newPage();
+  try {
+    await reviewer.goto(new URL(route(before.id), page.url()).href);
+    await reviewer.reload();
+    await reviewer.getByRole("link", { name: "[S4:E1]", exact: true }).click();
+    const excerpt = reviewer.locator(`#research-${before.id}-S4-E1`);
+    const exact = before.sources[3]!.passages[0]!;
+    expect(exact).toContain("5000 рублей за штуку с 10 декабря");
+    expect(sha256(exact)).toBe(
+      before.receipts?.find(({ source_id }) => source_id === "S4")?.excerpt_sha256
+    );
+    await expect(excerpt).toContainText(exact);
+    expect(await (await request.get(root + before.id + "/export/md")).text()).toBe(olderExport);
+  } finally {
+    await reviewer.close();
+  }
+
+  const source = { kind: "research", id, version: 1, sha256: sha256(latestExport) };
+  const preview = (value = source) =>
+    request.post(project + "/materials/artifacts/preview", {
+      data: { source: value, selection: { kind: "full" } }
+    });
+  const selected = await preview();
+  expect(selected).toBeOK();
+  const evidence = (await selected.json()) as {
+    attachment: { name: string; content: string };
+    attachment_sha256: string;
+  };
+  expect(evidence.attachment.content.endsWith(latestExport)).toBe(true);
+  expect(sha256(evidence.attachment.content)).toBe(evidence.attachment_sha256);
+  expect(
+    await request.put(project + "/materials", {
+      data: { version: 0, instructions: "", attachments: [evidence.attachment] }
+    })
+  ).toBeOK();
+
+  const itemId = "00123";
+  const requirement = { itemId, label: "Крепёж", quantity: 10, unit: "шт" };
+  const offer = (supplier: string, unitPrice: number) => ({
+    supplier,
+    currency: "RUB",
+    deliveryDays: 4,
+    additionalCosts: [],
+    lines: [{ itemId, quantity: 10, unit: "шт", unitPrice }]
+  });
+  const chat = await request.post("/api/v1/chats", {
+    data: {
+      initial_message:
+        "Сравни закупку Orion по структурированным предложениям и сохрани ссылку на дополнительные свидетельства.",
+      client_message_id: randomUUID(),
+      attachments: [
+        { name: "requirements.json", content: JSON.stringify({ requirements: [requirement] }) },
+        {
+          name: "offers.json",
+          content: JSON.stringify({ offers: [offer("Orion", 65), offer("Nova", 72)] })
+        }
+      ]
+    }
+  });
+  expect(chat.status(), await chat.text()).toBe(201);
+  const chatSource = (await chat.json()) as {
+    chat: { id: string };
+    user_message: { id: string };
+    stream_url: string;
+  };
+  expect(await request.get(chatSource.stream_url)).toBeOK();
+  const handoff = {
+    client_request_id: randomUUID(),
+    chat_id: chatSource.chat.id,
+    message_id: chatSource.user_message.id,
+    attachment_indexes: [0, 1],
+    materials_version: 1
+  };
+  const workResult = await request.post(project + "/work/supplier-handoff", { data: handoff });
+  expect(workResult.status(), await workResult.text()).toBe(201);
+  const work = (await workResult.json()) as {
+    id: string;
+    materials: { version: number; attachments: unknown[] };
+  };
+  expect(work.materials).toMatchObject({ version: 1, attachments: [evidence.attachment] });
+  const workPath = project + "/work/" + work.id;
+  await expect
+    .poll(async () => ((await (await request.get(workPath)).json()) as { status: string }).status)
+    .toBe("completed");
+  const acceptedVersion = ((await (await request.get(workPath)).json()) as { version: number })
+    .version;
+  const acceptance = await request.post(workPath + "/result/accept", {
+    data: { expected_version: acceptedVersion }
+  });
+  expect(acceptance).toBeOK();
+  const csv = await (await request.get(workPath + "/files/supplier-comparison.csv")).text();
+  const [header, ...rows] = csv.split(/\r?\n/u);
+  const column = header!.split(",").indexOf("Цена за ед.");
+  const row = rows.find((line) => line.includes("Orion") && line.includes(itemId))!;
+  expect(column).toBeGreaterThan(-1);
+  expect(row.split(",")[column]).toBe("65");
+
+  expect(
+    await request.put(root + id + "/source-origin", {
+      data: { source_index: 0, role: "primary", note: "Архив пересмотренных условий" }
+    })
+  ).toBeOK();
+  expect((await preview()).status()).toBe(409);
+  expect(
+    await request.put(project + "/materials", {
+      data: { version: 1, instructions: "", attachments: [] }
+    })
+  ).toBeOK();
+  expect(
+    (
+      await request.post(project + "/work/supplier-handoff", {
+        data: { ...handoff, client_request_id: randomUUID() }
+      })
+    ).status()
+  ).toBe(409);
+  const reopened = (await (await request.get(workPath)).json()) as typeof work & {
+    result_accepted_at?: string;
+  };
+  expect(reopened.result_accepted_at).toBeTruthy();
+  expect(reopened.materials).toEqual(work.materials);
+
+  const proof = {
+    reports: [
+      { id: before.id, sha256: sha256(olderExport) },
+      { id, sha256: source.sha256 }
+    ],
+    evidence: {
+      ...quote,
+      href: route(id) + `#research-${id}-${quote.source_id}-${quote.excerpt_id}`
+    },
+    work: {
+      id: work.id,
+      materials_version: work.materials.version,
+      attachment_sha256: evidence.attachment_sha256,
+      result_sha256: sha256(csv),
+      row,
+      field: "Цена за ед.",
+      price: 65,
+      accepted_at: reopened.result_accepted_at
+    }
+  };
+  for (const [name, content, contentType] of [
+    ["supplier-comparison.csv", csv, "text/csv"],
+    ["orion-work-snapshot.txt", evidence.attachment.content, "text/plain"],
+    ["orion-provenance.json", JSON.stringify(proof, null, 2) + "\n", "application/json"]
+  ] as const) {
+    const path = info.outputPath(name);
+    await writeFile(path, content);
+    await info.attach(name, { path, contentType });
+  }
+});

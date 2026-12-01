@@ -12,9 +12,22 @@ describe("Kosmora actions in the real chat dispatch", () => {
   let app: ReturnType<typeof buildApp>;
   let requests: ModelRequest[];
   let chatId: string;
-  const fetchFixture: typeof fetch = async (input) => {
+  let enteredSearch: (() => void) | undefined;
+  let searchSignal: AbortSignal | undefined;
+  const fetchFixture: typeof fetch = async (input, init) => {
     await Promise.resolve();
     const query = new URL(input instanceof Request ? input.url : input).searchParams.get("q");
+    if (query === "Отменить быстрый поиск") {
+      const signal = init?.signal;
+      if (!signal) throw Error("The quick search adapter has no abort signal");
+      searchSignal = signal;
+      return new Promise<Response>((_resolve, reject) => {
+        const abort = () => reject(new Error("Fixture quick search cancelled"));
+        signal.addEventListener("abort", abort, { once: true });
+        enteredSearch?.();
+        if (signal.aborted) abort();
+      });
+    }
     if (query === "Пустая выдача") return Response.json({ results: [] });
     if (query === "Сбой поиска")
       return Response.json({ results: [], unresponsive_engines: [["duckduckgo", "blocked"]] });
@@ -188,6 +201,36 @@ describe("Kosmora actions in the real chat dispatch", () => {
     const stream = await app.inject({ url: accepted.json<{ stream_url: string }>().stream_url });
     expect(stream.body).toContain("event: run.failed");
     expect(stream.body).toContain(code);
+    expect(requests).toEqual([]);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS total FROM research_v1_runs").get()).toEqual({
+      total: 0
+    });
+  });
+
+  it("cancels the in-flight short search without dispatching a model or creating Research", async () => {
+    const started = Promise.withResolvers<void>();
+    enteredSearch = started.resolve;
+    const accepted = await app.inject({
+      method: "POST",
+      url: `/api/v1/chats/${chatId}/messages`,
+      payload: {
+        content: "Отменить быстрый поиск",
+        client_message_id: crypto.randomUUID(),
+        web_search: true
+      }
+    });
+    expect(accepted.statusCode).toBe(202);
+    const { run_id, stream_url } = accepted.json<{ run_id: string; stream_url: string }>();
+    const events = Promise.resolve(app.inject({ url: stream_url }));
+    await started.promise;
+    const cancelled = await app.inject({
+      method: "POST",
+      url: `/api/v1/chat-runs/${run_id}/cancel`
+    });
+    expect(cancelled.statusCode).toBe(200);
+    expect(cancelled.json()).toMatchObject({ status: "cancelled" });
+    expect((await events).body).not.toContain("event: run.completed");
+    expect(searchSignal?.aborted).toBe(true);
     expect(requests).toEqual([]);
     expect(db.sqlite.prepare("SELECT COUNT(*) AS total FROM research_v1_runs").get()).toEqual({
       total: 0

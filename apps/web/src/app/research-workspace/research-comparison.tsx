@@ -1,25 +1,27 @@
 "use client";
 
 import { useState } from "react";
+import type { ResearchAnswer, ResearchCitation, ResearchSource } from "@cosmora/core";
 import styles from "./research-workspace.module.css";
 
-type ResearchSourceStatus =
-  "read" | "duplicate" | "robots_denied" | "network_denied" | "unavailable";
+type ResearchSourceStatus = ResearchSource["status"];
 
-export type ResearchSourceSnapshot = {
-  title: string;
-  url: string;
-  status: ResearchSourceStatus;
-  passages: string[];
-  content_digest?: string;
-};
+export type ResearchSourceSnapshot = Pick<
+  ResearchSource,
+  "title" | "url" | "status" | "passages" | "content_digest" | "checked_at" | "failure_reason"
+>;
 
 type SavedResearch = {
   id: string;
   question: string;
   updated_at: string;
   sources: ResearchSourceSnapshot[];
+  answer?: ResearchAnswer | null;
 };
+
+function reportCitation(run: SavedResearch, citation: ResearchCitation) {
+  return `/research-workspace?run_id=${encodeURIComponent(run.id)}#research-${run.id}-${citation.source_id}-${citation.excerpt_id}`;
+}
 
 function compareSources(before: ResearchSourceSnapshot[], after: ResearchSourceSnapshot[]) {
   const previous = new Map(before.map((source) => [source.url, source]));
@@ -29,7 +31,7 @@ function compareSources(before: ResearchSourceSnapshot[], after: ResearchSourceS
     const newSource = current.get(url);
     const excerptsChanged =
       oldSource &&
-      newSource &&
+      newSource?.status === "read" &&
       (oldSource.passages.length !== newSource.passages.length ||
         oldSource.passages.some((passage, index) => passage !== newSource.passages[index]));
     const reasons = [
@@ -52,16 +54,43 @@ function compareSources(before: ResearchSourceSnapshot[], after: ResearchSourceS
 export function ResearchComparison({
   current,
   candidates,
-  statusLabels
+  statusLabels,
+  failureLabel
 }: {
   current: SavedResearch;
   candidates: SavedResearch[];
   statusLabels: Record<ResearchSourceStatus, string>;
+  failureLabel: (reason: NonNullable<ResearchSource["failure_reason"]>) => string;
 }) {
   const [baselineId, setBaselineId] = useState("");
   const baseline = candidates.find((candidate) => candidate.id === baselineId);
   if (!candidates.length) return null;
   const changes = baseline ? compareSources(baseline.sources, current.sources) : [];
+  const changedByUrl = new Map(changes.map((change) => [change.url, change]));
+  const review = baseline?.answer
+    ? [...baseline.answer.summary, ...baseline.answer.disagreements].flatMap((claim) => {
+        const citations = claim.citations.flatMap((citation) => {
+          const source = baseline.sources[Number(citation.source_id.slice(1)) - 1];
+          const quote = source?.passages[Number(citation.excerpt_id.slice(1)) - 1];
+          const change = source && changedByUrl.get(source.url);
+          if (!quote || !change) return [];
+          const next = change.newSource;
+          if (!next) return [{ citation, reason: "источника нет в текущем отчёте" }];
+          if (next.status !== "read" && next.status !== "duplicate")
+            return [{ citation, reason: "страница недоступна для сопоставления" }];
+          if (source.content_digest && source.content_digest === next.content_digest) return [];
+          return [
+            {
+              citation,
+              reason: next.passages.includes(quote)
+                ? "снимок изменился, выдержка сохранена"
+                : "выдержки нет среди сохранённых для нового отчёта"
+            }
+          ];
+        });
+        return citations.length ? [{ claim, citations }] : [];
+      })
+    : [];
   return (
     <details className={styles.comparison}>
       <summary>Сравнить источники</summary>
@@ -94,32 +123,101 @@ export function ResearchComparison({
                       {statusLabels[oldSource.status]} → {statusLabels[newSource.status]}
                     </p>
                   )}
-                  {excerptsChanged && oldSource && newSource && (
-                    <details>
-                      <summary>Сохранённые выдержки</summary>
-                      <p>В отчёте для сравнения</p>
-                      {oldSource.passages.length ? (
-                        oldSource.passages.map((passage, index) => (
-                          <blockquote key={index}>{passage}</blockquote>
-                        ))
-                      ) : (
-                        <p>Выдержек нет.</p>
-                      )}
-                      <p>В текущем отчёте</p>
-                      {newSource.passages.length ? (
-                        newSource.passages.map((passage, index) => (
-                          <blockquote key={index}>{passage}</blockquote>
-                        ))
-                      ) : (
-                        <p>Выдержек нет.</p>
-                      )}
-                    </details>
+                  {(
+                    [
+                      ["Прежний снимок", oldSource],
+                      ["Текущий снимок", newSource]
+                    ] as const
+                  ).map(
+                    ([label, snapshot]) =>
+                      snapshot && (
+                        <p key={label} className={styles.sourceMetadata}>
+                          {label} ·{" "}
+                          <time dateTime={snapshot.checked_at}>
+                            {new Date(snapshot.checked_at).toLocaleString("ru")}
+                          </time>
+                          {snapshot.content_digest && (
+                            <>
+                              {" "}
+                              · SHA-256 <code>{snapshot.content_digest}</code>
+                            </>
+                          )}
+                          {snapshot.failure_reason && (
+                            <> · {failureLabel(snapshot.failure_reason)}</>
+                          )}
+                        </p>
+                      )
                   )}
+                  {(excerptsChanged || oldSource?.status !== newSource?.status) &&
+                    oldSource &&
+                    newSource && (
+                      <details>
+                        <summary>Сохранённые выдержки</summary>
+                        <p>В отчёте для сравнения</p>
+                        {oldSource.passages.length ? (
+                          oldSource.passages.map((passage, index) => (
+                            <blockquote key={index}>{passage}</blockquote>
+                          ))
+                        ) : (
+                          <p>Выдержек нет.</p>
+                        )}
+                        <p>В текущем отчёте</p>
+                        {newSource.passages.length ? (
+                          newSource.passages.map((passage, index) => (
+                            <blockquote key={index}>{passage}</blockquote>
+                          ))
+                        ) : (
+                          <p>Выдержек нет.</p>
+                        )}
+                      </details>
+                    )}
                 </li>
               ))}
             </ul>
           ) : (
             <p>В сохранённых данных различий не найдено.</p>
+          )}
+          {review.length > 0 && (
+            <>
+              <h4>Прежние выводы для пересмотра</h4>
+              <ul>
+                {review.map(({ claim, citations }, index) => (
+                  <li key={index}>
+                    <p>{claim.text}</p>
+                    {citations.map(({ citation, reason }) => (
+                      <p key={citation.source_id + citation.excerpt_id}>
+                        <a href={reportCitation(baseline, citation)}>
+                          {citation.source_id}:{citation.excerpt_id}
+                        </a>{" "}
+                        · {reason}
+                      </p>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {current.answer && (
+            <>
+              <h4>Выводы текущего отчёта</h4>
+              <ul>
+                {[...current.answer.summary, ...current.answer.disagreements].map(
+                  (claim, index) => (
+                    <li key={index}>
+                      {claim.text}{" "}
+                      {claim.citations.map((citation) => (
+                        <a
+                          key={citation.source_id + citation.excerpt_id}
+                          href={reportCitation(current, citation)}
+                        >
+                          [{citation.source_id}:{citation.excerpt_id}]
+                        </a>
+                      ))}
+                    </li>
+                  )
+                )}
+              </ul>
+            </>
           )}
         </>
       )}

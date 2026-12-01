@@ -149,6 +149,13 @@ test("compares stored evidence within a project and clears the comparison on nav
   const source = before.sources[0]!;
   const earlier = {
     ...before,
+    answer: {
+      summary: [{ text: "Старая цена", citations: [{ source_id: "S1", excerpt_id: "E1" }] }],
+      disagreements: [
+        { text: "Спор по второй странице", citations: [{ source_id: "S3", excerpt_id: "E1" }] }
+      ],
+      gaps: []
+    },
     sources: [
       { ...source, content_digest: "a".repeat(64) },
       { ...source, title: "Старый адрес", url: "https://example.org/old" },
@@ -157,6 +164,11 @@ test("compares stored evidence within a project and clears the comparison on nav
   };
   const current = {
     ...after,
+    answer: {
+      summary: [{ text: "Новая цена", citations: [{ source_id: "S1", excerpt_id: "E1" }] }],
+      disagreements: [],
+      gaps: []
+    },
     sources: [
       { ...source, content_digest: "b".repeat(64), passages: ["Новая цитата"] },
       { ...source, title: "Новый адрес", url: "https://example.org/new" },
@@ -179,6 +191,13 @@ test("compares stored evidence within a project and clears the comparison on nav
   await expect(page.getByText("Отсутствует в текущем отчёте", { exact: true })).toBeVisible();
   await expect(page.getByText("Добавлен", { exact: true })).toBeVisible();
   await expect(page.getByText("Прочитан → Недоступен", { exact: true })).toBeVisible();
+  const comparison = select.locator("xpath=../..");
+  await expect(comparison.getByText("Старая цена", { exact: true })).toBeVisible();
+  await expect(comparison.getByText("Спор по второй странице", { exact: true })).toBeVisible();
+  await expect(comparison.getByText("Новая цена", { exact: false })).toBeVisible();
+  await expect(comparison.getByText("страница недоступна", { exact: false }).last()).toBeVisible();
+  await expect(comparison.getByText("a".repeat(64), { exact: true })).toBeVisible();
+  await expect(comparison.getByText("b".repeat(64), { exact: true })).toBeVisible();
   await page
     .getByRole("listitem")
     .filter({ hasText: "Изменился прочитанный текст" })
