@@ -4,9 +4,26 @@ import { Type, type Static } from "typebox";
 import { EntityIdSchema } from "./primitives.js";
 import type { ModelOutputCheckpoint } from "./model-output-checkpoint.js";
 
+export const DriveWorkSourceRefSchema = Type.Object(
+  {
+    id: EntityIdSchema,
+    connection_id: EntityIdSchema,
+    source_version: Type.Integer({ minimum: 1 }),
+    sha256: Type.String({ pattern: "^[a-f0-9]{64}$" })
+  },
+  { additionalProperties: false }
+);
+export type DriveWorkSourceRef = Static<typeof DriveWorkSourceRefSchema>;
+export type DriveWorkSource = DriveWorkSourceRef & {
+  name: string;
+  source_project: string;
+  snapshot_id: string;
+};
+
 export const CreateManagerWorkSchema = Type.Object(
   {
     client_request_id: EntityIdSchema,
+    drive_source: Type.Optional(DriveWorkSourceRefSchema),
     goal: Type.String({ minLength: 1, maxLength: 8000, pattern: "\\S" }),
     worker_role: Type.Union([Type.Literal("analyst"), Type.Literal("architect")]),
     require_critic: Type.Optional(Type.Boolean()),
@@ -219,6 +236,7 @@ export interface ManagerWork {
     version?: number;
     instructions: string;
     attachments: ChatTextAttachment[];
+    drive_source?: DriveWorkSource;
   };
   memory_snapshot?: ProjectMemorySnapshot;
   graph_context?: ProjectMemorySnapshot;
