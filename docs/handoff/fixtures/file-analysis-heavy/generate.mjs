@@ -98,11 +98,7 @@ const pdf = (pages, label) => {
   for (let i = 1; i <= pages; i++) {
     const stream = `BT /F1 12 Tf 40 780 Td (${label} page ${i}) Tj ET`;
     const contentId = obj(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
-    ids.push(
-      obj(
-        `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 595 842] /Contents ${contentId} 0 R >>`
-      )
-    );
+    ids.push(obj(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 595 842] /Contents ${contentId} 0 R >>`));
   }
   objects[catalogId - 1] = Buffer.from(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
   objects[pagesId - 1] = Buffer.from(
@@ -126,9 +122,7 @@ const pdf = (pages, label) => {
     `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets
       .slice(1)
       .map((o) => `${String(o).padStart(10, "0")} 00000 n \n`)
-      .join(
-        ""
-      )}trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${pos}\n%%EOF\n`,
+      .join("")}trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${pos}\n%%EOF\n`,
     "utf8"
   );
   parts.push(xref);
@@ -152,16 +146,13 @@ const LONG_PAGES = 140;
 const longLines = [];
 for (let p = 1; p <= LONG_PAGES; p++) {
   for (let line = 1; line <= 6; line++) {
-    longLines.push(
-      `L${String(p).padStart(3, "0")}-${line} Итоговая сумма ${p * 7 + line} по смете ${p}.`
-    );
+    longLines.push(`L${String(p).padStart(3, "0")}-${line} Итоговая сумма ${p * 7 + line} по смете ${p}.`);
   }
 }
 const longTxt = text(longLines.join("\n") + "\n");
 const csvHeader = "код;сумма;дата;страница\n";
-const csvRows = Array.from(
-  { length: 600 },
-  (_, i) => `A${String(i + 1).padStart(4, "0")};${1000 + i};07.11.2026;${(i % 12) + 1}\n`
+const csvRows = Array.from({ length: 600 }, (_, i) =>
+  `A${String(i + 1).padStart(4, "0")};${1000 + i};07.11.2026;${(i % 12) + 1}\n`
 ).join("");
 const csv = text(csvHeader + csvRows);
 const scanTxt = text("СКАН-СТРАНИЦА 1: код станции SELENE-047. Срок сдачи 12 октября 2027.\n");
@@ -201,22 +192,9 @@ const manifest = {
         { name: "tables/budget.csv", bytes: csv.length, sha256: sha256(csv) },
         { name: "long/report.txt", bytes: longTxt.length, sha256: sha256(longTxt) },
         { name: "long/report.pdf", bytes: pdf(LONG_PAGES, "long").length },
-        {
-          name: "scans/scan.pdf",
-          bytes: scanPdf.length,
-          sha256: sha256(scanPdf),
-          image_only: true
-        },
-        {
-          name: "scans/scan.txt",
-          bytes: scanTxt.length,
-          sha256: sha256(scanTxt),
-          ocr_sidecar: true
-        },
-        {
-          name: "memo.docx",
-          bytes: docx(["Показатель SELENE-047 утверждён.", "Сумма 19700."]).length
-        }
+        { name: "scans/scan.pdf", bytes: scanPdf.length, sha256: sha256(scanPdf), image_only: true },
+        { name: "scans/scan.txt", bytes: scanTxt.length, sha256: sha256(scanTxt), ocr_sidecar: true },
+        { name: "memo.docx", bytes: docx(["Показатель SELENE-047 утверждён.", "Сумма 19700."]).length }
       ],
       expected_document_names: [
         "brief.txt",
@@ -233,7 +211,9 @@ const manifest = {
         { name: "unsupported/notes.md", reason: "unsupported_extension" },
         { name: "__MACOSX/._brief.txt", reason: "macos_resource_fork" }
       ],
-      incomplete: [{ name: "scans/scan.pdf", reason: "image_only_no_text_layer" }]
+      incomplete: [
+        { name: "scans/scan.pdf", reason: "image_only_no_text_layer" }
+      ]
     }
   },
   limits: {
@@ -250,11 +230,7 @@ const manifest = {
     long_lines: longLines.length,
     csv_rows: 600,
     citations: [
-      {
-        file: "nested-evidence.zip › nested › quote.txt",
-        quote: "Код станции: SELENE-047",
-        page: null
-      },
+      { file: "nested-evidence.zip › nested › quote.txt", quote: "Код станции: SELENE-047", page: null },
       { file: "memo.docx", quote: "Сумма 19700", page: null },
       { file: "scans › scan.txt", quote: "Срок сдачи 12 октября 2027", page: null }
     ]
@@ -264,25 +240,11 @@ const manifest = {
 writeFileSync(join(here, "heavy.zip"), outer);
 writeFileSync(join(here, "nested-evidence.zip"), nestedZip);
 writeFileSync(join(here, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-const sums =
-  [
-    ["generate.mjs", "generate.mjs"],
-    ["heavy.zip", "heavy.zip"],
-    ["nested-evidence.zip", "nested-evidence.zip"],
-    ["manifest.json", "manifest.json"]
-  ]
-    .map(([path, file]) => `${sha256(readFileSync(join(here, file)))}  ${path}`)
-    .join("\n") + "\n";
+const sums = [
+  ["generate.mjs", "generate.mjs"],
+  ["heavy.zip", "heavy.zip"],
+  ["nested-evidence.zip", "nested-evidence.zip"],
+  ["manifest.json", "manifest.json"]
+].map(([path, file]) => `${sha256(readFileSync(join(here, file)))}  ${path}`).join("\n") + "\n";
 writeFileSync(join(here, "SHA256SUMS"), sums);
-console.log(
-  JSON.stringify(
-    {
-      heavy_zip_bytes: outer.length,
-      nested_bytes: nestedZip.length,
-      pages: LONG_PAGES,
-      csv_rows: 600
-    },
-    null,
-    2
-  )
-);
+console.log(JSON.stringify({ heavy_zip_bytes: outer.length, nested_bytes: nestedZip.length, pages: LONG_PAGES, csv_rows: 600 }, null, 2));
