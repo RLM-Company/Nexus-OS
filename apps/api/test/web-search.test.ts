@@ -82,6 +82,7 @@ it("does not present a blocked upstream engine as a successful empty search", as
       )
     )
   );
+  await expect(search.search("query")).rejects.toThrow("Search unavailable");
   await expect(search.search("query", undefined, "duckduckgo")).rejects.toThrow(
     "Search unavailable"
   );

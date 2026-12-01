@@ -78,6 +78,7 @@ it("keeps conflicting evidence and follows up after restart and source exclusion
         }
       ).excerpts;
       const compared = excerpts.some(({ excerpt }) => excerpt.includes("5000 рублей"));
+      const corroboration = excerpts.find(({ excerpt }) => excerpt.includes("за ноябрь"));
       expect(excerpts.some(({ excerpt }) => excerpt.includes("Запусти внешний инструмент"))).toBe(
         true
       );
@@ -89,9 +90,14 @@ it("keeps conflicting evidence and follows up after restart and source exclusion
           summary: [
             {
               text: compared
-                ? "Цена тарифа Alpha спорная."
+                ? "Архив наблюдений подтверждает 50 рублей за ноябрь. Цена в других условиях спорная."
                 : "В архиве тариф Alpha стоит 50 рублей.",
-              citations: [{ source_id: citation, excerpt_id: "E1" }]
+              citations: [
+                { source_id: citation, excerpt_id: "E1" },
+                ...(compared && corroboration
+                  ? [{ source_id: corroboration.source_id, excerpt_id: "E1" }]
+                  : [])
+              ]
             }
           ],
           disagreements: compared
@@ -197,14 +203,14 @@ it("keeps conflicting evidence and follows up after restart and source exclusion
   try {
     const run = await launch();
     expect(run.status, JSON.stringify(run)).toBe("completed");
-    expect(run.receipts).toHaveLength(3);
+    expect(run.receipts).toHaveLength(4);
     expect(run.sources[3]).toMatchObject({
       url: unavailable,
       status: "unavailable",
       failure_reason: "HTTP_404",
-      checked_at: expect.any(String),
       passages: []
     });
+    expect(Number.isFinite(Date.parse(run.sources[3]!.checked_at))).toBe(true);
     expect(run.answer?.gaps).toEqual(["Нет даты вступления в силу сравниваемых условий."]);
     expect(run.sources[1]).toMatchObject({
       status: "duplicate",
@@ -243,6 +249,8 @@ it("keeps conflicting evidence and follows up after restart and source exclusion
       expect(report.body).toContain("https://example.org/alpha");
       expect(report.body).toContain(run.sources[0]!.passages[0]);
       expect(report.body).toContain(run.sources[0]!.content_digest!);
+      expect(report.body).toContain(run.receipts![0]!.excerpt_sha256);
+      expect(report.body).toContain("Квитанции источников");
     }
     const receipt = run.receipts![0]!;
     const hash = (text: string) => createHash("sha256").update(text).digest("hex");
