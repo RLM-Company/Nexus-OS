@@ -49,6 +49,7 @@ export type MediaCapabilities = {
     sound_effects?: CreativeCapability;
     music_generation?: CreativeCapability;
     video_generation?: CreativeCapability;
+    video_assembly?: Capability & { max_clips: number };
   };
 };
 export const mediaAssetUrl = (id: string) => `/api/v1/media/assets/${encodeURIComponent(id)}`;
@@ -63,6 +64,8 @@ const statusName: Record<MediaJob["status"], string> = {
 export const mediaErrorName = (code: string | null) =>
   (
     ({
+      VIDEO_ASSEMBLY_LIMIT: "Превышено ограничение по количеству или размеру клипов.",
+      VIDEO_CLIPS_INCOMPATIBLE: "Клипы несовместимы для сборки. Проверьте формат кадра и кодеки.",
       timeout:
         "Истекло время ожидания провайдера. Исход операции может быть неизвестен: повтор автоматически не выполняется.",
       INTERRUPTED: "Сервис был перезапущен. Задача прервана и не запускается повторно.",
@@ -162,7 +165,11 @@ export function useMediaCapabilities() {
             transcription: normalize(value.capabilities?.transcription),
             sound_effects: creative(value.capabilities?.sound_effects),
             music_generation: creative(value.capabilities?.music_generation),
-            video_generation: creative(value.capabilities?.video_generation)
+            video_generation: creative(value.capabilities?.video_generation),
+            video_assembly: {
+              ...normalize(value.capabilities?.video_assembly),
+              max_clips: value.capabilities?.video_assembly?.max_clips ?? 0
+            }
           });
         }
       })
@@ -226,7 +233,7 @@ export function useMediaJob(recoveryKind?: Exclude<MediaJob["kind"], "transcript
         ? items.find(
             (item) => item.kind === recoveryKind && item.client_request_id === pendingId.current
           )
-        : items.find((item) => item.kind === recoveryKind);
+        : items.find((item) => item.kind === recoveryKind && item.parameters?.assembly !== true);
       setHistoryUnverified(false);
       if (found) {
         setJob(found);

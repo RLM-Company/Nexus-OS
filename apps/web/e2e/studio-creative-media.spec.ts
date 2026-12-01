@@ -131,3 +131,98 @@ for (const { kind, surface, title, label, action } of requests) {
     expect(posts).toBe(1);
   });
 }
+
+test("assembles accepted scene clips and reopens the downloadable MP4 after an interrupted response", async ({
+  page
+}) => {
+  const bytes = await readFile(join(__dirname, "../../api/test/fixtures/studio-clip.mp4"));
+  const sceneIds = ["1daedeb4-5c0d-4324-8eed-1d3c36c8b3f1", "2daedeb4-5c0d-4324-8eed-1d3c36c8b3f2"];
+  const clipIds = ["3daedeb4-5c0d-4324-8eed-1d3c36c8b3f3", "4daedeb4-5c0d-4324-8eed-1d3c36c8b3f4"];
+  const resultId = "5daedeb4-5c0d-4324-8eed-1d3c36c8b3f5";
+  const version = 5;
+  const rows = clipIds.map((id, index) => ({
+    id,
+    kind: "video",
+    status: "done",
+    error_code: null,
+    created_at: "2026-12-01T10:00:00Z",
+    asset: { mime: "video/mp4", extension: "mp4", bytes: bytes.length },
+    parameters: { scene_id: sceneIds[index], scene_version: 1 }
+  }));
+  let posts = 0;
+  await page.route("**/api/v1/media/capabilities", (route) =>
+    route.fulfill({
+      json: {
+        capabilities: { video_assembly: { ready: true, model: null, reason: null, max_clips: 6 } }
+      }
+    })
+  );
+  await page.route("**/api/v1/media/storyboard", (route) =>
+    route.fulfill({
+      json: {
+        format: "kosmora.storyboard.v1",
+        version,
+        last_operation_id: null,
+        scenes: sceneIds.map((id, index) => ({
+          id,
+          accepted_version: 1,
+          revisions: [{ version: 1, description: `Сцена ${index + 1}`, duration_seconds: 5 }]
+        }))
+      }
+    })
+  );
+  await page.route("**/api/v1/media/jobs", (route) =>
+    route.fulfill({
+      json: {
+        items: posts
+          ? [
+              {
+                ...rows[0],
+                id: resultId,
+                parameters: { assembly: true, storyboard_version: version, clip_job_ids: clipIds }
+              },
+              ...rows
+            ]
+          : rows
+      }
+    })
+  );
+  await page.route("**/api/v1/media/video-assembly", async (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual({
+      storyboard_version: version,
+      clip_job_ids: clipIds,
+      client_request_id: expect.stringMatching(/^assembly-[0-9a-f]{64}$/)
+    });
+    posts++;
+    await route.abort("failed");
+  });
+  await page.route(`**/api/v1/media/assets/${resultId}**`, (route) =>
+    route.fulfill({
+      headers: {
+        "content-type": "video/mp4",
+        ...(route.request().url().endsWith("?download=1")
+          ? { "content-disposition": 'attachment; filename="assembly.mp4"' }
+          : {})
+      },
+      body: bytes
+    })
+  );
+  await page.goto("/?surface=video");
+  const panel = page.getByRole("region", { name: "Сборка видео" });
+  await expect(panel.getByLabel("Клип сцены 1")).toHaveValue(clipIds[0]!);
+  await expect(panel.getByLabel("Клип сцены 2")).toHaveValue(clipIds[1]!);
+  await panel.getByRole("button", { name: "Собрать MP4" }).click();
+  await expect(panel.getByText("MP4 готов", { exact: true })).toBeVisible();
+  await page.reload();
+  const player = panel.getByLabel("Собранное видео MP4");
+  await expect(player).toHaveAttribute("src", `/api/v1/media/assets/${resultId}`);
+  await expect
+    .poll(() => player.evaluate((node) => (node as HTMLVideoElement).videoWidth))
+    .toBe(160);
+  const downloading = page.waitForEvent("download");
+  await panel.getByRole("link", { name: "Скачать собранный MP4" }).click();
+  expect(await readFile(await (await downloading).path())).toEqual(bytes);
+  await panel.getByRole("button", { name: "Открыть MP4" }).click();
+  expect(posts).toBe(1);
+});
