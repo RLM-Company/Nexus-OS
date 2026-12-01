@@ -623,8 +623,7 @@ export class MediaService {
       if (encodedMask !== undefined) {
         if (!this.imageMaskCapability().ready) throw new Error("IMAGE_MASK_UNAVAILABLE");
         if (
-          source ||
-          inputs[0]?.media_type !== "image/png" ||
+          (!source && inputs[0]?.media_type !== "image/png") ||
           encodedMask.length > 2_000_000 ||
           !/^[A-Za-z0-9+/]+={0,2}$/u.test(encodedMask)
         )
@@ -632,7 +631,7 @@ export class MediaService {
         mask = Buffer.from(encodedMask, "base64");
         if (
           mask.toString("base64") !== encodedMask ||
-          !imageMaskMatches(mask, Buffer.from(inputs[0].data_base64, "base64"))
+          (!source && !imageMaskMatches(mask, Buffer.from(inputs[0]!.data_base64, "base64")))
         )
           throw new Error("IMAGE_MASK_INVALID");
       }
@@ -655,6 +654,17 @@ export class MediaService {
           }))
         })
       );
+      const parameters = {
+        ...(source ? { source_job_id: source } : {}),
+        ...(maskDigest ? { mask_sha256: maskDigest } : {}),
+        prompt_sha256: sha256Hex(trimmed),
+        prompt_length: trimmed.length,
+        size: validated.size,
+        aspect_ratio: validated.aspect_ratio,
+        quality: validated.quality,
+        format: validated.format,
+        count: validated.count
+      };
       return this.submit(
         ownerId,
         "image",
@@ -662,17 +672,7 @@ export class MediaService {
         {
           client_request_id: clientRequestId,
           request_fingerprint: fingerprint,
-          parameters: {
-            ...(source ? { source_job_id: source } : {}),
-            ...(maskDigest ? { mask_sha256: maskDigest } : {}),
-            prompt_sha256: sha256Hex(trimmed),
-            prompt_length: trimmed.length,
-            size: validated.size,
-            aspect_ratio: validated.aspect_ratio,
-            quality: validated.quality,
-            format: validated.format,
-            count: validated.count
-          }
+          parameters
         },
         async (signal) => ({
           binary: await (inputs.length
@@ -699,6 +699,9 @@ export class MediaService {
                 (asset.mime !== "image/png" && asset.mime !== "image/jpeg")
               )
                 throw new Error("IMAGE_REFERENCES_INVALID");
+              if (mask && (asset.mime !== "image/png" || !imageMaskMatches(mask, asset.bytes)))
+                throw new Error("IMAGE_MASK_INVALID");
+              if (mask) Object.assign(parameters, { source_sha256: sha256Hex(asset.bytes) });
               const reference: ChatImageAttachment = {
                 kind: "image",
                 name: `source.${asset.extension}`,

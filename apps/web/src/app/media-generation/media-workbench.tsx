@@ -32,15 +32,18 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
     prompt: string;
     seconds: number;
   }>();
-  const [source, setSource] = useState<{ id: string; name: string }>();
+  const [source, setSource] = useState<{ id: string; name: string; mime?: string | undefined }>();
   const sourceId = source?.id;
   const [references, setReferences] = useState<Reference[]>([]);
   const refs = useRef<Reference[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const maskInput = useRef<HTMLInputElement>(null);
+  const sourceImage = useRef<HTMLImageElement>(null);
   const [mask, setMask] = useState<{ sourceId: string; name: string; base64: string }>();
   const firstReference = references[0];
-  const activeMask = !sourceId && mask?.sourceId === firstReference?.id ? mask : undefined;
+  const maskSourceId = sourceId ?? firstReference?.id;
+  const maskSourceMime = source?.mime ?? firstReference?.media_type;
+  const activeMask = mask?.sourceId === maskSourceId ? mask : undefined;
   const epoch = useRef(0);
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
@@ -129,8 +132,8 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
   const readMask = async (file: File) => {
     const reference = refs.current[0];
     if (
-      sourceId ||
-      reference?.media_type !== "image/png" ||
+      !maskSourceId ||
+      maskSourceMime !== "image/png" ||
       !capabilities?.image_region_editing?.ready
     )
       return;
@@ -143,10 +146,13 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
         throw new Error("Выберите PNG-маску до 1,5 МБ.");
       const bytes = new Uint8Array(await file.arrayBuffer());
       const size = imageDimensions(bytes, "image/png");
-      const sourceSize = imageDimensions(
-        Uint8Array.from(atob(reference.data_base64), (char) => char.charCodeAt(0)),
-        "image/png"
-      );
+      const sourceSize = sourceId
+        ? { width: sourceImage.current?.naturalWidth, height: sourceImage.current?.naturalHeight }
+        : reference &&
+          imageDimensions(
+            Uint8Array.from(atob(reference.data_base64), (char) => char.charCodeAt(0)),
+            "image/png"
+          );
       if (
         !size ||
         !sourceSize ||
@@ -158,8 +164,8 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
       let raw = "";
       for (let offset = 0; offset < bytes.length; offset += 8192)
         raw += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-      if (sequence === epoch.current && refs.current[0]?.id === reference.id)
-        setMask({ sourceId: reference.id, name: file.name, base64: btoa(raw) });
+      if (sequence === epoch.current && (sourceId || refs.current[0]?.id === maskSourceId))
+        setMask({ sourceId: maskSourceId, name: file.name, base64: btoa(raw) });
     } catch (cause) {
       if (sequence === epoch.current)
         setError(cause instanceof Error ? cause.message : "Не удалось прочитать маску.");
@@ -177,6 +183,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
     setError("");
     setSource({
       id: job.id,
+      mime: job.asset?.mime,
       name: `kosmora-${job.id}.${job.asset?.mime === "image/jpeg" ? "jpg" : "png"}`
     });
   }, []);
@@ -362,9 +369,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                   <button
                     className={styles.upload}
                     type="button"
-                    disabled={
-                      reading || Boolean(sourceId) || firstReference?.media_type !== "image/png"
-                    }
+                    disabled={reading || maskSourceMime !== "image/png"}
                     onClick={() => maskInput.current?.click()}
                   >
                     <WorkspaceIcon name="images" />
@@ -380,11 +385,21 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               )}
               {source && (
                 <div>
-                  <img src={mediaAssetUrl(source.id)} alt="Исходник для правки" width={96} />
+                  <img
+                    ref={sourceImage}
+                    src={mediaAssetUrl(source.id)}
+                    alt="Исходник для правки"
+                    width={96}
+                  />
                   <button
                     type="button"
                     aria-label={`Убрать референс ${source.name}`}
-                    onClick={() => setSource(undefined)}
+                    onClick={() => {
+                      epoch.current++;
+                      setMask(undefined);
+                      setReading(false);
+                      setSource(undefined);
+                    }}
                   >
                     Убрать исходник
                   </button>

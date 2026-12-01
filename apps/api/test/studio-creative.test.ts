@@ -68,12 +68,15 @@ function post(app: ReturnType<typeof owned>, body: Record<string, unknown>) {
     payload: { explicit_paid_consent: true, ...body }
   });
 }
-function settle(app: ReturnType<typeof owned>, id: string) {
-  return vi.waitFor(async () => {
-    const item = (await app.inject(prefix + "/jobs/" + id)).json<MediaJob>();
-    expect(item.status).toMatch(/done|failed|cancelled/);
-    return item;
-  });
+function settle(app: ReturnType<typeof owned>, id: string, timeout = 1000) {
+  return vi.waitFor(
+    async () => {
+      const item = (await app.inject(prefix + "/jobs/" + id)).json<MediaJob>();
+      expect(item.status).toMatch(/done|failed|cancelled/);
+      return item;
+    },
+    { timeout }
+  );
 }
 
 it("sends separate SFX and music contracts and preserves verified MP3 bytes, owner scope and request identity", async () => {
@@ -515,7 +518,6 @@ it.skipIf(!existsSync(ffmpeg))(
     expect(assembler).toBeDefined();
     const media = new MediaService({ ...options, videoAssembler: assembler! });
     const app = owned("owner-a", media);
-    const stranger = owned("owner-b", media);
     const headers = { "x-kosmora-media-consent": "explicit" };
     const clipIds: string[] = [];
     let board = (await app.inject(prefix + "/storyboard")).json<StudioStoryboard>();
@@ -567,6 +569,16 @@ it.skipIf(!existsSync(ffmpeg))(
       clipIds.push(id);
     }
 
+    // Restart before assembly, with neither credentials nor paid dispatch enabled.
+    const assemblyService = new MediaService({ directory, videoAssembler: assembler! });
+    const recovered = owned("owner-a", assemblyService);
+    const recoveredStranger = owned("owner-b", assemblyService);
+    expect((await recovered.inject(prefix + "/capabilities")).json()).toMatchObject({
+      capabilities: {
+        video_generation: { ready: false },
+        video_assembly: { ready: true, max_clips: 6 }
+      }
+    });
     const body = {
       storyboard_version: board.version,
       clip_job_ids: clipIds,
@@ -579,41 +591,44 @@ it.skipIf(!existsSync(ffmpeg))(
         headers,
         payload
       });
-    expect((await assemble(stranger)).statusCode).toBe(409);
+    expect((await assemble(recoveredStranger)).statusCode).toBe(409);
     expect(
-      (await assemble(app, { ...body, clip_job_ids: [...clipIds].reverse() })).statusCode
+      (await assemble(recovered, { ...body, clip_job_ids: [...clipIds].reverse() })).statusCode
     ).toBe(409);
     expect(
-      (await assemble(app, { ...body, storyboard_version: board.version - 1 })).statusCode
+      (await assemble(recovered, { ...body, storyboard_version: board.version - 1 })).statusCode
     ).toBe(409);
-    const cancelled = await assemble(app, { ...body, client_request_id: "assembly-cancelled" });
+    const cancelled = await assemble(recovered, {
+      ...body,
+      client_request_id: "assembly-cancelled"
+    });
     expect(cancelled.statusCode, cancelled.body).toBe(202);
     const cancelledId = cancelled.json<MediaJob>().id;
-    await app.inject({ method: "DELETE", url: prefix + "/jobs/" + cancelledId });
-    expect((await settle(app, cancelledId)).status).toBe("cancelled");
-    expect((await app.inject(prefix + "/assets/" + cancelledId)).statusCode).toBe(404);
+    await recovered.inject({ method: "DELETE", url: prefix + "/jobs/" + cancelledId });
+    expect((await settle(recovered, cancelledId)).status).toBe("cancelled");
+    expect((await recovered.inject(prefix + "/assets/" + cancelledId)).statusCode).toBe(404);
 
     const first = await vi.waitFor(async () => {
-      const started = await assemble(app);
+      const started = await assemble(recovered);
       expect(started.statusCode, started.body).toBe(202);
       return started;
     });
     const id = first.json<MediaJob>().id;
-    expect((await assemble(app)).json<MediaJob>().id).toBe(id);
-    const finished = await settle(app, id);
+    expect((await assemble(recovered)).json<MediaJob>().id).toBe(id);
+    const finished = await settle(recovered, id, 10_000);
     expect(finished, JSON.stringify(finished)).toMatchObject({
       status: "done",
       budget_state: "none",
       provider: "local-ffmpeg",
       parameters: { assembly: true, clip_job_ids: clipIds, storyboard_version: board.version }
     });
-    const output = await app.inject(prefix + "/assets/" + id + "?download=1");
+    const output = await recovered.inject(prefix + "/assets/" + id + "?download=1");
     expect(output.statusCode).toBe(200);
     expect(output.headers["content-type"]).toBe("video/mp4");
     expect(finished.asset?.sha256).toBe(
       createHash("sha256").update(output.rawPayload).digest("hex")
     );
-    expect((await stranger.inject(prefix + "/assets/" + id)).statusCode).toBe(404);
+    expect((await recoveredStranger.inject(prefix + "/assets/" + id)).statusCode).toBe(404);
 
     const pixel = (seconds: number) =>
       execFileSync(
@@ -652,5 +667,66 @@ it.skipIf(!existsSync(ffmpeg))(
     expect((await reopened.inject(prefix + "/assets/" + id)).rawPayload).toEqual(output.rawPayload);
     expect(ownerBudget.reserve).toHaveBeenCalledTimes(2);
     expect(dispatches).toBe(2);
+  }
+);
+
+it("reports local assembly unavailable without an operator-configured binary", async () => {
+  expect(await videoAssembler(undefined)).toBeUndefined();
+  expect(await videoAssembler("ffmpeg")).toBeUndefined();
+  const app = owned("owner-a", new MediaService({ directory: temp() }));
+  expect((await app.inject(prefix + "/capabilities")).json()).toMatchObject({
+    capabilities: { video_assembly: { ready: false, reason: "VIDEO_ASSEMBLER_UNAVAILABLE" } }
+  });
+  const denied = await app.inject({
+    method: "POST",
+    url: prefix + "/video-assembly",
+    headers: { "x-kosmora-media-consent": "explicit" },
+    payload: {
+      storyboard_version: 1,
+      clip_job_ids: [crypto.randomUUID(), crypto.randomUUID()],
+      client_request_id: "unavailable"
+    }
+  });
+  expect(denied.statusCode).toBe(503);
+  expect((await app.inject(prefix + "/jobs")).json()).toEqual({ items: [] });
+});
+
+it.skipIf(!existsSync(ffmpeg))(
+  "rejects clips with incompatible tracks and plans beyond assembly bounds",
+  async () => {
+    const assembler = await videoAssembler(ffmpeg);
+    expect(assembler).toBeDefined();
+    const mismatched = execFileSync(ffmpeg, [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=black:s=180x90:r=12:d=3",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      "-pix_fmt",
+      "yuv420p",
+      "-movflags",
+      "frag_keyframe+empty_moov",
+      "-f",
+      "mp4",
+      "pipe:1"
+    ]);
+    const signal = new AbortController().signal;
+    await expect(assembler!([() => mp4, () => mismatched], signal)).rejects.toThrow(
+      "VIDEO_CLIPS_INCOMPATIBLE"
+    );
+    await expect(
+      assembler!(
+        Array.from({ length: 7 }, () => () => mp4),
+        signal
+      )
+    ).rejects.toThrow("VIDEO_ASSEMBLY_LIMIT");
+    await expect(
+      assembler!([() => mp4, () => Buffer.alloc(24 * 1024 * 1024)], signal)
+    ).rejects.toThrow("VIDEO_ASSEMBLY_LIMIT");
   }
 );

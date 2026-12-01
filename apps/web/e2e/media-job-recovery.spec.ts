@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 const jobId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -370,9 +371,7 @@ test("Sound distinguishes unavailable owned MP3 history from an empty history", 
   await expect(page.getByText("Сохранённых записей пока нет.")).toHaveCount(0);
 });
 
-test("selects a saved image as an exact source and compares both versions after reload", async ({
-  page
-}) => {
+test("edits a saved PNG with a mask and compares both versions after reload", async ({ page }) => {
   const revisedId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   const snapshot = {
     id: jobId,
@@ -382,6 +381,8 @@ test("selects a saved image as an exact source and compares both versions after 
     created_at: "2026-11-26T13:00:00.000Z",
     asset: { mime: "image/png", extension: "png", bytes: 69 }
   };
+  const mask =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
   let revised:
     | (typeof snapshot & { parameters: { source_job_id: string }; client_request_id: string })
     | undefined;
@@ -398,7 +399,8 @@ test("selects a saved image as an exact source and compares both versions after 
       json: {
         capabilities: {
           ...capabilityResponse.capabilities,
-          image_editing: { ready: true, model: "gpt-image-1", reason: null }
+          image_editing: { ready: true, model: "gpt-image-1", reason: null },
+          image_region_editing: { ready: true, model: "gpt-image-1", reason: null }
         }
       }
     })
@@ -412,6 +414,9 @@ test("selects a saved image as an exact source and compares both versions after 
   await page.route("**/api/v1/media/assets/**", (route) =>
     route.fulfill({
       contentType: "image/png",
+      ...(route.request().url().endsWith("?download=1")
+        ? { headers: { "content-disposition": 'attachment; filename="version.png"' } }
+        : {}),
       body: route.request().url().includes(revisedId) ? blue : red
     })
   );
@@ -419,9 +424,13 @@ test("selects a saved image as an exact source and compares both versions after 
     const body = route.request().postDataJSON() as {
       source_job_id?: string;
       references?: unknown;
+      mask_base64?: string;
+      explicit_paid_consent?: boolean;
       client_request_id: string;
     };
     expect(body.source_job_id).toBe(jobId);
+    expect(body.mask_base64).toBe(mask);
+    expect(body.explicit_paid_consent).toBe(true);
     expect(body.references).toBeUndefined();
     revised = {
       ...snapshot,
@@ -439,7 +448,17 @@ test("selects a saved image as an exact source and compares both versions after 
   };
   await open(jobId);
   await page.getByRole("button", { name: "Продолжить редактирование" }).click();
-  await expect(page.getByRole("img", { name: "Исходник для правки" })).toBeVisible();
+  const source = page.getByRole("img", { name: "Исходник для правки" });
+  await expect(source).toBeVisible();
+  await expect
+    .poll(() => source.evaluate((image) => (image as HTMLImageElement).naturalWidth))
+    .toBe(1);
+  await page.getByLabel("PNG-маска").setInputFiles({
+    name: "saved-mask.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(mask, "base64")
+  });
+  await expect(page.getByRole("button", { name: "Убрать маску saved-mask.png" })).toBeVisible();
   await page.getByLabel("Описание изображения", { exact: true }).fill("Измени цвет");
   await page.getByRole("button", { name: "Изменить изображение", exact: true }).click();
   await expect(page.getByRole("img", { name: "Сгенерированное изображение" })).toHaveAttribute(
@@ -453,11 +472,17 @@ test("selects a saved image as an exact source and compares both versions after 
     "src",
     new RegExp(jobId)
   );
+  const editedFile = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Скачать PNG" }).click();
+  expect(await readFile(await (await editedFile).path())).toEqual(blue);
   await page.getByRole("button", { name: "Открыть исходную версию" }).click();
   await expect(page.getByRole("link", { name: "Скачать PNG" })).toHaveAttribute(
     "href",
     new RegExp(jobId)
   );
+  const originalFile = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Скачать PNG" }).click();
+  expect(await readFile(await (await originalFile).path())).toEqual(red);
 });
 
 test("sends Studio speech options and opens the returned audio format", async ({ page }) => {

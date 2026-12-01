@@ -56,7 +56,9 @@ test("generates a durable presentation through Work, reviews it and exports edit
   expect(decks).toHaveLength(1);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Скачать PPTX", exact: true }).click();
-  const originalBytes = await readFile(await (await download).path());
+  const originalPath = testInfo.outputPath("work-original.pptx");
+  await (await download).saveAs(originalPath);
+  const originalBytes = await readFile(originalPath);
   const zip = unzipSync(new Uint8Array(originalBytes));
   expect(strFromU8(zip["ppt/slides/slide1.xml"]!)).toContain("Законы Ньютона");
   expect(strFromU8(zip["ppt/notesSlides/notesSlide1.xml"]!)).toContain(
@@ -73,11 +75,13 @@ test("generates a durable presentation through Work, reviews it and exports edit
   expect((await saved).status()).toBe(200);
   const editedDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Скачать PPTX", exact: true }).click();
-  const editedBytes = await readFile(await (await editedDownload).path());
+  const editedPath = testInfo.outputPath("work-edited.pptx");
+  await (await editedDownload).saveAs(editedPath);
+  const editedBytes = await readFile(editedPath);
   const edited = unzipSync(new Uint8Array(editedBytes));
   const pptxType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-  await testInfo.attach("original", { body: originalBytes, contentType: pptxType });
-  await testInfo.attach("edited", { body: editedBytes, contentType: pptxType });
+  await testInfo.attach("original", { path: originalPath, contentType: pptxType });
+  await testInfo.attach("edited", { path: editedPath, contentType: pptxType });
   expect(edited["ppt/slides/slide1.xml"]).toEqual(zip["ppt/slides/slide1.xml"]);
   expect(edited["ppt/slides/slide3.xml"]).toEqual(zip["ppt/slides/slide3.xml"]);
   expect(edited["ppt/notesSlides/notesSlide1.xml"]).toEqual(zip["ppt/notesSlides/notesSlide1.xml"]);
