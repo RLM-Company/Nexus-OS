@@ -1,4 +1,8 @@
 import { expect, test } from "@playwright/test";
+import type {
+  GeneralChatDetailResponse,
+  GeneralChatMessageAcceptedResponse
+} from "@cosmora/contracts";
 import { settleRouteAction } from "../src/app/browser-route-teardown";
 
 // Optional diagnostic stress; never retries a failed case.
@@ -427,6 +431,7 @@ for (const kind of ["personal", "project"] as const)
     }
     const posts: unknown[] = [];
     const statuses: number[] = [];
+    const accepted: GeneralChatMessageAcceptedResponse[] = [];
     await page.route("**/send-receipts/*", (route) => route.abort("connectionreset"));
     await page.route("**/chat-send-receipts/*", (route) => route.abort("connectionreset"));
     await page.route(
@@ -436,6 +441,8 @@ for (const kind of ["personal", "project"] as const)
         posts.push(route.request().postDataJSON());
         const response = await route.fetch();
         statuses.push(response.status());
+        if (!projectId)
+          accepted.push((await response.json()) as GeneralChatMessageAcceptedResponse);
         if (posts.length === 1) await route.abort("connectionreset");
         else await route.fulfill({ response });
       }
@@ -470,6 +477,14 @@ for (const kind of ["personal", "project"] as const)
     expect(posts[0]).toMatchObject({
       attachments: [{ name: "retry.txt", content: "Сохранённое вложение" }]
     });
+    if (!projectId) {
+      expect(accepted).toHaveLength(2);
+      expect(accepted[1]?.run_id).toBe(accepted[0]?.run_id);
+      expect(accepted[1]?.user_message.id).toBe(accepted[0]?.user_message.id);
+      expect(accepted[1]?.user_message.attachments).toEqual([
+        { name: "retry.txt", content: "Сохранённое вложение" }
+      ]);
+    }
     await expect(page.locator(".message.user")).toHaveCount(1);
     await expect(page.locator(".message.assistant")).toHaveCount(1);
     expect(
@@ -656,7 +671,8 @@ test("composer actions belong to their own chat and stay out of another chat req
 
 test("reload and lost network recover the same run without duplicate POSTs or messages", async ({
   page,
-  context
+  context,
+  request
 }) => {
   let posts = 0;
   page.on("request", (request) => {
@@ -668,9 +684,22 @@ test("reload and lost network recover the same run without duplicate POSTs or me
   });
   await page.goto("/");
   await page.getByLabel("Сообщение Kosmora").fill("Надёжность: восстановление потока");
+  const post = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === "/api/v1/chats"
+  );
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  const accepted = (await (await post).json()) as GeneralChatMessageAcceptedResponse;
   await expect(page.locator(".message.assistant")).toContainText("Начало ответа.");
   const url = page.url();
+  const chatPath = "/api/v1/chats/" + accepted.chat.id;
+  const before = (await (await request.get(chatPath)).json()) as GeneralChatDetailResponse;
+  const assistantId = before.messages.find((message) => message.role === "assistant")?.id;
+  expect(assistantId).toBeTruthy();
+  const otherTab = await context.newPage();
+  await otherTab.bringToFront();
+  await page.bringToFront();
+  await otherTab.close();
   await page.reload();
   await expect(page.locator(".message.assistant")).toContainText("Начало ответа.");
   await context.setOffline(true);
@@ -679,6 +708,11 @@ test("reload and lost network recover the same run without duplicate POSTs or me
   await expect(page.getByRole("status")).toHaveText(/Ответ получен/);
   expect(page.url()).toBe(url);
   expect(posts).toBe(1);
+  const recovered = (await (await request.get(chatPath)).json()) as GeneralChatDetailResponse;
+  expect(recovered.messages.map((message) => [message.id, message.run_id])).toEqual([
+    [accepted.user_message.id, accepted.run_id],
+    [assistantId, accepted.run_id]
+  ]);
   await expect(page.locator(".message.user")).toHaveCount(1);
   await expect(page.locator(".message.assistant")).toHaveCount(1);
   await expect(page.locator(".message.assistant")).toContainText("Часть 10.");

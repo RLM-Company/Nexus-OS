@@ -582,6 +582,13 @@
       "when": 1795939200002,
       "tag": "0086_meetings",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "6",
+      "when": 1795939200003,
+      "tag": "0087_chat_branch_fork",
+      "breakpoints": true
     }
   ]
 }
