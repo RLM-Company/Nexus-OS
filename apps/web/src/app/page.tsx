@@ -2047,7 +2047,7 @@ export default function Home() {
       loading ||
       !initialRouteReady ||
       draftStorageReadyKey !== attachmentScope ||
-      chatAttachments.reading ||
+      chatAttachments.snapshotReading() ||
       submitPendingRef.current ||
       executionGate !== "clear"
     )

@@ -138,7 +138,12 @@ test("restores text and files after closing the tab, isolates chats, removes and
   await reopened.getByRole("button", { name: "Удалить draft.ts" }).click();
   await reopened.reload();
   await expect(reopened.getByRole("list", { name: "Прикреплённые файлы" })).toHaveCount(0);
+  await expect(reopened.getByLabel("Сообщение Kosmora")).toHaveValue("Несохранённый текст");
+  await expect(reopened.getByLabel("Текстовые файлы и код")).toBeEnabled();
   await reopened.getByLabel("Текстовые файлы и код").setInputFiles(draftFiles);
+  await expect(reopened.getByRole("list", { name: "Прикреплённые файлы" })).toContainText(
+    "draft.ts"
+  );
   const acknowledgement = reopened.waitForResponse(
     (reply) =>
       reply.request().method() === "POST" &&
