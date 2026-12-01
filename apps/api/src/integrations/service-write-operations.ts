@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { AutomationStore, automationTransaction, WorkflowStore } from "@cosmora/db";
+import {
+  AutomationStore,
+  automationTransaction,
+  ManagerWorkStore,
+  WorkflowStore
+} from "@cosmora/db";
 import type { ServiceAccounts } from "./oauth-runtime.js";
 import type { GrantContext, Scope } from "./oauth-store.js";
 import { googleWriteAdapter, type WriteSnapshot } from "./google-write-adapter.js";
@@ -9,6 +14,7 @@ export type WriteArguments = {
   target_id: string;
   value: boolean;
   workflow?: { id: string; version: number };
+  work_result?: { id: string; version: number };
 };
 type Status =
   "preview" | "running" | "uncertain" | "completed" | "observed" | "rejected" | "cancelled";
@@ -35,7 +41,9 @@ const previewLifetimeMs = 15 * 60_000;
 const dispatchGraceMs = 60_000;
 const previewIsCurrent = (row: Row) => Date.now() - Date.parse(row.updated_at) < previewLifetimeMs;
 const argsFor = (row: Row) => JSON.parse(row.arguments_json) as WriteArguments;
-const snapshotFor = (row: Row) => JSON.parse(row.snapshot_json) as WriteSnapshot;
+type VerifiedReadback = WriteSnapshot & { observed_at: string };
+const snapshotFor = (row: Row) =>
+  JSON.parse(row.snapshot_json) as WriteSnapshot & { readback?: VerifiedReadback };
 const view = (row: Row) => ({
   operation_id: row.id,
   receipt_url: `/?surface=apps#integration_project=${encodeURIComponent(row.project_id)}&service_write=${row.id}`,
@@ -46,6 +54,7 @@ const view = (row: Row) => ({
   status: row.status,
   arguments: argsFor(row),
   previous_value: snapshotFor(row).value,
+  readback: snapshotFor(row).readback ?? null,
   reason: row.reason,
   provider_acknowledged: row.provider_acknowledged === 1,
   automation_inbox_id: row.inbox_id,
@@ -57,10 +66,12 @@ export class ServiceWriteOperations {
   private readonly db;
   private readonly inbox;
   private readonly workflows;
+  private readonly work;
   constructor(private readonly accounts: ServiceAccounts) {
     this.db = accounts.store.db;
     this.inbox = new AutomationStore(this.db);
     this.workflows = new WorkflowStore(this.db);
+    this.work = new ManagerWorkStore(this.db);
   }
 
   private find(scope: Scope, field: "id" | "request_id", value: string) {
@@ -78,7 +89,18 @@ export class ServiceWriteOperations {
     return row;
   }
 
-  private checkWorkflow(scope: Scope, args: WriteArguments) {
+  private checkBindings(scope: Scope, args: WriteArguments) {
+    if (args.work_result) {
+      const current = this.work.get(args.work_result.id, scope.ownerId);
+      if (current?.project_id !== scope.projectId) throw Error("SERVICE_WORK_RESULT_NOT_FOUND");
+      if (
+        current.version !== args.work_result.version ||
+        current.status !== "completed" ||
+        current.stage !== "done" ||
+        !current.draft
+      )
+        throw Error("SERVICE_WORK_RESULT_CHANGED");
+    }
     if (args.workflow) {
       const current = this.workflows.get(scope.projectId, scope.ownerId, args.workflow.id);
       if (current?.version !== args.workflow.version || current.archived_at)
@@ -93,14 +115,16 @@ export class ServiceWriteOperations {
     return context;
   }
 
-  list(scope: Scope) {
+  list(scope: Scope, workId?: string) {
     return (
       this.db
         .prepare(
           `SELECT * FROM kosmora_service_write_operations
-          WHERE owner_id=? AND project_id=? AND service=? ORDER BY updated_at DESC,id LIMIT 100`
+          WHERE owner_id=? AND project_id=? AND service=?
+            AND (? IS NULL OR json_extract(arguments_json, '$.work_result.id')=?)
+          ORDER BY updated_at DESC,id LIMIT 100`
         )
-        .all(scope.ownerId, scope.projectId, scope.service) as Row[]
+        .all(scope.ownerId, scope.projectId, scope.service, workId ?? null, workId ?? null) as Row[]
     ).map(view);
   }
 
@@ -110,7 +134,6 @@ export class ServiceWriteOperations {
 
   async preview(scope: Scope, requestId: string, args: WriteArguments) {
     const context = this.accounts.writeContext(scope);
-    this.checkWorkflow(scope, args);
     const previous = this.find(scope, "request_id", requestId);
     if (previous && previous.connection_id !== context.connectionId)
       throw Error("SERVICE_CONNECTION_CHANGED");
@@ -120,9 +143,11 @@ export class ServiceWriteOperations {
       if (!sameArguments) throw Error("SERVICE_PREVIEW_STALE");
       return view(previous);
     }
+    this.checkBindings(scope, args);
     const snapshot = await googleWriteAdapter(this.accounts, context, args.target_id).read();
     this.accounts.assertWriteContext(context);
     return automationTransaction(this.db, () => {
+      this.checkBindings(scope, args);
       const current = this.find(scope, "request_id", requestId);
       if (
         current?.argument_version !== previous?.argument_version ||
@@ -201,7 +226,13 @@ export class ServiceWriteOperations {
     return this.receipt(scope, id);
   }
 
-  private finish(scope: Scope, row: Row, status: "completed" | "observed", changed: boolean) {
+  private finish(
+    scope: Scope,
+    row: Row,
+    status: "completed" | "observed",
+    changed: boolean,
+    observed: WriteSnapshot
+  ) {
     return automationTransaction(this.db, () => {
       const current = this.get(scope, row.id);
       if (current.status !== row.status) return view(current);
@@ -218,7 +249,12 @@ export class ServiceWriteOperations {
               eventId: row.id,
               workflowId: args.workflow.id,
               definitionVersion: args.workflow.version,
-              body: { operation_id: row.id, target_id: args.target_id, value: args.value }
+              body: {
+                operation_id: row.id,
+                target_id: args.target_id,
+                value: args.value,
+                ...(args.work_result ? { work_result: args.work_result } : {})
+              }
             }).receipt.id
           : null;
       this.transition(
@@ -227,6 +263,10 @@ export class ServiceWriteOperations {
         status === "observed" ? "SERVICE_EFFECT_OBSERVED" : null,
         inboxId
       );
+      const readback = { ...observed, observed_at: new Date().toISOString() };
+      this.db
+        .prepare("UPDATE kosmora_service_write_operations SET snapshot_json=? WHERE id=?")
+        .run(JSON.stringify({ ...snapshotFor(row), readback }), row.id);
       return this.receipt(scope, row.id);
     });
   }
@@ -238,11 +278,12 @@ export class ServiceWriteOperations {
     if (!previewIsCurrent(row)) throw Error("SERVICE_PREVIEW_STALE");
     const context = this.context(scope, row);
     const args = argsFor(row);
+    this.checkBindings(scope, args);
     const reviewed = snapshotFor(row);
     const adapter = googleWriteAdapter(this.accounts, context, args.target_id);
     const snapshot = await adapter.read();
     this.accounts.assertWriteContext(context);
-    this.checkWorkflow(scope, args);
+    this.checkBindings(scope, args);
     if (
       !previewIsCurrent(row) ||
       snapshot.revision !== reviewed.revision ||
@@ -255,9 +296,13 @@ export class ServiceWriteOperations {
       return view(current);
     }
     const running = { ...row, status: "running" as const };
-    if (snapshot.value === args.value) return this.finish(scope, running, "completed", false);
+    if (snapshot.value === args.value)
+      return this.finish(scope, running, "completed", false, snapshot);
     try {
-      await adapter.apply(args.value, snapshot);
+      await adapter.apply(args.value, snapshot, () => {
+        this.checkBindings(scope, args);
+        if (!previewIsCurrent(row)) throw Error("SERVICE_PREVIEW_STALE");
+      });
       this.db
         .prepare(
           `UPDATE kosmora_service_write_operations SET provider_acknowledged=1
@@ -266,11 +311,18 @@ export class ServiceWriteOperations {
         .run(id, version);
       const observed = await adapter.read();
       this.accounts.assertWriteContext(context);
-      if (observed.value === args.value) return this.finish(scope, running, "completed", true);
+      if (observed.value === args.value)
+        return this.finish(scope, running, "completed", true, observed);
     } catch (error) {
       if (
         error instanceof Error &&
-        ["SERVICE_PROVIDER_REFUSED", "SERVICE_PREVIEW_STALE"].includes(error.message)
+        [
+          "SERVICE_PROVIDER_REFUSED",
+          "SERVICE_PREVIEW_STALE",
+          "SERVICE_WORK_RESULT_CHANGED",
+          "SERVICE_WORK_RESULT_NOT_FOUND",
+          "SERVICE_WORKFLOW_CHANGED"
+        ].includes(error.message)
       ) {
         this.transition(running, "rejected", error.message);
         return this.receipt(scope, id);
@@ -294,14 +346,25 @@ export class ServiceWriteOperations {
     if (row.status !== "uncertain") return view(row);
     const context = this.context(scope, row);
     const args = argsFor(row);
-    const observed = await googleWriteAdapter(this.accounts, context, args.target_id).read();
+    let observed: WriteSnapshot;
+    try {
+      observed = await googleWriteAdapter(this.accounts, context, args.target_id).read();
+    } catch (error) {
+      if (
+        error instanceof TypeError ||
+        (error instanceof Error && error.message === "SERVICE_TARGET_UNAVAILABLE")
+      )
+        return this.receipt(scope, id);
+      throw error;
+    }
     this.accounts.assertWriteContext(context);
     if (observed.value === args.value && snapshotFor(row).value !== args.value)
       return this.finish(
         scope,
         row,
         row.provider_acknowledged === 1 ? "completed" : "observed",
-        true
+        true,
+        observed
       );
     return this.receipt(scope, id);
   }

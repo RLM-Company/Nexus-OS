@@ -87,12 +87,18 @@ export class ServiceAccounts {
     if (!required || !this.store.grant(context).grant.scope.includes(required))
       throw Error("SERVICE_WRITE_SCOPE_REQUIRED");
   }
-  async requestWriteResource(context: GrantContext, url: URL, init: RequestInit) {
+  async requestWriteResource(
+    context: GrantContext,
+    url: URL,
+    init: RequestInit,
+    beforeDispatch?: () => void
+  ) {
     this.assertWrite(context);
     const token = await this.token(context);
     this.assertWrite(context);
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${token}`);
+    beforeDispatch?.();
     const job = this.request(url, {
       ...init,
       headers,

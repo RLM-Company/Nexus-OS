@@ -58,6 +58,7 @@ export function registerServiceOAuthRoutes(
                   code === "OWNER_DATA_FENCED" ||
                   code === "SERVICE_CONNECTION_CHANGED" ||
                   code === "SERVICE_PREVIEW_STALE" ||
+                  code === "SERVICE_WORK_RESULT_CHANGED" ||
                   code === "SERVICE_CANNOT_CANCEL" ||
                   code === "SERVICE_RECONNECT_REQUIRED"
                 ? 409

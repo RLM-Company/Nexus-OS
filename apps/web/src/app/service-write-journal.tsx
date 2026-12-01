@@ -5,13 +5,21 @@ import styles from "./integration-tools.module.css";
 
 type Status =
   "preview" | "running" | "uncertain" | "completed" | "observed" | "rejected" | "cancelled";
+type VersionedRef = { id: string; version: number };
+type WorkflowChoice = VersionedRef & { name: string; archived_at?: string | null };
 type Receipt = {
   operation_id: string;
   receipt_url: string;
   request_id: string;
   argument_version: number;
   status: Status;
-  arguments: { target_id: string; value: boolean };
+  arguments: {
+    target_id: string;
+    value: boolean;
+    work_result?: VersionedRef;
+    workflow?: VersionedRef;
+  };
+  readback?: { value: boolean; observed_at: string } | null;
   previous_value: boolean;
   reason: string | null;
   automation_inbox_id: string | null;
@@ -20,12 +28,72 @@ type Receipt = {
 const statuses: Record<Status, string> = {
   preview: "Ожидает подтверждения",
   running: "Выполняется",
-  uncertain: "Результат требует сверки",
+  uncertain: "Результат неизвестен · требуется сверка",
   completed: "Подтверждено",
   observed: "Нужное состояние наблюдается, ответ провайдера потерян",
   rejected: "Провайдер отклонил изменение",
   cancelled: "Отменено"
 };
+
+export function WorkServiceActions({
+  project,
+  workResult
+}: {
+  project: string;
+  workResult: VersionedRef;
+}) {
+  const [services, setServices] = useState<{ id: string; enabled: boolean }[]>([]);
+  const [workflows, setWorkflows] = useState<WorkflowChoice[]>([]);
+  const base = `/api/v1/projects/${encodeURIComponent(project)}`;
+  useEffect(() => {
+    const controller = new AbortController();
+    const init = { cache: "no-store" as const, signal: controller.signal };
+    void fetch(base + "/integrations/services", init)
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = (await response.json()) as {
+          stopped: boolean;
+          services: {
+            id: string;
+            account?: { write_available?: boolean; write_enabled?: boolean };
+          }[];
+        };
+        if (!controller.signal.aborted)
+          setServices(
+            data.services
+              .filter(
+                ({ id, account }) =>
+                  (id === "gmail" || id === "google-calendar") &&
+                  (account?.write_available || account?.write_enabled)
+              )
+              .map(({ id, account }) => ({
+                id,
+                enabled: Boolean(account?.write_enabled && !data.stopped)
+              }))
+          );
+      })
+      .catch(() => undefined);
+    void fetch(base + "/workflows", init)
+      .then(async (response) => {
+        if (!response.ok) return;
+        const { items } = (await response.json()) as { items: WorkflowChoice[] };
+        if (!controller.signal.aborted)
+          setWorkflows(items.filter(({ archived_at }) => !archived_at));
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [base]);
+  return services.map(({ id, enabled }) => (
+    <ServiceWriteJournal
+      key={id}
+      project={project}
+      service={id}
+      enabled={enabled}
+      workResult={workResult}
+      workflows={workflows}
+    />
+  ));
+}
 
 const receiptIdFromLocation = () => {
   const id = new URLSearchParams(location.hash.slice(1)).get("service_write");
@@ -35,13 +103,20 @@ const receiptIdFromLocation = () => {
 export function ServiceWriteJournal({
   project,
   service,
-  enabled
+  enabled,
+  workResult,
+  workflows = []
 }: {
   project: string;
   service: string;
   enabled: boolean;
+  workResult?: VersionedRef;
+  workflows?: WorkflowChoice[];
 }) {
   const path = `/api/v1/projects/${encodeURIComponent(project)}/integrations/accounts/${service}/writes`;
+  const workId = workResult?.id;
+  const [workflowId, setWorkflowId] = useState("");
+  const workflow = workflows.find(({ id }) => id === workflowId);
   const gmail = service === "gmail";
   const [rows, setRows] = useState<Receipt[]>([]);
   const [target, setTarget] = useState("");
@@ -53,12 +128,15 @@ export function ServiceWriteJournal({
   const details = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const controller = new AbortController();
-    void fetch(path, { cache: "no-store", signal: controller.signal })
+    void fetch(path + (workId ? "?work_id=" + encodeURIComponent(workId) : ""), {
+      cache: "no-store",
+      signal: controller.signal
+    })
       .then(async (response) => {
         if (!response.ok) throw Error();
         const journal = (await response.json()) as { operations: Receipt[] };
         const target = receiptIdFromLocation();
-        if (target && !journal.operations.some((row) => row.operation_id === target)) {
+        if (!workId && target && !journal.operations.some((row) => row.operation_id === target)) {
           const receipt = await fetch(`${path}/${target}`, {
             cache: "no-store",
             signal: controller.signal
@@ -77,7 +155,7 @@ export function ServiceWriteJournal({
         if (!controller.signal.aborted) setMessage("Журнал изменений недоступен.");
       });
     return () => controller.abort();
-  }, [path]);
+  }, [path, workId]);
 
   useEffect(() => {
     const operation = rows.find((row) => receiptIdFromLocation() === row.operation_id);
@@ -102,14 +180,25 @@ export function ServiceWriteJournal({
           body: JSON.stringify(
             row
               ? { argument_version: row.argument_version }
-              : { request_id: id, arguments: { target_id: target.trim(), value } }
+              : {
+                  request_id: id,
+                  arguments: {
+                    target_id: target.trim(),
+                    value,
+                    ...(workResult ? { work_result: workResult } : {}),
+                    ...(workflow
+                      ? { workflow: { id: workflow.id, version: workflow.version } }
+                      : {})
+                  }
+                }
           )
         }
       );
       const result = (await response.json()) as Receipt & { error?: { code: string } };
       if (!response.ok) {
         setMessage(
-          result.error?.code === "SERVICE_PREVIEW_STALE"
+          result.error?.code === "SERVICE_PREVIEW_STALE" ||
+            result.error?.code === "SERVICE_WORK_RESULT_CHANGED"
             ? "Данные изменились. Обновите предпросмотр перед подтверждением."
             : "Действие недоступно. Проверьте права и подключение."
         );
@@ -135,6 +224,7 @@ export function ServiceWriteJournal({
       <summary>
         {gmail ? "Gmail · Установить или снять звезду" : "Google Calendar · Изменить занятость"}
       </summary>
+      {!enabled && workResult && <p>Подключите права на изменение в «Приложениях».</p>}
       {enabled && (
         <form
           className={styles.root}
@@ -165,6 +255,24 @@ export function ServiceWriteJournal({
               <option value="false">{effect(false)}</option>
             </select>
           </label>
+          {workResult && <p>Результат Work · версия {workResult.version}</p>}
+          {workflows.length > 0 && (
+            <label>
+              Сценарий для события автоматизации
+              <select
+                value={workflowId}
+                disabled={busy}
+                onChange={(event) => setWorkflowId(event.target.value)}
+              >
+                <option value="">Не связывать со сценарием</option>
+                {workflows.map(({ id, name, version }) => (
+                  <option key={id} value={id}>
+                    {name} · версия {version}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button type="submit" disabled={busy || !target.trim()}>
             Предпросмотр изменения
           </button>
@@ -176,7 +284,11 @@ export function ServiceWriteJournal({
         {rows.map((row) => {
           const edited =
             row.request_id === requestId &&
-            (row.arguments.target_id !== target.trim() || row.arguments.value !== value);
+            (row.arguments.target_id !== target.trim() ||
+              row.arguments.value !== value ||
+              row.arguments.workflow?.id !== workflow?.id ||
+              row.arguments.workflow?.version !== workflow?.version);
+          const stale = workResult && row.arguments.work_result?.version !== workResult.version;
           return (
             <li key={row.operation_id} id={`service-write-${row.operation_id}`}>
               <p>
@@ -185,13 +297,34 @@ export function ServiceWriteJournal({
               </p>
               <small>
                 <a href={row.receipt_url}>Операция {row.operation_id}</a>
+                {" · предпросмотр "}
+                {row.argument_version}
+                {row.arguments.work_result && (
+                  <>
+                    {" · "}
+                    <a
+                      href={`/?project=${encodeURIComponent(project)}&view=plan&work=${encodeURIComponent(row.arguments.work_result.id)}`}
+                    >
+                      Work, версия {row.arguments.work_result.version}
+                    </a>
+                  </>
+                )}
               </small>
+              {row.readback && (
+                <p>
+                  Считано из сервиса: {effect(row.readback.value)} ·{" "}
+                  {new Date(row.readback.observed_at).toLocaleString("ru-RU")}
+                </p>
+              )}
+              {stale && row.status === "preview" && (
+                <p>Версия результата изменилась. Нужен новый предпросмотр.</p>
+              )}
               {row.automation_inbox_id && <p>Квитанция автоматизации {row.automation_inbox_id}</p>}
               {row.status === "preview" && (
                 <div className={styles.actions}>
                   <button
                     type="button"
-                    disabled={!enabled || busy || edited}
+                    disabled={!enabled || busy || edited || stale}
                     onClick={() => void submit("confirm", row)}
                   >
                     Подтвердить изменение

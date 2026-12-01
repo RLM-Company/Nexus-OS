@@ -69,24 +69,29 @@ export function googleWriteAdapter(
         throw Error("SERVICE_TARGET_NOT_ALLOWED");
       return { value: result.transparency !== "transparent", revision: result.etag };
     },
-    async apply(value: boolean, snapshot: WriteSnapshot) {
+    async apply(value: boolean, snapshot: WriteSnapshot, beforeDispatch: () => void) {
       const url = new URL(resource);
       if (gmail) url.pathname += "/modify";
       else url.searchParams.set("sendUpdates", "none");
-      const response = await accounts.requestWriteResource(context, url, {
-        method: gmail ? "POST" : "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          ...(gmail ? {} : { "If-Match": snapshot.revision })
+      const response = await accounts.requestWriteResource(
+        context,
+        url,
+        {
+          method: gmail ? "POST" : "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...(gmail ? {} : { "If-Match": snapshot.revision })
+          },
+          body: JSON.stringify(
+            gmail
+              ? value
+                ? { addLabelIds: ["STARRED"] }
+                : { removeLabelIds: ["STARRED"] }
+              : { transparency: value ? "opaque" : "transparent" }
+          )
         },
-        body: JSON.stringify(
-          gmail
-            ? value
-              ? { addLabelIds: ["STARRED"] }
-              : { removeLabelIds: ["STARRED"] }
-            : { transparency: value ? "opaque" : "transparent" }
-        )
-      });
+        beforeDispatch
+      );
       // These responses are read-only acknowledgements. Verification uses a separate GET.
       await response.body?.cancel().catch(() => undefined);
       if (response.ok && !response.redirected) return;
