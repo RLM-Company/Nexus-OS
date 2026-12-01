@@ -127,7 +127,7 @@ test("extracts and checks Office supplier originals through Work and an invited 
   await expect(result).toContainText("Нет текстового артикула");
   await expect(result.getByRole("link", { name: "Исходное сообщение Kosmora" })).toHaveAttribute(
     "href",
-    sourceUrl
+    `${sourceUrl}&work=${id}&work_project=${projectId}`
   );
 
   const workPath = project + "/work/" + id;
