@@ -231,6 +231,7 @@ export default function CodeAgentPage() {
   const [branches, setBranches] = useState<string[] | null>(null);
   const [branchNotice, setBranchNotice] = useState("");
   const [task, setTask] = useState("");
+  const taskInputEdited = useRef(false);
   const [issueDraft, setIssueDraft] = useState<{
     project: string;
     repository: string;
@@ -254,7 +255,8 @@ export default function CodeAgentPage() {
   const [proofDirty, updateProofDirty] = useState(false);
   const [patchTextDirty, updatePatchTextDirty] = useState(false);
   const editorDirty = useRef({ files: false, patch: false });
-  const [editorConflict, setEditorConflict] = useState(false);
+  const [editorConflict, updateEditorConflict] = useState(false);
+  const observedEditorConflict = useRef(false);
   const [editorRevision, setEditorRevision] = useState(0);
   const confirmDiscard = useCodeEditorNavigationGuard(proofDirty || patchTextDirty);
   const invalidation = useRef<Promise<void> | null>(null);
@@ -282,6 +284,11 @@ export default function CodeAgentPage() {
   function setPatchTextDirty(dirty: boolean) {
     editorDirty.current.patch = dirty;
     updatePatchTextDirty(dirty);
+  }
+
+  function setEditorConflict(conflicted: boolean) {
+    observedEditorConflict.current = conflicted;
+    updateEditorConflict(conflicted);
   }
 
   function accept(value: Run, restore = false, sequence = ++snapshotSequence.current): boolean {
@@ -434,8 +441,28 @@ export default function CodeAgentPage() {
     };
   }, [project, run?.id, run?.status, editorConflict]);
 
+  function confirmProjectChange() {
+    return (
+      confirmDiscard() &&
+      (!taskInputEdited.current ||
+        editorDirty.current.files ||
+        editorDirty.current.patch ||
+        window.confirm("Очистить черновик задания при переходе в другой проект?"))
+    );
+  }
+
+  function clearTaskInput() {
+    taskInputEdited.current = false;
+    setTask("");
+    setPaths("");
+    setBranch(connection?.default_branch ?? "");
+    setIssueDraft(null);
+    setAutoCheck(false);
+    createAttempt.current = null;
+  }
+
   async function createProject() {
-    if (requestBusy.current || !confirmDiscard()) return;
+    if (requestBusy.current || !confirmProjectChange()) return;
     epoch.current++;
     linkedRun.current = null;
     requestBusy.current = true;
@@ -455,6 +482,7 @@ export default function CodeAgentPage() {
         ...current.filter((p) => p.id !== result.project.id),
         result.project
       ]);
+      clearTaskInput();
       setProject(result.project.id);
       rememberRun(result.project.id);
       projectAttempt.current = null;
@@ -596,10 +624,10 @@ export default function CodeAgentPage() {
   }
 
   function selectCodeProject(id: string) {
-    if (busy || id === project || !confirmDiscard()) return;
+    if (busy || id === project || !confirmProjectChange()) return;
     epoch.current++;
     linkedRun.current = null;
-    setIssueDraft(null);
+    clearTaskInput();
     setError(null);
     rememberRun(id);
     setProject(id);
@@ -785,15 +813,7 @@ export default function CodeAgentPage() {
                   <select
                     value={project}
                     disabled={busy}
-                    onChange={(event) => {
-                      if (!confirmDiscard()) return;
-                      epoch.current++;
-                      linkedRun.current = null;
-                      setIssueDraft(null);
-                      setError(null);
-                      rememberRun(event.target.value);
-                      setProject(event.target.value);
-                    }}
+                    onChange={(event) => selectCodeProject(event.target.value)}
                   >
                     <option value="">Выберите проект</option>
                     {projects.map((item) => (
@@ -812,7 +832,10 @@ export default function CodeAgentPage() {
                   <input
                     value={branch}
                     list="code-agent-branches"
-                    onChange={(event) => setBranch(event.target.value)}
+                    onChange={(event) => {
+                      taskInputEdited.current = true;
+                      setBranch(event.target.value);
+                    }}
                   />
                   <datalist id="code-agent-branches">
                     {branches?.map((name) => (
@@ -868,6 +891,7 @@ export default function CodeAgentPage() {
                   repository={connection.repository}
                   disabled={busy}
                   onPrepare={({ task, context }) => {
+                    taskInputEdited.current = true;
                     setTask(task);
                     setIssueDraft({ project, repository: connection.repository, context });
                     setAutoCheck(false);
@@ -885,7 +909,10 @@ export default function CodeAgentPage() {
                   maxLength={8000}
                   rows={3}
                   value={task}
-                  onChange={(event) => setTask(event.target.value)}
+                  onChange={(event) => {
+                    taskInputEdited.current = true;
+                    setTask(event.target.value);
+                  }}
                   placeholder="Исправь баг: опиши ожидаемое поведение и как воспроизвести ошибку"
                 />
               </label>
@@ -894,13 +921,14 @@ export default function CodeAgentPage() {
                   task={task}
                   context={issueContext}
                   disabled={busy}
-                  onChange={(context) =>
+                  onChange={(context) => {
+                    taskInputEdited.current = true;
                     setIssueDraft(
                       context && connection
                         ? { project, repository: connection.repository, context }
                         : null
-                    )
-                  }
+                    );
+                  }}
                 />
               )}
               {inputSize > 8000 && (
@@ -913,7 +941,10 @@ export default function CodeAgentPage() {
                 <textarea
                   rows={2}
                   value={paths}
-                  onChange={(event) => setPaths(event.target.value)}
+                  onChange={(event) => {
+                    taskInputEdited.current = true;
+                    setPaths(event.target.value);
+                  }}
                   placeholder="src/example.js"
                 />
               </label>
@@ -975,6 +1006,7 @@ export default function CodeAgentPage() {
                       const signature = JSON.stringify([project, input]);
                       if (createAttempt.current?.signature !== signature)
                         createAttempt.current = { signature, id: crypto.randomUUID() };
+                      taskInputEdited.current = false;
                       const id = createAttempt.current.id;
                       let value: Run;
                       try {
@@ -983,6 +1015,7 @@ export default function CodeAgentPage() {
                         try {
                           value = await api<Run>(root + "/by-request/" + encodeURIComponent(id));
                         } catch {
+                          taskInputEdited.current = true;
                           throw cause;
                         }
                       }
@@ -1229,6 +1262,11 @@ export default function CodeAgentPage() {
                         proposalHash={run.proposal_hash}
                         initialDiff={run.proposal_diff}
                         disabled={!editable}
+                        isCurrent={() =>
+                          activeRun.current === run.id &&
+                          proposalIdentity.current === `${run.id}:${run.proposal_hash ?? ""}` &&
+                          !observedEditorConflict.current
+                        }
                         onDraftChange={setPatchTextDirty}
                         onDirty={invalidateProof}
                         onApply={applyPreview}

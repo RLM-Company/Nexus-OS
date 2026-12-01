@@ -822,6 +822,10 @@ test("dirty project changes and new tasks require an explicit discard; cancellin
   });
   await prepare(page);
   const editor = page.getByLabel("+ Итоговое содержимое: src/value.js");
+  const taskDraft = page.getByRole("textbox", { name: "Задача", exact: true });
+  const readPaths = page.getByPlaceholder("src/example.js");
+  await taskDraft.fill("Контекст первой задачи и проекта");
+  await readPaths.fill("src/private-to-project-one.mjs");
   await editor.fill("export const value = 99;");
   page.once("dialog", (d) => d.dismiss());
   await page.getByRole("combobox", { name: "Проект", exact: true }).selectOption("project-2");
@@ -833,12 +837,16 @@ test("dirty project changes and new tasks require an explicit discard; cancellin
   await page.getByRole("button", { name: "Предложить исправление", exact: true }).click();
   expect(creates).toBe(1);
   await expect(editor).toHaveValue("export const value = 99;");
+  await expect(taskDraft).toHaveValue("Контекст первой задачи и проекта");
+  await expect(readPaths).toHaveValue("src/private-to-project-one.mjs");
   page.once("dialog", (d) => d.accept());
   await page.getByRole("combobox", { name: "Проект", exact: true }).selectOption("project-2");
   await expect(page.getByRole("combobox", { name: "Проект", exact: true })).toHaveValue(
     "project-2"
   );
   await expect(editor).toHaveValue("export const value = 3;");
+  await expect(taskDraft).toHaveValue("");
+  await expect(readPaths).toHaveValue("");
   expect(state.publications()).toBe(0);
 });
 
@@ -1773,4 +1781,106 @@ test("Koscode mobile navigation opens and closes without horizontal overflow", a
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
   ).toBe(true);
   await page.screenshot({ path: "../../qa/koscode-workbench-mobile.png", fullPage: true });
+});
+
+test("an already-dispatched diff preview cannot overwrite local changes after a newer proposal is observed", async ({
+  page
+}) => {
+  const state = await scenario(page);
+  await prepare(page);
+  const old = state.snapshot();
+  let arrived!: () => void;
+  let release!: () => void;
+  const requested = new Promise<void>((ready) => {
+    arrived = ready;
+  });
+  const held = new Promise<void>((ready) => {
+    release = ready;
+  });
+  await page.route("**/code-agent/run-1/preview-diff", async (route) => {
+    arrived();
+    await held;
+    await route.fulfill({
+      json: {
+        files: [
+          {
+            path: "src/value.js",
+            before: "export const value = 1;",
+            content: "export const value = 61;"
+          }
+        ],
+        normalizedDiff: "stale preview text",
+        normalizations: [],
+        snapshotDigest: "s".repeat(64),
+        resultDigest: "r".repeat(64),
+        baseSha: "a".repeat(40)
+      }
+    });
+  });
+  await page.route("**/code-agent/run-1", (route) =>
+    route.fulfill({
+      json: {
+        ...old,
+        version: Number(old.version) + 10,
+        proposal_hash: "f".repeat(64),
+        status: "proposed"
+      }
+    })
+  );
+  await page.getByText("Редактировать минимальный diff", { exact: true }).click();
+  const raw = page.getByLabel("Редактируемый unified diff", { exact: true });
+  const localDiff = (await raw.inputValue()).replace("value = 2", "value = 61");
+  await raw.fill(localDiff);
+  try {
+    await page
+      .getByRole("button", { name: "Проверить diff и перенести в выбранные изменения" })
+      .click();
+    await requested;
+    await page.getByRole("button", { name: "Обновить состояние", exact: true }).click();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Предложение на сервере изменилось" })
+    ).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(
+    page.getByRole("button", { name: "Проверить diff и перенести в выбранные изменения" })
+  ).toBeVisible();
+  await expect(raw).toHaveValue(localDiff);
+  await expect(page.getByLabel("+ Итоговое содержимое: src/value.js")).not.toHaveValue(
+    "export const value = 61;"
+  );
+});
+
+test("switching projects asks before clearing an unsubmitted task without editor edits", async ({
+  page
+}) => {
+  await scenario(page);
+  await page.route("**/api/v1/projects", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { id: "project-1", title: "Первый" },
+          { id: "project-2", title: "Второй" }
+        ]
+      }
+    })
+  );
+  await page.goto("/code-agent");
+  const project = page.getByRole("combobox", { name: "Проект", exact: true });
+  const task = page.getByRole("textbox", { name: "Задача", exact: true });
+  await expect(project).toHaveValue("project-1");
+  await task.fill("Несохранённое задание первого проекта");
+  const branch = page.getByLabel("Базовая ветка", { exact: true });
+  await branch.fill("feature/first-project");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await project.selectOption("project-2");
+  await expect(project).toHaveValue("project-1");
+  await expect(task).toHaveValue("Несохранённое задание первого проекта");
+  await expect(branch).toHaveValue("feature/first-project");
+  page.once("dialog", (dialog) => dialog.accept());
+  await project.selectOption("project-2");
+  await expect(project).toHaveValue("project-2");
+  await expect(task).toHaveValue("");
+  await expect(branch).toHaveValue("main");
 });
