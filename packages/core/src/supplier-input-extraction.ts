@@ -63,8 +63,8 @@ export function extractSupplierInput(parts: readonly unknown[]): SupplierExtract
   }> = [];
   const known = new Set<string>();
 
-  for (const part of parts) {
-    if (!isRecord(part)) continue;
+  const records = parts.filter(isRecord);
+  for (const part of records) {
     const rawRequirements = Array.isArray(part.requirements) ? part.requirements : [];
     for (const [index, row] of rawRequirements.entries()) {
       const path = `requirements[${index}]`;
@@ -105,10 +105,12 @@ export function extractSupplierInput(parts: readonly unknown[]): SupplierExtract
         });
         continue;
       }
-      known.add(itemId);
+      known.add(itemId.trim());
       requirements.push({ itemId, label, quantity, unit });
     }
+  }
 
+  for (const part of records) {
     const rawOffers = Array.isArray(part.offers) ? part.offers : [];
     for (const [oIndex, rawOffer] of rawOffers.entries()) {
       const path = `offers[${oIndex}]`;
