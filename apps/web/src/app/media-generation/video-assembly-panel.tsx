@@ -66,17 +66,26 @@ export function VideoAssemblyPanel({
         job.parameters?.scene_id === id &&
         job.parameters.scene_version === accepted_version
     );
+    const explicit = selection[id];
     return {
       id,
       options,
-      selected: options.find((option) => option.id === selection[id])?.id ?? options[0]?.id ?? ""
+      selected: explicit
+        ? options.some((job) => job.id === explicit)
+          ? explicit
+          : ""
+        : (options[0]?.id ?? "")
     };
   });
   const assemblies = (jobs ?? []).filter(
     (job) => job.kind === "video" && job.parameters?.assembly === true
   );
-  const current = assemblies.find((item) => item.id === assemblyId) ?? assemblies[0];
-  const active = current?.status === "queued" || current?.status === "running";
+  const recovered = notice?.unknownRequest
+    ? assemblies.find((job) => job.client_request_id === notice.unknownRequest)
+    : undefined;
+  const current = recovered ?? assemblies.find((item) => item.id === assemblyId) ?? assemblies[0];
+  const active = assemblies.find((job) => job.status === "queued" || job.status === "running");
+  const statusJob = active ?? current;
   const clipIds = clips.map(({ selected }) => selected);
   const matching = assemblies.find(
     (job) =>
@@ -169,14 +178,18 @@ export function VideoAssemblyPanel({
             <label key={clip.id}>
               Клип сцены {index + 1}{" "}
               <select
-                disabled={!clip.options.length || busy || active}
+                disabled={!clip.options.length || busy || Boolean(active)}
                 value={clip.selected}
                 onChange={(event) => {
                   const value = event.target.value;
                   setSelection((previous) => ({ ...previous, [clip.id]: value }));
                 }}
               >
-                {!clip.options.length && <option value="">Нет клипа принятой версии</option>}
+                {!clip.selected && (
+                  <option value="" disabled>
+                    {clip.options.length ? "Выберите клип заново" : "Нет клипа принятой версии"}
+                  </option>
+                )}
                 {clip.options.map((job, position) => (
                   <option value={job.id} key={job.id}>
                     Клип {position + 1} · {new Date(job.created_at).toLocaleString("ru")}
@@ -188,7 +201,7 @@ export function VideoAssemblyPanel({
           {!historyReadable && <p role="status">История клипов пока недоступна.</p>}
           <button
             type="button"
-            disabled={!available || busy || active}
+            disabled={!available || busy || Boolean(active)}
             onClick={() => void assemble()}
           >
             {matching?.status === "done" ? "Открыть MP4" : "Собрать MP4"}
@@ -198,7 +211,13 @@ export function VideoAssemblyPanel({
       {assemblies.length > 1 && (
         <label>
           Версия сборки{" "}
-          <select value={current?.id} onChange={(event) => setAssemblyId(event.target.value)}>
+          <select
+            value={current?.id}
+            onChange={(event) => {
+              setNotice(undefined);
+              setAssemblyId(event.target.value);
+            }}
+          >
             {assemblies.map((assembly) => (
               <option value={assembly.id} key={assembly.id}>
                 Раскадровка{" "}
@@ -212,11 +231,11 @@ export function VideoAssemblyPanel({
         </label>
       )}
       {active && (
-        <button type="button" disabled={busy} onClick={() => void cancel(current.id)}>
+        <button type="button" disabled={busy} onClick={() => void cancel(active.id)}>
           Отменить сборку
         </button>
       )}
-      {current && (
+      {statusJob && (
         <p role="status">
           {
             {
@@ -225,9 +244,9 @@ export function VideoAssemblyPanel({
               done: "MP4 готов",
               failed: "Сборка прервана",
               cancelled: "Сборка отменена"
-            }[current.status]
+            }[statusJob.status]
           }
-          {current.error_code && ` · ${mediaErrorName(current.error_code)}`}
+          {statusJob.error_code && ` · ${mediaErrorName(statusJob.error_code)}`}
         </p>
       )}
       {current?.status === "done" && current.asset?.mime === "video/mp4" && (
@@ -242,10 +261,7 @@ export function VideoAssemblyPanel({
           <a href={mediaAssetUrl(current.id) + "?download=1"}>Скачать собранный MP4</a>
         </>
       )}
-      {notice &&
-        !assemblies.some(
-          (job) => notice.unknownRequest && job.client_request_id === notice.unknownRequest
-        ) && <p role="alert">{notice.text}</p>}
+      {notice && !recovered && <p role="alert">{notice.text}</p>}
     </section>
   );
 }

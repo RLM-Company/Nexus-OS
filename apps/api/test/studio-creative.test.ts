@@ -476,9 +476,14 @@ it("writes one owned media file into a durable chat reply only on a confirmed St
 
 const ffmpeg = process.env.KOSMORA_TEST_FFMPEG ?? "/usr/bin/ffmpeg";
 it.skipIf(!existsSync(ffmpeg))(
-  "assembles accepted owner clips in order, then reopens the verified MP4 without spending again",
+  "assembles three accepted owner clips with sound in order and reopens the verified MP4",
   async () => {
-    const sources = ["red", "blue"].map((color) =>
+    const scenes = [
+      { color: "red", frequency: 330 },
+      { color: "lime", frequency: 550 },
+      { color: "blue", frequency: 880 }
+    ];
+    const sources = scenes.map(({ color, frequency }) =>
       execFileSync(ffmpeg, [
         "-v",
         "error",
@@ -486,6 +491,12 @@ it.skipIf(!existsSync(ffmpeg))(
         "lavfi",
         "-i",
         `color=${color}:s=160x90:r=12:d=3`,
+        "-f",
+        "lavfi",
+        "-i",
+        `sine=frequency=${frequency}:sample_rate=48000:duration=3`,
+        "-c:a",
+        "aac",
         "-c:v",
         "libx264",
         "-threads",
@@ -521,7 +532,7 @@ it.skipIf(!existsSync(ffmpeg))(
     const headers = { "x-kosmora-media-consent": "explicit" };
     const clipIds: string[] = [];
     let board = (await app.inject(prefix + "/storyboard")).json<StudioStoryboard>();
-    for (const [index, color] of ["red", "blue"].entries()) {
+    for (const [index, { color }] of scenes.entries()) {
       const added = await app.inject({
         method: "PUT",
         url: prefix + "/storyboard",
@@ -569,8 +580,21 @@ it.skipIf(!existsSync(ffmpeg))(
       clipIds.push(id);
     }
 
-    // Restart before assembly, with neither credentials nor paid dispatch enabled.
-    const assemblyService = new MediaService({ directory, videoAssembler: assembler! });
+    // A held first mux proves cancellation after the job entered running.
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let holdFirst = true;
+    const assemblyService = new MediaService({
+      directory,
+      videoAssembler: async (clips, signal) => {
+        if (holdFirst) {
+          holdFirst = false;
+          entered.resolve();
+          await release.promise;
+        }
+        return assembler!(clips, signal);
+      }
+    });
     const recovered = owned("owner-a", assemblyService);
     const recoveredStranger = owned("owner-b", assemblyService);
     expect((await recovered.inject(prefix + "/capabilities")).json()).toMatchObject({
@@ -604,7 +628,19 @@ it.skipIf(!existsSync(ffmpeg))(
     });
     expect(cancelled.statusCode, cancelled.body).toBe(202);
     const cancelledId = cancelled.json<MediaJob>().id;
-    await recovered.inject({ method: "DELETE", url: prefix + "/jobs/" + cancelledId });
+    try {
+      await entered.promise;
+      expect(
+        (await recovered.inject(prefix + "/jobs/" + cancelledId)).json<MediaJob>().status
+      ).toBe("running");
+      const stopped = await recovered.inject({
+        method: "DELETE",
+        url: prefix + "/jobs/" + cancelledId
+      });
+      expect(stopped.statusCode).toBe(200);
+    } finally {
+      release.resolve();
+    }
     expect((await settle(recovered, cancelledId)).status).toBe("cancelled");
     expect((await recovered.inject(prefix + "/assets/" + cancelledId)).statusCode).toBe(404);
 
@@ -661,13 +697,52 @@ it.skipIf(!existsSync(ffmpeg))(
         { input: output.rawPayload }
       );
     expect(pixel(1)[0]).toBeGreaterThan(200);
-    expect(pixel(4)[2]).toBeGreaterThan(200);
+    expect(pixel(4)[1]).toBeGreaterThan(200);
+    expect(pixel(7)[2]).toBeGreaterThan(200);
+
+    const detectedFrequency = (seconds: number) => {
+      const rate = 8000;
+      const decoded = execFileSync(
+        ffmpeg,
+        [
+          "-v",
+          "error",
+          "-i",
+          "pipe:0",
+          "-ss",
+          String(seconds),
+          "-t",
+          "0.5",
+          "-map",
+          "0:a:0",
+          "-ac",
+          "1",
+          "-ar",
+          String(rate),
+          "-f",
+          "s16le",
+          "pipe:1"
+        ],
+        { input: output.rawPayload }
+      );
+      expect(decoded.length).toBe(rate);
+      let risingCrossings = 0;
+      for (let offset = 2; offset < decoded.length; offset += 2) {
+        if (decoded.readInt16LE(offset - 2) <= 0 && decoded.readInt16LE(offset) > 0)
+          risingCrossings++;
+      }
+      return risingCrossings * 2;
+    };
+    for (const [index, { frequency }] of scenes.entries()) {
+      expect(Math.abs(detectedFrequency(1 + index * 3) - frequency)).toBeLessThan(12);
+    }
     const reopened = owned("owner-a", new MediaService({ directory }));
     expect((await assemble(reopened)).json<MediaJob>().id).toBe(id);
     expect((await reopened.inject(prefix + "/assets/" + id)).rawPayload).toEqual(output.rawPayload);
-    expect(ownerBudget.reserve).toHaveBeenCalledTimes(2);
-    expect(dispatches).toBe(2);
-  }
+    expect(ownerBudget.reserve).toHaveBeenCalledTimes(3);
+    expect(dispatches).toBe(3);
+  },
+  20_000
 );
 
 it("reports local assembly unavailable without an operator-configured binary", async () => {

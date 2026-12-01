@@ -149,7 +149,16 @@ test("assembles accepted scene clips and reopens the downloadable MP4 after an i
     asset: { mime: "video/mp4", extension: "mp4", bytes: bytes.length },
     parameters: { scene_id: sceneIds[index], scene_version: 1 }
   }));
+  const disappearingClip = { ...rows[0], id: "6daedeb4-5c0d-4324-8eed-1d3c36c8b3f6" };
+  const oldResult = {
+    ...rows[0],
+    id: "7daedeb4-5c0d-4324-8eed-1d3c36c8b3f7",
+    parameters: { assembly: true, storyboard_version: version - 1 }
+  };
+  const olderResult = { ...oldResult, id: "8daedeb4-5c0d-4324-8eed-1d3c36c8b3f8" };
   let posts = 0;
+  let showDisappearingClip = true;
+  let requestId: string;
   await page.route("**/api/v1/media/capabilities", (route) =>
     route.fulfill({
       json: {
@@ -179,11 +188,14 @@ test("assembles accepted scene clips and reopens the downloadable MP4 after an i
               {
                 ...rows[0],
                 id: resultId,
+                client_request_id: requestId,
                 parameters: { assembly: true, storyboard_version: version, clip_job_ids: clipIds }
               },
+              oldResult,
+              olderResult,
               ...rows
             ]
-          : rows
+          : [oldResult, olderResult, ...rows, ...(showDisappearingClip ? [disappearingClip] : [])]
       }
     })
   );
@@ -194,6 +206,7 @@ test("assembles accepted scene clips and reopens the downloadable MP4 after an i
       clip_job_ids: clipIds,
       client_request_id: expect.stringMatching(/^assembly-[0-9a-f]{64}$/)
     });
+    requestId = (route.request().postDataJSON() as { client_request_id: string }).client_request_id;
     posts++;
     await route.abort("failed");
   });
@@ -212,8 +225,19 @@ test("assembles accepted scene clips and reopens the downloadable MP4 after an i
   const panel = page.getByRole("region", { name: "Сборка видео" });
   await expect(panel.getByLabel("Клип сцены 1")).toHaveValue(clipIds[0]!);
   await expect(panel.getByLabel("Клип сцены 2")).toHaveValue(clipIds[1]!);
+  await panel.getByLabel("Версия сборки").selectOption(olderResult.id);
+  await panel.getByLabel("Клип сцены 1").selectOption(disappearingClip.id);
+  showDisappearingClip = false;
+  await expect(panel.getByLabel("Клип сцены 1")).toHaveValue("");
+  await expect(panel.getByRole("button", { name: "Собрать MP4" })).toBeDisabled();
+  expect(posts).toBe(0);
+  await panel.getByLabel("Клип сцены 1").selectOption(clipIds[0]!);
   await panel.getByRole("button", { name: "Собрать MP4" }).click();
   await expect(panel.getByText("MP4 готов", { exact: true })).toBeVisible();
+  await expect(panel.getByLabel("Собранное видео MP4")).toHaveAttribute(
+    "src",
+    `/api/v1/media/assets/${resultId}`
+  );
   await page.reload();
   const player = panel.getByLabel("Собранное видео MP4");
   await expect(player).toHaveAttribute("src", `/api/v1/media/assets/${resultId}`);
