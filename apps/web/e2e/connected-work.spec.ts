@@ -1,0 +1,102 @@
+import { expect, test } from "@playwright/test";
+
+test("reviews a connection action in Work and disables an obsolete confirmation after reload", async ({
+  page,
+  request
+}) => {
+  test.setTimeout(75_000);
+  const created = await request.post("/api/v1/projects", {
+    data: { initial_message: "Сделай контрольный отчёт", client_message_id: crypto.randomUUID() }
+  });
+  expect(created.status()).toBe(201);
+  const { project } = (await created.json()) as { project: { id: string } };
+  const path = "/api/v1/projects/" + project.id;
+  const profile = await request.put(path + "/autonomy-profile", {
+    data: { base_level: "A2", overrides: [], expected_version: 1 }
+  });
+  expect(profile.status()).toBe(200);
+  const sourceId = crypto.randomUUID();
+  await page.route("**" + path + "/work/drive-materials", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: sourceId,
+            name: "fixture.md",
+            source_version: 3,
+            sha256: "a".repeat(64),
+            source_project: "fixture",
+            snapshot_id: crypto.randomUUID(),
+            connection_id: crypto.randomUUID()
+          }
+        ]
+      }
+    })
+  );
+  await page.route("**" + path + "/integrations/services", (route) =>
+    route.fulfill({
+      json: { stopped: false, services: [{ id: "gmail", account: { write_enabled: true } }] }
+    })
+  );
+  type Binding = { id: string; version: number };
+  let preview:
+    | {
+        operation_id: string;
+        receipt_url: string;
+        request_id: string;
+        argument_version: number;
+        status: string;
+        previous_value: boolean;
+        arguments: { target_id: string; value: boolean; work_result: Binding };
+      }
+    | undefined;
+  const writes = path + "/integrations/accounts/gmail/writes";
+  await page.route("**" + writes + "?*", (route) =>
+    route.fulfill({ json: { operations: preview ? [preview] : [] } })
+  );
+  await page.route("**" + writes + "/preview", async (route) => {
+    const { request_id, arguments: args } = route.request().postDataJSON() as {
+      request_id: string;
+      arguments: NonNullable<typeof preview>["arguments"];
+    };
+    expect(args).toMatchObject({ target_id: "fixture_message", value: true });
+    const check = await request.get(path + "/work/" + args.work_result.id);
+    expect(await check.json()).toMatchObject({
+      version: args.work_result.version,
+      status: "completed"
+    });
+    preview = {
+      operation_id: crypto.randomUUID(),
+      receipt_url: "/?surface=apps",
+      request_id,
+      argument_version: 1,
+      status: "preview",
+      previous_value: false,
+      arguments: args
+    };
+    await route.fulfill({ json: preview });
+  });
+  await page.goto("/?project=" + project.id + "&view=plan");
+  const work = page.getByRole("region", { name: "Выполнение задачи Manager", exact: true });
+  await work.getByText("Материал из Google Drive", { exact: true }).click();
+  await work.getByLabel("Версия файла").selectOption(sourceId);
+  await expect(work.getByText("a".repeat(64), { exact: true })).toBeVisible();
+  await work.getByLabel("Версия файла").selectOption("");
+  await work
+    .getByRole("textbox", { name: "Задача для выполнения" })
+    .fill("Сделай контрольный отчёт");
+  await work.getByRole("button", { name: "Создать файлы", exact: true }).click();
+  await work.getByText("Gmail · Установить или снять звезду", { exact: true }).click();
+  await work.getByLabel("Идентификатор письма").fill("fixture_message");
+  await work.getByRole("button", { name: "Предпросмотр изменения" }).click();
+  const confirm = work.getByRole("button", { name: "Подтвердить изменение" });
+  await expect(confirm).toBeEnabled();
+  await work.getByRole("button", { name: "Принять результат", exact: true }).click();
+  await expect(confirm).toBeDisabled();
+  await page.reload();
+  await work.getByText("Gmail · Установить или снять звезду", { exact: true }).click();
+  await expect(
+    work.getByText("Версия результата изменилась. Нужен новый предпросмотр.")
+  ).toBeVisible();
+  await expect(confirm).toBeDisabled();
+});

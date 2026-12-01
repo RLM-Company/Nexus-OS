@@ -31,6 +31,12 @@ import {
 import { DrivePayloadCipher } from "../src/cloud-storage/google-drive-payload-cipher.js";
 import { googleDrivePrivacyAdapter } from "../src/cloud-storage/google-drive-privacy.js";
 import { OwnerPrivacyCoordinator } from "../src/account-settings/privacy/coordinator.js";
+import {
+  configuredOAuthProviders,
+  serviceWriteScope
+} from "../src/integrations/oauth-providers.js";
+import { ServiceAccounts } from "../src/integrations/oauth-runtime.js";
+import { ServiceAccountStore, ServiceGrantCipher } from "../src/integrations/oauth-store.js";
 import { createArchive } from "../src/account-settings/privacy/archive.js";
 
 const { buildOfficeDocument } = createRequire(import.meta.url)(
@@ -904,6 +910,55 @@ describe("complete Drive snapshots and restore", () => {
       const policy = new PolicyStore(db.sqlite);
       const emergency = new EmergencyStopStore(db.sqlite);
       const account = new AccountStore(db.sqlite);
+      const profile = policy.ensureProfile(destination.id)!;
+      policy.updateProfile({
+        projectId: destination.id,
+        expectedVersion: profile.version,
+        baseLevel: "A2",
+        overrides: []
+      });
+      const mailProviders = configuredOAuthProviders(origin, {
+        KOSMORA_INTEGRATION_GOOGLE_CLIENT_ID: "fixture-mail-client",
+        KOSMORA_INTEGRATION_GOOGLE_CLIENT_SECRET: "fixture-mail-secret"
+      });
+      let starred = false;
+      let mailWrites = 0;
+      let mailReads = 0;
+      const mailRequest = vi.fn<typeof fetch>((url, init) => {
+        if (url === mailProviders[0]!.token)
+          return Promise.resolve(
+            Response.json({
+              access_token: "fixture-mail-access",
+              refresh_token: "fixture-mail-refresh",
+              expires_in: 3600,
+              token_type: "Bearer",
+              scope: serviceWriteScope("gmail")
+            })
+          );
+        expect(url).toBeInstanceOf(URL);
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-mail-access");
+        const target = url as URL;
+        expect(target.hostname).toBe("gmail.googleapis.com");
+        if (target.pathname === "/gmail/v1/users/me/messages/fixture_mail/modify") {
+          expect(init?.method).toBe("POST");
+          expect(init?.body).toBe('{"addLabelIds":["STARRED"]}');
+          starred = true;
+          mailWrites++;
+        } else {
+          expect(target.pathname).toBe("/gmail/v1/users/me/messages/fixture_mail");
+          expect(init?.method).toBeUndefined();
+          mailReads++;
+        }
+        return Promise.resolve(
+          Response.json({ id: "fixture_mail", labelIds: starred ? ["STARRED"] : [] })
+        );
+      });
+      const serviceAccounts = new ServiceAccounts(
+        new ServiceAccountStore(db.sqlite, new ServiceGrantCipher(new Uint8Array(32).fill(5))),
+        mailProviders,
+        origin,
+        mailRequest
+      );
       const coordinator = new ManagerWorkCoordinator({
         store: works,
         projects,
@@ -918,6 +973,7 @@ describe("complete Drive snapshots and restore", () => {
         database: db,
         projectStore: projects,
         googleDrive: runtime,
+        serviceAccounts,
         managerWorkStore: works,
         managerWorkCoordinator: coordinator,
         policyStore: policy,
@@ -1000,28 +1056,6 @@ describe("complete Drive snapshots and restore", () => {
 
         expect(projects.getMaterialsForRun(accepted.run_id, owner)).toMatchObject(snapshot);
 
-        const pending = await preview(archive.id);
-        await post("/disconnect");
-        const afterRevoke = google.urls.length;
-        expect(
-          (
-            await post(`/backups/${archive.id}/restore`, {
-              token: pending.token,
-              operation_id: randomUUID()
-            })
-          ).json()
-        ).toEqual({ error: { code: "DRIVE_AUTH_REQUIRED" } });
-        expect(google.urls).toHaveLength(afterRevoke);
-        expect((await foreignApp.inject({ url: base })).json()).toMatchObject({
-          state: "connected"
-        });
-        expect((await app.inject({ url: materials })).json()).toMatchObject({ version: 2 });
-
-        const refused = await send("/work", { ...input, client_request_id: randomUUID() });
-        expect(refused.json()).toEqual({ error: "DRIVE_AUTH_REQUIRED" });
-        expect((await send("/work", input)).json()).toMatchObject({ id });
-        expect(google.urls).toHaveLength(afterRevoke);
-
         const changed = await consumer.inject({
           method: "PUT",
           url: materials,
@@ -1042,6 +1076,83 @@ describe("complete Drive snapshots and restore", () => {
           expect(content).toContain(selected.name);
           expect(content).not.toContain("replacement-version");
         }
+        const loaded = await consumer.inject({ url: path + "/work/" + id });
+        const ready = loaded.json<ManagerWork>();
+        expect(ready.status, loaded.body).toBe("completed");
+        expect(ready.materials?.drive_source).toMatchObject(source!);
+
+        const gmail = "/integrations/accounts/gmail";
+        const consent = (await send(gmail + "/connect", { access: "write" })).json<{
+          state: string;
+          proof: string;
+          authorization_url: string;
+        }>();
+        expect(new URL(consent.authorization_url).searchParams.get("scope")).toBe(
+          serviceWriteScope("gmail")
+        );
+        expect(
+          (
+            await send("/integrations/accounts/finish", {
+              state: consent.state,
+              proof: consent.proof,
+              code: "fixture-mail-code"
+            })
+          ).statusCode
+        ).toBe(200);
+        const binding = { id, version: ready.version };
+        const proposed = await send(gmail + "/writes/preview", {
+          request_id: randomUUID(),
+          arguments: { target_id: "fixture_mail", value: true, work_result: binding }
+        });
+        expect(proposed.statusCode, proposed.body).toBe(200);
+        expect(mailWrites).toBe(0);
+        const receipt = proposed.json<{ operation_id: string; argument_version: number }>();
+        const operation = gmail + "/writes/" + receipt.operation_id;
+        const confirmed = await send(operation + "/confirm", {
+          argument_version: receipt.argument_version
+        });
+        expect(confirmed.json()).toMatchObject({
+          operation_id: receipt.operation_id,
+          status: "completed",
+          readback: { value: true },
+          arguments: { work_result: binding }
+        });
+        const savedReceipt = await consumer.inject({ url: path + operation });
+        expect(savedReceipt.json()).toEqual(confirmed.json());
+        expect(
+          (
+            await send(operation + "/confirm", {
+              argument_version: receipt.argument_version
+            })
+          ).json()
+        ).toEqual(confirmed.json());
+        expect(mailWrites).toBe(1);
+        expect(mailReads).toBe(3);
+
+        const pending = await preview(archive.id);
+        await post("/disconnect");
+        expect((await consumer.inject({ url: path + "/work/drive-materials" })).json()).toEqual({
+          items: []
+        });
+        const afterRevoke = google.urls.length;
+        expect(
+          (
+            await post(`/backups/${archive.id}/restore`, {
+              token: pending.token,
+              operation_id: randomUUID()
+            })
+          ).json()
+        ).toEqual({ error: { code: "DRIVE_AUTH_REQUIRED" } });
+        expect(google.urls).toHaveLength(afterRevoke);
+        expect((await foreignApp.inject({ url: base })).json()).toMatchObject({
+          state: "connected"
+        });
+        expect((await app.inject({ url: materials })).json()).toMatchObject({ version: 3 });
+
+        const refused = await send("/work", { ...input, client_request_id: randomUUID() });
+        expect(refused.json()).toEqual({ error: "DRIVE_AUTH_REQUIRED" });
+        expect((await send("/work", input)).json()).toMatchObject({ id });
+        expect(google.urls).toHaveLength(afterRevoke);
       } finally {
         await coordinator.stop();
         await consumer.close();
