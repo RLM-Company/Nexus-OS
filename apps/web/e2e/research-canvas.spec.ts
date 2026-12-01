@@ -329,6 +329,9 @@ test("shows Research evidence and excludes a source using the existing project A
     receipts: [
       {
         title: "Архив предложений",
+        source_id: "S1",
+        excerpt_id: "E1",
+        content_digest: "c".repeat(64),
         url: "https://example.org/archive",
         quote: "Итого 19 700, кроме доставки.",
         claim: "Доставка оплачивается отдельно.",
@@ -338,13 +341,29 @@ test("shows Research evidence and excludes a source using the existing project A
       }
     ]
   };
+  const unavailableUrl = "https://example.org/missing-archive";
+  const missingSource = {
+    ...saved.sources[0]!,
+    title: "Удалённый архив",
+    url: unavailableUrl,
+    status: "unavailable",
+    passages: [],
+    failure_reason: "HTTP_404"
+  };
+  saved.sources.push(missingSource);
   await routes(page, [saved], (route) => route.fulfill({ body: report }));
+  const unavailable = page.getByRole("listitem").filter({ hasText: unavailableUrl });
+  await expect(unavailable).toContainText("Недоступен");
+  await expect(unavailable).toContainText("HTTP 404");
+  await expect(unavailable.locator("time")).toHaveAttribute("datetime", timestamp);
+  await expect(unavailable.getByRole("link")).toHaveAttribute("href", unavailableUrl);
   const receipts = page.getByText("Квитанции источников", { exact: true });
   await receipts.click();
   const archive = page.getByRole("link", { name: "Архив предложений" });
   await expect(archive).toHaveAttribute("href", "https://example.org/archive");
   await expect(page.getByText("Итого 19 700, кроме доставки.", { exact: true })).toBeVisible();
   await expect(page.getByText("a".repeat(64), { exact: true })).toBeVisible();
+  await expect(page.getByText("c".repeat(64), { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Исключить из новых исследований" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Источник исключён" })).toBeVisible();
   const readback = await request.get(`/api/v1/projects/${projectId}/sources/exclusions`);

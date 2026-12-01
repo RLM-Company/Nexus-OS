@@ -118,6 +118,30 @@ MockProviderAdapter.prototype.stream = async function* (request, signal) {
     };
     return;
   }
+  if (request.task_type === "research_synthesis" && prompt?.content.includes(researchQuestion)) {
+    const hasSnapshot = prompt.content.includes(researchEvidence);
+    yield {
+      type: "text.delta",
+      delta: JSON.stringify({
+        summary: [
+          {
+            text: "Код архива указан в реестре станции.",
+            citations: [{ source_id: hasSnapshot ? "S1" : "S9", excerpt_id: "E1" }]
+          }
+        ],
+        disagreements: [],
+        gaps: []
+      })
+    };
+    yield {
+      type: "response.completed",
+      provider: this.id,
+      model: this.modelId,
+      finishReason: "stop",
+      usage: { inputTokens: 90, outputTokens: 35 }
+    };
+    return;
+  }
   if (prompt?.content === "Назови код из отчёта в материалах проекта.") {
     const reportAttached = request.messages.some(
       (message) =>

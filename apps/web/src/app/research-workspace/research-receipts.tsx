@@ -80,6 +80,9 @@ export function ResearchReceipts({
       <ul>
         {receipts.map((receipt, index) => (
           <li key={index}>
+            <code>
+              {receipt.source_id}:{receipt.excerpt_id}
+            </code>{" "}
             <a href={receipt.url} target="_blank" rel="noopener noreferrer">
               {receipt.title}
             </a>
@@ -88,6 +91,11 @@ export function ResearchReceipts({
             <p>
               Проверено <time dateTime={receipt.checked_at}>{receipt.checked_at}</time>
             </p>
+            {receipt.content_digest && (
+              <p>
+                SHA-256 снимка <code>{receipt.content_digest}</code>
+              </p>
+            )}
             <p>
               SHA-256 выдержки <code>{receipt.excerpt_sha256}</code>
             </p>

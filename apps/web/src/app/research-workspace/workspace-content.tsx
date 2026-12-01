@@ -16,6 +16,7 @@ type Source = ResearchSourceSnapshot & {
   duplicate_of?: string;
   project_source_id?: string;
   origin?: ResearchSource["origin"];
+  failure_reason?: ResearchSource["failure_reason"];
 };
 type Citation = { source_id: string; excerpt_id: string };
 type Claim = { text: string; citations: Citation[] };
@@ -70,6 +71,25 @@ const sourceStatuses: Record<Source["status"], string> = {
   network_denied: "Заблокирован сетевой границей",
   unavailable: "Недоступен"
 };
+
+const sourceFailureLabels: Record<
+  Exclude<NonNullable<Source["failure_reason"]>, `HTTP_${number}`>,
+  string
+> = {
+  ROBOTS_DENIED: "Доступ запрещён правилами чтения сайта",
+  NETWORK_DENIED: "Адрес вне разрешённой сетевой зоны",
+  SOURCE_TEMPORARY: "Временная ошибка после повторных попыток",
+  SOURCE_UNREACHABLE: "Не удалось подключиться к источнику",
+  SOURCE_TOO_LARGE: "Превышен допустимый размер ответа",
+  SOURCE_UNSUPPORTED_FORMAT: "Формат ответа не поддерживается",
+  NO_RELEVANT_EXCERPTS: "Подходящих выдержек в полученном тексте нет"
+};
+
+function sourceFailureLabel(reason: NonNullable<Source["failure_reason"]>) {
+  if (reason in sourceFailureLabels)
+    return sourceFailureLabels[reason as keyof typeof sourceFailureLabels];
+  return reason.replace(/^HTTP_/, "HTTP ");
+}
 
 async function api<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...options, cache: "no-store" });
@@ -678,13 +698,23 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                     <a href={source.url} rel="noopener noreferrer" target="_blank">
                       {source.title}
                     </a>
+                    <small className={styles.sourceMetadata}>{source.url}</small>
                     <small>
                       {sourceStatuses[source.status]}
                       {source.duplicate_of && ` · совпадает со снимком ${source.duplicate_of}`}
-                      {source.content_digest &&
-                        ` · SHA-256 ${source.content_digest.slice(0, 12)}…`}{" "}
-                      · {new Date(source.checked_at).toLocaleString("ru")}
+                      {" · "}
+                      <time dateTime={source.checked_at}>
+                        {new Date(source.checked_at).toLocaleString("ru")}
+                      </time>
                     </small>
+                    {source.failure_reason && (
+                      <small>{sourceFailureLabel(source.failure_reason)}</small>
+                    )}
+                    {source.content_digest && (
+                      <small className={styles.sourceMetadata}>
+                        SHA-256 снимка <code>{source.content_digest}</code>
+                      </small>
+                    )}
                     {current.status === "completed" && source.status === "read" && (
                       <ResearchSourceOriginControl
                         sourceId={`S${index + 1}`}

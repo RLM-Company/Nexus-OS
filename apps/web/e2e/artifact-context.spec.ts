@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
 async function fixture(request: APIRequestContext) {
@@ -66,6 +67,156 @@ test("saves a completed Deep Research report and uses its evidence in project ch
   const events = await stream.text();
   expect(events).toContain("Код из отчёта: SELENE-047.");
   expect(events).toContain("event: run.completed");
+});
+
+test("downloads the saved Research snapshot and sees its exact input receipt after accepting Work", async ({
+  page,
+  request
+}) => {
+  test.setTimeout(75_000);
+  const { project, base } = await fixture(request);
+  expect(
+    (
+      await request.put(base + "/autonomy-profile", {
+        data: { base_level: "A2", overrides: [], expected_version: 1 }
+      })
+    ).status()
+  ).toBe(200);
+  const question = "Какой код указан в архиве лунной станции?";
+  const started = await request.post("/api/v1/research", {
+    data: {
+      project_id: project,
+      question,
+      synthesize: true,
+      client_request_id: randomUUID()
+    }
+  });
+  expect(started.status(), await started.text()).toBe(201);
+  const { id } = (await started.json()) as { id: string };
+  const path = "/api/v1/research/" + id;
+  await expect
+    .poll(async () => ((await (await request.get(path)).json()) as { status: string }).status)
+    .toBe("completed");
+  const saved = (await (await request.get(path)).json()) as {
+    receipts: {
+      source_id: string;
+      excerpt_id: string;
+      url: string;
+      quote: string;
+      excerpt_sha256: string;
+    }[];
+  };
+  const receipt = saved.receipts[0]!;
+  expect(receipt.url).toBe("https://example.org/lunar-station-archive");
+  expect(receipt.quote).toContain("SELENE-047");
+  const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+  expect(sha256(receipt.quote)).toBe(receipt.excerpt_sha256);
+
+  await page.goto("/research-workspace?run_id=" + id);
+  const citation = receipt.source_id + ":" + receipt.excerpt_id;
+  await page.getByRole("link", { name: `[${citation}]`, exact: true }).click();
+  const anchor = "research-" + id + "-" + receipt.source_id + "-" + receipt.excerpt_id;
+  await expect(page.locator("#" + anchor)).toContainText(receipt.quote);
+  await page.reload();
+  await expect(page.locator("#" + anchor)).toContainText(receipt.quote);
+  let markdown = "";
+  for (const [label, format] of [
+    ["Markdown ↓", "md"],
+    ["HTML ↓", "html"]
+  ] as const) {
+    const downloaded = page.waitForEvent("download");
+    await page.getByRole("link", { name: label, exact: true }).click();
+    const file = await downloaded;
+    const content = await readFile(await file.path(), "utf8");
+    const exported = await request.get(path + "/export/" + format);
+    expect(exported.headers().etag).toBe('"' + sha256(content) + '"');
+    expect(content).toContain(receipt.url);
+    expect(content).toContain(receipt.quote);
+    expect(content).toContain(receipt.excerpt_sha256);
+    if (format === "md") markdown = content;
+  }
+
+  await page.goto(`/?project=${project}&view=context`);
+  const panel = page.getByRole("tabpanel", { name: "Контекст проекта" });
+  const picker = panel.getByRole("region", { name: "Сохранённые источники проекта" });
+  await picker.getByLabel("Сохранённый источник").selectOption("research:" + id);
+  const previewResponse = page.waitForResponse((response) =>
+    response.url().endsWith(base + "/materials/artifacts/preview")
+  );
+  await picker.getByRole("button", { name: "Подготовить снимок", exact: true }).click();
+  const preview = (await (await previewResponse).json()) as {
+    attachment: { name: string; content: string };
+    attachment_sha256: string;
+    source: { id: string; version: number; sha256: string };
+  };
+  expect(preview.source).toMatchObject({ id, version: 1, sha256: sha256(markdown) });
+  expect(preview.attachment.content.endsWith(markdown)).toBe(true);
+  expect(preview.attachment_sha256).toBe(sha256(preview.attachment.content));
+  await picker.getByRole("button", { name: "Добавить снимок в материалы", exact: true }).click();
+  const savedMaterials = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(base + "/materials") && response.request().method() === "PUT"
+  );
+  await panel.getByRole("button", { name: "Сохранить материалы", exact: true }).click();
+  const materials = (await (await savedMaterials).json()) as {
+    version: number;
+    attachments: unknown[];
+  };
+  expect(materials.attachments).toEqual([preview.attachment]);
+
+  const marked = await request.put(path + "/source-origin", {
+    data: { source_index: 0, role: "primary", note: "Публикация реестра станции" }
+  });
+  expect(marked.status()).toBe(200);
+  const stale = await request.post(base + "/materials/artifacts/preview", {
+    data: {
+      source: { kind: "research", id, version: 1, sha256: preview.source.sha256 },
+      selection: { kind: "full" }
+    }
+  });
+  expect(stale.status()).toBe(409);
+
+  const created = await request.post(base + "/work", {
+    data: {
+      client_request_id: randomUUID(),
+      goal: "Create result.md with a short complete report",
+      worker_role: "analyst",
+      max_model_requests: 3,
+      max_input_tokens: 32000,
+      max_output_tokens: 6000
+    }
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const work = (await created.json()) as {
+    id: string;
+    materials: { version: number; attachments: unknown[] };
+  };
+  expect(work.materials).toMatchObject({
+    version: materials.version,
+    attachments: [preview.attachment]
+  });
+  await expect
+    .poll(
+      async () =>
+        ((await (await request.get(base + "/work/" + work.id)).json()) as { status: string })
+          .status,
+      { timeout: 20000 }
+    )
+    .toBe("completed");
+  await page.goto(`/?project=${project}&view=plan`);
+  const manager = page.getByRole("region", { name: "Выполнение задачи Manager", exact: true });
+  await manager.getByRole("button", { name: "Принять результат", exact: true }).click();
+  await expect(
+    manager.getByRole("status").filter({ hasText: "Результат принят владельцем" })
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    manager.getByRole("status").filter({ hasText: "Результат принят владельцем" })
+  ).toBeVisible();
+  const workSources = manager.getByRole("region", { name: "Источники запуска" });
+  await expect(workSources).toContainText(preview.attachment.name);
+  await expect(workSources).toContainText(preview.attachment_sha256);
+  await expect(workSources).toContainText("версия " + materials.version);
 });
 
 test("stages reviewed Canvas evidence separately from saved project materials and recovers a lost save response", async ({
