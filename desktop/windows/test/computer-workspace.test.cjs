@@ -466,13 +466,15 @@ test("replacing the selected directory with a new ordinary directory revokes the
 
 test("revokes the root when distinct filesystem IDs round to the same Number", async (t) => {
   const f = fixture(t);
-  const root = fs.realpathSync(f.root);
+  const root = fs.realpathSync.native(f.root);
   const lstatSync = fs.lstatSync;
   const firstInode = 1n << 54n;
   let inode = firstInode;
   t.mock.method(fs, "lstatSync", (candidate, options) => {
     const stat = lstatSync(candidate, options);
-    if (candidate === root) stat.ino = options?.bigint ? inode : Number(inode);
+    if (path.relative(root, candidate) === "") {
+      stat.ino = options?.bigint ? inode : Number(inode);
+    }
     return stat;
   });
 
