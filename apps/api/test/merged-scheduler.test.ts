@@ -192,7 +192,7 @@ async function fixture() {
   };
 }
 
-async function createScheduleTrigger(
+function createScheduleTrigger(
   automationStore: AutomationStore,
   owner: string,
   projectId: string,
@@ -218,13 +218,7 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
   it("runs dependent task chain end-to-end without repeating steps", async () => {
     const { automationStore, owner, project, scheduler, definition } = await fixture();
 
-    await createScheduleTrigger(
-      automationStore,
-      owner,
-      project.id,
-      definition.id,
-      "sched-dependent-1"
-    );
+    createScheduleTrigger(automationStore, owner, project.id, definition.id, "sched-dependent-1");
     scheduler.tick();
     const runs = automationStore.listRuns(owner, project.id);
     expect(runs.length).toBe(1);
@@ -239,9 +233,7 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
     expect(dag!.nodes.find((n) => n.id === "review")?.depends_on).toContain("draft");
   });
 
-  it("supports arbitration conflict with losing instruction preserved", async () => {
-    const { stars, owner } = await fixture();
-
+  it("supports arbitration conflict with losing instruction preserved", () => {
     // Create a stars mission
     const mission = createStarsMission({
       id: "mission-1",
@@ -294,9 +286,9 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
   });
 
   it("restart recovers leases without repeating completed steps", async () => {
-    const { automationStore, owner, project, scheduler, definition } = await fixture();
+    const { automationStore, owner, project, definition } = await fixture();
 
-    const trigger = await createScheduleTrigger(
+    const trigger = createScheduleTrigger(
       automationStore,
       owner,
       project.id,
@@ -322,7 +314,7 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
     expect(expired.lease_expires_at).toBe(new Date(0).toISOString());
 
     // Recover expired leases - should find and reset the expired lease
-    const recovered = automationStore.recoverExpiredLeases(owner, "system");
+    automationStore.recoverExpiredLeases(owner, "system");
     // The recovered run goes back to queued
     const afterRecovery = automationStore.getRun(owner, runs[0]!.id)!;
     expect(afterRecovery.status).toBe("queued");
@@ -330,9 +322,9 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
   });
 
   it("cancel without repeating action", async () => {
-    const { automationStore, owner, project, scheduler, definition } = await fixture();
+    const { automationStore, owner, project, definition } = await fixture();
 
-    const trigger = await createScheduleTrigger(
+    const trigger = createScheduleTrigger(
       automationStore,
       owner,
       project.id,
@@ -357,9 +349,9 @@ describe("Merged scheduler: dependencies, arbitration, replacement, restart, can
   });
 
   it("executor replacement transfers lease and keeps one active execution", async () => {
-    const { automationStore, owner, project, scheduler, definition } = await fixture();
+    const { automationStore, owner, project, definition } = await fixture();
 
-    const trigger = await createScheduleTrigger(
+    const trigger = createScheduleTrigger(
       automationStore,
       owner,
       project.id,
