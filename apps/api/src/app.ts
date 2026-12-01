@@ -36,6 +36,7 @@ import {
   AgentInstanceSchema,
   AgentStudioDecisionEventListResponseSchema,
   ApiErrorSchema,
+  EntityIdSchema,
   ActivateEmergencyStopRequestSchema,
   ActivateAgentTeamRequestSchema,
   ActivateAgentTeamResponseSchema,
@@ -178,7 +179,7 @@ import {
   type ModelGateway,
   type ModelGatewayStreamEvent
 } from "@cosmora/model-gateway";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import {
@@ -527,7 +528,7 @@ const sendAgentStudioMutationError = (
 };
 
 const acceptedResponse = (
-  accepted: NonNullable<ReturnType<ProjectStore["createMessage"]>>
+  accepted: NonNullable<ReturnType<ProjectStore["findByClientMessageId"]>>
 ): MessageAcceptedResponse => ({
   project: accepted.project,
   chat_id: accepted.chatId,
@@ -956,6 +957,24 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         timestamp: new Date().toISOString()
       };
       return reply.status(database === "ok" ? 200 : 503).send(response);
+    }
+  );
+
+  app.get(
+    "/api/v1/ui/composer-draft-scope",
+    { schema: { response: { 200: Type.Object({ scope: Type.String() }) } } },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      const identity = identityFor(request);
+      return {
+        scope:
+          identity.assurance === "local" &&
+          identity.owner_id === LOCAL_DEVELOPMENT_IDENTITY.owner_id
+            ? "local"
+            : createHash("sha256")
+                .update("kosmora-browser-draft:" + identity.owner_id)
+                .digest("hex")
+      };
     }
   );
 
@@ -3307,6 +3326,32 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
             .status(404)
             .send(errorBody(request.id, "PROJECT_NOT_FOUND", "Project not found"));
         return { project };
+      }
+    );
+
+    app.get(
+      "/api/v1/projects/:projectId/send-receipts/:clientMessageId",
+      {
+        schema: {
+          params: Type.Object({
+            projectId: Type.String({ minLength: 1, maxLength: 128 }),
+            clientMessageId: EntityIdSchema
+          }),
+          response: { 200: MessageAcceptedResponseSchema, 404: ApiErrorSchema }
+        }
+      },
+      async (request, reply) => {
+        reply.header("Cache-Control", "no-store");
+        const receipt = store.findByClientMessageId(
+          request.params.clientMessageId,
+          identityFor(request).owner_id
+        );
+        if (!receipt || receipt.project.id !== request.params.projectId) {
+          return reply
+            .status(404)
+            .send(errorBody(request.id, "CHAT_SEND_RECEIPT_NOT_FOUND", "Send receipt not found"));
+        }
+        return acceptedResponse(receipt);
       }
     );
 

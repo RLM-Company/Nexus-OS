@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  browserComposerDraftKey,
   clearComposerDraft,
   captureComposerDraft,
   clearComposerDraftIfUnchanged,
@@ -202,4 +203,24 @@ describe("draft actions share the canonical material lifecycle", () => {
     expect(recovered).not.toHaveProperty("actions");
     expect(recovered.notice).toContain("действия");
   });
+});
+
+it("keeps shared browser drafts in the verified account and chat namespace", () => {
+  const browser = new MemoryStorage();
+  const alice = "a".repeat(64);
+  const bob = "b".repeat(64);
+  const base = DRAFT_PREFIX + "new-chat";
+  saveComposerDraft(browser, base, "unscoped", []);
+  expect(browserComposerDraftKey(base, null)).toBeNull();
+  expect(browserComposerDraftKey(base, "untrusted")).toBeNull();
+  expect(readComposerDraft(browser, browserComposerDraftKey(base, "local")!).text).toBe("unscoped");
+  const a = browserComposerDraftKey(base, alice)!;
+  const b = browserComposerDraftKey(base, bob)!;
+  const named = browserComposerDraftKey(key, alice)!;
+  saveComposerDraft(browser, a, "first owner", files);
+  saveComposerDraft(browser, b, "second owner", []);
+  saveComposerDraft(browser, named, "other chat", []);
+  expect(readComposerDraft(browser, a)).toMatchObject({ text: "first owner", files });
+  expect(readComposerDraft(browser, b)).toMatchObject({ text: "second owner", files: [] });
+  expect(readComposerDraft(browser, named).text).toBe("other chat");
 });

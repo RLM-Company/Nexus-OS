@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  createContinuityBackup,
+  restoreContinuityBackup,
+  verifyContinuityBackup
+} from "../continuity-backup.mjs";
+
+const name = (path) => new URL(`../../../packages/db/migrations/${path}`, import.meta.url);
+const cli = fileURLToPath(new URL("../continuity-backup.mjs", import.meta.url));
+const exec = (...args) => {
+  const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf-8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+};
+const fixture = (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kosmora-continuity-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const database = join(root, "live.db");
+  const artifacts = join(root, "artifact-source");
+  const parent = join(root, "output");
+  mkdirSync(parent);
+  mkdirSync(join(artifacts, "docs"), { recursive: true });
+  mkdirSync(join(artifacts, "preserved-empty-directory"));
+  const html = Buffer.from("<!doctype html><html><body>Verified artifact</body></html>", "utf-8");
+  writeFileSync(join(artifacts, "docs", "result.html"), html);
+  const db = new DatabaseSync(database);
+  try {
+    db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+    for (const migration of [
+      "0001_complex_wendigo.sql",
+      "0019_manager_work.sql",
+      "0026_work_runtime.sql"
+    ])
+      db.exec(readFileSync(name(migration), "utf-8"));
+    db.exec(`
+      PRAGMA user_version = 17;
+      CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash TEXT NOT NULL, created_at INTEGER);
+      INSERT INTO __drizzle_migrations VALUES (1, 'migration-fixture', 100);
+      INSERT INTO projects VALUES ('project-1', 'owner-1', 'Continuity', 'ACTIVE', 'now', 'now');
+      INSERT INTO manager_work VALUES ('work-1', 'project-1', 'owner-1', 'request-1', 2, '{"status":"finished"}');
+    `);
+    db.prepare(
+      "INSERT INTO work_artifact_versions VALUES ('artifact-1', 'project-1', 'work-1', 'result.html', 1, ?, ?, ?, 1, 'now')"
+    ).run(html.toString("utf-8"), createHash("sha256").update(html).digest("hex"), html.length);
+  } finally {
+    db.close();
+  }
+  return { database, artifacts, parent, offline: true, html };
+};
+
+test("CLI creates, verifies and restores to a new path with real Kosmora project, task and files", async (t) => {
+  const f = fixture(t);
+  const bundle = exec("create", "--offline", f.database, f.artifacts, f.parent);
+  assert.equal(exec("verify", bundle), "Continuity bundle verified");
+  const { manifest } = await verifyContinuityBackup(bundle);
+  assert.equal(manifest.version, 1);
+  assert.equal(manifest.schema.sqlite_user_version, 17);
+  assert.equal(manifest.schema.latest_migration.hash, "migration-fixture");
+  assert.equal(manifest.requirements.encrypted_features_may_require_original_external_keys, true);
+  const updated = new DatabaseSync(f.database);
+  updated.exec("UPDATE projects SET title = 'After snapshot'");
+  updated.close();
+  writeFileSync(join(f.artifacts, "docs", "result.html"), "After snapshot");
+  const restored = exec("restore", bundle, f.parent);
+  const output = join(restored, "cosmora.db");
+  assert.notEqual(output, f.database);
+  const db = new DatabaseSync(output, { readOnly: true });
+  try {
+    const row = db
+      .prepare(
+        `SELECT p.title, p.owner_id, w.state_json, a.content, a.sha256
+      FROM projects p JOIN manager_work w ON w.project_id = p.id
+      JOIN work_artifact_versions a ON a.work_id = w.id`
+      )
+      .get();
+    assert.equal(row.title, "Continuity");
+    assert.equal(row.owner_id, "owner-1");
+    assert.equal(JSON.parse(row.state_json).status, "finished");
+    const file = join(restored, "artifacts", "docs", "result.html");
+    const restoredBytes = readFileSync(file);
+    assert.deepEqual(restoredBytes, f.html);
+    assert.match(restoredBytes.toString("utf-8"), /<body>Verified artifact<\/body>/u);
+    assert.equal(row.content, restoredBytes.toString("utf-8"));
+    assert.equal(row.sha256, createHash("sha256").update(restoredBytes).digest("hex"));
+    assert.ok(existsSync(join(restored, "artifacts", "preserved-empty-directory")));
+    assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+    assert.ok(existsSync(join(restored, "restore-complete.json")));
+    if (process.platform !== "win32") {
+      assert.equal(statSync(restored).mode & 0o777, 0o700);
+      assert.equal(statSync(file).mode & 0o777, 0o600);
+      assert.equal(statSync(output).mode & 0o777, 0o600);
+    }
+  } finally {
+    db.close();
+  }
+  assert.equal(readFileSync(join(f.artifacts, "docs", "result.html"), "utf-8"), "After snapshot");
+});
+
+test("creation refuses non-offline mode, overlapping roots and unfinished files", async (t) => {
+  const f = fixture(t);
+  await assert.rejects(createContinuityBackup({ ...f, offline: false }), /Stop all local writers/u);
+  await assert.rejects(createContinuityBackup({ ...f, parent: f.artifacts }), /separate SQLite/u);
+  writeFileSync(join(f.artifacts, "docs", "unfinished.partial"), "");
+  await assert.rejects(createContinuityBackup(f), /unfinished file/u);
+  assert.deepEqual(readdirSync(f.parent), []);
+});
+
+test("tampered file or manifest traversal fails before publishing any restore", async (t) => {
+  const f = fixture(t);
+  const { directory, manifestPath } = await createContinuityBackup(f);
+  const index = readFileSync(manifestPath, "utf-8");
+  const manifest = JSON.parse(index);
+  manifest.artifacts[0].key = "../unintended";
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  await assert.rejects(
+    restoreContinuityBackup({ bundle: directory, parent: f.parent }),
+    /inventory mismatch/u
+  );
+  writeFileSync(manifestPath, index);
+  writeFileSync(
+    join(directory, "artifacts", "docs", "result.html"),
+    Buffer.alloc(f.html.length, 0x41)
+  );
+  await assert.rejects(
+    restoreContinuityBackup({ bundle: directory, parent: f.parent }),
+    /checksum mismatch/u
+  );
+  assert.deepEqual(readdirSync(f.parent), [directory.split(/[/\\]/u).at(-1)]);
+});
+
+test(
+  "symlinks and extra artifacts cannot be added to a verified bundle",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const f = fixture(t);
+    const sourceLink = join(f.artifacts, "link");
+    symlinkSync(f.database, sourceLink);
+    await assert.rejects(createContinuityBackup(f), /symlink/u);
+    rmSync(sourceLink);
+    const { directory } = await createContinuityBackup(f);
+    const nested = join(directory, "artifacts");
+    symlinkSync(f.database, join(nested, "link"));
+    await assert.rejects(verifyContinuityBackup(directory), /symlink/u);
+    rmSync(join(nested, "link"));
+    writeFileSync(join(nested, "extra"), "unlisted");
+    await assert.rejects(verifyContinuityBackup(directory), /inventory mismatch/u);
+  }
+);

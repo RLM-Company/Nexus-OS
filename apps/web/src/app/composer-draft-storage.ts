@@ -14,6 +14,15 @@ function validActions(value: unknown): value is KosmoraComposerActionsValue {
 
 export const DRAFT_PREFIX = "cosmora:composer-draft:";
 const MATERIAL_PREFIX = "cosmora:composer-materials:";
+
+/** Old browser keys are only readable in the explicit single-owner local profile. */
+export function browserComposerDraftKey(base: string, scope: string | null): string | null {
+  if (!scope || !base.startsWith(DRAFT_PREFIX)) return null;
+  if (scope === "local") return base;
+  return /^[a-f0-9]{64}$/u.test(scope)
+    ? DRAFT_PREFIX + "owner:" + scope + ":" + base.slice(DRAFT_PREFIX.length)
+    : null;
+}
 export const DRAFT_LIMITS = {
   entries: 20,
   characters: 4_000_000,
