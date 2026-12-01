@@ -59,20 +59,29 @@ export function registerDocumentLibraryRoutes(
     },
     (request, reply) => {
       try {
-        // Accept both Buffer and Uint8Array bodies. fflate's unzipSync returns
-        // Uint8Array, which Buffer.isBuffer() rejects; normalise to Buffer here.
-        // ArrayBuffer.isView() works across V8 realms (app.inject / fetch),
-        // unlike instanceof / Object.prototype.toString checks.
+        // Accept Buffer, Uint8Array, string, or any array-like body. fflate's
+        // unzipSync returns Uint8Array, which Buffer.isBuffer() rejects;
+        // normalise to Buffer here. ArrayBuffer.isView() works across V8
+        // realms (app.inject / fetch), unlike instanceof checks.
         let body: Buffer;
         if (Buffer.isBuffer(request.body)) {
           body = request.body;
         } else if (ArrayBuffer.isView(request.body)) {
           const view = request.body as {
-            buffer: ArrayBufferLike;
-            byteOffset: number;
+            buffer?: ArrayBufferLike;
+            byteOffset?: number;
             byteLength: number;
+            [index: number]: unknown;
           };
-          body = Buffer.from(view.buffer, view.byteOffset, view.byteLength);
+          if (view.buffer) {
+            body = Buffer.from(view.buffer, view.byteOffset ?? 0, view.byteLength);
+          } else {
+            const bytes = new Uint8Array(view.byteLength);
+            for (let i = 0; i < view.byteLength; i++) bytes[i] = Number(view[i] ?? 0);
+            body = Buffer.from(bytes);
+          }
+        } else if (typeof request.body === "string") {
+          body = Buffer.from(request.body, "utf8");
         } else {
           return reply.code(415).send({ error: { code: "INVALID_FILE" } });
         }
