@@ -103,7 +103,7 @@ export function registerMeetingRoutes({
   const base = "/api/v1/meetings";
   app.addHook("preHandler", (request, reply, done) => {
     const route = request.routeOptions.url;
-    if (route === base || route.startsWith(base + "/")) {
+    if (route === base || route?.startsWith(base + "/")) {
       reply.header("cache-control", "private, no-store");
       if (!ownerActive(identityFor(request).owner_id)) {
         void reply.code(423).send({ error: { code: "OWNER_DATA_FENCED" } });

@@ -105,9 +105,9 @@ describe("owner-only Drive connection API", () => {
     const transport = request.getMockImplementation()!;
     request.mockImplementation((input, init) => {
       if (input !== "https://oauth2.googleapis.com/revoke") return transport(input, init);
-      expect(
-        runtime?.store.connection(LOCAL_DEVELOPMENT_IDENTITY.owner_id)?.connection_id
-      ).toBeNull();
+      expect(() => runtime?.store.context(LOCAL_DEVELOPMENT_IDENTITY.owner_id)).toThrow(
+        "DRIVE_AUTH_REQUIRED"
+      );
       expect(init?.method).toBe("POST");
       expect(init?.redirect).toBe("error");
       expect(init?.body).toBeInstanceOf(URLSearchParams);
