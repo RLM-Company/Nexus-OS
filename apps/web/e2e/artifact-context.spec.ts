@@ -163,6 +163,16 @@ test("downloads the saved Research snapshot and sees its exact input receipt aft
     attachments: unknown[];
   };
   expect(materials.attachments).toEqual([preview.attachment]);
+  const checklist = { name: "checklist.md", content: "Сверить код SELENE с реестром станции." };
+  const mixed = await request.put(base + "/materials", {
+    data: {
+      version: materials.version,
+      instructions: "",
+      attachments: [preview.attachment, checklist]
+    }
+  });
+  expect(mixed.status(), await mixed.text()).toBe(200);
+  const mixedMaterials = (await mixed.json()) as typeof materials;
 
   const marked = await request.put(path + "/source-origin", {
     data: { source_index: 0, role: "primary", note: "Публикация реестра станции" }
@@ -192,8 +202,8 @@ test("downloads the saved Research snapshot and sees its exact input receipt aft
     materials: { version: number; attachments: unknown[] };
   };
   expect(work.materials).toMatchObject({
-    version: materials.version,
-    attachments: [preview.attachment]
+    version: mixedMaterials.version,
+    attachments: [preview.attachment, checklist]
   });
   await expect
     .poll(
@@ -216,7 +226,9 @@ test("downloads the saved Research snapshot and sees its exact input receipt aft
   const workSources = manager.getByRole("region", { name: "Источники запуска" });
   await expect(workSources).toContainText(preview.attachment.name);
   await expect(workSources).toContainText(preview.attachment_sha256);
-  await expect(workSources).toContainText("версия " + materials.version);
+  await expect(workSources).toContainText(checklist.name);
+  await expect(workSources).toContainText(sha256(checklist.content));
+  await expect(workSources).toContainText("версия " + mixedMaterials.version);
 });
 
 test("stages reviewed Canvas evidence separately from saved project materials and recovers a lost save response", async ({
