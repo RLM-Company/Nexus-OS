@@ -203,9 +203,10 @@
       {
         "from": "sub2",
         "text": "Сменить приоритет на отчёт по p2",
-        "at": 1796056892381
+        "at": 1796101252563
       }
     ],
+    "resolution": null,
     "question": null,
     "history": [
       "mission created",
