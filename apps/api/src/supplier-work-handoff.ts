@@ -10,6 +10,7 @@ import {
 } from "@cosmora/contracts";
 import {
   ManagerWorkConflict,
+  type DocumentLibraryStore,
   type GeneralChatStore,
   type ManagerWorkStore,
   type ProjectStore
@@ -30,6 +31,7 @@ export function registerSupplierWorkHandoff({
   store: ManagerWorkStore;
   projects: ProjectStore;
   chats: GeneralChatStore;
+  library?: DocumentLibraryStore;
   identityFor: (request: FastifyRequest) => IdentityContext;
 }): void {
   app.post<{ Params: { projectId: string }; Body: CreateSupplierWorkHandoff }>(
