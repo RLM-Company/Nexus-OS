@@ -136,7 +136,14 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
       const list = await api<{ items: Run[] }>("/api/v1/research");
       const history = await includeSelectedRun(list.items, id);
       if (id !== selectedRun.current) return;
-      setRuns(history.items);
+      setRuns((previous) => {
+        const byId = new Map(previous.map((run) => [run.id, run]));
+        return history.items.map((incoming) => {
+          const known = byId.get(incoming.id);
+          // A pending poll may carry a snapshot older than an acknowledged source edit.
+          return known && known.updated_at > incoming.updated_at ? known : incoming;
+        });
+      });
       setNotice(history.unavailable ? "Выбранный отчёт недоступен." : null);
     } catch (error) {
       if (id !== selectedRun.current) return;

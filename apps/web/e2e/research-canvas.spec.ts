@@ -355,6 +355,51 @@ test("shows Research evidence and excludes a source using the existing project A
   await expect(archive).toBeVisible();
 });
 
+test("keeps a saved source origin when an older history response arrives afterwards", async ({
+  page,
+  request
+}) => {
+  const projectId = await project(request);
+  const saved = run(projectId, "Отчёт с отметкой источника");
+  const historyMarker = run(projectId, "Второй отчёт в ответе истории");
+  const note = "Открытый реестр станции";
+  const updated = {
+    ...saved,
+    updated_at: "2026-10-22T00:00:01.000Z",
+    sources: saved.sources.map((source) => ({ ...source, origin: { role: "primary", note } }))
+  };
+  await routes(page, [saved], (route) => route.fulfill({ body: report }));
+  const releaseHistory = Promise.withResolvers<void>();
+  const historyRequested = Promise.withResolvers<void>();
+  await page.route("**/api/v1/research", async (route) => {
+    historyRequested.resolve();
+    await releaseHistory.promise;
+    await route.fulfill({ json: { items: [saved, historyMarker] } });
+  });
+  await page.route(`**/api/v1/research/${saved.id}/source-origin`, async (route) => {
+    expect(route.request().method()).toBe("PUT");
+    expect(route.request().postDataJSON()).toEqual({ source_index: 0, role: "primary", note });
+    await route.fulfill({ json: updated });
+  });
+
+  await page.getByRole("button", { name: "Обновить", exact: true }).click();
+  await historyRequested.promise;
+  const label = page.getByText("S1 · Первичный источник (отметка владельца)");
+  try {
+    await page.getByText("S1 · Происхождение не проверено").click();
+    await page.getByLabel("Происхождение S1").selectOption("primary");
+    await page.getByLabel("Основание S1").fill(note);
+    await page.getByRole("button", { name: "Сохранить отметку S1" }).click();
+    await expect(label).toBeVisible();
+  } finally {
+    releaseHistory.resolve();
+  }
+  await expect(
+    page.getByRole("button", { name: new RegExp(historyMarker.question) })
+  ).toBeVisible();
+  await expect(label).toBeVisible();
+});
+
 test("follows up on a persisted report and restores its origin after reload", async ({
   page,
   request
