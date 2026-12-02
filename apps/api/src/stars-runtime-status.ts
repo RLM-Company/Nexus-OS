@@ -87,7 +87,8 @@ export function starsRuntimeStatus(
           ? {
               number: attempt.number,
               work_id: attempt.work_id,
-              source_artifact_ids: attempt.source_artifact_ids
+              source_artifact_ids: attempt.source_artifact_ids,
+              ...(attempt.repair ? { repair: attempt.repair } : {})
             }
           : null,
         review: node.result?.review ?? null,

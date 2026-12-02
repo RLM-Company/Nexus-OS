@@ -12,12 +12,10 @@ import {
 import { playBrowserSpeech, stopBrowserSpeech } from "./browser-playback";
 import { recognizeVoiceIntent } from "./voice-intents-core";
 import { MeetingPanel } from "./meeting-panel";
+import { terminalVoiceWork, useVoiceWork } from "./voice-work";
 import styles from "./voice-assistant.module.css";
+import { recognitionLanguage, VoiceSettings } from "./voice-settings";
 
-type VoiceWork = {
-  id: string;
-  control: (action: "cancel" | "pause" | "resume") => Promise<string>;
-};
 type Timing = {
   speechEnd?: number;
   recognized: number;
@@ -31,7 +29,8 @@ export function VoiceAssistant({
   onSend,
   onNavigate,
   onDictate,
-  onCreateTask,
+  projectId,
+  canCreateTask,
   onPrepareStars,
   busy,
   canSend,
@@ -42,7 +41,8 @@ export function VoiceAssistant({
   onSend: (text: string) => Promise<void>;
   onNavigate: (target: string) => boolean;
   onDictate: (text: string) => void;
-  onCreateTask?: ((task: string, requestId: string) => Promise<VoiceWork>) | undefined;
+  projectId?: string | undefined;
+  canCreateTask: boolean;
   onPrepareStars?: ((meetingId: string, taskIndex: number) => boolean) | undefined;
   busy: boolean;
   canSend: boolean;
@@ -57,9 +57,11 @@ export function VoiceAssistant({
   const pending = useRef(false);
   const previousReply = useRef(reply?.id);
   const approval = useRef<{ task: string; requestId: string } | null>(null);
-  const activeWork = useRef<VoiceWork | null>(null);
-  const latest = useRef({ onSend, onCreateTask, canSend, busy });
-  latest.current = { onSend, onCreateTask, canSend, busy };
+  const voiceWork = useVoiceWork(projectId);
+  const activeWork = voiceWork.work && !terminalVoiceWork(voiceWork.work.status);
+  const allowCreate = Boolean(projectId && canCreateTask);
+  const latest = useRef({ onSend, canSend, busy });
+  latest.current = { onSend, canSend, busy };
   const [available, setAvailable] = useState(false);
   const [listening, setListening] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -81,6 +83,7 @@ export function VoiceAssistant({
   function stop() {
     releaseRecording();
     if (utterance.current) stopBrowserSpeech(utterance.current);
+    utterance.current = null;
     setListening(false);
     setSpeaking(false);
   }
@@ -95,6 +98,7 @@ export function VoiceAssistant({
         },
         onFinish: (reason) => {
           if (!alive.current) return;
+          utterance.current = null;
           setSpeaking(false);
           if (reason === "error") setNotice("Не удалось озвучить ответ. Он сохранён в чате.");
         }
@@ -109,7 +113,15 @@ export function VoiceAssistant({
     alive.current = true;
     setAvailable(Boolean(browserRecognition()));
     dialog.current?.showModal();
+    const devices = navigator.mediaDevices;
+    const deviceChanged = () => {
+      if (!recognition.current && !utterance.current) return;
+      stop();
+      setNotice("Аудиоустройства изменились. Нажмите «Говорить», чтобы начать заново.");
+    };
+    devices?.addEventListener?.("devicechange", deviceChanged);
     return () => {
+      devices?.removeEventListener?.("devicechange", deviceChanged);
       alive.current = false;
       releaseRecording();
       if (utterance.current) stopBrowserSpeech(utterance.current);
@@ -133,19 +145,25 @@ export function VoiceAssistant({
     setWaiting(false);
   }, [error]);
 
+  const acceptedRequestId = voiceWork.work?.request.client_request_id;
+  useEffect(() => {
+    if (!acceptedRequestId || approval.current?.requestId !== acceptedRequestId) return;
+    approval.current = null;
+    setTaskConfirmation(null);
+  }, [acceptedRequestId]);
+
   const confirmTask = async () => {
     const task = taskConfirmation?.trim();
-    if (!task || !latest.current.onCreateTask || confirming || activeWork.current) return;
+    if (!task || !allowCreate || confirming || activeWork) return;
     if (approval.current?.task !== task)
       approval.current = { task, requestId: crypto.randomUUID() };
     setConfirming(true);
     setNotice("");
     try {
-      const work = await latest.current.onCreateTask(task, approval.current.requestId);
-      activeWork.current = work;
+      const id = await voiceWork.create(task, approval.current.requestId);
       setTaskConfirmation(null);
       approval.current = null;
-      setNotice(`Задача Koswork создана (${work.id}). Команда «стоп» отменяет эту задачу.`);
+      setNotice(`Задача Koswork создана (${id}). Команда «стоп» отменяет эту задачу.`);
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : "Не удалось поставить задачу.");
     } finally {
@@ -154,13 +172,11 @@ export function VoiceAssistant({
   };
 
   function controlWork(action: "cancel" | "pause" | "resume") {
-    const work = activeWork.current;
-    if (!work || confirming) return;
+    if (!activeWork || confirming) return;
     setConfirming(true);
-    void work
+    void voiceWork
       .control(action)
       .then((status) => {
-        if (["completed", "failed", "cancelled"].includes(status)) activeWork.current = null;
         setNotice(
           status === "cancelled"
             ? "Задача Koswork остановлена."
@@ -210,18 +226,18 @@ export function VoiceAssistant({
             setTaskConfirmation(null);
             approval.current = null;
             setNotice("Поручение отменено до отправки.");
-          } else if (activeWork.current) controlWork("cancel");
+          } else if (activeWork) controlWork("cancel");
           else setNotice("Нет задачи Koswork, подтверждённой в этом голосовом диалоге.");
           return;
         case "pause_task":
         case "resume_task":
-          if (activeWork.current) controlWork(kind === "pause_task" ? "pause" : "resume");
+          if (activeWork) controlWork(kind === "pause_task" ? "pause" : "resume");
           else setNotice("Нет задачи Koswork, подтверждённой в этом голосовом диалоге.");
           return;
         case "create_task":
-          if (activeWork.current) {
+          if (activeWork) {
             setNotice("Завершите или остановите текущую голосовую задачу Koswork.");
-          } else if (latest.current.onCreateTask && payload.task) {
+          } else if (allowCreate && payload.task) {
             setTaskConfirmation(payload.task);
             setNotice("Проверьте поручение и подтвердите запуск в Koswork.");
           } else setNotice("Откройте проект, чтобы поставить задачу голосом.");
@@ -259,7 +275,7 @@ export function VoiceAssistant({
     setListening(true);
     const instance = new Constructor();
     recognition.current = instance;
-    instance.lang = "ru-RU";
+    instance.lang = recognitionLanguage();
     instance.continuous = false;
     instance.interimResults = false;
     let speechEnd: number | undefined;
@@ -358,7 +374,7 @@ export function VoiceAssistant({
           <div className={styles.actions}>
             <button
               type="button"
-              disabled={confirming || !onCreateTask || !taskConfirmation.trim()}
+              disabled={confirming || !allowCreate || !taskConfirmation.trim()}
               onClick={() => void confirmTask()}
             >
               Поставить задачу
@@ -377,7 +393,45 @@ export function VoiceAssistant({
           </div>
         </section>
       )}
-      {activeWork.current && (
+      {voiceWork.receipt && (
+        <section aria-label="Результат голосового поручения">
+          {voiceWork.unverified && (
+            <p role="status">Связь с Koswork прервана. Сверяем сохранённое состояние.</p>
+          )}
+          {!voiceWork.work && <p>Проверяем, принял ли Koswork поручение.</p>}
+          {voiceWork.work && (
+            <>
+              <a
+                href={`/?project=${encodeURIComponent(voiceWork.work.project_id)}&view=plan&work=${encodeURIComponent(voiceWork.work.id)}`}
+              >
+                Открыть задачу Koswork
+              </a>
+              {voiceWork.work.status === "completed" && (
+                <ul aria-label="Готовые файлы Koswork">
+                  {voiceWork.work.draft?.files.map(({ name }) => (
+                    <li key={name}>
+                      <a
+                        href={
+                          voiceWork.path +
+                          "/" +
+                          encodeURIComponent(voiceWork.work!.id) +
+                          "/files/" +
+                          encodeURIComponent(name)
+                        }
+                      >
+                        {name}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {voiceWork.work.status === "failed" && <p>Задача завершилась ошибкой.</p>}
+              {voiceWork.work.status === "cancelled" && <p>Остановлено в Koswork.</p>}
+            </>
+          )}
+        </section>
+      )}
+      {activeWork && (
         <div className={styles.actions}>
           <button type="button" disabled={confirming} onClick={() => controlWork("pause")}>
             Пауза задачи
@@ -390,10 +444,11 @@ export function VoiceAssistant({
           </button>
         </div>
       )}
+      <VoiceSettings />
       <MeetingPanel
         onPrepareStars={onPrepareStars}
         onPrepareTask={
-          onCreateTask && !activeWork.current
+          allowCreate && !activeWork
             ? (task) => {
                 setTaskConfirmation(task);
                 setNotice("Проверьте поручение встречи перед запуском Koswork.");

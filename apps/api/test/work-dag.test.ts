@@ -1863,6 +1863,90 @@ describe("executable durable Work DAG", () => {
     expect(f.calls).toHaveLength(4);
     expect(restarted.dag.get(graph.id, owner)!.nodes[0]!.attempts[0]!.work_id).toBe(completed);
   });
+  it("runs two independent Stars work items concurrently before their single dependent result", async () => {
+    const simultaneous = Promise.withResolvers<void>();
+    let activePlans = 0;
+    let peakPlans = 0;
+    const f = await fixture({
+      maxConcurrentWork: 2,
+      onCall: async (request) => {
+        if (request.task_type !== "manager_work_plan") return;
+        activePlans++;
+        peakPlans = Math.max(peakPlans, activePlans);
+        if (activePlans === 2) simultaneous.resolve();
+        await simultaneous.promise;
+        activePlans--;
+      }
+    });
+    const root = f.dag.create(f.project.id, owner, owner, {
+      client_request_id: "stars-parallel-and-join",
+      title: "Parallel result",
+      nodes: [nodes[0]!, nodes[2]!, { ...nodes[1]!, depends_on: ["brief", "independent"] }]
+    });
+    let graph = arm(f, root);
+    f.dag.advance(graph.id);
+    const admitted = f.store.pending();
+    expect(admitted).toHaveLength(2);
+    const bound = f.dag.get(graph.id, owner)!;
+    expect(bound.nodes[2]!.attempts).toHaveLength(0);
+    await Promise.all(admitted.map((work) => f.coordinator.execute(work.id, owner)));
+    graph = f.dag.get(graph.id, owner)!;
+    expect(peakPlans).toBe(2);
+    const sources = graph.nodes
+      .slice(0, 2)
+      .flatMap((node) => node.artifacts.map((file) => file.id));
+    graph = await autoTick(f, graph.id);
+    expect(graph.nodes[2]!.status).toBe("completed");
+    expect(graph.nodes[2]!.attempts[0]!.source_artifact_ids).toEqual(sources);
+    expect(f.dag.results(graph.id, owner).files).toHaveLength(3);
+  });
+
+  it("keeps a Stars result unpublished after a workspace grant is revoked during the draft", async () => {
+    let revoke = () => {};
+    const f = await fixture({
+      onCall: (request) => {
+        if (request.task_type === "manager_work_draft") revoke();
+        return Promise.resolve();
+      }
+    });
+    revoke = () => {
+      const profile = f.policy.getProfile(f.project.id)!;
+      f.policy.updateProfile({
+        projectId: f.project.id,
+        baseLevel: "A0",
+        overrides: [],
+        expectedVersion: profile.version
+      });
+    };
+    let graph = await autoTick(f, arm(f, f.create()).id);
+    expect(graph.nodes[0]).toMatchObject({ status: "blocked", blocked_reason: "DENIED" });
+    expect(graph.nodes[1]!.attempts).toHaveLength(0);
+    expect(f.dag.results(graph.id, owner).files).toEqual([]);
+    const calls = f.calls.length;
+    graph = await autoTick(f, graph.id);
+    expect(graph.nodes[0]!.attempts).toHaveLength(1);
+    expect(f.calls).toHaveLength(calls);
+  });
+
+  it("refuses to resume a Stars mission after recovery finds an unknown dispatch", async () => {
+    const f = await fixture();
+    let graph = arm(f, f.create());
+    f.dag.advance();
+    graph = f.dag.get(graph.id, owner)!;
+    const queued = f.store.get(graph.nodes[0]!.attempts[0]!.work_id, owner)!;
+    f.store.save({ ...queued, status: "running", inflight_run_id: "uncertain-fixture" });
+    f.store.recover();
+    f.dag.recoverAutomation();
+    graph = f.dag.get(graph.id, owner)!;
+    expect(graph.nodes[0]!.blocked_reason).toBe("RECOVERY_REQUIRED");
+    expect(() =>
+      f.dag.controlMissionMode(graph.id, owner, graph.project_id, graph.version, "resume")
+    ).toThrow("RECOVERY_REQUIRED");
+    f.dag.advance();
+    expect(f.calls).toHaveLength(0);
+    expect(f.dag.get(graph.id, owner)?.nodes[0]!.attempts).toHaveLength(1);
+  });
+
   it("reopens SQLite and resumes a paused Stars mission on the original graph and work IDs", async () => {
     const directory = mkdtempSync(join(tmpdir(), "stars-restart-"));
     cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
