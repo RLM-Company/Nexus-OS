@@ -894,7 +894,9 @@ for (const [service, app, title, inputLabel, effect] of [
     await page.goto(receiptUrl);
     await page.reload();
     if (service === "google-calendar") {
-      await expect(journal).toContainText("Результат требует сверки");
+      await expect(journal).toContainText("Результат неизвестен · требуется сверка");
+      expect(confirms).toBe(1);
+      expect(readbacks).toBe(0);
       await journal.getByRole("button", { name: "Сверить с сервисом", exact: true }).click();
       await expect(journal).toContainText("Нужное состояние наблюдается, ответ провайдера потерян");
     }
