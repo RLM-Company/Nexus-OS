@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/require-await -- Deterministic fixtures implement asynchronous provider interfaces without artificial scheduling. */
 import { afterEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   canonicalResearchUrl,
   deduplicateCandidates,
@@ -251,8 +253,14 @@ describe("research v1, source-grounded workflow", () => {
     expect(completed.sources.map((source) => source.status)).toEqual(["unavailable", "read"]);
     await coordinator.stop();
   });
-  it("pauses and safely resumes without duplicate source checkpoints", async () => {
-    const repository = store();
+  it("restarts during reading and counts the interrupted attempt without repeating search", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "research-reading-restart-"));
+    const path = join(directory, "research.sqlite");
+    let db = new DatabaseSync(path);
+    db.exec(readFileSync(new URL("../src/research/migration.sql", import.meta.url), "utf8"));
+    let repository = new ResearchStore(db);
+    let readAttempts = 0;
+
     const deferred: { resolve?: () => void } = {};
     const releaseDeferred = () => deferred.resolve?.();
     const waiting = new ResearchPageReader({
@@ -260,6 +268,7 @@ describe("research v1, source-grounded workflow", () => {
       transport: (url, _address, _limit, signal) => {
         if (url.pathname === "/robots.txt")
           return Promise.resolve({ status: 404, contentType: "", body: "" });
+        readAttempts++;
         return new Promise((resolve, reject) => {
           deferred.resolve = () =>
             resolve({
@@ -271,29 +280,41 @@ describe("research v1, source-grounded workflow", () => {
         });
       }
     });
-    const coordinator = new ResearchCoordinator(
-      repository,
-      searchAdapter,
-      waiting,
-      undefined,
-      Date.now,
-      () => true
-    );
-    const run = repository.create(owner, actor, project, "История промышленности");
-    expect(coordinator.launch(run)).toBe(true);
-    await waitUntil(() => deferred.resolve !== undefined);
-    coordinator.pause(run.id, owner);
-    expect(repository.get(run.id, owner)?.status).toBe("paused");
-    await coordinator.stop();
-    delete deferred.resolve;
-    expect(coordinator.launch(repository.get(run.id, owner)!)).toBe(true);
-    await waitUntil(() => deferred.resolve !== undefined);
-    releaseDeferred();
-    await waitUntil(() => repository.get(run.id, owner)?.status === "completed");
-    expect(
-      repository.get(run.id, owner)?.sources.filter((source) => source.status === "read")
-    ).toHaveLength(1);
-    await coordinator.stop();
+    const makeCoordinator = () =>
+      new ResearchCoordinator(repository, searchAdapter, waiting, undefined, Date.now, () => true);
+    let coordinator = makeCoordinator();
+    try {
+      const run = repository.create(owner, actor, project, "История промышленности");
+      expect(coordinator.launch(run)).toBe(true);
+      await waitUntil(() => deferred.resolve !== undefined);
+      expect(repository.get(run.id, owner)?.status).toBe("reading");
+      await coordinator.stop();
+      db.close();
+      db = new DatabaseSync(path);
+      repository = new ResearchStore(db);
+      expect(repository.get(run.id, owner)?.status).toBe("paused");
+      expect(repository.get(run.id, "different-owner")).toBeNull();
+      delete deferred.resolve;
+      coordinator = makeCoordinator();
+      expect(coordinator.launch(repository.get(run.id, owner)!)).toBe(true);
+      await waitUntil(() => deferred.resolve !== undefined);
+      releaseDeferred();
+      await waitUntil(() => repository.get(run.id, owner)?.status === "completed");
+      const saved = repository.get(run.id, owner)!;
+      expect(saved.sources.filter((source) => source.status === "read")).toHaveLength(1);
+      expect(readAttempts).toBe(2);
+      expect(saved.sources.some((source) => source.status === "network_denied")).toBe(true);
+      expect(saved.activity).toEqual({
+        searches: 1,
+        read_attempts: 3,
+        reused: 0,
+        model_dispatches: 0
+      });
+    } finally {
+      await coordinator.stop();
+      db.close();
+      rmSync(directory, { force: true, recursive: true });
+    }
   });
   it("cancels while reading and ignores a late result", async () => {
     const repository = store();

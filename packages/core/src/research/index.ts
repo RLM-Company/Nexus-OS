@@ -50,6 +50,7 @@ export interface ResearchSource {
   failure_reason?: ResearchSourceFailure;
   content_digest?: string;
   duplicate_of?: string;
+  reused_from_run_id?: string;
   project_source_id?: string;
   origin?: { role: ResearchSourceOrigin; note: string };
 }
@@ -86,6 +87,8 @@ export interface ResearchRun {
   project_id: string;
   question: string;
   parent_run_id?: string;
+  reuse_parent_evidence?: boolean;
+  activity?: { searches: number; read_attempts: number; reused: number; model_dispatches: number };
   status: ResearchStatus;
   stage: string;
   candidates: ResearchCandidate[];

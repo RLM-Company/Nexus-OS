@@ -8,12 +8,13 @@ import { ResearchComparison, type ResearchSourceSnapshot } from "./research-comp
 import { ResearchSourceRecheck, type SourceRecheckResult } from "./research-source-recheck";
 import { ResearchReceipts, ResearchSourceExclusion } from "./research-receipts";
 import { ResearchSourceOriginControl } from "./research-source-origin";
-import type { ResearchSource, ResearchSourceReceipt } from "@cosmora/core";
+import type { ResearchRun, ResearchSource, ResearchSourceReceipt } from "@cosmora/core";
 
 type Project = { id: string; title: string };
 type Source = ResearchSourceSnapshot & {
   checked_at: string;
   duplicate_of?: string;
+  reused_from_run_id?: string;
   project_source_id?: string;
   origin?: ResearchSource["origin"];
   failure_reason?: ResearchSource["failure_reason"];
@@ -26,6 +27,7 @@ type Run = {
   project_id: string;
   question: string;
   parent_run_id?: string;
+  activity?: ResearchRun["activity"];
   status:
     | "queued"
     | "searching"
@@ -130,8 +132,10 @@ const refinementDraftKey = (id: string) => "cosmora:research-refinement:" + id;
 
 function saveRefinementDraft(id: string, value: string | null) {
   try {
-    if (value === null) sessionStorage.removeItem(refinementDraftKey(id));
-    else sessionStorage.setItem(refinementDraftKey(id), value);
+    if (value === null) {
+      sessionStorage.removeItem(refinementDraftKey(id));
+      sessionStorage.removeItem(refinementReuseKey(id));
+    } else sessionStorage.setItem(refinementDraftKey(id), value);
   } catch {
     // The form still works when browser storage is disabled.
   }
@@ -145,12 +149,23 @@ function readRefinementDraft(id: string) {
   }
 }
 
+const refinementReuseKey = (id: string) => refinementDraftKey(id) + ":reuse";
+
+function readRefinementReuse(id: string) {
+  try {
+    return sessionStorage.getItem(refinementReuseKey(id)) === "true";
+  } catch {
+    return false;
+  }
+}
+
 export function ResearchWorkspaceContent({ embedded = false }: { embedded?: boolean } = {}) {
   const Root = embedded ? "section" : "main";
   const [availability, setAvailability] = useState<ResearchStatus | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState("");
   const [question, setQuestion] = useState("");
+  const [reuseParentEvidence, setReuseParentEvidence] = useState(false);
   const [refinement, setRefinement] = useState<Run | null>(null);
   const questionInput = useRef<HTMLTextAreaElement>(null);
   const [synthesize, setSynthesize] = useState(false);
@@ -225,6 +240,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
           const draft = readRefinementDraft(parent.id);
           if (draft !== null) {
             setRefinement(parent);
+            setReuseParentEvidence(readRefinementReuse(parent.id));
             setQuestion(draft);
           }
         }
@@ -286,7 +302,12 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
       project_id: destination,
       question: question.trim(),
       synthesize,
-      ...(refinement ? { parent_run_id: refinement.id } : {})
+      ...(refinement
+        ? {
+            parent_run_id: refinement.id,
+            ...(reuseParentEvidence ? { reuse_parent_evidence: true } : {})
+          }
+        : {})
     };
     const payload = JSON.stringify(body);
     const previous = pendingStart.current;
@@ -423,6 +444,24 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 required
               />
             </label>
+            {refinement && (
+              <label className={styles.modelOption}>
+                <input
+                  type="checkbox"
+                  checked={reuseParentEvidence}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setReuseParentEvidence(checked);
+                    try {
+                      sessionStorage.setItem(refinementReuseKey(refinement.id), String(checked));
+                    } catch {
+                      // Storage availability does not prevent refinement.
+                    }
+                  }}
+                />{" "}
+                Использовать подходящие сохранённые выдержки
+              </label>
+            )}
             <label className={styles.modelOption}>
               <input
                 type="checkbox"
@@ -560,6 +599,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                       const draft = readRefinementDraft(current.id) ?? current.question;
                       selectRun(current.id);
                       setRefinement(current);
+                      setReuseParentEvidence(readRefinementReuse(current.id));
                       setQuestion(draft);
                       saveRefinementDraft(current.id, draft);
                       questionInput.current?.focus();
@@ -648,6 +688,13 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                   />
                 )}
               </div>
+              {current.activity && (
+                <p className={styles.muted} aria-label="Действия исследования">
+                  Поиск: {current.activity.searches} · попыток чтения:{" "}
+                  {current.activity.read_attempts} · повторно использовано:{" "}
+                  {current.activity.reused} · резервов модели: {current.activity.model_dispatches}
+                </p>
+              )}
               {current.error_code && <p className={styles.notice}>Причина: {current.error_code}</p>}
               {current.model && (
                 <p className={styles.muted}>
@@ -719,6 +766,16 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                       <h4>
                         {source.title} · S{sourceIndex + 1}
                       </h4>
+                      {source.reused_from_run_id && (
+                        <p className={styles.muted}>
+                          Из сохранённого снимка ·{" "}
+                          <Link
+                            href={`/research-workspace?run_id=${encodeURIComponent(source.reused_from_run_id)}`}
+                          >
+                            Прежний отчёт
+                          </Link>
+                        </p>
+                      )}
                       {source.passages.map((passage, index) => (
                         <blockquote
                           id={`research-${current.id}-S${sourceIndex + 1}-E${index + 1}`}

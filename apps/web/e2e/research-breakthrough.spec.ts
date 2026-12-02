@@ -306,3 +306,59 @@ test("compares dated Orion reports and traces an accepted Work field to its save
     await info.attach(name, { path, contentType });
   }
 });
+
+test("refines a saved report with measured reuse and fixed source excerpts", async ({
+  page,
+  request
+}) => {
+  const response = await request.post("/api/v1/projects/empty", {
+    data: { title: "Закупка Orion", client_project_id: randomUUID() }
+  });
+  const { project } = (await response.json()) as { project: { id: string } };
+  expect(
+    await request.put(`/api/v1/projects/${project.id}/autonomy-profile`, {
+      data: { base_level: "A2", overrides: [], expected_version: 1 }
+    })
+  ).toBeOK();
+  const launched = await request.post(root.slice(0, -1), {
+    data: {
+      project_id: project.id,
+      question: firstQuestion,
+      synthesize: false,
+      client_request_id: randomUUID()
+    }
+  });
+  expect(launched.status()).toBe(201);
+  const { id } = (await launched.json()) as ResearchRun;
+  const read = async (id: string) => (await (await request.get(root + id)).json()) as ResearchRun;
+  await expect.poll(async () => (await read(id)).status).toBe("completed");
+  const original = await read(id);
+  await page.goto(`/research-workspace?run_id=${id}`);
+  await page.getByRole("button", { name: "Уточнить вопрос", exact: true }).click();
+  const reuse = page.getByRole("checkbox", {
+    name: "Использовать подходящие сохранённые выдержки"
+  });
+  await reuse.check();
+  const refinement = "Закупка Orion: какая архивная цена указана с 1 декабря?";
+  await page.getByRole("textbox", { name: "Вопрос", exact: true }).fill(refinement);
+  await page.reload();
+  await expect(reuse).toBeChecked();
+  await page.getByRole("button", { name: "Исследовать", exact: true }).click();
+  await expect(page.getByRole("heading", { name: refinement, exact: true })).toBeVisible();
+  const childId = new URL(page.url()).searchParams.get("run_id")!;
+  await expect.poll(async () => (await read(childId)).status).toBe("completed");
+  const child = await read(childId);
+  expect(child.parent_run_id).toBe(id);
+  expect(child.activity).toEqual({ searches: 1, read_attempts: 1, reused: 4, model_dispatches: 0 });
+  expect(child.sources[0]).toMatchObject({
+    reused_from_run_id: id,
+    checked_at: original.sources[0]!.checked_at,
+    content_digest: original.sources[0]!.content_digest,
+    passages: original.sources[0]!.passages
+  });
+  await expect(page.getByLabel("Действия исследования")).toContainText("повторно использовано: 4");
+  await page.reload();
+  await expect(page.getByText("Из сохранённого снимка", { exact: false }).first()).toBeVisible();
+  expect((await read(childId)).activity).toEqual(child.activity);
+  expect(await read(id)).toEqual(original);
+});
