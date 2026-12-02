@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StudioStoryboard } from "@cosmora/contracts";
@@ -19,7 +19,7 @@ import { ElevenLabsMediaAdapter, GeminiVideoMediaAdapter } from "@cosmora/model-
 import { buildApp } from "../src/app.js";
 import { StaticIdentityResolver } from "../src/identity.js";
 import { MediaService } from "../src/media/media-service.js";
-import type { MediaJob } from "../src/media/media-store.js";
+import { MediaFileStore, type MediaJob } from "../src/media/media-store.js";
 
 const mp3 = readFileSync(new URL("./fixtures/studio-effect.mp3", import.meta.url));
 const mp4 = readFileSync(new URL("./fixtures/studio-clip.mp4", import.meta.url));
@@ -739,6 +739,63 @@ it.skipIf(!existsSync(ffmpeg))(
     const reopened = owned("owner-a", new MediaService({ directory }));
     expect((await assemble(reopened)).json<MediaJob>().id).toBe(id);
     expect((await reopened.inject(prefix + "/assets/" + id)).rawPayload).toEqual(output.rawPayload);
+    const persisted = new MediaFileStore(directory);
+    const interrupted = persisted.create("owner-a", "video", {
+      request_fingerprint: finished.request_fingerprint ?? null,
+      client_request_id: "interrupted-assembly",
+      parameters: finished.parameters ?? null,
+      provider: "local-ffmpeg"
+    });
+    persisted.transition(interrupted.id, "owner-a", "running", null, "dispatch_started");
+    // Simulate a process boundary after the renderer opened the first clip.
+    expect(readFileSync(join(directory, `${clipIds[0]}.mp4`))).toBeTruthy();
+    const readClips: string[] = [];
+    const restarted = owned(
+      "owner-a",
+      new MediaService({
+        directory,
+        videoAssembler: (clips, signal) =>
+          assembler!(
+            clips.map((read) => () => {
+              const bytes = read();
+              if (bytes) readClips.push(createHash("sha256").update(bytes).digest("hex"));
+              return bytes;
+            }),
+            signal
+          )
+      })
+    );
+    const sameRequest = { ...body, client_request_id: "interrupted-assembly" };
+    expect((await restarted.inject(prefix + "/jobs/" + interrupted.id)).json()).toMatchObject({
+      status: "failed",
+      error_code: "INTERRUPTED"
+    });
+    expect((await assemble(restarted, sameRequest)).json()).toMatchObject({ id: interrupted.id });
+    expect((await assemble(restarted, sameRequest)).json()).toMatchObject({ id: interrupted.id });
+    expect((await settle(restarted, interrupted.id, 10_000)).status).toBe("done");
+    expect(readClips).toEqual(finished.parameters?.clip_sha256);
+    const proof = process.env.KOSMORA_STUDIO_PROOF_DIR;
+    if (proof) {
+      mkdirSync(proof, { recursive: true });
+      writeFileSync(join(proof, "assembly.mp4"), output.rawPayload);
+      writeFileSync(join(proof, "synthetic-creative-audio.mp3"), mp3);
+      writeFileSync(
+        join(proof, "assembly-jobs.json"),
+        JSON.stringify(
+          {
+            first: finished,
+            recovered_id: interrupted.id,
+            clip_digests: readClips,
+            provider_calls: dispatches
+          },
+          null,
+          2
+        )
+      );
+    }
+    expect((await restarted.inject(prefix + "/assets/" + id)).rawPayload).toEqual(
+      output.rawPayload
+    );
     expect(ownerBudget.reserve).toHaveBeenCalledTimes(3);
     expect(dispatches).toBe(3);
   },

@@ -5,6 +5,8 @@ import {
   PRESENTATION_TABLE_LIMITS,
   type PresentationVisual
 } from "@cosmora/contracts/presentation-package";
+import { mediaAssetUrl, type MediaJob } from "../media-generation/media-panel";
+import { parseMediaJobListResponse } from "../media-generation/media-job-response";
 import { prepareChatImage } from "../prepare-chat-image";
 import styles from "./presentations.module.css";
 
@@ -16,6 +18,8 @@ export function SlideVisualEditor({
   onChange: (value: PresentationVisual | undefined) => void;
 }) {
   const [error, setError] = useState("");
+  const [studioImages, setStudioImages] = useState<MediaJob[] | null>(null);
+  const [listing, setListing] = useState(false);
   const loading = useRef<AbortController | null>(null);
   useEffect(() => () => loading.current?.abort(), []);
 
@@ -37,6 +41,72 @@ export function SlideVisualEditor({
     } catch (cause) {
       if (!controller.signal.aborted)
         setError(cause instanceof Error ? cause.message : "Не удалось добавить изображение.");
+    }
+  }
+
+  async function loadStudioImages() {
+    setListing(true);
+    setError("");
+    try {
+      const response = await fetch("/api/v1/media/jobs", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!response.ok) throw Error("История Studio недоступна.");
+      setStudioImages(
+        parseMediaJobListResponse(await response.json()).filter(
+          (job) =>
+            job.kind === "image" &&
+            job.status === "done" &&
+            (job.asset?.mime === "image/png" || job.asset?.mime === "image/jpeg") &&
+            job.asset.bytes <= PRESENTATION_IMAGE_BYTES &&
+            /^[a-f0-9]{64}$/u.test(job.asset.sha256 ?? "")
+        )
+      );
+    } catch {
+      setStudioImages(null);
+      setError("История Studio недоступна.");
+    } finally {
+      setListing(false);
+    }
+  }
+
+  async function useStudioImage(job: MediaJob) {
+    loading.current?.abort();
+    const controller = new AbortController();
+    loading.current = controller;
+    setError("");
+    try {
+      const asset = job.asset;
+      if (!asset?.sha256 || (asset.mime !== "image/png" && asset.mime !== "image/jpeg"))
+        throw Error("Изображение Studio больше недоступно.");
+      const response = await fetch(mediaAssetUrl(job.id), {
+        cache: "no-store",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])
+      });
+      if (!response.ok || response.headers.get("content-type") !== asset.mime)
+        throw Error("Изображение Studio больше недоступно.");
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.length !== asset.bytes || bytes.length > PRESENTATION_IMAGE_BYTES)
+        throw Error("Размер файла Studio изменился.");
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const sha256 = Array.from(new Uint8Array(digest), (byte) =>
+        byte.toString(16).padStart(2, "0")
+      ).join("");
+      if (sha256 !== asset.sha256) throw Error("Хеш изображения Studio изменился.");
+      const next = parsePresentationVisual({
+        kind: "image",
+        mime: asset.mime,
+        alt: "Изображение Studio",
+        data_base64: btoa(String.fromCharCode(...bytes)),
+        sha256
+      });
+      if (!controller.signal.aborted) onChange(next);
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setError(
+          cause instanceof Error ? cause.message : "Не удалось добавить изображение Studio."
+        );
     }
   }
 
@@ -62,6 +132,41 @@ export function SlideVisualEditor({
             }}
           />
         </label>
+      )}
+      {(!visual || visual.kind === "image") && (
+        <>
+          <button type="button" disabled={listing} onClick={() => void loadStudioImages()}>
+            Загрузить изображения Studio
+          </button>
+          {studioImages &&
+            (studioImages.length ? (
+              <label>
+                Изображение Studio
+                <select
+                  value=""
+                  onChange={(event) => {
+                    const job = studioImages.find((item) => item.id === event.target.value);
+                    if (job) void useStudioImage(job);
+                  }}
+                >
+                  <option value="">Выберите сохранённую версию</option>
+                  {studioImages.map((job) => (
+                    <option key={job.id} value={job.id}>
+                      {new Date(job.created_at).toLocaleString("ru")} ·{" "}
+                      {job.asset?.sha256?.slice(0, 12)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p>Подходящих изображений Studio до 48 КБ нет.</p>
+            ))}
+        </>
+      )}
+      {visual?.kind === "image" && visual.sha256 && (
+        <small style={{ overflowWrap: "anywhere" }}>
+          SHA-256 изображения <code>{visual.sha256}</code>
+        </small>
       )}
       {visual?.kind === "image" && (
         <label>

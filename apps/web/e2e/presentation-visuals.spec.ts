@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -41,7 +42,32 @@ test("exports a native picture, table and notes while keeping the other slide pa
   const editor = page.getByRole("region", { name: "Редактор презентации", exact: true });
   const visual = editor.getByRole("region", { name: "Изображение или таблица слайда" });
   const save = page.getByRole("button", { name: "Сохранить", exact: true });
-  const first = await downloadSlides(page);
+  const studioId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const studioBytes = await readFile(imageFile);
+  const studioHash = createHash("sha256").update(studioBytes).digest("hex");
+  let corruptStudioResult = true;
+  await page.route("**/api/v1/media/jobs", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: studioId,
+            kind: "image",
+            status: "done",
+            created_at: "2026-12-01T10:00:00.000Z",
+            error_code: null,
+            asset: { mime: "image/png", bytes: studioBytes.length, sha256: studioHash }
+          }
+        ]
+      }
+    })
+  );
+  await page.route("**/api/v1/media/assets/" + studioId, (route) => {
+    const bytes = Buffer.from(studioBytes);
+    if (corruptStudioResult) bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1;
+    return route.fulfill({ contentType: "image/png", body: bytes });
+  });
+  const first = await downloadSlides(page, info.outputPath("studio-presentation-original.pptx"));
   await editor
     .getByRole("button", { name: /Таблица/ })
     .first()
@@ -69,11 +95,13 @@ test("exports a native picture, table and notes while keeping the other slide pa
     buffer: Buffer.from("<svg/>")
   });
   await expect(visual.getByRole("alert")).toHaveText("Выберите фото PNG/JPEG.");
-  await visual.getByLabel(/Добавить изображение/).setInputFiles({
-    name: "fixture.png",
-    mimeType: "image/png",
-    buffer: await readFile(imageFile)
-  });
+  await visual.getByRole("button", { name: "Загрузить изображения Studio" }).click();
+  const studio = visual.getByRole("combobox", { name: "Изображение Studio", exact: true });
+  await studio.selectOption(studioId);
+  await expect(visual.getByRole("alert")).toHaveText("Хеш изображения Studio изменился.");
+  corruptStudioResult = false;
+  await studio.selectOption(studioId);
+  await expect(visual.getByText(studioHash, { exact: true })).toBeVisible();
   await visual.getByLabel("Описание изображения").fill("Проверочная цветная шкала");
   const image = editor.getByRole("img", { name: "Проверочная цветная шкала" });
   await expect
@@ -84,7 +112,11 @@ test("exports a native picture, table and notes while keeping the other slide pa
   await expect(save).toBeDisabled();
   const persisted = await request.get(`/api/v1/presentations/${id}`);
   expect(persisted.status()).toBe(200);
-  expect(await persisted.json()).toMatchObject({ version: 3 });
+  const saved = await persisted.json();
+  expect(saved).toMatchObject({
+    version: 3,
+    slides: [expect.anything(), expect.anything(), { visual: { sha256: studioHash } }]
+  });
   const after = await downloadSlides(page, info.outputPath("studio-presentation.pptx"));
   expect(after["ppt/slides/slide1.xml"]).toEqual(first["ppt/slides/slide1.xml"]);
   expect(after["ppt/notesSlides/notesSlide1.xml"]).toEqual(

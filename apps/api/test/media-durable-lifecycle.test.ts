@@ -63,7 +63,7 @@ const adapter = {
     extension: "png" as const
   }),
   speak: async () => ({
-    bytes: Buffer.from("ID3-example"),
+    bytes: readFileSync(new URL("./fixtures/studio-effect.mp3", import.meta.url)),
     mime: "audio/mpeg" as const,
     extension: "mp3" as const
   }),

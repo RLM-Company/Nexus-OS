@@ -546,6 +546,7 @@ export class MediaService {
       throw Error("MEDIA_UNAVAILABLE");
     if (!consent) throw Error("CONSENT_REQUIRED");
 
+    let interruptedAssembly: MediaJob | undefined;
     // Idempotent client_request_id check BEFORE busy/quota checks so retries return the existing job.
     if (metadata.client_request_id) {
       const existing = this.store.findByClientRequest(ownerId, kind, metadata.client_request_id);
@@ -557,7 +558,14 @@ export class MediaService {
         ) {
           throw new Error("IDEMPOTENCY_CONFLICT");
         }
-        return existing;
+        if (
+          localAssembly &&
+          existing.provider === "local-ffmpeg" &&
+          existing.status === "failed" &&
+          existing.error_code === "INTERRUPTED"
+        )
+          interruptedAssembly = existing;
+        else return existing;
       }
     }
 
@@ -579,12 +587,21 @@ export class MediaService {
     if (!route) throw new Error("MEDIA_UNAVAILABLE");
 
     prepare?.();
-    const job = this.store.create(ownerId, kind, {
-      ...metadata,
-      ...(localAssembly
-        ? { provider: "local-ffmpeg" }
-        : { model: route.model, provider: creative?.provider ?? this.providerId })
-    });
+    if (
+      interruptedAssembly &&
+      JSON.stringify(interruptedAssembly.parameters?.clip_sha256) !==
+        JSON.stringify(metadata.parameters?.clip_sha256)
+    )
+      throw Error("STORYBOARD_CONFLICT");
+    const job = interruptedAssembly
+      ? this.store.resumeInterruptedAssembly(interruptedAssembly.id, ownerId)
+      : this.store.create(ownerId, kind, {
+          ...metadata,
+          ...(localAssembly
+            ? { provider: "local-ffmpeg" }
+            : { model: route.model, provider: creative?.provider ?? this.providerId })
+        });
+    if (!job) throw Error("STORYBOARD_CONFLICT");
     const controller = new AbortController();
     const task = new Promise<void>((resolve) => {
       queueMicrotask(() => {
