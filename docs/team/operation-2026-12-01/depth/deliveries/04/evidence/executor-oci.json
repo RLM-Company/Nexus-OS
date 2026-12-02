@@ -1,0 +1,176 @@
+{
+  "base_sha": "677296d7f37467c9951d9e2863d681e0793c5060",
+  "image": "sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f",
+  "input_snapshot_digest": "517974b23a13c9e7247263ce606d1d402213e62715feebe62403760399af25bc",
+  "output_snapshot_digest": "685ca472ebeaeb242820351eb7a50714c4534cf1f68bf2d08cca241c36412911",
+  "before": {
+    "status": "failed",
+    "snapshotDigest": "517974b23a13c9e7247263ce606d1d402213e62715feebe62403760399af25bc",
+    "exitCode": 1,
+    "stdout": "node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\n-1 !== 5\n\n    at file:///snapshot/workspace/src/sum.test.mjs:3:8\n    at ModuleJob.run (node:internal/modules/esm/module_job:561:25)\n    at async node:internal/modules/esm/loader:647:26\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5) {\n  generatedMessage: true,\n  code: 'ERR_ASSERTION',\n  actual: -1,\n  expected: 5,\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v24.23.0\n✖ /snapshot/workspace/src/sum.test.mjs (24.354807ms)\nℹ tests 1\nℹ suites 0\nℹ pass 0\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 29.035318\n\n✖ failing tests:\n\ntest at src/sum.test.mjs:1:1\n✖ /snapshot/workspace/src/sum.test.mjs (24.354807ms)\n  'test failed'\n",
+    "stderr": "",
+    "truncated": false,
+    "cleanupVerified": true,
+    "journal": [
+      {
+        "at": "2026-12-02T05:20:53.545Z",
+        "event": "snapshot",
+        "detail": "517974b23a13c9e7247263ce606d1d402213e62715feebe62403760399af25bc"
+      },
+      {
+        "at": "2026-12-02T05:20:53.546Z",
+        "event": "started",
+        "detail": "node-test:oci:no-network:non-root:read-only"
+      },
+      {
+        "at": "2026-12-02T05:20:53.958Z",
+        "event": "finished",
+        "detail": "failed:1"
+      }
+    ]
+  },
+  "after": {
+    "status": "passed",
+    "snapshotDigest": "685ca472ebeaeb242820351eb7a50714c4534cf1f68bf2d08cca241c36412911",
+    "exitCode": 0,
+    "stdout": "✔ /snapshot/workspace/src/sum.test.mjs (22.819818ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 27.812661\n",
+    "stderr": "",
+    "truncated": false,
+    "cleanupVerified": true,
+    "journal": [
+      {
+        "at": "2026-12-02T05:20:53.963Z",
+        "event": "snapshot",
+        "detail": "685ca472ebeaeb242820351eb7a50714c4534cf1f68bf2d08cca241c36412911"
+      },
+      {
+        "at": "2026-12-02T05:20:53.963Z",
+        "event": "started",
+        "detail": "node-test:oci:no-network:non-root:read-only"
+      },
+      {
+        "at": "2026-12-02T05:20:54.351Z",
+        "event": "finished",
+        "detail": "passed:0"
+      }
+    ]
+  },
+  "timed_out": {
+    "status": "timed_out",
+    "snapshotDigest": "5463268b1f3a3f065b312a167c602cd0c90f6700e2d071e7f80a9b2e565a75d0",
+    "exitCode": null,
+    "stdout": "",
+    "stderr": "",
+    "truncated": false,
+    "cleanupVerified": true,
+    "journal": [
+      {
+        "at": "2026-12-02T05:20:54.366Z",
+        "event": "snapshot",
+        "detail": "5463268b1f3a3f065b312a167c602cd0c90f6700e2d071e7f80a9b2e565a75d0"
+      },
+      {
+        "at": "2026-12-02T05:20:54.366Z",
+        "event": "started",
+        "detail": "node-test:oci:no-network:non-root:read-only"
+      },
+      {
+        "at": "2026-12-02T05:20:59.369Z",
+        "event": "timeout",
+        "detail": "5000"
+      },
+      {
+        "at": "2026-12-02T05:20:59.512Z",
+        "event": "finished",
+        "detail": "timed_out:none"
+      }
+    ]
+  },
+  "after_timeout": {
+    "status": "passed",
+    "snapshotDigest": "685ca472ebeaeb242820351eb7a50714c4534cf1f68bf2d08cca241c36412911",
+    "exitCode": 0,
+    "stdout": "✔ /snapshot/workspace/src/sum.test.mjs (24.454072ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 29.297739\n",
+    "stderr": "",
+    "truncated": false,
+    "cleanupVerified": true,
+    "journal": [
+      {
+        "at": "2026-12-02T05:20:59.512Z",
+        "event": "snapshot",
+        "detail": "685ca472ebeaeb242820351eb7a50714c4534cf1f68bf2d08cca241c36412911"
+      },
+      {
+        "at": "2026-12-02T05:20:59.512Z",
+        "event": "started",
+        "detail": "node-test:oci:no-network:non-root:read-only"
+      },
+      {
+        "at": "2026-12-02T05:20:59.908Z",
+        "event": "finished",
+        "detail": "passed:0"
+      }
+    ]
+  },
+  "cancelled": {
+    "status": "cancelled",
+    "snapshotDigest": "5463268b1f3a3f065b312a167c602cd0c90f6700e2d071e7f80a9b2e565a75d0",
+    "exitCode": null,
+    "stdout": "",
+    "stderr": "",
+    "truncated": false,
+    "cleanupVerified": true,
+    "journal": [
+      {
+        "at": "2026-12-02T05:20:59.908Z",
+        "event": "snapshot",
+        "detail": "5463268b1f3a3f065b312a167c602cd0c90f6700e2d071e7f80a9b2e565a75d0"
+      },
+      {
+        "at": "2026-12-02T05:20:59.909Z",
+        "event": "started",
+        "detail": "node-test:oci:no-network:non-root:read-only"
+      },
+      {
+        "at": "2026-12-02T05:21:00.911Z",
+        "event": "cancelled",
+        "detail": "requested"
+      },
+      {
+        "at": "2026-12-02T05:21:01.044Z",
+        "event": "finished",
+        "detail": "cancelled:none"
+      }
+    ]
+  },
+  "after_cancel": {
+    "status": "passed",
+    "snapshotDigest": "685ca472ebeaeb242820351eb7a50714c4534cf1f68bf2d08cca241c36412911",
+    "exitCode": 0,
+    "stdout": "✔ /snapshot/workspace/src/sum.test.mjs (24.40406ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 29.549063\n",
+    "stderr": "",
+    "truncated": false,
+    "cleanupVerified": true,
+    "journal": [
+      {
+        "at": "2026-12-02T05:21:01.045Z",
+        "event": "snapshot",
+        "detail": "685ca472ebeaeb242820351eb7a50714c4534cf1f68bf2d08cca241c36412911"
+      },
+      {
+        "at": "2026-12-02T05:21:01.045Z",
+        "event": "started",
+        "detail": "node-test:oci:no-network:non-root:read-only"
+      },
+      {
+        "at": "2026-12-02T05:21:01.452Z",
+        "event": "finished",
+        "detail": "passed:0"
+      }
+    ]
+  },
+  "changed_files": ["src/sum.mjs", "src/sum.test.mjs"],
+  "original_readme_preserved": true,
+  "real_model_called": false,
+  "github_published": false
+}

@@ -149,6 +149,7 @@ const errors: Record<string, string> = {
   GITHUB_CONFLICT: "Ветка, коммит или Draft PR в GitHub расходятся с проверенной публикацией.",
   GITHUB_BASE_CHANGED: "Базовая ветка изменилась. Создайте новую задачу на актуальной версии.",
   EMERGENCY_STOP_ACTIVE: "Действие остановлено аварийным выключателем.",
+  CHECK_PROPOSAL_CHANGED: "Проверка относится к прежнему предложению. Проверьте текущий diff.",
   CHECK_COMMAND_CHANGED: "Выбранная команда отличается от выполненной проверки.",
   CHECK_SNAPSHOT_MISMATCH:
     "Исполнитель вернул результат для другого снимка. Повторите проверку выбранного diff.",
@@ -1659,6 +1660,7 @@ export default function CodeAgentPage() {
                                 [
                                   "GITHUB_BASE_CHANGED",
                                   "CHECK_COMMAND_CHANGED",
+                                  "CHECK_PROPOSAL_CHANGED",
                                   "CHECK_REQUIRED",
                                   "CHECK_SNAPSHOT_MISMATCH",
                                   "STALE_REVIEW"

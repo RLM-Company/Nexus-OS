@@ -87,6 +87,9 @@ function appendCheckAttempt(
     }
   ];
 }
+const checkProposalChanged = (run: CodeAgentRun) =>
+  run.check?.proposal_hash !== undefined && run.check.proposal_hash !== run.proposal_hash;
+
 export const safeCodePath = isSafeCodeContextPath;
 /**
  * Owner-facing projection of a durable run. Immutable source, internal identity and
@@ -110,7 +113,10 @@ export function codeAgentViewState(run: CodeAgentRun) {
   void workspace_scope;
   void repository_paths;
   void output_checkpoint;
-  if (run.status === "checked" && !isSupportedCheckCommand(run.check?.check_type))
+  if (
+    run.status === "checked" &&
+    (!isSupportedCheckCommand(run.check?.check_type) || checkProposalChanged(run))
+  )
     delete visible.publication_token;
   return visible;
 }
@@ -1635,6 +1641,8 @@ export class CodeAgentService {
       );
       const latest = this.current(id, owner);
       if (!signal.aborted) this.live(latest, signal);
+      if (latest.proposal_hash !== next.proposal_hash || latest.base_sha !== next.base_sha)
+        throw new CodeAgentError("CHECK_PROPOSAL_CHANGED");
       this.reviewed(latest, input.review_hash);
       if (
         check.snapshotDigest !== digest ||
@@ -1666,6 +1674,7 @@ export class CodeAgentService {
           }),
           check: {
             ...check,
+            ...(next.proposal_hash ? { proposal_hash: next.proposal_hash } : {}),
             review_hash: input.review_hash,
             check_type: input.check
           }
@@ -1712,6 +1721,7 @@ export class CodeAgentService {
     if (input.expected_run_version !== run.version) throw new CodeAgentError("STALE_CHECK");
     const draft = this.reviewed(run, input.review_hash);
     if (!this.deps.ownerBudget) throw new CodeAgentError("OWNER_BUDGET_UNAVAILABLE");
+    if (checkProposalChanged(run)) throw new CodeAgentError("CHECK_PROPOSAL_CHANGED");
     const proof = run.check;
     if (
       run.status !== "checked" ||
@@ -1872,6 +1882,8 @@ export class CodeAgentService {
       )
         throw new CodeAgentError("STALE_REVIEW");
       for (const file of draft.plan.files) assertCodeContextContentSafe(file.content);
+      if (checkProposalChanged(run) || run.base_sha !== draft.plan.base_sha)
+        throw new CodeAgentError("CHECK_PROPOSAL_CHANGED");
       if (input.check !== undefined && input.check !== run.check?.check_type)
         throw new CodeAgentError("CHECK_COMMAND_CHANGED");
       if (run.status === "published") {
@@ -1902,6 +1914,8 @@ export class CodeAgentService {
       run.publication_token !== input.publication_token
     )
       throw new CodeAgentError("CHECK_REQUIRED");
+    if (checkProposalChanged(run) || run.base_sha !== draft.plan.base_sha)
+      throw new CodeAgentError("CHECK_PROPOSAL_CHANGED");
     if (input.check !== undefined && input.check !== run.check.check_type)
       throw new CodeAgentError("CHECK_COMMAND_CHANGED");
     const snapshot = new Map(run.snapshot.map((f) => [f.path, f]));
@@ -2040,6 +2054,8 @@ export class CodeAgentService {
     this.live(run);
     this.assertSafeContext(run);
     for (const file of draft.plan.files) assertCodeContextContentSafe(file.content);
+    if (checkProposalChanged(run) || run.base_sha !== draft.plan.base_sha)
+      throw new CodeAgentError("CHECK_PROPOSAL_CHANGED");
     const files = new Map(run.snapshot.map((file) => [file.path, file]));
     for (const file of draft.plan.files) files.set(file.path, file);
     if (
