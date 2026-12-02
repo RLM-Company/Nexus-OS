@@ -40,6 +40,15 @@ type Row = {
 const previewLifetimeMs = 15 * 60_000;
 const dispatchGraceMs = 60_000;
 const previewIsCurrent = (row: Row) => Date.now() - Date.parse(row.updated_at) < previewLifetimeMs;
+const authorizationFailure = (error: unknown) =>
+  error instanceof Error &&
+  [
+    "SERVICE_RECONNECT_REQUIRED",
+    "SERVICE_CONNECTION_CHANGED",
+    "SERVICE_WRITE_SCOPE_REQUIRED"
+  ].includes(error.message)
+    ? error.message
+    : null;
 const argsFor = (row: Row) => JSON.parse(row.arguments_json) as WriteArguments;
 type VerifiedReadback = WriteSnapshot & { observed_at: string };
 const snapshotFor = (row: Row) =>
@@ -113,6 +122,14 @@ export class ServiceWriteOperations {
     if (context.connectionId !== row.connection_id || context.epoch !== row.owner_epoch)
       throw Error("SERVICE_CONNECTION_CHANGED");
     return context;
+  }
+
+  private async readTarget(scope: Scope, row: Row, targetId: string) {
+    const context = this.context(scope, row);
+    const adapter = googleWriteAdapter(this.accounts, context, targetId);
+    const snapshot = await adapter.read();
+    this.accounts.assertWriteContext(context);
+    return { adapter, context, snapshot };
   }
 
   list(scope: Scope, workId?: string) {
@@ -238,7 +255,12 @@ export class ServiceWriteOperations {
   ) {
     return automationTransaction(this.db, () => {
       const current = this.get(scope, row.id);
-      if (current.status !== row.status) return view(current);
+      if (
+        current.status !== row.status ||
+        current.reason !== row.reason ||
+        current.argument_version !== row.argument_version
+      )
+        return view(current);
       const args = argsFor(row);
       const inboxId =
         args.workflow && status === "completed" && changed
@@ -283,13 +305,16 @@ export class ServiceWriteOperations {
       this.transition(row, "preview", "SERVICE_PREVIEW_STALE");
       throw Error("SERVICE_PREVIEW_STALE");
     }
-    const context = this.context(scope, row);
     const args = argsFor(row);
     this.checkBindings(scope, args);
     const reviewed = snapshotFor(row);
-    const adapter = googleWriteAdapter(this.accounts, context, args.target_id);
-    const snapshot = await adapter.read();
-    this.accounts.assertWriteContext(context);
+    const { adapter, context, snapshot } = await this.readTarget(scope, row, args.target_id).catch(
+      (error: unknown) => {
+        const reason = authorizationFailure(error);
+        if (reason) this.transition(row, "rejected", reason);
+        throw error;
+      }
+    );
     this.checkBindings(scope, args);
     if (
       !previewIsCurrent(row) ||
@@ -307,10 +332,13 @@ export class ServiceWriteOperations {
     const running = { ...row, status: "running" as const };
     if (snapshot.value === args.value)
       return this.finish(scope, running, "completed", false, snapshot);
+    let dispatched = false;
+    let uncertainReason = "SERVICE_WRITE_UNCERTAIN";
     try {
       await adapter.apply(args.value, snapshot, () => {
         this.checkBindings(scope, args);
         if (!previewIsCurrent(row)) throw Error("SERVICE_PREVIEW_STALE");
+        dispatched = true;
       });
       this.db
         .prepare(
@@ -327,20 +355,23 @@ export class ServiceWriteOperations {
         this.transition(running, "preview", error.message);
         throw error;
       }
+      const authReason = authorizationFailure(error);
+      if (authReason && dispatched) uncertainReason = authReason;
       if (
         error instanceof Error &&
-        [
-          "SERVICE_PROVIDER_REFUSED",
-          "SERVICE_WORK_RESULT_CHANGED",
-          "SERVICE_WORK_RESULT_NOT_FOUND",
-          "SERVICE_WORKFLOW_CHANGED"
-        ].includes(error.message)
+        ((authReason && !dispatched) ||
+          [
+            "SERVICE_PROVIDER_REFUSED",
+            "SERVICE_WORK_RESULT_CHANGED",
+            "SERVICE_WORK_RESULT_NOT_FOUND",
+            "SERVICE_WORKFLOW_CHANGED"
+          ].includes(error.message))
       ) {
         this.transition(running, "rejected", error.message);
         return this.receipt(scope, id);
       }
     }
-    this.transition(running, "uncertain", "SERVICE_WRITE_UNCERTAIN");
+    this.transition(running, "uncertain", uncertainReason);
     return this.receipt(scope, id);
   }
 
@@ -356,20 +387,25 @@ export class ServiceWriteOperations {
       row = this.get(scope, id);
     }
     if (row.status !== "uncertain") return view(row);
-    const context = this.context(scope, row);
     const args = argsFor(row);
     let observed: WriteSnapshot;
     try {
-      observed = await googleWriteAdapter(this.accounts, context, args.target_id).read();
+      ({ snapshot: observed } = await this.readTarget(scope, row, args.target_id));
     } catch (error) {
+      const reason = authorizationFailure(error);
+      if (reason) {
+        if (reason !== row.reason) this.transition(row, "uncertain", reason);
+        return this.receipt(scope, id);
+      }
       if (
         error instanceof TypeError ||
-        (error instanceof Error && error.message === "SERVICE_TARGET_UNAVAILABLE")
+        error instanceof SyntaxError ||
+        (error instanceof Error &&
+          ["SERVICE_TARGET_NOT_ALLOWED", "SERVICE_TARGET_UNAVAILABLE"].includes(error.message))
       )
         return this.receipt(scope, id);
       throw error;
     }
-    this.accounts.assertWriteContext(context);
     if (observed.value === args.value && snapshotFor(row).value !== args.value)
       return this.finish(
         scope,

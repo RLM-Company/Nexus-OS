@@ -134,7 +134,7 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
     );
   });
   let accounts: ServiceAccounts;
-  let dropNextConfirm = false;
+  let dropNextConfirm: "before" | "after" | undefined;
   const createApp = () => {
     accounts = new ServiceAccounts(store, providers, origin, request);
     const instance = buildApp({
@@ -145,9 +145,18 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
       emergencyStopStore: stop,
       serviceAccounts: accounts
     });
+    instance.addHook("onRequest", (request, reply, done) => {
+      if (dropNextConfirm === "before" && request.url.endsWith("/confirm")) {
+        dropNextConfirm = undefined;
+        reply.hijack();
+        reply.raw.destroy();
+        return;
+      }
+      done();
+    });
     instance.addHook("onSend", (request, reply, payload, done) => {
-      if (dropNextConfirm && request.url.endsWith("/confirm")) {
-        dropNextConfirm = false;
+      if (dropNextConfirm === "after" && request.url.endsWith("/confirm")) {
+        dropNextConfirm = undefined;
         reply.hijack();
         reply.raw.destroy();
         return;
@@ -226,9 +235,9 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
         }
       });
     },
-    async loseClientConfirmation(receipt: WriteReceipt) {
+    async loseClientConfirmation(receipt: WriteReceipt, boundary: "before" | "after" = "after") {
       const address = await app.listen({ host: "127.0.0.1", port: 0 });
-      dropNextConfirm = true;
+      dropNextConfirm = boundary;
       return fetch(`${address}${writesPath(project)}/${receipt.operation_id}/confirm`, {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
@@ -509,6 +518,63 @@ it.each(["gmail", "google-calendar"] as const)(
   }
 );
 
+it.each(["before", "after"] as const)(
+  "recovers the exact request after the client disconnects %s server confirmation",
+  async (boundary) => {
+    const f = await fixture();
+    await f.connect();
+    const reviewed = (await f.preview()).json<WriteReceipt>();
+    await expect(f.loseClientConfirmation(reviewed, boundary)).rejects.toThrow("fetch failed");
+    expect(f.counts()).toMatchObject({
+      writes: boundary === "before" ? 0 : 1,
+      reads: boundary === "before" ? 1 : 3
+    });
+    await f.restart();
+    expect((await f.journal()).json()).toMatchObject({
+      operations: [
+        {
+          operation_id: reviewed.operation_id,
+          status: boundary === "before" ? "preview" : "completed"
+        }
+      ]
+    });
+    expect((await f.action(reviewed)).json()).toMatchObject({
+      operation_id: reviewed.operation_id,
+      status: "completed",
+      readback: { value: true }
+    });
+    expect(f.counts()).toMatchObject({ writes: 1, reads: 3 });
+  }
+);
+
+it.each(["gmail", "google-calendar"] as const)(
+  "retains an unknown %s effect when access is revoked before readback",
+  async (service) => {
+    const f = await fixture(service);
+    expect((await f.connect()).statusCode).toBe(200);
+    const reviewed = (await f.preview()).json<WriteReceipt>();
+    f.setMode("lost");
+    expect((await f.action(reviewed)).json()).toMatchObject({ status: "uncertain" });
+    await f.post(f.root(f.project) + "/" + service + "/disconnect");
+    await f.restart();
+    const before = f.counts();
+    const lookup = await f.action(reviewed, "reconcile");
+    expect(lookup.statusCode).toBe(200);
+    expect(lookup.json()).toMatchObject({
+      operation_id: reviewed.operation_id,
+      status: "uncertain",
+      reason: "SERVICE_RECONNECT_REQUIRED",
+      readback: null,
+      provider_acknowledged: false
+    });
+    expect(f.counts()).toEqual({ ...before, writes: 1 });
+    await f.restart();
+    expect((await f.journal()).json()).toEqual({ operations: [lookup.json()] });
+    expect((await f.action(reviewed)).json()).toEqual(lookup.json());
+    expect(f.counts()).toEqual(before);
+  }
+);
+
 it("records provider refusal and blocks a pending change after revoke and same-project reconnect", async () => {
   const f = await fixture();
   await f.connect();
@@ -524,8 +590,10 @@ it("records provider refusal and blocks a pending change after revoke and same-p
     error: { code: "SERVICE_RECONNECT_REQUIRED" }
   });
   await f.connect();
-  expect((await f.action(revoked)).json()).toEqual({
-    error: { code: "SERVICE_CONNECTION_CHANGED" }
+  expect((await f.action(revoked)).json()).toMatchObject({
+    status: "rejected",
+    reason: "SERVICE_RECONNECT_REQUIRED",
+    readback: null
   });
   expect(f.counts().writes).toBe(1);
 });
@@ -545,11 +613,15 @@ it.each(["gmail", "google-calendar"] as const)(
     });
     const once = f.counts();
     await f.restart();
-    expect((await f.action(reviewed)).json()).toEqual({
-      error: { code: "SERVICE_RECONNECT_REQUIRED" }
+    const rejected = (await f.action(reviewed)).json();
+    expect(rejected).toMatchObject({
+      operation_id: reviewed.operation_id,
+      status: "rejected",
+      reason: "SERVICE_RECONNECT_REQUIRED",
+      readback: null
     });
     expect(f.counts()).toEqual({ ...once, writes: 0 });
-    expect((await f.journal()).json()).toEqual({ operations: [reviewed] });
+    expect((await f.journal()).json()).toEqual({ operations: [rejected] });
   }
 );
 
