@@ -1,7 +1,7 @@
 # Desktop, Windows и браузер · 2 декабря
 
 - **BASE_SHA** `f336edd77399734f5a85834005645722fe012582`.
-- **BASE_SHA общего дерева** `71facf2f6cdb2487ffe5eef6baef84001109240f`. **HEAD_SHA** указан в #770. Предыдущая проверенная голова `0318247266cdfd1bdb002dbf6316abd206208e41`. Рабочая ветка `closure/device-browser`, ветка доказательств `closure/device-browser-recovery`.
+- **BASE_SHA общего дерева** `8fcff62e977a8b42c4eab63bc4dbcf90f9926869`. **HEAD_SHA** указан в #770. Предыдущая проверенная голова `0318247266cdfd1bdb002dbf6316abd206208e41`. Рабочая ветка `closure/device-browser`, ветка доказательств `closure/device-browser-recovery`.
 - **PR** [#770](https://github.com/RLM-Company/Nexus-OS/pull/770) включает [#763](https://github.com/RLM-Company/Nexus-OS/pull/763). **MERGED_SHA** ожидает полного CI после обновления от main.
 - #752 входит в base через #759. #761 на момент сверки открыт на `3a2861589ed5cd819055c387fa35eb263bf0deff` и меняет совместимость текстового провайдера. С этого PR ничего не переносилось.
 
@@ -70,3 +70,5 @@ KOSMORA_E2E_PRODUCTION=1 KOSMORA_E2E_CHROMIUM_EXECUTABLE="$CHROMIUM" pnpm --filt
 На текущем дереве 148/148 целевых API-тестов: ComputerControl, Stars, WorkDAG и документальный restart. Повтор #771 на одном CPU с конкурирующим процессом прошёл с прежним дедлайном сценария после #773. [Текущий полный CI](https://github.com/RLM-Company/Nexus-OS/actions/runs/46972847649) · [текущий Windows lifecycle](https://github.com/RLM-Company/Nexus-OS/actions/runs/46972847655).
 
 До окончания проверки в main принят #772 с изменениями Stars handoff и проверки поколений результата. Он не затрагивает файлы Desktop. Предыдущий `ad395a24ad1bb383dff943eca8abd7d016f31949` подтвердил 530 тестов, установку, обновление и нативный браузер на [Windows runner](https://github.com/RLM-Company/Nexus-OS/actions/runs/46972847655). Новый точный CI выполняется после сведения #772.
+
+До завершения последнего CI main принял #776. Сравнение обеих сторон выявило пять новых файлов веб-части и документации без пересечений с веткой Desktop. В промежуточном дереве с #772 прошли сборка API и 154/154 целевых тестов ComputerControl, Stars/WorkDAG, переноса раннера и документального восстановления. Публикуемый объединённый HEAD проходит новый CI. Локальная среда после этих проверок отключилась, сверка исходных blob и дальнейшие прогоны идут в GitHub.
