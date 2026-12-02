@@ -544,6 +544,25 @@ describe("OC5 Koscode workbench local acceptance", () => {
       expect(passed.check?.exitCode).toBe(0);
       expect(passed.publication_token).toBeTruthy();
       expect(passed.check?.snapshotDigest).not.toBe(failed.check?.snapshotDigest);
+      const attemptsBeforePublish = (await f.view(imported.id)).check_attempts;
+      expect(attemptsBeforePublish).toMatchObject([
+        {
+          base_sha: baseSha,
+          review_hash: reviewed.draft!.plan.review_hash,
+          check_type: "node-test",
+          snapshotDigest: failed.check!.snapshotDigest,
+          status: "failed",
+          exitCode: 1
+        },
+        {
+          base_sha: baseSha,
+          review_hash: passedReview.draft!.plan.review_hash,
+          check_type: "node-test",
+          snapshotDigest: passed.check!.snapshotDigest,
+          status: "passed",
+          exitCode: 0
+        }
+      ]);
       expect(passed.base_sha).toBe(baseSha);
       expect(checks).toBe(2);
       // Confirmation creates one draft PR; a repeated confirmation must not
@@ -553,6 +572,13 @@ describe("OC5 Koscode workbench local acceptance", () => {
         publication_token: passed.publication_token,
         approve: true
       };
+      const beforeWrongCommand = f.githubCalls.length;
+      expect(
+        await f.call(`/${imported.id}/publish`, { ...approval, check: "syntax" }, 409)
+      ).toEqual({
+        error: { code: "CHECK_COMMAND_CHANGED" }
+      });
+      expect(f.githubCalls).toHaveLength(beforeWrongCommand);
       expect((await f.call(`/${imported.id}/publish`, approval)).status).toBe("uncertain");
       expect(f.writtenPulls).toHaveLength(1);
       const foreign = await f.foreign(imported.id);
@@ -567,6 +593,16 @@ describe("OC5 Koscode workbench local acceptance", () => {
       expect(published.draft_id).toBeTruthy();
       const publishedView = await f.view(imported.id);
       expect(publishedView.status).toBe("published");
+      expect(publishedView.check_attempts).toEqual(attemptsBeforePublish);
+      expect(publishedView.context_files).toEqual(
+        opened.snapshot.map(({ path, content }) => ({
+          path,
+          size_bytes: Buffer.byteLength(content),
+          sha256: createHash("sha256")
+            .update(repo.command(["show", `${baseSha}:${path}`]))
+            .digest("hex")
+        }))
+      );
       const draft = publishedView.draft as {
         status: string;
         pr_url: string;

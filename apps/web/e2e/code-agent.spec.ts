@@ -164,6 +164,7 @@ async function scenario(
         publication_token: "publication-token-1",
         check: {
           status: "passed",
+          check_type: "syntax",
           review_hash: hash,
           stdout: "syntax checked",
           exitCode: 0,
@@ -225,6 +226,7 @@ async function scenario(
       expect(route.request().postDataJSON()).toEqual({
         review_hash: draft.plan.review_hash,
         publication_token: run.publication_token,
+        check: "syntax",
         approve: true
       });
       if (lostPublish === "base-changed") {
@@ -351,6 +353,22 @@ async function prepare(page: Page, navigate = true, editProposal = true) {
   );
   await page.screenshot({ path: "../../qa/koswork-code-terminal.png", fullPage: true });
 }
+
+test("blocks publication when the selected check command changes", async ({ page }) => {
+  const state = await scenario(page);
+  await prepare(page);
+  const review = page.getByRole("region", { name: "Проверка и публикация" });
+  const permission = review.getByRole("checkbox", { name: /Подтверждаю создание/ });
+  await expect(permission).toBeEnabled();
+  await permission.check();
+  await review.getByLabel("Проверка", { exact: true }).selectOption("node-test");
+  await expect(
+    review.getByText("Выбрана другая команда. Запустите её перед публикацией.")
+  ).toBeVisible();
+  await expect(permission).not.toBeChecked();
+  await expect(review.getByRole("button", { name: "Создать черновик PR в GitHub" })).toBeDisabled();
+  expect(state.publications()).toBe(0);
+});
 
 test("starts a task with the chosen GitHub branch and repository files", async ({ page }) => {
   const state = await scenario(page);
