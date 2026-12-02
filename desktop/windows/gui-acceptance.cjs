@@ -208,7 +208,9 @@ const liveCodes = new Set([
   "CONNECTION_REFUSED",
   "NETWORK",
   "NAVIGATION_ABORTED",
-  "LOGIN_TIMEOUT"
+  "LOGIN_TIMEOUT",
+  "LOGIN_EVIDENCE_MISSING",
+  "LOGIN_UI"
 ]);
 const liveRoutes = new Set(["connection", "login", "root", "same-origin", "foreign", "unknown"]);
 
@@ -239,8 +241,35 @@ function sanitizeLiveEvent(value) {
   return event;
 }
 
+function liveLoginFailure(events) {
+  const success = (status) => Number.isInteger(status) && status >= 200 && status < 300;
+  const start = events.findLastIndex((event) => event.stage === "connection-dispatched");
+  if (start < 0) return "LOGIN_EVIDENCE_MISSING";
+  const attempt = events.slice(start + 1);
+  const navigation = attempt.findIndex((event) => event.stage === "navigation-started");
+  if (navigation < 0) return "LOGIN_EVIDENCE_MISSING";
+  const probes = attempt.slice(0, navigation);
+  const health = probes.findLastIndex(
+    (event) => event.stage === "health" && Number.isInteger(event.httpStatus)
+  );
+  if (health < 0) return "LOGIN_EVIDENCE_MISSING";
+  const healthStatus = probes[health].httpStatus;
+  if (healthStatus === 401) {
+    const login = probes
+      .slice(health + 1)
+      .findLast((event) => event.stage === "login-probe" && Number.isInteger(event.httpStatus));
+    if (!login) return "LOGIN_EVIDENCE_MISSING";
+    if (!success(login.httpStatus)) return "HTTP_STATUS";
+  } else if (!success(healthStatus)) return "HTTP_STATUS";
+  const document = attempt.slice(navigation + 1).findLast((event) => event.stage === "document");
+  if (document?.route !== "login" || !Number.isInteger(document.httpStatus))
+    return "LOGIN_EVIDENCE_MISSING";
+  return success(document.httpStatus) ? null : "HTTP_STATUS";
+}
+
 function sanitizeLiveReport(raw) {
-  const events = Array.isArray(raw?.events) ? raw.events.slice(-32) : [{ stage: raw?.stage }];
+  const rawEvents = Array.isArray(raw?.events) ? raw.events.slice(-32) : [{ stage: raw?.stage }];
+  const events = rawEvents.map(sanitizeLiveEvent).filter(Boolean);
   return {
     schemaVersion: 2,
     phase: "live-smoke",
@@ -248,8 +277,9 @@ function sanitizeLiveReport(raw) {
       raw?.ok === true &&
       raw.phase === "live-smoke" &&
       raw.landedOnLogin === true &&
-      raw.originPersisted === true,
-    events: events.map(sanitizeLiveEvent).filter(Boolean)
+      raw.originPersisted === true &&
+      liveLoginFailure(events) === null,
+    events
   };
 }
 
@@ -373,14 +403,10 @@ async function runPackagedGuiAcceptance({
         observe("login-unconfirmed", { ...windowState(), code: "LOGIN_TIMEOUT" });
         throw new Error("Live login was not confirmed. Inspect the smoke stages.");
       }
-      const documentStatus = events.findLast((event) => event.stage === "document")?.httpStatus;
-      if (documentStatus && (documentStatus < 200 || documentStatus >= 300)) {
-        observe("login-unconfirmed", {
-          ...windowState(),
-          code: "HTTP_STATUS",
-          httpStatus: documentStatus
-        });
-        throw new Error("The live login returned an unexpected HTTP status.");
+      const loginFailure = liveLoginFailure(events);
+      if (loginFailure) {
+        observe("login-unconfirmed", { ...windowState(), code: loginFailure });
+        throw new Error("The live login has no verified health and document sequence.");
       }
       observe("connected-to-live-login", windowState());
 
@@ -390,8 +416,10 @@ async function runPackagedGuiAcceptance({
           hasDraftBridge: typeof window.kosmoraDesktopDraft === "object"
         })`
       );
-      if (bridgeCheck.hasConnectionBridge || !bridgeCheck.hasDraftBridge)
+      if (bridgeCheck.hasConnectionBridge || !bridgeCheck.hasDraftBridge) {
+        observe("login-unconfirmed", { ...windowState(), code: "LOGIN_UI" });
         throw new Error("Unexpected bridge exposure on live login.");
+      }
 
       await waitFor(() => readSavedOrigin().origin === config.origin, {
         label: "persisted live origin",
