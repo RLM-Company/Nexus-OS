@@ -16,6 +16,7 @@ import process from "node:process";
  * Modes:
  *   node scripts/rehearse-release.mjs                      # full happy path
  *   node scripts/rehearse-release.mjs --fail-at <stage>    # rollback drill
+ *   node scripts/rehearse-release.mjs --rollback-root <previous-build> # two-version rollback
  *   node scripts/rehearse-release.mjs --low-disk           # low-disk drill
  *
  * Stages (in order): prepare, migrate, api-start, api-health, web-start,
@@ -27,6 +28,18 @@ const option = (name) => {
   const i = args.indexOf(name);
   return i === -1 ? undefined : args[i + 1];
 };
+const previousRoot = option("--rollback-root");
+if (args.includes("--rollback-root")) {
+  if (!previousRoot || previousRoot.startsWith("--"))
+    throw Error("--rollback-root requires the separately built previous worktree");
+  const { rehearseVersionRollback } = await import("./rehearse-version-rollback.mjs");
+  await rehearseVersionRollback({
+    previousRoot,
+    reportDir: option("--report-dir"),
+    requestedPort: Number(option("--api-port") ?? 0)
+  });
+  process.exit();
+}
 let failAt = option("--fail-at");
 const lowDisk = args.includes("--low-disk");
 const reportDirOverride = option("--report-dir");
@@ -274,9 +287,7 @@ try {
   note("verify-version", "ok", { database_sha256: dbHash });
 
   note("rollback", "start");
-  // Rollback is a restart of the previous known-good API against the same
-  // compatible schema; no data is deleted. In production the image digest is
-  // selected explicitly from build.json, never a mutable ':latest' tag.
+  // Without --rollback-root this stage checks a same-build recovery only.
   const restartedPid = api.child.pid;
   await stop(api.child);
   api = startProcess(process.execPath, [apiEntry]);
@@ -291,6 +302,7 @@ try {
   note("rollback", "ok", {
     health: afterRollback,
     database_unchanged: true,
+    same_build_only: true,
     previous_pid: restartedPid,
     pid: api.child.pid
   });
