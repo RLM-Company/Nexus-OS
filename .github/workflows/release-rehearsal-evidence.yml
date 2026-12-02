@@ -2,23 +2,24 @@ name: Release rehearsal evidence
 
 on:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-evidence-${{ github.event.pull_request.number }}
+  group: release-evidence-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
     # Final integration candidates need the same rollback evidence as the original delivery.
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'depth/01-release-20261202' || startsWith(github.event.pull_request.head.ref, 'integration/'))
+    if: (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/integration/')) || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'depth/01-release-20261202' || startsWith(github.event.pull_request.head.ref, 'integration/')))
     name: Verify the two-build rollback and archive synthetic results
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       PREVIOUS_SHA: e721dde7be1dac0fef6c26cad38694a81725538d
       NEXT_TELEMETRY_DISABLED: "1"
       TURBO_TELEMETRY_DISABLED: "1"
@@ -26,7 +27,7 @@ jobs:
       - name: Check out the exact candidate
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - uses: pnpm/action-setup@v4

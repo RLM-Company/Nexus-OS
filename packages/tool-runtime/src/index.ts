@@ -3,7 +3,7 @@ export * from "./connector-registry.js";
 export * from "./connector-catalog.js";
 export * from "./http-connector.js";
 export * from "./fixture-service-adapters.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   CapabilityId,
   ConfirmationRequest,
@@ -27,6 +27,7 @@ export interface GuardedTool<Input, Output> {
   id: string;
   mayCompleteInTransaction?: boolean;
   requiresConfirmation?: boolean;
+  bindInputToIntent?: boolean;
   resolveCapabilities(input: Input): readonly CapabilityId[];
   validateScopedExecution?(input: Input, verdict: PolicyVerdict): boolean;
   execute(input: Input, context: ToolExecutionContext): Promise<Output>;
@@ -148,12 +149,20 @@ export class GuardedToolRuntime {
       return { status: "PAUSED", verdict };
     }
 
+    const objectIds = [...new Set(invocation.objectIds)].sort();
+    if (registered.bindInputToIntent) {
+      // Keep the tool and exact request bound to the saved approval and replay.
+      const hash = createHash("sha256")
+        .update(JSON.stringify([invocation.toolId, invocation.input]))
+        .digest("hex");
+      objectIds.push("request-sha256:" + hash);
+    }
     const intent: PolicyIntent = {
       operation_id: operationId,
       project_id: invocation.projectId,
       actor_id: invocation.actorId,
       capability_ids: capabilityIds,
-      object_ids: [...new Set(invocation.objectIds)].sort(),
+      object_ids: objectIds,
       purpose: invocation.purpose,
       idempotency_key: invocation.idempotencyKey
     };

@@ -205,6 +205,15 @@
   margin: 14px 0;
   overflow-wrap: anywhere;
 }
+.sourceFiles {
+  max-height: 18rem;
+  overflow: auto;
+  padding-inline-start: 1.5rem;
+  overflow-wrap: anywhere;
+}
+.sourceFiles li + li {
+  margin-block-start: 4px;
+}
 .history {
   max-width: 700px;
 }

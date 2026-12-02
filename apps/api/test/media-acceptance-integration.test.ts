@@ -18,7 +18,7 @@ import { registerMediaRoutes } from "../src/media/media-routes.js";
 import { pcmWav } from "./fixtures/media.js";
 
 const png = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/5d8AAAAASUVORK5CYII=",
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQDC3/DwADNQHdEwY0lAAAAABJRU5ErkJggg==",
   "base64"
 );
 const paths: string[] = [];
@@ -364,7 +364,9 @@ describe("reviewed Gemini media integration", () => {
         }
       });
     try {
-      const invalid = await submit(png.toString("base64"));
+      const corruptMask = Buffer.from(maskBase64, "base64");
+      corruptMask[29] = corruptMask[29]! ^ 1;
+      const invalid = await submit(corruptMask.toString("base64"));
       expect(invalid.statusCode, invalid.body).toBe(400);
       expect(fetchImpl).not.toHaveBeenCalled();
       expect(ownerBudget.reserve).not.toHaveBeenCalled();

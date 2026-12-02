@@ -75,6 +75,9 @@ export function attachSupplierDocumentRun({
       coverage: {
         pages: saved.total_pages,
         indexed_pages: saved.indexed_pages ?? 0,
+        ...(saved.unindexed_page_ranges
+          ? { unindexed_page_ranges: saved.unindexed_page_ranges }
+          : {}),
         chunks: saved.chunks,
         analyzed_chunks: saved.analyzed_chunks,
         ...(saved.analyzed_pages !== undefined ? { analyzed_pages: saved.analyzed_pages } : {})

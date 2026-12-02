@@ -32,7 +32,7 @@ const fakeBudget = (): OwnerMediaBudget => ({
   uncertain: async () => {}
 });
 const png = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/5d8AAAAASUVORK5CYII=",
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQDC3/DwADNQHdEwY0lAAAAABJRU5ErkJggg==",
   "base64"
 );
 
@@ -77,12 +77,42 @@ describe("media gateway without paid network", () => {
       }
     });
     const job = service.enqueue("ownerA", "image", "a moon", true);
-    expect((await tick(service, job.id, "ownerA")).status).toBe("done");
+    expect(await tick(service, job.id, "ownerA")).toMatchObject({
+      status: "done",
+      asset: { width: 1, height: 1, mime: "image/png" }
+    });
     expect(service.get(job.id, "ownerB")).toBeNull();
     expect(service.asset(job.id, "ownerB")).toBeNull();
     expect(new MediaFileStore(directory).get(job.id, "ownerA")?.status).toBe("done");
     expect(readFileSync(join(directory, `${job.id}.png`))).toEqual(png);
   });
+  it("does not publish a signature-valid PNG with an invalid checksum or replay its paid dispatch", async () => {
+    const corrupt = Buffer.from(png);
+    corrupt[29] = corrupt[29]! ^ 1;
+    let calls = 0;
+    const service = new MediaService({
+      directory: temp(),
+      paidEnabled: true,
+      ownerBudget: fakeBudget(),
+      adapter: {
+        generateImage: async () => {
+          calls++;
+          return { bytes: corrupt, mime: "image/png", extension: "png" };
+        },
+        speak: async () => {
+          throw Error();
+        },
+        transcribe: async () => ""
+      }
+    });
+    const request = { client_request_id: "corrupt-image-fixture" };
+    const accepted = service.enqueue("owner", "image", "moon", true, request);
+    expect(await tick(service, accepted.id)).toMatchObject({ status: "failed", asset: null });
+    expect(service.asset(accepted.id, "owner")).toBeNull();
+    expect(service.enqueue("owner", "image", "moon", true, request).id).toBe(accepted.id);
+    expect(calls).toBe(1);
+  });
+
   it("cancels running work and never stores a late binary", async () => {
     const directory = temp();
     let finish:

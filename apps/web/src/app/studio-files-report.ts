@@ -49,6 +49,7 @@ export type AnswerReport = {
       is_pdf: boolean;
       total_pages: number | null;
       indexed_pages: number | null;
+      unindexed_page_ranges?: Array<[number, number]>;
     }>;
   } | null;
   citations: string[];
@@ -62,6 +63,14 @@ export type AnswerReport = {
     content: string;
   }>;
 };
+export function formatUnindexedPages(ranges: readonly [number, number][] | undefined) {
+  return (
+    ranges
+      ?.map(([first, last]) => (first === last ? String(first) : `${first}–${last}`))
+      .join(", ") ?? ""
+  );
+}
+
 export function answerCoverageLines(coverage: AnswerReport["coverage"]): string[] {
   if (!coverage) return [];
   const pending = coverage.total_chunks - coverage.analyzed_chunks - coverage.failed_chunks;
@@ -99,6 +108,9 @@ export function answerCoverageLines(coverage: AnswerReport["coverage"]): string[
           : ".") +
         (file.is_pdf && file.analyzed_pages !== undefined
           ? ` Страниц с разобранными фрагментами: ${file.analyzed_pages}.`
+          : "") +
+        (file.unindexed_page_ranges?.length
+          ? ` Без текста в индексе страницы ${formatUnindexedPages(file.unindexed_page_ranges)}.`
           : "")
     )
   ];

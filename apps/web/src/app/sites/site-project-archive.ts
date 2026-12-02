@@ -1,6 +1,5 @@
 import { strToU8, unzipSync, zipSync } from "fflate";
 import { parseSiteProject } from "./site-project";
-import { isSiteProject } from "./site-project-compose";
 
 export const SITE_ARCHIVE_MAX_BYTES = 1024 * 1024;
 const PROJECT_ENTRY = "project.json";
@@ -12,23 +11,38 @@ const PROJECT_ENTRY = "project.json";
  * static host serves them unchanged.
  */
 export function createSiteProjectArchive(source: string): Uint8Array {
-  let project: { html: string; resources: Array<{ name: string; data_base64: string }> };
-  try {
-    project = JSON.parse(source) as typeof project;
-  } catch {
-    throw Error("INVALID_SITE_ARCHIVE");
-  }
-  if (!isSiteProject(source)) throw Error("INVALID_SITE_ARCHIVE");
+  const project = parseSiteProject(source);
+  const escape = (text: string) =>
+    text.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
+  const links = project.pages?.length
+    ? [{ slug: "index", title: project.title || "Главная" }, ...project.pages]
+    : [];
+  const pageHtml = (html: string, slug: string) => {
+    if (!links.length) return html;
+    const nav =
+      '<nav aria-label="Страницы сайта"><ul>' +
+      links
+        .map(
+          (page) =>
+            `<li><a href="${page.slug}.html"${page.slug === slug ? ' aria-current="page"' : ""}>${escape(page.title)}</a></li>`
+        )
+        .join("") +
+      "</ul></nav>";
+    return html.replace(/<body(?:\s[^>]*)?>/iu, (opening) => opening + nav);
+  };
   const entries: Record<string, Uint8Array> = {
     [PROJECT_ENTRY]: strToU8(source),
-    "index.html": strToU8(project.html),
+    "index.html": strToU8(pageHtml(project.html, "index")),
     "README.txt": strToU8(
       "Kosmora Sites — проект сайта\n" +
-        "index.html — собранная статичная страница для публикации (состояние публикации).\n" +
-        "project.json — адресные разделы и связанные ресурсы; откройте ZIP в Kosmora Sites для правок.\n" +
-        "resources/ — файлы ресурсов в исходном виде. Предпросмотр внутри Kosmora — отдельное состояние, не публикация.\n"
+        "Распакуйте архив и откройте index.html. Дополнительные страницы находятся рядом.\n" +
+        "Для локальной HTTP-проверки из распакованной папки запустите python3 -m http.server 8000 --bind 127.0.0.1.\n" +
+        "Для публикации загрузите HTML и resources/ на свой статический хостинг. project.json нужен для повторного редактирования в Kosmora.\n" +
+        "Статический хост не обрабатывает заявки. Для записи данных формы требуется настроенный обработчик.\n"
     )
   };
+  for (const page of project.pages ?? [])
+    entries[page.slug + ".html"] = strToU8(pageHtml(page.html, page.slug));
   for (const resource of project.resources) {
     entries["resources/" + resource.name] = Uint8Array.from(
       atob(resource.data_base64),

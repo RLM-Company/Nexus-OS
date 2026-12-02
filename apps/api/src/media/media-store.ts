@@ -12,6 +12,7 @@ import {
 import { isAbsolute, join } from "node:path";
 import {
   sniffMediaBinary,
+  verifiedImageDimensions,
   estimateWavDurationSeconds,
   estimateMp3DurationSeconds,
   isCreativeMp3,
@@ -55,6 +56,8 @@ export type MediaJobAsset = {
   extension: MediaAssetExtension;
   bytes: number;
   sha256?: string;
+  width?: number;
+  height?: number;
 };
 
 export type MediaJob = {
@@ -420,6 +423,12 @@ export class MediaFileStore {
     if (!sniffed || sniffed.mime !== binary.mime || sniffed.extension !== binary.extension) {
       throw new Error("CORRUPT_MEDIA_BINARY");
     }
+    const imageMime =
+      binary.mime === "image/png" || binary.mime === "image/jpeg" || binary.mime === "image/webp"
+        ? binary.mime
+        : null;
+    const geometry = imageMime ? verifiedImageDimensions(binary.bytes, imageMime) : null;
+    if (job.kind === "image" && !geometry) throw new Error("CORRUPT_MEDIA_BINARY");
     const path = join(this.directory, `${id}.${binary.extension}`);
     const temp = join(this.directory, `${id}.${randomUUID()}.asset-tmp`);
     const staged = path + ".verified";
@@ -446,6 +455,7 @@ export class MediaFileStore {
           mime: binary.mime,
           extension: binary.extension,
           bytes: binary.bytes.length,
+          ...(geometry ?? {}),
           sha256: sha256(binary.bytes)
         }
       };

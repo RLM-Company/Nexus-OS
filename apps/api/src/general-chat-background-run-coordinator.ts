@@ -20,7 +20,6 @@ import type {
 } from "./general-chat-runtime-store.js";
 import { EmergencyStopActivatedError, type RuntimeMetrics } from "./operations.js";
 import type { AccountStore } from "./account-settings/account-store.js";
-import { ownerIdentityPrompt } from "./account-settings/owner-identity.js";
 import {
   streamWithServices,
   servicesForChat,
@@ -40,10 +39,12 @@ import {
   RelayProtectionError,
   RelayUnavailableError
 } from "./account-settings/relay-execution.js";
+import { projectChatContext, type ProjectChatContextStores } from "./project-chat-context.js";
 
 export interface GeneralChatBackgroundRunCoordinatorOptions {
   serviceTools?: ServiceToolAccess;
   store: GeneralChatRuntimeStore;
+  projectContext?: Omit<ProjectChatContextStores, "chats">;
   modelGateway: ModelGateway;
   taskSplitRoutes?: ServerConfig["chatTaskSplitRoutes"];
   chat: ChatService;
@@ -78,6 +79,7 @@ const positiveInteger = (value: number | undefined, fallback: number): number =>
 export class GeneralChatBackgroundRunCoordinator {
   readonly #serviceTools: ServiceToolAccess | undefined;
   readonly #store: GeneralChatRuntimeStore;
+  readonly #projectContext: GeneralChatBackgroundRunCoordinatorOptions["projectContext"];
   readonly #accountStore: AccountStore | undefined;
   readonly #studio: GeneralChatBackgroundRunCoordinatorOptions["studio"];
   readonly #imageGeneration: GeneralChatBackgroundRunCoordinatorOptions["imageGeneration"];
@@ -99,6 +101,7 @@ export class GeneralChatBackgroundRunCoordinator {
   constructor(options: GeneralChatBackgroundRunCoordinatorOptions) {
     this.#serviceTools = options.serviceTools;
     this.#store = options.store;
+    this.#projectContext = options.projectContext;
     this.#accountStore = options.accountStore;
     this.#studio = options.studio;
     this.#imageGeneration = options.imageGeneration;
@@ -273,11 +276,6 @@ export class GeneralChatBackgroundRunCoordinator {
       let modelRequest = this.#chat.buildRequest({
         chatId: queued.chat_id,
         runId: queued.run_id,
-        ...(this.#accountStore
-          ? {
-              identityPrompt: ownerIdentityPrompt(this.#accountStore.get(queued.owner_id))
-            }
-          : {}),
         messages: await applyKosmoraActions(
           conversation,
           this.#search,
@@ -299,7 +297,15 @@ export class GeneralChatBackgroundRunCoordinator {
           return selectContextBundle(recalled, { owner: queued.owner_id, query });
         })(),
         memoryNotes: this.#store.getChatMemory(queued.chat_id, queued.owner_id)?.memory_notes ?? "",
-        skills: this.#store.skills.forRun(queued.run_id, queued.owner_id)?.items ?? []
+        skills: this.#store.skills.forRun(queued.run_id, queued.owner_id)?.items ?? [],
+        ...(this.#projectContext
+          ? {
+              projectContext: projectChatContext(queued.chat_id, queued.owner_id, {
+                ...this.#projectContext,
+                chats: this.#store
+              })
+            }
+          : {})
       });
       const originalMemoryRequest = modelRequest;
       if (

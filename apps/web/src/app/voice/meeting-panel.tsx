@@ -39,15 +39,28 @@ const api = async <T,>(url: string, method: string, body?: unknown): Promise<T> 
   return response.json() as Promise<T>;
 };
 
-/** Local test-call workspace for the meeting agent. It drives the real meeting
- * API against a synthetic adapter (explicitly `real: false`): grant/revoke,
- * transcript and minutes are live, but no external meeting is joined and no
- * real participation is claimed. */
-export function MeetingPanel() {
+const agentCapabilities = [
+  ["listen", "Получать реплики"],
+  ["transcribe", "Расшифровывать"],
+  ["write", "Делать заметки"],
+  ["create_task", "Формировать задачи"],
+  ["speak", "Участвовать голосом"]
+] as const;
+
+export function MeetingPanel({
+  onPrepareTask,
+  onPrepareStars
+}: {
+  onPrepareTask?: ((task: string) => void) | undefined;
+  onPrepareStars?: ((meetingId: string, taskIndex: number) => boolean) | undefined;
+}) {
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const [title, setTitle] = useState("Локальная тестовая встреча");
+  const [capabilities, setCapabilities] = useState<string[]>(["listen", "transcribe"]);
   const [notice, setNotice] = useState("");
   const [utterance, setUtterance] = useState("");
+  const [source, setSource] = useState("");
+  const [outcome, setOutcome] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -63,8 +76,9 @@ export function MeetingPanel() {
     fetch("/api/v1/meetings", { cache: "no-store", signal: controller.signal })
       .then((response) => response.json() as Promise<{ items?: Meeting[] }>)
       .then((data) => {
-        const active = data.items?.find((item) => item.status === "active");
-        if (active) void reload(active.id);
+        if (controller.signal.aborted) return;
+        const latest = data.items?.find((item) => item.status === "active") ?? data.items?.[0];
+        if (latest) void reload(latest.id);
       })
       .catch(() => undefined);
     return () => controller.abort();
@@ -83,12 +97,12 @@ export function MeetingPanel() {
             role: "host",
             capabilities: ["listen", "write", "transcribe", "speak", "create_task"]
           },
-          { id: "agent", role: "agent", capabilities: ["listen", "transcribe"] },
+          { id: "agent", role: "agent", capabilities },
           { id: "tester", role: "human", capabilities: ["listen", "write"] }
         ]
       });
       setMeeting(created);
-      setNotice("Локальная тестовая встреча создана (synthetic adapter, не реальный звонок).");
+      setNotice("Тестовая встреча началась.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Не удалось создать встречу.");
     } finally {
@@ -107,6 +121,7 @@ export function MeetingPanel() {
         { ...body, expected_version: meeting.version }
       );
       setMeeting(next);
+      return true;
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Действие отклонено.";
       setError(
@@ -116,6 +131,7 @@ export function MeetingPanel() {
             ? "Встреча завершена: поздние реплики не принимаются."
             : message
       );
+      return false;
     } finally {
       setBusy(false);
     }
@@ -123,21 +139,45 @@ export function MeetingPanel() {
 
   const speak = async () => {
     if (!utterance.trim() || !meeting) return;
-    await act({
-      type: "speak",
-      participant_id: "owner",
-      text: utterance.trim(),
-      at: new Date().toISOString()
-    });
-    setUtterance("");
+    if (
+      await act({
+        type: "write",
+        participant_id: "owner",
+        text: utterance.trim(),
+        at: new Date().toISOString()
+      })
+    )
+      setUtterance("");
   };
+
+  const selectedTurn = source ? meeting?.transcript[Number(source)] : null;
+  const fragmentId = (index: number) => `${meeting?.id}-fragment-${index + 1}`;
+  function sourceLink(at: string) {
+    const matches =
+      meeting?.transcript.flatMap((turn, index) => (turn.at === at ? [index] : [])) ?? [];
+    return matches.length === 1 ? (
+      <a href={`#${fragmentId(matches[0]!)}`}>Фрагмент {matches[0]! + 1}</a>
+    ) : null;
+  }
+
+  async function saveOutcome(type: "decision" | "task") {
+    if (!selectedTurn || !outcome.trim()) return;
+    if (
+      await act({
+        type,
+        ...(type === "task" ? { participant_id: "owner" } : {}),
+        text: outcome.trim(),
+        at: selectedTurn.at
+      })
+    )
+      setOutcome("");
+  }
 
   return (
     <section aria-label="Тестовый созвон с агентом" className={styles.meeting}>
       <h2>Тестовый созвон с агентом</h2>
       <p className={styles.meetingNote}>
-        Локальная запись через synthetic adapter: это не реальный звонок и не участие во встрече
-        людей. Разрешения меняются немедленно.
+        Синтетический созвон с ручным вводом реплик. Внешний сервис и захват аудио недоступны.
       </p>
       {!meeting && (
         <div className={styles.actions}>
@@ -146,13 +186,46 @@ export function MeetingPanel() {
             onChange={(e) => setTitle(e.target.value)}
             aria-label="Название встречи"
           />
+          <fieldset>
+            <legend>Разрешения агента перед началом</legend>
+            {agentCapabilities.map(([capability, label]) => (
+              <label key={capability}>
+                <input
+                  type="checkbox"
+                  checked={capabilities.includes(capability)}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setCapabilities((current) =>
+                      checked
+                        ? [...current, capability]
+                        : current.filter((value) => value !== capability)
+                    );
+                  }}
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
           <button type="button" disabled={busy || !title.trim()} onClick={() => void create()}>
-            Начать запись
+            Начать тестовую встречу
           </button>
         </div>
       )}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
+      {meeting?.status === "ended" && (
+        <button
+          type="button"
+          onClick={() => {
+            setMeeting(null);
+            setSource("");
+            setOutcome("");
+            setNotice("");
+          }}
+        >
+          Новая тестовая встреча
+        </button>
+      )}
       {meeting && (
         <>
           <p>
@@ -166,35 +239,31 @@ export function MeetingPanel() {
               </li>
             ))}
           </ul>
-          <div className={styles.actions}>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                void act({ type: "grant", participant_id: "agent", capability: "speak" })
-              }
-            >
-              Разрешить агенту говорить
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                void act({ type: "revoke", participant_id: "agent", capability: "speak" })
-              }
-            >
-              Отозвать право говорить
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                void act({ type: "revoke", participant_id: "agent", capability: "transcribe" })
-              }
-            >
-              Отозвать расшифровку
-            </button>
-          </div>
+          {meeting.status === "active" && (
+            <fieldset disabled={busy}>
+              <legend>Разрешения агента</legend>
+              {agentCapabilities.map(([capability, label]) => (
+                <label key={capability}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(
+                      meeting.participants
+                        .find(({ id }) => id === "agent")
+                        ?.capabilities.includes(capability)
+                    )}
+                    onChange={(event) =>
+                      void act({
+                        type: event.target.checked ? "grant" : "revoke",
+                        participant_id: "agent",
+                        capability
+                      })
+                    }
+                  />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          )}
           <div className={styles.actions}>
             <input
               value={utterance}
@@ -202,25 +271,93 @@ export function MeetingPanel() {
               placeholder="Реплика владельца встречи"
               aria-label="Реплика владельца встречи"
             />
-            <button type="button" disabled={busy || !utterance.trim()} onClick={() => void speak()}>
+            <button
+              type="button"
+              disabled={busy || meeting.status !== "active" || !utterance.trim()}
+              onClick={() => void speak()}
+            >
               Записать реплику
             </button>
           </div>
           {meeting.transcript.length > 0 && (
             <ul aria-label="Транскрипт встречи">
               {meeting.transcript.map((turn, index) => (
-                <li key={index}>
+                <li key={index} id={fragmentId(index)}>
                   [{new Date(turn.at).toLocaleTimeString()}] {turn.participant_id} (
                   {turn.capability}): {turn.text}
                 </li>
               ))}
             </ul>
           )}
+          {meeting.status === "active" && meeting.transcript.length > 0 && (
+            <div className={styles.actions}>
+              <label>
+                Фрагмент для итога
+                <select value={source} onChange={(event) => setSource(event.target.value)}>
+                  <option value="">Выберите фрагмент</option>
+                  {meeting.transcript.map((turn, index) => (
+                    <option key={index} value={index}>
+                      {index + 1} · {turn.text.slice(0, 100)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Текст итога
+                <input
+                  value={outcome}
+                  maxLength={2000}
+                  onChange={(event) => setOutcome(event.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={busy || !selectedTurn || !outcome.trim()}
+                onClick={() => void saveOutcome("decision")}
+              >
+                Сохранить решение
+              </button>
+              <button
+                type="button"
+                disabled={busy || !selectedTurn || !outcome.trim()}
+                onClick={() => void saveOutcome("task")}
+              >
+                Сохранить задачу встречи
+              </button>
+            </div>
+          )}
+          {meeting.minutes.some(({ kind }) => kind === "decision") && (
+            <ul aria-label="Решения встречи">
+              {meeting.minutes
+                .filter(({ kind }) => kind === "decision")
+                .map((entry, index) => (
+                  <li key={index}>
+                    {entry.text} {sourceLink(entry.at)}
+                  </li>
+                ))}
+            </ul>
+          )}
           {meeting.tasks.length > 0 && (
             <ul aria-label="Задачи из встречи">
               {meeting.tasks.map((task, index) => (
                 <li key={index}>
-                  Задача от {task.from}: {task.text}
+                  Задача от {task.from}: {task.text} {sourceLink(task.at)}
+                  {onPrepareTask && meeting.status === "ended" && (
+                    <button type="button" onClick={() => onPrepareTask(task.text)}>
+                      Подготовить поручение Koswork
+                    </button>
+                  )}
+                  {onPrepareStars && meeting.status === "ended" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!onPrepareStars(meeting.id, index))
+                          setError("Не удалось открыть поручение Stars.");
+                      }}
+                    >
+                      Подготовить поручение Stars
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -228,7 +365,7 @@ export function MeetingPanel() {
           <div className={styles.actions}>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || meeting.status === "ended"}
               onClick={() => void act({ type: "end", at: new Date().toISOString() })}
             >
               Завершить и сформировать итог

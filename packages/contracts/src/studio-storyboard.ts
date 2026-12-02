@@ -12,6 +12,7 @@ const scene = Type.Object(
   {
     id,
     accepted_version: Type.Union([version, Type.Null()]),
+    selected_clip_id: Type.Optional(id),
     revisions: Type.Array(revision, { minItems: 1, maxItems: 12 })
   },
   { additionalProperties: false }
@@ -46,6 +47,10 @@ export const StudioStoryboardChangeSchema = Type.Union([
   ),
   Type.Object(
     { ...command, action: Type.Literal("accept"), scene_id: id, revision: version },
+    { additionalProperties: false }
+  ),
+  Type.Object(
+    { ...command, action: Type.Literal("select_clip"), scene_id: id, clip_job_id: id },
     { additionalProperties: false }
   )
 ]);

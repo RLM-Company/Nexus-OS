@@ -83,6 +83,64 @@ test("site project: one addressable section changes, export is publication state
   }
 });
 
+test("site export navigates between pages and submits a local GET form offline", async ({
+  page,
+  request,
+  browser
+}, testInfo) => {
+  const { compose } = await openSiteEditor(page, request);
+  await compose
+    .getByRole("button", { name: "Преобразовать в адресный проект", exact: true })
+    .click();
+  const panel = page.getByRole("region", { name: "Адресные разделы сайта" });
+  await panel.getByText("Дополнительные страницы", { exact: true }).click();
+  await panel.getByRole("textbox", { name: "Адрес новой страницы" }).fill("catalog");
+  await panel.getByRole("button", { name: "Добавить страницу" }).click();
+  await panel
+    .getByRole("textbox", { name: "HTML страницы" })
+    .fill(
+      '<!doctype html><html lang="ru"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>main{width:min(90%,40rem);margin:auto}input{max-width:100%}</style></head><body><main><h1>Каталог</h1><form action="catalog.html" method="get"><label>Запрос <input name="q" required></label><button>Найти</button></form></main></body></html>'
+    );
+  await panel.getByRole("button", { name: "Применить HTML страницы" }).click();
+  const secondary = panel.getByRole("region", { name: "Редактор дополнительной страницы" });
+  await secondary.getByRole("button", { name: "Телефон", exact: true }).click();
+  const frame = secondary.frameLocator('iframe[title="Статический предпросмотр сайта"]');
+  await expect(frame.getByRole("heading", { name: "Каталог" })).toBeVisible();
+  expect((await secondary.locator("iframe").boundingBox())!.width).toBe(375);
+  const started = page.waitForEvent("download");
+  await panel.getByRole("button", { name: "Скачать сайт ZIP" }).click();
+  const file = await started;
+  await file.saveAs(testInfo.outputPath("studio-site.zip"));
+  const files = unzipSync(await readFile(await file.path()));
+  const { writeFile } = await import("node:fs/promises");
+  for (const name of ["index.html", "catalog.html"])
+    await writeFile(testInfo.outputPath(name), files[name]!);
+  const offline = await browser.newContext({
+    offline: true,
+    viewport: { width: 375, height: 700 }
+  });
+  try {
+    const local = await offline.newPage();
+    await local.goto(pathToFileURL(testInfo.outputPath("index.html")).href);
+    await local.getByRole("link", { name: "catalog", exact: true }).click();
+    await expect(local.getByRole("heading", { name: "Каталог" })).toBeVisible();
+    await local.getByRole("button", { name: "Найти" }).click();
+    await expect(local).toHaveURL(/catalog\.html$/);
+    await local.getByRole("textbox", { name: "Запрос" }).fill("studio");
+    await local.getByRole("button", { name: "Найти" }).click();
+    await expect(local).toHaveURL(/catalog\.html\?q=studio$/);
+    await expect(local.getByRole("heading", { name: "Каталог" })).toBeVisible();
+    await local
+      .getByRole("navigation", { name: "Страницы сайта" })
+      .getByRole("link")
+      .first()
+      .click();
+    await expect(local).toHaveURL(/index\.html$/);
+  } finally {
+    await offline.close();
+  }
+});
+
 test("agent repair loop: runtime error returns to the agent, fixed version runs", async ({
   page,
   request

@@ -65,7 +65,7 @@ afterAll(async () => {
 });
 
 /** A real local git repository holding the small function and its test. */
-async function createTestRepository() {
+async function createTestRepository(entries: Record<string, string> = sources) {
   const directory = await mkdtemp(join(tmpdir(), "oc5-koscode-test-repo-"));
   directories.push(directory);
   const command = (args: string[], input?: string, gitEnv?: Record<string, string>) =>
@@ -81,7 +81,7 @@ async function createTestRepository() {
     });
   const git = (...args: string[]) => command(args).trim();
   await mkdir(join(directory, "src"), { recursive: true });
-  for (const [path, content] of Object.entries(sources))
+  for (const [path, content] of Object.entries(entries))
     await writeFile(join(directory, path), content, "utf8");
   git("init", "-q", "--initial-branch=main");
   git("config", "user.email", "oc5@example.invalid");
@@ -409,6 +409,11 @@ async function harness(
       service = buildService();
       app = buildApp();
     },
+    read: (path: string, foreign = false) =>
+      app.inject({
+        url: root + path,
+        ...(foreign ? { headers: { "x-fixture-owner": "other" } } : {})
+      }),
     foreign: (id: string) =>
       app.inject({ url: `${root}/${id}`, headers: { "x-fixture-owner": "other" } }),
     writtenPulls,
@@ -423,7 +428,126 @@ async function harness(
   };
 }
 
+function nodeFixtureRunner(
+  expectedPaths: string[],
+  testPath: string,
+  onRun?: () => void
+): CodeAgentWorkspaceRunner {
+  return {
+    async run(input) {
+      const workspace = await mkdtemp(join(tmpdir(), "koscode-checked-snapshot-"));
+      const command = [
+        "--permission",
+        "--allow-fs-read=.",
+        "--test",
+        "--test-isolation=none",
+        testPath
+      ];
+      const digest = computeCodeAgentSnapshotDigest(input.files);
+      expect(digest).toBe(input.expectedDigest);
+      const snapshot = new Map(input.files.map(({ path, content }) => [path, content]));
+      expect([...snapshot.keys()].sort()).toEqual([...expectedPaths].sort());
+      const at = new Date().toISOString();
+      try {
+        await mkdir(join(workspace, "src"));
+        for (const [path, content] of snapshot)
+          await writeFile(join(workspace, path), content, "utf8");
+        const result = spawnSync(process.execPath, command, {
+          cwd: workspace,
+          encoding: "utf8",
+          env: {},
+          timeout: 5000,
+          stdio: ["ignore", "pipe", "pipe"]
+        });
+        expect(result.error).toBeUndefined();
+        onRun?.();
+        return {
+          status: result.status === 0 ? "passed" : "failed",
+          snapshotDigest: digest,
+          exitCode: result.status,
+          cleanupVerified: true,
+          stdout: result.stdout,
+          stderr: result.stderr,
+          truncated: false,
+          journal: [{ at, event: "started", detail: ["node", ...command].join(" ") }]
+        };
+      } finally {
+        await rm(workspace, { recursive: true, force: true });
+      }
+    }
+  };
+}
+
 describe("OC5 Koscode workbench local acceptance", () => {
+  it("browses allowed text from the confirmed Git tree and refuses a moved base before model dispatch", async () => {
+    const repo = await createTestRepository();
+    const f = await harness(repo, {
+      run: () => {
+        throw Error("Unexpected executor");
+      }
+    });
+    try {
+      const tree = await f.read("/repository?ref=main");
+      expect(tree.statusCode, tree.body).toBe(200);
+      expect(tree.headers["cache-control"]).toBe("private, no-store");
+      expect(tree.json()).toMatchObject({
+        base_sha: repo.baseSha,
+        paths: ["README.md", "src/add.mjs", "src/add.test.mjs"],
+        total_count: 3
+      });
+      const base = "/repository?ref=main&expected_base_sha=" + repo.baseSha;
+      expect((await f.read(base + "&query=SRC%2FADD")).json<{ paths: string[] }>().paths).toEqual([
+        "src/add.mjs",
+        "src/add.test.mjs"
+      ]);
+      expect((await f.read(base + "&path=src%2Fadd.mjs")).json()).toMatchObject({
+        path: "src/add.mjs",
+        content: sources["src/add.mjs"]
+      });
+      const before = f.githubCalls.length;
+      expect((await f.read(base + "&path=.env")).statusCode).toBe(400);
+      expect((await f.read(base, true)).statusCode).toBe(404);
+      expect(f.githubCalls).toHaveLength(before);
+      const unsuppliedBase = await f.read("/repository?ref=main&path=src%2Fadd.mjs");
+      expect(unsuppliedBase.statusCode).toBe(400);
+      repo.git("commit", "--allow-empty", "-qm", "move branch after review");
+      expect((await f.read(base + "&path=src%2Fadd.mjs")).json()).toMatchObject({
+        error: { code: "GITHUB_BASE_CHANGED" }
+      });
+      const intent = {
+        task: "Fix addition",
+        base_branch: "main",
+        expected_base_sha: repo.baseSha,
+        files: ["src/add.mjs"],
+        client_request_id: randomUUID()
+      };
+      const run = await f.call("", intent);
+      const failed = await f.wait(run.id, "failed");
+      expect(failed.error).toBe("GITHUB_BASE_CHANGED");
+      expect(failed.model_run_ids ?? []).toHaveLength(0);
+      expect(f.prompts).toHaveLength(0);
+      expect((await f.call("", intent)).id).toBe(run.id);
+      await f.call("", { ...intent, expected_base_sha: repo.git("rev-parse", "HEAD") }, 409);
+      const previouslyRead = await f.call("", {
+        task: "Resume without a model route",
+        base_branch: "main",
+        files: ["src/add.mjs"]
+      });
+      const stopped = await f.wait(previouslyRead.id, "failed");
+      const recordedBase = repo.git("rev-parse", "HEAD");
+      expect(stopped.base_sha).toBe(recordedBase);
+      repo.git("commit", "--allow-empty", "-qm", "move branch after preparation");
+      expect((await f.call(`/${previouslyRead.id}/reopen`, {})).id).toBe(previouslyRead.id);
+      const resumed = await f.wait(previouslyRead.id, "failed");
+      expect(resumed.error).toBe("GITHUB_BASE_CHANGED");
+      expect(resumed.base_sha).toBe(recordedBase);
+      expect(f.prompts).toHaveLength(0);
+    } finally {
+      await f.close();
+      f.database.close();
+    }
+  });
+
   it("runs task → exact diff → failed check → fix → recheck → confirmed draft PR", async () => {
     const repo = await createTestRepository();
     const { baseSha, git } = repo;
@@ -439,54 +563,26 @@ describe("OC5 Koscode workbench local acceptance", () => {
       goodTest +
       "assert.equal(add(-2, 1), -1);\n" +
       isolationAssertion;
-    const correctedTest = brokenTest;
+    const correctedTest = browserFixture
+      ? brokenTest + "// Reviewed in the Koscode editor.\n"
+      : brokenTest;
     let checks = 0;
-    const localRunner: CodeAgentWorkspaceRunner = {
-      async run(input) {
-        const workspace = await mkdtemp(join(tmpdir(), "koscode-checked-snapshot-"));
-        const command = [
-          "--permission",
-          "--allow-fs-read=.",
-          "--test",
-          "--test-isolation=none",
-          "src/add.test.mjs"
-        ];
-        const digest = computeCodeAgentSnapshotDigest(input.files);
-        expect(digest).toBe(input.expectedDigest);
-        const snapshot = new Map(input.files.map(({ path, content }) => [path, content]));
-        expect([...snapshot.keys()].sort()).toEqual(["src/add.mjs", "src/add.test.mjs"]);
-        const at = new Date().toISOString();
-        try {
-          await mkdir(join(workspace, "src"));
-          for (const [path, content] of snapshot)
-            await writeFile(join(workspace, path), content, "utf8");
-          const result = spawnSync(process.execPath, command, {
-            cwd: workspace,
-            encoding: "utf8",
-            env: {},
-            timeout: 5000,
-            stdio: ["ignore", "pipe", "pipe"]
-          });
-          expect(result.error).toBeUndefined();
-          checks++;
-          return {
-            status: result.status === 0 ? "passed" : "failed",
-            snapshotDigest: digest,
-            exitCode: result.status,
-            cleanupVerified: true,
-            stdout: result.stdout,
-            stderr: result.stderr,
-            truncated: false,
-            journal: [{ at, event: "started", detail: ["node", ...command].join(" ") }]
-          };
-        } finally {
-          await rm(workspace, { recursive: true, force: true });
-        }
+    const localRunner = nodeFixtureRunner(
+      ["src/add.mjs", "src/add.test.mjs"],
+      "src/add.test.mjs",
+      () => {
+        checks++;
       }
-    };
+    );
     const image = process.env.KOSCODE_WORKBENCH_OCI_IMAGE;
+    const executable = process.env.CODE_AGENT_TEST_EXECUTABLE;
     const runner = image
-      ? createCodeAgentWorkspaceRunner({ runtime: "docker", image, limits: { timeoutMs: 30000 } })
+      ? createCodeAgentWorkspaceRunner({
+          runtime: "docker",
+          image,
+          ...(executable ? { executable } : {}),
+          limits: { timeoutMs: 30_000 }
+        })
       : localRunner;
     const token = "fixture-koscode-executor-token".repeat(2);
     const sidecar = createCodeAgentExecutorServer({ token, runner });
@@ -495,7 +591,10 @@ describe("OC5 Koscode workbench local acceptance", () => {
     assert(address && typeof address !== "string");
     const proposalDiff = renderCodeAgentUnifiedDiff([
       { path: "src/add.mjs", before: originalAdd, content: brokenAdd },
-      { path: "src/add.test.mjs", before: goodTest, content: brokenTest }
+      { path: "src/add.test.mjs", before: goodTest, content: brokenTest },
+      ...(browserFixture
+        ? [{ path: "draft-note.md", before: null, content: "# Deliberately declined\n" }]
+        : [])
     ]);
     const f = await harness(
       repo,
@@ -541,6 +640,11 @@ describe("OC5 Koscode workbench local acceptance", () => {
         expect(f.writtenPulls).toHaveLength(1);
         const head = pull!.head.sha;
         expect(git("rev-parse", head + "^")).toBe(baseSha);
+        expect(run?.expected_base_sha).toBe(baseSha);
+        expect(git("diff", "--name-only", baseSha, head).split("\n")).toEqual([
+          "src/add.mjs",
+          "src/add.test.mjs"
+        ]);
         expect(repo.command(["show", `${head}:src/add.mjs`])).toBe(goodAdd);
         expect(repo.command(["show", `${head}:src/add.test.mjs`])).toBe(correctedTest);
         expect(repo.command(["show", `${head}:README.md`])).toBe(sources["README.md"]);
@@ -563,6 +667,9 @@ describe("OC5 Koscode workbench local acceptance", () => {
                   : "Chromium, local Git, isolated Node fixture",
                 base_sha: baseSha,
                 run_id: run!.id,
+                expected_base_sha: run!.expected_base_sha,
+                declined_file: "draft-note.md",
+                manual_review_file: "src/add.test.mjs",
                 read_files: run!.snapshot.map(({ path, content }) => ({
                   path,
                   blob: git("rev-parse", `${baseSha}:${path}`),
@@ -888,6 +995,7 @@ describe("OC5 Koscode workbench local acceptance", () => {
 
   it.each(["commit", "ref", "pr"] as const)(
     "reconciles an acknowledged Git effect after losing the %s response",
+    { timeout: 30_000 },
     async (stage) => {
       const repo = await createTestRepository();
       // This case exercises publication replay independently of the real command test above.
@@ -1001,6 +1109,83 @@ describe("OC5 Koscode workbench local acceptance", () => {
       } finally {
         await f.close();
         f.database.close();
+      }
+    }
+  );
+
+  it(
+    "verifies a two-file interface change with a checked exact snapshot",
+    { timeout: 30_000 },
+    async () => {
+      const component = "src/status.mjs";
+      const tests = "src/status.test.mjs";
+      const before = "export const status = () => '<span>В очереди</span>';\n";
+      const beforeTest =
+        "import test from 'node:test';\n" +
+        "import assert from 'node:assert/strict';\n" +
+        "import { status } from './status.mjs';\n" +
+        "test('pending status', () => assert.match(status(), /В очереди/));\n";
+      const after =
+        "export const status = (done = false) => (done\n" +
+        "  ? '<span role=\"status\">Готово</span>'\n" +
+        "  : '<span role=\"status\">В очереди</span>');\n";
+      const afterTest =
+        beforeTest +
+        "test('completed status label', () => assert.match(status(true), /role=\"status\">Готово/));\n";
+      const repo = await createTestRepository({
+        ...sources,
+        [component]: before,
+        [tests]: beforeTest
+      });
+      const image = process.env.CODE_AGENT_TEST_IMAGE;
+      const executable = process.env.CODE_AGENT_TEST_EXECUTABLE;
+      const changes = [
+        { path: component, before, content: after },
+        { path: tests, before: beforeTest, content: afterTest }
+      ];
+      const fixture = await harness(
+        repo,
+        image
+          ? createCodeAgentWorkspaceRunner({
+              runtime: "docker",
+              image,
+              ...(executable ? { executable } : {}),
+              limits: { timeoutMs: 15_000 }
+            })
+          : nodeFixtureRunner([component, tests], tests),
+        renderCodeAgentUnifiedDiff(changes)
+      );
+      try {
+        const run = await fixture.call("", {
+          task: "Add completed state with an accessible status label",
+          base_branch: "main",
+          expected_base_sha: repo.baseSha,
+          files: [component, tests]
+        });
+        const proposed = await fixture.wait(run.id, "proposed");
+        const reviewed = await fixture.call(`/${run.id}/review`, {
+          proposal_hash: proposed.proposal_hash,
+          expected_review_hash: null,
+          files: changes.map(({ path, content }) => ({ path, content }))
+        });
+        await fixture.call(`/${run.id}/check`, {
+          review_hash: reviewed.draft!.plan.review_hash,
+          check: "node-test",
+          approve: true
+        });
+        const checked = await fixture.wait(run.id, "checked");
+        expect(checked.check).toMatchObject({
+          check_type: "node-test",
+          status: "passed",
+          exitCode: 0,
+          cleanupVerified: true,
+          snapshotDigest: computeCodeAgentSnapshotDigest(changes)
+        });
+        expect(checked.check?.stdout).toContain("completed status label");
+        expect(fixture.githubCalls.every(({ method }) => method === "GET")).toBe(true);
+      } finally {
+        await fixture.close();
+        fixture.database.close();
       }
     }
   );

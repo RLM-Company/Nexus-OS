@@ -48,7 +48,12 @@ export function VideoStoryboard({
     return () => controller.abort();
   }, []);
 
-  async function change(action: "add" | "revise" | "accept", scene?: Scene, revision?: number) {
+  async function change(
+    action: "add" | "revise" | "accept" | "select_clip",
+    scene?: Scene,
+    revision?: number,
+    clip_job_id?: string
+  ) {
     if (!board || inFlight.current) return;
     const operation_id = crypto.randomUUID();
     const expected_version = board.version;
@@ -67,6 +72,8 @@ export function VideoStoryboard({
       };
     else if (action === "accept" && scene && revision)
       body = { action, operation_id, expected_version, scene_id: scene.id, revision };
+    else if (action === "select_clip" && scene && clip_job_id)
+      body = { action, operation_id, expected_version, scene_id: scene.id, clip_job_id };
     else return;
 
     setSaving(true);
@@ -188,6 +195,15 @@ export function VideoStoryboard({
           )}
           <VideoAssemblyPanel
             board={board}
+            saving={saving}
+            onSelect={(sceneId, clipId) =>
+              void change(
+                "select_clip",
+                board.scenes.find(({ id }) => id === sceneId),
+                undefined,
+                clipId
+              )
+            }
             ready={assembly?.ready === true}
             maxClips={assembly?.max_clips ?? 0}
           />

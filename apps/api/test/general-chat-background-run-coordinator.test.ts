@@ -4,6 +4,7 @@ import {
   EmergencyStopStore,
   openDatabase,
   ProjectStore,
+  ProjectMemoryStore,
   runMigrations
 } from "@cosmora/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -76,6 +77,161 @@ describe("GeneralChatBackgroundRunCoordinator", () => {
     expect(store.getModelUsageForRun(accepted.run.id)).toEqual([
       expect.objectContaining({ status: "committed", provider_id: "mock" })
     ]);
+  });
+
+  it("builds a project chat answer with allowed project context in detached execution", async () => {
+    await coordinator.stop();
+    const owner = "local-owner";
+    const projects = new ProjectStore(database.sqlite);
+    const memory = new ProjectMemoryStore(database.sqlite);
+    const seedProject = (title: string, key: string) => {
+      const created = projects.createProject(title, key, owner);
+      projects.cancelRun(created.run.id, owner);
+      return created.project.id;
+    };
+    const project = seedProject("Поставка", "context-project");
+    const otherProject = seedProject("Другой проект", "context-other");
+    projects.setMaterials(project, owner, {
+      version: 0,
+      instructions: "Указывать сумму без доставки",
+      attachments: [{ name: "terms.txt", content: "Срок 25 декабря" }]
+    });
+    memory.create(project, owner, {
+      title: "Валюта",
+      content: "Суммы указаны в рублях",
+      source: { kind: "owner", reference: "Решение владельца" },
+      pinned: true
+    });
+    const seed = (text: string, key: string, projectId: string) => {
+      const row = store.createChat(text, key, owner, [], "kosmora", undefined, projectId);
+      store.cancelRun(row.run.id);
+      return row;
+    };
+    const source = seed("Поставщик подтвердил единицу: штука", "context-source", project);
+    const excluded = store.createMessage(
+      source.chat.id,
+      "Исключённая сумма 129999",
+      "context-excluded"
+    )!;
+    store.cancelRun(excluded.run.id);
+    store.workspace.updateContext(source.chat.id, owner, {
+      expected_version: 0,
+      excluded_ids: [excluded.userMessage.id],
+      summary: "",
+      summary_through: null
+    });
+    const confidential = seed("Приватная сумма 199999", "context-private", project);
+    store.updateChat(confidential.chat.id, owner, { confidential: true });
+    seed("Сумма другого проекта 299999", "context-cross-project", otherProject);
+    seed("Сумма из неподключённого чата 399999", "context-unselected", project);
+
+    const stream = vi.spyOn(runtime.gateway, "stream");
+    coordinator = new GeneralChatBackgroundRunCoordinator({
+      store,
+      projectContext: { projects, memory },
+      modelGateway: runtime.gateway,
+      chat: runtime.chat,
+      runtimeMetrics: metrics,
+      accountStore,
+      pollIntervalMs: 10
+    });
+    const target = seed("Обсуждение поставки", "context-target", project);
+    store.contextMemory.updateSettings(
+      { kind: "chat", id: target.chat.id },
+      {
+        expected_version: 0,
+        enabled: true,
+        use_personal: false,
+        source_chat_ids: [source.chat.id],
+        project_ids: [project]
+      },
+      owner
+    );
+    const accepted = store.createMessage(
+      target.chat.id,
+      "Напомни договорённости по поставке",
+      "context-follow-up"
+    )!;
+    coordinator.start();
+    await vi.waitFor(() => expect(store.getRun(accepted.run.id)?.status).toBe("succeeded"), {
+      timeout: 5000
+    });
+    expect(stream).toHaveBeenCalledTimes(1);
+    const request = stream.mock.calls[0]![0];
+    const user = request.messages.findLast(({ role }) => role === "user")?.content;
+    expect(user).toContain("Указывать сумму без доставки");
+    expect(user).toContain("terms.txt: Срок 25 декабря");
+    expect(user).toContain("память проекта / owner: Решение владельца");
+    expect(user).toContain("Поставщик подтвердил единицу: штука");
+    expect(user).toContain(source.chat.id);
+    expect(JSON.stringify(request.messages)).not.toMatch(/129999|199999|299999|399999/u);
+  });
+
+  it("measures Turbo on the same detached chat input without truncation or extra calls", async () => {
+    const owner = "local-owner";
+    const stream = vi.spyOn(runtime.gateway, "stream");
+    const profile = accountStore.get(owner);
+    accountStore.update(owner, {
+      ...profile,
+      expected_version: profile.version,
+      display_name: "Анна",
+      user_gender: "feminine"
+    });
+    const measure = async (label: string) => {
+      const started = performance.now();
+      const { run } = store.createChat("Перечисли три критерия приёмки поставки", `turbo-${label}`);
+      await vi.waitFor(
+        () => expect(store.getAssistantMessage(run.id)?.content).toContain("Запрос обычного чата:"),
+        { interval: 10, timeout: 5000 }
+      );
+      const firstTextMs = Math.round(performance.now() - started);
+      await vi.waitFor(() => expect(store.getRun(run.id)?.status).toBe("succeeded"), {
+        interval: 10,
+        timeout: 5000
+      });
+      const completeMs = Math.round(performance.now() - started);
+      expect(stream).toHaveBeenCalledTimes(1);
+      expect(store.getModelUsageForRun(run.id)).toEqual([
+        expect.objectContaining({ status: "committed", provider_id: "mock" })
+      ]);
+      const request = stream.mock.calls[0]![0];
+      const system = request.messages
+        .filter(({ role }) => role === "system")
+        .map(({ content }) => content)
+        .join("\n");
+      expect(system.match(/Имя пользователя: Анна/gu)).toHaveLength(1);
+      expect(system).toContain("обращайся к пользователю в женском роде");
+      expect(system).toContain("не можешь проверить это из чата");
+      stream.mockClear();
+      return {
+        firstTextMs,
+        completeMs,
+        calls: 1,
+        route: request.routing.optimize_for,
+        outputBudget: request.constraints.max_output_tokens,
+        answer: store.getAssistantMessage(run.id)?.content
+      };
+    };
+    const standard = await measure("standard");
+    accountStore.setExecution(owner, {
+      expected_version: 0,
+      model_profile: "mars",
+      autonomy: 2,
+      turbo: true
+    });
+    const turbo = await measure("turbo");
+    expect(standard.route).toBe("balanced");
+    expect(turbo.route).toBe("latency");
+    expect(turbo.outputBudget).toBe(standard.outputBudget);
+    expect(turbo.answer).toBe(standard.answer);
+    const timing = ({ firstTextMs, completeMs, calls }: typeof standard) => ({
+      firstTextMs,
+      completeMs,
+      calls
+    });
+    process.stdout.write(
+      `${JSON.stringify({ standard: timing(standard), turbo: timing(turbo) })}\n`
+    );
   });
 
   it("uses verified history compaction in detached execution with one model call", async () => {
@@ -231,7 +387,7 @@ describe("GeneralChatBackgroundRunCoordinator", () => {
       name: "circle.png",
       media_type: "image/png" as const,
       data_base64:
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/5d8AAAAASUVORK5CYII="
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQDC3/DwADNQHdEwY0lAAAAABJRU5ErkJggg=="
     };
     coordinator = new GeneralChatBackgroundRunCoordinator({
       store,

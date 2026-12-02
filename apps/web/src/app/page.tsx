@@ -20,6 +20,7 @@ import { ChatResponse } from "./chat-response";
 import { VoiceComposer } from "./voice/voice-composer";
 import { CompactVoicePlayback } from "./voice/voice-playback";
 import { VoiceAssistant } from "./voice/voice-assistant";
+import { meetingStarsDraftKey } from "./voice/meeting-stars-handoff";
 import { LoadingDots } from "./ui/feedback";
 import { ModelPicker, SystemMessage } from "./ui/kosmora-controls";
 import { CanvasEditor } from "./canvas-editor/canvas-editor";
@@ -68,6 +69,7 @@ import { ProjectContextPanel } from "./project-context-panel";
 import { ProjectContextPreview } from "./project-context-preview";
 import { ManagerWorkPanel } from "./manager-work-panel";
 import { ChatWorkProgress } from "./chat-work-progress";
+import { ChatWorkHandoff } from "./chat-work-handoff";
 import { canStartSupplierWork, SupplierWorkHandoff } from "./supplier-work-handoff";
 import { purgeLegacySupplierHandoffs } from "./supplier-office-draft";
 import { useExecutionGate } from "./use-execution-gate";
@@ -3669,6 +3671,18 @@ export default function Home() {
                         </button>
                       )}
                     <ChatMessageAttachments files={message.attachments ?? []} />
+                    {chatMode === "work" &&
+                      activeLocalChatId &&
+                      !activeLocalChat?.confidential &&
+                      message.role === "user" &&
+                      message.status === "completed" && (
+                        <ChatWorkHandoff
+                          key={`${draftOwnerScope}:${message.id}`}
+                          chatId={activeLocalChatId}
+                          messageId={message.id}
+                          disabled={loading || executionGate !== "clear"}
+                        />
+                      )}
                     {chatMode === "kosmora" &&
                       activeLocalChatId &&
                       message.role === "user" &&
@@ -4010,32 +4024,77 @@ export default function Home() {
           <VoiceAssistant
             onClose={() => setVoiceAssistantOpen(false)}
             onSend={(text) => submit(undefined, text)}
-            onCreateTask={
+            onNavigate={(target) => {
+              if (target === "new_chat") {
+                if (draft.trim() || chatAttachments.files.length) return false;
+                newChat();
+                return true;
+              }
+              if (target === "stars") {
+                window.location.assign("/stars");
+                return true;
+              }
+              const routes: Partial<Record<string, WorkspaceSurface>> = {
+                чат: "manager",
+                работу: "work",
+                koswork: "work",
+                koscode: "code",
+                настройки: "settings",
+                игры: "games",
+                сайты: "sites"
+              };
+              const destination = routes[target];
+              if (!destination) return false;
+              selectSurface(destination);
+              return true;
+            }}
+            onDictate={(text) => setDraft((current) => (current ? `${current} ${text}` : text))}
+            onPrepareStars={
               activeProject
-                ? async (task) => {
-                    const response = await fetch(
-                      `/api/v1/projects/${encodeURIComponent(activeProject.id)}/work`,
-                      {
-                        method: "POST",
-                        headers: { "content-type": "application/json" },
-                        credentials: "same-origin",
-                        cache: "no-store",
-                        body: JSON.stringify({
-                          client_request_id: crypto.randomUUID(),
-                          goal: task,
-                          worker_role: "analyst"
+                ? (meetingId, taskIndex) => {
+                    try {
+                      sessionStorage.setItem(
+                        meetingStarsDraftKey,
+                        JSON.stringify({
+                          meetingId,
+                          taskIndex,
+                          projectId: activeProject.id
                         })
-                      }
-                    );
-                    if (!response.ok) {
-                      const detail = (await response.json().catch(() => null)) as {
-                        error?: string;
-                      } | null;
-                      throw new Error(
-                        detail?.error ?? `Ошибка постановки задачи (${response.status})`
                       );
+                    } catch {
+                      return false;
                     }
-                    return (await response.json()) as { id: string };
+                    window.location.assign("/stars");
+                    return true;
+                  }
+                : undefined
+            }
+            onCreateTask={
+              activeProject && chatMode !== "coscode" && executionGate === "clear"
+                ? async (task, requestId) => {
+                    const path = `/api/v1/projects/${encodeURIComponent(activeProject.id)}/work`;
+                    const work = await api<{ id: string }>(path, {
+                      method: "POST",
+                      body: JSON.stringify({
+                        client_request_id: requestId,
+                        goal: task,
+                        worker_role: "analyst"
+                      })
+                    });
+                    const item = path + "/" + encodeURIComponent(work.id);
+                    return {
+                      id: work.id,
+                      control: async (action) => {
+                        const current = await api<{ status: string; version: number }>(item);
+                        if (["cancelled", "completed", "failed"].includes(current.status))
+                          return current.status;
+                        const updated = await api<{ status: string }>(item + "/control", {
+                          method: "POST",
+                          body: JSON.stringify({ version: current.version, action })
+                        });
+                        return updated.status;
+                      }
+                    };
                   }
                 : undefined
             }

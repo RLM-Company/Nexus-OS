@@ -26,9 +26,110 @@ import { startVisibleReadPolling } from "./visible-read-poller";
 import { executionGateLabels, useExecutionGate } from "./use-execution-gate";
 import { aiWorkChainGoal, aiWorkChainSource, requestsAiWorkChain } from "./ai-work-chain";
 
+function WorkPlanEdit({
+  current,
+  version,
+  busy,
+  save
+}: {
+  current: string;
+  version: number;
+  busy: boolean;
+  save: (instructions: string, version: number) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState<{ text: string; version: number } | null>(null);
+  return (
+    <details>
+      <summary>Уточнить план</summary>
+      <label className="manager-work-field">
+        Условия выполнения
+        <textarea
+          aria-label="Условия выполнения"
+          value={draft?.text ?? current}
+          maxLength={6000}
+          disabled={busy}
+          onChange={(event) =>
+            setDraft({ text: event.target.value, version: draft?.version ?? version })
+          }
+        />
+      </label>
+      <button
+        type="button"
+        className="manager-work-action"
+        disabled={busy || !draft?.text.trim() || draft.text.trim() === current}
+        onClick={() => {
+          if (draft)
+            void save(draft.text.trim(), draft.version).then((ok) => {
+              if (ok) setDraft(null);
+            });
+        }}
+      >
+        Сохранить план
+      </button>
+      {draft && draft.version !== version && (
+        <p role="status">
+          План изменён в другом окне.{" "}
+          <button type="button" onClick={() => setDraft(null)}>
+            Открыть сохранённый план
+          </button>
+        </p>
+      )}
+    </details>
+  );
+}
+
+function WorkRevisionForm({
+  work,
+  busy,
+  revise
+}: {
+  work: Work;
+  busy: boolean;
+  revise: (feedback: string, version: number) => Promise<boolean>;
+}) {
+  const [feedback, setFeedback] = useState("");
+  const [version, setVersion] = useState(work.version);
+  return (
+    <details>
+      <summary>Доработать результат</summary>
+      <label className="manager-work-field">
+        Замечания к результату
+        <textarea
+          aria-label="Замечания к результату"
+          value={feedback}
+          disabled={busy}
+          maxLength={2000}
+          onChange={(event) => {
+            if (!feedback) setVersion(work.version);
+            setFeedback(event.target.value);
+          }}
+        />
+      </label>
+      <button
+        type="button"
+        className="manager-work-action"
+        disabled={busy || !feedback.trim()}
+        onClick={() => void revise(feedback.trim(), version)}
+      >
+        Создать доработку
+      </button>
+      {feedback && version !== work.version && (
+        <p role="status">
+          Версия результата изменилась.{" "}
+          <button type="button" onClick={() => setVersion(work.version)}>
+            Использовать текущую версию
+          </button>
+        </p>
+      )}
+    </details>
+  );
+}
+
 type Work = {
   id: string;
   request?: Pick<CreateManagerWork, "goal" | "output_contract">;
+  chat_source?: ManagerWork["chat_source"];
+  revision_source?: ManagerWork["revision_source"];
   supplier_handoff?: ManagerWork["supplier_handoff"];
   supplier_clarification?: ManagerWork["supplier_clarification"];
   materials?: ManagerWork["materials"];
@@ -104,6 +205,12 @@ function workStatusLabel(work: Work): string {
     : (labels[work.status] ?? "Состояние неизвестно");
 }
 const errors: Record<string, string> = {
+  WORK_RESULT_NOT_REVISABLE: "Доработка доступна для сохранённого результата задачи из чата.",
+  WORK_REVISION_GOAL_LIMIT: "Цель и замечания превышают допустимый объём. Сократите замечания.",
+  WORK_CHAT_MATERIAL_CONFLICT:
+    "Имена исходных файлов и результата совпадают. Проверьте вложения задачи.",
+  WORK_CHAT_MATERIAL_LIMIT: "Предыдущий результат и входные файлы превышают допустимый объём.",
+  WORK_PLAN_NOT_EDITABLE: "Изменить можно только план, ожидающий подтверждения.",
   DRIVE_AUTH_REQUIRED: "Доступ к Google Drive отозван или не подключён.",
   DRIVE_CONNECTION_CHANGED: "Подключение Google Drive сменилось. Выберите новый снимок.",
   WORK_DRIVE_SOURCE_CHANGED: "Снимок Drive изменился. Выберите и проверьте версию снова.",
@@ -750,6 +857,58 @@ export function ManagerWorkPanel({
       setBusy(false);
     }
   };
+  const savePlan = async (target: Work, instructions: string) => {
+    if (lock.current || executionGate !== "clear") return false;
+    lock.current = true;
+    const epoch = mutationEpoch.current;
+    setBusy(true);
+    setError("");
+    const url = `${base}/${encodeURIComponent(target.id)}`;
+    try {
+      const updated = await json<Work>(`${url}/plan`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ version: target.version, instructions })
+      });
+      recordMutation(updated, epoch);
+      return true;
+    } catch (cause) {
+      const current = await json<Work>(url).catch(() => null);
+      if (current?.id === target.id) {
+        recordMutation(current, epoch);
+        if (current.plan?.instructions === instructions) return true;
+      }
+      if (mutationEpoch.current === epoch)
+        setError(cause instanceof Error ? cause.message : "Не удалось сохранить план.");
+      return false;
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
+  const reviseResult = async (target: Work, feedback: string, version: number) => {
+    if (lock.current || executionGate !== "clear") return false;
+    lock.current = true;
+    const epoch = mutationEpoch.current;
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await json<Work>(`${base}/${encodeURIComponent(target.id)}/result/revise`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ version, feedback })
+      });
+      recordMutation(updated, epoch);
+      return true;
+    } catch (cause) {
+      if (epoch === mutationEpoch.current)
+        setError(cause instanceof Error ? cause.message : "Не удалось подтвердить доработку.");
+      return false;
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
   const resultControls =
     work?.status === "completed" ? (
       <>
@@ -778,6 +937,14 @@ export function ManagerWorkPanel({
             </li>
           ))}
         </ul>
+        {work.chat_source && !work.materials?.drive_source && (
+          <WorkRevisionForm
+            key={work.id}
+            work={work}
+            busy={busy || executionGate !== "clear"}
+            revise={(feedback, version) => reviseResult(work, feedback, version)}
+          />
+        )}
         {work.result_accepted_at ? (
           <p className="manager-work-accepted" role="status">
             {work.events.some((event) => event.message === "Результат принят участником проекта")
@@ -1172,6 +1339,20 @@ export function ManagerWorkPanel({
             label="Skills этой задачи"
           />
           <p className="manager-work-usage">Обращений к модели: {work.model_requests} / 3</p>
+          {work.chat_source && (
+            <Link
+              href={`/?${new URLSearchParams({ chat: work.chat_source.chat_id, message: work.chat_source.message_id })}`}
+            >
+              Исходное поручение из чата
+            </Link>
+          )}
+          {work.revision_source && (
+            <Link
+              href={`/?${new URLSearchParams({ project: projectId, view: "plan", work: work.revision_source.work_id })}`}
+            >
+              Предыдущий результат, версия {work.revision_source.version}
+            </Link>
+          )}
           {work.plan && (
             <div className="manager-work-plan">
               <strong>{work.plan.summary}</strong>
@@ -1203,6 +1384,15 @@ export function ManagerWorkPanel({
               {errors[work.error_code] ??
                 "Работа остановлена. Сохранённые этапы доступны; автоматического повтора нет."}
             </p>
+          )}
+          {work.status === "awaiting_approval" && work.chat_source && work.plan && (
+            <WorkPlanEdit
+              key={work.id}
+              current={work.plan.instructions}
+              version={work.version}
+              busy={busy || executionGate !== "clear"}
+              save={(instructions, version) => savePlan({ ...work, version }, instructions)}
+            />
           )}
           {work.status === "awaiting_approval" && (
             <button

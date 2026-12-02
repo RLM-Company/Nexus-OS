@@ -103,8 +103,15 @@ const httpApi: ConnectorDescriptor = parseConnectorDescriptor({
     {
       id: "call",
       kind: "read",
-      summary: "Call an allowlisted endpoint through the guarded runtime.",
+      summary: "Read an allowlisted HTTP endpoint through the guarded runtime.",
       capability_ids: ["context.project.read", "integration.private.use"],
+      result_checks: ["fresh_observation"]
+    },
+    {
+      id: "write",
+      kind: "write",
+      summary: "Change an allowlisted HTTP resource after explicit confirmation.",
+      capability_ids: ["integration.private.use", "external.communicate"],
       result_checks: ["fresh_observation"]
     }
   ]

@@ -126,3 +126,38 @@ test("live receipt retains window events and never serializes URLs or raw errors
     ]
   });
 });
+
+test("live acceptance requires an ordered health, login and successful document receipt", () => {
+  const { sanitizeLiveReport } = require("../gui-acceptance.cjs");
+  const start = { stage: "connection-dispatched" };
+  const publicHealth = { stage: "health", httpStatus: 200 };
+  const privateHealth = { stage: "health", httpStatus: 401 };
+  const loginProbe = { stage: "login-probe", httpStatus: 200 };
+  const navigation = { stage: "navigation-started" };
+  const document = { stage: "document", route: "login", httpStatus: 200 };
+  const verify = (events) =>
+    sanitizeLiveReport({
+      phase: "live-smoke",
+      ok: true,
+      landedOnLogin: true,
+      originPersisted: true,
+      events
+    }).ok;
+
+  assert.equal(verify([start, publicHealth, navigation, document]), true);
+  assert.equal(verify([start, privateHealth, loginProbe, navigation, document]), true);
+  assert.equal(verify([start, privateHealth, navigation, document]), false);
+  assert.equal(verify([start, loginProbe, privateHealth, navigation, document]), false);
+  assert.equal(verify([start, publicHealth, document, navigation]), false);
+  assert.equal(verify([start, publicHealth, navigation, { ...document, httpStatus: 503 }]), false);
+  assert.equal(
+    verify([start, publicHealth, navigation, { ...document, httpStatus: undefined }]),
+    false
+  );
+  assert.equal(
+    verify([start, publicHealth, navigation, document, start, navigation, document]),
+    false
+  );
+  assert.equal(verify([start, { stage: "health", code: "TLS" }, navigation, document]), false);
+  assert.equal(verify([start, { stage: "health", code: "DNS" }, navigation, document]), false);
+});

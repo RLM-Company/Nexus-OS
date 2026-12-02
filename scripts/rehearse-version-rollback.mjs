@@ -415,12 +415,18 @@ export async function rehearseVersionRollback({ previousRoot, reportDir, request
     const researchExport = researchMarkdown(JSON.parse(state.research.payload_json));
     const researchSha = hash(researchExport);
     writeFileSync(join(output, "before-upgrade-research.md"), researchExport);
-    const checkResearch = async (api) => {
+    const checkResearch = async (api, versionRoot) => {
       const route = "/research/" + old.research;
       assert.equal((await json(api, "GET", route)).id, old.research);
+      // Export formatting may evolve between builds (for example citation anchors).
+      // Stored research bytes are independently compared above; each API must render
+      // that unchanged payload with its own versioned exporter.
+      const { researchMarkdown: exportMarkdown } = await import(
+        pathToFileURL(join(versionRoot, "packages/core/dist/index.js"))
+      );
       assert.equal(
         hash(await (await request(api, "GET", route + "/export/md")).text()),
-        researchSha
+        hash(exportMarkdown(JSON.parse(state.research.payload_json)))
       );
       await request(api, "GET", route, { actor: outsider, status: 404 });
     };
@@ -442,7 +448,7 @@ export async function rehearseVersionRollback({ previousRoot, reportDir, request
     const newApi = await launch(candidate, candidateFile, port);
     assert.notEqual(newApi.pid, oldApi.pid);
     assert.deepEqual(await readProduct(newApi, old), reference);
-    await checkResearch(newApi);
+    await checkResearch(newApi, candidate.root);
     const added = await createWork(newApi, projectPath, "После обновления");
     const addedRoute = added.workPath + "/supplier-delivery";
     const addedReceipt = await json(newApi, "GET", addedRoute, { actor: editor });
@@ -483,7 +489,7 @@ export async function rehearseVersionRollback({ previousRoot, reportDir, request
     assert.notEqual(restoredApi.pid, newApi.pid);
     assert.equal(restoredApi.build_sha256, oldApi.build_sha256);
     assert.deepEqual(await readProduct(restoredApi, old), reference);
-    await checkResearch(restoredApi);
+    await checkResearch(restoredApi, previous.root);
     await request(restoredApi, "GET", added.workPath, { status: 404 });
     await halt();
     assert.deepEqual(readIndependent(restored, old), state);

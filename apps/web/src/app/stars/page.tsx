@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { startVisibleReadPolling } from "../visible-read-poller";
 import { acceptsStarsProgress } from "../task-runtime-evidence";
 import styles from "./stars.module.css";
 import { StarsExecution, type MissionExecution } from "./stars-execution";
 import { StarsOrgPanel } from "./stars-org-panel";
+import { VoiceComposer } from "../voice/voice-composer";
+import { readMeetingStarsDraft, type MeetingStarsDraft } from "../voice/meeting-stars-handoff";
 
 type MissionAgent = {
   id: string;
@@ -43,24 +45,57 @@ const POST = async <T,>(url: string, body: unknown): Promise<T> => {
   return response.json() as Promise<T>;
 };
 
+const defaultGoal = "Сравнить предложения поставщиков";
+
 export default function StarsPage() {
   const [mission, setMission] = useState<Mission | null>(null);
   const [scope, setScope] = useState("");
   const [projects, setProjects] = useState<{ id: string; title: string }[]>([]);
   const [creating, setCreating] = useState(false);
-  const [goal, setGoal] = useState("Сравнить предложения поставщиков");
+  const [goal, setGoal] = useState(defaultGoal);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [address, setAddress] = useState("");
   const [replacement, setReplacement] = useState("");
   const [readIssue, setReadIssue] = useState("");
+  const [meetingDraft, setMeetingDraft] = useState("");
+  const handoff = useRef<MeetingStarsDraft | null | undefined>(undefined);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/v1/projects", { cache: "no-store", signal: controller.signal })
-      .then((response) => response.json())
-      .then((data: { items?: { id: string; title: string }[] }) => setProjects(data.items ?? []))
-      .catch(() => {});
+    if (handoff.current === undefined) handoff.current = readMeetingStarsDraft();
+    const draft = handoff.current;
+    void fetch("/api/v1/projects", { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = (await response.json()) as { items?: { id: string; title: string }[] };
+        if (controller.signal.aborted) return;
+        setProjects(data.items ?? []);
+        if (!draft || !data.items?.some(({ id }) => id === draft.projectId)) return;
+        const source = await fetch(`/api/v1/meetings/${encodeURIComponent(draft.meetingId)}`, {
+          cache: "no-store",
+          signal: controller.signal
+        });
+        if (!source.ok) throw Error();
+        const meeting = (await source.json()) as { status: string; tasks: { text: string }[] };
+        const task = meeting.tasks?.[draft.taskIndex]?.text;
+        if (
+          controller.signal.aborted ||
+          handoff.current !== draft ||
+          meeting.status !== "ended" ||
+          !task?.trim()
+        )
+          return;
+        setScope((current) => current || draft.projectId);
+        setGoal((current) => (current === defaultGoal ? task : current));
+        setMeetingDraft(
+          "Поручение из итогов тестовой встречи. Проверьте проект и текст перед запуском."
+        );
+      })
+      .catch(() => {
+        if (draft && !controller.signal.aborted)
+          setMeetingDraft("Сохранённое поручение встречи недоступно.");
+      });
     const chosen = new URLSearchParams(window.location.search).get("mission");
     const path = "/api/v1/stars/missions" + (chosen ? "/" + encodeURIComponent(chosen) : "");
     void fetch(path, { cache: "no-store", signal: controller.signal })
@@ -203,7 +238,13 @@ export default function StarsPage() {
       <section className={styles.setup}>
         <label>
           Проект команды
-          <select value={scope} onChange={(e) => setScope(e.target.value)}>
+          <select
+            value={scope}
+            onChange={(e) => {
+              handoff.current = null;
+              setScope(e.target.value);
+            }}
+          >
             <option value="">Выберите проект</option>
             {projects.map((project) => (
               <option key={project.id} value={project.id}>
@@ -214,8 +255,22 @@ export default function StarsPage() {
         </label>
         <label>
           Поручение
-          <input value={goal} onChange={(e) => setGoal(e.target.value)} />
+          <input
+            value={goal}
+            onChange={(e) => {
+              handoff.current = null;
+              setGoal(e.target.value);
+            }}
+          />
         </label>
+        <VoiceComposer
+          disabled={creating}
+          onInsert={(text) => {
+            handoff.current = null;
+            setGoal((current) => (current ? `${current} ${text}` : text));
+          }}
+        />
+        {meetingDraft && <p role="status">{meetingDraft}</p>}
         <button
           type="button"
           disabled={creating || !scope || !goal.trim()}

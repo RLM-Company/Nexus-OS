@@ -2,22 +2,26 @@ import { useEffect, useRef, useState } from "react";
 import type { StudioStoryboard } from "@cosmora/contracts";
 import { mediaAssetUrl, mediaErrorName, type MediaJob } from "./media-panel";
 import { parseMediaJobListResponse } from "./media-job-response";
+import styles from "./media-workbench.module.css";
 
 const endpoint = "/api/v1/media/video-assembly";
 const jobsUrl = "/api/v1/media/jobs";
 
 export function VideoAssemblyPanel({
   board,
+  saving,
+  onSelect,
   ready,
   maxClips
 }: {
   board: StudioStoryboard;
+  saving: boolean;
+  onSelect: (sceneId: string, clipId: string) => void;
   ready: boolean;
   maxClips: number;
 }) {
   const [jobs, setJobs] = useState<MediaJob[] | null>(null);
   const [historyReadable, setHistoryReadable] = useState(false);
-  const [selection, setSelection] = useState<Record<string, string>>({});
   const [assemblyId, setAssemblyId] = useState<string>();
   const [notice, setNotice] = useState<{ text: string; unknownRequest?: string }>();
   const [busy, setBusy] = useState(false);
@@ -57,7 +61,7 @@ export function VideoAssemblyPanel({
     };
   }, []);
 
-  const clips = board.scenes.map(({ id, accepted_version }) => {
+  const clips = board.scenes.map(({ id, accepted_version, selected_clip_id }) => {
     const options = (jobs ?? []).filter(
       (job) =>
         job.kind === "video" &&
@@ -66,7 +70,7 @@ export function VideoAssemblyPanel({
         job.parameters?.scene_id === id &&
         job.parameters.scene_version === accepted_version
     );
-    const explicit = selection[id];
+    const explicit = selected_clip_id;
     return {
       id,
       options,
@@ -74,7 +78,9 @@ export function VideoAssemblyPanel({
         ? options.some((job) => job.id === explicit)
           ? explicit
           : ""
-        : (options[0]?.id ?? "")
+        : options.length === 1
+          ? options[0]!.id
+          : ""
     };
   });
   const assemblies = (jobs ?? []).filter(
@@ -100,7 +106,7 @@ export function VideoAssemblyPanel({
     historyReadable && clips.length >= 2 && clips.length <= maxClips && clipIds.every(Boolean);
 
   async function assemble() {
-    if (!available || busy || active || !ready) return;
+    if (!available || busy || saving || active || !ready) return;
     if (
       matching &&
       (matching.status === "done" || matching.status === "queued" || matching.status === "running")
@@ -182,33 +188,41 @@ export function VideoAssemblyPanel({
             <p>Для сборки нужно от 2 до {maxClips} сцен.</p>
           )}
           {clips.map((clip, index) => (
-            <label key={clip.id}>
-              Клип сцены {index + 1}{" "}
-              <select
-                disabled={!clip.options.length || busy || Boolean(active)}
-                value={clip.selected}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setSelection((previous) => ({ ...previous, [clip.id]: value }));
-                }}
-              >
-                {!clip.selected && (
-                  <option value="" disabled>
-                    {clip.options.length ? "Выберите клип заново" : "Нет клипа принятой версии"}
-                  </option>
-                )}
-                {clip.options.map((job, position) => (
-                  <option value={job.id} key={job.id}>
-                    Клип {position + 1} · {new Date(job.created_at).toLocaleString("ru")}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div key={clip.id}>
+              <label>
+                Клип сцены {index + 1}{" "}
+                <select
+                  disabled={!clip.options.length || saving || busy || Boolean(active)}
+                  value={clip.selected}
+                  onChange={(event) => onSelect(clip.id, event.target.value)}
+                >
+                  {!clip.selected && (
+                    <option value="" disabled>
+                      {clip.options.length ? "Выберите готовый клип" : "Нет клипа принятой версии"}
+                    </option>
+                  )}
+                  {clip.options.map((job, position) => (
+                    <option value={job.id} key={job.id}>
+                      Клип {position + 1} · {new Date(job.created_at).toLocaleString("ru")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {clip.selected && (
+                <video
+                  controls
+                  preload="none"
+                  className={styles.clipPreview}
+                  aria-label={`Предпросмотр клипа сцены ${index + 1}`}
+                  src={mediaAssetUrl(clip.selected)}
+                />
+              )}
+            </div>
           ))}
           {!historyReadable && <p role="status">История клипов пока недоступна.</p>}
           <button
             type="button"
-            disabled={!available || busy || Boolean(active)}
+            disabled={!available || busy || saving || Boolean(active)}
             onClick={() => void assemble()}
           >
             {matching?.status === "done"

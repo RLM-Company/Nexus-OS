@@ -13,10 +13,12 @@ const CLIENT_ROUTES = new Set([
   "GET /api/v1/developer/v1/tasks",
   "GET /api/v1/developer/v1/tasks/:taskId",
   "GET /api/v1/developer/v1/tasks/:taskId/usage",
+  "GET /api/v1/developer/v1/tasks/:taskId/events",
   "POST /api/v1/developer/v1/tasks/:taskId/cancel",
   "GET /api/v1/developer/v1/tasks/:taskId/files/:fileName",
   "POST /api/v1/developer/v1/webhooks",
   "GET /api/v1/developer/v1/webhooks",
+  "GET /api/v1/developer/v1/webhooks/:webhookId/deliveries",
   "DELETE /api/v1/developer/v1/webhooks/:webhookId"
 ]);
 

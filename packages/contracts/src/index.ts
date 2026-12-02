@@ -82,3 +82,5 @@ export { DOCUMENT_LIBRARY_PDF_MAX_PAGES } from "./document-library.js";
 
 export * from "./studio-storyboard.js";
 export * from "./business-scenarios.js";
+
+export * from "./research-claim-kind.js";

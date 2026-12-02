@@ -9,6 +9,7 @@ import {
   removeSiteBlock
 } from "./site-project-compose";
 import { createSiteProjectArchive, readSiteProjectArchive } from "./site-project-archive";
+import { SitePreview } from "./site-preview";
 import styles from "./sites.module.css";
 
 const MEDIA_BY_EXTENSION = (name: string) =>
@@ -26,12 +27,13 @@ function readFields(content: string):
       ok: true;
       blocks: ReturnType<typeof parseSiteProject>["blocks"];
       resources: ReturnType<typeof parseSiteProject>["resources"];
+      project: ReturnType<typeof parseSiteProject>;
     }
   | { ok: false } {
   if (!isSiteProject(content)) return { ok: false };
   try {
     const project = parseSiteProject(content);
-    return { ok: true, blocks: project.blocks, resources: project.resources };
+    return { ok: true, blocks: project.blocks, resources: project.resources, project };
   } catch {
     return { ok: false };
   }
@@ -54,12 +56,33 @@ export function SiteProjectPanel({
 }) {
   const editable = useMemo(() => readFields(content), [content]);
   const [sectionId, setSectionId] = useState("");
+  const [pageSlug, setPageSlug] = useState("");
+  const [newSlug, setNewSlug] = useState("");
+  const [pageMarkup, setPageMarkup] = useState<{ slug: string; draft: string; source: string }>();
   const [resourceName, setResourceName] = useState("");
   const [resourceData, setResourceData] = useState("");
   const [error, setError] = useState("");
   const [restoring, setRestoring] = useState(false);
   if (!editable.ok) return null;
-  const { blocks, resources } = editable;
+  const { blocks, resources, project } = editable;
+  const pages = project.pages ?? [];
+  const activePage = pages.find((page) => page.slug === pageSlug);
+  const pageDraft =
+    activePage && pageMarkup?.slug === activePage.slug && pageMarkup.source === activePage.html
+      ? pageMarkup.draft
+      : activePage?.html;
+  const savePages = (next: typeof pages) => {
+    const json = JSON.stringify({ ...project, pages: next }, null, 2);
+    try {
+      parseSiteProject(json);
+      setError("");
+      onChange(json);
+      return true;
+    } catch {
+      setError("Не удалось сохранить страницу. Проверьте адрес, заголовок и статический HTML.");
+      return false;
+    }
+  };
   const current = blocks.find((block) => block.id === sectionId) ?? blocks[0];
   const apply = (result: { ok: boolean; json?: string; error?: string }) => {
     if (!result.ok || !result.json) {
@@ -175,6 +198,89 @@ export function SiteProjectPanel({
           </div>
         </>
       )}
+      <details>
+        <summary>Дополнительные страницы</summary>
+        <label>
+          Адрес новой страницы
+          <input
+            value={newSlug}
+            onChange={(event) => setNewSlug(event.target.value)}
+            disabled={disabled}
+          />
+        </label>
+        <button
+          type="button"
+          disabled={disabled || !newSlug || pages.length >= 8}
+          onClick={() => {
+            const slug = newSlug.trim();
+            if (!/^[a-z][a-z0-9-]{0,39}$/u.test(slug)) {
+              setError("Введите адрес латиницей, начиная с буквы, например contacts.");
+              return;
+            }
+            const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${slug}</title></head><body><main><h1>${slug}</h1></main></body></html>`;
+            if (savePages([...pages, { slug, title: slug, html }])) {
+              setPageSlug(slug);
+              setNewSlug("");
+            }
+          }}
+        >
+          Добавить страницу
+        </button>
+        {pages.length > 0 && (
+          <label>
+            Дополнительная страница
+            <select
+              value={activePage?.slug ?? ""}
+              onChange={(event) => setPageSlug(event.target.value)}
+              disabled={disabled}
+            >
+              <option value="">Выберите страницу</option>
+              {pages.map((page) => (
+                <option key={page.slug} value={page.slug}>
+                  {page.title} · {page.slug}.html
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {activePage && (
+          <section aria-label="Редактор дополнительной страницы">
+            <label>
+              HTML страницы
+              <textarea
+                rows={9}
+                value={pageDraft ?? ""}
+                disabled={disabled}
+                onChange={(event) =>
+                  setPageMarkup({
+                    slug: activePage.slug,
+                    source: activePage.html,
+                    draft: event.target.value
+                  })
+                }
+              />
+            </label>
+            <button
+              type="button"
+              disabled={disabled || pageDraft === activePage.html}
+              onClick={() => {
+                if (
+                  pageDraft &&
+                  savePages(
+                    pages.map((page) =>
+                      page.slug === activePage.slug ? { ...page, html: pageDraft } : page
+                    )
+                  )
+                )
+                  setPageMarkup(undefined);
+              }}
+            >
+              Применить HTML страницы
+            </button>
+            <SitePreview content={activePage.html} />
+          </section>
+        )}
+      </details>
       <h4>Связанные ресурсы ({resources.length})</h4>
       {resources.map((resource) => (
         <div key={resource.name} className={styles.assetRow}>

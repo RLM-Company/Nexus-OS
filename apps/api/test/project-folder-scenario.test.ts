@@ -45,14 +45,15 @@ describe("project folder scenario (slice E)", () => {
     await app.close();
     db.close();
   });
-  const call = (method: "GET" | "POST" | "PATCH", path: string, body?: unknown) =>
+  const call = (method: "GET" | "POST" | "PATCH" | "PUT", path: string, body?: unknown) =>
     app.inject({
       method,
       url: path,
       ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
       headers: body === undefined ? {} : { "content-type": "application/json" }
     });
-  const projectId = () => projects.createProject("Папка", crypto.randomUUID()).project.id;
+  const projectId = () =>
+    projects.createEmptyProject(crypto.randomUUID(), "Папка", LOCAL_OWNER_ID, "ACTIVE").id;
 
   it("create project -> create chat in it -> transfer -> retry -> reload -> isolation", async () => {
     const pA = projectId();
@@ -111,7 +112,7 @@ describe("project folder scenario (slice E)", () => {
     fresh.updateChat(chatId, LOCAL_OWNER_ID, { project_id: pA });
     expect(new GeneralChatStore(db.sqlite).getChat(chatId, LOCAL_OWNER_ID)?.project_id).toBe(pA);
 
-    // 6. Новый чат проекта получает договорённости с источником.
+    // 6. Новый чат проекта получает договорённости из явно подключённого источника.
     const second = await call("POST", "/api/v1/chats", {
       initial_message: "Сделай отчёт",
       client_message_id: crypto.randomUUID(),
@@ -119,8 +120,23 @@ describe("project folder scenario (slice E)", () => {
     });
     expect(second.statusCode).toBe(201);
     const secondId = second.json<{ chat: { id: string } }>().chat.id;
+    // Настройки памяти изменяются только когда нет активного запроса владельца.
+    store.cancelRun(second.json<{ run_id: string }>().run_id, LOCAL_OWNER_ID);
+    const allowedSource = await call("PUT", `/api/v1/memory/targets/chat/${secondId}/settings`, {
+      expected_version: 0,
+      enabled: true,
+      use_personal: false,
+      source_chat_ids: [chatId],
+      project_ids: [pA]
+    });
+    expect(allowedSource.statusCode).toBe(200);
     // Запуск ответа, чтобы buildRequest собрал проектный контекст.
-    const run = second.json<{ run?: { id?: string }; stream_url?: string }>();
+    const followUp = await call("POST", `/api/v1/chats/${secondId}/messages`, {
+      content: "Сделай отчёт с учётом договорённостей",
+      client_message_id: crypto.randomUUID()
+    });
+    expect([200, 201, 202]).toContain(followUp.statusCode);
+    const run = followUp.json<{ run?: { id?: string }; stream_url?: string }>();
     if (run.stream_url) await call("GET", run.stream_url);
     const userText = requests
       .flatMap((r) => r.messages)

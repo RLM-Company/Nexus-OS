@@ -24,16 +24,20 @@ export type SiteBlock = {
   title: string;
   html: string;
 };
+export type SitePage = { slug: string; title: string; html: string };
+
 export type SiteProject = {
   format: typeof SITE_PROJECT_FORMAT;
   title: string;
   blocks: SiteBlock[];
   resources: SiteResource[];
+  pages?: SitePage[];
   html: string;
 };
 
 const NAME = /^[A-Za-z0-9._-]{1,80}$/;
 const BLOCK_ID = /^[A-Za-z0-9_-]{1,60}$/;
+const PAGE_SLUG = /^[a-z][a-z0-9-]{0,39}$/;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 export function parseSiteProject(source: string): SiteProject {
@@ -93,9 +97,28 @@ export function parseSiteProject(source: string): SiteProject {
     )
       throw Error("INVALID_SITE_PROJECT");
   }
-  // The rendered HTML must stay a valid static v1 document and never contain scripts.
+  // Static pages share the project budget and cannot collide with the index entry.
   try {
     validateWebsiteDocument(project.html);
+    if (project.pages !== undefined) {
+      if (!Array.isArray(project.pages) || project.pages.length > 8) throw Error("INVALID_PAGES");
+      const slugs = new Set(["index"]);
+      for (const page of project.pages) {
+        if (
+          !page ||
+          typeof page.slug !== "string" ||
+          !PAGE_SLUG.test(page.slug) ||
+          slugs.has(page.slug) ||
+          typeof page.title !== "string" ||
+          !page.title.trim() ||
+          page.title.length > 120 ||
+          typeof page.html !== "string"
+        )
+          throw Error("INVALID_PAGE");
+        validateWebsiteDocument(page.html);
+        slugs.add(page.slug);
+      }
+    }
   } catch {
     throw Error("INVALID_SITE_PROJECT");
   }
