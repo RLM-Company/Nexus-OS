@@ -324,12 +324,30 @@ test("recovers a Work handoff from the same chat message and downloads the finis
   const feedback = "BIZ-CORE: добавь приёмку по будним дням";
   await page.getByText("Доработать результат", { exact: true }).click();
   await page.getByLabel("Замечания к результату").fill(feedback);
+  let createdRevision: { id: string } | undefined;
+  await page.route(
+    `**${workUrl}/result/revise`,
+    async (route) => {
+      const accepted = await route.fetch();
+      expect(accepted.status()).toBe(201);
+      createdRevision = (await accepted.json()) as { id: string };
+      await route.abort("connectionreset");
+    },
+    { times: 1 }
+  );
+  await page.getByRole("button", { name: "Создать доработку", exact: true }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Не удалось подтвердить доработку" })
+  ).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Замечания к результату")).toBeVisible();
+  await expect(page.getByLabel("Замечания к результату")).toHaveValue(feedback);
   const revisionResponse = page.waitForResponse((response) =>
     response.url().endsWith("/result/revise")
   );
   await page.getByRole("button", { name: "Создать доработку", exact: true }).click();
   const response = await revisionResponse;
-  expect(response.status()).toBe(201);
+  expect(response.status()).toBe(200);
   const revision = (await response.json()) as {
     id: string;
     revision_source: { work_id: string; version: number; files: { sha256: string }[] };
@@ -339,6 +357,7 @@ test("recovers a Work handoff from the same chat message and downloads the finis
     version: acceptedWork.version
   });
   const original = await result.text();
+  expect(revision.id).toBe(createdRevision?.id);
   expect(revision.revision_source.files[0]?.sha256).toBe(
     createHash("sha256").update(original).digest("hex")
   );
@@ -355,6 +374,8 @@ test("recovers a Work handoff from the same chat message and downloads the finis
     "Приёмка проводится по будним дням"
   );
   expect(await (await request.get(downloadPath!)).text()).toBe(original);
+  const revisions = (await (await request.get(workPath)).json()) as { items: { id: string }[] };
+  expect(revisions.items.map(({ id }) => id).sort()).toEqual([receipt!.id, revision.id].sort());
   expect((await (await request.get(workUrl)).json()).result_accepted_at).toBe(
     acceptedWork.result_accepted_at
   );

@@ -10,6 +10,7 @@ import { WorkServiceActions } from "./service-write-journal";
 import { SupplierWorkResult } from "./supplier-work-result";
 import { WorkManagerDag } from "./work-manager-dag";
 import { WorkClarificationForm } from "./clarification-card";
+import { WorkRevisionForm } from "./work-revision-form";
 import { WorkManagerProgress } from "./work-manager-progress";
 import { WorkManagerMemory } from "./work-manager-memory";
 import { DesktopComputerButton } from "./desktop-computer-button";
@@ -78,55 +79,9 @@ function WorkPlanEdit({
   );
 }
 
-function WorkRevisionForm({
-  work,
-  busy,
-  revise
-}: {
-  work: Work;
-  busy: boolean;
-  revise: (feedback: string, version: number) => Promise<boolean>;
-}) {
-  const [feedback, setFeedback] = useState("");
-  const [version, setVersion] = useState(work.version);
-  return (
-    <details>
-      <summary>Доработать результат</summary>
-      <label className="manager-work-field">
-        Замечания к результату
-        <textarea
-          aria-label="Замечания к результату"
-          value={feedback}
-          disabled={busy}
-          maxLength={2000}
-          onChange={(event) => {
-            if (!feedback) setVersion(work.version);
-            setFeedback(event.target.value);
-          }}
-        />
-      </label>
-      <button
-        type="button"
-        className="manager-work-action"
-        disabled={busy || !feedback.trim()}
-        onClick={() => void revise(feedback.trim(), version)}
-      >
-        Создать доработку
-      </button>
-      {feedback && version !== work.version && (
-        <p role="status">
-          Версия результата изменилась.{" "}
-          <button type="button" onClick={() => setVersion(work.version)}>
-            Использовать текущую версию
-          </button>
-        </p>
-      )}
-    </details>
-  );
-}
-
 type Work = {
   id: string;
+  owner_id?: string;
   request?: Pick<CreateManagerWork, "goal" | "output_contract">;
   chat_source?: ManagerWork["chat_source"];
   revision_source?: ManagerWork["revision_source"];
@@ -902,7 +857,11 @@ export function ManagerWorkPanel({
       return true;
     } catch (cause) {
       if (epoch === mutationEpoch.current)
-        setError(cause instanceof Error ? cause.message : "Не удалось подтвердить доработку.");
+        setError(
+          cause instanceof WorkHttpError
+            ? cause.message
+            : "Не удалось подтвердить доработку. Повторите отправку с теми же замечаниями."
+        );
       return false;
     } finally {
       lock.current = false;
@@ -939,8 +898,13 @@ export function ManagerWorkPanel({
         </ul>
         {work.chat_source && !work.materials?.drive_source && (
           <WorkRevisionForm
-            key={work.id}
-            work={work}
+            key={`${work.owner_id}:${projectId}:${work.id}`}
+            version={work.version}
+            draftKey={
+              work.owner_id
+                ? `kosmora:work-revision:v1:${encodeURIComponent(work.owner_id)}:${projectId}:${work.id}`
+                : null
+            }
             busy={busy || executionGate !== "clear"}
             revise={(feedback, version) => reviseResult(work, feedback, version)}
           />
@@ -1334,7 +1298,7 @@ export function ManagerWorkPanel({
             goal={work.request?.goal}
           />
           <AcceptedSkillView
-            key={work.id}
+            key={"skills:" + work.id}
             path={base + "/" + encodeURIComponent(work.id) + "/skills"}
             label="Skills этой задачи"
           />
