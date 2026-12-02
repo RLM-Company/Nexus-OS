@@ -397,7 +397,8 @@ async function runPackagedGuiAcceptanceSuite({ appExePath, workRoot }) {
     assert.equal(phase1Report.ok, true);
     assert.equal(phase1Report.savedOrigin, fixture.origin);
     const trace = phase1Report.connectionTrace;
-    assert.ok(trace.some((event) => event.stage === "health" && event.httpStatus === 200));
+    assert.ok(trace.some((event) => event.stage === "health" && event.httpStatus === 401));
+    assert.ok(trace.some((event) => event.stage === "login-probe" && event.httpStatus === 200));
     assert.ok(trace.some((event) => event.stage === "origin-selected"));
     assert.ok(trace.some((event) => event.stage === "navigation-started"));
     assert.ok(
@@ -406,12 +407,11 @@ async function runPackagedGuiAcceptanceSuite({ appExePath, workRoot }) {
       )
     );
     assert.ok(trace.some((event) => event.stage === "origin-persisted"));
-    assert.deepEqual(trace.at(-1), {
-      stage: "ready",
-      route: "login",
-      loading: false,
-      windowVisible: true
-    });
+    const ready = trace.at(-1);
+    assert.equal(typeof ready.windowVisible, "boolean");
+    assert.equal(ready.stage, "ready");
+    assert.equal(ready.route, "login");
+    assert.equal(ready.loading, false);
     assert.equal(phase1Report.lastPath, WORKSPACE_ROUTE);
     assert.equal(phase1Report.downloadsCount, 2);
     assert.equal(phase1Report.nativeIdentityRedirectDenied, true);

@@ -127,7 +127,7 @@ test("reviews Office and a PDF from ZIP in Kosmora and recovers the same Work af
   await choosePdf(revokedScan);
   expect((await request.delete(revokedScan.sourceUrl)).status()).toBe(204);
   await submit.click();
-  await expect(preview.getByRole("alert")).toContainText("Выбранный PDF больше недоступен");
+  await expect(preview.getByRole("alert")).toContainText("Сверьте доступ или замените источник");
   await expect(pdfList.locator("code")).toHaveText(sha256(revokedScan.pdf));
   await expect(selected.locator("code")).toHaveText(hashes);
   await pdfList.getByRole("button", { name: `Убрать ${revokedScan.saved.name}` }).click();
