@@ -28,6 +28,8 @@ type VerifiedDriveMaterial = {
 type ChatWorkSnapshot = {
   source: NonNullable<ManagerWork["chat_source"]>;
   attachments: ChatTextAttachment[];
+  revision?: NonNullable<ManagerWork["revision_source"]>;
+  priorMaterials?: ManagerWork["materials"];
 };
 type WorkPrivacySnapshot = Readonly<{
   owner_id: string;
@@ -308,7 +310,8 @@ export class ManagerWorkStore {
         JSON.stringify(state.request) !== JSON.stringify(request) ||
         state.actor_id !== actorId ||
         JSON.stringify(state.supplier_handoff) !== JSON.stringify(supplierHandoff) ||
-        JSON.stringify(state.chat_source) !== JSON.stringify(chatSnapshot?.source)
+        JSON.stringify(state.chat_source) !== JSON.stringify(chatSnapshot?.source) ||
+        JSON.stringify(state.revision_source) !== JSON.stringify(chatSnapshot?.revision)
       )
         throw new ManagerWorkConflict("IDEMPOTENCY_CONFLICT");
       return state;
@@ -338,7 +341,9 @@ export class ManagerWorkStore {
       .prepare("UPDATE projects SET status='ACTIVE' WHERE id=? AND owner_id=? AND status='DRAFT'")
       .run(projectId, ownerId);
     const at = new Date().toISOString();
-    const materials = new ProjectStore(this.sqlite).getMaterials(projectId, ownerId);
+    const materials = chatSnapshot?.revision
+      ? chatSnapshot.priorMaterials
+      : new ProjectStore(this.sqlite).getMaterials(projectId, ownerId);
     if (supplierHandoff && materials?.version !== supplierHandoff.materials_version)
       throw new ManagerWorkConflict("STALE_SUPPLIER_MATERIALS");
     const attachments = [...(materials?.attachments ?? [])];
@@ -384,6 +389,7 @@ export class ManagerWorkStore {
       request,
       ...(supplierHandoff ? { supplier_handoff: supplierHandoff } : {}),
       ...(chatSnapshot ? { chat_source: chatSnapshot.source } : {}),
+      ...(chatSnapshot?.revision ? { revision_source: chatSnapshot.revision } : {}),
       ...(rules.length ? { correction_rules: rules } : {}),
       ...(driveMaterial || materials?.instructions || attachments.length
         ? {

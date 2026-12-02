@@ -271,6 +271,28 @@ test("recovers a Work handoff from the same chat message and downloads the finis
     { name: file.name, sha256: createHash("sha256").update(file.content).digest("hex") }
   ]);
   await page.reload();
+  const selectedWorkUrl = `${workPath}/${receipt!.id}`;
+  const instructions = "Включить адрес, срок и вопросы к поставщику отдельными пунктами.";
+  await page.getByText("Уточнить план", { exact: true }).click();
+  await page.getByLabel("Условия выполнения").fill(instructions);
+  const originalPlan = (await (await request.get(selectedWorkUrl)).json()) as { version: number };
+  await page.route(
+    `**${selectedWorkUrl}/plan`,
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await route.abort("connectionreset");
+    },
+    { times: 1 }
+  );
+  await page.getByRole("button", { name: "Сохранить план", exact: true }).click();
+  await expect(page.getByRole("paragraph").filter({ hasText: instructions })).toBeVisible();
+  const stale = await request.put(`${selectedWorkUrl}/plan`, {
+    data: { version: originalPlan.version, instructions: "Старое изменение из второй вкладки" }
+  });
+  expect(stale.status()).toBe(409);
+  await page.reload();
+  await expect(page.getByRole("paragraph").filter({ hasText: instructions })).toBeVisible();
   await page.getByRole("button", { name: "Подтвердить план", exact: true }).click();
   await expect(
     page.getByRole("alert").filter({ hasText: "Профиль проекта запрещает сохранение файлов" })
@@ -292,5 +314,48 @@ test("recovers a Work handoff from the same chat message and downloads the finis
   await expect(
     page.getByRole("status").filter({ hasText: "Результат принят владельцем" })
   ).toBeVisible();
-  expect((await (await request.get(workUrl)).json()).model_requests).toBe(blocked.model_requests);
+  const acceptedWork = (await (await request.get(workUrl)).json()) as {
+    version: number;
+    model_requests: number;
+    result_accepted_at: string;
+  };
+  expect(acceptedWork.model_requests).toBe(blocked.model_requests);
+  expect(acceptedWork.result_accepted_at).toBeTruthy();
+  const feedback = "BIZ-CORE: добавь приёмку по будним дням";
+  await page.getByText("Доработать результат", { exact: true }).click();
+  await page.getByLabel("Замечания к результату").fill(feedback);
+  const revisionResponse = page.waitForResponse((response) =>
+    response.url().endsWith("/result/revise")
+  );
+  await page.getByRole("button", { name: "Создать доработку", exact: true }).click();
+  const response = await revisionResponse;
+  expect(response.status()).toBe(201);
+  const revision = (await response.json()) as {
+    id: string;
+    revision_source: { work_id: string; version: number; files: { sha256: string }[] };
+  };
+  expect(revision.revision_source).toMatchObject({
+    work_id: receipt!.id,
+    version: acceptedWork.version
+  });
+  const original = await result.text();
+  expect(revision.revision_source.files[0]?.sha256).toBe(
+    createHash("sha256").update(original).digest("hex")
+  );
+  const repeatRevision = await request.post(`${workUrl}/result/revise`, {
+    data: { version: acceptedWork.version, feedback }
+  });
+  expect(repeatRevision.status()).toBe(200);
+  expect((await repeatRevision.json()).id).toBe(revision.id);
+  await expect(page).toHaveURL(new RegExp(`work=${revision.id}`));
+  await page.reload();
+  await expect(page.getByRole("link", { name: /Предыдущий результат, версия/ })).toBeVisible();
+  await expect(download).toBeVisible({ timeout: 20000 });
+  expect(await (await request.get((await download.getAttribute("href"))!)).text()).toContain(
+    "Приёмка проводится по будним дням"
+  );
+  expect(await (await request.get(downloadPath!)).text()).toBe(original);
+  expect((await (await request.get(workUrl)).json()).result_accepted_at).toBe(
+    acceptedWork.result_accepted_at
+  );
 });

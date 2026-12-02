@@ -227,6 +227,36 @@ describe("durable Manager work", () => {
     expect(moved.statusCode).toBe(200);
     expect(moved.json()).toEqual(receipt);
     expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+    const pending = f.store.save({
+      ...f.store.get(receipt.id, owner)!,
+      status: "awaiting_approval",
+      stage: "draft",
+      plan: { ...defaultPlan, complexity: "simple" }
+    });
+    const planUrl = `/api/v1/projects/${receipt.project_id}/work/${receipt.id}/plan`;
+    const patch = {
+      version: pending.version,
+      instructions: "Write a one-page plan and cite the source"
+    };
+    const updated = await app.inject({ method: "PUT", url: planUrl, payload: patch });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json()).toMatchObject({
+      status: "awaiting_approval",
+      plan: { instructions: patch.instructions },
+      version: pending.version + 1
+    });
+    const repeated = await app.inject({ method: "PUT", url: planUrl, payload: patch });
+    expect(repeated.json()).toEqual(updated.json());
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: planUrl,
+          payload: { ...patch, instructions: "Stale plan" }
+        })
+      ).statusCode
+    ).toBe(409);
+    expect(f.calls).toEqual([]);
     chats.updateChat(source.chat.id, owner, { confidential: true });
     expect((await app.inject({ method: "POST", url })).statusCode).toBe(404);
     expect(f.store.list(receipt.project_id, owner)).toHaveLength(1);

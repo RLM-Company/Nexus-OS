@@ -290,6 +290,12 @@ export interface ChatWorkSource {
   files: { name: string; sha256: string }[];
 }
 
+export interface WorkResultRevisionSource {
+  work_id: string;
+  version: number;
+  files: { name: string; material_name: string; sha256: string }[];
+}
+
 export interface ManagerWork {
   id: string;
   project_id: string;
@@ -298,6 +304,7 @@ export interface ManagerWork {
   request: CreateManagerWork;
   supplier_handoff?: SupplierWorkHandoff;
   chat_source?: ChatWorkSource;
+  revision_source?: WorkResultRevisionSource;
   supplier_clarification?: { question: string; answer?: string };
   correction_rules?: WorkCorrectionRule[];
   materials?: {

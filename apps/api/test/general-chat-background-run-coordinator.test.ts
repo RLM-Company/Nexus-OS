@@ -181,7 +181,7 @@ describe("GeneralChatBackgroundRunCoordinator", () => {
       const started = performance.now();
       const { run } = store.createChat("Перечисли три критерия приёмки поставки", `turbo-${label}`);
       await vi.waitFor(
-        () => expect(store.getAssistantMessage(run.id)?.content.trim()).toBeTruthy(),
+        () => expect(store.getAssistantMessage(run.id)?.content).toContain("Запрос обычного чата:"),
         { interval: 10, timeout: 5000 }
       );
       const firstTextMs = Math.round(performance.now() - started);
