@@ -224,7 +224,18 @@ export class ManagerWorkStore {
           .get(state.project_id) as { count: number }
       ).count;
       const latest = this.get(state.id, state.owner_id);
-      if (latest?.dag_binding && !latest.dag_binding.bound) return null;
+      if (latest?.dag_binding) {
+        const binding = latest.dag_binding;
+        const graph = this.dag.get(binding.graph_id, latest.owner_id);
+        if (
+          !binding.bound ||
+          !graph ||
+          graph.project_id !== latest.project_id ||
+          graph.mode !== "active" ||
+          graph.archived_at
+        )
+          return null;
+      }
       if (
         running >= this.maxConcurrentWork ||
         !latest ||
@@ -463,7 +474,13 @@ export class ManagerWorkStore {
            AND NOT EXISTS (SELECT 1 FROM work_owner_fences f WHERE f.owner_id = w.owner_id AND f.fenced = 1)
            AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id = w.owner_id AND l.state <> 'active')
            AND NOT EXISTS (SELECT 1 FROM work_project_controls c WHERE c.project_id = w.project_id AND c.owner_id = w.owner_id AND c.mode <> 'active')
-           AND (json_extract(w.state_json, '$.dag_binding') IS NULL OR json_extract(w.state_json, '$.dag_binding.bound') = 1)
+           AND (json_extract(w.state_json, '$.dag_binding') IS NULL OR (
+             json_extract(w.state_json, '$.dag_binding.bound') = 1
+             AND EXISTS (SELECT 1 FROM work_dags d
+               WHERE d.id = json_extract(w.state_json, '$.dag_binding.graph_id')
+               AND d.project_id = w.project_id AND d.owner_id = w.owner_id
+               AND json_extract(d.state_json, '$.mode') = 'active'
+               AND json_extract(d.state_json, '$.archived_at') IS NULL)))
            ORDER BY w.rowid LIMIT 50`
         )
         .all(this.maxConcurrentWork) as { state_json: string }[]

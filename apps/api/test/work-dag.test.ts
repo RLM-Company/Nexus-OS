@@ -1863,6 +1863,45 @@ describe("executable durable Work DAG", () => {
     expect(f.calls).toHaveLength(4);
     expect(restarted.dag.get(graph.id, owner)!.nodes[0]!.attempts[0]!.work_id).toBe(completed);
   });
+  it("reopens SQLite and resumes a paused Stars mission on the original graph and work IDs", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "stars-restart-"));
+    cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+    const path = join(directory, "stars.db");
+    const f = await fixture({ path });
+    let graph = await autoTick(f, arm(f, f.create()).id);
+    const firstArtifact = graph.nodes[0]!.artifacts[0]!;
+    f.dag.advance();
+    graph = f.dag.get(graph.id, owner)!;
+    const admitted = graph.nodes[1]!.attempts[0]!.work_id;
+    expect(f.store.pending().map((work) => work.id)).toEqual([admitted]);
+    f.close();
+
+    const reopened = await fixture({ path });
+    reopened.store.recover();
+    reopened.dag.recoverAutomation();
+    reopened.dag.advance();
+    graph = reopened.dag.get(graph.id, owner, graph.project_id)!;
+    expect(graph.execution?.reason).toBe("RESTART_REQUIRES_RESUME");
+    expect(reopened.store.pending()).toEqual([]);
+    expect(reopened.calls).toHaveLength(0);
+    expect(reopened.dag.results(graph.id, owner).files[0]?.sha256).toBe(firstArtifact.sha256);
+
+    graph = reopened.dag.controlMissionMode(
+      graph.id,
+      owner,
+      graph.project_id,
+      graph.version,
+      "resume"
+    );
+    expect(graph.nodes[1]!.attempts.map((attempt) => attempt.work_id)).toEqual([admitted]);
+    await reopened.coordinator.execute(admitted, owner);
+    graph = reopened.dag.get(graph.id, owner)!;
+    expect(graph.nodes[1]!.status).toBe("completed");
+    expect(graph.nodes[0]!.artifacts[0]).toEqual(firstArtifact);
+    expect(reopened.calls).toHaveLength(2);
+    expect(reopened.dag.results(graph.id, owner).files).toHaveLength(2);
+  });
+
   it("pauses an admitted step on restart and resumes the same attempt explicitly", async () => {
     const f = await fixture();
     const materials = f.projects.setMaterials(f.project.id, owner, {
