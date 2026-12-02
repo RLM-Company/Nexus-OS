@@ -520,7 +520,7 @@ test("confirms an edited voice Work task and stops the exact execution", async (
   const path = "/api/v1/projects/" + project.id + "/work";
   await speechFixture(page, 25, ["поставь задачу подготовить тестовый отчёт", "стоп"]);
   await page.goto("/?project=" + project.id);
-  await expect(page.getByLabel("Сообщение Kosmora")).toBeEnabled();
+  await expect(page.getByRole("heading", { name: "Голосовой проект" })).toBeVisible();
   await page.getByLabel("Настройки чата", { exact: true }).click();
   await page.getByRole("button", { name: "Голосовой помощник", exact: true }).click();
   await page.getByRole("button", { name: "Говорить", exact: true }).click();
