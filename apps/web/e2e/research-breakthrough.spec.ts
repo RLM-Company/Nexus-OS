@@ -134,6 +134,18 @@ test("compares dated Orion reports and traces an accepted Work field to its save
   await expect(comparison).toContainText(
     "Цена из архива выросла до 65 рублей за штуку с 10 декабря."
   );
+  const priceChange = comparison.getByRole("listitem").filter({
+    has: page.getByText("Изменился вывод и его опора", { exact: true })
+  });
+  await expect(priceChange.getByRole("link", { name: "Прежний отчёт · S1:E1" })).toHaveAttribute(
+    "href",
+    `/research-workspace?run_id=${before.id}#research-${before.id}-S1-E1`
+  );
+  await expect(priceChange.getByRole("link", { name: "Текущий отчёт · S1:E1" })).toHaveAttribute(
+    "href",
+    `/research-workspace?run_id=${after.id}#research-${after.id}-S1-E1`
+  );
+  await expect(comparison.getByText("Вывод потерял опору", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Покрытие исследования")).toContainText(
     "Строк выдачи: 12 · вне списка адресов: 7 · Источников с выдержками: 3 · зеркал: 1 · выдержек: 3 · проверено без выдержек: 1 · не проверено из списка: 0"
   );
