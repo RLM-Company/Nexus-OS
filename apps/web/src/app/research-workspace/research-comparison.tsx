@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { ResearchAnswer, ResearchCitation, ResearchSource } from "@cosmora/core";
+import { compareClaims } from "./research-claim-changes";
 import styles from "./research-workspace.module.css";
 
 type ResearchSourceStatus = ResearchSource["status"];
@@ -11,7 +12,7 @@ export type ResearchSourceSnapshot = Pick<
   "title" | "url" | "status" | "passages" | "content_digest" | "checked_at" | "failure_reason"
 >;
 
-type SavedResearch = {
+export type SavedResearch = {
   id: string;
   question: string;
   updated_at: string;
@@ -177,6 +178,7 @@ export function ResearchComparison({
           ) : (
             <p>В сохранённых данных различий не найдено.</p>
           )}
+          <ClaimChanges baseline={baseline} current={current} />
           {review.length > 0 && (
             <>
               <h4>Прежние выводы для пересмотра</h4>
@@ -197,30 +199,50 @@ export function ResearchComparison({
               </ul>
             </>
           )}
-          {current.answer && (
-            <>
-              <h4>Выводы текущего отчёта</h4>
-              <ul>
-                {[...current.answer.summary, ...current.answer.disagreements].map(
-                  (claim, index) => (
-                    <li key={index}>
-                      {claim.text}{" "}
-                      {claim.citations.map((citation) => (
-                        <a
-                          key={citation.source_id + citation.excerpt_id}
-                          href={reportCitation(current, citation)}
-                        >
-                          [{citation.source_id}:{citation.excerpt_id}]
-                        </a>
-                      ))}
-                    </li>
-                  )
-                )}
-              </ul>
-            </>
-          )}
         </>
       )}
     </details>
+  );
+}
+
+function ClaimChanges({ baseline, current }: { baseline: SavedResearch; current: SavedResearch }) {
+  if (!baseline.answer || !current.answer) return null;
+  const changes = compareClaims(baseline, current);
+  return (
+    <>
+      <h4>Что изменилось в выводах</h4>
+      {changes.length ? (
+        <ul>
+          {changes.map(({ label, previous, current: next }, index) => (
+            <li key={index}>
+              <strong>{label}</strong>
+              {(
+                [
+                  ["Прежний отчёт", baseline, previous],
+                  ["Текущий отчёт", current, next]
+                ] as const
+              ).map(
+                ([side, run, claim]) =>
+                  claim && (
+                    <p key={side}>
+                      {claim.text}{" "}
+                      {claim.citations.map((citation) => (
+                        <a
+                          key={`${citation.source_id}:${citation.excerpt_id}`}
+                          href={reportCitation(run, citation)}
+                        >
+                          {side} · {citation.source_id}:{citation.excerpt_id}
+                        </a>
+                      ))}
+                    </p>
+                  )
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>Изменений в выводах не найдено.</p>
+      )}
+    </>
   );
 }
