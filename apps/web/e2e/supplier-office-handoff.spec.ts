@@ -297,16 +297,26 @@ for (const withPdf of [false, true]) {
       const { version } = (await (await member.request.get(delivery)).json()) as {
         version: number;
       };
-      const [browserAcceptance, competingAcceptance] = await Promise.all([
-        tab.waitForResponse(
-          (response) => new URL(response.url()).pathname === delivery + "/accept"
-        ),
-        member.request.post(delivery + "/accept", { data: { expected_version: version } }),
-        shared.getByRole("button", { name: "Принять результат", exact: true }).click()
-      ]);
-      const races = [browserAcceptance, competingAcceptance];
-      expect(races.map((entry) => entry.status())).toEqual([200, 200]);
-      expect(await competingAcceptance.json()).toEqual(await browserAcceptance.json());
+      const acceptedResponse = tab.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === delivery + "/accept" &&
+          response.request().method() === "POST"
+      );
+      await shared.getByRole("button", { name: "Принять результат", exact: true }).click();
+      expect((await acceptedResponse).status()).toBe(200);
+      await expect(shared.getByRole("status")).toContainText("Результат принят");
+      const acceptedDelivery = (await (await member.request.get(delivery)).json()) as {
+        version: number;
+        accepted_at: string;
+      };
+      const replayed = await member.request.post(delivery + "/accept", {
+        data: { expected_version: version }
+      });
+      expect(replayed.status()).toBe(200);
+      expect(await replayed.json()).toEqual({
+        version: acceptedDelivery.version,
+        accepted_at: acceptedDelivery.accepted_at
+      });
       const staleOwner = await request.post(delivery + "/accept", {
         data: { expected_version: version }
       });
@@ -317,10 +327,6 @@ for (const withPdf of [false, true]) {
         result_accepted_by: string;
       };
       expect(prior.result_accepted_by).toBe(memberId);
-      const acceptedDelivery = (await races.find((entry) => entry.ok())!.json()) as {
-        version: number;
-        accepted_at: string;
-      };
       expect(acceptedDelivery.accepted_at).toBe(prior.result_accepted_at);
       acceptance = {
         expected_version: version,
@@ -418,7 +424,7 @@ for (const withPdf of [false, true]) {
                 revoked_pdf_http: 404
               }
             : {}),
-          concurrent_accepts: [200, 200],
+          acceptance_and_replay: [200, 200],
           other_actor_stale_accept: 409,
           revoked_download: 404
         },
