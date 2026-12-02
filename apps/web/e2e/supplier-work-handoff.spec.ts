@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { ManagerWork, WorkArtifactVersion } from "@cosmora/contracts";
+import type {
+  GeneralChatMessageAcceptedResponse,
+  ManagerWork,
+  WorkArtifactVersion
+} from "@cosmora/contracts";
 import { zipSync } from "fflate";
 
 test("verifies Office and PDF originals, then accepts manually confirmed BIZ-013 rows", async ({
@@ -387,7 +391,7 @@ test("hands off a chat message and reopens the verified, accepted supplier compa
   await rules.getByRole("button", { name: "Подтвердить правило" }).click();
   await expect(rules).toContainText("Доставка отдельной строкой · версия 1 · включено");
 
-  const nextTab = await browser.newPage();
+  const nextTab = await page.context().newPage();
   try {
     await nextTab.goto(new URL(original!, permalink).toString());
     await nextTab
@@ -395,7 +399,9 @@ test("hands off a chat message and reopens the verified, accepted supplier compa
       .click();
     const nextPreview = nextTab.getByRole("region", { name: "Передача в Koswork" });
     await nextPreview.getByRole("combobox", { name: "Проект" }).selectOption(project.id);
-    await nextPreview.getByRole("button", { name: "Создать задачу сравнения" }).click();
+    await nextPreview
+      .getByRole("button", { name: "Начать новое сравнение с этим комплектом" })
+      .click();
     const nextResult = nextTab.getByRole("region", { name: "Сдача сравнения поставщиков" });
     await expect(nextResult).toContainText("Применённые правила");
     await expect(nextResult).toContainText("Доставка отдельной строкой · версия 1");
@@ -431,7 +437,9 @@ test("hands off a chat message and reopens the verified, accepted supplier compa
     await nextTab.goto(new URL(original!, permalink).toString());
     await nextTab.getByRole("button", { name: "Сравнить поставщиков в Koswork" }).click();
     await nextPreview.getByRole("combobox", { name: "Проект" }).selectOption(project.id);
-    await nextPreview.getByRole("button", { name: "Создать задачу сравнения" }).click();
+    await nextPreview
+      .getByRole("button", { name: "Начать новое сравнение с этим комплектом" })
+      .click();
     await expect(nextResult).toContainText("К этому результату правила не применялись.");
     expect(await (await request.get((await newReport.getAttribute("href"))!)).body()).toEqual(
       bytes
@@ -916,4 +924,310 @@ test("keeps two handoff links isolated and rejects a late snapshot after cancell
     contentType: "application/json"
   });
   await other.close();
+});
+
+test("recovers one confirmed handoff across two tabs after an accepted response is lost", async ({
+  page,
+  request,
+  context
+}, info) => {
+  test.setTimeout(90_000);
+  await context.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+  const projectId = crypto.randomUUID();
+  const base = "/api/v1/projects/" + projectId;
+  expect(
+    (
+      await request.post("/api/v1/projects/empty", {
+        data: { title: "Две вкладки · сверка поставки", client_project_id: projectId }
+      })
+    ).status()
+  ).toBe(201);
+  expect(
+    (
+      await request.put(base + "/autonomy-profile", {
+        data: { base_level: "A1", overrides: [], expected_version: 1 }
+      })
+    ).status()
+  ).toBe(200);
+  const root = await request.post("/api/v1/chats", {
+    data: {
+      client_message_id: crypto.randomUUID(),
+      initial_message: "Уточни условия поставки для этой закупки."
+    }
+  });
+  expect(root.status()).toBe(201);
+  const original = (await root.json()) as GeneralChatMessageAcceptedResponse;
+  await request.get(original.stream_url);
+  await page.goto("/?chat=" + original.chat.id);
+  await page.getByRole("button", { name: "Начать новый чат с этого ответа", exact: true }).click();
+  const origin = page.getByRole("link", { name: "Исходный ответ", exact: true });
+  await expect(origin).toBeVisible();
+  const originUrl = (await origin.getAttribute("href"))!;
+  expect(new URL(originUrl, page.url()).searchParams.get("chat")).toBe(original.chat.id);
+  const forkId = new URL(page.url()).searchParams.get("chat")!;
+  const offer = (supplier: string, unitPrice: number) => ({
+    supplier,
+    currency: "RUB",
+    lines: [{ itemId: "00123", quantity: 1, unit: "шт", unitPrice }]
+  });
+  await page.getByLabel("Сообщение Kosmora").fill("Сверить документы поставки.");
+  await page.getByLabel("Текстовые файлы и код").setInputFiles({
+    name: "точное-требование.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        requirements: [{ itemId: "00123", label: "Позиция 00123", quantity: 1, unit: "шт" }],
+        offers: [offer("Альфа", 19700)]
+      })
+    )
+  });
+  await expect(page.getByRole("list", { name: "Прикреплённые файлы" })).toContainText(
+    "точное-требование.json"
+  );
+  const sent = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/v1/chats/" + forkId + "/messages" &&
+      response.request().method() === "POST"
+  );
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  const created = await sent;
+  expect(created.status()).toBe(202);
+  const chat = (await created.json()) as GeneralChatMessageAcceptedResponse;
+  const source = `/?chat=${chat.chat.id}&message=${chat.user_message.id}&mode=kosmora`;
+  const other = await context.newPage();
+  const open = async (tab: typeof page) => {
+    await tab.goto(source);
+    await tab.getByRole("button", { name: "Сравнить поставщиков в Koswork", exact: true }).click();
+    const form = tab.getByRole("region", { name: "Передача в Koswork" });
+    await form.getByRole("combobox", { name: "Проект" }).selectOption(projectId);
+    await expect(form).toContainText("Версия материалов проекта 0.");
+    return form;
+  };
+  const firstForm = await open(page);
+  const secondForm = await open(other);
+  expect(
+    (
+      await request.put(base + "/materials", {
+        data: { version: 0, instructions: "Новая инструкция из другой вкладки.", attachments: [] }
+      })
+    ).status()
+  ).toBe(200);
+  const create = (form: typeof firstForm) =>
+    form.getByRole("button", {
+      name: "Создать задачу сравнения",
+      exact: true
+    });
+  await create(firstForm).click();
+  await expect(firstForm.getByRole("alert")).toContainText("Материалы проекта изменились.");
+  await expect(firstForm).toContainText("Новая инструкция из другой вкладки.");
+  await create(secondForm).click();
+  await expect(secondForm.getByRole("alert")).toContainText("Материалы проекта изменились.");
+  await expect(secondForm).toContainText("Версия материалов проекта 1.");
+
+  let acknowledge!: (work: ManagerWork) => void;
+  const accepted = new Promise<ManagerWork>((resolve) => {
+    acknowledge = resolve;
+  });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const path = base + "/work/supplier-handoff";
+  await page.route("**" + path, async (route) => {
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    acknowledge((await response.json()) as ManagerWork);
+    await held;
+    await route.abort("connectionreset");
+  });
+  await create(firstForm).click();
+  const first = await accepted;
+  try {
+    let captureSecond!: (result: { status: number; work: ManagerWork }) => void;
+    const duplicate = new Promise<{ status: number; work: ManagerWork }>((resolve) => {
+      captureSecond = resolve;
+    });
+    await other.route("**" + path, async (route) => {
+      const response = await route.fetch();
+      captureSecond({ status: response.status(), work: (await response.json()) as ManagerWork });
+      await route.fulfill({ response });
+    });
+    await create(secondForm).click();
+    const { status, work: second } = await duplicate;
+    expect(status).toBe(201);
+    expect(second.id, "an identical confirmed set has one Work ID").toBe(first.id);
+    expect(second.request.client_request_id).toBe(first.request.client_request_id);
+    expect(second.supplier_handoff?.materials_version).toBe(1);
+  } finally {
+    release();
+  }
+  await expect(firstForm.getByRole("alert")).toContainText("Ответ не получен.");
+  const picked = firstForm.getByRole("checkbox", { name: "точное-требование.json" });
+  await picked.uncheck();
+  await firstForm.getByRole("button", { name: "Найти прежнюю отправку" }).click();
+  await expect(firstForm.getByRole("link", { name: "Открыть принятую задачу" })).toHaveAttribute(
+    "href",
+    new RegExp("work=" + first.id)
+  );
+  await picked.check();
+  await expect(other).toHaveURL(new RegExp("work=" + first.id));
+  await page.unroute("**" + path);
+  expect(
+    (
+      await request.put(base + "/materials", {
+        data: { version: 1, instructions: "Поздняя версия после принятого POST.", attachments: [] }
+      })
+    ).status()
+  ).toBe(200);
+  await page.reload();
+  await page.getByRole("button", { name: "Сравнить поставщиков в Koswork", exact: true }).click();
+  await expect(firstForm).toContainText("Версия материалов проекта 2.");
+  await expect(firstForm).toContainText("проверяется прежняя отправка с версией материалов 1");
+  await create(firstForm).click();
+  await expect(page).toHaveURL(new RegExp("work=" + first.id));
+  const workPath = base + "/work/" + first.id;
+  const getWork = async () => (await (await request.get(workPath)).json()) as ManagerWork;
+  await page.getByRole("button", { name: "Подтвердить план", exact: true }).click();
+  const clarification = page.getByRole("form", { name: "Уточнение сравнения поставщиков" });
+  await expect(clarification).toContainText("дополнительное предложение");
+  const question = await getWork();
+  await page.reload();
+  await expect(clarification).toBeVisible();
+  const answer = JSON.stringify({ offers: [offer("Бета", 19000)] });
+  await clarification.getByLabel("Недостающие данные JSON").fill(answer);
+  await clarification.getByRole("button", { name: "Продолжить сравнение" }).click();
+  await expect(
+    page.getByText("Профиль проекта запрещает сохранение файлов.", { exact: true })
+  ).toBeVisible();
+  const atPublish = await getWork();
+  expect(atPublish.supplier_clarification?.answer).toBe(answer);
+  const retry = await request.post(workPath + "/supplier-answer", {
+    data: { expected_version: question.version, answer }
+  });
+  expect(retry.status()).toBe(200);
+  expect(await retry.json()).toMatchObject({ id: first.id, version: atPublish.version });
+  expect(
+    (
+      await request.post(workPath + "/supplier-answer", {
+        data: {
+          expected_version: question.version,
+          answer: JSON.stringify({ offers: [offer("Гамма", 18500)] })
+        }
+      })
+    ).status()
+  ).toBe(409);
+  const policy = (await (await request.get(base + "/autonomy-profile")).json()) as {
+    profile: { version: number };
+  };
+  const draft = atPublish.draft!;
+  const permit = await request.put(base + "/autonomy-profile", {
+    data: {
+      base_level: "A2",
+      expected_version: policy.profile.version,
+      overrides: [
+        {
+          override_id: "confirm-this-publication",
+          capability_id: "workspace.write",
+          mode: "CONFIRM",
+          object_ids: draft.files.map(({ name }) => first.id + "/" + name),
+          purpose:
+            "Publish work files " +
+            createHash("sha256").update(JSON.stringify(draft)).digest("hex"),
+          valid_until: null,
+          remaining_uses: 1
+        }
+      ]
+    }
+  });
+  expect(permit.status(), await permit.text()).toBe(200);
+  await page.getByRole("button", { name: "Продолжить", exact: true }).click();
+  await expect(
+    page.getByText("Подтвердите сохранение в центре управления, затем продолжите работу.", {
+      exact: true
+    })
+  ).toBeVisible();
+  const waiting = await getWork();
+  expect(waiting).toMatchObject({
+    status: "blocked",
+    stage: "publish",
+    error_code: "WAITING_CONFIRMATION"
+  });
+  expect(waiting.confirmation_id).toBeTruthy();
+  await page.getByRole("link", { name: "Исходное сообщение Kosmora" }).click();
+  const progress = page.getByRole("region", { name: "Поручение из этого сообщения" });
+  await expect(progress.locator("[data-work-id]")).toHaveAttribute("data-work-id", first.id);
+  await expect(origin).toHaveAttribute("href", originUrl);
+  let mode: "offline" | "online" | "late" = "offline";
+  let lateReads = 0;
+  await page.route("**" + workPath, async (route) => {
+    if (mode === "offline") await route.abort("connectionreset");
+    else if (mode === "online") await route.continue();
+    else {
+      lateReads++;
+      await route.fulfill({ json: waiting });
+    }
+  });
+  const wake = async () => {
+    await page.bringToFront();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  };
+  await wake();
+  await expect(progress.getByRole("alert")).toContainText("Связь прервана");
+  mode = "online";
+  await wake();
+  await expect(progress.getByRole("alert")).toHaveCount(0);
+  await other.reload();
+  await other.getByRole("button", { name: "Остановить задачу", exact: true }).click();
+  await expect(other.getByRole("status").filter({ hasText: /^Отменено$/ })).toBeVisible();
+  const cancelled = await getWork();
+  expect((await request.get(workPath + "/files/supplier-comparison.csv")).status()).toBe(404);
+  await wake();
+  const status = progress.locator("[data-work-version]");
+  await expect(status).toHaveAttribute("data-work-version", String(cancelled.version));
+  mode = "late";
+  await wake();
+  await expect.poll(() => lateReads).toBeGreaterThan(0);
+  await expect(status).toContainText("Задача отменена");
+  await expect(status).toHaveAttribute("data-work-version", String(cancelled.version));
+  expect(
+    cancelled.events.filter(({ message }) => message === "Уточнение владельца принято")
+  ).toHaveLength(1);
+  const foreign = await context.newPage();
+  await foreign.setExtraHTTPHeaders({ "x-kosmora-e2e-chat-owner": "b" });
+  const denied = await foreign.request.get(workPath, {
+    headers: { "x-kosmora-e2e-chat-owner": "b" }
+  });
+  expect(denied.status()).toBe(404);
+  await foreign.goto(source);
+  await expect(foreign.getByText("Сверить документы поставки.", { exact: true })).toHaveCount(0);
+  const proofPath = info.outputPath("two-tab-handoff.json");
+  await writeFile(
+    proofPath,
+    JSON.stringify(
+      {
+        chat: chat.chat.id,
+        message: chat.user_message.id,
+        projectId,
+        work: first.id,
+        request: first.request.client_request_id,
+        initial_work_version: first.version,
+        materials: first.materials?.version,
+        current_materials: 2,
+        original_answer: originUrl,
+        question_version: question.version,
+        publication_gate_version: atPublish.version,
+        tool_waiting_version: waiting.version,
+        confirmation: waiting.confirmation_id,
+        cancelled_version: cancelled.version,
+        late_reads: lateReads,
+        foreign_http: denied.status()
+      },
+      null,
+      2
+    ) + "\n"
+  );
+  await info.attach("two-tab-handoff", {
+    path: proofPath,
+    contentType: "application/json"
+  });
 });

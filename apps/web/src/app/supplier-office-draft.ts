@@ -11,6 +11,13 @@ export const SUPPLIER_OFFICE_FILE_LIMIT = 4;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const storeName = "documents";
 
+export function purgeLegacySupplierHandoffs(storage: Storage) {
+  for (let index = storage.length - 1; index >= 0; index--) {
+    const key = storage.key(index);
+    if (key?.startsWith("cosmora:supplier-handoff:")) storage.removeItem(key);
+  }
+}
+
 export async function supplierFileHash(bytes: BufferSource): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
