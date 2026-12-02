@@ -16,6 +16,7 @@ import { codePatchMessages, type CodePatchPreview } from "./patch-client";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import styles from "./code-agent.module.css";
 import { codeAgentUnifiedDiff } from "./unified-diff";
+import { CodeRepositoryContext } from "./repository-context";
 import { GithubIssuesPicker } from "./github-issues-picker";
 import { GithubIssueContextEditor } from "./github-issue-context-editor";
 import { issueInputSize, type IssueContext } from "./github-issues-client";
@@ -56,7 +57,9 @@ type Run = {
     };
   };
   task: string;
+  repository?: string;
   base_branch: string;
+  expected_base_sha?: string;
   base_sha: string;
   proposal_hash?: string;
   publication_token?: string;
@@ -147,6 +150,9 @@ const errors: Record<string, string> = {
     "Запрошенная задача недоступна в этом проекте. Выберите другую сохранённую задачу явно.",
   GITHUB_NOT_CONFIGURED: "GitHub ещё не подключён на сервере.",
   GITHUB_CONFLICT: "Ветка, коммит или Draft PR в GitHub расходятся с проверенной публикацией.",
+  SOURCE_FILE_NOT_FOUND: "Файл недоступен на зафиксированном коммите.",
+  CONTEXT_CONTENT_FORBIDDEN: "Содержимое файла исключено правилами доступа к исходникам.",
+  TREE_LIMIT: "Полное дерево репозитория превышает предел чтения.",
   GITHUB_BASE_CHANGED: "Базовая ветка изменилась. Создайте новую задачу на актуальной версии.",
   EMERGENCY_STOP_ACTIVE: "Действие остановлено аварийным выключателем.",
   CHECK_PROPOSAL_CHANGED: "Проверка относится к прежнему предложению. Проверьте текущий diff.",
@@ -277,6 +283,11 @@ export default function CodeAgentPage() {
   const issueReady = !issueContext?.truncated || issueContext.truncation_approved;
   const projectAttempt = useRef<string | null>(null);
   const [paths, setPaths] = useState("");
+  const [sourceSha, setSourceSha] = useState<string | null>(null);
+  const sourcePaths = paths
+    .split(/\r?\n/)
+    .map((path) => path.trim())
+    .filter(Boolean);
   const [runs, setRuns] = useState<Run[]>([]);
   const [run, setRun] = useState<Run | null>(null);
   const [edits, setEdits] = useState<Edit[]>([]);
@@ -519,6 +530,7 @@ export default function CodeAgentPage() {
     taskInputEdited.current = false;
     setTask("");
     setPaths("");
+    setSourceSha(null);
     setBranch(connection?.default_branch ?? "");
     setIssueDraft(null);
     setAutoCheck(false);
@@ -906,6 +918,7 @@ export default function CodeAgentPage() {
                     onChange={(event) => {
                       taskInputEdited.current = true;
                       setBranch(event.target.value);
+                      setSourceSha(null);
                     }}
                   />
                   <datalist id="code-agent-branches">
@@ -1007,6 +1020,22 @@ export default function CodeAgentPage() {
                   Задача с контекстом превышает 8000 символов. Сократите её перед запуском.
                 </p>
               )}
+              {project && connection?.configured && branch.trim() && (
+                <CodeRepositoryContext
+                  key={JSON.stringify([project, connection.repository, branch.trim()])}
+                  root={root}
+                  repository={connection.repository}
+                  branch={branch.trim()}
+                  paths={sourcePaths}
+                  disabled={busy}
+                  get={api}
+                  onPin={setSourceSha}
+                  onAdd={(path) => {
+                    taskInputEdited.current = true;
+                    setPaths([...sourcePaths, path].join("\n"));
+                  }}
+                />
+              )}
               <label>
                 Файлы для чтения (необязательно, один путь на строку)
                 <textarea
@@ -1065,14 +1094,8 @@ export default function CodeAgentPage() {
                         ...(issueContext ? { issue_context: issueContext } : {}),
                         base_branch: branch.trim(),
                         ...(autoCheck ? { auto_check: { check: checkType, approve: true } } : {}),
-                        ...(paths.trim()
-                          ? {
-                              files: paths
-                                .split(/\r?\n/)
-                                .map((p) => p.trim())
-                                .filter(Boolean)
-                            }
-                          : {})
+                        ...(sourceSha ? { expected_base_sha: sourceSha } : {}),
+                        ...(sourcePaths.length ? { files: sourcePaths } : {})
                       };
                       const signature = JSON.stringify([project, input]);
                       if (createAttempt.current?.signature !== signature)
@@ -1155,22 +1178,72 @@ export default function CodeAgentPage() {
                         Отменить операцию
                       </button>
                     )}
-                    {["cancelled", "failed"].includes(run.status) && !run.draft && (
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          void action(() =>
-                            api<Run>(`${root}/${encodeURIComponent(run.id)}/reopen`, {})
-                          )
-                        }
-                      >
-                        {run.proposal ? "Открыть задачу для правок" : "Повторить запуск подготовки"}
-                      </button>
-                    )}
+                    {["cancelled", "failed"].includes(run.status) &&
+                      run.error !== "GITHUB_BASE_CHANGED" &&
+                      !run.draft && (
+                        <button
+                          disabled={busy}
+                          onClick={() =>
+                            void action(() =>
+                              api<Run>(`${root}/${encodeURIComponent(run.id)}/reopen`, {})
+                            )
+                          }
+                        >
+                          {run.proposal
+                            ? "Открыть задачу для правок"
+                            : "Повторить запуск подготовки"}
+                        </button>
+                      )}
                   </div>
                   <p className={styles.muted}>
-                    Основа: {run.base_branch} · {run.base_sha || "ожидает чтения"}
+                    Основа: {run.base_branch} ·{" "}
+                    {run.base_sha || run.expected_base_sha || "ожидает чтения"}
                   </p>
+                  {run.repository && <p className={styles.muted}>Репозиторий {run.repository}</p>}
+                  <details>
+                    <summary>План работы</summary>
+                    <ol>
+                      <li>
+                        Прочитать исходники{" "}
+                        {run.base_sha ? "· коммит зафиксирован" : "· ожидает чтения"}
+                      </li>
+                      <li>
+                        Подготовить правки{" "}
+                        {run.proposal
+                          ? `· предложено файлов: ${run.proposal.length}`
+                          : "· ожидает результата"}
+                      </li>
+                      <li>
+                        Выбрать файлы и сохранить diff{" "}
+                        {review
+                          ? `· сохранено файлов: ${review.files.length}`
+                          : "· ожидает владельца"}
+                      </li>
+                      <li>
+                        Проверить сохранённый diff{" "}
+                        {run.status === "checking"
+                          ? "· выполняется"
+                          : run.status === "published" || checkingPassed
+                            ? "· подтверждено"
+                            : run.check?.status === "failed" &&
+                                !proofDirty &&
+                                !patchTextDirty &&
+                                matchesReview
+                              ? "· ошибка, доступен вывод"
+                              : "· требуется результат для текущей версии"}
+                      </li>
+                      <li>
+                        Подтвердить Draft PR{" "}
+                        {run.status === "published"
+                          ? "· создан"
+                          : needsReconciliation
+                            ? "· требуется сверка"
+                            : checkingPassed
+                              ? "· ожидает владельца"
+                              : "· после успешной проверки"}
+                      </li>
+                    </ol>
+                  </details>
                   {run.summary && <p>{run.summary}</p>}
                   {!!run.context_files?.length && (
                     <details>

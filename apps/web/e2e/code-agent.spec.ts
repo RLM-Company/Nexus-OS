@@ -1987,9 +1987,27 @@ test("replays the real temporary Git fixture from Koscode", async ({ page }) => 
   await page
     .getByLabel("Задача", { exact: true })
     .fill("Исправь сложение и сохрани контрольный тест");
-  await page.getByLabel("Файлы для чтения", { exact: false }).fill("src/add.mjs\nsrc/add.test.mjs");
+  const sources = page.getByRole("region", { name: "Исходники репозитория" });
+  await sources.getByRole("button", { name: "Открыть дерево файлов" }).click();
+  await sources.getByLabel("Поиск по пути").fill("src/add");
+  await sources.getByRole("button", { name: "Найти файлы" }).click();
+  await expect(sources.getByText("Файлов в выборке: 2. Страница 1.")).toBeVisible();
+  for (const [file, text] of [
+    ["src/add.mjs", "a - b"],
+    ["src/add.test.mjs", "baseline sum must be five"]
+  ]) {
+    await sources.getByRole("button", { name: file, exact: true }).click();
+    await expect(sources.getByLabel("Содержимое файла")).toContainText(text!);
+    await sources.getByRole("button", { name: "Добавить файл к задаче" }).click();
+  }
+  await expect(page.getByLabel("Файлы для чтения", { exact: false })).toHaveValue(
+    "src/add.mjs\nsrc/add.test.mjs"
+  );
   await page.getByRole("button", { name: "Предложить исправление", exact: true }).click();
   const review = page.getByRole("button", { name: "Сохранить выбранные изменения", exact: true });
+  await page.getByRole("checkbox", { name: "draft-note.md", exact: true }).uncheck();
+  const testEditor = page.getByLabel("+ Итоговое содержимое: src/add.test.mjs", { exact: true });
+  await testEditor.fill((await testEditor.inputValue()) + "// Reviewed in the Koscode editor.\n");
   await review.click();
   const checks = page.getByRole("region", { name: "Проверка и публикация" });
   await checks.getByRole("combobox", { name: "Проверка" }).selectOption("node-test");

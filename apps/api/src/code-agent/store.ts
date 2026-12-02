@@ -41,6 +41,7 @@ export interface CodeAgentRun {
   task: string;
   issue_context?: GithubIssueContext;
   base_branch: string;
+  expected_base_sha?: string;
   base_sha: string;
   workspace_scope: string;
   repository: string;

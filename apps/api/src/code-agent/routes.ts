@@ -56,7 +56,7 @@ export function registerCodeAgentRoutes(
       const code = error instanceof CodeDiffError ? error.code : error.message;
       return reply
         .code(
-          code === "RUN_NOT_FOUND" || code === "PROJECT_NOT_FOUND"
+          ["RUN_NOT_FOUND", "PROJECT_NOT_FOUND", "SOURCE_FILE_NOT_FOUND"].includes(code)
             ? 404
             : code === "POLICY_DENIED" ||
                 code === "EXECUTION_STOPPED" ||
@@ -164,6 +164,40 @@ export function registerCodeAgentRoutes(
       };
     }, reply)
   );
+  app.get<{
+    Params: Params;
+    Querystring: {
+      ref: string;
+      expected_base_sha?: string;
+      path?: string;
+      query?: string;
+      page?: number;
+    };
+  }>(
+    base + "/repository",
+    {
+      schema: {
+        params,
+        querystring: Type.Object(
+          {
+            ref: Type.String({ minLength: 1, maxLength: 240 }),
+            expected_base_sha: Type.Optional(Type.String({ pattern: "^[a-f0-9]{40}$" })),
+            path: Type.Optional(Type.String({ minLength: 1, maxLength: 240 })),
+            query: Type.Optional(Type.String({ maxLength: 160 })),
+            page: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000 }))
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      return handle(
+        () => service.repositoryContext(request.params.projectId, owned(request), request.query),
+        reply
+      );
+    }
+  );
   app.get<{ Params: { projectId: string; requestId: string } }>(
     base + "/by-request/:requestId",
     {
@@ -195,6 +229,7 @@ export function registerCodeAgentRoutes(
       issue_context?: GithubIssueContext;
       task: string;
       base_branch: string;
+      expected_base_sha?: string;
       files?: string[];
       auto_check?: { check: "syntax" | "node-test"; approve: true };
     };
@@ -215,6 +250,7 @@ export function registerCodeAgentRoutes(
             auto_check: Type.Optional(autoCheck),
             task: Type.String({ minLength: 1, maxLength: 8000 }),
             base_branch: Type.String({ minLength: 1, maxLength: 240 }),
+            expected_base_sha: Type.Optional(Type.String({ pattern: "^[a-f0-9]{40}$" })),
             files: Type.Optional(
               Type.Array(Type.String({ minLength: 1, maxLength: 240 }), {
                 maxItems: 32,

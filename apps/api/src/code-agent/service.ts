@@ -57,6 +57,10 @@ import {
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const isSupportedCheckCommand = (value: unknown): value is "syntax" | "node-test" =>
   value === "syntax" || value === "node-test";
+type CodeOperationScope = Pick<
+  CodeAgentRun,
+  "id" | "project_id" | "owner_id" | "actor_id" | "repository" | "status" | "reopen_count"
+>;
 type PublishApproval = {
   review_hash: string;
   publication_token: string;
@@ -409,13 +413,13 @@ export class CodeAgentService {
       settled();
     }
   }
-  private stopped(run: CodeAgentRun) {
+  private stopped(run: CodeOperationScope) {
     return (
       this.deps.projects.getProject(run.project_id, run.owner_id)?.status !== "ACTIVE" ||
       !!this.deps.emergency.getBlockingStop(run.project_id, run.owner_id)
     );
   }
-  private live(run: CodeAgentRun, signal?: AbortSignal) {
+  private live(run: CodeOperationScope, signal?: AbortSignal) {
     const active = (this.active.get(run.id) ?? this.external.get(run.id))?.controller.signal;
     if (
       active?.aborted &&
@@ -441,14 +445,31 @@ export class CodeAgentService {
     )
       throw new CodeAgentError("POLICY_REVOKED");
   }
-  private async guarded<T>(
+  private guarded<T>(
     run: CodeAgentRun,
     action: string,
     capabilities: CapabilityId[],
     execute: () => Promise<T>,
     approve = false
+  ) {
+    return this.guardOperation(
+      run,
+      action,
+      capabilities,
+      execute,
+      () => this.live(this.current(run.id, run.owner_id)),
+      approve
+    );
+  }
+  private async guardOperation<T>(
+    run: CodeOperationScope,
+    action: string,
+    capabilities: CapabilityId[],
+    execute: () => Promise<T>,
+    assertLive: () => void,
+    approve = false
   ): Promise<T> {
-    this.live(run);
+    assertLive();
     const runtime = new GuardedToolRuntime(this.deps.policy);
     const objects = [`github:${run.repository}`];
     const beforeProfile = this.deps.policy.getProfile(run.project_id);
@@ -463,7 +484,7 @@ export class CodeAgentService {
             (c.scope.length === 0 || objects.every((o) => c.scope.includes(o)))
         ),
       execute: async (_input, context) => {
-        this.live(this.current(run.id, run.owner_id));
+        assertLive();
         const version = this.deps.policy.getProfile(run.project_id)?.version;
         const applied = beforeProfile
           ? getAppliedOverrideIds(
@@ -570,6 +591,79 @@ export class CodeAgentService {
       );
     return result.result;
   }
+  async repositoryContext(
+    project: string,
+    identity: IdentityContext,
+    input: { ref: string; expected_base_sha?: string; path?: string; query?: string; page?: number }
+  ) {
+    const run: CodeOperationScope = {
+      id: randomUUID(),
+      project_id: project,
+      owner_id: identity.owner_id,
+      actor_id: identity.actor_id,
+      repository: this.deps.github.repository,
+      status: "running"
+    };
+    if (input.path && (!input.expected_base_sha || !safeCodePath(input.path)))
+      throw new CodeAgentError("INVALID_INPUT");
+    const allowed = () => {
+      try {
+        this.live(run);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const read = async () => {
+      const scope = { allowed, signal: AbortSignal.timeout(35_000) };
+      const tree = await this.deps.github.tree(input.ref, scope);
+      if (tree.truncated || tree.items.length > 100_000) throw new CodeAgentError("TREE_LIMIT");
+      if (input.expected_base_sha && input.expected_base_sha !== tree.sha)
+        throw new CodeAgentError("GITHUB_BASE_CHANGED");
+      const entries = tree.items.filter(
+        (entry) =>
+          entry.type === "blob" &&
+          ["100644", "100755"].includes(entry.mode) &&
+          safeCodePath(entry.path) &&
+          (entry.size ?? 0) <= 50_000
+      );
+      const base = { base_sha: tree.sha, repository: run.repository };
+      if (input.path) {
+        const match = entries.find((entry) => entry.path === input.path);
+        if (!match) throw new CodeAgentError("SOURCE_FILE_NOT_FOUND");
+        const file = await this.deps.github.file(match.sha, scope);
+        assertCodeContextContentSafe(file.content);
+        return { ...base, kind: "file" as const, path: match.path, content: file.content };
+      }
+      const query = input.query?.trim().toLowerCase() ?? "";
+      const matches = entries
+        .filter((entry) => entry.path.toLowerCase().includes(query))
+        .map((entry) => entry.path)
+        .sort();
+      const page = input.page ?? 1;
+      return {
+        ...base,
+        kind: "tree" as const,
+        paths: matches.slice((page - 1) * 100, page * 100),
+        total_count: matches.length,
+        next_page: page * 100 < matches.length ? page + 1 : null
+      };
+    };
+    let value: Awaited<ReturnType<typeof read>> | undefined;
+    await this.guardOperation(
+      run,
+      "preview-repository",
+      ["context.project.read", "integration.private.use"],
+      async () => {
+        value = await read();
+        // Keep only the policy decision in the ledger. Previewed content is transient.
+        this.live(run);
+        return null;
+      },
+      () => this.live(run)
+    );
+    return value!;
+  }
   create(
     project: string,
     identity: IdentityContext,
@@ -578,6 +672,7 @@ export class CodeAgentService {
       issue_context?: GithubIssueContext;
       task: string;
       base_branch: string;
+      expected_base_sha?: string;
       files?: string[];
       auto_check?: { check: "syntax" | "node-test"; approve: true };
     }
@@ -588,7 +683,8 @@ export class CodeAgentService {
       input.base_branch,
       input.files ?? [],
       input.auto_check ?? null,
-      ...(input.issue_context ? [input.issue_context] : [])
+      ...(input.issue_context ? [input.issue_context] : []),
+      ...(input.expected_base_sha ? [{ expected_base_sha: input.expected_base_sha }] : [])
     ]);
     if (input.client_request_id) {
       if (
@@ -644,6 +740,7 @@ export class CodeAgentService {
       task: string;
       issue_context?: GithubIssueContext;
       base_branch: string;
+      expected_base_sha?: string;
       files?: string[];
       auto_check?: { check: "syntax" | "node-test"; approve: true };
     },
@@ -664,6 +761,7 @@ export class CodeAgentService {
         !validGithubIssueContext(input.issue_context, this.deps.github.repository, input.task)) ||
       !input.base_branch ||
       input.base_branch.length > 240 ||
+      (input.expected_base_sha !== undefined && !/^[a-f0-9]{40}$/.test(input.expected_base_sha)) ||
       (input.files ?? []).some((p) => !safeCodePath(p)) ||
       (input.files ?? []).length > 32 ||
       (input.auto_check !== undefined &&
@@ -680,6 +778,7 @@ export class CodeAgentService {
       task: input.task,
       ...(input.issue_context ? { issue_context: structuredClone(input.issue_context) } : {}),
       base_branch: input.base_branch,
+      ...(input.expected_base_sha ? { expected_base_sha: input.expected_base_sha } : {}),
       base_sha: "",
       workspace_scope: "",
       repository: this.deps.github.repository,
@@ -850,8 +949,8 @@ export class CodeAgentService {
     if (reopenCount > 3) throw new CodeAgentError("REOPEN_LIMIT");
     if (this.active.has(id) || this.external.has(id) || this.active.size + this.external.size >= 2)
       throw new CodeAgentError("WORKSPACE_BUSY");
-    // The snapshot is re-read from the fresh tree so it always belongs to the
-    // recorded base commit; stale bytes from an interrupted attempt are dropped.
+    // Re-read the same committed tree. Moving the branch requires a new task.
+    // Stale bytes from an interrupted attempt are dropped.
     const next = this.deps.store.save(
       {
         ...latest,
@@ -1033,6 +1132,9 @@ export class CodeAgentService {
     );
     this.live(this.current(id, owner), signal);
     if (imported && initial.tree.sha !== imported.baseSha) throw new CodeAgentError("PATCH_BASE");
+    const expectedBase = run.expected_base_sha ?? run.base_sha;
+    if (expectedBase && initial.tree.sha !== expectedBase)
+      throw new CodeAgentError("GITHUB_BASE_CHANGED");
     run = this.deps.store.save(
       {
         ...this.current(id, owner),
