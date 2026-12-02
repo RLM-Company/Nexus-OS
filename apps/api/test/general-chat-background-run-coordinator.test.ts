@@ -387,7 +387,7 @@ describe("GeneralChatBackgroundRunCoordinator", () => {
       name: "circle.png",
       media_type: "image/png" as const,
       data_base64:
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/5d8AAAAASUVORK5CYII="
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQDC3/DwADNQHdEwY0lAAAAABJRU5ErkJggg=="
     };
     coordinator = new GeneralChatBackgroundRunCoordinator({
       store,

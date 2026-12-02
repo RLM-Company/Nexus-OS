@@ -40,7 +40,7 @@ it("creates a real stored PNG, records canonical media usage and completes only 
   const dir = mkdtempSync(join(tmpdir(), "kosmora-chat-image-"));
   dirs.push(dir);
   const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/5d8AAAAASUVORK5CYII=",
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQDC3/DwADNQHdEwY0lAAAAABJRU5ErkJggg==",
     "base64"
   );
   const service = new MediaService({

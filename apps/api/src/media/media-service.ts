@@ -480,7 +480,8 @@ export class MediaService {
           if (
             clip.parameters?.scene_id !== scene.id ||
             !scene.accepted_version ||
-            clip.parameters.scene_version !== scene.accepted_version
+            clip.parameters.scene_version !== scene.accepted_version ||
+            (scene.selected_clip_id !== undefined && scene.selected_clip_id !== id)
           )
             throw Error("STORYBOARD_CONFLICT");
           bytes += clip.asset.bytes;
@@ -1172,7 +1173,18 @@ export class MediaService {
     if (!this.store || this.closed || this.closedOwners.has(ownerId) || !this.ownerActive(ownerId))
       throw Error("STORYBOARD_UNAVAILABLE");
     return change
-      ? updateStoryboard(this.store.directory, ownerId, change)
+      ? updateStoryboard(this.store.directory, ownerId, change, (scene, clipId) => {
+          const clip = this.get(clipId, ownerId);
+          if (clip?.kind !== "video" || clip.status !== "done" || clip.asset?.mime !== "video/mp4")
+            throw Error("MEDIA_SOURCE_NOT_FOUND");
+          if (
+            !scene.accepted_version ||
+            clip.parameters?.scene_id !== scene.id ||
+            clip.parameters.scene_version !== scene.accepted_version
+          )
+            throw Error("STORYBOARD_CONFLICT");
+          if (!this.asset(clipId, ownerId)) throw Error("MEDIA_SOURCE_NOT_FOUND");
+        })
       : (readStoryboard(this.store.directory, ownerId) ?? emptyStoryboard());
   }
 

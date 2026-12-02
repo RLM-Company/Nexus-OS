@@ -139,7 +139,9 @@ test("assembles accepted scene clips and reopens the downloadable MP4 after an i
   const sceneIds = ["1daedeb4-5c0d-4324-8eed-1d3c36c8b3f1", "2daedeb4-5c0d-4324-8eed-1d3c36c8b3f2"];
   const clipIds = ["3daedeb4-5c0d-4324-8eed-1d3c36c8b3f3", "4daedeb4-5c0d-4324-8eed-1d3c36c8b3f4"];
   const resultId = "5daedeb4-5c0d-4324-8eed-1d3c36c8b3f5";
-  const version = 5;
+  let version = 5;
+  const selected: Record<string, string> = { [sceneIds[0]!]: clipIds[0]! };
+  let lastOperation: string | null = null;
   const rows = clipIds.map((id, index) => ({
     id,
     kind: "video",
@@ -167,20 +169,35 @@ test("assembles accepted scene clips and reopens the downloadable MP4 after an i
       }
     })
   );
-  await page.route("**/api/v1/media/storyboard", (route) =>
-    route.fulfill({
+  await page.route("**/api/v1/media/storyboard", (route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON() as {
+        action: string;
+        expected_version: number;
+        scene_id: string;
+        clip_job_id: string;
+        operation_id: string;
+      };
+      expect(body.action).toBe("select_clip");
+      expect(body.expected_version).toBe(version);
+      version++;
+      selected[body.scene_id] = body.clip_job_id;
+      lastOperation = body.operation_id;
+    }
+    return route.fulfill({
       json: {
         format: "kosmora.storyboard.v1",
         version,
-        last_operation_id: null,
+        last_operation_id: lastOperation,
         scenes: sceneIds.map((id, index) => ({
           id,
           accepted_version: 1,
+          ...(selected[id] ? { selected_clip_id: selected[id] } : {}),
           revisions: [{ version: 1, description: `Сцена ${index + 1}`, duration_seconds: 5 }]
         }))
       }
-    })
-  );
+    });
+  });
   await page.route("**/api/v1/media/jobs", (route) =>
     route.fulfill({
       json: {
@@ -235,6 +252,12 @@ test("assembles accepted scene clips and reopens the downloadable MP4 after an i
   await expect(panel.getByLabel("Клип сцены 2")).toHaveValue(clipIds[1]!);
   await panel.getByLabel("Версия сборки").selectOption(olderResult.id);
   await panel.getByLabel("Клип сцены 1").selectOption(disappearingClip.id);
+  await expect(panel.getByLabel("Предпросмотр клипа сцены 1")).toHaveAttribute(
+    "src",
+    `/api/v1/media/assets/${disappearingClip.id}`
+  );
+  await page.reload();
+  await expect(panel.getByLabel("Клип сцены 1")).toHaveValue(disappearingClip.id);
   showDisappearingClip = false;
   await expect(panel.getByLabel("Клип сцены 1")).toHaveValue("");
   await expect(panel.getByRole("button", { name: "Собрать MP4" })).toBeDisabled();

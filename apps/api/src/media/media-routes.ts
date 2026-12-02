@@ -137,7 +137,8 @@ export function registerMediaRoutes(
     if (code === "STORYBOARD_CONFLICT" || code === "IMAGE_SOURCE_CHANGED")
       return bad(reply, 409, code);
     if (code === "STORYBOARD_LIMIT") return bad(reply, 409, code);
-    if (code === "STORYBOARD_SCENE_NOT_FOUND") return bad(reply, 404, code);
+    if (code === "STORYBOARD_SCENE_NOT_FOUND" || code === "MEDIA_SOURCE_NOT_FOUND")
+      return bad(reply, 404, code);
     return bad(reply, 503, "STORYBOARD_UNAVAILABLE");
   };
   app.get<{ Querystring: { download?: string } }>(
@@ -451,6 +452,7 @@ export function registerMediaRoutes(
   }>(
     "/api/v1/media/transcriptions",
     {
+      bodyLimit: 2_002_048,
       schema: {
         body: Type.Object(
           {
