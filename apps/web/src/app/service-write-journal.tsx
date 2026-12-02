@@ -19,7 +19,8 @@ type Receipt = {
     work_result?: VersionedRef;
     workflow?: VersionedRef;
   };
-  readback?: { value: boolean; observed_at: string } | null;
+  readback?: { value: boolean; observed_at: string; revision?: string } | null;
+  provider_acknowledged?: boolean;
   previous_value: boolean;
   reason: string | null;
   automation_inbox_id: string | null;
@@ -31,9 +32,26 @@ const statuses: Record<Status, string> = {
   uncertain: "Результат неизвестен · требуется сверка",
   completed: "Подтверждено",
   observed: "Нужное состояние наблюдается, ответ провайдера потерян",
-  rejected: "Провайдер отклонил изменение",
+  rejected: "Изменение отклонено",
   cancelled: "Отменено"
 };
+
+const accessLost = (reason?: string | null) =>
+  reason === "SERVICE_RECONNECT_REQUIRED" ||
+  reason === "SERVICE_CONNECTION_CHANGED" ||
+  reason === "SERVICE_WRITE_SCOPE_REQUIRED";
+
+function receiptStatus(row: Receipt) {
+  if (row.status === "rejected") {
+    if (accessLost(row.reason)) return "Доступ отозван · изменение не отправлено";
+    if (row.reason === "SERVICE_PROVIDER_REFUSED") return "Провайдер отклонил изменение";
+  }
+  if (row.status === "uncertain" && accessLost(row.reason))
+    return "Результат неизвестен · доступ к сверке отозван";
+  if (row.status === "completed" && row.provider_acknowledged === false)
+    return "Подтверждено · состояние уже было установлено";
+  return statuses[row.status];
+}
 
 export function WorkServiceActions({
   project,
@@ -196,7 +214,17 @@ export function ServiceWriteJournal({
       );
       const result = (await response.json()) as Receipt & { error?: { code: string } };
       if (!response.ok) {
-        if (row && result.error?.code === "SERVICE_PREVIEW_STALE") {
+        const code = result.error?.code;
+        if (row && action === "confirm" && code && accessLost(code)) {
+          setRows((current) =>
+            current.map((item) =>
+              item.operation_id === row.operation_id
+                ? { ...item, status: "rejected", reason: code }
+                : item
+            )
+          );
+        }
+        if (row && code === "SERVICE_PREVIEW_STALE") {
           setRows((current) =>
             current.map((item) =>
               item.operation_id === row.operation_id
@@ -306,7 +334,7 @@ export function ServiceWriteJournal({
             <li key={row.operation_id} id={`service-write-${row.operation_id}`}>
               <p>
                 {row.arguments.target_id} · {effect(row.previous_value)} →{" "}
-                {effect(row.arguments.value)} · {statuses[row.status]}
+                {effect(row.arguments.value)} · {receiptStatus(row)}
               </p>
               <small>
                 <a href={row.receipt_url}>Операция {row.operation_id}</a>
@@ -327,6 +355,12 @@ export function ServiceWriteJournal({
                 <p>
                   Считано из сервиса: {effect(row.readback.value)} ·{" "}
                   {new Date(row.readback.observed_at).toLocaleString("ru-RU")}
+                  {row.readback.revision && (
+                    <>
+                      {" "}
+                      · версия объекта <code>{row.readback.revision}</code>
+                    </>
+                  )}
                 </p>
               )}
               {stale && row.status === "preview" && (

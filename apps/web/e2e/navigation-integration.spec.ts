@@ -917,6 +917,71 @@ for (const [service, app, title, inputLabel, effect] of [
   });
 }
 
+test("distinguishes revoked service access from provider refusal and an unknown effect", async ({
+  page
+}) => {
+  await fixture(page);
+  const api = `**/api/v1/projects/${projectId}/integrations`;
+  await page.route(api + "/services", (route) =>
+    route.fulfill({
+      json: {
+        stopped: false,
+        services: [
+          {
+            id: "gmail",
+            app: "Gmail",
+            configured: false,
+            operations: [],
+            account: {
+              oauth_available: true,
+              managed: true,
+              state: "disconnected",
+              can_disconnect: false,
+              write_available: true,
+              write_enabled: false
+            }
+          }
+        ]
+      }
+    })
+  );
+  const operations = [
+    { target: "fixture_unsubmitted", status: "rejected", reason: "SERVICE_RECONNECT_REQUIRED" },
+    { target: "fixture_denied", status: "rejected", reason: "SERVICE_PROVIDER_REFUSED" },
+    { target: "fixture_ambiguous", status: "uncertain", reason: "SERVICE_RECONNECT_REQUIRED" }
+  ].map(({ target, ...status }, index) => {
+    const operation_id = `ee120001-0001-4000-8000-00000000001${index}`;
+    return {
+      ...status,
+      operation_id,
+      receipt_url: `/?surface=apps#integration_project=${projectId}&service_write=${operation_id}`,
+      request_id: operation_id,
+      argument_version: 1,
+      arguments: { target_id: target, value: true },
+      previous_value: false,
+      readback: null,
+      automation_inbox_id: null
+    };
+  });
+  await page.route(api + "/accounts/gmail/writes", (route) =>
+    route.fulfill({ json: { operations } })
+  );
+  await page.goto(operations[2]!.receipt_url);
+  await page.reload();
+  const journal = page.locator("details").filter({
+    has: page.getByText("Gmail · Установить или снять звезду", { exact: true })
+  });
+  await expect(
+    journal.getByText(/fixture_unsubmitted.*Доступ отозван · изменение не отправлено/)
+  ).toBeVisible();
+  await expect(journal.getByText(/fixture_denied.*Провайдер отклонил изменение/)).toBeVisible();
+  await expect(
+    journal.getByText(/fixture_ambiguous.*Результат неизвестен · доступ к сверке отозван/)
+  ).toBeVisible();
+  await expect(journal.getByRole("button", { name: "Сверить с сервисом" })).toBeDisabled();
+  await expect(journal.getByRole("button", { name: "Подтвердить изменение" })).toHaveCount(0);
+});
+
 test("MCP access stays revoked after reload and its journal link remains available", async ({
   page
 }) => {
