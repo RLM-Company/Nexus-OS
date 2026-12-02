@@ -23,6 +23,8 @@ export async function prepareLibraryUpload(
 ): Promise<{ files: (File | DeferredLibraryFile)[]; skipped: number }> {
   if (selected.length > 100 || selected.reduce((sum, file) => sum + file.size, 0) > 100_000_000)
     throw new Error("В одном пакете может быть до 100 файлов общим размером до 100 МБ.");
+  if (selected.some((file) => /\.zip$/i.test(file.name) && file.size > ARCHIVE_LIMITS.zipBytes))
+    throw new Error("ZIP: максимум 24 МБ до распаковки.");
   const files: (File | DeferredLibraryFile)[] = [];
   let bytes = 0;
   let skipped = 0;

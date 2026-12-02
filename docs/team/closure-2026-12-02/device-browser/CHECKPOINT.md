@@ -1,7 +1,7 @@
 # Desktop, Windows и браузер · 2 декабря
 
 - **BASE_SHA** `f336edd77399734f5a85834005645722fe012582`.
-- **BASE_SHA общего дерева** `482909583331392cba3416d5b25a2415e9421cb7`. **HEAD_SHA** указан в PR. Предыдущая проверенная голова `0318247266cdfd1bdb002dbf6316abd206208e41`. Рабочая ветка `closure/device-browser`, ветка доказательств `closure/device-browser-recovery`.
+- **BASE_SHA общего дерева** `845ff16cd56b2999ba7b6aee883000fd5f4a58f1`. **HEAD_SHA** указан в #770. Предыдущая проверенная голова `0318247266cdfd1bdb002dbf6316abd206208e41`. Рабочая ветка `closure/device-browser`, ветка доказательств `closure/device-browser-recovery`.
 - **PR** [#770](https://github.com/RLM-Company/Nexus-OS/pull/770) включает [#763](https://github.com/RLM-Company/Nexus-OS/pull/763). **MERGED_SHA** ожидает полного CI после обновления от main.
 - #752 входит в base через #759. #761 на момент сверки открыт на `3a2861589ed5cd819055c387fa35eb263bf0deff` и меняет совместимость текстового провайдера. С этого PR ничего не переносилось.
 
@@ -53,3 +53,16 @@
 Локальный HTTP-прогон потери ответа DELETE подтвердил порядок DELETE → DELETE 404 для старого ID → один POST нового сеанса. После разрыва старая запись сохранялась для сверки.
 
 Голова `0318247266cdfd1bdb002dbf6316abd206208e41` прошла все три задачи [CI](https://github.com/RLM-Company/Nexus-OS/actions/runs/46967227029) и Windows lifecycle. Перед merge `main` принял #762 и #767. Изменения Stars/WorkDAG сведены автоматически, файлы Desktop совпадают с проверенной веткой. Новый точный CI обязателен. #763 дважды упал на бюджете теста документов из #771. В #768 предложен вынос старта дочернего процесса в setup.
+
+На общем дереве прошли сборки API/Web, 147 API-тестов и 5 production Chromium. Chromium проверил интерфейс и адаптер Desktop bridge; Windows проверяет собственный Electron. Команды:
+
+```sh
+pnpm --filter @cosmora/api... build
+pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/computer-control.test.ts test/stars-real-team.test.ts test/work-dag.test.ts
+pnpm --filter @cosmora/web build
+KOSMORA_E2E_PRODUCTION=1 KOSMORA_E2E_CHROMIUM_EXECUTABLE="$CHROMIUM" pnpm --filter @cosmora/web exec playwright test -c playwright.acceptance.config.ts manager-work.spec.ts stars-task-restore.spec.ts work-progress-refresh.spec.ts --grep 'desktop Work entry|desktop computer entry|reopens an exact saved Stars|lost create acknowledgement|focus and online wake' --workers=1
+```
+
+[CI общего дерева](https://github.com/RLM-Company/Nexus-OS/actions/runs/46971566675) · [Windows общего дерева](https://github.com/RLM-Company/Nexus-OS/actions/runs/46971566678).
+
+Промежуточный head `07d9eb35a4f5f6ac849eda59fbd82a5a1677ce87` прошёл собственный [Windows lifecycle](https://github.com/RLM-Company/Nexus-OS/actions/runs/46971566678), 530 тестов. До его merge в main вошёл #773, включая разделение тяжёлой фикстуры документов и холодного старта из #771. Пересечений на файлах Desktop нет. Сведённое дерево запускает собственный полный CI.

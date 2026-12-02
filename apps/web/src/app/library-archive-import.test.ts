@@ -41,6 +41,32 @@ it("rejects a package exceeding the upload file count before staging anything", 
   ).rejects.toThrow(/до 100 файлов/);
 });
 
+it("rejects an oversized ZIP before asking the browser to allocate its contents", async () => {
+  const block = new Blob([new Uint8Array(1_000_000)]);
+  const archive = new File(
+    Array.from({ length: 25 }, () => block),
+    "package.zip"
+  );
+  const read = vi.spyOn(archive, "arrayBuffer");
+  await expect(
+    prepareLibraryUpload([archive], new AbortController().signal, vi.fn())
+  ).rejects.toThrow("ZIP: максимум 24 МБ до распаковки.");
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("rejects traversal names and expansion bombs before opening a member", async () => {
+  const read = vi.spyOn(BoundedZip.prototype, "read");
+  const invalidPath = zip({ "../outside.txt": strToU8("synthetic") });
+  const compressed = zip({ "repeated.txt": new Uint8Array(2_000_000) });
+  await expect(
+    prepareLibraryUpload([invalidPath], new AbortController().signal, vi.fn())
+  ).rejects.toThrow("Опасный путь в ZIP.");
+  await expect(
+    prepareLibraryUpload([compressed], new AbortController().signal, vi.fn())
+  ).rejects.toThrow("недопустимую степень сжатия");
+  expect(read).not.toHaveBeenCalled();
+});
+
 it("stops before reading an archive when the upload is cancelled", async () => {
   const controller = new AbortController();
   controller.abort();
