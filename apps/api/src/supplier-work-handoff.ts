@@ -22,43 +22,35 @@ import { parseSupplierWorkPart } from "./supplier-work-input.js";
 import { extractSupplierOffice } from "./supplier-office-input.js";
 import { readSupplierPdfEvidence } from "./supplier-pdf-evidence.js";
 
-function matchesStoredPdfAttempt(
-  work: ManagerWork,
+function matchesAcceptedDocuments(
   selection: CreateSupplierWorkHandoff,
-  indexes: number[],
-  actor: string
+  handoff: SupplierWorkHandoff
 ): boolean {
-  const handoff = work.supplier_handoff;
-  const documents = handoff?.documents;
-  const pdfs = selection.pdf_sources;
-  if (!handoff || !documents || !pdfs || work.actor_id !== actor) return false;
-  if (
-    handoff.chat_id !== selection.chat_id ||
-    handoff.message_id !== selection.message_id ||
-    handoff.materials_version !== selection.materials_version ||
-    handoff.attachment_indexes.length !== indexes.length ||
-    indexes.some((index, i) => handoff.attachment_indexes[i] !== index)
-  )
-    return false;
-
+  const sources = handoff.documents?.sources ?? [];
   const office = selection.office_documents ?? [];
-  if (documents.sources.length !== office.length + pdfs.length) return false;
+  const pdf = selection.pdf_sources ?? [];
+  if (sources.length !== office.length + pdf.length) return false;
   return (
-    office.every((file, i) => {
-      const previous = documents.sources[i];
-      const bytes = Buffer.from(file.bytes, "base64");
+    office.every((document, index) => {
+      const bytes = Buffer.from(document.bytes, "base64");
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const source = sources[index];
       return (
-        bytes.toString("base64") === file.bytes &&
-        previous?.name === file.name &&
-        previous.sha256 === createHash("sha256").update(bytes).digest("hex")
+        bytes.toString("base64") === document.bytes &&
+        source?.id === "office:" + sha256 &&
+        source.version === "sha256:" + sha256 &&
+        source.name === document.name &&
+        source.bytes === bytes.length &&
+        source.sha256 === sha256
       );
     }) &&
-    pdfs.every((ref, i) => {
-      const previous = documents.sources[office.length + i];
+    pdf.every((ref, index) => {
+      const source = sources[index + office.length];
       return (
-        previous?.id === ref.file_id &&
-        previous.version === ref.version &&
-        previous.sha256 === ref.sha256
+        source?.coverage !== undefined &&
+        source.id === ref.file_id &&
+        source.version === ref.version &&
+        source.sha256 === ref.sha256
       );
     })
   );
@@ -105,16 +97,35 @@ export function registerSupplierWorkHandoff({
         return reply.code(404).send({ error: "SUPPLIER_SOURCE_NOT_FOUND" });
 
       const indexes = selection.attachment_indexes.slice().sort((a, b) => a - b);
-      // An acknowledged admission owns its immutable snapshot. The library may
-      // revoke that PDF before a client can recover the original 201. This is a
-      // readback of a matching attempt after the current chat/project guards.
-      if (selection.pdf_sources) {
-        const saved = store.findRequest(projectId, owner, selection.client_request_id);
-        if (saved) {
-          const prior = JSON.parse(saved.state_json) as ManagerWork;
-          return matchesStoredPdfAttempt(prior, selection, indexes, actor)
-            ? reply.code(201).send(prior)
-            : reply.code(409).send({ error: "IDEMPOTENCY_CONFLICT" });
+      // Reconcile an accepted request using the immutable receipt. A new request
+      // still resolves every PDF against the current library and its access rules.
+      const existing = store.findRequest(projectId, owner, selection.client_request_id);
+      if (existing) {
+        try {
+          store.assertWritable(owner);
+          if (store.dag.projectMode(projectId, owner) === "cancelled")
+            throw new ManagerWorkConflict("PROJECT_CANCELLED");
+          if (project.status !== "DRAFT" && project.status !== "ACTIVE")
+            throw new ManagerWorkConflict("PROJECT_INACTIVE");
+          const work = JSON.parse(existing.state_json) as ManagerWork;
+          const accepted = work.supplier_handoff;
+          if (
+            work.actor_id !== actor ||
+            work.request.output_contract?.kind !== "supplier_comparison" ||
+            !accepted ||
+            accepted.chat_id !== chat.id ||
+            accepted.message_id !== message.id ||
+            accepted.message !== message.content ||
+            accepted.materials_version !== selection.materials_version ||
+            JSON.stringify(accepted.attachment_indexes) !== JSON.stringify(indexes) ||
+            !matchesAcceptedDocuments(selection, accepted)
+          )
+            throw new ManagerWorkConflict("IDEMPOTENCY_CONFLICT");
+          return reply.code(201).send(work);
+        } catch (cause) {
+          if (cause instanceof ManagerWorkConflict)
+            return reply.code(409).send({ error: cause.message });
+          throw cause;
         }
       }
       const documentInput = Boolean(selection.office_documents || selection.pdf_sources);
