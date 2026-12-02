@@ -121,7 +121,7 @@ describe("project folder scenario (slice E)", () => {
     expect(second.statusCode).toBe(201);
     const secondId = second.json<{ chat: { id: string } }>().chat.id;
     // Настройки памяти изменяются только когда нет активного запроса владельца.
-    store.cancelRun(second.json<{ run: { id: string } }>().run.id, LOCAL_OWNER_ID);
+    store.cancelRun(second.json<{ run_id: string }>().run_id, LOCAL_OWNER_ID);
     const allowedSource = await call("PUT", `/api/v1/memory/targets/chat/${secondId}/settings`, {
       expected_version: 0,
       enabled: true,
