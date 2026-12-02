@@ -80,10 +80,11 @@ def verify(root):
         scan_source = next(source for source in sources.values() if source["id"] == run["scan_id"])
         assert scan_source["sha256"] == sha256(scan.read_bytes())
         assert scan.stat().st_size == scan_source["bytes"] == run["scan_pdf_bytes"]
-        assert scan_source["coverage"] == {
+        for key, expected in {
             "pages": run["scan_pages"], "indexed_pages": run["scan_pages"],
             "chunks": run["indexed_parts"],
-        }
+        }.items():
+            assert scan_source["coverage"][key] == expected
         with ZipFile(root / "nested-supplier-fixture.zip") as archive:
             assert archive.testzip() == "bad.txt"
         assert any(

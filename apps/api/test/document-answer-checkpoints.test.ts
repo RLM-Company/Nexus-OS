@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import type { SupplierWorkEvidence } from "@cosmora/contracts";
 import { loadServerConfig } from "@cosmora/config";
 import { ChatService } from "@cosmora/core";
 import {
@@ -10,8 +11,15 @@ import {
   runMigrations,
   ProjectStore,
   DocumentLibraryStore,
+  GeneralChatStore,
+  EmergencyStopStore,
+  ManagerWorkStore,
+  PolicyStore,
   DocumentAnswerStore
 } from "@cosmora/db";
+import { buildModelRuntime } from "../src/model-runtime.js";
+import { AccountStore } from "../src/account-settings/account-store.js";
+import { ManagerWorkCoordinator } from "../src/manager-work-coordinator.js";
 import { buildApp } from "../src/app.js";
 import {
   DocumentAnswerService,
@@ -98,10 +106,11 @@ it("continues a multi-format package after restart and exports the exact retaine
         } else await new Promise<void>((resolve) => setImmediate(resolve));
         inFlight--;
         const hit = /\[(S\d+)\] [^\n]+\n([^\n]+)/u.exec(input)!;
+        const quote = input.split("\n").find((line) => line.startsWith("Итог ")) ?? hit[2]!;
         delta =
           firstPass && input.includes("FAIL_BATCH_ONLY")
             ? "«несуществующий текст» [S999999]"
-            : `«${hit[2]!.slice(0, 75)}» [${hit[1]}]`;
+            : `«${quote.slice(0, 75)}» [${hit[1]}]`;
       } else {
         delta = /«[^»]+» \[S\d+\]/u.exec(input)![0];
       }
@@ -117,13 +126,34 @@ it("continues a multi-format package after restart and exports the exact retaine
       };
     }
   };
+  const config = loadServerConfig({
+    NODE_ENV: "test",
+    MODEL_PROVIDER: "mock",
+    MODEL_PROVIDER_ID: "mock"
+  });
+  const runtime = await buildModelRuntime(config);
+  let workCoordinator: ManagerWorkCoordinator;
   function build() {
     const library = new DocumentLibraryStore(db.sqlite);
     const store = new DocumentAnswerStore(db.sqlite);
+    const projects = new ProjectStore(db.sqlite);
+    const work = new ManagerWorkStore(db.sqlite);
+    workCoordinator = new ManagerWorkCoordinator({
+      store: work,
+      projects,
+      policy: new PolicyStore(db.sqlite),
+      emergency: new EmergencyStopStore(db.sqlite),
+      gateway: runtime.gateway,
+      manager: runtime.manager,
+      ownerBudget: new AccountStore(db.sqlite)
+    });
     app = buildApp({
-      config: loadServerConfig({ NODE_ENV: "test" }),
+      config,
       database: db,
-      projectStore: new ProjectStore(db.sqlite),
+      projectStore: projects,
+      generalChatStore: new GeneralChatStore(db.sqlite),
+      managerWorkStore: work,
+      managerWorkCoordinator: workCoordinator,
       documentLibrary: library,
       documentAnswerService: new DocumentAnswerService(
         library,
@@ -198,7 +228,7 @@ it("continues a multi-format package after restart and exports the exact retaine
     }
     for (const [name, text] of [
       ["proposal.csv", "Артикул,Сумма\n00123,19 700"],
-      ["conditions.txt", "Итог 19 700, кроме доставки."]
+      ["conditions.txt", "Поставщик: Альфа\nИтог 19 700, кроме доставки."]
     ] as const) {
       const bytes = Buffer.from(text);
       const added = await original.inject({
@@ -271,9 +301,10 @@ it("continues a multi-format package after restart and exports the exact retaine
         url: retryUrl,
         payload: { retry_request_id: "recovery-demo" }
       });
-    const result = await kick();
+    const [result, simultaneous] = await Promise.all([kick(), kick()]);
     expect(result.statusCode, result.body).toBe(202);
     const { id: newId } = result.json<{ id: string }>();
+    expect(simultaneous.json<{ id: string }>().id).toBe(newId);
     expect((await kick()).json<{ id: string }>().id).toBe(newId);
     const reloaded = new DocumentAnswerStore(db.sqlite);
     const last = await vi.waitFor(
@@ -302,6 +333,98 @@ it("continues a multi-format package after restart and exports the exact retaine
     const { result: artifact } = JSON.parse(lines[1]!) as {
       result: { fragments: Array<{ page: number; current_fragment_url: string }> };
     };
+    const policy = new PolicyStore(db.sqlite);
+    policy.ensureProfile(project);
+    policy.updateProfile({
+      projectId: project,
+      baseLevel: "A2",
+      overrides: [],
+      expectedVersion: 1
+    });
+    const chat = new GeneralChatStore(db.sqlite).createChat(
+      "Сравни сохранённый пакет",
+      "document-work-fixture",
+      owner,
+      [
+        {
+          name: "offers.json",
+          content: JSON.stringify({
+            requirements: [{ itemId: "00123", label: "Крепёж", quantity: 1, unit: "шт" }],
+            offers: [
+              {
+                supplier: "Альфа",
+                currency: "RUB",
+                additionalCosts: [{ label: "включая доставку", amount: 0 }],
+                lines: [{ itemId: "00123", quantity: 1, unit: "шт", unitPrice: 19700 }]
+              },
+              { supplier: "Бета", currency: "USD", additionalCosts: [], lines: [] }
+            ]
+          })
+        }
+      ]
+    );
+    const workBase = `/api/v1/projects/${project}/work`;
+    const handoff = {
+      client_request_id: "large-document-work",
+      chat_id: chat.chat.id,
+      message_id: chat.userMessage.id,
+      attachment_indexes: [0],
+      materials_version: 0,
+      document_run: {
+        id: last.id,
+        version: last.updated_at,
+        sources_sha256: last.coverage!.sources_sha256
+      }
+    };
+    const premature = await restarted.inject({
+      method: "POST",
+      url: workBase + "/supplier-handoff",
+      payload: {
+        ...handoff,
+        document_run: {
+          id: first.id,
+          version: first.updated_at,
+          sources_sha256: first.coverage!.sources_sha256
+        }
+      }
+    });
+    expect(premature.statusCode, premature.body).toBe(409);
+    const workResponse = await restarted.inject({
+      method: "POST",
+      url: workBase + "/supplier-handoff",
+      payload: handoff
+    });
+    expect(workResponse.statusCode, workResponse.body).toBe(201);
+    const workId = workResponse.json<{ id: string }>().id;
+    await workCoordinator!.execute(workId, owner);
+    const downloads: Record<string, string> = {};
+    for (const artifactName of [
+      "supplier-comparison.csv",
+      "supplier-comparison.md",
+      "supplier-evidence.json"
+    ]) {
+      const file = await restarted.inject(`${workBase}/${workId}/files/${artifactName}`);
+      expect(file.statusCode, file.body).toBe(200);
+      downloads[artifactName] = file.body;
+    }
+    const workProof = JSON.parse(downloads["supplier-evidence.json"]!) as SupplierWorkEvidence;
+    expect(workProof.documents).toMatchObject({
+      analysis: {
+        ...handoff.document_run,
+        reused_chunks: first.coverage!.analyzed_chunks,
+        analyzed_chunks: totalChunks,
+        batches: firstReaders
+      }
+    });
+    expect(downloads["supplier-comparison.csv"]).toContain("19700");
+    expect(
+      workProof.documents?.fields.find((field) => field.reason_code === "delivery_conflict")
+    ).toMatchObject({ value: "Итог 19 700, кроме доставки." });
+    expect(last.coverage!.indexed_chunks_read).toBe(totalChunks);
+    if (evidenceDir) {
+      for (const [name, content] of Object.entries(downloads))
+        writeFileSync(join(evidenceDir, name), content);
+    }
     const sourceUrl = artifact.fragments[0]!.current_fragment_url;
     const originalSource = await restarted.inject(sourceUrl);
     expect(originalSource.statusCode, originalSource.body).toBe(200);
@@ -399,6 +522,9 @@ it("continues a multi-format package after restart and exports the exact retaine
           {
             inputs,
             total_bytes: size,
+            initial_batch_dispatches: firstReaders,
+            peak_vitest_worker_rss_kib: process.resourceUsage().maxRSS,
+            published_work_id: workId,
             replay_dispatches: replayDispatches,
             initial_coverage: first.coverage,
             recovered_coverage: last.coverage,

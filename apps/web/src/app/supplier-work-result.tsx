@@ -99,6 +99,14 @@ export function SupplierWorkResult({
           {documents && (
             <details>
               <summary>Происхождение значений</summary>
+              {documents.analysis && (
+                <p>
+                  Сохранённый анализ {documents.analysis.id} · версия {documents.analysis.version} ·
+                  партий {documents.analysis.batches}, фрагментов{" "}
+                  {documents.analysis.analyzed_chunks}, переиспользовано{" "}
+                  {documents.analysis.reused_chunks}.
+                </p>
+              )}
               {documents.sources.map((file) => (
                 <section key={file.id} aria-label={file.name}>
                   <p>
@@ -108,6 +116,14 @@ export function SupplierWorkResult({
                     <p>
                       Индексировано страниц {file.coverage.indexed_pages} из{" "}
                       {file.coverage.pages ?? "?"}, фрагментов {file.coverage.chunks}.
+                    </p>
+                  )}
+                  {file.coverage?.analyzed_chunks !== undefined && (
+                    <p>
+                      Проанализировано фрагментов {file.coverage.analyzed_chunks}
+                      {file.coverage.analyzed_pages !== undefined &&
+                        `, страниц ${file.coverage.analyzed_pages}`}
+                      .
                     </p>
                   )}
                   <p>

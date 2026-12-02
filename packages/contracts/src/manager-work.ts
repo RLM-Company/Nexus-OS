@@ -150,6 +150,16 @@ export const CreateSupplierWorkHandoffSchema = Type.Object(
       uniqueItems: true
     }),
     materials_version: Type.Integer({ minimum: 0 }),
+    document_run: Type.Optional(
+      Type.Object(
+        {
+          id: EntityIdSchema,
+          version: Type.String({ minLength: 1, maxLength: 40 }),
+          sources_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" })
+        },
+        { additionalProperties: false }
+      )
+    ),
     pdf_sources: Type.Optional(
       Type.Array(
         Type.Object(
@@ -189,13 +199,28 @@ export const CreateSupplierWorkHandoffSchema = Type.Object(
 export type CreateSupplierWorkHandoff = Static<typeof CreateSupplierWorkHandoffSchema>;
 
 export interface SupplierDocumentEvidence {
+  analysis?: {
+    id: string;
+    version: string;
+    sources_sha256: string;
+    batches_sha256: string;
+    batches: number;
+    analyzed_chunks: number;
+    reused_chunks: number;
+  };
   sources: {
     id: string;
     version: string;
     name: string;
     sha256: string;
     bytes: number;
-    coverage?: { pages: number | null; indexed_pages: number; chunks: number };
+    coverage?: {
+      pages: number | null;
+      indexed_pages: number;
+      chunks: number;
+      analyzed_pages?: number;
+      analyzed_chunks?: number;
+    };
   }[];
   fields: {
     source_id: string;
@@ -203,6 +228,12 @@ export interface SupplierDocumentEvidence {
     field: string;
     value: string;
     status: "confirmed" | "review" | "skipped";
+    kind?: "literal" | "unconfirmed";
+    reason_code?:
+      | "formula_without_verified_value"
+      | "delivery_conflict"
+      | "unverified_pdf_quote"
+      | "missing_source_fact";
     reason?: string;
   }[];
 }
@@ -234,7 +265,21 @@ export interface SupplierWorkEvidence {
   ignored_rules?: { id: string; name: string; version: number }[];
   conflicting_rules?: SupplierWorkEvidence["applied_rule_versions"];
   checks: string[];
-  disputes: { supplier: string; item_id: string | null; reason: string }[];
+  disputes: {
+    supplier: string;
+    item_id: string | null;
+    reason: string;
+    reason_code?: "different_currency";
+  }[];
+  calculations?: {
+    kind: "calculated";
+    supplier: string;
+    item_id: string;
+    currency: string;
+    quantity: number;
+    unit_price: number;
+    csv_column: "Известная сумма";
+  }[];
 }
 
 export interface ManagerWork {

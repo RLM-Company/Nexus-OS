@@ -24,11 +24,17 @@ type Source = { id: string; content: string; attachments?: ChatAttachment[] };
 type ProjectChoice = { id: string; title: string };
 type Attempt = { signature: string; id: string };
 type PdfDraft = { projectId: string; files: SupplierPdfSelection[] };
+type DocumentRun = NonNullable<CreateSupplierWorkHandoff["document_run"]> & {
+  question: string;
+  files: { id: string; name: string; version: string; sha256: string; bytes: number }[];
+};
+type DocumentRunDraft = { projectId: string; run: DocumentRun };
 type StoredHandoff = {
   project?: string | null;
   request?: Attempt | null;
   selection?: { projectId: string; indexes: number[] };
   pdf?: PdfDraft | null;
+  documentRun?: DocumentRunDraft | null;
 };
 
 function savedHandoff(key: string): StoredHandoff {
@@ -136,6 +142,9 @@ export function SupplierWorkHandoff({
   const [officeBusy, setOfficeBusy] = useState(false);
   const [pdfDraft, setPdfDraft] = useState(initial.pdf ?? null);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [runDraft, setRunDraft] = useState(initial.documentRun ?? null);
+  const [availableRuns, setAvailableRuns] = useState<{ projectId: string; runs: DocumentRun[] }>();
+  const [runLoadFailed, setRunLoadFailed] = useState<string>();
   const [offlineNotice, setOfflineNotice] = useState("");
   const lock = useRef(false);
   const newProject = useRef(initial.project ?? null);
@@ -195,6 +204,63 @@ export function SupplierWorkHandoff({
     return () => controller.abort();
   }, [projectId, revision]);
 
+  useEffect(() => {
+    if (!projectId) return;
+    const controller = new AbortController();
+    const url = "/api/v1/projects/" + encodeURIComponent(projectId) + "/document-library/answers";
+    void fetch(url, { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw Error();
+        const { answers } = (await response.json()) as {
+          answers: {
+            id: string;
+            question: string;
+            updated_at: string;
+            status: string;
+            coverage: {
+              sources_sha256?: string;
+              phase: string;
+              failed_chunks: number;
+              files: {
+                file_id: string;
+                name: string;
+                version: string;
+                sha256: string;
+                bytes: number;
+              }[];
+            } | null;
+          }[];
+        };
+        const runs = answers.flatMap((answer): DocumentRun[] => {
+          const coverage = answer.coverage;
+          if (
+            answer.status !== "done" ||
+            coverage?.phase !== "complete" ||
+            coverage.failed_chunks ||
+            !coverage.sources_sha256
+          )
+            return [];
+          return [
+            {
+              id: answer.id,
+              version: answer.updated_at,
+              question: answer.question,
+              sources_sha256: coverage.sources_sha256,
+              files: coverage.files.map(({ file_id, ...file }) => ({ id: file_id, ...file }))
+            }
+          ];
+        });
+        if (!controller.signal.aborted) {
+          setAvailableRuns({ projectId, runs });
+          setRunLoadFailed(undefined);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setRunLoadFailed(projectId);
+      });
+    return () => controller.abort();
+  }, [projectId]);
+
   const preview = projectId
     ? materials?.project_id === projectId
       ? materials
@@ -208,6 +274,14 @@ export function SupplierWorkHandoff({
     (_, index) => !indexes.includes(index)
   );
   const hasInput = indexes.length > 0 || officeDraft.length > 0 || /^\s*\{/.test(message.content);
+  const selectedRun = runDraft?.projectId === projectId ? runDraft.run : null;
+  const documentRun = selectedRun
+    ? {
+        id: selectedRun.id,
+        version: selectedRun.version,
+        sources_sha256: selectedRun.sources_sha256
+      }
+    : null;
   const pdfFiles = pdfDraft?.projectId === projectId ? pdfDraft.files : [];
   const pdfSources = pdfFiles.map(({ file_id, version, sha256 }) => ({ file_id, version, sha256 }));
   const selection = (version: number) => ({
@@ -221,7 +295,8 @@ export function SupplierWorkHandoff({
       destination,
       selection(version),
       ...(officeDraft.length > 0 ? [officeDraft.map(({ name, sha256 }) => [name, sha256])] : []),
-      ...(pdfSources.length > 0 ? [{ pdfSources }] : [])
+      ...(pdfSources.length > 0 ? [{ pdfSources }] : []),
+      ...(documentRun ? [{ documentRun }] : [])
     ]);
   const priorVersion = attemptedVersion(attempt);
   const retryVersion = (destination: string) =>
@@ -235,7 +310,8 @@ export function SupplierWorkHandoff({
     selectedProject = projectId,
     selectedIndexes = indexes,
     savedAttempt = attempt,
-    savedPdf = pdfDraft
+    savedPdf = pdfDraft,
+    savedRun = runDraft
   ) => {
     try {
       sessionStorage.setItem(
@@ -244,7 +320,8 @@ export function SupplierWorkHandoff({
           project: newProject.current,
           request: savedAttempt,
           selection: { projectId: selectedProject, indexes: selectedIndexes },
-          pdf: savedPdf
+          pdf: savedPdf,
+          documentRun: savedRun
         } satisfies StoredHandoff)
       );
     } catch {
@@ -315,7 +392,8 @@ export function SupplierWorkHandoff({
         ...(officeDraft.length > 0
           ? { office_documents: officeDraft.map(({ name, bytes }) => ({ name, bytes })) }
           : {}),
-        ...(pdfSources.length > 0 ? { pdf_sources: pdfSources } : {})
+        ...(pdfSources.length > 0 ? { pdf_sources: pdfSources } : {}),
+        ...(documentRun ? { document_run: documentRun } : {})
       };
       const response = await fetch(
         "/api/v1/projects/" + encodeURIComponent(destination) + "/work/supplier-handoff",
@@ -362,8 +440,8 @@ export function SupplierWorkHandoff({
       if (work.error === "SUPPLIER_DOCUMENT_NOT_FOUND" || work.error === "SUPPLIER_DOCUMENT_STALE")
         throw Error(
           work.error === "SUPPLIER_DOCUMENT_NOT_FOUND"
-            ? "Выбранный PDF больше недоступен. Сверьте доступ или замените источник."
-            : "Версия выбранного PDF изменилась. Уберите прежнюю версию и выберите файл снова."
+            ? "Один из источников больше недоступен. Сверьте доступ или замените источник."
+            : "Снимок источников устарел. Проверьте версии и выберите источники снова."
         );
       if (!response.ok || !work.id) throw Error("Не удалось перенести сообщение в Koswork.");
       const expectedDocuments = [
@@ -380,9 +458,18 @@ export function SupplierWorkHandoff({
           version,
           bytes,
           id: file_id
-        }))
+        })),
+        ...(selectedRun?.files ?? [])
       ];
       const accepted = work.supplier_handoff?.documents?.sources;
+      const analysis = work.supplier_handoff?.documents?.analysis;
+      if (
+        documentRun &&
+        (analysis?.id !== documentRun.id ||
+          analysis.version !== documentRun.version ||
+          analysis.sources_sha256 !== documentRun.sources_sha256)
+      )
+        throw Error("Сохранённый анализ не подтверждён. Повторите отправку с тем же выбором.");
       if (
         expectedDocuments.length > 0 &&
         (accepted?.length !== expectedDocuments.length ||
@@ -565,6 +652,48 @@ export function SupplierWorkHandoff({
               setError("");
             }}
           />
+        )}
+        {projectId && (
+          <fieldset disabled={busy}>
+            <legend>Сохранённый анализ документов</legend>
+            <label>
+              Завершённый анализ
+              <select
+                value={selectedRun?.id ?? ""}
+                onChange={(event) => {
+                  const run =
+                    availableRuns?.projectId === projectId
+                      ? availableRuns.runs.find(({ id }) => id === event.target.value)
+                      : undefined;
+                  const next = run ? { projectId, run } : null;
+                  setRunDraft(next);
+                  remember(projectId, indexes, attempt, pdfDraft, next);
+                  setError("");
+                }}
+              >
+                <option value="">Не использовать</option>
+                {availableRuns?.projectId === projectId &&
+                  availableRuns.runs.map((run) => (
+                    <option key={run.id} value={run.id}>
+                      {run.question} · {run.version}
+                    </option>
+                  ))}
+                {selectedRun && !availableRuns?.runs.some(({ id }) => id === selectedRun.id) && (
+                  <option value={selectedRun.id}>{selectedRun.question} · сохранённый выбор</option>
+                )}
+              </select>
+            </label>
+            {runLoadFailed === projectId && <p role="status">Список анализов недоступен.</p>}
+            {selectedRun && (
+              <ul aria-label="Источники сохранённого анализа">
+                {selectedRun.files.map((file) => (
+                  <li key={file.id}>
+                    {file.name} · версия {file.version} · <code>{file.sha256}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </fieldset>
         )}
         <details open>
           <summary>

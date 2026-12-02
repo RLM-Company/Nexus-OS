@@ -98,6 +98,11 @@ export function buildBusinessWorkFiles(work: ManagerWork): ManagerWorkFiles {
     const documents = work.supplier_handoff?.documents;
     const documentSection = documents
       ? "\n## Происхождение значений\n\n" +
+        (documents.analysis
+          ? `Сохранённый анализ ${documents.analysis.id} · версия ${documents.analysis.version} · ` +
+            `SHA-256 списка ${documents.analysis.sources_sha256} · партий ${documents.analysis.batches}, ` +
+            `фрагментов ${documents.analysis.analyzed_chunks}, переиспользовано ${documents.analysis.reused_chunks}.\n\n`
+          : "") +
         documents.sources
           .flatMap((source) => [
             "- " +
@@ -108,7 +113,13 @@ export function buildBusinessWorkFiles(work: ManagerWork): ManagerWorkFiles {
               source.sha256 +
               " · " +
               source.bytes +
-              " байт",
+              " байт" +
+              (source.coverage?.analyzed_chunks !== undefined
+                ? ` · фрагментов ${source.coverage.analyzed_chunks} из ${source.coverage.chunks}` +
+                  (source.coverage.pages !== null
+                    ? `, страниц ${source.coverage.analyzed_pages ?? 0} из ${source.coverage.pages}`
+                    : "")
+                : ""),
             ...documents.fields
               .filter((field) => field.source_id === source.id)
               .map(
@@ -152,6 +163,33 @@ export function buildBusinessWorkFiles(work: ManagerWork): ManagerWorkFiles {
             reason: "Дополнительные расходы: " + row.additionalCostsStatus
           });
       }
+      if (documents && new Set(result.rows.map((row) => row.currency)).size > 1)
+        for (const row of result.rows)
+          disputes.push({
+            supplier: row.supplier,
+            item_id: null,
+            reason: "Разные валюты. Пересчёт и общий рейтинг не выполнялись.",
+            reason_code: "different_currency"
+          });
+      const calculations: SupplierWorkEvidence["calculations"] = documents
+        ? result.rows.flatMap((row) =>
+            row.lines.flatMap((line) =>
+              line.offeredQuantity === null || line.unitPrice === null
+                ? []
+                : [
+                    {
+                      kind: "calculated",
+                      supplier: row.supplier,
+                      item_id: line.itemId,
+                      currency: row.currency,
+                      quantity: line.offeredQuantity,
+                      unit_price: line.unitPrice,
+                      csv_column: "Известная сумма"
+                    }
+                  ]
+            )
+          )
+        : undefined;
       const evidence: SupplierWorkEvidence = {
         format: "kosmora.supplier-comparison-evidence.v1",
         input_sha256: createHash("sha256").update(inputText).digest("hex"),
@@ -173,7 +211,8 @@ export function buildBusinessWorkFiles(work: ManagerWork): ManagerWorkFiles {
           "Сопоставлены комплектация, единицы и цены по точному коду позиции.",
           "Проверены известные расходы и сроки. Пропуски отмечены отдельно."
         ],
-        disputes
+        disputes,
+        ...(calculations ? { calculations } : {})
       };
       files.push(
         { name: "supplier-input.json", content: inputText },

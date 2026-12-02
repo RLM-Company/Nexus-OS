@@ -9,7 +9,8 @@ import { chunkLibraryPages, libraryTerms, rankLibraryChunks, libraryCitation } f
 export function registerDocumentLibraryRoutes(
   app: FastifyInstance,
   store: DocumentLibraryStore,
-  identityFor: (request: FastifyRequest) => IdentityContext
+  identityFor: (request: FastifyRequest) => IdentityContext,
+  excludedFileIds: (projectId: string, owner: string) => readonly string[] = () => []
 ): void {
   app.addContentTypeParser(
     "application/octet-stream",
@@ -192,11 +193,14 @@ export function registerDocumentLibraryRoutes(
     `${base}/:fileId/download`,
     { schema: { params: fileParams } },
     (request, reply) => {
-      const file = store.original(
-        request.params.projectId,
-        identityFor(request).owner_id,
-        request.params.fileId
-      );
+      const { projectId, fileId } = request.params;
+      const owner = identityFor(request).owner_id;
+      if (
+        !store.get(projectId, owner, fileId) ||
+        excludedFileIds(projectId, owner).includes(fileId)
+      )
+        return reply.code(404).send({ error: { code: "NOT_FOUND" } });
+      const file = store.original(projectId, owner, fileId);
       if (!file) return reply.code(404).send({ error: { code: "NOT_FOUND" } });
       return reply
         .header("Cache-Control", "private, no-store")
@@ -229,7 +233,13 @@ export function registerDocumentLibraryRoutes(
     },
     (request, reply) => {
       const { projectId, fileId, chunkId } = request.params;
-      const chunk = store.chunk(projectId, identityFor(request).owner_id, fileId, chunkId);
+      const owner = identityFor(request).owner_id;
+      if (
+        !store.get(projectId, owner, fileId) ||
+        excludedFileIds(projectId, owner).includes(fileId)
+      )
+        return reply.code(404).send({ error: { code: "NOT_FOUND" } });
+      const chunk = store.chunk(projectId, owner, fileId, chunkId);
       if (!chunk) return reply.code(404).send({ error: { code: "NOT_FOUND" } });
       if (request.query.sha256 && documentFragmentHash(chunk) !== request.query.sha256)
         return reply.code(410).send({ error: { code: "SOURCE_CHANGED" } });

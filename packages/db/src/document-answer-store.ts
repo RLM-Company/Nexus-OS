@@ -7,14 +7,18 @@ export type AnswerSource = Pick<
   "chunk_id" | "file_id" | "name" | "page" | "line_start" | "line_end" | "content"
 > & { ref: string };
 export type DocumentAnalysisCoverage = {
+  sources_sha256?: string;
   total_chunks: number;
   analyzed_chunks: number;
   reused_chunks?: number;
+  indexed_chunks_read?: number;
   failed_chunks: number;
   phase: "reading" | "synthesis" | "complete";
   files: Array<{
     name: string;
     file_id?: string;
+    version?: string;
+    sha256?: string;
     bytes?: number;
     analyzed_pages?: number;
     chunks: number;

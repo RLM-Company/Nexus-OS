@@ -9,6 +9,7 @@ type DeliveryView = {
   materials_version: number | null;
   can_accept: boolean;
   accepted_at: string | null;
+  source_recheck?: "available" | "unavailable";
   evidence: SupplierWorkEvidence;
   files: Array<Pick<WorkArtifactVersion, "name" | "version" | "sha256">>;
 };
@@ -80,6 +81,12 @@ export function Delivery({ projectId, workId }: { projectId: string; workId: str
             Версия задачи {view.version}
             {view.materials_version !== null && ` · версия материалов ${view.materials_version}`}
           </p>
+          {view.source_recheck === "unavailable" && (
+            <p>
+              Один из исходных файлов недоступен для повторной сверки. Сохранённая поставка
+              доступна.
+            </p>
+          )}
           <ul aria-label="Версии входных файлов">
             {view.evidence.source_files.map((file, index) => (
               <li key={index}>

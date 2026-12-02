@@ -1021,7 +1021,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   }
   registerDocumentWorkspaceRoutes(app, identityFor);
   if (dependencies.documentLibrary)
-    registerDocumentLibraryRoutes(app, dependencies.documentLibrary, identityFor);
+    registerDocumentLibraryRoutes(
+      app,
+      dependencies.documentLibrary,
+      identityFor,
+      (projectId, owner) => projectSourceStore?.excludedDocumentFileIds(projectId, owner) ?? []
+    );
   if (dependencies.documentAnswerService)
     registerDocumentAnswerRoutes(
       app,
@@ -1609,6 +1614,11 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       ...(dependencies.googleDrive?.bundles ? { drive: dependencies.googleDrive.bundles } : {}),
       ...(dependencies.generalChatStore ? { chats: dependencies.generalChatStore } : {}),
       ...(dependencies.documentLibrary ? { library: dependencies.documentLibrary } : {}),
+      ...(dependencies.documentAnswerService
+        ? { answers: dependencies.documentAnswerService.store }
+        : {}),
+      excludedDocuments: (projectId, owner) =>
+        projectSourceStore?.excludedDocumentFileIds(projectId, owner) ?? [],
       coordinator: dependencies.managerWorkCoordinator,
       projects: dependencies.projectStore,
       ...(dependencies.projectMembershipStore

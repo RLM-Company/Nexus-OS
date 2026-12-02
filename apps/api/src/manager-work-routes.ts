@@ -16,6 +16,7 @@ import {
 import {
   ManagerWorkConflict,
   type DocumentLibraryStore,
+  type DocumentAnswerStore,
   type GeneralChatStore,
   type ManagerWorkStore,
   type ProjectStore,
@@ -31,6 +32,8 @@ export function registerManagerWorkRoutes(options: {
   chats?: GeneralChatStore;
   drive?: GoogleDriveBundles;
   library?: DocumentLibraryStore;
+  answers?: DocumentAnswerStore;
+  excludedDocuments?: (projectId: string, ownerId: string) => readonly string[];
   projects: ProjectStore;
   coordinator: ManagerWorkCoordinator;
   identityFor: (request: FastifyRequest) => IdentityContext;

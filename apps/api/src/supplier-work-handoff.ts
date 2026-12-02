@@ -11,6 +11,7 @@ import {
 import {
   ManagerWorkConflict,
   type DocumentLibraryStore,
+  type DocumentAnswerStore,
   type GeneralChatStore,
   type ManagerWorkStore,
   type ProjectStore
@@ -19,7 +20,9 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { parseSupplierWorkPart } from "./supplier-work-input.js";
 import { extractSupplierOffice } from "./supplier-office-input.js";
-import { readSupplierPdfEvidence } from "./supplier-pdf-evidence.js";
+import { applySupplierPdfConditions, readSupplierPdfEvidence } from "./supplier-pdf-evidence.js";
+
+import { attachSupplierDocumentRun } from "./supplier-document-run.js";
 
 export function registerSupplierWorkHandoff({
   app,
@@ -27,6 +30,8 @@ export function registerSupplierWorkHandoff({
   projects,
   chats,
   library,
+  answers,
+  excludedDocuments,
   identityFor
 }: {
   app: FastifyInstance;
@@ -34,6 +39,8 @@ export function registerSupplierWorkHandoff({
   projects: ProjectStore;
   chats: GeneralChatStore;
   library?: DocumentLibraryStore;
+  answers?: DocumentAnswerStore;
+  excludedDocuments?: (projectId: string, ownerId: string) => readonly string[];
   identityFor: (request: FastifyRequest) => IdentityContext;
 }): void {
   app.post<{ Params: { projectId: string }; Body: CreateSupplierWorkHandoff }>(
@@ -62,7 +69,9 @@ export function registerSupplierWorkHandoff({
         return reply.code(404).send({ error: "SUPPLIER_SOURCE_NOT_FOUND" });
 
       const indexes = selection.attachment_indexes.slice().sort((a, b) => a - b);
-      const documentInput = Boolean(selection.office_documents || selection.pdf_sources);
+      const documentInput = Boolean(
+        selection.office_documents || selection.pdf_sources || selection.document_run
+      );
       let goal: string;
       let documents: SupplierWorkHandoff["documents"];
       const inputs: SupplierWorkHandoff["inputs"] = [];
@@ -95,7 +104,10 @@ export function registerSupplierWorkHandoff({
             requirements.push(...extracted.requirements);
             offers.push(...extracted.offers);
           }
+          const excluded = new Set(excludedDocuments?.(projectId, owner));
           if (selection.pdf_sources) {
+            if (selection.pdf_sources.some((source) => excluded.has(source.file_id)))
+              throw Error("SUPPLIER_DOCUMENT_NOT_FOUND");
             documents ??= { sources: [], fields: [] };
             offers = readSupplierPdfEvidence(
               library,
@@ -105,6 +117,19 @@ export function registerSupplierWorkHandoff({
               documents,
               offers
             );
+          }
+          if (selection.document_run) {
+            documents ??= { sources: [], fields: [] };
+            const conditions = attachSupplierDocumentRun({
+              library,
+              answers,
+              projectId,
+              ownerId: owner,
+              reference: selection.document_run,
+              excluded,
+              documents
+            });
+            offers = applySupplierPdfConditions(conditions, documents, offers);
           }
           if (documents) {
             if (JSON.stringify(documents, null, 2).length > 45_000)

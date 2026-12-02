@@ -4,10 +4,16 @@ import type { SupplierComparisonInput } from "@cosmora/core";
 import type { DocumentLibraryStore } from "@cosmora/db";
 
 type PdfReference = { file_id: string; version: string; sha256: string };
-type PdfCondition = { supplier: string; quote: string; location: string; sourceId: string };
+export type PdfCondition = {
+  supplier: string;
+  quote: string;
+  location: string;
+  sourceId: string;
+  medium?: "text";
+};
 
-function deliveryCondition(value: string) {
-  if (/(?:кроме|без)\s+доставк/iu.test(value)) return "excluded";
+export function deliveryCondition(value: string) {
+  if (/(?:кроме|без)\s+доставк|доставк[ауы]\s+не\s+включен[ао]?/iu.test(value)) return "excluded";
   if (/(?:включая|включена|включено)[\s:]+доставк|доставк[ауы]\s+включена/iu.test(value))
     return "included";
 }
@@ -88,6 +94,14 @@ export function readSupplierPdfEvidence(
           : "Часть страниц не содержит индексированного текста."
       });
   }
+  return applySupplierPdfConditions(conditions, documents, offers);
+}
+
+export function applySupplierPdfConditions(
+  conditions: readonly PdfCondition[],
+  documents: SupplierDocumentEvidence,
+  offers: readonly SupplierComparisonInput["offers"][number][]
+): SupplierComparisonInput["offers"][number][] {
   for (const condition of conditions) {
     const quoteCondition = deliveryCondition(condition.quote);
     const supplier = offers.find((offer) => offer.supplier === condition.supplier);
@@ -98,12 +112,17 @@ export function readSupplierPdfEvidence(
     documents.fields.push({
       source_id: condition.sourceId,
       location: condition.location,
-      field: "Условие доставки в PDF",
+      field:
+        condition.medium === "text" ? "Условие доставки в документе" : "Условие доставки в PDF",
       value: condition.quote,
       status: "review",
+      kind: "unconfirmed",
+      reason_code: disagreement ? "delivery_conflict" : "unverified_pdf_quote",
       reason: disagreement
         ? `Конфликт с предложением поставщика «${supplier?.supplier ?? ""}». Нужна сверка с оригиналом.`
-        : "Цитата из текстового индекса PDF. Требуется подтверждение по оригиналу."
+        : condition.medium === "text"
+          ? "Цитата из индекса документа. Требуется подтверждение по оригиналу."
+          : "Цитата из текстового индекса PDF. Требуется подтверждение по оригиналу."
     });
   }
   return offers.map((offer) =>
@@ -113,7 +132,14 @@ export function readSupplierPdfEvidence(
           ...offer,
           additionalCosts: [
             ...(offer.additionalCosts ?? []),
-            { label: "Неподтверждённое условие доставки из PDF", amount: null }
+            {
+              label: conditions.some(
+                ({ supplier, medium }) => supplier === offer.supplier && !medium
+              )
+                ? "Неподтверждённое условие доставки из PDF"
+                : "Неподтверждённое условие доставки из документа",
+              amount: null
+            }
           ]
         }
       : offer
