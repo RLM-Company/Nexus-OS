@@ -48,7 +48,7 @@ export function delegateMission(
   for (const member of mission.agents) {
     if (member.role !== "executor") continue;
     const zone = zoneByAgent[member.id];
-    const assignee = manager && zone ? resolveAssignee(org, manager.id, zone) : null;
+    const assignee = manager && zone ? resolveAssignee(org, manager.id, zone, projectId) : null;
     if (!assignee || assignee.id !== member.id) {
       skipped.push({
         agent_id: member.id,

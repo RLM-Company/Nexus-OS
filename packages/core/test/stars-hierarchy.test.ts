@@ -47,6 +47,44 @@ describe("Stars org hierarchy", () => {
     expect(resolveAssignee(org, "sub-b", "delivery")?.id).toBe("bob");
   });
 
+  it("delegates through an active nested manager without crossing that manager's scope", () => {
+    const members = roster();
+    members.push(node("nested", "submanager", "sub-a", ["research"], []));
+    members[4] = { ...members[4]!, manager_id: "nested" };
+    const org = createStarsOrg("stars-team", members);
+    expect(resolveAssignee(org, "sub-a", "research", "project-a")?.id).toBe("alice");
+    const nested = members.at(-1)!;
+    const limited = changeStarsOrg(org, 1, [
+      {
+        op: "update",
+        node: { ...nested, responsibility_zones: ["delivery"] }
+      }
+    ]);
+    expect(resolveAssignee(limited, "sub-a", "research", "project-a")).toBeNull();
+    const otherProject = changeStarsOrg(org, 1, [
+      {
+        op: "update",
+        node: { ...nested, project_ids: ["unrelated"] }
+      }
+    ]);
+    expect(resolveAssignee(otherProject, "sub-a", "research", "project-a")).toBeNull();
+  });
+
+  it("rejects cyclic reporting and an executor acting as a manager", () => {
+    const members = roster();
+    members[1] = { ...members[1]!, manager_id: "sub-a" };
+    expect(() => createStarsOrg("stars-team", members)).toThrow("INVALID_ORG");
+    const current = createStarsOrg("stars-team", roster());
+    expect(() =>
+      changeStarsOrg(current, current.version, [
+        {
+          op: "update",
+          node: { ...roster()[3]!, manager_id: "alice" }
+        }
+      ])
+    ).toThrow("INVALID_ORG");
+  });
+
   it("rejects two accountable owners of the same project", () => {
     const invalid = roster();
     invalid.push(node("sub-c", "submanager", "chief", ["research"], ["project-a"]));
