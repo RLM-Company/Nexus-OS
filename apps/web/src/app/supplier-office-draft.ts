@@ -5,6 +5,8 @@ export type SupplierOfficeDraft = {
   sha256: string;
 };
 
+export type SupplierAttemptReceipt = { requestId: string; workId: string };
+
 export const SUPPLIER_OFFICE_FILE_LIMIT = 4;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const storeName = "documents";
@@ -73,22 +75,50 @@ export async function saveSupplierOfficeDraft(key: string, files: SupplierOffice
 export async function clearAcceptedSupplierOfficeDraft(key: string, files: SupplierOfficeDraft[]) {
   const db = await openDraftDatabase();
   try {
-    await new Promise<void>((resolve, reject) => {
+    return await new Promise<boolean>((resolve, reject) => {
       const tx = db.transaction(storeName, "readwrite");
-      tx.oncomplete = () => resolve();
+      let changed = false;
+      tx.oncomplete = () => resolve(changed);
       tx.onabort = () => reject(new Error("Не удалось удалить принятый черновик."));
       const store = tx.objectStore(storeName);
       const request = store.get(key);
       request.onsuccess = () => {
         const current = request.result as SupplierOfficeDraft[] | undefined;
-        if (
-          current?.length === files.length &&
-          current.every(
+        if (!current?.length) return;
+        changed =
+          current.length !== files.length ||
+          current.some(
             (file, index) =>
-              file.name === files[index]?.name && file.sha256 === files[index]?.sha256
-          )
-        )
-          store.delete(key);
+              file.name !== files[index]?.name || file.sha256 !== files[index]?.sha256
+          );
+        if (!changed) store.delete(key);
+      };
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function supplierAttemptReceipt(
+  key: string,
+  accepted?: SupplierAttemptReceipt,
+  previous?: string
+) {
+  const db = await openDraftDatabase();
+  try {
+    return await new Promise<SupplierAttemptReceipt | null>((resolve, reject) => {
+      const tx = db.transaction(storeName, accepted ? "readwrite" : "readonly");
+      let receipt: SupplierAttemptReceipt | null = null;
+      tx.oncomplete = () => resolve(receipt);
+      tx.onabort = () => reject(new Error("Квитанция черновика недоступна."));
+      const store = tx.objectStore(storeName);
+      const request = store.get("receipt:" + key);
+      request.onsuccess = () => {
+        receipt = (request.result as SupplierAttemptReceipt | undefined) ?? null;
+        if (accepted && (!receipt || receipt.requestId === previous)) {
+          receipt = accepted;
+          store.put(accepted, "receipt:" + key);
+        }
       };
     });
   } finally {
