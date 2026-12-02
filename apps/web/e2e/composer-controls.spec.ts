@@ -726,3 +726,41 @@ test("stops a disconnected audio session and resumes using the selected language
   expect(await page.evaluate(() => Reflect.get(window, "voiceRecognitionLanguage"))).toBe("en-US");
   expect(posts).toBe(1);
 });
+
+test("imports an owner recording into a meeting once and hides import after revoke", async ({
+  page
+}) => {
+  await page.setExtraHTTPHeaders({ "x-kosmora-e2e-chat-owner": "b" });
+  await page.goto("/");
+  const open = async () => {
+    await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
+    return page.getByRole("region", { name: "Тестовый созвон с агентом" });
+  };
+  let meeting = await open();
+  await meeting.getByRole("button", { name: "Начать тестовую встречу" }).click();
+  const importRecording = async () => {
+    const select = meeting.getByLabel("Запись из Studio");
+    const option = select.getByRole("option", { name: /Фикстура записи/ });
+    await expect(option).toHaveCount(1);
+    await select.selectOption((await option.getAttribute("value")) ?? "");
+    await meeting.getByLabel("Добавление этой записи согласовано").check();
+    await meeting.getByRole("button", { name: "Добавить к встрече" }).click();
+    await expect(meeting.getByText("Расшифровка добавлена.")).toBeVisible();
+  };
+  await meeting.getByText("Добавить готовую расшифровку", { exact: true }).click();
+  await importRecording();
+  const transcript = meeting.getByRole("list", { name: "Транскрипт встречи" });
+  await expect(transcript.getByText(/говорящий не установлен/)).toHaveCount(1);
+  await expect(transcript).toContainText("Фикстура записи: согласовано сверить смету.");
+  await expect(transcript).toContainText(/SHA-256 [a-f0-9]{64}/);
+  await importRecording();
+  await expect(transcript.getByText(/говорящий не установлен/)).toHaveCount(1);
+  await page.reload();
+  meeting = await open();
+  await expect(meeting.getByRole("list", { name: "Транскрипт встречи" })).toContainText(
+    "Фикстура записи"
+  );
+  await meeting.getByLabel("Расшифровывать", { exact: true }).click();
+  await expect(meeting.getByLabel("Расшифровывать", { exact: true })).not.toBeChecked();
+  await expect(meeting.getByText("Добавить готовую расшифровку", { exact: true })).toHaveCount(0);
+});
