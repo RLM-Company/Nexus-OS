@@ -1955,6 +1955,51 @@ test("switching projects asks before clearing an unsubmitted task without editor
   await expect(branch).toHaveValue("main");
 });
 
+test("keeps the active branch commit when the previous source tree arrives late", async ({
+  page
+}) => {
+  await scenario(page);
+  const oldRequested = Promise.withResolvers<void>();
+  const releaseOld = Promise.withResolvers<void>();
+  await page.route("**/code-agent/repository?**", async (route) => {
+    const branch = new URL(route.request().url()).searchParams.get("ref");
+    if (branch === "main") {
+      oldRequested.resolve();
+      await releaseOld.promise;
+    }
+    const current = branch === "feature/docs";
+    await route.fulfill({
+      json: {
+        kind: "tree",
+        repository: "RLM-Company/Nexus-OS",
+        base_sha: (current ? "b" : "a").repeat(40),
+        paths: [current ? "src/from-feature.js" : "src/from-main.js"],
+        total_count: 1,
+        next_page: null
+      }
+    });
+  });
+  await page.goto("/code-agent");
+  const source = page.getByRole("region", { name: "Исходники репозитория" });
+  const button = source.getByRole("button", { name: "Открыть дерево файлов" });
+  const previous = page.waitForResponse((response) =>
+    response.url().includes("/code-agent/repository?ref=main&")
+  );
+  await button.click();
+  await oldRequested.promise;
+  try {
+    await page.getByLabel("Базовая ветка", { exact: true }).fill("feature/docs");
+    await button.click();
+    await expect(source.getByText("b".repeat(40), { exact: true })).toBeVisible();
+    await expect(source.getByRole("button", { name: "src/from-feature.js" })).toBeVisible();
+  } finally {
+    releaseOld.resolve();
+  }
+  await previous;
+  await expect(source.getByRole("button", { name: "src/from-main.js" })).toHaveCount(0);
+  await expect(source.getByText("b".repeat(40), { exact: true })).toBeVisible();
+});
+
 test("replays the real temporary Git fixture from Koscode", async ({ page }) => {
   const fixture = process.env.KOSCODE_UI_FIXTURE;
   const project = process.env.KOSCODE_UI_PROJECT;
@@ -1987,9 +2032,30 @@ test("replays the real temporary Git fixture from Koscode", async ({ page }) => 
   await page
     .getByLabel("Задача", { exact: true })
     .fill("Исправь сложение и сохрани контрольный тест");
-  await page.getByLabel("Файлы для чтения", { exact: false }).fill("src/add.mjs\nsrc/add.test.mjs");
+  const sources = page.getByRole("region", { name: "Исходники репозитория" });
+  await sources.getByRole("button", { name: "Открыть дерево файлов" }).click();
+  await sources.getByLabel("Поиск по пути").fill("src/add");
+  await sources.getByRole("button", { name: "Найти файлы" }).click();
+  await expect(sources.getByText("Файлов в выборке: 2. Страница 1.")).toBeVisible();
+  for (const [file, text] of [
+    ["src/add.mjs", "a - b"],
+    ["src/add.test.mjs", "baseline sum must be five"]
+  ] as const) {
+    await sources.getByRole("button", { name: file, exact: true }).click();
+    await expect(sources.getByLabel("Содержимое файла")).toContainText(text);
+    await sources.getByRole("button", { name: "Добавить файл к задаче" }).click();
+  }
+  await expect(page.getByLabel("Файлы для чтения", { exact: false })).toHaveValue(
+    "src/add.mjs\nsrc/add.test.mjs"
+  );
   await page.getByRole("button", { name: "Предложить исправление", exact: true }).click();
   const review = page.getByRole("button", { name: "Сохранить выбранные изменения", exact: true });
+  await page.getByRole("checkbox", { name: "draft-note.md", exact: true }).uncheck();
+  const testEditor = page
+    .getByRole("article")
+    .filter({ has: page.getByRole("checkbox", { name: "src/add.test.mjs", exact: true }) })
+    .getByRole("textbox");
+  await testEditor.fill((await testEditor.inputValue()) + "// Reviewed in the Koscode editor.\n");
   await review.click();
   const checks = page.getByRole("region", { name: "Проверка и публикация" });
   await checks.getByRole("combobox", { name: "Проверка" }).selectOption("node-test");
