@@ -11,7 +11,7 @@ export function readMeetingStarsDraft(): MeetingStarsDraft | null {
     const raw = sessionStorage.getItem(meetingStarsDraftKey);
     if (!raw) return null;
     sessionStorage.removeItem(meetingStarsDraftKey);
-    const draft: Partial<MeetingStarsDraft> | null = JSON.parse(raw);
+    const draft = JSON.parse(raw) as Partial<MeetingStarsDraft> | null;
     if (
       !draft ||
       typeof draft.meetingId !== "string" ||
