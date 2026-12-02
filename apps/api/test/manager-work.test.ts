@@ -198,6 +198,71 @@ async function fixture(
 }
 
 describe("durable Manager work", () => {
+  it("reuses the chat handoff after a move and refuses a newly confidential source", async () => {
+    const f = await fixture();
+    const chats = new GeneralChatStore(f.database.sqlite);
+    const owner = "local-owner";
+    const app = buildApp({
+      config: f.config,
+      database: f.database,
+      projectStore: f.projects,
+      generalChatStore: chats,
+      managerWorkStore: f.store,
+      managerWorkCoordinator: f.coordinator
+    });
+    const source = chats.createChat("Подготовь таблицу", "work-source", owner, [], "work");
+    chats.cancelRun(source.run.id, owner);
+    const url = `/api/v1/chats/${source.chat.id}/messages/${source.userMessage.id}/work`;
+    const first = await app.inject({ method: "POST", url });
+    expect(first.statusCode).toBe(201);
+    const receipt = first.json<{ id: string; project_id: string }>();
+    expect(f.store.get(receipt.id, owner)?.chat_source).toMatchObject({
+      chat_id: source.chat.id,
+      message_id: source.userMessage.id
+    });
+    expect(chats.updateChat(source.chat.id, owner, { project_id: f.project.id })?.project_id).toBe(
+      f.project.id
+    );
+    const moved = await app.inject({ method: "POST", url });
+    expect(moved.statusCode).toBe(200);
+    expect(moved.json()).toEqual(receipt);
+    expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+    const pending = f.store.save({
+      ...f.store.get(receipt.id, owner)!,
+      status: "awaiting_approval",
+      stage: "draft",
+      plan: { ...defaultPlan, complexity: "simple" }
+    });
+    const planUrl = `/api/v1/projects/${receipt.project_id}/work/${receipt.id}/plan`;
+    const patch = {
+      version: pending.version,
+      instructions: "Write a one-page plan and cite the source"
+    };
+    const updated = await app.inject({ method: "PUT", url: planUrl, payload: patch });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json()).toMatchObject({
+      status: "awaiting_approval",
+      plan: { instructions: patch.instructions },
+      version: pending.version + 1
+    });
+    const repeated = await app.inject({ method: "PUT", url: planUrl, payload: patch });
+    expect(repeated.json()).toEqual(updated.json());
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: planUrl,
+          payload: { ...patch, instructions: "Stale plan" }
+        })
+      ).statusCode
+    ).toBe(409);
+    expect(f.calls).toEqual([]);
+    chats.updateChat(source.chat.id, owner, { confidential: true });
+    expect((await app.inject({ method: "POST", url })).statusCode).toBe(404);
+    expect(f.store.list(receipt.project_id, owner)).toHaveLength(1);
+    await app.close();
+  });
+
   it("creates the PDF register and version report as downloadable Work files", async () => {
     const f = await fixture();
     const app = buildApp({

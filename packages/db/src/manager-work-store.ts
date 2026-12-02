@@ -25,6 +25,12 @@ type VerifiedDriveMaterial = {
   attachment: ChatTextAttachment;
   assertCurrent: () => void;
 };
+type ChatWorkSnapshot = {
+  source: NonNullable<ManagerWork["chat_source"]>;
+  attachments: ChatTextAttachment[];
+  revision?: NonNullable<ManagerWork["revision_source"]>;
+  priorMaterials?: ManagerWork["materials"];
+};
 type WorkPrivacySnapshot = Readonly<{
   owner_id: string;
   work_epoch: number;
@@ -238,6 +244,17 @@ export class ManagerWorkStore {
       .get(projectId, ownerId, requestId) as { state_json: string } | undefined;
   }
 
+  findChatHandoff(ownerId: string, requestId: string): ManagerWork | null {
+    const row = this.sqlite
+      .prepare(
+        "SELECT w.state_json FROM manager_work w JOIN projects p ON p.id=w.project_id " +
+          "WHERE w.owner_id=? AND p.owner_id=? AND w.client_request_id=? " +
+          "AND json_extract(w.state_json,'$.chat_source.chat_id') IS NOT NULL"
+      )
+      .get(ownerId, ownerId, requestId) as { state_json: string } | undefined;
+    return row ? (JSON.parse(row.state_json) as ManagerWork) : null;
+  }
+
   create(
     projectId: string,
     ownerId: string,
@@ -246,7 +263,8 @@ export class ManagerWorkStore {
     dormant = false,
     dagBinding?: ManagerWork["dag_binding"],
     supplierHandoff?: ManagerWork["supplier_handoff"],
-    driveMaterial?: VerifiedDriveMaterial
+    driveMaterial?: VerifiedDriveMaterial,
+    chatSnapshot?: ChatWorkSnapshot
   ): ManagerWork | null {
     return this.transaction(() =>
       this.createAccepted(
@@ -257,7 +275,8 @@ export class ManagerWorkStore {
         dormant,
         dagBinding,
         supplierHandoff,
-        driveMaterial
+        driveMaterial,
+        chatSnapshot
       )
     );
   }
@@ -270,7 +289,8 @@ export class ManagerWorkStore {
     dormant: boolean,
     dagBinding?: ManagerWork["dag_binding"],
     supplierHandoff?: ManagerWork["supplier_handoff"],
-    driveMaterial?: VerifiedDriveMaterial
+    driveMaterial?: VerifiedDriveMaterial,
+    chatSnapshot?: ChatWorkSnapshot
   ): ManagerWork | null {
     this.assertWritable(ownerId);
     const mode = this.dag.projectMode(projectId, ownerId);
@@ -289,7 +309,9 @@ export class ManagerWorkStore {
       if (
         JSON.stringify(state.request) !== JSON.stringify(request) ||
         state.actor_id !== actorId ||
-        JSON.stringify(state.supplier_handoff) !== JSON.stringify(supplierHandoff)
+        JSON.stringify(state.supplier_handoff) !== JSON.stringify(supplierHandoff) ||
+        JSON.stringify(state.chat_source) !== JSON.stringify(chatSnapshot?.source) ||
+        JSON.stringify(state.revision_source) !== JSON.stringify(chatSnapshot?.revision)
       )
         throw new ManagerWorkConflict("IDEMPOTENCY_CONFLICT");
       return state;
@@ -319,7 +341,9 @@ export class ManagerWorkStore {
       .prepare("UPDATE projects SET status='ACTIVE' WHERE id=? AND owner_id=? AND status='DRAFT'")
       .run(projectId, ownerId);
     const at = new Date().toISOString();
-    const materials = new ProjectStore(this.sqlite).getMaterials(projectId, ownerId);
+    const materials = chatSnapshot?.revision
+      ? chatSnapshot.priorMaterials
+      : new ProjectStore(this.sqlite).getMaterials(projectId, ownerId);
     if (supplierHandoff && materials?.version !== supplierHandoff.materials_version)
       throw new ManagerWorkConflict("STALE_SUPPLIER_MATERIALS");
     const attachments = [...(materials?.attachments ?? [])];
@@ -330,6 +354,19 @@ export class ManagerWorkStore {
       if (!match) attachments.push(driveMaterial.attachment);
       if (!isValidChatAttachments(attachments))
         throw new ManagerWorkConflict("WORK_DRIVE_MATERIAL_LIMIT");
+    }
+    if (chatSnapshot) {
+      for (const file of chatSnapshot.attachments) {
+        const existing = attachments.find(({ name }) => name === file.name);
+        if (
+          existing &&
+          (existing.content !== file.content || existing.source_type !== file.source_type)
+        )
+          throw new ManagerWorkConflict("WORK_CHAT_MATERIAL_CONFLICT");
+        if (!existing) attachments.push(file);
+      }
+      if (!isValidChatAttachments(attachments))
+        throw new ManagerWorkConflict("WORK_CHAT_MATERIAL_LIMIT");
     }
     const rules =
       request.output_contract?.kind === "supplier_comparison"
@@ -351,6 +388,8 @@ export class ManagerWorkStore {
       ...(dagBinding ? { dag_binding: dagBinding } : {}),
       request,
       ...(supplierHandoff ? { supplier_handoff: supplierHandoff } : {}),
+      ...(chatSnapshot ? { chat_source: chatSnapshot.source } : {}),
+      ...(chatSnapshot?.revision ? { revision_source: chatSnapshot.revision } : {}),
       ...(rules.length ? { correction_rules: rules } : {}),
       ...(driveMaterial || materials?.instructions || attachments.length
         ? {

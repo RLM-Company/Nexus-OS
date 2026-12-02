@@ -283,6 +283,19 @@ export interface SupplierWorkEvidence {
   }[];
 }
 
+export interface ChatWorkSource {
+  chat_id: string;
+  message_id: string;
+  sha256: string;
+  files: { name: string; sha256: string }[];
+}
+
+export interface WorkResultRevisionSource {
+  work_id: string;
+  version: number;
+  files: { name: string; material_name: string; sha256: string }[];
+}
+
 export interface ManagerWork {
   id: string;
   project_id: string;
@@ -290,6 +303,8 @@ export interface ManagerWork {
   actor_id: string;
   request: CreateManagerWork;
   supplier_handoff?: SupplierWorkHandoff;
+  chat_source?: ChatWorkSource;
+  revision_source?: WorkResultRevisionSource;
   supplier_clarification?: { question: string; answer?: string };
   correction_rules?: WorkCorrectionRule[];
   materials?: {

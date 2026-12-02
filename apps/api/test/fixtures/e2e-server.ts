@@ -115,6 +115,27 @@ const stream = provider.stream.bind(provider);
 let supplierBatchRejected = false;
 MockProviderAdapter.prototype.stream = async function* (request, signal) {
   const prompt = [...request.messages].reverse().find((message) => message.role === "user");
+  if (
+    request.task_type === "manager_work_draft" &&
+    prompt?.content.includes("BIZ-CORE: добавь приёмку по будним дням") &&
+    prompt.content.includes("previous-result.md") &&
+    prompt.content.includes("# Kosmora mock")
+  ) {
+    yield {
+      type: "text.delta",
+      delta: JSON.stringify({
+        files: [{ name: "result.md", content: "# Поставка\nПриёмка проводится по будним дням.\n" }]
+      })
+    };
+    yield {
+      type: "response.completed",
+      provider: this.id,
+      model: this.modelId,
+      finishReason: "stop",
+      usage: { inputTokens: 110, outputTokens: 22 }
+    };
+    return;
+  }
   if (prompt?.content.includes("BIZ-013 сохранённые условия доставки")) {
     const input = prompt.content;
     const saved = /«[^»]+» \[S\d+\]/u.exec(input)?.[0];
