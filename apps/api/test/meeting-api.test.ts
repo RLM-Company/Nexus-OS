@@ -1,11 +1,15 @@
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IdentityContext } from "@cosmora/contracts";
 import { MeetingStore, openDatabase, runMigrations } from "@cosmora/db";
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerMeetingRoutes } from "../src/meeting-routes.js";
+import { MediaService, type MediaAdapter } from "../src/media/media-service.js";
+import { registerMediaRoutes } from "../src/media/media-routes.js";
+import { pcmWav } from "./fixtures/media.js";
 
 const apps: FastifyInstance[] = [];
 const dbs: Array<ReturnType<typeof openDatabase>> = [];
@@ -23,7 +27,7 @@ const identity: IdentityContext = {
   session_id: "test",
   authenticated_at: "2026-11-28T00:00:00.000Z"
 } as IdentityContext;
-const setup = async (persistent = false) => {
+const setup = async (persistent = false, media?: MediaService) => {
   let path = ":memory:";
   if (persistent) {
     const folder = mkdtempSync(join(tmpdir(), "meetings-"));
@@ -38,8 +42,13 @@ const setup = async (persistent = false) => {
   registerMeetingRoutes({
     app,
     store: new MeetingStore(db.sqlite),
-    identityFor: () => identity
+    media,
+    identityFor: (request) =>
+      request.headers["x-fixture-owner"] === "other"
+        ? { ...identity, owner_id: "other", actor_id: "other" }
+        : identity
   });
+  if (media) registerMediaRoutes(app, media, () => identity);
   return { app, path };
 };
 const post = (app: FastifyInstance, url: string, body: unknown) =>
@@ -61,6 +70,90 @@ describe("meeting HTTP lifecycle", () => {
     { id: "agent", role: "agent", capabilities: ["listen", "transcribe"] },
     { id: "tester", role: "human", capabilities: ["listen", "write"] }
   ];
+  it("imports only an acknowledged owner recording, preserves provenance, and refuses after revocation", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "meeting-media-"));
+    folders.push(directory);
+    const audio = pcmWav();
+    const text = "Согласовано передать смету к пятнице.";
+    const adapter: MediaAdapter = {
+      generateImage: () => Promise.reject(Error("Not used")),
+      speak: () => Promise.reject(Error("Not used")),
+      transcribe: () => Promise.resolve(text)
+    };
+    const noop = () => Promise.resolve();
+    const media = new MediaService({
+      directory,
+      paidEnabled: true,
+      adapter,
+      ownerBudget: { reserve: noop, reconcile: noop, uncertain: noop }
+    });
+    try {
+      const { app } = await setup(false, media);
+      const create = await post(app, "/api/v1/meetings", {
+        client_request_id: randomUUID(),
+        title: "Тест записи",
+        participants
+      });
+      expect(create.statusCode, create.body).toBe(201);
+      const id = create.json<{ id: string }>().id;
+      const route = "/api/v1/meetings/" + id;
+      const submitted = await app.inject({
+        method: "POST",
+        url: "/api/v1/media/transcriptions",
+        headers: { "x-kosmora-media-consent": "explicit", "idempotency-key": randomUUID() },
+        payload: {
+          mime: "audio/wav",
+          audio_base64: audio.toString("base64"),
+          explicit_paid_consent: true
+        }
+      });
+      expect(submitted.statusCode, submitted.body).toBe(202);
+      const { id: job } = submitted.json<{ id: string }>();
+      await vi.waitFor(() => expect(media.get(job, "a")?.status).toBe("done"));
+      const input = { expected_version: 1, job_id: job, confirmed: true };
+      expect(
+        (await post(app, route + "/transcriptions", { ...input, confirmed: false })).statusCode
+      ).toBe(400);
+      expect(
+        (await post(app, route + "/transcriptions", { ...input, job_id: randomUUID() })).statusCode
+      ).toBe(404);
+      const foreign = await app.inject({
+        method: "POST",
+        url: route + "/transcriptions",
+        headers: { "x-fixture-owner": "other" },
+        payload: input
+      });
+      expect(foreign.statusCode).toBe(404);
+      const saved = await post(app, route + "/transcriptions", input);
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(saved.json()).toMatchObject({
+        version: 2,
+        transcript: [
+          {
+            participant_id: "agent",
+            capability: "transcribe",
+            text,
+            recording: { job_id: job, sha256: createHash("sha256").update(audio).digest("hex") }
+          }
+        ]
+      });
+      expect((await post(app, route + "/transcriptions", input)).json()).toEqual(saved.json());
+      const revoke = await post(app, route + "/events", {
+        expected_version: 2,
+        type: "revoke",
+        participant_id: "agent",
+        capability: "transcribe"
+      });
+      expect(revoke.statusCode).toBe(200);
+      expect(
+        (await post(app, route + "/transcriptions", { ...input, expected_version: 3 })).statusCode
+      ).toBe(403);
+      expect((await app.inject({ url: route })).json()).toEqual(revoke.json());
+    } finally {
+      media.stop();
+    }
+  });
+
   type State = {
     version: number;
     status: string;
