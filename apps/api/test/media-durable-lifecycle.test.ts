@@ -63,7 +63,7 @@ const adapter = {
     extension: "png" as const
   }),
   speak: async () => ({
-    bytes: Buffer.from("ID3-example"),
+    bytes: readFileSync(new URL("./fixtures/studio-effect.mp3", import.meta.url)),
     mime: "audio/mpeg" as const,
     extension: "mp3" as const
   }),
@@ -224,7 +224,7 @@ describe("durable media jobs, ownerBudget, privacy without provider spending", (
   });
   it.each(["staged", "renamed", "corrupt", "revoked", "cancelled"] as const)(
     "recovers a verified output across the %s commit boundary without another dispatch",
-    async (boundary) => {
+    (boundary) => {
       const dir = directory();
       const store = new MediaFileStore(dir);
       const id = store.create("alice", "image", {
@@ -280,7 +280,7 @@ describe("durable media jobs, ownerBudget, privacy without provider spending", (
         expect(service.asset(id, "bob")).toBeNull();
         expect(generateImage).not.toHaveBeenCalled();
       } finally {
-        await service.stop();
+        service.stop();
       }
     }
   );

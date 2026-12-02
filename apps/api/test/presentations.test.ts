@@ -96,6 +96,21 @@ describe("presentations", () => {
       const saved = await send("PUT", `/api/v1/presentations/${deck.id}`, a, edit);
       expect(saved.statusCode).toBe(200);
       expect(saved.json<{ version: number }>().version).toBe(2);
+      const forgedVisual = {
+        kind: "image",
+        mime: "image/png",
+        alt: "Fixture",
+        data_base64:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+        sha256: "0".repeat(64)
+      };
+      const mismatched = await send("PUT", `/api/v1/presentations/${deck.id}`, a, {
+        ...edit,
+        version: 2,
+        slides: [{ ...edit.slides[0], layout: "content", visual: forgedVisual }]
+      });
+      expect(mismatched.statusCode).toBe(400);
+      expect(store.get("owner-a", deck.id).version).toBe(2);
       expect((await send("PUT", `/api/v1/presentations/${deck.id}`, a, edit)).statusCode).toBe(409);
       expect(
         (

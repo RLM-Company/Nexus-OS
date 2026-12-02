@@ -12,6 +12,8 @@ import {
 import { isAbsolute, join } from "node:path";
 import {
   sniffMediaBinary,
+  estimateWavDurationSeconds,
+  estimateMp3DurationSeconds,
   isCreativeMp3,
   MAX_STUDIO_VIDEO_BYTES,
   type MediaAssetExtension,
@@ -199,7 +201,8 @@ export class MediaFileStore {
             this.interrupted.push(cloneJob(recovered));
             recovered.status = authorized ? "failed" : "cancelled";
             recovered.error_code =
-              recovered.execution_phase === "dispatch_started"
+              recovered.execution_phase === "dispatch_started" &&
+              recovered.provider !== "local-ffmpeg"
                 ? "DISPATCH_OUTCOME_UNKNOWN"
                 : recovered.execution_phase === "result_verified"
                   ? "corrupt_response"
@@ -358,6 +361,28 @@ export class MediaFileStore {
     return this.get(id, ownerId);
   }
 
+  resumeInterruptedAssembly(id: string, ownerId: string): MediaJob | null {
+    const job = this.get(id, ownerId);
+    if (
+      job?.status !== "failed" ||
+      job.error_code !== "INTERRUPTED" ||
+      job.kind !== "video" ||
+      job.provider !== "local-ffmpeg" ||
+      job.budget_state !== "none" ||
+      job.parameters?.assembly !== true
+    )
+      return null;
+    const next = {
+      ...job,
+      status: "queued" as const,
+      error_code: null,
+      updated_at: new Date().toISOString()
+    };
+    delete next.execution_phase;
+    this.save(next);
+    return cloneJob(next);
+  }
+
   complete(
     id: string,
     ownerId: string,
@@ -383,6 +408,14 @@ export class MediaFileStore {
     ) {
       throw new Error("MEDIA_TYPE_MISMATCH");
     }
+    const duration =
+      binary.mime === "audio/wav"
+        ? estimateWavDurationSeconds(binary.bytes)
+        : binary.mime === "audio/mpeg"
+          ? estimateMp3DurationSeconds(binary.bytes)
+          : null;
+    if ((binary.mime === "audio/wav" || binary.mime === "audio/mpeg") && duration === null)
+      throw new Error("CORRUPT_MEDIA_BINARY");
     const sniffed = sniffMediaBinary(binary.bytes);
     if (!sniffed || sniffed.mime !== binary.mime || sniffed.extension !== binary.extension) {
       throw new Error("CORRUPT_MEDIA_BINARY");
@@ -404,6 +437,7 @@ export class MediaFileStore {
         execution_phase: "result_verified",
         updated_at: new Date().toISOString(),
         budget_state: budgetState,
+        ...(duration !== null ? { duration_seconds: duration } : {}),
         ...(usage ? { usage } : {}),
         asset: {
           id,

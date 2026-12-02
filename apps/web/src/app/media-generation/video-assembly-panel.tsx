@@ -92,6 +92,10 @@ export function VideoAssemblyPanel({
       job.parameters?.storyboard_version === board.version &&
       JSON.stringify(job.parameters.clip_job_ids) === JSON.stringify(clipIds)
   );
+  const resumable =
+    matching?.status === "failed" && matching.error_code === "INTERRUPTED"
+      ? matching.client_request_id
+      : undefined;
   const available =
     historyReadable && clips.length >= 2 && clips.length <= maxClips && clipIds.every(Boolean);
 
@@ -108,12 +112,15 @@ export function VideoAssemblyPanel({
     setNotice(undefined);
     let requestId: string | undefined;
     try {
-      const payload = JSON.stringify([board.version, clipIds, matching?.id ?? null]);
-      const digest = new Uint8Array(
-        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload))
-      );
-      requestId =
-        "assembly-" + Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+      if (resumable) requestId = resumable;
+      else {
+        const payload = JSON.stringify([board.version, clipIds, matching?.id ?? null]);
+        const digest = new Uint8Array(
+          await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload))
+        );
+        requestId =
+          "assembly-" + Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+      }
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-kosmora-media-consent": "explicit" },
@@ -204,7 +211,11 @@ export function VideoAssemblyPanel({
             disabled={!available || busy || Boolean(active)}
             onClick={() => void assemble()}
           >
-            {matching?.status === "done" ? "Открыть MP4" : "Собрать MP4"}
+            {matching?.status === "done"
+              ? "Открыть MP4"
+              : resumable
+                ? "Продолжить сборку MP4"
+                : "Собрать MP4"}
           </button>
         </>
       )}

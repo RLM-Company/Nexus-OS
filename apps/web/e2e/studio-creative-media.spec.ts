@@ -158,6 +158,7 @@ test("assembles accepted scene clips and reopens the downloadable MP4 after an i
   const olderResult = { ...oldResult, id: "8daedeb4-5c0d-4324-8eed-1d3c36c8b3f8" };
   let posts = 0;
   let showDisappearingClip = true;
+  let interrupted = false;
   let requestId: string;
   await page.route("**/api/v1/media/capabilities", (route) =>
     route.fulfill({
@@ -188,6 +189,9 @@ test("assembles accepted scene clips and reopens the downloadable MP4 after an i
               {
                 ...rows[0],
                 id: resultId,
+                status: interrupted ? "failed" : "done",
+                error_code: interrupted ? "INTERRUPTED" : null,
+                asset: interrupted ? null : rows[0]?.asset,
                 client_request_id: requestId,
                 parameters: { assembly: true, storyboard_version: version, clip_job_ids: clipIds }
               },
@@ -204,10 +208,14 @@ test("assembles accepted scene clips and reopens the downloadable MP4 after an i
     expect(route.request().postDataJSON()).toEqual({
       storyboard_version: version,
       clip_job_ids: clipIds,
-      client_request_id: expect.stringMatching(/^assembly-[0-9a-f]{64}$/)
+      client_request_id: interrupted ? requestId : expect.stringMatching(/^assembly-[0-9a-f]{64}$/)
     });
     requestId = (route.request().postDataJSON() as { client_request_id: string }).client_request_id;
     posts++;
+    if (interrupted) {
+      interrupted = false;
+      return route.fulfill({ status: 202, json: { id: resultId } });
+    }
     await route.abort("failed");
   });
   await page.route(`**/api/v1/media/assets/${resultId}**`, (route) =>
@@ -249,4 +257,10 @@ test("assembles accepted scene clips and reopens the downloadable MP4 after an i
   expect(await readFile(await (await downloading).path())).toEqual(bytes);
   await panel.getByRole("button", { name: "Открыть MP4" }).click();
   expect(posts).toBe(1);
+  interrupted = true;
+  await page.reload();
+  await panel.getByRole("button", { name: "Продолжить сборку MP4" }).click();
+  await expect(panel.getByText("MP4 готов", { exact: true })).toBeVisible();
+  expect(posts).toBe(2);
+  await expect(panel.getByLabel("Версия сборки").locator("option")).toHaveCount(3);
 });

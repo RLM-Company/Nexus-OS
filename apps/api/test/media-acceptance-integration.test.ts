@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/require-await -- Async deterministic media and budget fixtures. */
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
@@ -390,6 +390,41 @@ describe("reviewed Gemini media integration", () => {
     }
   });
 
+  it("refuses empty and header-only speech, and records the duration of stored PCM WAV", async () => {
+    const wave = pcmWav(0.25);
+    const mpeg2 = Buffer.alloc(192);
+    for (const offset of [0, 96]) mpeg2.set([0xff, 0xf3, 0x44, 0xc0], offset);
+    const speak = vi
+      .fn()
+      .mockResolvedValueOnce({ bytes: Buffer.alloc(0), mime: "audio/wav", extension: "wav" })
+      .mockResolvedValueOnce({ bytes: wave.subarray(0, 44), mime: "audio/wav", extension: "wav" })
+      .mockResolvedValueOnce({
+        bytes: Buffer.from("ID3-prefix"),
+        mime: "audio/mpeg",
+        extension: "mp3"
+      })
+      .mockResolvedValueOnce({ bytes: wave, mime: "audio/wav", extension: "wav" })
+      .mockResolvedValueOnce({ bytes: mpeg2, mime: "audio/mpeg", extension: "mp3" });
+    const service = create({ adapter: { ...fixture, speak } });
+    for (const format of ["wav", "wav", "mp3"] as const) {
+      const job = service.enqueue("alice", "speech", "fixture", true, { format });
+      expect(await settle(service, job.id)).toMatchObject({ status: "failed", asset: null });
+    }
+    const job = service.enqueue("alice", "speech", "fixture", true, { format: "wav" });
+    expect(await settle(service, job.id)).toMatchObject({ status: "done", duration_seconds: 0.25 });
+    expect(service.asset(job.id, "alice")?.bytes).toEqual(wave);
+    const low = service.enqueue("alice", "speech", "lower sample rate", true, { format: "mp3" });
+    expect(await settle(service, low.id)).toMatchObject({
+      status: "done",
+      duration_seconds: 0.048
+    });
+    const out = process.env.KOSMORA_STUDIO_PROOF_DIR;
+    if (out) {
+      mkdirSync(out, { recursive: true });
+      writeFileSync(join(out, "synthetic-speech.wav"), wave);
+    }
+  });
+
   it("uses the exact saved PNG as the first masked reference and preserves both versions across restart", async () => {
     const source = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
@@ -476,6 +511,25 @@ describe("reviewed Gemini media integration", () => {
       expect(reloaded.asset(originalId, "alice")?.bytes).toEqual(source);
       expect(reloaded.asset(editedId, "alice")?.bytes).toEqual(edited);
       expect(reloaded.asset(editedId, "bob")).toBeNull();
+      const out = process.env.KOSMORA_STUDIO_PROOF_DIR;
+      if (out) {
+        mkdirSync(out, { recursive: true });
+        writeFileSync(join(out, "original.png"), reloaded.asset(originalId, "alice")!.bytes);
+        writeFileSync(join(out, "edited.png"), reloaded.asset(editedId, "alice")!.bytes);
+        writeFileSync(join(out, "mask.png"), Buffer.from(mask, "base64"));
+        writeFileSync(
+          join(out, "image-jobs.json"),
+          JSON.stringify(
+            {
+              original: reloaded.get(originalId, "alice"),
+              edited: reloaded.get(editedId, "alice"),
+              edit_requests: fetchImpl.mock.calls.length - 1
+            },
+            null,
+            2
+          )
+        );
+      }
     } finally {
       await app.close();
     }
