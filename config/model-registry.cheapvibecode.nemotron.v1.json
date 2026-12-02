@@ -6,10 +6,7 @@
     {
       "provider_id": "mock",
       "model_id": "manager-b0.1",
-      "aliases": [
-        "manager",
-        "test"
-      ],
+      "aliases": ["manager", "test"],
       "protocol": "mock",
       "status": "active",
       "roles": [],
@@ -44,10 +41,7 @@
     {
       "provider_id": "cheapvibecode",
       "model_id": "nemotron-3.5-super-vl",
-      "aliases": [
-        "manager",
-        "nemotron-3.5-super-vl"
-      ],
+      "aliases": ["manager", "nemotron-3.5-super-vl"],
       "protocol": "openai-compatible",
       "status": "active",
       "roles": [],

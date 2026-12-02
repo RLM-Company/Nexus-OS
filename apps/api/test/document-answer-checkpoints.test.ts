@@ -491,7 +491,9 @@ it("continues a multi-format package after restart and exports the exact retaine
     let crashed: { saved: string; chunks: number };
     try {
       const [{ address }] = (await once(child, "message", {
-        signal: AbortSignal.timeout(6000)
+        // Only cold fixture startup needs extra headroom on Windows.
+        // The subsequent committed-batch and recovery deadlines stay unchanged.
+        signal: AbortSignal.timeout(process.platform === "win32" ? 30_000 : 6000)
       })) as [{ address: string }];
       const committed = once(child, "message", { signal: AbortSignal.timeout(6000) });
       const response = fetch(address + base + "/answers", {

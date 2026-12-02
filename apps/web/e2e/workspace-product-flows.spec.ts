@@ -169,6 +169,8 @@ test("opens and dismisses the owner menu and persists UI preferences", async ({ 
   const trigger = page.getByLabel("Аккаунт владельца", { exact: true });
   await trigger.click();
   await expect(page.getByRole("button", { name: "Аккаунт и настройки" })).toBeVisible();
+  // Escape must restore the trigger even when focus is inside the animated panel.
+  await page.getByRole("button", { name: "Аккаунт и настройки" }).focus();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Аккаунт и настройки" })).toBeHidden();
   await expect(trigger).toBeFocused();
