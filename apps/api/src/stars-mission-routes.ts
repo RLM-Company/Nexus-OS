@@ -201,6 +201,7 @@ export function registerStarsMissionRoutes({
         if (existing && existing.plan_digest === planDigest)
           return {
             delegation: existing,
+            mission_version: mission.version,
             graph: dag.get(existing.graph_id, owner, request.body.project_id),
             plan
           };
@@ -252,7 +253,10 @@ export function registerStarsMissionRoutes({
         }
       },
       (request, reply) => {
-        const owner = identityFor(request).owner_id;
+        const identity = identityFor(request);
+        const owner = identity.owner_id;
+        if (identity.actor_kind !== "owner" || identity.actor_id !== owner)
+          return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
         const mission = store.get(request.params.id, owner);
         if (!mission) return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
         const delegation = mission.delegation as
@@ -261,13 +265,20 @@ export function registerStarsMissionRoutes({
         if (mission.version !== request.body.expected_version)
           return reply.code(409).send({ error: "STALE_MISSION_VERSION" });
         try {
+          const current = dag.get(delegation.graph_id, owner, delegation.project_id);
+          if (!current) return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
+          if (current.execution) {
+            if (current.execution.max_model_requests !== request.body.max_model_requests)
+              return reply.code(409).send({ error: "STARS_PLAN_ALREADY_STARTED" });
+            return { graph: current, armed_version: current.version };
+          }
           const armed = dag.control(delegation.graph_id, owner, {
-            version: dag.get(delegation.graph_id, owner, delegation.project_id)!.version,
+            version: current.version,
             action: "run_plan",
             acknowledge_cost: true,
             max_model_requests: request.body.max_model_requests
           });
-          dag.advance();
+          dag.advance(delegation.graph_id);
           return {
             graph: dag.get(delegation.graph_id, owner, delegation.project_id),
             armed_version: armed.version
@@ -549,6 +560,57 @@ export function registerStarsMissionRoutes({
             node_id: node.id
           });
         }
+        return withExecution(mission, owner);
+      } catch (error) {
+        if (error instanceof WorkDagConflict || error instanceof ManagerWorkConflict)
+          return reply.code(409).send({ error: error.message });
+        throw error;
+      }
+    }
+  );
+
+  app.post<{
+    Params: { id: string };
+    Body: { expected_version: number; action: "pause" | "resume" | "cancel" };
+  }>(
+    base + "/:id/execution/control",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            expected_version: Type.Integer({ minimum: 1 }),
+            action: Type.Union([
+              Type.Literal("pause"),
+              Type.Literal("resume"),
+              Type.Literal("cancel")
+            ])
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const identity = identityFor(request);
+      const owner = identity.owner_id;
+      const mission = store.get(request.params.id, owner);
+      const run = (mission?.execution ?? mission?.delegation) as
+        { graph_id: string; project_id: string } | undefined;
+      if (!mission || !run || !dag?.owns(run.graph_id, owner, run.project_id))
+        return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
+      if (identity.actor_kind !== "owner" || identity.actor_id !== owner)
+        return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
+      try {
+        dag.controlMissionMode(
+          run.graph_id,
+          owner,
+          run.project_id,
+          request.body.expected_version,
+          request.body.action
+        );
+        if (request.body.action === "resume") dag.advance(run.graph_id);
         return withExecution(mission, owner);
       } catch (error) {
         if (error instanceof WorkDagConflict || error instanceof ManagerWorkConflict)

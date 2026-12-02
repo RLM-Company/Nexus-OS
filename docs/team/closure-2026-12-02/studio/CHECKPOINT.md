@@ -1,6 +1,6 @@
 # Studio · closure/studio
 
-- BASE_SHA `d7091870330e0f526416272a2b8eebfb18946d0c` (#762). Начальная база `f336edd77399734f5a85834005645722fe012582` (#759, включает #755).
+- BASE_SHA `845ff16cd56b2999ba7b6aee883000fd5f4a58f1` (#773). Начальная база `f336edd77399734f5a85834005645722fe012582` (#759, включает #755).
 - Первый проверенный HEAD_SHA `7003ccc3e7109233b9f10ae31f0fa77a6fda6fc2`. Точная голова обновлённой ветки указана в PR.
 - Ветка `closure/studio`.
 - [PR #766](https://github.com/RLM-Company/Nexus-OS/pull/766). MERGED_SHA фиксируется после зелёного CI точной головы и слияния.
@@ -44,6 +44,6 @@ KOSMORA_STUDIO_HTTP_IMAGE_FIXTURE=1 KOSMORA_E2E_PRODUCTION=1 \
 
 [Архив артефактов и журналов](https://chatgpt.com/library?file_id=libfile_9362c316bb9c8191ace8c82a494cfde1&account_id=personal), SHA-256 `e9d3fce305198eadf1295d6197fd55fba4751df3c6350e6a44527d0751cb61e7`.
 
-На первом HEAD общий CI остановился на тайм-ауте документальной фикстуры. Код фикстуры совпадает с main, изолированный повтор прошёл за 2,48 с. [Общий CI](https://github.com/RLM-Company/Nexus-OS/actions/runs/46966471893) · [дефект #771](https://github.com/RLM-Company/Nexus-OS/issues/771).
+Две головы получили тайм-аут документальной фикстуры в общем CI. На второй голове `12916dd80e706850993a7785357245114b2b8fea` локальные `pnpm check:core` (1431 API-тест, 1 пропущен) и 49 браузерных сценариев Studio прошли. Фикстура заняла 3,037 с. Общая база теперь включает #773, где запуск дочернего сервера вынесен за пределы измеряемого сценария. [Повтор общего CI до исправления](https://github.com/RLM-Company/Nexus-OS/actions/runs/46970130070) · [дефект #771](https://github.com/RLM-Company/Nexus-OS/issues/771).
 
 Следующий шаг · проверить CI обновлённой головы PR перед слиянием. Для живой проверки в разрешённой среде есть `scripts/media-live-acceptance.mjs`, лимит первого прогона `KOSMORA_MEDIA_LIVE_MAX_OPS=1`.

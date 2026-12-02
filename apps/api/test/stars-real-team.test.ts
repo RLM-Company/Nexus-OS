@@ -277,11 +277,53 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
 
     // Arm the plan and run each ready node through the real coordinator with
     // the local mock model (no paid calls).
-    const armed = await post(app, `/api/v1/stars/missions/${missionId}/delegation/execute`, {
-      expected_version: delegated.json().mission_version,
-      max_model_requests: 24
-    });
+    const executePath = `/api/v1/stars/missions/${missionId}/delegation/execute`;
+    const start = { expected_version: delegated.json().mission_version, max_model_requests: 24 };
+    const [armed, duplicate] = await Promise.all([
+      post(app, executePath, start),
+      post(app, executePath, start)
+    ]);
     expect(armed.statusCode, armed.body).toBe(200);
+    expect(duplicate.statusCode, duplicate.body).toBe(200);
+    expect(duplicate.json().graph).toEqual(armed.json().graph);
+    expect((await post(app, executePath, { ...start, max_model_requests: 25 })).statusCode).toBe(
+      409
+    );
+
+    const admitted = coordinator.dag.get(graphId, owner, projA)!;
+    const initialAttempt = admitted.nodes[0]!.attempts[0]!.work_id;
+    expect(admitted.nodes[0]!.attempts).toHaveLength(1);
+    const sibling = coordinator.dag.create(projA, owner, owner, {
+      client_request_id: "unrelated-plan",
+      title: "Отдельный план",
+      nodes: [{ id: "unrelated", title: "Отдельный шаг", goal: "Сохранить план", depends_on: [] }]
+    });
+    const beforePause = calls.length;
+    const control = `/api/v1/stars/missions/${missionId}/execution/control`;
+    const paused = await post(app, control, {
+      action: "pause",
+      expected_version: admitted.version
+    });
+    expect(paused.statusCode, paused.body).toBe(200);
+    expect(paused.json()).toMatchObject({ execution_status: { status: "paused" } });
+    expect(coordinator.dag.get(sibling.id, owner)?.mode).toBe("active");
+    const repeatedStart = await post(app, executePath, start);
+    expect(repeatedStart.json().graph.mode).toBe("paused");
+    await coordinator.execute(initialAttempt, owner);
+    expect(calls).toHaveLength(beforePause);
+    const stale = await post(app, control, {
+      action: "resume",
+      expected_version: admitted.version
+    });
+    expect(stale.statusCode, stale.body).toBe(409);
+    const resume = await post(app, control, {
+      action: "resume",
+      expected_version: paused.json().execution_status.version
+    });
+    expect(resume.statusCode, resume.body).toBe(200);
+    expect(
+      coordinator.dag.get(graphId, owner)?.nodes[0]!.attempts.map((item) => item.work_id)
+    ).toEqual([initialAttempt]);
     for (let wave = 0; wave < 8; wave++) {
       coordinator.dag.advance();
       const graph = coordinator.dag.get(graphId, owner, projA)!;
