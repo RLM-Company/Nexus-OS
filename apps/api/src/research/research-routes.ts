@@ -113,6 +113,7 @@ export function registerResearchRoutes(options: {
       synthesize: boolean;
       client_request_id?: string;
       parent_run_id?: string;
+      reuse_parent_evidence?: boolean;
     };
   }>(
     "/api/v1/research",
@@ -124,6 +125,7 @@ export function registerResearchRoutes(options: {
             question: Type.String({ minLength: 8, maxLength: 240 }),
             synthesize: Type.Boolean(),
             parent_run_id: Type.Optional(Type.String({ format: "uuid" })),
+            reuse_parent_evidence: Type.Optional(Type.Boolean()),
             client_request_id: Type.Optional(
               Type.String({ minLength: 1, maxLength: 128, pattern: "^[a-z0-9-]+$" })
             )
@@ -134,7 +136,15 @@ export function registerResearchRoutes(options: {
     },
     (request, reply) => {
       const { owner_id, actor_id } = identityFor(request);
-      const { project_id, synthesize, client_request_id, parent_run_id } = request.body;
+      const {
+        project_id,
+        synthesize,
+        client_request_id,
+        parent_run_id,
+        reuse_parent_evidence = false
+      } = request.body;
+      if (reuse_parent_evidence && !parent_run_id)
+        return reply.code(400).send({ error: { code: "RESEARCH_REFINEMENT_INVALID" } });
       if (!projects.getProject(project_id, owner_id))
         return reply.code(404).send({ error: { code: "PROJECT_NOT_FOUND" } });
       const question = request.body.question.trim();
@@ -145,7 +155,8 @@ export function registerResearchRoutes(options: {
       const replay = (previous: ResearchRun) =>
         previous.question === question &&
         previous.initial_model_requested === synthesize &&
-        previous.parent_run_id === parent_run_id
+        previous.parent_run_id === parent_run_id &&
+        Boolean(previous.reuse_parent_evidence) === reuse_parent_evidence
           ? reply.code(200).send(previous)
           : reply.code(409).send({
               error: {
@@ -209,7 +220,16 @@ export function registerResearchRoutes(options: {
         });
       let run: ResearchRun;
       try {
-        run = store.create(owner_id, actor_id, project_id, question, id, synthesize, parent_run_id);
+        run = store.create(
+          owner_id,
+          actor_id,
+          project_id,
+          question,
+          id,
+          synthesize,
+          parent_run_id,
+          reuse_parent_evidence
+        );
       } catch {
         if (client_request_id) {
           const previous = store.get(id, owner_id);

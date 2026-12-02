@@ -198,6 +198,23 @@ export class ResearchCoordinator {
       } else cb(run);
     });
   }
+  private reusableSource(run: ResearchRun, url: string): ResearchSource | undefined {
+    if (!run.reuse_parent_evidence || !run.parent_run_id) return;
+    const parent = this.store.get(run.parent_run_id, run.owner_id);
+    if (parent?.project_id !== run.project_id || parent.status !== "completed") return;
+    const saved = parent.sources.find((source) => source.url === url && source.status === "read");
+    if (!saved?.content_digest) return;
+    const oldNumbers = new Set(parent.question.match(/\p{N}+/gu) ?? []);
+    const addedNumbers = (run.question.match(/\p{N}+/gu) ?? []).filter(
+      (value) => !oldNumbers.has(value)
+    );
+    const passages = researchPassages(saved.passages.join("\n"), run.question).filter((quote) => {
+      const numbers = quote.match(/\p{N}+/gu) ?? [];
+      return addedNumbers.every((value) => numbers.includes(value));
+    });
+    if (!passages.length) return;
+    return { ...saved, passages, reused_from_run_id: parent.id };
+  }
   private async work(id: string, owner: string, outer: AbortSignal): Promise<void> {
     const deadline = this.clock() + RESEARCH_LIMITS.maxRunMilliseconds;
     const timed = AbortSignal.any([outer, AbortSignal.timeout(RESEARCH_LIMITS.maxRunMilliseconds)]);
@@ -211,6 +228,10 @@ export class ResearchCoordinator {
     if (!run || run.status === "paused") return;
     if (!run.candidates.length) {
       try {
+        const searching = this.activeUpdate(id, owner, ["searching"], (state) => {
+          if (state.activity) state.activity.searches++;
+        });
+        if (searching?.status !== "searching") return;
         const result = await this.search.search(run.question, timed);
         if (timed.aborted || this.clock() >= deadline) throw new Error("TIME_BUDGET");
         const excluded = this.excludedSourceIds(run);
@@ -249,8 +270,39 @@ export class ResearchCoordinator {
         return;
       }
       const candidate = run.candidates[run.next_index]!;
+      const sourceId = createHash("sha256").update(candidate.url).digest("hex");
+      if (this.excludedSourceIds(run).has(sourceId)) {
+        run = this.activeUpdate(id, owner, ["reading"], (state) => {
+          state.next_index++;
+        });
+        if (run?.status !== "reading") return;
+        continue;
+      }
+      const reused = this.reusableSource(run, candidate.url);
+      if (reused) {
+        const duplicateIndex = run.sources.findIndex(
+          (source) => source.status === "read" && source.content_digest === reused.content_digest
+        );
+        run = this.activeUpdate(id, owner, ["reading"], (state) => {
+          state.sources.push(
+            duplicateIndex >= 0
+              ? {
+                  ...reused,
+                  status: "duplicate",
+                  passages: [],
+                  duplicate_of: `S${duplicateIndex + 1}`
+                }
+              : reused
+          );
+          state.next_index++;
+          if (state.activity) state.activity.reused++;
+        });
+        if (run?.status !== "reading") return;
+        continue;
+      }
       const started = this.activeUpdate(id, owner, ["reading"], (state) => {
         state.stage = `Чтение ${state.next_index + 1} из ${state.candidates.length}`;
+        if (state.activity) state.activity.read_attempts++;
       });
       if (!started || started.status !== "reading") return;
       let status: ResearchSource["status"] = "unavailable";
@@ -309,7 +361,7 @@ export class ResearchCoordinator {
       run = this.activeUpdate(id, owner, ["reading"], (state) => {
         state.sources.push({
           ...candidate,
-          project_source_id: createHash("sha256").update(candidate.url).digest("hex"),
+          project_source_id: sourceId,
           status,
           passages,
           checked_at: new Date().toISOString(),
@@ -372,6 +424,7 @@ export class ResearchCoordinator {
       const result = await this.synthesis.run(modelInput, modelRunId, timed, (stage, usage) => {
         const state = this.activeUpdate(id, owner, ["synthesizing"], (value) => {
           value.stage = stage;
+          if (usage === "reserved" && value.activity) value.activity.model_dispatches++;
           if (value.model) value.model.usage_state = usage;
         });
         if (!state || state.status !== "synthesizing") this.active.get(id)?.abort();

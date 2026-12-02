@@ -59,7 +59,8 @@ export class ResearchStore {
     question: string,
     id: string = randomUUID(),
     modelRequested?: boolean,
-    parentRunId?: string
+    parentRunId?: string,
+    reuseParentEvidence = false
   ): ResearchRun {
     if (this.isFenced(ownerId)) throw Error("RESEARCH_OWNER_QUIESCED");
     const count = this.sqlite
@@ -74,6 +75,8 @@ export class ResearchStore {
       project_id: projectId,
       question,
       ...(parentRunId ? { parent_run_id: parentRunId } : {}),
+      ...(reuseParentEvidence ? { reuse_parent_evidence: true } : {}),
+      activity: { searches: 0, read_attempts: 0, reused: 0, model_dispatches: 0 },
       status: "queued",
       stage: "В очереди",
       candidates: [],
