@@ -84,6 +84,7 @@ function fixture(t, options = {}) {
       };
       web.capturePage = async () => {
         captures++;
+        await web.captureHook?.();
         return {
           getSize: () => ({ width: 960 }),
           resize() {
@@ -1388,4 +1389,112 @@ test("tab receipts preserve every tab ID with bounded, explicitly incomplete lon
   );
   assert.equal(bounded.tabs.length, 8);
   assert.ok(Buffer.byteLength(JSON.stringify(bounded), "utf8") <= 16000);
+});
+
+for (const returnToOriginal of [false, true]) {
+  test(`rejects a DOM observation after switching tabs (return: ${returnToOriginal})`, async (t) => {
+    const f = fixture(t),
+      signal = new AbortController().signal;
+    const first = await f.engine.open("https://example.test/first");
+    const second = await f.engine.open("https://example.test/second");
+    await f.engine.activate(first.id);
+
+    let entered, release;
+    const started = new Promise((resolve) => (entered = resolve));
+    const gate = new Promise((resolve) => (release = resolve));
+    f.setHook(async (method, args, web) => {
+      if (
+        web === f.views[0].webContents &&
+        method === "Runtime.callFunctionOn" &&
+        args.functionDeclaration === documentCode.capture
+      ) {
+        entered();
+        await gate;
+      }
+    });
+
+    const old = f.engine.observe(signal);
+    const rejected = assert.rejects(old, /BROWSER_STALE/);
+    try {
+      await started;
+      await f.engine.activate(second.id);
+      if (returnToOriginal) await f.engine.activate(first.id);
+    } finally {
+      release();
+    }
+    await rejected;
+    f.setHook(null);
+    const fresh = await f.engine.observe(signal);
+    assert.equal(fresh.browser.tab_id, returnToOriginal ? first.id : second.id);
+    assert.equal(f.engine.isCurrent(fresh), true);
+  });
+}
+
+test("rejects a screenshot if the selected tab changes while capture is pending", async (t) => {
+  const f = fixture(t),
+    signal = new AbortController().signal;
+  const first = await f.engine.open("https://example.test/first");
+  const second = await f.engine.open("https://example.test/second");
+  await f.engine.activate(first.id);
+  const before = await f.engine.observe(signal);
+  await f.engine.execute({ kind: "browser_screenshot" }, before, signal);
+
+  let entered, release;
+  const started = new Promise((resolve) => (entered = resolve));
+  const gate = new Promise((resolve) => (release = resolve));
+  f.views[0].webContents.captureHook = async () => {
+    entered();
+    await gate;
+  };
+  const rejected = assert.rejects(f.engine.observe(signal), /BROWSER_STALE/);
+  try {
+    await started;
+    await f.engine.activate(second.id);
+  } finally {
+    release();
+  }
+  await rejected;
+  const fresh = await f.engine.observe(signal);
+  assert.equal(fresh.browser.tab_id, second.id);
+  assert.equal(fresh.image_jpeg_base64, undefined);
+});
+
+test("a background renderer crash frees its view without interrupting another tab", async (t) => {
+  const f = fixture(t),
+    signal = new AbortController().signal;
+  const broken = await f.engine.open("https://example.test/offline");
+  const active = await f.engine.open("https://example.test/active");
+  const before = await f.engine.observe(signal);
+  const oldWeb = f.views[0].webContents;
+
+  oldWeb.emit("render-process-gone");
+  assert.equal(oldWeb.isDestroyed(), true);
+  assert.equal(f.engine.state().liveTabs, 1);
+  assert.equal(f.engine.state().active, active.id);
+  assert.equal(f.engine.state().tabs.find((tab) => tab.id === broken.id).loaded, false);
+  assert.equal(f.takeovers, 0);
+  assert.equal(f.engine.isCurrent(before), true);
+  const result = await f.engine.execute({ kind: "browser_tabs" }, before, signal);
+  assert.equal(result.tabs.find((tab) => tab.id === broken.id).loaded, false);
+});
+
+test("reload after a foreground renderer crash creates a fresh view with the same tab ID", async (t) => {
+  const f = fixture(t),
+    signal = new AbortController().signal;
+  const tab = await f.engine.open("https://example.test/active");
+  const before = await f.engine.observe(signal);
+
+  f.views[0].webContents.emit("render-process-gone");
+  assert.equal(f.takeovers, 1);
+  assert.equal(f.engine.isCurrent(before), false);
+  assert.equal(f.engine.state().liveTabs, 0);
+  assert.match(f.engine.state().tabs[0].error, /Вкладка остановлена/);
+  await f.engine.manual("reload");
+  const fresh = await f.engine.observe(signal);
+  assert.equal(fresh.browser.tab_id, tab.id);
+  assert.notEqual(fresh.observation_id, before.observation_id);
+  assert.equal(f.engine.state().liveTabs, 1);
+  assert.equal(f.views.length, 2);
+  assert.equal(f.calls.filter(({ method }) => method === "loadURL").length, 2);
+  assert.equal(f.calls.some(({ method }) => method.startsWith("Input.")), false);
 });

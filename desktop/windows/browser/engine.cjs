@@ -42,6 +42,7 @@ function createBrowserEngine({
   const revoked = new WeakSet();
   let screenQueue = Promise.resolve();
   let handover = 0;
+  let activation = 0;
   let dispatch = null;
   let viewQueue = Promise.resolve();
   let active = null,
@@ -75,7 +76,7 @@ function createBrowserEngine({
   function invalidate(tab) {
     tab.version++;
     tab.world = null;
-    last = null;
+    if (last?.tab === tab.id) last = null;
   }
   function takeControl() {
     handover++;
@@ -122,11 +123,11 @@ function createBrowserEngine({
   }
   function detach(tab) {
     if (!tab.view) return;
-    window.contentView.removeChildView(tab.view);
-    if (!tab.view.webContents.isDestroyed())
-      tab.view.webContents.close({ waitForBeforeUnload: false });
+    const view = tab.view;
     tab.view = null;
     invalidate(tab);
+    window.contentView.removeChildView(view);
+    if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false });
   }
   async function send(web, method, args) {
     let timer;
@@ -151,11 +152,18 @@ function createBrowserEngine({
     const web = tab.view.webContents;
     if (!web.debugger.isAttached()) web.debugger.attach("1.3");
     if (!tab.world) {
+      const version = tab.version;
+      const assertRenderer = () => {
+        if (tab.view?.webContents !== web || tab.version !== version || web.isDestroyed())
+          throw Error("BROWSER_STALE");
+      };
       const { frameTree } = await send(web, "Page.getFrameTree");
+      assertRenderer();
       const { executionContextId } = await send(web, "Page.createIsolatedWorld", {
         frameId: frameTree.frame.id,
         worldName: "koswork-browser-observer"
       });
+      assertRenderer();
       tab.world = executionContextId;
     }
     return web;
@@ -380,10 +388,13 @@ function createBrowserEngine({
         ]).popup({ window });
       });
     listen("render-process-gone", () => {
+      if (tab.id === active || dispatch?.tabId === tab.id) takeControl();
+      ownership.forget(tab.id);
+      tab.searchAbort?.abort();
+      intents.delete(tab.id);
+      detach(tab);
       tab.error = "Вкладка остановлена. Её можно перезагрузить.";
       tab.dirty = true;
-      invalidate(tab);
-      takeControl();
       emit();
     });
     listen("will-prevent-unload", () => {
@@ -401,8 +412,7 @@ function createBrowserEngine({
     const tab = tabs.get(id);
     if (!tab) throw Error("BROWSER_STALE");
     if (tab.view?.webContents.isDestroyed()) {
-      window.contentView.removeChildView(tab.view);
-      tab.view = null;
+      detach(tab);
     }
     if (!tab.view && (tab.url !== HOME || tab.search)) {
       await room();
@@ -439,6 +449,7 @@ function createBrowserEngine({
     live();
     if (signal?.aborted || tabs.get(id) !== tab) throw Error("BROWSER_STALE");
     if (active && tabs.get(active)?.view) tabs.get(active).view.setVisible(false);
+    if (active !== id) activation++;
     active = id;
     last = null;
     tab.touched = now();
@@ -583,9 +594,24 @@ function createBrowserEngine({
     live();
     if (signal.aborted) throw Error("COMPUTER_SESSION_STOPPED");
     const tab = tabs.get(active) || (await open());
-    if (tab.view?.webContents.isLoading()) await delay(200, undefined, { signal });
+    const view = tab.view;
+    const selection = activation;
+    if (view?.webContents.isLoading()) await delay(200, undefined, { signal });
     const id = randomUUID(),
       version = tab.version;
+    const assertObservedTab = () => {
+      if (
+        signal.aborted ||
+        stopped ||
+        active !== tab.id ||
+        activation !== selection ||
+        tab.version !== version ||
+        tab.view !== view ||
+        view?.webContents.isDestroyed()
+      )
+        throw Error("BROWSER_STALE");
+    };
+    assertObservedTab();
     const doc =
       tab.url === HOME && !tab.search
         ? {
@@ -597,7 +623,7 @@ function createBrowserEngine({
           }
         : await evaluate(tab, documentCode.capture, [id]);
     if (tab.search) doc.url = HOME;
-    if (signal.aborted || version !== tab.version) throw Error("BROWSER_STALE");
+    assertObservedTab();
     tab.dirty ||= doc.dirty;
     if (doc.text.length > 6000) doc.truncated = true;
     doc.text = unicodePrefix(doc.text, 6000);
@@ -660,7 +686,6 @@ function createBrowserEngine({
       }
       doc.text = best;
     }
-    last = { id, tab: active, version, document: doc };
     const size = bounds(),
       observation = {
         observation_id: id,
@@ -674,10 +699,12 @@ function createBrowserEngine({
       wantImage = false;
       if (!tab.view) throw Error("BROWSER_ELEMENT_UNAVAILABLE");
       const image = await tab.view.webContents.capturePage();
+      assertObservedTab();
       const jpeg = image.resize({ width: Math.min(1100, image.getSize().width) }).toJPEG(60);
       if (jpeg.length > 1000000) throw Error("BROWSER_IMAGE_TOO_LARGE");
       observation.image_jpeg_base64 = jpeg.toString("base64");
     }
+    last = { id, tab: tab.id, version, document: doc };
     return observation;
   }
   function approvalKey(action, observation) {
@@ -1262,9 +1289,12 @@ function createBrowserEngine({
     manual(command) {
       live();
       const tab = tabs.get(active);
-      if (!tab?.view) return;
-      const web = tab.view.webContents;
+      if (!tab) return;
       if (command === "reload" && tab.search) return search(tab.search.query);
+      if (command === "reload" && (!tab.view || tab.view.webContents.isDestroyed()))
+        return activate(tab.id);
+      if (!tab.view) return;
+      const web = tab.view.webContents;
       tab.searchAbort?.abort();
       invalidate(tab);
       if (command === "back" && web.navigationHistory.canGoBack()) web.navigationHistory.goBack();
