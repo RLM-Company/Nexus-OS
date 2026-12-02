@@ -67,6 +67,7 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
     refreshes = 0,
     token = "synthetic-token";
   let readbackUnavailable = false;
+  let otherLabel = false;
   let authorized = true;
   const request = vi.fn<typeof fetch>(async (url, init) => {
     await Promise.resolve();
@@ -118,7 +119,10 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
     if (readbackUnavailable && writes) return Response.json({}, { status: 503 });
     return Response.json(
       service === "gmail"
-        ? { id: "item_123", labelIds: value ? ["STARRED"] : [] }
+        ? {
+            id: "item_123",
+            labelIds: [...(value ? ["STARRED"] : []), ...(otherLabel ? ["INBOX"] : [])]
+          }
         : {
             id: "item_123",
             etag: `"v${revision}"`,
@@ -183,6 +187,10 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
     root,
     writesPath,
     counts: () => ({ writes, reads, refreshes }),
+    changeProviderRevision() {
+      otherLabel = !otherLabel;
+      revision++;
+    },
     revokeAtProvider() {
       authorized = false;
     },
@@ -345,6 +353,40 @@ it.each(["gmail", "google-calendar"] as const)(
     expect(reverse).toMatchObject({ status: "preview", previous_value: true });
     expect((await f.action(reverse)).json()).toMatchObject({ status: "completed" });
     expect(f.counts().writes).toBe(2);
+  }
+);
+
+it.each(["gmail", "google-calendar"] as const)(
+  "persists a %s preview conflict and requires a newly reviewed revision",
+  async (service) => {
+    const f = await fixture(service);
+    expect((await f.connect()).statusCode).toBe(200);
+    const requestId = randomUUID();
+    const reviewed = (await f.preview(true, requestId)).json<WriteReceipt>();
+    f.changeProviderRevision();
+    const conflict = await f.action(reviewed);
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json()).toEqual({ error: { code: "SERVICE_PREVIEW_STALE" } });
+    expect(f.counts()).toMatchObject({ writes: 0, reads: 2 });
+    await f.restart();
+    expect((await f.journal()).json()).toMatchObject({
+      operations: [
+        { operation_id: reviewed.operation_id, status: "preview", reason: "SERVICE_PREVIEW_STALE" }
+      ]
+    });
+    expect((await f.action(reviewed)).statusCode).toBe(409);
+    expect(f.counts()).toMatchObject({ writes: 0, reads: 2 });
+    const refreshed = (await f.preview(true, requestId)).json<WriteReceipt>();
+    expect(refreshed).toMatchObject({
+      operation_id: reviewed.operation_id,
+      argument_version: reviewed.argument_version + 1,
+      reason: null
+    });
+    expect((await f.action(reviewed)).statusCode).toBe(409);
+    const result = await f.action(refreshed);
+    expect(result.json()).toMatchObject({ status: "completed", readback: { value: true } });
+    expect((await f.action(refreshed)).json()).toEqual(result.json());
+    expect(f.counts()).toMatchObject({ writes: 1, reads: 5 });
   }
 );
 
