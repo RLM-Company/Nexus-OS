@@ -12,7 +12,13 @@ export type StoredMeeting = {
     role: string;
     capabilities: string[];
   }>;
-  transcript: Array<{ participant_id: string; capability: string; text: string; at: string }>;
+  transcript: Array<{
+    participant_id: string;
+    capability: string;
+    text: string;
+    at: string;
+    recording?: { job_id: string; sha256: string };
+  }>;
   tasks: Array<{ from: string; text: string; at: string }>;
   minutes: Array<{ at: string; kind: string; text: string }>;
   version: number;
