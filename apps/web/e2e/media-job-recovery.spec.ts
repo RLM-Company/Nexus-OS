@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
@@ -425,11 +426,13 @@ test("edits a saved PNG with a mask and compares both versions after reload", as
       source_job_id?: string;
       references?: unknown;
       mask_base64?: string;
+      source_sha256?: string;
       explicit_paid_consent?: boolean;
       client_request_id: string;
     };
     expect(body.source_job_id).toBe(jobId);
     expect(body.mask_base64).toBe(mask);
+    expect(body.source_sha256).toBe(createHash("sha256").update(red).digest("hex"));
     expect(body.explicit_paid_consent).toBe(true);
     expect(body.references).toBeUndefined();
     revised = {
@@ -582,6 +585,7 @@ test("Studio sends the original mask only with the matching PNG and explicit con
     };
     expect(body).toMatchObject({
       mask_base64: b64,
+      source_sha256: createHash("sha256").update(png).digest("hex"),
       explicit_paid_consent: true,
       references: [{ kind: "image", media_type: "image/png", data_base64: b64 }]
     });

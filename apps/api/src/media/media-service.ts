@@ -115,6 +115,7 @@ export interface MediaOptions {
 export interface EnqueueImageRequest extends ImageGenerationParametersInput {
   readonly source_job_id?: string | undefined;
   readonly mask_base64?: string | undefined;
+  readonly source_sha256?: string | undefined;
   readonly client_request_id?: string | undefined;
 }
 
@@ -172,7 +173,6 @@ export class MediaService {
   private readonly executionTimeoutMs: number;
 
   constructor(options: MediaOptions = {}) {
-    this.store = options.directory ? new MediaFileStore(options.directory) : null;
     this.creativeAudio = options.creativeAudio;
     this.video = options.video;
     this.videoAssembler = options.videoAssembler;
@@ -193,6 +193,15 @@ export class MediaService {
       (options.apiKey ? new OpenAIMediaAdapter(options.apiKey, fetch, options.baseUrl) : undefined);
     this.emergencyStopped = options.emergencyStopped ?? (() => false);
     this.ownerActive = options.ownerActive ?? (() => true);
+    this.store = options.directory
+      ? new MediaFileStore(options.directory, (ownerId) => {
+          try {
+            return !this.emergencyStopped() && this.ownerActive(ownerId);
+          } catch {
+            return false;
+          }
+        })
+      : null;
     this.budget = options.ownerBudget;
     this.executionTimeoutMs = options.executionTimeoutMs ?? DEFAULT_MAX_MS;
     if (
@@ -618,7 +627,13 @@ export class MediaService {
 
     if (kind === "image") {
       if (trimmed.length > 2000) throw new MediaCapabilityError("PROMPT_TOO_LONG");
-      const encodedMask = (requestOptions as EnqueueImageRequest).mask_base64;
+      const { mask_base64: encodedMask, source_sha256: expectedSourceHash } =
+        requestOptions as EnqueueImageRequest;
+      if (
+        expectedSourceHash !== undefined &&
+        (!encodedMask || !/^[a-f0-9]{64}$/u.test(expectedSourceHash))
+      )
+        throw new Error("IMAGE_MASK_INVALID");
       let mask: Buffer | undefined;
       if (encodedMask !== undefined) {
         if (!this.imageMaskCapability().ready) throw new Error("IMAGE_MASK_UNAVAILABLE");
@@ -636,6 +651,10 @@ export class MediaService {
           throw new Error("IMAGE_MASK_INVALID");
       }
       const maskDigest = mask && sha256Hex(mask);
+      const referenceSourceHash =
+        mask && !source ? sha256Hex(Buffer.from(inputs[0]!.data_base64, "base64")) : undefined;
+      if (referenceSourceHash && expectedSourceHash && expectedSourceHash !== referenceSourceHash)
+        throw new Error("IMAGE_SOURCE_CHANGED");
       const validated = validateImageParameters(route, requestOptions);
       const fingerprint = sha256Hex(
         JSON.stringify({
@@ -648,6 +667,7 @@ export class MediaService {
           count: validated.count,
           ...(source ? { source_job_id: source } : {}),
           ...(maskDigest ? { mask_sha256: maskDigest } : {}),
+          ...(expectedSourceHash ? { source_sha256: expectedSourceHash } : {}),
           references: inputs.map((reference) => ({
             mime: reference.media_type,
             sha256: sha256Hex(Buffer.from(reference.data_base64, "base64"))
@@ -657,6 +677,7 @@ export class MediaService {
       const parameters = {
         ...(source ? { source_job_id: source } : {}),
         ...(maskDigest ? { mask_sha256: maskDigest } : {}),
+        ...(referenceSourceHash ? { source_sha256: referenceSourceHash } : {}),
         prompt_sha256: sha256Hex(trimmed),
         prompt_length: trimmed.length,
         size: validated.size,
@@ -701,7 +722,12 @@ export class MediaService {
                 throw new Error("IMAGE_REFERENCES_INVALID");
               if (mask && (asset.mime !== "image/png" || !imageMaskMatches(mask, asset.bytes)))
                 throw new Error("IMAGE_MASK_INVALID");
-              if (mask) Object.assign(parameters, { source_sha256: sha256Hex(asset.bytes) });
+              if (mask) {
+                const sourceHash = sha256Hex(asset.bytes);
+                if (expectedSourceHash && sourceHash !== expectedSourceHash)
+                  throw new Error("IMAGE_SOURCE_CHANGED");
+                Object.assign(parameters, { source_sha256: sourceHash });
+              }
               const reference: ChatImageAttachment = {
                 kind: "image",
                 name: `source.${asset.extension}`,
@@ -944,7 +970,7 @@ export class MediaService {
         controller.signal.aborted ||
         this.closedOwners.has(job.owner_id) ||
         !isOwnerActive() ||
-        !transition(job.id, job.owner_id, "running")
+        !transition(job.id, job.owner_id, "running", null, "dispatch_started")
       ) {
         transition(job.id, job.owner_id, "cancelled");
         return;

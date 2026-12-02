@@ -43,7 +43,12 @@ const mapMediaRouteError = (reply: FastifyReply, error: unknown, fallbackCode: s
   if (code === "MEDIA_SOURCE_NOT_FOUND" || code === "STORYBOARD_SCENE_NOT_FOUND")
     return bad(reply, 404, code);
   if (code === "CONSENT_REQUIRED") return bad(reply, 403, code);
-  if (code === "MEDIA_BUSY" || code === "IDEMPOTENCY_CONFLICT" || code === "STORYBOARD_CONFLICT")
+  if (
+    code === "MEDIA_BUSY" ||
+    code === "IDEMPOTENCY_CONFLICT" ||
+    code === "STORYBOARD_CONFLICT" ||
+    code === "IMAGE_SOURCE_CHANGED"
+  )
     return bad(reply, 409, code);
   if (
     code === "MEDIA_LIMIT" ||
@@ -129,7 +134,8 @@ export function registerMediaRoutes(
 
   const storyboardError = (reply: FastifyReply, error: unknown) => {
     const code = error instanceof Error ? error.message : "";
-    if (code === "STORYBOARD_CONFLICT") return bad(reply, 409, code);
+    if (code === "STORYBOARD_CONFLICT" || code === "IMAGE_SOURCE_CHANGED")
+      return bad(reply, 409, code);
     if (code === "STORYBOARD_LIMIT") return bad(reply, 409, code);
     if (code === "STORYBOARD_SCENE_NOT_FOUND") return bad(reply, 404, code);
     return bad(reply, 503, "STORYBOARD_UNAVAILABLE");
@@ -308,6 +314,7 @@ export function registerMediaRoutes(
           {
             prompt: Type.String({ minLength: 1, maxLength: 2000 }),
             mask_base64: Type.Optional(Type.String({ minLength: 1, maxLength: 2_000_000 })),
+            source_sha256: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
             references: Type.Optional(Type.Array(ChatImageAttachmentSchema, { maxItems: 2 })),
             source_job_id: Type.Optional(Type.String({ format: "uuid" })),
             explicit_paid_consent: Type.Boolean(),
@@ -332,6 +339,7 @@ export function registerMediaRoutes(
       const body = request.body as {
         prompt: string;
         mask_base64?: string;
+        source_sha256?: string;
         references?: ChatImageAttachment[];
         source_job_id?: string;
         explicit_paid_consent: boolean;
@@ -359,6 +367,7 @@ export function registerMediaRoutes(
             client_request_id: extractHeaderRequestId(request),
             source_job_id: body.source_job_id,
             mask_base64: body.mask_base64,
+            source_sha256: body.source_sha256,
             size: body.size,
             resolution: body.resolution,
             aspect_ratio: body.aspect_ratio,

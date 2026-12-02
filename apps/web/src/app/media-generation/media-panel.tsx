@@ -69,6 +69,8 @@ export const mediaErrorName = (code: string | null) =>
       timeout:
         "Истекло время ожидания провайдера. Исход операции может быть неизвестен: повтор автоматически не выполняется.",
       INTERRUPTED: "Сервис был перезапущен. Задача прервана и не запускается повторно.",
+      DISPATCH_OUTCOME_UNKNOWN:
+        "Сервис был перезапущен после отправки. Исход запроса неизвестен, автоматического повтора нет.",
       invalid_key: "Провайдер не принял учётные данные.",
       insufficient_funds: "У провайдера недостаточно средств или квоты.",
       rate_limit: "Провайдер ограничил частоту запросов.",
@@ -81,6 +83,7 @@ export const mediaErrorName = (code: string | null) =>
       IDEMPOTENCY_CONFLICT:
         "Для этого идентификатора запуска изменены описание или параметры. Новый платный запрос не выполнен.",
       IMAGE_MASK_INVALID: "Маска должна быть корректным PNG с альфа-каналом того же размера.",
+      IMAGE_SOURCE_CHANGED: "Исходный PNG изменился. Выберите исходник и маску заново.",
       IMAGE_MASK_UNAVAILABLE: "Провайдер не подтвердил поддержку масок.",
       MEDIA_SOURCE_NOT_FOUND: "Исходное изображение удалено или недоступно.",
       STORYBOARD_SCENE_NOT_FOUND: "Версия сцены недоступна.",
@@ -191,6 +194,7 @@ type MediaStart =
       options?: ImageRequestOptions | undefined;
       sourceId?: string | undefined;
       maskBase64?: string | undefined;
+      maskSourceHash?: string | undefined;
     }
   | {
       kind: "speech";
@@ -381,7 +385,9 @@ export function useMediaJob(recoveryKind?: Exclude<MediaJob["kind"], "transcript
                   client_request_id: requestId,
                   ...(options ?? {}),
                   ...(operation.sourceId ? { source_job_id: operation.sourceId } : {}),
-                  ...(operation.maskBase64 ? { mask_base64: operation.maskBase64 } : {}),
+                  ...(operation.maskBase64
+                    ? { mask_base64: operation.maskBase64, source_sha256: operation.maskSourceHash }
+                    : {}),
                   ...(operation.references.length ? { references: operation.references } : {})
                 }
               : {
@@ -496,6 +502,7 @@ export function MediaGenerationPanel({
   onUseResult,
   sourceId,
   maskBase64,
+  maskSourceHash,
   onRestoreParameters,
   capabilities,
   options
@@ -506,6 +513,7 @@ export function MediaGenerationPanel({
   onUseResult?: (item: MediaJob) => void;
   sourceId?: string | undefined;
   maskBase64?: string | undefined;
+  maskSourceHash?: string | undefined;
   onRestoreParameters?: (options: ImageRequestOptions) => void;
   capabilities: MediaCapabilities["capabilities"] | null;
   options: ImageRequestOptions | null;
@@ -655,7 +663,8 @@ export function MediaGenerationPanel({
               references,
               options: options ?? undefined,
               sourceId,
-              maskBase64
+              maskBase64,
+              maskSourceHash
             });
           }}
         >

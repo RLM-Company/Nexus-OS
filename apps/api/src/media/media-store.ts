@@ -22,6 +22,7 @@ import { canonicalUsage, type CanonicalMediaUsage, type MediaKind } from "./medi
 
 export type MediaJobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 export type MediaJobKind = MediaKind;
+type MediaExecutionPhase = "dispatch_started" | "result_verified" | "published";
 
 const ALLOWED_ASSET_MIMES: readonly MediaAssetMime[] = [
   "image/png",
@@ -62,6 +63,7 @@ export type MediaJob = {
   created_at: string;
   updated_at: string;
   error_code: string | null;
+  execution_phase?: MediaExecutionPhase;
   budget_state: "none" | "reserved" | "reconciled" | "uncertain";
   transcript: string | null;
   language?: string | null;
@@ -111,6 +113,8 @@ const isJob = (value: unknown): value is MediaJob => {
     typeof item.created_at === "string" &&
     typeof item.updated_at === "string" &&
     (item.error_code === null || typeof item.error_code === "string") &&
+    (item.execution_phase === undefined ||
+      ["dispatch_started", "result_verified", "published"].includes(item.execution_phase)) &&
     (item.transcript === undefined ||
       item.transcript === null ||
       (typeof item.transcript === "string" && item.transcript.length <= 20_000)) &&
@@ -162,7 +166,10 @@ export class MediaFileStore {
   private readonly jobs = new Map<string, MediaJob>();
   private readonly interrupted: MediaJob[] = [];
 
-  constructor(readonly directory: string) {
+  constructor(
+    readonly directory: string,
+    canRecover: (ownerId: string) => boolean = () => true
+  ) {
     if (!isAbsolute(directory)) throw new Error("MEDIA_DIRECTORY_NOT_ABSOLUTE");
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     if (lstatSync(directory).isSymbolicLink()) throw new Error("MEDIA_DIRECTORY_SYMLINK");
@@ -179,9 +186,26 @@ export class MediaFileStore {
           transcript: job.transcript ?? null
         };
         if (recovered.status === "queued" || recovered.status === "running") {
-          this.interrupted.push(cloneJob(recovered));
-          recovered.status = "failed";
-          recovered.error_code = "INTERRUPTED";
+          const authorized = canRecover(recovered.owner_id);
+          if (
+            recovered.status === "running" &&
+            recovered.execution_phase === "result_verified" &&
+            authorized &&
+            this.recoverVerifiedAsset(recovered)
+          ) {
+            recovered.status = "done";
+            recovered.execution_phase = "published";
+          } else {
+            this.interrupted.push(cloneJob(recovered));
+            recovered.status = authorized ? "failed" : "cancelled";
+            recovered.error_code =
+              recovered.execution_phase === "dispatch_started"
+                ? "DISPATCH_OUTCOME_UNKNOWN"
+                : recovered.execution_phase === "result_verified"
+                  ? "corrupt_response"
+                  : "INTERRUPTED";
+            recovered.asset = null;
+          }
           recovered.updated_at = new Date().toISOString();
           this.save(recovered);
         }
@@ -198,6 +222,10 @@ export class MediaFileStore {
         unlinkSync(path);
         continue;
       }
+      if (/^[a-f0-9-]{36}\.(png|jpg|webp|gif|mp3|wav|ogg|mp4)\.verified$/i.test(name)) {
+        unlinkSync(path);
+        continue;
+      }
       const match = /^([a-f0-9-]{36})\.(png|jpg|webp|gif|mp3|wav|ogg|mp4)$/i.exec(name);
       if (match) {
         const job = this.jobs.get(match[1]!);
@@ -206,6 +234,23 @@ export class MediaFileStore {
         }
       }
     }
+  }
+
+  private recoverVerifiedAsset(job: MediaJob): boolean {
+    const asset = job.asset;
+    if (
+      !asset?.sha256 ||
+      asset.id !== job.id ||
+      asset.owner_id !== job.owner_id ||
+      asset.source_operation_id !== job.id
+    )
+      return false;
+    const path = join(this.directory, `${job.id}.${asset.extension}`);
+    if (this.readAssetFile(job, path)) return true;
+    const staged = path + ".verified";
+    if (!this.readAssetFile(job, staged)) return false;
+    renameSync(staged, path);
+    return true;
   }
 
   recovered(): MediaJob[] {
@@ -296,13 +341,20 @@ export class MediaFileStore {
     id: string,
     ownerId: string,
     status: MediaJobStatus,
-    errorCode: string | null = null
+    errorCode: string | null = null,
+    phase?: "dispatch_started"
   ): MediaJob | null {
     const job = this.get(id, ownerId);
     if (!job || ["done", "failed", "cancelled"].includes(job.status)) return null;
     if (status === "running" && job.status !== "queued") return null;
     if (status === "done") return null; // done requires atomic asset/transcript commit
-    this.save({ ...job, status, error_code: errorCode, updated_at: new Date().toISOString() });
+    this.save({
+      ...job,
+      status,
+      error_code: errorCode,
+      ...(phase ? { execution_phase: phase } : {}),
+      updated_at: new Date().toISOString()
+    });
     return this.get(id, ownerId);
   }
 
@@ -337,6 +389,7 @@ export class MediaFileStore {
     }
     const path = join(this.directory, `${id}.${binary.extension}`);
     const temp = join(this.directory, `${id}.${randomUUID()}.asset-tmp`);
+    const staged = path + ".verified";
     try {
       writeFileSync(temp, binary.bytes, { mode: 0o600, flag: "wx" });
       // Re-verify active ownership and running status right before committing the file.
@@ -344,11 +397,11 @@ export class MediaFileStore {
       if (!current || current.owner_id !== ownerId || current.status !== "running") {
         return null;
       }
-      renameSync(temp, path);
+      renameSync(temp, staged);
       const usage = canonicalUsage(binary.usage);
-      this.save({
+      const verified: MediaJob = {
         ...current,
-        status: "done",
+        execution_phase: "result_verified",
         updated_at: new Date().toISOString(),
         budget_state: budgetState,
         ...(usage ? { usage } : {}),
@@ -361,10 +414,14 @@ export class MediaFileStore {
           bytes: binary.bytes.length,
           sha256: sha256(binary.bytes)
         }
-      });
+      };
+      this.save(verified);
+      renameSync(staged, path);
+      this.save({ ...verified, status: "done", execution_phase: "published" });
       return this.get(id, ownerId);
     } finally {
       if (existsSync(temp)) unlinkSync(temp);
+      if (existsSync(staged)) unlinkSync(staged);
       if (this.get(id, ownerId)?.status !== "done" && existsSync(path)) unlinkSync(path);
     }
   }
@@ -383,6 +440,7 @@ export class MediaFileStore {
     this.save({
       ...job,
       status: "done",
+      execution_phase: "published",
       updated_at: new Date().toISOString(),
       transcript: text,
       ...(details.language !== undefined ? { language: details.language } : {}),
@@ -398,8 +456,14 @@ export class MediaFileStore {
   asset(id: string, ownerId: string): { bytes: Buffer; mime: string; extension: string } | null {
     const job = this.get(id, ownerId);
     if (job?.status !== "done" || !job.asset) return null;
+    const path = join(this.directory, `${id}.${job.asset.extension}`);
+    const bytes = this.readAssetFile(job, path);
+    return bytes ? { bytes, mime: job.asset.mime, extension: job.asset.extension } : null;
+  }
+
+  private readAssetFile(job: MediaJob, path: string): Buffer | null {
+    if (!job.asset) return null;
     try {
-      const path = join(this.directory, `${id}.${job.asset.extension}`);
       const info = lstatSync(path);
       if (!info.isFile() || info.size !== job.asset.bytes || info.size > maxAssetBytes(job.kind))
         return null;
@@ -418,7 +482,7 @@ export class MediaFileStore {
       ) {
         return null;
       }
-      return { bytes, mime: job.asset.mime, extension: job.asset.extension };
+      return bytes;
     } catch {
       return null;
     }
