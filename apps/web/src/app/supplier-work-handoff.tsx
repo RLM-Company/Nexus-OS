@@ -12,21 +12,6 @@ type Materials = {
 };
 type Source = { id: string; content: string; attachments?: ChatAttachment[] };
 type ProjectChoice = { id: string; title: string };
-type OfficeInput = NonNullable<CreateSupplierWorkHandoff["office_documents"]>[number];
-type SelectedOfficeFile = OfficeInput & { sha256: string };
-
-async function readOfficeFile(file: File): Promise<SelectedOfficeFile> {
-  const raw = await file.arrayBuffer();
-  const digest = await crypto.subtle.digest("SHA-256", raw);
-  const sha256 = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0")
-  ).join("");
-  const bytes = new Uint8Array(raw);
-  const chunks: string[] = [];
-  for (let offset = 0; offset < bytes.length; offset += 8192)
-    chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + 8192)));
-  return { name: file.name, bytes: btoa(chunks.join("")), sha256 };
-}
 type Attempt = { signature: string; id: string };
 type StoredHandoff = {
   project?: string | null;
@@ -134,8 +119,6 @@ export function SupplierWorkHandoff({
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [readingOffice, setReadingOffice] = useState(false);
-  const [officeFiles, setOfficeFiles] = useState<SelectedOfficeFile[]>([]);
   const lock = useRef(false);
   const newProject = useRef(initial.project ?? null);
   const [attempt, setAttempt] = useState(initial.request ?? null);
@@ -189,7 +172,7 @@ export function SupplierWorkHandoff({
   const excludedAttachments = (message.attachments ?? []).filter(
     (_, index) => !indexes.includes(index)
   );
-  const hasInput = indexes.length > 0 || officeFiles.length > 0 || /^\s*\{/.test(message.content);
+  const hasInput = indexes.length > 0 || /^\s*\{/.test(message.content);
   const selection = (version: number) => ({
     chat_id: chatId,
     message_id: message.id,
@@ -197,11 +180,7 @@ export function SupplierWorkHandoff({
     materials_version: version
   });
   const signature = (destination: string, version: number) =>
-    JSON.stringify([
-      destination,
-      selection(version),
-      ...(officeFiles.length ? [officeFiles.map(({ name, sha256 }) => ({ name, sha256 }))] : [])
-    ]);
+    JSON.stringify([destination, selection(version)]);
   const priorVersion = attemptedVersion(attempt);
   const retryVersion = (destination: string) =>
     priorVersion !== undefined && attempt?.signature === signature(destination, priorVersion)
@@ -228,34 +207,8 @@ export function SupplierWorkHandoff({
       // The current view keeps its selection and retry identity.
     }
   };
-  const selectOfficeFiles = async (files: File[]) => {
-    setOfficeFiles([]);
-    setError("");
-    if (!files.length) return;
-    if (
-      files.length > 4 ||
-      files.some(
-        (file) =>
-          !/\.(docx|xlsx)$/i.test(file.name) ||
-          file.name.length > 160 ||
-          file.size === 0 ||
-          file.size > 2 * 1024 * 1024
-      )
-    ) {
-      setError("Выберите до четырёх файлов DOCX или XLSX, каждый до 2 МиБ.");
-      return;
-    }
-    setReadingOffice(true);
-    try {
-      setOfficeFiles(await Promise.all(files.map(readOfficeFile)));
-    } catch {
-      setError("Не удалось прочитать оригиналы Office и вычислить их SHA-256.");
-    } finally {
-      setReadingOffice(false);
-    }
-  };
   const submit = async () => {
-    if (lock.current || readingOffice || disabled || !preview || !hasInput) return;
+    if (lock.current || disabled || !preview || !hasInput) return;
     const controller = new AbortController();
     submission.current = controller;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]);
@@ -291,10 +244,7 @@ export function SupplierWorkHandoff({
       remember(projectId, indexes, outgoing);
       const body: CreateSupplierWorkHandoff = {
         ...selection(version),
-        client_request_id: outgoing.id,
-        ...(officeFiles.length
-          ? { office_documents: officeFiles.map(({ name, bytes }) => ({ name, bytes })) }
-          : {})
+        client_request_id: outgoing.id
       };
       const response = await fetch(
         "/api/v1/projects/" + encodeURIComponent(destination) + "/work/supplier-handoff",
@@ -314,15 +264,6 @@ export function SupplierWorkHandoff({
         setRevision((current) => current + 1);
         throw Error(
           "Материалы проекта изменились. Проверьте обновлённые инструкции перед повторным переносом."
-        );
-      }
-      if (work.error === "INVALID_SUPPLIER_DOCUMENT" || work.error === "SUPPLIER_DOCUMENT_LIMIT") {
-        setAttempt(null);
-        remember(projectId, indexes, null);
-        throw Error(
-          work.error === "SUPPLIER_DOCUMENT_LIMIT"
-            ? "Оригиналы превышают допустимый размер обработки."
-            : "Не удалось извлечь требования и предложения. Проверьте шаблон и содержимое DOCX/XLSX."
         );
       }
       if (work.error === "INVALID_SUPPLIER_SOURCE") {
@@ -436,36 +377,6 @@ export function SupplierWorkHandoff({
               ))}
           </ul>
         )}
-        <label className="proposal-history">
-          Оригиналы DOCX и XLSX
-          <input
-            type="file"
-            accept=".docx,.xlsx"
-            multiple
-            disabled={busy || readingOffice}
-            onChange={(event) => {
-              const files = Array.from(event.currentTarget.files ?? []);
-              event.currentTarget.value = "";
-              if (files.length) void selectOfficeFiles(files);
-            }}
-          />
-        </label>
-        {readingOffice && <p role="status">Читаем офисные оригиналы…</p>}
-        {officeFiles.length > 0 && (
-          <>
-            <ul aria-label="Выбранные оригиналы Office">
-              {officeFiles.map((file, index) => (
-                <li key={index}>
-                  {file.name} ·{" "}
-                  <code style={{ overflowWrap: "anywhere" }}>SHA-256 {file.sha256}</code>
-                </li>
-              ))}
-            </ul>
-            <button type="button" disabled={busy} onClick={() => setOfficeFiles([])}>
-              Убрать оригиналы Office
-            </button>
-          </>
-        )}
         {excludedAttachments.length > 0 && (
           <p>Вложения вне расчёта — {excludedAttachments.map((file) => file.name).join(", ")}.</p>
         )}
@@ -507,7 +418,7 @@ export function SupplierWorkHandoff({
           ) : (
             <p>
               Инструкции и материалы сохраняются в состоянии задачи. Расчёт использует только
-              выбранные JSON-данные и оригиналы Office.
+              выбранные JSON-данные.
             </p>
           )}
         </details>
@@ -519,7 +430,7 @@ export function SupplierWorkHandoff({
         <div className="proposal-actions">
           <button
             type="button"
-            disabled={busy || readingOffice || disabled || !preview || !hasInput}
+            disabled={busy || disabled || !preview || !hasInput}
             onClick={() => void submit()}
           >
             Создать задачу сравнения

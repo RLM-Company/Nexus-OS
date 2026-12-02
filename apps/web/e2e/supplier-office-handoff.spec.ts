@@ -3,11 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-import type {
-  CreateSupplierWorkHandoff,
-  GeneralChatMessageAcceptedResponse,
-  SupplierWorkEvidence
-} from "@cosmora/contracts";
+import type { GeneralChatMessageAcceptedResponse, SupplierWorkEvidence } from "@cosmora/contracts";
 
 const requireOffice = createRequire(resolve(process.cwd(), "package.json"));
 const office = requireOffice("../../desktop/windows/workspace/office-document.cjs") as {
@@ -98,7 +94,7 @@ test("extracts and checks Office supplier originals through Work and an invited 
   await expect(page.getByRole("button", { name: "Начать новый чат с этого ответа" })).toBeEnabled();
   const sourceUrl = `/?chat=${chat.chat.id}&message=${chat.user_message.id}&mode=kosmora`;
   const handoff = project + "/work/supplier-handoff";
-  const selection = {
+  const data = {
     client_request_id: randomUUID(),
     chat_id: chat.chat.id,
     message_id: chat.user_message.id,
@@ -108,68 +104,20 @@ test("extracts and checks Office supplier originals through Work and an invited 
   };
   const broken = await page.request.post(handoff, {
     data: {
-      ...selection,
+      ...data,
       office_documents: [
         { name: "broken.docx", bytes: Buffer.from("broken").toString("base64") },
-        selection.office_documents[1]
+        data.office_documents[1]
       ]
     }
   });
   expect(broken.status()).toBe(400);
   expect(await broken.json()).toEqual({ error: "INVALID_SUPPLIER_DOCUMENT" });
-  const submitted: CreateSupplierWorkHandoff[] = [];
-  let firstId: string | undefined;
-  await page.route("**" + handoff, async (route) => {
-    submitted.push(route.request().postDataJSON() as CreateSupplierWorkHandoff);
-    if (submitted.length > 1) return route.continue();
-    const response = await route.fetch();
-    expect(response.status(), await response.text()).toBe(201);
-    firstId = ((await response.json()) as { id: string }).id;
-    await route.abort("connectionreset");
-  });
-
-  const chooseOriginals = async () => {
-    await page.getByRole("button", { name: "Сравнить DOCX и XLSX в Koswork" }).click();
-    const form = page.getByRole("region", { name: "Передача в Koswork" });
-    await form.getByRole("combobox", { name: "Проект" }).selectOption(projectId);
-    const submit = form.getByRole("button", { name: "Создать задачу сравнения" });
-    await expect(submit).toBeDisabled();
-    const input = form.getByLabel("Оригиналы DOCX и XLSX");
-    await input.setInputFiles({
-      name: "wrong.pdf",
-      mimeType: "application/pdf",
-      buffer: Buffer.from("fixture")
-    });
-    await expect(form.getByRole("alert")).toContainText("Выберите до четырёх файлов");
-    await expect(submit).toBeDisabled();
-    await input.setInputFiles(
-      files.map(({ name, bytes }) => ({
-        name,
-        buffer: bytes,
-        mimeType: "application/octet-stream"
-      }))
-    );
-    const originals = form.getByRole("list", { name: "Выбранные оригиналы Office" });
-    for (const file of files) {
-      await expect(originals).toContainText(file.name);
-      await expect(originals).toContainText(sha256(file.bytes));
-    }
-    return submit;
-  };
-  const submit = await chooseOriginals();
-  expect(submitted).toHaveLength(0);
-  await submit.click();
-  await expect(page.getByRole("alert")).toContainText("Ответ не получен");
-  expect(submitted).toHaveLength(1);
-  await page.reload();
-  await (await chooseOriginals()).click();
-  await expect(page).toHaveURL(/[?&]work=[^&]+/);
-  const id = new URL(page.url()).searchParams.get("work")!;
-  expect(id).toBe(firstId);
-  expect(submitted).toHaveLength(2);
-  const data = submitted[0]!;
-  expect(submitted[1]).toEqual(data);
-  expect(data).toMatchObject({ ...selection, client_request_id: expect.any(String) });
+  const accepted = await page.request.post(handoff, { data });
+  expect(accepted.status(), await accepted.text()).toBe(201);
+  const { id } = (await accepted.json()) as { id: string };
+  expect(await (await request.post(handoff, { data })).json()).toMatchObject({ id });
+  await page.goto(`/?project=${projectId}&view=plan&mode=work&work=${id}`);
   const result = page.getByRole("region", { name: "Сдача сравнения поставщиков" });
   await expect(result.getByText("Выполненные проверки")).toBeVisible();
   await result.getByText("Происхождение значений", { exact: true }).click();
