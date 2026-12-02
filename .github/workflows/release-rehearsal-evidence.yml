@@ -12,7 +12,8 @@ concurrency:
 
 jobs:
   verify:
-    if: github.event.pull_request.head.ref == 'depth/01-release-20261202' && github.event.pull_request.head.repo.full_name == github.repository
+    # Final integration candidates need the same rollback evidence as the original delivery.
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'depth/01-release-20261202' || startsWith(github.event.pull_request.head.ref, 'integration/'))
     name: Verify the two-build rollback and archive synthetic results
     runs-on: ubuntu-latest
     timeout-minutes: 30
