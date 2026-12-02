@@ -252,9 +252,12 @@ export class ResearchCoordinator {
       } catch {
         if (!outer.aborted)
           this.activeUpdate(id, owner, ["searching"], (state) => {
-            state.status = "paused";
+            const attemptsRemaining = state.attempts < RESEARCH_LIMITS.maxAttempts;
+            state.status = attemptsRemaining ? "paused" : "failed";
             state.error_code = "SEARCH_UNAVAILABLE";
-            state.stage = "Поиск не выполнен. Можно повторить";
+            state.stage = attemptsRemaining
+              ? "Поисковая служба недоступна. Можно повторить попытку"
+              : "Поисковая служба недоступна. Попытки этого исследования исчерпаны";
           });
         return;
       }

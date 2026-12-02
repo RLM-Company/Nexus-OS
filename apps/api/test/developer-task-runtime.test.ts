@@ -3,6 +3,7 @@ import type { DeveloperWebhookTransport } from "../src/developer-api/webhook-run
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { createInterface } from "node:readline";
 import { readFileSync, rmSync, rmdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
@@ -571,23 +572,63 @@ describe("developer tasks use actual Work execution", { timeout: 20000 }, () => 
     expect(response.body).not.toContain("corrupt");
   });
 
-  it("runs the external Node client over HTTP through execution, verified download, usage and revoke", async () => {
-    const f = await fixture();
+  it("runs the external Node client over HTTP through execution, verified download, outbound webhook and revoke", async () => {
+    let receiverPort = "";
+    const attempts: Array<{ id: string | null; body: string; receipt: number }> = [];
+    let invalidSignatureStatus: number | undefined;
+    const transport: DeveloperWebhookTransport = async (target, input, active) => {
+      active();
+      if (target.href !== "https://receiver.example/kosmora-webhook" || !receiverPort)
+        throw Error("Unexpected callback fixture endpoint");
+      const url = `http://127.0.0.1:${receiverPort}/kosmora-webhook`;
+      const headers = new Headers(input.headers);
+      if (typeof input.body !== "string") throw Error("Expected original JSON bytes");
+      if (!attempts.length) {
+        const tampered = await fetch(url, { ...input, body: input.body + " " });
+        invalidSignatureStatus = tampered.status;
+        await tampered.body?.cancel();
+      }
+      const accepted = await fetch(url, input);
+      attempts.push({
+        id: headers.get("x-kosmora-delivery-id"),
+        body: input.body,
+        receipt: accepted.status
+      });
+      if (attempts.length === 1) {
+        await accepted.body?.cancel();
+        throw Error("First HTTP acknowledgement lost after recipient handled the event");
+      }
+      return accepted;
+    };
+    const f = await fixture("A2", undefined, transport);
     f.coordinator.start();
     const origin = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    const { stdout } = await promisify(execFile)(
+    const example = promisify(execFile)(
       process.execPath,
       [fileURLToPath(new URL("../../../examples/developer-client.mjs", import.meta.url)), origin],
       {
         env: {
           ...process.env,
           KOSMORA_PROJECT_ID: "api-task-project",
-          KOSMORA_OWNER_COOKIE: "fixture=1"
+          KOSMORA_OWNER_COOKIE: "fixture=1",
+          KOSMORA_WEBHOOK_URL: "https://receiver.example/kosmora-webhook",
+          KOSMORA_WEBHOOK_LOCAL_PORT: "0"
         },
         timeout: 15000
       }
     );
+    createInterface({ input: example.child.stdout! }).on("line", (line) => {
+      const match = /^webhook receiver listening: (\d+)$/.exec(line);
+      if (match) receiverPort = match[1]!;
+    });
+    const { stdout } = await example;
     expect(stdout).toContain("canonical task receipts: 3");
+    expect(stdout).toMatch(/verified outbound webhook: dld_[a-f0-9]{24} attempts: 2/);
+    expect(invalidSignatureStatus).toBe(401);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]?.id).toMatch(/^dld_/);
+    expect(attempts[0]?.receipt).toBe(204);
+    expect(attempts[1]).toEqual(attempts[0]);
     expect(stdout).toContain("revoked key rejected: ok");
     const file = /^verified result: (.+) [a-f0-9]{64}$/m.exec(stdout)?.[1]?.trim();
     expect(file).toBeTruthy();
