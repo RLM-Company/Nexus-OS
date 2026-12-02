@@ -545,9 +545,11 @@ it("recovers a real interrupted dispatch from SQLite without a second provider m
   const exit = once(worker, "exit");
   await expect(
     Promise.race([
-      once(worker, "message", { signal: AbortSignal.timeout(6000) }).then(
-        ([message]) => message as unknown
-      ),
+      // Cold tsx imports on Windows exceed six seconds before dispatch starts.
+      // Keep the Linux gate unchanged; this bounds fixture startup, not retries.
+      once(worker, "message", {
+        signal: AbortSignal.timeout(process.platform === "win32" ? 30_000 : 6000)
+      }).then(([message]) => message as unknown),
       exit.then(() => {
         throw Error("Dispatch process exited before the provider recorded the call");
       })
