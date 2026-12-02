@@ -10,6 +10,12 @@ type DeliveryView = {
   can_accept: boolean;
   accepted_at: string | null;
   source_recheck?: "available" | "unavailable";
+  source_changes?: {
+    source_id: string;
+    name: string;
+    reason: "unavailable" | "changed";
+    fields: string[];
+  }[];
   evidence: SupplierWorkEvidence;
   files: Array<Pick<WorkArtifactVersion, "name" | "version" | "sha256">>;
 };
@@ -82,10 +88,24 @@ export function Delivery({ projectId, workId }: { projectId: string; workId: str
             {view.materials_version !== null && ` · версия материалов ${view.materials_version}`}
           </p>
           {view.source_recheck === "unavailable" && (
-            <p>
-              Один из исходных файлов недоступен для повторной сверки. Сохранённая поставка
-              доступна.
-            </p>
+            <>
+              <p>
+                Один из исходных файлов недоступен для повторной сверки. Сохранённая поставка
+                доступна.
+              </p>
+              <ul aria-label="Источники для повторной сверки">
+                {view.source_changes?.map((change) => (
+                  <li key={change.source_id}>
+                    {change.name} ·{" "}
+                    {change.reason === "changed"
+                      ? "версия изменилась"
+                      : "доступ отозван или файл удалён"}
+                    {change.fields.length > 0 &&
+                      ` · повторно сверить поля: ${change.fields.join(", ")}`}
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
           <ul aria-label="Версии входных файлов">
             {view.evidence.source_files.map((file, index) => (

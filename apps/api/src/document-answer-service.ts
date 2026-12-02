@@ -104,6 +104,11 @@ type AnalysisBatch = {
   notes: AnalysisNotes | null;
   error?: "INVALID_EVIDENCE" | "BATCH_FAILED";
 };
+type BatchCheckpoint = { ordinal: number; hash: string; first: number; count: number };
+type PackageBatch = {
+  fileId: string;
+  fileIndex: number;
+} & ({ sources: AnswerSource[] } | { checkpoint: BatchCheckpoint });
 const NO_FINDINGS = "НЕТ РЕЛЕВАНТНЫХ ДАННЫХ";
 const ANALYSIS_WORKERS = 3;
 
@@ -387,6 +392,7 @@ export class DocumentAnswerService {
         "running",
         signal.aborted ? "cancelled" : "failed",
         {
+          ...(run.coverage ? { coverage: run.coverage } : {}),
           error: signal.aborted
             ? "CANCELLED"
             : error instanceof Error &&
@@ -508,7 +514,7 @@ export class DocumentAnswerService {
     };
     const walk = this.packageBatches(run, coverage);
     const pages = coverage.files.map(() => new Set<number>());
-    const recordPages = (fileIndex: number, sources: AnswerSource[]) => {
+    const recordPages = (fileIndex: number, sources: readonly Pick<AnswerSource, "page">[]) => {
       const completed = pages[fileIndex]!;
       for (const source of sources) if (source.page !== null) completed.add(source.page);
       coverage.files[fileIndex]!.analyzed_pages = completed.size;
@@ -525,11 +531,28 @@ export class DocumentAnswerService {
           ensureRunning();
           const batch = walk.next();
           if (batch.done) return;
-          const { file, sources, fileIndex } = batch.value;
+          const { fileId, fileIndex } = batch.value;
+          const file = coverage.files[fileIndex]!;
           const index = nextBatch++;
-          const current = this.library.get(run.project_id, run.owner_id, sources[0]!.file_id);
-          if (current?.status !== "ready" || (file.version && current.updated_at !== file.version))
-            throw new Error("INVALID_SOURCES");
+          this.ensureFileVersion(run, fileId, file.version);
+          if ("checkpoint" in batch.value) {
+            const { ordinal, hash, count } = batch.value.checkpoint;
+            const existing = this.store.batch(run.project_id, run.owner_id, run.id, index, hash);
+            if (index !== ordinal || !existing) throw new Error("INCOMPLETE_COVERAGE");
+            const saved = JSON.parse(existing.notes) as AnalysisBatch;
+            if (saved.file_id !== fileId || saved.fragments.length !== count)
+              throw new Error("INCOMPLETE_COVERAGE");
+            recordPages(fileIndex, saved.fragments);
+            coverage.reused_chunks = (coverage.reused_chunks ?? 0) + count;
+            coverage.analyzed_chunks += count;
+            file.analyzed_chunks += count;
+            if (file.analyzed_chunks + file.failed_chunks === file.chunks)
+              pages[fileIndex]!.clear();
+            if (!this.store.saveBatch(run, index, hash, existing.notes, coverage))
+              throw new Error("CANCELLED");
+            continue;
+          }
+          const { sources } = batch.value;
           const hash = createHash("sha256")
             .update(
               JSON.stringify(
@@ -538,7 +561,6 @@ export class DocumentAnswerService {
             )
             .digest("hex");
           let notes: AnalysisNotes | null = null;
-          const fileId = sources[0]!.file_id;
           const fragments = sources.map((source) => ({
             ref: source.ref,
             chunk_id: source.chunk_id,
@@ -565,6 +587,7 @@ export class DocumentAnswerService {
                     .join("\n\n")
               );
               ensureRunning();
+              this.ensureFileVersion(run, fileId, file.version);
               if (output.trim() !== NO_FINDINGS) {
                 const checked = validateDocumentAnswer(output, sources);
                 notes = {
@@ -574,6 +597,7 @@ export class DocumentAnswerService {
               }
             } catch (error) {
               ensureRunning();
+              this.ensureFileVersion(run, fileId, file.version);
               if (error instanceof Error && error.message === "OWNER_BUDGET_DENIED") throw error;
               coverage.failed_chunks += sources.length;
               file.failed_chunks += sources.length;
@@ -662,37 +686,90 @@ export class DocumentAnswerService {
     return { text, sources: sources.filter((source) => verified.citations.includes(source.ref)) };
   }
 
-  private *packageBatches(run: DocumentAnswer, coverage: DocumentAnalysisCoverage) {
-    let ref = 0;
-    for (const [index, fileId] of run.selected_file_ids.entries()) {
-      const file = coverage.files[index]!;
+  private ensureFileVersion(run: DocumentAnswer, fileId: string, version?: string) {
+    const current = this.library.get(run.project_id, run.owner_id, fileId);
+    if (current?.status !== "ready" || (version && current.updated_at !== version))
+      throw new Error("INVALID_SOURCES");
+  }
+
+  private retainedLayout(run: DocumentAnswer, coverage: DocumentAnalysisCoverage) {
+    const byFile = new Map<string, BatchCheckpoint[]>();
+    if (!coverage.sources_sha256 || !run.retry_of) return byFile;
+    const previous = this.store.get(run.project_id, run.owner_id, run.retry_of);
+    if (
+      !previous ||
+      previous.question !== run.question ||
+      previous.coverage?.sources_sha256 !== coverage.sources_sha256
+    )
+      return byFile;
+    for (const batch of this.store.batches(previous)) {
+      if (!batch.verified) continue;
+      const saved = JSON.parse(batch.notes) as AnalysisBatch;
+      const first = Number(saved.fragments[0]?.ref.slice(1));
+      const last = Number(saved.fragments.at(-1)?.ref.slice(1));
+      if (!Number.isSafeInteger(first) || first < 1 || last !== first + saved.fragments.length - 1)
+        throw new Error("INCOMPLETE_COVERAGE");
+      const entries = byFile.get(saved.file_id) ?? [];
+      entries.push({
+        ordinal: batch.ordinal,
+        hash: batch.input_hash,
+        first,
+        count: saved.fragments.length
+      });
+      byFile.set(saved.file_id, entries);
+    }
+    return byFile;
+  }
+
+  private *packageBatches(
+    run: DocumentAnswer,
+    coverage: DocumentAnalysisCoverage
+  ): Generator<PackageBatch> {
+    const retained = this.retainedLayout(run, coverage);
+    let offset = 0;
+    for (const [fileIndex, fileId] of run.selected_file_ids.entries()) {
+      const file = coverage.files[fileIndex]!;
       let afterOrdinal = -1;
-      let sources: AnswerSource[] = [];
-      let characters = 0;
-      for (;;) {
-        const current = this.library.get(run.project_id, run.owner_id, fileId);
-        if (current?.status !== "ready" || (file.version && current.updated_at !== file.version))
-          throw new Error("INVALID_SOURCES");
-        const rows = this.library.indexedChunks(run.project_id, run.owner_id, fileId, afterOrdinal);
-        if (!rows.length) break;
-        coverage.indexed_chunks_read = (coverage.indexed_chunks_read ?? 0) + rows.length;
-        for (const row of rows) {
-          if (row.ordinal !== afterOrdinal + 1 || row.ordinal >= file.chunks)
-            throw new Error("INCOMPLETE_COVERAGE");
-          afterOrdinal = row.ordinal;
-          const source = { ...row, ref: "S" + ++ref };
-          const size = sourceLabel(source).length + source.content.length + 24;
-          if (sources.length && characters + size > 12_000) {
-            yield { file, sources, fileIndex: index };
-            sources = [];
-            characters = 0;
+      const saved = retained.get(fileId) ?? [];
+      for (const checkpoint of [...saved, null]) {
+        const boundary = checkpoint ? checkpoint.first - offset - 1 : file.chunks;
+        if (boundary < afterOrdinal + 1 || boundary > file.chunks)
+          throw new Error("INCOMPLETE_COVERAGE");
+        let sources: AnswerSource[] = [];
+        let characters = 0;
+        while (afterOrdinal + 1 < boundary) {
+          this.ensureFileVersion(run, fileId, file.version);
+          const rows = this.library.indexedChunks(
+            run.project_id,
+            run.owner_id,
+            fileId,
+            afterOrdinal,
+            boundary
+          );
+          if (!rows.length) throw new Error("INCOMPLETE_COVERAGE");
+          coverage.indexed_chunks_read = (coverage.indexed_chunks_read ?? 0) + rows.length;
+          for (const row of rows) {
+            if (row.ordinal !== afterOrdinal + 1) throw new Error("INCOMPLETE_COVERAGE");
+            afterOrdinal = row.ordinal;
+            const source = { ...row, ref: "S" + (offset + row.ordinal + 1) };
+            const size = sourceLabel(source).length + source.content.length + 24;
+            if (sources.length && characters + size > 12_000) {
+              yield { fileId, fileIndex, sources };
+              sources = [];
+              characters = 0;
+            }
+            sources.push(source);
+            characters += size;
           }
-          sources.push(source);
-          characters += size;
+        }
+        if (sources.length) yield { fileId, fileIndex, sources };
+        if (checkpoint) {
+          afterOrdinal += checkpoint.count;
+          if (afterOrdinal >= file.chunks) throw new Error("INCOMPLETE_COVERAGE");
+          yield { fileId, fileIndex, checkpoint };
         }
       }
-      if (afterOrdinal + 1 !== file.chunks) throw new Error("INCOMPLETE_COVERAGE");
-      if (sources.length) yield { file, sources, fileIndex: index };
+      offset += file.chunks;
     }
   }
 

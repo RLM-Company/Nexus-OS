@@ -79,14 +79,35 @@ export function registerSupplierWorkDelivery({
         throw new ManagerWorkConflict("ARTIFACT_INTEGRITY_MISMATCH");
       const proof = JSON.parse(evidence) as SupplierWorkEvidence;
       const excluded = new Set(excludedDocuments?.(work.project_id, access.ownerId));
-      const unavailable =
-        proof.documents?.analysis &&
-        proof.documents.sources.some((source) => {
-          if (!source.coverage) return false;
-          if (excluded.has(source.id)) return true;
-          const file = library?.get(work.project_id, access.ownerId, source.id);
-          return file?.status !== "ready" || file.updated_at !== source.version;
-        });
+      const sourceChanges = proof.documents?.analysis
+        ? proof.documents.sources.flatMap((source) => {
+            if (!source.coverage) return [];
+            const file = library?.get(work.project_id, access.ownerId, source.id);
+            const reason =
+              excluded.has(source.id) || file?.status !== "ready"
+                ? "unavailable"
+                : file.updated_at !== source.version
+                  ? "changed"
+                  : null;
+            return reason
+              ? [
+                  {
+                    source_id: source.id,
+                    name: source.name,
+                    saved_version: source.version,
+                    reason,
+                    fields: [
+                      ...new Set(
+                        proof.documents?.fields
+                          .filter((field) => field.source_id === source.id)
+                          .map((field) => field.field)
+                      )
+                    ].sort()
+                  }
+                ]
+              : [];
+          })
+        : [];
       return {
         version: work.version,
         materials_version:
@@ -96,7 +117,8 @@ export function registerSupplierWorkDelivery({
         evidence: proof,
         ...(proof.documents?.analysis
           ? {
-              source_recheck: unavailable ? "unavailable" : "available"
+              source_recheck: sourceChanges.length ? "unavailable" : "available",
+              source_changes: sourceChanges
             }
           : {}),
         files: files.map(({ name, version, sha256 }) => ({ name, version, sha256 }))

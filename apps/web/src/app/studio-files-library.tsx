@@ -546,7 +546,7 @@ export function StudioDocumentLibrary({ projectId, onCompose, onProjectCreated }
         );
         return;
       }
-      const requestId = crypto.randomUUID();
+      const requestId = "retry:" + sourceId;
       saveAnswerRetry(projectId, sourceId, requestId);
       setRetryPending(sourceId);
       const created = await libraryFetch<AnswerReport>(

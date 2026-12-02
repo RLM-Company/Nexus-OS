@@ -140,7 +140,7 @@ for (const mode of ["office", "pdf", "document-run"]) {
       page.getByRole("button", { name: "Начать новый чат с этого ответа" })
     ).toBeEnabled();
     const sourceUrl = `/?chat=${chat.chat.id}&message=${chat.user_message.id}&mode=kosmora`;
-    const scan = withPdf ? await indexSupplierScan(page, request, projectId) : null;
+    const scan = withPdf ? await indexSupplierScan(page, request, projectId, withRun) : null;
     const research = withPdf ? await saveResearchMaterial(request, projectId) : null;
     const materialsVersion = research ? 1 : 0;
     let run: { id: string; version: string; sources_sha256: string } | undefined;
@@ -156,7 +156,79 @@ for (const mode of ["office", "pdf", "document-run"]) {
       await library.getByRole("button", { name: "Подробный анализ", exact: true }).click();
       const admitted = await started;
       expect(admitted.status(), await admitted.text()).toBe(202);
-      const { id } = (await admitted.json()) as { id: string };
+      const { id: failedId } = (await admitted.json()) as { id: string };
+      const retryLabel = { name: "Повторить анализ", exact: true } as const;
+      const retryButton = library.getByRole("button", retryLabel);
+      await expect(retryButton).toBeEnabled({ timeout: 30_000 });
+      const failure = await request.get(route + "/" + failedId);
+      expect(await failure.json()).toMatchObject({
+        status: "failed",
+        error_code: "NO_ANALYZED_CHUNKS",
+        coverage: { failed_chunks: 1 }
+      });
+      const failedExport = await request.get(route + "/" + failedId + "/analysis.ndjson");
+      expect(await failedExport.text()).toContain("INVALID_EVIDENCE");
+      await writeFile(info.outputPath("document-failed.ndjson"), await failedExport.body());
+
+      const retryPath = route + "/" + failedId + "/retry";
+      const secondPage = await page.context().newPage();
+      let id = "";
+      try {
+        await secondPage.goto(`/?project=${projectId}&surface=files`);
+        const secondLibrary = secondPage.getByRole("region", {
+          name: "Библиотека проекта",
+          exact: true
+        });
+        const secondRetry = secondLibrary.getByRole("button", retryLabel);
+        await expect(secondRetry).toBeEnabled();
+        const dropped = page.route(
+          "**" + retryPath,
+          async (intercepted) => {
+            const real = await intercepted.fetch();
+            expect(real.status()).toBe(202);
+            id = ((await real.json()) as { id: string }).id;
+            await intercepted.abort("failed");
+          },
+          { times: 1 }
+        );
+        await dropped;
+        const secondAck = secondPage.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === retryPath && response.request().method() === "POST"
+        );
+        await Promise.all([retryButton.click(), secondRetry.click()]);
+        const received = await secondAck;
+        expect(received.status()).toBe(202);
+        const secondId = ((await received.json()) as { id: string }).id;
+        await expect(library.getByText(/Исход запроса неизвестен/)).toBeVisible();
+        expect(id).toBe(secondId);
+        await library
+          .getByRole("button", { name: "Сверить и повторить анализ", exact: true })
+          .click();
+        await expect(library.getByText("Ответ сохранён", { exact: true })).toBeVisible();
+        const { answers } = (await (await request.get(route)).json()) as {
+          answers: { retry_of?: string; id: string }[];
+        };
+        expect(
+          answers.filter((answer) => answer.retry_of === failedId).map((answer) => answer.id)
+        ).toEqual([id]);
+        await writeFile(
+          info.outputPath("document-retry-http.json"),
+          JSON.stringify(
+            {
+              failed: failedId,
+              recovered: id,
+              tabs: 2,
+              original_retry_ack: "lost",
+              second_retry_http: 202
+            },
+            null,
+            2
+          ) + "\n"
+        );
+      } finally {
+        await secondPage.close();
+      }
       let completed:
         { status: string; updated_at: string; coverage: { sources_sha256: string } } | undefined;
       await expect
@@ -274,7 +346,7 @@ for (const mode of ["office", "pdf", "document-run"]) {
     await expect(result).toContainText("Формула не пересчитывается");
     await expect(result).toContainText("Нет текстового артикула");
     if (scan) {
-      await expect(result).toContainText("Индексировано страниц 1 из 1");
+      await expect(result).toContainText(`Индексировано страниц 1 из ${scan.saved.pdf_pages}`);
       await expect(result).toContainText(/включая доставку/iu);
       await expect(result).toContainText("Конфликт с предложением поставщика «Альфа»");
     }
@@ -313,7 +385,7 @@ for (const mode of ["office", "pdf", "document-run"]) {
       expect(receipt.documents?.sources.at(-1)).toMatchObject({
         id: scan.saved.id,
         version: scan.saved.updated_at,
-        coverage: { pages: 1, indexed_pages: 1, chunks: scan.saved.chunks }
+        coverage: { pages: scan.saved.pdf_pages, indexed_pages: 1, chunks: scan.saved.chunks }
       });
     expect(receipt.documents?.fields).toEqual(
       expect.arrayContaining([
@@ -451,9 +523,30 @@ for (const mode of ["office", "pdf", "document-run"]) {
       await tab.reload();
       await expect(shared.getByRole("status")).toContainText("Результат принят");
       if (run) {
-        expect((await request.delete(scan!.sourceUrl)).status()).toBe(204);
+        const exclusions = project + "/sources/exclusions";
+        const original = scan!.sourceUrl + "/download";
+        expect((await request.get(original)).status()).toBe(200);
+        const { version } = (await (await request.get(exclusions)).json()) as { version: number };
+        const excluded = await request.put(exclusions, {
+          data: {
+            expected_version: version,
+            exclusions: [
+              {
+                source_kind: "document_file",
+                source_id: scan!.saved.id,
+                excluded_at: new Date().toISOString(),
+                reason: "Синтетический отзыв"
+              }
+            ]
+          }
+        });
+        expect(excluded.status(), await excluded.text()).toBe(200);
+        expect((await request.get(original)).status()).toBe(404);
         await tab.reload();
         await expect(shared).toContainText("недоступен для повторной сверки");
+        await expect(
+          shared.getByRole("list", { name: "Источники для повторной сверки" })
+        ).toContainText("Условие доставки в PDF");
         await expect(shared.getByRole("status")).toContainText("Результат принят");
         expect(await (await member.request.get(csvUrl)).body()).toEqual(csv);
       }
@@ -513,6 +606,7 @@ for (const mode of ["office", "pdf", "document-run"]) {
                 scan_pdf_bytes: scan.pdf.length,
                 archive_bytes: scan.zip.length,
                 scan_pages: scan.saved.pdf_pages,
+                indexed_pages: 1,
                 indexed_parts: scan.saved.chunks,
                 stale_pdf_http: 409,
                 revoked_pdf_http: 404

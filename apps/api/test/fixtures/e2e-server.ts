@@ -112,6 +112,7 @@ ResearchPageReader.prototype.read = function (url, signal) {
 // Stop reaches the executor so reload acceptance never races a one-second answer.
 const provider = new MockProviderAdapter("slow_stream");
 const stream = provider.stream.bind(provider);
+let supplierBatchRejected = false;
 MockProviderAdapter.prototype.stream = async function* (request, signal) {
   const prompt = [...request.messages].reverse().find((message) => message.role === "user");
   if (prompt?.content.includes("BIZ-013 сохранённые условия доставки")) {
@@ -120,7 +121,14 @@ MockProviderAdapter.prototype.stream = async function* (request, signal) {
     const chunk = /\[(S\d+)\] [^\n]+\n([\s\S]+)/u.exec(input);
     const quote = chunk?.[2]?.split("\n").find((line) => /включая доставку/iu.test(line));
     if (saved || (quote && chunk)) {
-      yield { type: "text.delta", delta: saved ?? `«${quote!.trim()}» [${chunk![1]}]` };
+      const reject = !supplierBatchRejected && !saved;
+      if (reject) supplierBatchRejected = true;
+      yield {
+        type: "text.delta",
+        delta: reject
+          ? "«Фрагмент отсутствует в источнике» [S9999]"
+          : (saved ?? `«${quote!.trim()}» [${chunk![1]}]`)
+      };
       yield {
         type: "response.completed",
         provider: this.id,

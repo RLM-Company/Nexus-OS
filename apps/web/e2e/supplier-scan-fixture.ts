@@ -1,11 +1,13 @@
 import { zipSync } from "fflate";
 import { expect, type Page, type APIRequestContext } from "@playwright/test";
 
-function rasterPdf(image: Buffer) {
+function rasterPdf(image: Buffer, withBlankPage: boolean) {
   const stream = "q 720 0 0 200 0 0 cm /Im0 Do Q";
   const objects = [
     Buffer.from("<< /Type /Catalog /Pages 2 0 R >>"),
-    Buffer.from("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+    Buffer.from(
+      `<< /Type /Pages /Kids [3 0 R${withBlankPage ? " 6 0 R" : ""}] /Count ${withBlankPage ? 2 : 1} >>`
+    ),
     Buffer.from(
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 200] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>"
     ),
@@ -20,6 +22,11 @@ function rasterPdf(image: Buffer) {
     ]),
     Buffer.from("<< /Length " + stream.length + " >>\nstream\n" + stream + "\nendstream")
   ];
+  if (withBlankPage)
+    objects.push(
+      Buffer.from("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 200] /Contents 7 0 R >>"),
+      Buffer.from("<< /Length 0 >>\nstream\nendstream")
+    );
   const pieces = [Buffer.from("%PDF-1.4\n")];
   let offset = pieces[0]!.length;
   const xref = ["0000000000 65535 f "];
@@ -41,7 +48,12 @@ function rasterPdf(image: Buffer) {
   return Buffer.concat(pieces);
 }
 
-export async function indexSupplierScan(page: Page, request: APIRequestContext, projectId: string) {
+export async function indexSupplierScan(
+  page: Page,
+  request: APIRequestContext,
+  projectId: string,
+  withBlankPage = false
+) {
   await page.goto("/?project=" + projectId + "&surface=files");
   const jpeg = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
@@ -57,7 +69,7 @@ export async function indexSupplierScan(page: Page, request: APIRequestContext, 
     context.fillText("Условие: включая доставку", 55, 320);
     return canvas.toDataURL("image/jpeg", 0.95).split(",")[1]!;
   });
-  const pdf = rasterPdf(Buffer.from(jpeg, "base64"));
+  const pdf = rasterPdf(Buffer.from(jpeg, "base64"), withBlankPage);
   const broken = "bad.txt";
   const inner = zipSync({ "скан.pdf": pdf });
   const zip = Buffer.from(
@@ -95,7 +107,7 @@ export async function indexSupplierScan(page: Page, request: APIRequestContext, 
     name: "пакет.zip › скан.pdf",
     status: "ready",
     bytes: pdf.length,
-    pdf_pages: 1
+    pdf_pages: withBlankPage ? 2 : 1
   });
   expect(await (await request.get(path + "/" + saved!.id + "/download")).body()).toEqual(pdf);
   return { saved: saved!, pdf, zip, sourceUrl: path + "/" + saved!.id };
