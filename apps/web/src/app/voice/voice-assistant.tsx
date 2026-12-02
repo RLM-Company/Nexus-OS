@@ -14,6 +14,7 @@ import { recognizeVoiceIntent } from "./voice-intents-core";
 import { MeetingPanel } from "./meeting-panel";
 import { terminalVoiceWork, useVoiceWork } from "./voice-work";
 import styles from "./voice-assistant.module.css";
+import { recognitionLanguage, VoiceSettings } from "./voice-settings";
 
 type Timing = {
   speechEnd?: number;
@@ -82,6 +83,7 @@ export function VoiceAssistant({
   function stop() {
     releaseRecording();
     if (utterance.current) stopBrowserSpeech(utterance.current);
+    utterance.current = null;
     setListening(false);
     setSpeaking(false);
   }
@@ -96,6 +98,7 @@ export function VoiceAssistant({
         },
         onFinish: (reason) => {
           if (!alive.current) return;
+          utterance.current = null;
           setSpeaking(false);
           if (reason === "error") setNotice("Не удалось озвучить ответ. Он сохранён в чате.");
         }
@@ -110,7 +113,15 @@ export function VoiceAssistant({
     alive.current = true;
     setAvailable(Boolean(browserRecognition()));
     dialog.current?.showModal();
+    const devices = navigator.mediaDevices;
+    const deviceChanged = () => {
+      if (!recognition.current && !utterance.current) return;
+      stop();
+      setNotice("Аудиоустройства изменились. Нажмите «Говорить», чтобы начать заново.");
+    };
+    devices?.addEventListener?.("devicechange", deviceChanged);
     return () => {
+      devices?.removeEventListener?.("devicechange", deviceChanged);
       alive.current = false;
       releaseRecording();
       if (utterance.current) stopBrowserSpeech(utterance.current);
@@ -264,7 +275,7 @@ export function VoiceAssistant({
     setListening(true);
     const instance = new Constructor();
     recognition.current = instance;
-    instance.lang = "ru-RU";
+    instance.lang = recognitionLanguage();
     instance.continuous = false;
     instance.interimResults = false;
     let speechEnd: number | undefined;
@@ -433,6 +444,7 @@ export function VoiceAssistant({
           </button>
         </div>
       )}
+      <VoiceSettings />
       <MeetingPanel
         onPrepareStars={onPrepareStars}
         onPrepareTask={

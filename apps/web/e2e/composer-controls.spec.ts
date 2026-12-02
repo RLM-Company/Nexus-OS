@@ -20,6 +20,7 @@ async function speechFixture(
         onspeechend: (() => void) | null = null;
         start() {
           const phrase = phrases[browser.voiceStarted++] ?? phrases[0];
+          Reflect.set(window, "voiceRecognitionLanguage", this.lang);
           setTimeout(() => {
             this.onspeechend?.();
             // Deliberately deliver twice, even after stop, to verify deduplication/closing guards.
@@ -55,8 +56,14 @@ async function speechFixture(
         configurable: true,
         value: {
           cancel() {},
-          speak(utterance: { text: string; onstart?: () => void; onend?: () => void }) {
+          speak(utterance: {
+            text: string;
+            voice?: { voiceURI: string };
+            onstart?: () => void;
+            onend?: () => void;
+          }) {
             browser.voiceSpoken.push(utterance.text);
+            Reflect.set(window, "voicePlaybackChoice", utterance.voice?.voiceURI);
             utterance.onstart?.();
             setTimeout(() => utterance.onend?.(), 900);
           }
@@ -193,6 +200,13 @@ test("dictation requests microphone access and inserts a deduplicated draft", as
   await page.getByLabel("Голосовой ввод", { exact: true }).click();
   await page.getByRole("button", { name: "Диктовать в браузере" }).click();
   await expect(page.getByLabel("Сообщение Kosmora")).toHaveValue("Помоги составить план на завтра");
+  await page.getByLabel("Голосовой ввод", { exact: true }).press("Escape");
+  const corrected = "Уточни план на следующее утро";
+  await page.getByLabel("Сообщение Kosmora").fill(corrected);
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect(page).toHaveURL(/\?chat=/);
+  await page.reload();
+  await expect(page.locator(".topbar h1")).toHaveText(corrected);
 });
 
 test("project dictation recovers from microphone errors and stays in its project draft", async ({
@@ -671,4 +685,44 @@ test("recovers a voice Work response after disconnect and downloads the exact sa
   const saved = await request.get(path + "/" + id);
   expect(await saved.json()).toMatchObject({ status: "completed", request: { goal: corrected } });
   expect(writes).toBe(1);
+});
+
+test("stops a disconnected audio session and resumes using the selected language and voice", async ({
+  page
+}) => {
+  await speechFixture(page, 600, ["Это прерванная запись", "Summarize a project plan"]);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: new EventTarget()
+    });
+  });
+  let posts = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/api\/v1\/chats/.test(request.url())) posts++;
+  });
+  await page.goto("/");
+  await page.evaluate(() => {
+    Object.defineProperty(window.speechSynthesis, "getVoices", {
+      value: () => [{ voiceURI: "local-en", name: "Fixture English", lang: "en-US" }]
+    });
+  });
+  await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Голосовой помощник" });
+  await dialog.getByText("Язык и голос", { exact: true }).click();
+  await dialog.getByLabel("Язык распознавания").selectOption("en-US");
+  await dialog.getByLabel("Голос браузера").selectOption("local-en");
+  await dialog.getByRole("button", { name: "Говорить", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "voiceStarted") as number))
+    .toBe(1);
+  await page.evaluate(() => navigator.mediaDevices.dispatchEvent(new Event("devicechange")));
+  await expect(dialog.getByText(/Аудиоустройства изменились/)).toBeVisible();
+  expect(posts).toBe(0);
+  await dialog.getByRole("button", { name: "Говорить", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "voicePlaybackChoice") as string))
+    .toBe("local-en");
+  expect(await page.evaluate(() => Reflect.get(window, "voiceRecognitionLanguage"))).toBe("en-US");
+  expect(posts).toBe(1);
 });

@@ -1,3 +1,5 @@
+import { preferredBrowserVoice } from "./voice-settings";
+
 type PlaybackEvents = {
   onStart?: () => void;
   onFinish: (reason: "ended" | "stopped" | "error") => void;
@@ -18,7 +20,8 @@ export function playBrowserSpeech(text: string, events: PlaybackEvents) {
   stopBrowserSpeech();
   const parts = text.trim().match(/[\s\S]{1,1400}(?:\s|$)|[\s\S]{1,1400}/gu) ?? [];
   const first = new SpeechSynthesisUtterance(parts[0]);
-  const lang = /[а-яё]/iu.test(text) ? "ru-RU" : "en-US";
+  const voice = preferredBrowserVoice();
+  const lang = voice?.lang ?? (/[а-яё]/iu.test(text) ? "ru-RU" : "en-US");
   let rate = 1;
   try {
     const saved = Number(localStorage.getItem("kosmora:voice-rate.v1") ?? 1);
@@ -34,6 +37,7 @@ export function playBrowserSpeech(text: string, events: PlaybackEvents) {
   };
   const enqueue = (index: number, utterance: SpeechSynthesisUtterance): boolean => {
     utterance.lang = lang;
+    if (voice) utterance.voice = voice;
     utterance.rate = rate;
     if (index === 0)
       utterance.onstart = () => {
