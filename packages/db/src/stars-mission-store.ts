@@ -47,13 +47,23 @@ export class StarsMissionStore {
     if (expectedVersion !== expected || next.version !== expected + 1)
       throw new StarsMissionConflict("STALE_MISSION_VERSION");
     const now = new Date().toISOString();
-    this.db
+    const written = this.db
       .prepare(
         "INSERT INTO stars_missions(mission_id,owner_id,team_scope,version,state_json,created_at,updated_at) " +
           "VALUES(?,?,?,?,?,?,?) ON CONFLICT(mission_id,owner_id) DO UPDATE SET " +
-          "team_scope=excluded.team_scope,version=excluded.version,state_json=excluded.state_json,updated_at=excluded.updated_at"
+          "team_scope=excluded.team_scope,version=excluded.version,state_json=excluded.state_json,updated_at=excluded.updated_at WHERE stars_missions.version=?"
       )
-      .run(next.id, ownerId, next.team_scope, next.version, JSON.stringify(next), now, now);
+      .run(
+        next.id,
+        ownerId,
+        next.team_scope,
+        next.version,
+        JSON.stringify(next),
+        now,
+        now,
+        expectedVersion
+      );
+    if (!written.changes) throw new StarsMissionConflict("STALE_MISSION_VERSION");
     return next;
   }
 }
