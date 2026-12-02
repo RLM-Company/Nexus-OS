@@ -2468,6 +2468,62 @@ describe("Code agent real gateway/GitHub/policy vertical", () => {
     }
   });
 
+  it("keeps two concurrent checks scoped when the second task finishes first", async () => {
+    const complete: Array<() => void> = [];
+    const f = await fixture({
+      runner: {
+        async run(input) {
+          const index = complete.length;
+          await new Promise<void>((resolve) => complete.push(resolve));
+          return {
+            status: index === 0 ? "failed" : "passed",
+            exitCode: index === 0 ? 1 : 0,
+            cleanupVerified: true,
+            snapshotDigest: computeCodeAgentSnapshotDigest(input.files),
+            stdout: "checked task " + index,
+            stderr: "",
+            truncated: false,
+            journal: []
+          };
+        }
+      }
+    });
+    try {
+      const tasks = [0, 1].map((index) => {
+        const file = { path: "src/add.js", content: `export const add = (a,b) => a+b+${index};\n` };
+        const run = f.service.importDiff(f.project, LOCAL_DEVELOPMENT_IDENTITY, {
+          task: "Check synthetic addition " + index,
+          base_branch: "main",
+          base_sha: head,
+          diff: renderCodeAgentUnifiedDiff([{ ...file, before: originals[file.path]! }])
+        });
+        return { id: run.id, file };
+      });
+      await f.service.whenIdle();
+      const reviews = [];
+      for (const task of tasks) reviews.push(await f.review(task.id, [task.file]));
+      for (const review of reviews)
+        f.service.check(review.id, owner, {
+          review_hash: review.draft!.plan.review_hash,
+          check: "node-test",
+          approve: true
+        });
+      await expect.poll(() => complete.length).toBe(2);
+      complete[1]!();
+      const second = await f.wait(reviews[1]!.id, "checked");
+      expect(second.check).toMatchObject({ status: "passed", stdout: "checked task 1" });
+      expect(f.get(reviews[0]!.id).status).toBe("checking");
+      complete[0]!();
+      const first = await f.wait(reviews[0]!.id, "checked");
+      expect(first.check).toMatchObject({ status: "failed", stdout: "checked task 0" });
+      expect(first.publication_token).toBeUndefined();
+      expect(second.publication_token).toBeTruthy();
+      expect(first.check?.snapshotDigest).not.toBe(second.check?.snapshotDigest);
+    } finally {
+      for (const release of complete) release();
+    }
+  });
+
   it("keeps a late green result from binding to a different proposal", async () => {
     let entered!: () => void;
     let release!: () => void;
