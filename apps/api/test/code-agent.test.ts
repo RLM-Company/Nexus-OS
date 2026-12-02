@@ -3881,6 +3881,13 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
     });
     expect(accepted.statusCode).toBe(200);
     const after = await f.wait(id, "proposed");
+    expect(after.check_attempts?.map(({ exitCode, check_type }) => [exitCode, check_type])).toEqual(
+      [
+        [1, "node-test"],
+        [0, "node-test"]
+      ]
+    );
+    expect(after.check_attempts?.[0]?.diff_sha256).not.toBe(after.check_attempts?.[1]?.diff_sha256);
     expect(after.base_sha).toBe(baseSha);
     expect(after.proposal_check).toMatchObject({
       status: "passed",
@@ -3965,6 +3972,7 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
               base_tree: baseTree,
               image: process.env.CODE_AGENT_TEST_IMAGE,
               source_review: payload.review_hash,
+              attempts: f.get(id).check_attempts,
               before: before.check,
               after: after.proposal_check,
               model_calls: 4,

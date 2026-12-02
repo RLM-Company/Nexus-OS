@@ -60,6 +60,7 @@ type Run = {
   base_sha: string;
   proposal_hash?: string;
   publication_token?: string;
+  publication?: { stage: string; commit?: string };
   proposal?: FileChange[];
   summary?: string;
   context_files?: Array<{ path: string; size_bytes: number; sha256?: string }>;
@@ -83,6 +84,7 @@ type Run = {
     id: string;
     status: string;
     pr_url?: string | null;
+    published_sha?: string | null;
     plan: {
       review_hash: string;
       branch: string;
@@ -112,6 +114,13 @@ type Run = {
   log: Array<{ at: string; event: string }>;
 };
 type Edit = FileChange & { selected: boolean };
+type LocalCodeDraft = {
+  identity: string;
+  reviewHash: string | null;
+  edits: Edit[];
+  diff: string | null;
+  filesDirty: boolean;
+};
 const labels: Record<string, string> = {
   running: "Чтение репозитория и подготовка изменений",
   proposed: "Изменения предложены",
@@ -137,10 +146,14 @@ const errors: Record<string, string> = {
   RUN_NOT_FOUND:
     "Запрошенная задача недоступна в этом проекте. Выберите другую сохранённую задачу явно.",
   GITHUB_NOT_CONFIGURED: "GitHub ещё не подключён на сервере.",
+  GITHUB_CONFLICT: "Ветка, коммит или Draft PR в GitHub расходятся с проверенной публикацией.",
   GITHUB_BASE_CHANGED: "Базовая ветка изменилась. Создайте новую задачу на актуальной версии.",
   EMERGENCY_STOP_ACTIVE: "Действие остановлено аварийным выключателем.",
+  CHECK_COMMAND_CHANGED: "Выбранная команда отличается от выполненной проверки.",
+  CHECK_SNAPSHOT_MISMATCH:
+    "Исполнитель вернул результат для другого снимка. Повторите проверку выбранного diff.",
   CHECK_RESULT_INVALID:
-    "Исполнитель вернул противоречивый или повреждённый результат. Успех не подтверждён; повторите разрешённую проверку.",
+    "Исполнитель не подтвердил код завершения или вернул противоречивый результат. Повторите разрешённую проверку.",
   CODE_AGENT_EXECUTOR_UNAVAILABLE:
     "Изолированный исполнитель недоступен на сервере. Проверка не запускалась.",
   REOPEN_DRAFT_EXISTS:
@@ -273,6 +286,10 @@ export default function CodeAgentPage() {
   const [proofDirty, updateProofDirty] = useState(false);
   const [patchTextDirty, updatePatchTextDirty] = useState(false);
   const editorDirty = useRef({ files: false, patch: false });
+  const sessionDrafts = useRef(new Map<string, LocalCodeDraft>());
+  const draftBasis = useRef<Pick<LocalCodeDraft, "identity" | "reviewHash"> | null>(null);
+  const [restoredDiff, setRestoredDiff] = useState<string>();
+  const patchDraft = useRef<string | null>(null);
   const [editorConflict, updateEditorConflict] = useState(false);
   const observedEditorConflict = useRef(false);
   const [editorRevision, setEditorRevision] = useState(0);
@@ -309,7 +326,26 @@ export default function CodeAgentPage() {
     updateEditorConflict(conflicted);
   }
 
-  function accept(value: Run, restore = false, sequence = ++snapshotSequence.current): boolean {
+  function rememberDraft() {
+    if (!activeRun.current) return;
+    const key = project + ":" + activeRun.current;
+    sessionDrafts.current.delete(key);
+    if (!editorDirty.current.files && !editorDirty.current.patch) return;
+    sessionDrafts.current.set(key, {
+      identity: draftBasis.current?.identity ?? proposalIdentity.current,
+      reviewHash: draftBasis.current ? draftBasis.current.reviewHash : editorReviewHash.current,
+      edits,
+      diff: patchDraft.current,
+      filesDirty: editorDirty.current.files
+    });
+  }
+
+  function accept(
+    value: Run,
+    restore = false,
+    sequence = ++snapshotSequence.current,
+    saved?: LocalCodeDraft
+  ): boolean {
     if (!acceptsCodeSnapshot(acceptedSnapshot.current, value, sequence)) return false;
     acceptedSnapshot.current = {
       id: value.id,
@@ -346,21 +382,29 @@ export default function CodeAgentPage() {
       if (restore) setEditorRevision((version) => version + 1);
       editingInvalidated.current = false;
       editorReviewHash.current = value.draft?.plan.review_hash ?? null;
+      draftBasis.current = saved
+        ? { identity: saved.identity, reviewHash: saved.reviewHash }
+        : null;
       invalidation.current = null;
-      setProofDirty(false);
-      setPatchTextDirty(false);
+      setProofDirty(saved?.filesDirty ?? false);
+      patchDraft.current = saved?.diff ?? null;
+      setRestoredDiff(saved?.diff ?? undefined);
+      setPatchTextDirty(patchDraft.current !== null);
       proposalIdentity.current = identity;
       const selected = value.draft?.plan.files;
       setEdits(
-        (value.proposal ?? []).map((file) => ({
-          ...file,
-          content: selected?.find((item) => item.path === file.path)?.content ?? file.content,
-          selected: !selected || selected.some((item) => item.path === file.path)
-        }))
+        saved?.edits ??
+          (value.proposal ?? []).map((file) => ({
+            ...file,
+            content: selected?.find((item) => item.path === file.path)?.content ?? file.content,
+            selected: !selected || selected.some((item) => item.path === file.path)
+          }))
       );
       setCheckApproved(false);
       setPublishApproved(false);
       setUnknownPublish(storedUncertainty(project, value.id));
+      if (saved && (saved.identity !== identity || saved.reviewHash !== editorReviewHash.current))
+        setEditorConflict(true);
     }
     if (value.status === "published" || value.error === "GITHUB_BASE_CHANGED") {
       markPublication(project, value.id, false);
@@ -531,7 +575,10 @@ export default function CodeAgentPage() {
         setError("Получено устаревшее состояние задачи. Показана последняя принятая версия.");
         return;
       }
-      if (replacesEditor) rememberRun(project, value.id);
+      if (replacesEditor) {
+        sessionDrafts.current.delete(project + ":" + value.id);
+        rememberRun(project, value.id);
+      }
       if (reconcile && !["uncertain", "publishing"].includes(value.status)) {
         markPublication(project, value.id, false);
         setUnknownPublish(false);
@@ -623,6 +670,7 @@ export default function CodeAgentPage() {
     return pending;
   }
   function applyPreview(preview: CodePatchPreview) {
+    patchDraft.current = null;
     setPatchTextDirty(false);
     setEdits((current) =>
       current.map((file) => {
@@ -654,15 +702,24 @@ export default function CodeAgentPage() {
     setMobileOpen(false);
   }
 
-  function selectCodeSession(id: string) {
-    const value = runs.find((item) => item.id === id);
-    if (!value || value.id === run?.id || busy || !confirmDiscard()) return;
-    epoch.current++;
-    linkedRun.current = null;
+  async function selectCodeSession(id: string) {
+    if (!runs.some((item) => item.id === id) || id === activeRun.current || requestBusy.current)
+      return;
+    const requestEpoch = ++epoch.current;
+    const sequence = ++snapshotSequence.current;
     setError(null);
-    accept(value, true);
-    rememberRun(project, value.id);
-    setMobileOpen(false);
+    try {
+      const current = await readRun(root, id);
+      if (epoch.current !== requestEpoch) return;
+      rememberDraft();
+      const saved = sessionDrafts.current.get(project + ":" + id);
+      if (!accept(current, true, sequence, saved)) return;
+      linkedRun.current = null;
+      rememberRun(project, id);
+      setMobileOpen(false);
+    } catch (reason) {
+      if (epoch.current === requestEpoch) setError(failureMessage(reason));
+    }
   }
 
   return (
@@ -728,7 +785,7 @@ export default function CodeAgentPage() {
           repository={connection?.configured ? connection.repository : ""}
           branch={branch}
           onSelectProject={selectCodeProject}
-          onSelectSession={selectCodeSession}
+          onSelectSession={(id) => void selectCodeSession(id)}
           onNewSession={(projectId) => {
             if (projectId && projectId !== project) selectCodeProject(projectId);
             setMobileOpen(false);
@@ -795,14 +852,7 @@ export default function CodeAgentPage() {
                 value={run?.id ?? ""}
                 disabled={busy}
                 onChange={(event) => {
-                  const value = runs.find((item) => item.id === event.target.value);
-                  if (value && value.id !== run?.id && confirmDiscard()) {
-                    epoch.current++;
-                    linkedRun.current = null;
-                    setError(null);
-                    accept(value, true);
-                    rememberRun(project, value.id);
-                  }
+                  void selectCodeSession(event.target.value);
                 }}
               >
                 {!run && <option value="">Выберите сохранённую задачу</option>}
@@ -1270,8 +1320,8 @@ export default function CodeAgentPage() {
                     )}
                     {proofDirty && (
                       <p role="status">
-                        Правки ещё не сохранены. Сохраните выбранные изменения перед переходом или
-                        перезагрузкой.
+                        Правки ещё не сохранены. Черновик доступен при переключении задач на этой
+                        странице.
                       </p>
                     )}
                     <p className={styles.muted}>
@@ -1287,13 +1337,17 @@ export default function CodeAgentPage() {
                         snapshotDigest={run.proposal_snapshot_digest}
                         proposalHash={run.proposal_hash}
                         initialDiff={run.proposal_diff}
+                        draftDiff={restoredDiff}
                         disabled={!editable}
                         isCurrent={() =>
                           activeRun.current === run.id &&
                           proposalIdentity.current === `${run.id}:${run.proposal_hash ?? ""}` &&
                           !observedEditorConflict.current
                         }
-                        onDraftChange={setPatchTextDirty}
+                        onDraftChange={(draft) => {
+                          patchDraft.current = draft;
+                          setPatchTextDirty(draft !== null);
+                        }}
                         onDirty={invalidateProof}
                         onApply={applyPreview}
                       />
@@ -1357,6 +1411,7 @@ export default function CodeAgentPage() {
                           );
                           editingInvalidated.current = false;
                           editorReviewHash.current = reviewed.draft?.plan.review_hash ?? null;
+                          draftBasis.current = null;
                           setProofDirty(false);
                           return reviewed;
                         })
@@ -1507,6 +1562,9 @@ export default function CodeAgentPage() {
                         <p>
                           Проверенный снимок: <code>{run.check.snapshotDigest}</code>
                         </p>
+                        {/NO_SUPPORTED_CHECK_FILES/u.test(
+                          (run.check.stdout ?? "") + (run.check.stderr ?? "")
+                        ) && <p role="status">В выбранных файлах нет тестов для этой команды.</p>}
                         <CodeCheckEvidence check={run.check} />
                         <TerminalOutput
                           stdout={run.check.stdout}
@@ -1535,6 +1593,9 @@ export default function CodeAgentPage() {
                       run.check?.status === "failed" &&
                       run.check.cleanupVerified === true &&
                       (run.check.exitCode ?? 0) > 0 &&
+                      !/NO_SUPPORTED_CHECK_FILES/u.test(
+                        (run.check.stdout ?? "") + (run.check.stderr ?? "")
+                      ) &&
                       run.check.check_type &&
                       run.check.review_hash === review.review_hash && (
                         <CodeRepairControl
@@ -1630,6 +1691,31 @@ export default function CodeAgentPage() {
                           Исход отправки неизвестен. Сверьте состояние с GitHub перед дальнейшими
                           действиями.
                         </p>
+                        {run.status === "uncertain" &&
+                          run.publication &&
+                          ["commit-ready", "ref-ready", "pr-ready"].includes(
+                            run.publication.stage
+                          ) &&
+                          run.publication_token &&
+                          run.check?.check_type === checkType && (
+                            <button
+                              disabled={busy}
+                              onClick={() =>
+                                void action(
+                                  () =>
+                                    api<Run>(`${root}/${encodeURIComponent(run.id)}/publish`, {
+                                      review_hash: review.review_hash,
+                                      publication_token: run.publication_token,
+                                      check: checkType,
+                                      approve: true
+                                    }),
+                                  true
+                                )
+                              }
+                            >
+                              Продолжить подтверждённую публикацию
+                            </button>
+                          )}
                         <button
                           disabled={busy}
                           onClick={() =>
@@ -1642,6 +1728,11 @@ export default function CodeAgentPage() {
                           Сверить результат с GitHub
                         </button>
                       </div>
+                    )}
+                    {run.draft?.published_sha && (
+                      <p>
+                        Проверенный Git commit <code>{run.draft.published_sha}</code>
+                      </p>
                     )}
                     {run.status === "published" &&
                       run.draft?.pr_url &&

@@ -1,0 +1,180 @@
+{
+  "lost_after": "pr",
+  "base_sha": "38309602c1f1329da42366f5c7f0d663de9e298e",
+  "review_hash": "f9084268d0681752f94c90d1385832b7e12f3e56a031337b8c2495b5ac60eeb5",
+  "checkpoint": {
+    "date": "2026-12-02T05:17:37.029Z",
+    "stage": "pr-pending",
+    "tree": "45e7f983e7fb96e9d09c1fb5c0e666e9d74deb83",
+    "commit": "de6c98f775601fab94533d125eaa2883f461038f"
+  },
+  "git_head": "de6c98f775601fab94533d125eaa2883f461038f",
+  "draft_pr_count": 1,
+  "draft_pr_url": "https://github.com/fixture-owner/koscode-synthetic/pull/1",
+  "writes_before_reconciliation": [
+    {
+      "method": "POST",
+      "path": "/git/trees"
+    },
+    {
+      "method": "POST",
+      "path": "/git/commits"
+    },
+    {
+      "method": "POST",
+      "path": "/git/refs"
+    },
+    {
+      "method": "POST",
+      "path": "/pulls"
+    }
+  ],
+  "write_count": 4,
+  "adapter_journal": [
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/commits/main"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/git/blobs/dc1ead94cd4babed702e1f1cb6d4f13aa1c9730e"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/main"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/git/blobs/dc1ead94cd4babed702e1f1cb6d4f13aa1c9730e"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/main"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "POST",
+      "path": "/git/trees"
+    },
+    {
+      "method": "POST",
+      "path": "/git/commits"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/kosmora%2Fchange-1e28ad70-0b88-4d87-b1e9-835e51e52889"
+    },
+    {
+      "method": "POST",
+      "path": "/git/refs"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/main"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/kosmora%2Fchange-1e28ad70-0b88-4d87-b1e9-835e51e52889"
+    },
+    {
+      "method": "POST",
+      "path": "/pulls"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/commits/de6c98f775601fab94533d125eaa2883f461038f"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/de6c98f775601fab94533d125eaa2883f461038f"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/45e7f983e7fb96e9d09c1fb5c0e666e9d74deb83"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/kosmora%2Fchange-1e28ad70-0b88-4d87-b1e9-835e51e52889"
+    },
+    {
+      "method": "GET",
+      "path": "/pulls"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/commits/de6c98f775601fab94533d125eaa2883f461038f"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/de6c98f775601fab94533d125eaa2883f461038f"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/45e7f983e7fb96e9d09c1fb5c0e666e9d74deb83"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/kosmora%2Fchange-1e28ad70-0b88-4d87-b1e9-835e51e52889"
+    },
+    {
+      "method": "GET",
+      "path": "/pulls"
+    }
+  ],
+  "conflict_checked": "review marker"
+}

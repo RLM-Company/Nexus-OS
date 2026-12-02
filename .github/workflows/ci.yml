@@ -188,6 +188,20 @@ jobs:
           pnpm --filter @cosmora/api exec vitest run test/code-agent.test.ts -t 'real OCI API repair' --maxWorkers=1
           test -s "$CODE_AGENT_REPAIR_REPORT_DIR/receipt.json"
 
+      - name: Install Chromium for the Koscode Git and OCI workflow
+        run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+
+      - name: Replay Koscode UI with a real Git checkout and the pinned OCI executor
+        env:
+          KOSCODE_RUN_BROWSER_FIXTURE: "1"
+          KOSCODE_FIXTURE_REPORT: ${{ runner.temp }}/coscode-final-ui/receipt.json
+        run: |
+          test -n "$CODE_AGENT_TEST_IMAGE"
+          mkdir -p "$(dirname "$KOSCODE_FIXTURE_REPORT")"
+          export KOSCODE_WORKBENCH_OCI_IMAGE="$CODE_AGENT_TEST_IMAGE"
+          pnpm --filter @cosmora/api exec vitest run test/code-agent-workbench.acceptance.test.ts -t 'runs task' --maxWorkers=1
+          test -s "$KOSCODE_FIXTURE_REPORT"
+
       - name: Preserve Coscode input, output and exact diff
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -196,5 +210,6 @@ jobs:
           path: |
             ${{ runner.temp }}/coscode-final-git/
             ${{ runner.temp }}/coscode-final-api/
+            ${{ runner.temp }}/coscode-final-ui/
           if-no-files-found: error
           retention-days: 7

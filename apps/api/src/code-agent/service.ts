@@ -32,7 +32,9 @@ import {
   GithubIntegrationError,
   type GithubIntegration,
   type GithubDraftStore,
-  type GithubFileChange
+  type GithubFileChange,
+  type GithubDraft,
+  type GithubPublicationCheckpoint
 } from "../github-integration.js";
 import {
   applyCodeExactEdits,
@@ -231,6 +233,26 @@ export class CodeAgentService {
     const run = this.deps.store.get(id, owner);
     if (!run) throw new CodeAgentError("RUN_NOT_FOUND");
     return run;
+  }
+  readView(run: CodeAgentRun) {
+    if (
+      this.deps.store.sqlite
+        .prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'")
+        .get(run.owner_id)
+    )
+      return null;
+    try {
+      this.assertSafeContext(run);
+      const draft = run.draft_id ? this.deps.drafts.get(run.draft_id, run.owner_id) : null;
+      for (const file of draft?.plan.files ?? []) {
+        if (!safeCodePath(file.path)) return null;
+        assertCodeContextContentSafe(file.content);
+      }
+    } catch (error) {
+      if (error instanceof CodeAgentError) return null;
+      throw error;
+    }
+    return this.view(run);
   }
   view(run: CodeAgentRun) {
     const visible = codeAgentViewState(run);
@@ -1362,6 +1384,19 @@ export class CodeAgentService {
           ...(reuse
             ? {
                 check: { ...automatic, review_hash: draft.plan.review_hash },
+                ...(latest.check_attempts
+                  ? {
+                      check_attempts: latest.check_attempts.map((attempt, index, history) =>
+                        index === history.length - 1 &&
+                        !attempt.review_hash &&
+                        attempt.proposal_hash === automatic.proposal_hash &&
+                        attempt.snapshotDigest === automatic.snapshotDigest &&
+                        attempt.check_type === automatic.check_type
+                          ? { ...attempt, review_hash: draft.plan.review_hash }
+                          : attempt
+                      )
+                    }
+                  : {}),
                 publication_token: randomUUID()
               }
             : {})
@@ -1848,6 +1883,10 @@ export class CodeAgentService {
         await inFlight.done;
         return this.publish(id, owner, input);
       }
+      if (run.publication && run.status === "uncertain")
+        return this.externalOperation(run, () =>
+          this.resumeCodePublication(id, owner, draft, true)
+        );
       return this.reconcile(id, owner);
     }
     return this.externalOperation(run, () => this.publishAccepted(id, owner, input));
@@ -1895,21 +1934,35 @@ export class CodeAgentService {
           );
           let attempted = false;
           try {
-            const url = await this.deps.github.publish(
-              claimed.plan,
-              () => {
-                try {
-                  this.live(this.current(id, owner));
-                  return true;
-                } catch {
-                  return false;
-                }
-              },
-              (sha) => this.deps.drafts.checkpoint(draft.id, owner, sha),
-              () => {
-                attempted = true;
-              }
-            );
+            const url = input.check
+              ? await this.deps.github.resumePublication(
+                  claimed.plan,
+                  undefined,
+                  this.readScope(latest),
+                  (stage) => {
+                    this.recordPublicationStage(id, owner, stage);
+                    attempted = true;
+                    if (stage.stage === "ref-ready")
+                      this.deps.drafts.checkpoint(draft.id, owner, stage.commit!);
+                  },
+                  true
+                )
+              : await this.deps.github.publish(
+                  claimed.plan,
+                  () => {
+                    try {
+                      this.live(this.current(id, owner));
+                      return true;
+                    } catch {
+                      return false;
+                    }
+                  },
+                  (sha) => this.deps.drafts.checkpoint(draft.id, owner, sha),
+                  () => {
+                    attempted = true;
+                  }
+                );
+            if (!url) throw new CodeAgentError("RECONCILIATION_REQUIRED");
             this.deps.drafts.finish(draft.id, owner, url);
             return { status: "published" as const };
           } catch (error) {
@@ -1967,6 +2020,105 @@ export class CodeAgentService {
       )
     );
   }
+  private recordPublicationStage(
+    id: string,
+    owner: string,
+    publication: GithubPublicationCheckpoint
+  ) {
+    const run = this.current(id, owner);
+    this.live(run);
+    this.deps.store.save({ ...run, publication }, "GitHub · " + publication.stage);
+  }
+
+  private async resumeCodePublication(
+    id: string,
+    owner: string,
+    draft: GithubDraft,
+    dispatch: boolean
+  ) {
+    const run = this.current(id, owner);
+    this.live(run);
+    this.assertSafeContext(run);
+    for (const file of draft.plan.files) assertCodeContextContentSafe(file.content);
+    const files = new Map(run.snapshot.map((file) => [file.path, file]));
+    for (const file of draft.plan.files) files.set(file.path, file);
+    if (
+      run.check?.review_hash !== draft.plan.review_hash ||
+      !isSupportedCheckCommand(run.check.check_type) ||
+      !isVerifiedCodeAgentCheck(run.check, computeCodeAgentSnapshotDigest([...files.values()]))
+    )
+      throw new CodeAgentError("CHECK_SNAPSHOT_MISMATCH");
+    if (run.status === "publishing") return this.view(run);
+    const stage = run.publication;
+    if (!stage || !["uncertain", "publishing"].includes(run.status))
+      throw new CodeAgentError("INVALID_TRANSITION");
+    const reserved = dispatch
+      ? this.deps.store.save(
+          { ...run, status: "publishing" },
+          "Запрошено продолжение подтверждённой публикации"
+        )
+      : run;
+    try {
+      const url = await this.guarded(
+        reserved,
+        "resume-" + randomUUID(),
+        dispatch
+          ? ["workspace.write", "integration.private.use", "external.communicate"]
+          : ["context.project.read", "integration.private.use"],
+        async () => {
+          try {
+            return await this.deps.github.resumePublication(
+              draft.plan,
+              stage,
+              this.readScope(reserved),
+              (updated) => this.recordPublicationStage(id, owner, updated),
+              dispatch
+            );
+          } catch (error) {
+            if (
+              error instanceof GithubIntegrationError &&
+              ["GITHUB_CONFLICT", "GITHUB_BASE_CHANGED"].includes(error.code)
+            )
+              throw new CodeAgentError(error.code);
+            throw error;
+          }
+        },
+        dispatch
+      );
+      const latest = this.current(id, owner);
+      this.live(latest);
+      if (url) {
+        this.deps.drafts.reconcile(draft.id, owner, url, latest.publication?.commit);
+        return this.view(
+          this.deps.store.save(
+            { ...latest, status: "published", error: undefined },
+            "Сверен точный Git commit и Draft PR"
+          )
+        );
+      }
+      return this.view(
+        this.deps.store.save(
+          { ...latest, status: "uncertain", error: "RECONCILIATION_REQUIRED" },
+          "Журнал GitHub сверён, ожидается подтверждение внешнего результата"
+        )
+      );
+    } catch (error) {
+      const latest = this.current(id, owner);
+      this.deps.store.save(
+        {
+          ...latest,
+          status: "uncertain",
+          error:
+            error instanceof GithubIntegrationError || error instanceof CodeAgentError
+              ? error.message
+              : "RECONCILIATION_REQUIRED"
+        },
+        "Продолжение GitHub остановлено"
+      );
+      throw error;
+    }
+  }
+
   async reconcile(id: string, owner: string) {
     return this.externalOperation(this.current(id, owner), () => this.reconcileAccepted(id, owner));
   }
@@ -1997,6 +2149,7 @@ export class CodeAgentService {
         )
       );
     }
+    if (run.publication) return this.resumeCodePublication(id, owner, draft, false);
     // Each read gets a fresh policy intent. Reconciliation never makes external writes.
     const url = await this.guarded(
       run,
