@@ -85,7 +85,7 @@ export function WorkServiceActions({
   }, [base]);
   return services.map(({ id, enabled }) => (
     <ServiceWriteJournal
-      key={id}
+      key={project + ":" + workResult.id + ":" + id}
       project={project}
       service={id}
       enabled={enabled}
@@ -169,20 +169,20 @@ export function ServiceWriteJournal({
     inFlight.current = true;
     setBusy(true);
     setMessage("");
-    const id = requestId ?? crypto.randomUUID();
+    const id = row?.request_id ?? requestId ?? crypto.randomUUID();
     if (action === "preview") setRequestId(id);
     try {
       const response = await fetch(
-        row ? `${path}/${row.operation_id}/${action}` : `${path}/preview`,
+        action === "preview" ? `${path}/preview` : `${path}/${row?.operation_id}/${action}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(
-            row
-              ? { argument_version: row.argument_version }
+            action !== "preview"
+              ? { argument_version: row?.argument_version }
               : {
                   request_id: id,
-                  arguments: {
+                  arguments: row?.arguments ?? {
                     target_id: target.trim(),
                     value,
                     ...(workResult ? { work_result: workResult } : {}),
@@ -196,6 +196,15 @@ export function ServiceWriteJournal({
       );
       const result = (await response.json()) as Receipt & { error?: { code: string } };
       if (!response.ok) {
+        if (row && result.error?.code === "SERVICE_PREVIEW_STALE") {
+          setRows((current) =>
+            current.map((item) =>
+              item.operation_id === row.operation_id
+                ? { ...item, reason: "SERVICE_PREVIEW_STALE" }
+                : item
+            )
+          );
+        }
         setMessage(
           result.error?.code === "SERVICE_PREVIEW_STALE" ||
             result.error?.code === "SERVICE_WORK_RESULT_CHANGED"
@@ -288,7 +297,11 @@ export function ServiceWriteJournal({
               row.arguments.value !== value ||
               row.arguments.workflow?.id !== workflow?.id ||
               row.arguments.workflow?.version !== workflow?.version);
-          const stale = workResult && row.arguments.work_result?.version !== workResult.version;
+          const stale =
+            workResult &&
+            (row.arguments.work_result?.id !== workResult.id ||
+              row.arguments.work_result.version !== workResult.version);
+          const conflict = row.status === "preview" && row.reason === "SERVICE_PREVIEW_STALE";
           return (
             <li key={row.operation_id} id={`service-write-${row.operation_id}`}>
               <p>
@@ -319,16 +332,31 @@ export function ServiceWriteJournal({
               {stale && row.status === "preview" && (
                 <p>Версия результата изменилась. Нужен новый предпросмотр.</p>
               )}
+              {conflict && <p>Объект изменился или предпросмотр устарел.</p>}
               {row.automation_inbox_id && <p>Квитанция автоматизации {row.automation_inbox_id}</p>}
               {row.status === "preview" && (
                 <div className={styles.actions}>
                   <button
                     type="button"
-                    disabled={!enabled || busy || edited || stale}
+                    disabled={!enabled || busy || edited || stale || conflict}
                     onClick={() => void submit("confirm", row)}
                   >
                     Подтвердить изменение
                   </button>
+                  {conflict && (
+                    <button
+                      type="button"
+                      disabled={!enabled || busy || stale}
+                      onClick={() => {
+                        setTarget(row.arguments.target_id);
+                        setValue(row.arguments.value);
+                        setWorkflowId(row.arguments.workflow?.id ?? "");
+                        void submit("preview", row);
+                      }}
+                    >
+                      Обновить предпросмотр
+                    </button>
+                  )}
                   <button type="button" disabled={busy} onClick={() => void submit("cancel", row)}>
                     Отменить
                   </button>

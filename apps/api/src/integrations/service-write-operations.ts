@@ -151,11 +151,13 @@ export class ServiceWriteOperations {
       const current = this.find(scope, "request_id", requestId);
       if (
         current?.argument_version !== previous?.argument_version ||
-        current?.status !== previous?.status
+        current?.status !== previous?.status ||
+        current?.reason !== previous?.reason
       )
         throw Error("SERVICE_PREVIEW_STALE");
       if (
         sameArguments &&
+        previous.reason === null &&
         previewIsCurrent(previous) &&
         snapshotFor(previous).revision === snapshot.revision &&
         snapshotFor(previous).value === snapshot.value
@@ -167,7 +169,7 @@ export class ServiceWriteOperations {
         this.db
           .prepare(
             `UPDATE kosmora_service_write_operations
-          SET argument_version=argument_version+1, arguments_json=?, snapshot_json=?, updated_at=? WHERE id=?`
+          SET argument_version=argument_version+1, arguments_json=?, snapshot_json=?, reason=NULL, updated_at=? WHERE id=?`
           )
           .run(JSON.stringify(args), JSON.stringify(snapshot), now, id);
       else
@@ -204,7 +206,7 @@ export class ServiceWriteOperations {
     return this.db
       .prepare(
         `UPDATE kosmora_service_write_operations
-      SET status=?,reason=?,inbox_id=?,updated_at=? WHERE id=? AND status=? AND argument_version=?`
+      SET status=?,reason=?,inbox_id=?,updated_at=? WHERE id=? AND status=? AND argument_version=? AND reason IS ?`
       )
       .run(
         status,
@@ -213,7 +215,8 @@ export class ServiceWriteOperations {
         new Date().toISOString(),
         row.id,
         row.status,
-        row.argument_version
+        row.argument_version,
+        row.reason
       ).changes;
   }
 
@@ -275,7 +278,11 @@ export class ServiceWriteOperations {
     const row = this.get(scope, id);
     if (row.argument_version !== version) throw Error("SERVICE_PREVIEW_STALE");
     if (row.status !== "preview") return view(row);
-    if (!previewIsCurrent(row)) throw Error("SERVICE_PREVIEW_STALE");
+    if (row.reason === "SERVICE_PREVIEW_STALE") throw Error("SERVICE_PREVIEW_STALE");
+    if (!previewIsCurrent(row)) {
+      this.transition(row, "preview", "SERVICE_PREVIEW_STALE");
+      throw Error("SERVICE_PREVIEW_STALE");
+    }
     const context = this.context(scope, row);
     const args = argsFor(row);
     this.checkBindings(scope, args);
@@ -288,8 +295,10 @@ export class ServiceWriteOperations {
       !previewIsCurrent(row) ||
       snapshot.revision !== reviewed.revision ||
       snapshot.value !== reviewed.value
-    )
+    ) {
+      this.transition(row, "preview", "SERVICE_PREVIEW_STALE");
       throw Error("SERVICE_PREVIEW_STALE");
+    }
     if (!this.transition(row, "running", null)) {
       const current = this.get(scope, id);
       if (current.argument_version !== version) throw Error("SERVICE_PREVIEW_STALE");
@@ -314,11 +323,14 @@ export class ServiceWriteOperations {
       if (observed.value === args.value)
         return this.finish(scope, running, "completed", true, observed);
     } catch (error) {
+      if (error instanceof Error && error.message === "SERVICE_PREVIEW_STALE") {
+        this.transition(running, "preview", error.message);
+        throw error;
+      }
       if (
         error instanceof Error &&
         [
           "SERVICE_PROVIDER_REFUSED",
-          "SERVICE_PREVIEW_STALE",
           "SERVICE_WORK_RESULT_CHANGED",
           "SERVICE_WORK_RESULT_NOT_FOUND",
           "SERVICE_WORKFLOW_CHANGED"

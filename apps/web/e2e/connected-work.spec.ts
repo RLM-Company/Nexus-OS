@@ -55,6 +55,7 @@ test("reviews a connection action in Work and disables an obsolete confirmation 
         request_id: string;
         argument_version: number;
         status: string;
+        reason: string | null;
         previous_value: boolean;
         arguments: { target_id: string; value: boolean; work_result: Binding };
       }
@@ -74,16 +75,26 @@ test("reviews a connection action in Work and disables an obsolete confirmation 
       version: args.work_result.version,
       status: "completed"
     });
+    const previous = preview;
     preview = {
-      operation_id: crypto.randomUUID(),
+      operation_id: previous?.operation_id ?? crypto.randomUUID(),
       receipt_url: "/?surface=apps",
       request_id,
-      argument_version: 1,
+      argument_version: (previous?.argument_version ?? 0) + 1,
       status: "preview",
-      previous_value: false,
+      reason: null,
+      previous_value: Boolean(previous),
       arguments: args
     };
     await route.fulfill({ json: preview });
+  });
+  await page.route("**" + writes + "/*/confirm", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ argument_version: 1 });
+    preview = { ...preview!, reason: "SERVICE_PREVIEW_STALE" };
+    return route.fulfill({
+      status: 409,
+      json: { error: { code: "SERVICE_PREVIEW_STALE" } }
+    });
   });
   await page.goto("/?project=" + project.id + "&view=plan");
   const work = page.getByRole("region", { name: "Выполнение задачи Manager", exact: true });
@@ -121,6 +132,15 @@ test("reviews a connection action in Work and disables an obsolete confirmation 
   await work.getByLabel("Идентификатор письма").fill("fixture_message");
   await work.getByRole("button", { name: "Предпросмотр изменения" }).click();
   const confirm = work.getByRole("button", { name: "Подтвердить изменение" });
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(work.getByText("Объект изменился или предпросмотр устарел.")).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await page.reload();
+  await work.getByText("Gmail · Установить или снять звезду", { exact: true }).click();
+  await expect(confirm).toBeDisabled();
+  await work.getByRole("button", { name: "Обновить предпросмотр" }).click();
+  await expect(work.getByText(/fixture_message · со звездой → со звездой/)).toBeVisible();
   await expect(confirm).toBeEnabled();
   await work.getByRole("button", { name: "Принять результат", exact: true }).click();
   await expect(confirm).toBeDisabled();
