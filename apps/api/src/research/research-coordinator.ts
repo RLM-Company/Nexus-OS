@@ -83,7 +83,8 @@ export class ResearchCoordinator {
     const controller = new AbortController();
     this.active.set(run.id, controller);
     const task = (async () => {
-      let text: string;
+      let text = "";
+      let failureReason: ResearchSource["failure_reason"];
       try {
         text = await this.reader.read(
           source.url,
@@ -92,8 +93,8 @@ export class ResearchCoordinator {
             AbortSignal.timeout(RESEARCH_LIMITS.maxRunMilliseconds)
           ])
         );
-      } catch {
-        text = "";
+      } catch (error) {
+        failureReason = error instanceof ResearchNetworkError ? error.code : "SOURCE_UNREACHABLE";
       }
       if (
         controller.signal.aborted ||
@@ -102,14 +103,31 @@ export class ResearchCoordinator {
         !this.allowed(run)
       )
         return { status: "blocked" } as const;
-      const checked_at = new Date().toISOString();
-      if (!text.trim()) return { status: "unavailable", checked_at } as const;
-      if (!source.content_digest) return { status: "no_baseline", checked_at } as const;
-      const digest = createHash("sha256").update(text).digest("hex");
+      const snapshot = {
+        checked_at: new Date().toISOString(),
+        previous_digest: source.content_digest ?? null
+      };
+      if (!text.trim())
+        return {
+          status: "unavailable",
+          ...snapshot,
+          failure_reason: failureReason ?? "NO_RELEVANT_EXCERPTS"
+        } as const;
+      const content_digest = createHash("sha256").update(text).digest("hex");
+      const status = !source.content_digest
+        ? "no_baseline"
+        : content_digest === source.content_digest
+          ? "unchanged"
+          : "changed";
       return {
-        status: digest === source.content_digest ? "unchanged" : "changed",
-        checked_at
-      } as const;
+        status,
+        ...snapshot,
+        content_digest,
+        missing_excerpts: source.passages.flatMap((passage, index) =>
+          text.includes(passage) ? [] : [`E${index + 1}`]
+        ),
+        new_passages: researchPassages(text, run.question)
+      };
     })();
     this.tasks.add(task);
     try {
@@ -180,6 +198,28 @@ export class ResearchCoordinator {
       } else cb(run);
     });
   }
+  private parentReport(run: ResearchRun): ResearchRun | undefined {
+    if (!run.parent_run_id) return;
+    const parent = this.store.get(run.parent_run_id, run.owner_id);
+    if (parent?.project_id === run.project_id && parent.status === "completed") return parent;
+  }
+  private reusableSource(run: ResearchRun, url: string): ResearchSource | undefined {
+    if (!run.reuse_parent_evidence) return;
+    const parent = this.parentReport(run);
+    if (!parent) return;
+    const saved = parent.sources.find((source) => source.url === url && source.status === "read");
+    if (!saved?.content_digest) return;
+    const oldNumbers = new Set(parent.question.match(/\p{N}+/gu) ?? []);
+    const addedNumbers = (run.question.match(/\p{N}+/gu) ?? []).filter(
+      (value) => !oldNumbers.has(value)
+    );
+    const passages = researchPassages(saved.passages.join("\n"), run.question).filter((quote) => {
+      const numbers: string[] = quote.match(/\p{N}+/gu) ?? [];
+      return addedNumbers.every((value) => numbers.includes(value));
+    });
+    if (!passages.length) return;
+    return { ...saved, passages, reused_from_run_id: parent.id };
+  }
   private async work(id: string, owner: string, outer: AbortSignal): Promise<void> {
     const deadline = this.clock() + RESEARCH_LIMITS.maxRunMilliseconds;
     const timed = AbortSignal.any([outer, AbortSignal.timeout(RESEARCH_LIMITS.maxRunMilliseconds)]);
@@ -193,10 +233,16 @@ export class ResearchCoordinator {
     if (!run || run.status === "paused") return;
     if (!run.candidates.length) {
       try {
-        const result = await this.search.search(run.question);
+        const searching = this.activeUpdate(id, owner, ["searching"], (state) => {
+          if (state.activity) state.activity.searches++;
+        });
+        if (searching?.status !== "searching") return;
+        const result = await this.search.search(run.question, timed);
         if (timed.aborted || this.clock() >= deadline) throw new Error("TIME_BUDGET");
         const excluded = this.excludedSourceIds(run);
         run = this.activeUpdate(id, owner, ["searching"], (state) => {
+          state.discovery_count = result.result_count ?? result.items.length;
+          if (excluded.size) state.excluded_source_ids = [...excluded].sort();
           state.candidates = deduplicateCandidates(result.items).filter(
             ({ url }) => !excluded.has(createHash("sha256").update(url).digest("hex"))
           );
@@ -230,26 +276,84 @@ export class ResearchCoordinator {
         return;
       }
       const candidate = run.candidates[run.next_index]!;
+      const sourceId = createHash("sha256").update(candidate.url).digest("hex");
+      if (this.excludedSourceIds(run).has(sourceId)) {
+        run = this.activeUpdate(id, owner, ["reading"], (state) => {
+          state.excluded_source_ids = [
+            ...new Set([...(state.excluded_source_ids ?? []), sourceId])
+          ];
+          state.next_index++;
+        });
+        if (run?.status !== "reading") return;
+        continue;
+      }
+      const reused = this.reusableSource(run, candidate.url);
+      if (reused) {
+        const duplicateIndex = run.sources.findIndex(
+          (source) => source.status === "read" && source.content_digest === reused.content_digest
+        );
+        run = this.activeUpdate(id, owner, ["reading"], (state) => {
+          state.sources.push(
+            duplicateIndex >= 0
+              ? {
+                  ...reused,
+                  status: "duplicate",
+                  passages: [],
+                  duplicate_of: `S${duplicateIndex + 1}`
+                }
+              : reused
+          );
+          state.next_index++;
+          if (state.activity) state.activity.reused++;
+        });
+        if (run?.status !== "reading") return;
+        continue;
+      }
       const started = this.activeUpdate(id, owner, ["reading"], (state) => {
         state.stage = `Чтение ${state.next_index + 1} из ${state.candidates.length}`;
+        if (state.activity) state.activity.read_attempts++;
       });
       if (!started || started.status !== "reading") return;
       let status: ResearchSource["status"] = "unavailable";
       let passages: string[] = [];
       let contentDigest: string | undefined;
+      let duplicateOf: string | undefined;
+      let duplicateInParent: ResearchSource["duplicate_in_parent"];
+      let failureReason: ResearchSource["failure_reason"];
       try {
         const text = await this.reader.read(candidate.url, timed);
         if (timed.aborted) throw new Error("ABORTED");
         // Compare the exact bounded text returned by the reader, not the selected excerpts.
         const digest = createHash("sha256").update(text).digest("hex");
-        if (run.sources.some((source) => source.content_digest === digest)) {
+        const originalIndex = run.sources.findIndex(
+          (source) => source.status === "read" && source.content_digest === digest
+        );
+        const parent = this.parentReport(run);
+        const historical = parent?.sources.find(
+          (source) =>
+            source.url === candidate.url &&
+            source.status === "duplicate" &&
+            source.content_digest === digest
+        );
+        if (originalIndex >= 0) {
           status = "duplicate";
+          contentDigest = digest;
+          duplicateOf = `S${originalIndex + 1}`;
+        } else if (parent && (historical?.duplicate_of || historical?.duplicate_in_parent)) {
+          status = "duplicate";
+          contentDigest = digest;
+          duplicateInParent = historical.duplicate_in_parent ?? {
+            run_id: parent.id,
+            source_id: historical.duplicate_of!
+          };
         } else {
           passages = researchPassages(text, run.question);
           if (passages.length) {
             status = "read";
-            contentDigest = digest;
+          } else {
+            failureReason = "NO_RELEVANT_EXCERPTS";
           }
+          if (text.trim()) contentDigest = digest;
         }
       } catch (error) {
         if (timed.aborted) {
@@ -260,6 +364,7 @@ export class ResearchCoordinator {
             });
           return;
         }
+        failureReason = error instanceof ResearchNetworkError ? error.code : "SOURCE_UNREACHABLE";
         if (error instanceof ResearchNetworkError) {
           if (error.code === "SOURCE_TEMPORARY" && run.attempts < RESEARCH_LIMITS.maxAttempts) {
             this.activeUpdate(id, owner, ["reading"], (state) => {
@@ -280,10 +385,14 @@ export class ResearchCoordinator {
       run = this.activeUpdate(id, owner, ["reading"], (state) => {
         state.sources.push({
           ...candidate,
+          project_source_id: sourceId,
           status,
           passages,
           checked_at: new Date().toISOString(),
-          ...(contentDigest ? { content_digest: contentDigest } : {})
+          ...(contentDigest ? { content_digest: contentDigest } : {}),
+          ...(failureReason ? { failure_reason: failureReason } : {}),
+          ...(duplicateOf ? { duplicate_of: duplicateOf } : {}),
+          ...(duplicateInParent ? { duplicate_in_parent: duplicateInParent } : {})
         });
         state.next_index++;
       });
@@ -324,9 +433,23 @@ export class ResearchCoordinator {
     });
     if (!run || run.status !== "synthesizing" || outer.aborted) return;
     try {
-      const result = await this.synthesis.run(run, modelRunId, timed, (stage, usage) => {
+      const excluded = this.excludedSourceIds(run);
+      // Keep the historical report and source indices intact. Synthesis and citation
+      // validation use the same filtered projection, including on resume and retry.
+      const modelInput = {
+        ...run,
+        sources: run.sources.map((source) =>
+          excluded.has(
+            source.project_source_id ?? createHash("sha256").update(source.url).digest("hex")
+          )
+            ? { ...source, passages: [] }
+            : source
+        )
+      };
+      const result = await this.synthesis.run(modelInput, modelRunId, timed, (stage, usage) => {
         const state = this.activeUpdate(id, owner, ["synthesizing"], (value) => {
           value.stage = stage;
+          if (usage === "reserved" && value.activity) value.activity.model_dispatches++;
           if (value.model) value.model.usage_state = usage;
         });
         if (!state || state.status !== "synthesizing") this.active.get(id)?.abort();
@@ -334,11 +457,12 @@ export class ResearchCoordinator {
       if (timed.aborted) return;
       this.activeUpdate(id, owner, ["synthesizing"], (state) => {
         if (state.model?.run_id !== modelRunId) return;
+        if (excluded.size) state.excluded_source_ids = [...excluded].sort();
         state.answer = result.answer;
         // Attach receipts to the user-visible run at the same moment as the
         // answer. No join is required downstream; unverified citations yield
         // no receipt by construction.
-        state.receipts = researchSourceReceipts(run, result.answer);
+        state.receipts = researchSourceReceipts(modelInput, result.answer);
         state.status = "completed";
         state.stage =
           result.usage === "uncertain"

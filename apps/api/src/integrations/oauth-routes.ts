@@ -3,6 +3,7 @@ import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
 import { SERVICE_CONNECTORS, type ServiceId } from "../service-integrations.js";
 import type { ServiceAccounts } from "./oauth-runtime.js";
+import { registerServiceWriteRoutes } from "./service-write-routes.js";
 export function registerServiceOAuthRoutes(
   app: FastifyInstance,
   accounts: ServiceAccounts | undefined,
@@ -55,12 +56,17 @@ export function registerServiceOAuthRoutes(
               ? 503
               : code === "SERVICE_STOPPED" ||
                   code === "OWNER_DATA_FENCED" ||
-                  code === "SERVICE_CONNECTION_CHANGED"
+                  code === "SERVICE_CONNECTION_CHANGED" ||
+                  code === "SERVICE_PREVIEW_STALE" ||
+                  code === "SERVICE_WORK_RESULT_CHANGED" ||
+                  code === "SERVICE_CANNOT_CANCEL" ||
+                  code === "SERVICE_RECONNECT_REQUIRED"
                 ? 409
                 : 400
         )
         .send({ error: { code } });
     });
+    if (accounts) registerServiceWriteRoutes(routes, accounts, owner);
     const path = "/api/v1/projects/:projectId/integrations/accounts";
     const params = Type.Object({
       projectId: Type.String({ minLength: 1, maxLength: 128 }),
@@ -87,14 +93,31 @@ export function registerServiceOAuthRoutes(
         return { chat_enabled: request.body.enabled };
       }
     );
-    routes.post<{ Params: { projectId: string; serviceId: string } }>(
+    routes.post<{
+      Params: { projectId: string; serviceId: string };
+      Body: { access?: "read" | "write" };
+    }>(
       path + "/:serviceId/connect",
-      { bodyLimit: 1024, schema: { params, body: empty } },
+      {
+        bodyLimit: 1024,
+        schema: {
+          params,
+          body: Type.Object(
+            { access: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("write")])) },
+            { additionalProperties: false }
+          )
+        }
+      },
       (request) => {
         const identity = owner(request, request.params.projectId),
           id = service(request.params.serviceId);
         if (!accounts) throw Error("SERVICE_OAUTH_UNAVAILABLE");
-        return accounts.begin(identity, request.params.projectId, id);
+        return accounts.begin(
+          identity,
+          request.params.projectId,
+          id,
+          request.body.access === "write"
+        );
       }
     );
     routes.post<{ Params: { projectId: string; serviceId: string } }>(

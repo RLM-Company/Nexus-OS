@@ -324,17 +324,18 @@ export class DocumentLibraryStore {
     projectId: string,
     ownerId: string,
     fileId: string,
-    afterOrdinal: number
+    afterOrdinal: number,
+    beforeOrdinal = Number.MAX_SAFE_INTEGER
   ): LibraryHitRow[] {
     return this.sqlite
       .prepare(
         `SELECT c.id AS chunk_id,c.file_id,c.ordinal,c.page,c.line_start,c.line_end,c.content,f.name
         FROM document_library_chunks c JOIN document_library_files f ON f.id=c.file_id
         JOIN projects p ON p.id=f.project_id AND p.owner_id=f.owner_id
-        WHERE f.id=? AND f.project_id=? AND f.owner_id=? AND f.status='ready' AND c.ordinal>?
+        WHERE f.id=? AND f.project_id=? AND f.owner_id=? AND f.status='ready' AND c.ordinal>? AND c.ordinal<?
         ORDER BY c.ordinal LIMIT 24`
       )
-      .all(fileId, projectId, ownerId, afterOrdinal) as LibraryHitRow[];
+      .all(fileId, projectId, ownerId, afterOrdinal, beforeOrdinal) as LibraryHitRow[];
   }
 
   indexedPdfPages(projectId: string, ownerId: string, fileId: string): number {

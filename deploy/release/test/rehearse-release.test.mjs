@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+test("release rehearsal refuses a previously occupied loopback port before migration", async (t) => {
+  const report = mkdtempSync(join(tmpdir(), "kosmora-rehearsal-guard-"));
+  t.after(() => rmSync(report, { force: true, recursive: true }));
+  const listener = createServer();
+  listener.listen(0, "127.0.0.1");
+  await once(listener, "listening");
+
+  try {
+    const { port } = listener.address();
+    const script = fileURLToPath(new URL("../../../scripts/rehearse-release.mjs", import.meta.url));
+    const result = spawnSync(
+      process.execPath,
+      [script, "--api-port", String(port), "--web-port", "0", "--report-dir", report],
+      { encoding: "utf8", timeout: 10_000 }
+    );
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 1, result.stderr);
+    const receipt = JSON.parse(readFileSync(join(report, "rehearsal.json"), "utf8"));
+    assert.equal(receipt.status, "error");
+    assert.equal(receipt.failed_stage, "prepare");
+    assert.match(receipt.error, /EADDRINUSE/u);
+    assert.deepEqual(
+      receipt.stages.map(({ stage, state }) => ({ stage, state })),
+      [{ stage: "prepare", state: "start" }]
+    );
+    assert.equal(listener.listening, true);
+  } finally {
+    listener.close();
+    await once(listener, "close");
+  }
+});

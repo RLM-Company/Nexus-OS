@@ -25,13 +25,16 @@ import {
   computeCodeAgentSnapshotDigest,
   validateCodeAgentCheckResult,
   isVerifiedCodeAgentCheck,
+  type CodeAgentCheckResult,
   type CodeAgentWorkspaceRunner
 } from "@cosmora/tool-runtime";
 import {
   GithubIntegrationError,
   type GithubIntegration,
   type GithubDraftStore,
-  type GithubFileChange
+  type GithubFileChange,
+  type GithubDraft,
+  type GithubPublicationCheckpoint
 } from "../github-integration.js";
 import {
   applyCodeExactEdits,
@@ -44,9 +47,49 @@ import {
   selectCodeTreePaths
 } from "./proposal-input.js";
 import type { CodeOwnerBudget, CodeOwnerBudgetKey } from "./owner-budget.js";
-import { CodeAgentError, type CodeAgentStore, type CodeAgentRun } from "./store.js";
+import {
+  CodeAgentError,
+  type CodeAgentStore,
+  type CodeAgentRun,
+  type CodeAgentCheckAttempt
+} from "./store.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const isSupportedCheckCommand = (value: unknown): value is "syntax" | "node-test" =>
+  value === "syntax" || value === "node-test";
+type PublishApproval = {
+  review_hash: string;
+  publication_token: string;
+  check?: "node-test" | "syntax";
+  approve: true;
+};
+function appendCheckAttempt(
+  run: CodeAgentRun,
+  result: CodeAgentCheckResult,
+  checked: {
+    version: number;
+    command: CodeAgentCheckAttempt["check_type"];
+    diff: string;
+    reviewHash?: string;
+  }
+): CodeAgentCheckAttempt[] {
+  return [
+    ...(run.check_attempts ?? []).slice(-7),
+    {
+      ...result,
+      run_version: checked.version,
+      base_sha: run.base_sha,
+      proposal_hash: run.proposal_hash!,
+      ...(checked.reviewHash ? { review_hash: checked.reviewHash } : {}),
+      check_type: checked.command,
+      diff: checked.diff,
+      diff_sha256: createHash("sha256").update(checked.diff).digest("hex")
+    }
+  ];
+}
+const checkProposalChanged = (run: CodeAgentRun) =>
+  run.check?.proposal_hash !== undefined && run.check.proposal_hash !== run.proposal_hash;
+
 export const safeCodePath = isSafeCodeContextPath;
 /**
  * Owner-facing projection of a durable run. Immutable source, internal identity and
@@ -70,6 +113,11 @@ export function codeAgentViewState(run: CodeAgentRun) {
   void workspace_scope;
   void repository_paths;
   void output_checkpoint;
+  if (
+    run.status === "checked" &&
+    (!isSupportedCheckCommand(run.check?.check_type) || checkProposalChanged(run))
+  )
+    delete visible.publication_token;
   return visible;
 }
 const validFiles = (files: GithubFileChange[]) =>
@@ -192,6 +240,26 @@ export class CodeAgentService {
     if (!run) throw new CodeAgentError("RUN_NOT_FOUND");
     return run;
   }
+  readView(run: CodeAgentRun) {
+    if (
+      this.deps.store.sqlite
+        .prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'")
+        .get(run.owner_id)
+    )
+      return null;
+    try {
+      this.assertSafeContext(run);
+      const draft = run.draft_id ? this.deps.drafts.get(run.draft_id, run.owner_id) : null;
+      for (const file of draft?.plan.files ?? []) {
+        if (!safeCodePath(file.path)) return null;
+        assertCodeContextContentSafe(file.content);
+      }
+    } catch (error) {
+      if (error instanceof CodeAgentError) return null;
+      throw error;
+    }
+    return this.view(run);
+  }
   view(run: CodeAgentRun) {
     const visible = codeAgentViewState(run);
     const ledger = (run.model_run_ids ?? []).flatMap((id) =>
@@ -209,7 +277,8 @@ export class CodeAgentService {
       capabilities: { repair_once: this.deps.ownerBudget ? 2 : 0 },
       context_files: run.snapshot.map((f) => ({
         path: f.path,
-        size_bytes: Buffer.byteLength(f.content)
+        size_bytes: Buffer.byteLength(f.content),
+        sha256: createHash("sha256").update(f.content).digest("hex")
       })),
       usage: {
         input_tokens: ledger.reduce((n, row) => n + (row.actual_input_tokens ?? 0), 0),
@@ -463,7 +532,10 @@ export class CodeAgentService {
       actorId: run.actor_id,
       objectIds: objects,
       purpose: `code-agent:${action}`,
-      idempotencyKey: `code-agent:${run.id}:${action}`,
+      // The attempt counter keeps owner-initiated restarts from replaying stale
+      // results or hitting RECOVERY_REQUIRED on a cancelled attempt; within one
+      // attempt the key still deduplicates the same action.
+      idempotencyKey: `code-agent:${run.id}:${run.reopen_count ?? 0}:${action}`,
       input: null
     };
     let result = await runtime.invoke<null, T>(invocation);
@@ -737,6 +809,62 @@ export class CodeAgentService {
     return this.view(
       this.deps.store.save({ ...run, status: "cancelled" }, "Остановлено владельцем")
     );
+  }
+  /** Explicit owner action that reopens an attempt-terminal task (cancelled or
+   * failed) inside the same durable run: history, log and artifacts stay bound
+   * to the task. A preserved proposal returns to `proposed` for re-editing; a
+   * run without a proposal restarts the bounded proposal attempt after a fresh
+   * repository read. This is never an automatic model retry: every restart is
+   * counted, owner-initiated and refuses to fork a second publication path. */
+  async reopen(id: string, owner: string) {
+    const run = this.current(id, owner);
+    if (["publishing", "uncertain", "published"].includes(run.status))
+      throw new CodeAgentError("RECONCILIATION_REQUIRED");
+    if (["running", "checking"].includes(run.status)) throw new CodeAgentError("WORKSPACE_BUSY");
+    if (!["cancelled", "failed"].includes(run.status)) return this.view(run);
+    if (run.draft_id) throw new CodeAgentError("REOPEN_DRAFT_EXISTS");
+    // An aborting attempt may still be settling right after cancel(); wait only
+    // for this run's own task, never for another owner's workspace slot.
+    const settling = this.active.get(id);
+    if (settling) await settling.done;
+    const latest = this.current(id, owner);
+    if (["publishing", "uncertain", "published"].includes(latest.status))
+      throw new CodeAgentError("RECONCILIATION_REQUIRED");
+    if (["running", "checking"].includes(latest.status)) throw new CodeAgentError("WORKSPACE_BUSY");
+    if (latest.draft_id) throw new CodeAgentError("REOPEN_DRAFT_EXISTS");
+    const reopenCount = (latest.reopen_count ?? 0) + 1;
+    if (latest.proposal && latest.proposal_hash) {
+      return this.view(
+        this.deps.store.save(
+          {
+            ...latest,
+            status: "proposed",
+            error: undefined,
+            provider_diagnostic: undefined,
+            reopen_count: reopenCount
+          },
+          "Задача повторно открыта владельцем: правки доступны для повторного редактирования"
+        )
+      );
+    }
+    if (reopenCount > 3) throw new CodeAgentError("REOPEN_LIMIT");
+    if (this.active.has(id) || this.external.has(id) || this.active.size + this.external.size >= 2)
+      throw new CodeAgentError("WORKSPACE_BUSY");
+    // The snapshot is re-read from the fresh tree so it always belongs to the
+    // recorded base commit; stale bytes from an interrupted attempt are dropped.
+    const next = this.deps.store.save(
+      {
+        ...latest,
+        status: "running",
+        error: undefined,
+        provider_diagnostic: undefined,
+        snapshot: [],
+        reopen_count: reopenCount
+      },
+      "Задача повторно открыта владельцем: новый запуск подготовки правок"
+    );
+    this.launch(next, (signal) => this.propose(id, owner, signal));
+    return this.view(this.deps.store.get(id, owner)!);
   }
   private request(
     run: CodeAgentRun,
@@ -1245,6 +1373,8 @@ export class CodeAgentService {
     const automatic = latest.proposal_check;
     const reuse =
       automatic !== undefined &&
+      isSupportedCheckCommand(automatic.check_type) &&
+      automatic.check_type === latest.auto_check_requested &&
       isVerifiedCodeAgentCheck(automatic, computeCodeAgentSnapshotDigest([...merged.values()])) &&
       automatic.proposal_hash === latest.proposal_hash &&
       automatic.snapshotDigest === computeCodeAgentSnapshotDigest([...merged.values()]);
@@ -1260,6 +1390,19 @@ export class CodeAgentService {
           ...(reuse
             ? {
                 check: { ...automatic, review_hash: draft.plan.review_hash },
+                ...(latest.check_attempts
+                  ? {
+                      check_attempts: latest.check_attempts.map((attempt, index, history) =>
+                        index === history.length - 1 &&
+                        !attempt.review_hash &&
+                        attempt.proposal_hash === automatic.proposal_hash &&
+                        attempt.snapshotDigest === automatic.snapshotDigest &&
+                        attempt.check_type === automatic.check_type
+                          ? { ...attempt, review_hash: draft.plan.review_hash }
+                          : attempt
+                      )
+                    }
+                  : {}),
                 publication_token: randomUUID()
               }
             : {})
@@ -1389,6 +1532,8 @@ export class CodeAgentService {
     } catch {
       throw new CodeAgentError("CHECK_RESULT_INVALID");
     }
+    if (signal.aborted && result.cleanupVerified === true)
+      result = { ...result, status: "cancelled" };
     this.deps.store.save(
       {
         ...latest,
@@ -1397,11 +1542,13 @@ export class CodeAgentService {
           signal.reason instanceof CodeAgentError && signal.reason.message === "TASK_TIME_BUDGET"
             ? "TASK_TIME_BUDGET"
             : undefined,
+        check_attempts: appendCheckAttempt(latest, result, {
+          version: run.version,
+          command: run.auto_check_requested!,
+          diff: run.proposal_diff ?? renderCodeAgentUnifiedDiff(run.proposal ?? [])
+        }),
         proposal_check: {
           ...result,
-          ...(signal.aborted && result.cleanupVerified === true
-            ? { status: "cancelled" as const }
-            : {}),
           proposal_hash: run.proposal_hash!,
           check_type: run.auto_check_requested!
         }
@@ -1494,6 +1641,8 @@ export class CodeAgentService {
       );
       const latest = this.current(id, owner);
       if (!signal.aborted) this.live(latest, signal);
+      if (latest.proposal_hash !== next.proposal_hash || latest.base_sha !== next.base_sha)
+        throw new CodeAgentError("CHECK_PROPOSAL_CHANGED");
       this.reviewed(latest, input.review_hash);
       if (
         check.snapshotDigest !== digest ||
@@ -1505,6 +1654,8 @@ export class CodeAgentService {
       } catch {
         throw new CodeAgentError("CHECK_RESULT_INVALID");
       }
+      if (signal.aborted && check.cleanupVerified === true)
+        check = { ...check, status: "cancelled" };
       this.deps.store.save(
         {
           ...latest,
@@ -1515,11 +1666,15 @@ export class CodeAgentService {
             signal.reason instanceof CodeAgentError && signal.reason.message === "TASK_TIME_BUDGET"
               ? "TASK_TIME_BUDGET"
               : undefined,
+          check_attempts: appendCheckAttempt(latest, check, {
+            version: next.version,
+            command: input.check,
+            diff: renderCodeAgentUnifiedDiff(draft.plan.files),
+            reviewHash: input.review_hash
+          }),
           check: {
             ...check,
-            ...(signal.aborted && check.cleanupVerified === true
-              ? { status: "cancelled" as const }
-              : {}),
+            ...(next.proposal_hash ? { proposal_hash: next.proposal_hash } : {}),
             review_hash: input.review_hash,
             check_type: input.check
           }
@@ -1566,6 +1721,7 @@ export class CodeAgentService {
     if (input.expected_run_version !== run.version) throw new CodeAgentError("STALE_CHECK");
     const draft = this.reviewed(run, input.review_hash);
     if (!this.deps.ownerBudget) throw new CodeAgentError("OWNER_BUDGET_UNAVAILABLE");
+    if (checkProposalChanged(run)) throw new CodeAgentError("CHECK_PROPOSAL_CHANGED");
     const proof = run.check;
     if (
       run.status !== "checked" ||
@@ -1575,8 +1731,7 @@ export class CodeAgentService {
       proof.cleanupVerified !== true ||
       !Number.isInteger(proof.exitCode) ||
       proof.exitCode! <= 0 ||
-      !proof.check_type ||
-      !["syntax", "node-test"].includes(proof.check_type) ||
+      !isSupportedCheckCommand(proof.check_type) ||
       /NO_SUPPORTED_CHECK_FILES/u.test(proof.stdout + proof.stderr)
     )
       throw new CodeAgentError("REPAIR_CHECK_REQUIRED");
@@ -1635,7 +1790,12 @@ export class CodeAgentService {
         publication_token: undefined,
         // Historical rows may predate output redaction. Reuse only the validator's
         // canonical result in the new checkpoint as well as the model prompt.
-        check: { ...feedback, review_hash: input.review_hash, check_type: proof.check_type },
+        check: {
+          ...feedback,
+          review_hash: input.review_hash,
+          check_type: proof.check_type,
+          ...(proof.proposal_hash !== undefined ? { proposal_hash: proof.proposal_hash } : {})
+        },
         auto_check_requested: proof.check_type,
         repair_request: {
           client_request_id: input.client_request_id,
@@ -1713,7 +1873,7 @@ export class CodeAgentService {
   async publish(
     id: string,
     owner: string,
-    input: { review_hash: string; publication_token: string; approve: true }
+    input: PublishApproval
   ): Promise<ReturnType<CodeAgentService["view"]>> {
     const run = this.current(id, owner);
     if (["publishing", "uncertain", "published"].includes(run.status)) {
@@ -1727,6 +1887,10 @@ export class CodeAgentService {
       )
         throw new CodeAgentError("STALE_REVIEW");
       for (const file of draft.plan.files) assertCodeContextContentSafe(file.content);
+      if (checkProposalChanged(run) || run.base_sha !== draft.plan.base_sha)
+        throw new CodeAgentError("CHECK_PROPOSAL_CHANGED");
+      if (input.check !== undefined && input.check !== run.check?.check_type)
+        throw new CodeAgentError("CHECK_COMMAND_CHANGED");
       if (run.status === "published") {
         if (draft.status !== "published" || !draft.pr_url) throw new CodeAgentError("STALE_REVIEW");
         return this.view(run);
@@ -1736,24 +1900,29 @@ export class CodeAgentService {
         await inFlight.done;
         return this.publish(id, owner, input);
       }
+      if (run.publication && run.status === "uncertain")
+        return this.externalOperation(run, () =>
+          this.resumeCodePublication(id, owner, draft, true)
+        );
       return this.reconcile(id, owner);
     }
     return this.externalOperation(run, () => this.publishAccepted(id, owner, input));
   }
-  private async publishAccepted(
-    id: string,
-    owner: string,
-    input: { review_hash: string; publication_token: string; approve: true }
-  ) {
+  private async publishAccepted(id: string, owner: string, input: PublishApproval) {
     const run = this.current(id, owner);
     const draft = this.reviewed(run, input.review_hash);
     if (
       run.status !== "checked" ||
       run.check?.status !== "passed" ||
+      !isSupportedCheckCommand(run.check.check_type) ||
       run.check.review_hash !== input.review_hash ||
       run.publication_token !== input.publication_token
     )
       throw new CodeAgentError("CHECK_REQUIRED");
+    if (checkProposalChanged(run) || run.base_sha !== draft.plan.base_sha)
+      throw new CodeAgentError("CHECK_PROPOSAL_CHANGED");
+    if (input.check !== undefined && input.check !== run.check.check_type)
+      throw new CodeAgentError("CHECK_COMMAND_CHANGED");
     const snapshot = new Map(run.snapshot.map((f) => [f.path, f]));
     for (const f of draft.plan.files) snapshot.set(f.path, { path: f.path, content: f.content });
     if (
@@ -1784,21 +1953,35 @@ export class CodeAgentService {
           );
           let attempted = false;
           try {
-            const url = await this.deps.github.publish(
-              claimed.plan,
-              () => {
-                try {
-                  this.live(this.current(id, owner));
-                  return true;
-                } catch {
-                  return false;
-                }
-              },
-              (sha) => this.deps.drafts.checkpoint(draft.id, owner, sha),
-              () => {
-                attempted = true;
-              }
-            );
+            const url = input.check
+              ? await this.deps.github.resumePublication(
+                  claimed.plan,
+                  undefined,
+                  this.readScope(latest),
+                  (stage) => {
+                    this.recordPublicationStage(id, owner, stage);
+                    attempted = true;
+                    if (stage.stage === "ref-ready")
+                      this.deps.drafts.checkpoint(draft.id, owner, stage.commit!);
+                  },
+                  true
+                )
+              : await this.deps.github.publish(
+                  claimed.plan,
+                  () => {
+                    try {
+                      this.live(this.current(id, owner));
+                      return true;
+                    } catch {
+                      return false;
+                    }
+                  },
+                  (sha) => this.deps.drafts.checkpoint(draft.id, owner, sha),
+                  () => {
+                    attempted = true;
+                  }
+                );
+            if (!url) throw new CodeAgentError("RECONCILIATION_REQUIRED");
             this.deps.drafts.finish(draft.id, owner, url);
             return { status: "published" as const };
           } catch (error) {
@@ -1856,6 +2039,107 @@ export class CodeAgentService {
       )
     );
   }
+  private recordPublicationStage(
+    id: string,
+    owner: string,
+    publication: GithubPublicationCheckpoint
+  ) {
+    const run = this.current(id, owner);
+    this.live(run);
+    this.deps.store.save({ ...run, publication }, "GitHub · " + publication.stage);
+  }
+
+  private async resumeCodePublication(
+    id: string,
+    owner: string,
+    draft: GithubDraft,
+    dispatch: boolean
+  ) {
+    const run = this.current(id, owner);
+    this.live(run);
+    this.assertSafeContext(run);
+    for (const file of draft.plan.files) assertCodeContextContentSafe(file.content);
+    if (checkProposalChanged(run) || run.base_sha !== draft.plan.base_sha)
+      throw new CodeAgentError("CHECK_PROPOSAL_CHANGED");
+    const files = new Map(run.snapshot.map((file) => [file.path, file]));
+    for (const file of draft.plan.files) files.set(file.path, file);
+    if (
+      run.check?.review_hash !== draft.plan.review_hash ||
+      !isSupportedCheckCommand(run.check.check_type) ||
+      !isVerifiedCodeAgentCheck(run.check, computeCodeAgentSnapshotDigest([...files.values()]))
+    )
+      throw new CodeAgentError("CHECK_SNAPSHOT_MISMATCH");
+    if (run.status === "publishing") return this.view(run);
+    const stage = run.publication;
+    if (!stage || !["uncertain", "publishing"].includes(run.status))
+      throw new CodeAgentError("INVALID_TRANSITION");
+    const reserved = dispatch
+      ? this.deps.store.save(
+          { ...run, status: "publishing" },
+          "Запрошено продолжение подтверждённой публикации"
+        )
+      : run;
+    try {
+      const url = await this.guarded(
+        reserved,
+        "resume-" + randomUUID(),
+        dispatch
+          ? ["workspace.write", "integration.private.use", "external.communicate"]
+          : ["context.project.read", "integration.private.use"],
+        async () => {
+          try {
+            return await this.deps.github.resumePublication(
+              draft.plan,
+              stage,
+              this.readScope(reserved),
+              (updated) => this.recordPublicationStage(id, owner, updated),
+              dispatch
+            );
+          } catch (error) {
+            if (
+              error instanceof GithubIntegrationError &&
+              ["GITHUB_CONFLICT", "GITHUB_BASE_CHANGED"].includes(error.code)
+            )
+              throw new CodeAgentError(error.code);
+            throw error;
+          }
+        },
+        dispatch
+      );
+      const latest = this.current(id, owner);
+      this.live(latest);
+      if (url) {
+        this.deps.drafts.reconcile(draft.id, owner, url, latest.publication?.commit);
+        return this.view(
+          this.deps.store.save(
+            { ...latest, status: "published", error: undefined },
+            "Сверен точный Git commit и Draft PR"
+          )
+        );
+      }
+      return this.view(
+        this.deps.store.save(
+          { ...latest, status: "uncertain", error: "RECONCILIATION_REQUIRED" },
+          "Журнал GitHub сверён, ожидается подтверждение внешнего результата"
+        )
+      );
+    } catch (error) {
+      const latest = this.current(id, owner);
+      this.deps.store.save(
+        {
+          ...latest,
+          status: "uncertain",
+          error:
+            error instanceof GithubIntegrationError || error instanceof CodeAgentError
+              ? error.message
+              : "RECONCILIATION_REQUIRED"
+        },
+        "Продолжение GitHub остановлено"
+      );
+      throw error;
+    }
+  }
+
   async reconcile(id: string, owner: string) {
     return this.externalOperation(this.current(id, owner), () => this.reconcileAccepted(id, owner));
   }
@@ -1886,6 +2170,7 @@ export class CodeAgentService {
         )
       );
     }
+    if (run.publication) return this.resumeCodePublication(id, owner, draft, false);
     // Each read gets a fresh policy intent. Reconciliation never makes external writes.
     const url = await this.guarded(
       run,

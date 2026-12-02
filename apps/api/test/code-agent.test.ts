@@ -2468,6 +2468,143 @@ describe("Code agent real gateway/GitHub/policy vertical", () => {
     }
   });
 
+  it("keeps two concurrent checks scoped when the second task finishes first", async () => {
+    const complete: Array<() => void> = [];
+    const f = await fixture({
+      runner: {
+        async run(input) {
+          const index = complete.length;
+          await new Promise<void>((resolve) => complete.push(resolve));
+          return {
+            status: index === 0 ? "failed" : "passed",
+            exitCode: index === 0 ? 1 : 0,
+            cleanupVerified: true,
+            snapshotDigest: computeCodeAgentSnapshotDigest(input.files),
+            stdout: "checked task " + index,
+            stderr: "",
+            truncated: false,
+            journal: []
+          };
+        }
+      }
+    });
+    try {
+      const tasks = [0, 1].map((index) => {
+        const file = { path: "src/add.js", content: `export const add = (a,b) => a+b+${index};\n` };
+        const run = f.service.importDiff(f.project, LOCAL_DEVELOPMENT_IDENTITY, {
+          task: "Check synthetic addition " + index,
+          base_branch: "main",
+          base_sha: head,
+          diff: renderCodeAgentUnifiedDiff([{ ...file, before: originals[file.path]! }])
+        });
+        return { id: run.id, file };
+      });
+      await f.service.whenIdle();
+      const reviews = [];
+      for (const task of tasks) reviews.push(await f.review(task.id, [task.file]));
+      for (const review of reviews)
+        f.service.check(review.id, owner, {
+          review_hash: review.draft!.plan.review_hash,
+          check: "node-test",
+          approve: true
+        });
+      await expect.poll(() => complete.length).toBe(2);
+      complete[1]!();
+      const second = await f.wait(reviews[1]!.id, "checked");
+      expect(second.check).toMatchObject({ status: "passed", stdout: "checked task 1" });
+      expect(f.get(reviews[0]!.id).status).toBe("checking");
+      complete[0]!();
+      const first = await f.wait(reviews[0]!.id, "checked");
+      expect(first.check).toMatchObject({ status: "failed", stdout: "checked task 0" });
+      expect(first.publication_token).toBeUndefined();
+      expect(second.publication_token).toBeTruthy();
+      expect(first.check?.snapshotDigest).not.toBe(second.check?.snapshotDigest);
+    } finally {
+      for (const release of complete) release();
+    }
+  });
+
+  it("keeps a late green result from binding to a different proposal", async () => {
+    let entered!: () => void;
+    let release!: () => void;
+    const running = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const f = await fixture({
+      runner: {
+        async run(input) {
+          entered();
+          await gate;
+          return {
+            status: "passed",
+            cleanupVerified: true,
+            snapshotDigest: computeCodeAgentSnapshotDigest(input.files),
+            exitCode: 0,
+            stdout: "completed older check",
+            stderr: "",
+            truncated: false,
+            journal: []
+          };
+        }
+      }
+    });
+    try {
+      const id = await f.start();
+      const reviewed = await f.review(id);
+      f.service.check(id, owner, {
+        review_hash: reviewed.draft!.plan.review_hash,
+        check: "node-test",
+        approve: true
+      });
+      await running;
+      const revised = "f".repeat(64);
+      f.store.save(
+        { ...f.get(id), proposal_hash: revised },
+        "Fixture changed the durable proposal"
+      );
+      release();
+      await f.service.whenIdle();
+      const latest = f.get(id);
+      expect(latest.proposal_hash).toBe(revised);
+      expect(latest.error).toBe("CHECK_PROPOSAL_CHANGED");
+      expect(latest.publication_token).toBeUndefined();
+      expect(f.githubCalls.every(({ method }) => method === "GET")).toBe(true);
+    } finally {
+      release();
+    }
+  });
+
+  it("requires a recorded check command before publishing a saved review", async () => {
+    const f = await fixture();
+    const id = await f.start();
+    const reviewHash = (await f.review(id)).draft!.plan.review_hash;
+    const checked = await f.check(id, reviewHash);
+    const { check_type: command, ...proof } = checked.check!;
+    expect(command).toBe("node-test");
+    f.store.save({ ...checked, check: proof }, "Legacy check without a recorded command");
+    const approval = {
+      review_hash: reviewHash,
+      publication_token: checked.publication_token!,
+      approve: true as const
+    };
+    const rejected = await f.app.inject({
+      method: "POST",
+      url: `${f.base}/${id}/publish`,
+      payload: approval
+    });
+    expect(rejected.statusCode).toBe(409);
+    expect(rejected.json()).toEqual({ error: { code: "CHECK_REQUIRED" } });
+    expect(f.githubCalls.every((c) => c.method === "GET")).toBe(true);
+    expect(f.service.view(f.get(id)).publication_token).toBeUndefined();
+    const rechecked = await f.check(id, reviewHash);
+    expect(rechecked.check?.check_type).toBe(command);
+    expect(rechecked.publication_token).toBeTruthy();
+    expect(rechecked.publication_token).not.toBe(approval.publication_token);
+  });
+
   it("registers the feature in the actual API application with its existing dependencies", async () => {
     const f = await fixture();
     const app = buildApp({
@@ -2925,6 +3062,29 @@ describe("one text proposal → exact diff → optional approved automatic check
       expect(f.checked).toHaveLength(0);
       expect(f.githubCalls.every((c) => c.method === "GET")).toBe(true);
     }
+  });
+
+  it("does not promote automatic proof for a different check command", async () => {
+    const f = await fixture({
+      toolCalling: false,
+      responses: [textResponse({ summary: "Fix", diff: wrongCountsDiff })]
+    });
+    const id = f.service.create(f.project, LOCAL_DEVELOPMENT_IDENTITY, {
+      task: "Fix src/add.js",
+      base_branch: "main",
+      files: ["src/add.js"],
+      auto_check: { check: "syntax", approve: true }
+    }).id;
+    await expect.poll(() => f.get(id).proposal_check?.status).toBe("passed");
+    const proposed = f.get(id);
+    f.store.save(
+      { ...proposed, proposal_check: { ...proposed.proposal_check!, check_type: "node-test" } },
+      "Check evidence from a different command"
+    );
+    const review = await f.review(id, [changes[0]!]);
+    expect(review.status).toBe("review");
+    expect(review.check).toBeUndefined();
+    expect(review.publication_token).toBeUndefined();
   });
   it("raw fenced diff works without capabilities or another model request", async () => {
     const f = await fixture({
@@ -3762,7 +3922,7 @@ describe("repair recovery fences", () => {
 });
 
 it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
-  "real OCI API repair: failed check, one fixture model edit, passed recheck, exact Git diff and untouched file",
+  "real OCI API repair: exact Git diff, failed and successful checks, recovered Draft PR",
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "coscode-api-repair-"));
     resources.push(() => rm(directory, { recursive: true, force: true }));
@@ -3830,6 +3990,13 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
     });
     expect(accepted.statusCode).toBe(200);
     const after = await f.wait(id, "proposed");
+    expect(after.check_attempts?.map(({ exitCode, check_type }) => [exitCode, check_type])).toEqual(
+      [
+        [1, "node-test"],
+        [0, "node-test"]
+      ]
+    );
+    expect(after.check_attempts?.[0]?.diff_sha256).not.toBe(after.check_attempts?.[1]?.diff_sha256);
     expect(after.base_sha).toBe(baseSha);
     expect(after.proposal_check).toMatchObject({
       status: "passed",
@@ -3859,11 +4026,18 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
       publication_token: fresh.publication_token!,
       approve: true
     };
-    const published = await f.app.inject({
-      method: "POST",
-      url: `${f.base}/${id}/publish`,
-      payload: publication
-    });
+    const publish = () =>
+      f.app.inject({
+        method: "POST",
+        url: `${f.base}/${id}/publish`,
+        payload: publication
+      });
+    f.losePrResponse();
+    const first = await publish();
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({ status: "uncertain" });
+    const writes = f.githubCalls.filter((call) => call.method === "POST");
+    const published = await publish();
     expect(published.statusCode).toBe(200);
     const publishedView = published.json<{
       status: string;
@@ -3875,7 +4049,6 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
       draft: { status: "published", pr_url: "https://github.com/RLM-Company/Nexus-OS/pull/1000" }
     });
     expect(publishedView.version).toBeGreaterThan(fresh.version);
-    const writes = f.githubCalls.filter((call) => call.method === "POST");
     expect(writes.map((call) => call.path)).toEqual([
       "/git/trees",
       "/git/commits",
@@ -3884,11 +4057,11 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
     ]);
     expect(writes[0]!.body).toMatchObject({ base_tree: baseTree });
     expect(writes.at(-1)!.body).toMatchObject({ draft: true, base: "main" });
-    const repeated = await f.app.inject({
-      method: "POST",
-      url: `${f.base}/${id}/publish`,
-      payload: publication
-    });
+    expect(f.githubCalls.at(-1)).toMatchObject({ method: "GET", path: "/pulls" });
+    const reopened = await f.app.inject({ method: "GET", url: `${f.base}/${id}` });
+    expect(reopened.statusCode).toBe(200);
+    expect(reopened.json()).toEqual(publishedView);
+    const repeated = await publish();
     expect(repeated.statusCode).toBe(200);
     expect(repeated.json()).toEqual(publishedView);
     expect(f.githubCalls.filter((call) => call.method === "POST")).toHaveLength(writes.length);
@@ -3908,6 +4081,7 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
               base_tree: baseTree,
               image: process.env.CODE_AGENT_TEST_IMAGE,
               source_review: payload.review_hash,
+              attempts: f.get(id).check_attempts,
               before: before.check,
               after: after.proposal_check,
               model_calls: 4,
@@ -3916,8 +4090,10 @@ it.skipIf(!process.env.CODE_AGENT_TEST_IMAGE)(
               checkpoint_status: f.get(id).status,
               publication: {
                 adapter_fixture: true,
+                first_response_lost: true,
                 status: publishedView.status,
                 draft_pr_url: publishedView.draft.pr_url,
+                reopened_status: reopened.statusCode,
                 post_paths: writes.map((call) => call.path),
                 duplicate_status: repeated.statusCode,
                 duplicate_added_writes: 0
@@ -4010,4 +4186,102 @@ it("requires a valid source version before reserving a repair and rejects a chan
   const replay = f.service.repair(id, owner, payload);
   expect(replay.version).toBe(complete.version);
   expect(f.providerCalls).toHaveLength(4);
+});
+
+describe("reopen of cancelled and interrupted tasks", () => {
+  it("returns a cancelled run with a preserved proposal to re-editing; history and artifacts stay bound", async () => {
+    const f = await fixture();
+    const id = await f.start();
+    await f.wait(id, "proposed");
+    const before = f.get(id);
+    f.service.cancel(id, owner);
+    expect(f.get(id).status).toBe("cancelled");
+    const reopened = await f.service.reopen(id, owner);
+    expect(reopened.status).toBe("proposed");
+    expect(reopened.proposal_hash).toBe(before.proposal_hash);
+    expect(reopened.proposal_diff).toBe(before.proposal_diff);
+    expect(reopened.reopen_count).toBe(1);
+    expect(reopened.error).toBeUndefined();
+    // Idempotent replay of the same reopen request changes nothing.
+    expect((await f.service.reopen(id, owner)).version).toBe(reopened.version);
+    // The preserved result is still editable and reviewable on the same task.
+    const reviewed = await f.review(id);
+    expect(reviewed.status).toBe("review");
+    expect(f.githubCalls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
+  it(
+    "restarts a cancelled propose attempt explicitly after a fresh tree read inside the same task",
+    { timeout: 30000 },
+    async () => {
+      const f = await fixture({
+        responses: [
+          toolResponse("list_files", {}, "list"),
+          toolResponse("read_file", { path: "src/add.test.js" }, "read"),
+          proposalResponse(),
+          toolResponse("list_files", {}, "list-2"),
+          toolResponse("read_file", { path: "src/add.test.js" }, "read-2"),
+          proposalResponse()
+        ],
+        providerDelayMs: 50
+      });
+      const id = await f.start();
+      // Cancel only after the first attempt reached its model call, so the
+      // interrupt and the settle-wait are exercised in the model phase.
+      await expect.poll(() => f.providerCalls.length, { timeout: 5000 }).toBeGreaterThan(0);
+      f.service.cancel(id, owner);
+      expect(f.get(id).status).toBe("cancelled");
+      const opened = await f.service.reopen(id, owner);
+      expect(opened.status).toBe("running");
+      expect(opened.reopen_count).toBe(1);
+      const run = await f.wait(id, "proposed");
+      // The restarted attempt re-read the tree and proposed from the fresh snapshot.
+      expect(run.proposal!.map((file) => file.path).sort()).toEqual([
+        "src/add.js",
+        "src/add.test.js"
+      ]);
+      // Model attempts continue inside the same durable run: history stays linked.
+      expect(run.model_run_ids!.length).toBeGreaterThanOrEqual(2);
+      expect(f.get(id).log.some((entry) => entry.event.includes("повторно открыта"))).toBe(true);
+    }
+  );
+
+  it(
+    "refuses reopen outside attempt-terminal states and never forks a second publication path",
+    { timeout: 30000 },
+    async () => {
+      const f = await fixture();
+      const id = await f.start();
+      await f.wait(id, "proposed");
+      // Reopen is a no-op for a live proposed result, not a duplicate attempt.
+      const before = f.get(id);
+      expect((await f.service.reopen(id, owner)).version).toBe(before.version);
+      // A run with a created draft keeps its review/repair path; reopen must not fork it.
+      await f.review(id);
+      f.service.cancel(id, owner);
+      await expect(f.service.reopen(id, owner)).rejects.toThrow("REOPEN_DRAFT_EXISTS");
+      // Terminal publication states keep the reconciliation requirement.
+      f.store.save({ ...f.get(id), status: "publishing" as const });
+      await expect(f.service.reopen(id, owner)).rejects.toThrow("RECONCILIATION_REQUIRED");
+    }
+  );
+
+  it("bounds repeated restarts of a propose attempt", { timeout: 60000 }, async () => {
+    const f = await fixture({
+      // Every provider turn throws: attempts stay proposal-less, so only the
+      // bounded restart counter applies.
+      responses: []
+    });
+    const id = await f.start();
+    await f.service.whenIdle();
+    expect(f.get(id).status).toBe("failed");
+    expect(f.get(id).proposal).toBeUndefined();
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const opened = await f.service.reopen(id, owner);
+      expect(opened.reopen_count).toBe(attempt);
+      await f.service.whenIdle();
+      expect(f.get(id).status).toBe("failed");
+    }
+    await expect(f.service.reopen(id, owner)).rejects.toThrow("REOPEN_LIMIT");
+  });
 });

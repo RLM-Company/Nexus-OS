@@ -10,10 +10,13 @@ import {
 import { TypeBoxValidatorCompiler, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import {
   ApiErrorSchema,
+  EntityIdSchema,
   ChatMemorySchema,
   UpdateChatMemorySchema,
   CreateChatBranchSchema,
   ChatBranchListSchema,
+  ForkChatSchema,
+  ForkChatResponseSchema,
   CreateGeneralChatRequestSchema,
   CreateGeneralChatMessageRequestSchema,
   isValidChatAttachments,
@@ -52,7 +55,7 @@ import { EmergencyStopActivatedError, type RuntimeMetrics } from "./operations.j
 import type { AccountStore } from "./account-settings/account-store.js";
 import { ownerIdentityPrompt } from "./account-settings/owner-identity.js";
 import type { WebSearch } from "./web-search.js";
-import { applyKosmoraActions, ChatActionError } from "./kosmora-actions.js";
+import { applyKosmoraActions, ChatActionError, searchSourcesMarkdown } from "./kosmora-actions.js";
 import { projectChatContext } from "./project-chat-context.js";
 import {
   streamWithServices,
@@ -103,7 +106,7 @@ const error = (
 });
 
 const acceptedResponse = (
-  accepted: NonNullable<ReturnType<GeneralChatStore["createMessage"]>>
+  accepted: NonNullable<ReturnType<GeneralChatStore["findByClientMessageId"]>>
 ): GeneralChatMessageAcceptedResponse => ({
   chat: accepted.chat,
   user_message: accepted.userMessage,
@@ -314,6 +317,47 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
       return family;
     }
   );
+  app.post(
+    "/api/v1/chats/:chatId/branches/fork",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: ForkChatSchema,
+        response: {
+          200: ForkChatResponseSchema,
+          201: ForkChatResponseSchema,
+          400: ApiErrorSchema,
+          404: ApiErrorSchema,
+          409: ApiErrorSchema
+        }
+      }
+    },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      try {
+        const fork = options.store.createChatBranch(
+          request.params.chatId,
+          options.identityFor(request).owner_id,
+          request.body
+        );
+        if (!fork) {
+          reply
+            .code(404)
+            .send(error(request.id, "CHAT_NOT_FOUND", "Чат или сообщение не найдено."));
+          return;
+        }
+        reply.code(fork.duplicate ? 200 : 201).send({ chat: fork.chat });
+      } catch (cause) {
+        if (cause instanceof ChatBranchValidationError) {
+          reply.code(400).send(error(request.id, "VALIDATION_ERROR", cause.message));
+          return;
+        }
+        throw cause;
+      }
+    }
+  );
+
   app.post(
     "/api/v1/chats/:chatId/branches",
     {
@@ -561,6 +605,35 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
   );
 
   app.get(
+    "/api/v1/chat-send-receipts/:clientMessageId",
+    {
+      schema: {
+        params: Type.Object({
+          clientMessageId: EntityIdSchema
+        }),
+        querystring: Type.Object(
+          { chat_id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })) },
+          { additionalProperties: false }
+        ),
+        response: { 200: GeneralChatMessageAcceptedResponseSchema, 404: ApiErrorSchema }
+      }
+    },
+    async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const receipt = options.store.findByClientMessageId(
+        request.params.clientMessageId,
+        options.identityFor(request).owner_id
+      );
+      if (!receipt || (request.query.chat_id && receipt.chat.id !== request.query.chat_id)) {
+        return reply
+          .status(404)
+          .send(error(request.id, "CHAT_SEND_RECEIPT_NOT_FOUND", "Send receipt not found"));
+      }
+      return acceptedResponse(receipt);
+    }
+  );
+
+  app.get(
     "/api/v1/chats/:chatId",
     {
       schema: {
@@ -777,10 +850,18 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
       const mainHolds = new Map<number, string>();
       const stopHeartbeat = startChatStreamHeartbeat(reply.raw);
       try {
+        let searchSources = "";
         let modelRequest = options.chat.buildRequest({
           chatId: run.chat_id,
           runId: run.id,
-          messages: await applyKosmoraActions(conversation, options.search, controller.signal),
+          messages: await applyKosmoraActions(
+            conversation,
+            options.search,
+            controller.signal,
+            (result) => {
+              searchSources = searchSourcesMarkdown(result);
+            }
+          ),
           historyCompaction: options.store.historyCompactionForRun(run.id, identity.owner_id),
           recalledMemory: await (async () => {
             const recalled = await options.store.recallForRunAsync(
@@ -1009,6 +1090,20 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
           sendEvent(reply, {
             type: "message.delta",
             data: { run_id: run.id, message_id: assistant.id, seq: sequence++, delta: translated }
+          });
+        }
+        controller.signal.throwIfAborted();
+        if (searchSources) {
+          options.store.appendAssistantDelta(assistant.id, searchSources);
+          size += searchSources.length;
+          sendEvent(reply, {
+            type: "message.delta",
+            data: {
+              run_id: run.id,
+              message_id: assistant.id,
+              seq: sequence++,
+              delta: searchSources
+            }
           });
         }
         options.store.completeRun(run.id, completed.provider, completed.model, completed.usage, {

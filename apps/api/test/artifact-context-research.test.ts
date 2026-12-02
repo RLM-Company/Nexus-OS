@@ -151,6 +151,20 @@ describe("research report as a project material source", () => {
     ).toBe(404);
   });
 
+  it("rejects the exact listed snapshot if the owner withdraws it before preview", async () => {
+    const listed = (await get(base())).json<{
+      items: { kind: string; id: string; sha256: string }[];
+    }>().items;
+    expect(listed).toEqual(expect.arrayContaining([expect.objectContaining(source())]));
+    expect(research.delete(run.id, "local-owner")).toBe(true);
+    const response = await post(base() + "/preview", {
+      source: source(),
+      selection: { kind: "full" }
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).not.toHaveProperty("attachment");
+  });
+
   it("enforces owner and project isolation", async () => {
     const foreignList = await get(base(), foreign);
     expect(foreignList.statusCode).toBe(404);

@@ -4,9 +4,26 @@ import { Type, type Static } from "typebox";
 import { EntityIdSchema } from "./primitives.js";
 import type { ModelOutputCheckpoint } from "./model-output-checkpoint.js";
 
+export const DriveWorkSourceRefSchema = Type.Object(
+  {
+    id: EntityIdSchema,
+    connection_id: EntityIdSchema,
+    source_version: Type.Integer({ minimum: 1 }),
+    sha256: Type.String({ pattern: "^[a-f0-9]{64}$" })
+  },
+  { additionalProperties: false }
+);
+export type DriveWorkSourceRef = Static<typeof DriveWorkSourceRefSchema>;
+export type DriveWorkSource = DriveWorkSourceRef & {
+  name: string;
+  source_project: string;
+  snapshot_id: string;
+};
+
 export const CreateManagerWorkSchema = Type.Object(
   {
     client_request_id: EntityIdSchema,
+    drive_source: Type.Optional(DriveWorkSourceRefSchema),
     goal: Type.String({ minLength: 1, maxLength: 8000, pattern: "\\S" }),
     worker_role: Type.Union([Type.Literal("analyst"), Type.Literal("architect")]),
     require_critic: Type.Optional(Type.Boolean()),
@@ -132,11 +149,95 @@ export const CreateSupplierWorkHandoffSchema = Type.Object(
       maxItems: 4,
       uniqueItems: true
     }),
-    materials_version: Type.Integer({ minimum: 0 })
+    materials_version: Type.Integer({ minimum: 0 }),
+    document_run: Type.Optional(
+      Type.Object(
+        {
+          id: EntityIdSchema,
+          version: Type.String({ minLength: 1, maxLength: 40 }),
+          sources_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" })
+        },
+        { additionalProperties: false }
+      )
+    ),
+    pdf_sources: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            file_id: EntityIdSchema,
+            version: Type.String({ minLength: 1, maxLength: 40 }),
+            sha256: Type.String({ pattern: "^[a-f0-9]{64}$" })
+          },
+          { additionalProperties: false }
+        ),
+        { minItems: 1, maxItems: 4 }
+      )
+    ),
+    office_documents: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            name: Type.String({
+              minLength: 6,
+              maxLength: 160,
+              pattern: "^[^/\\\\]+\\.([dD][oO][cC][xX]|[xX][lL][sS][xX])$"
+            }),
+            bytes: Type.String({
+              minLength: 4,
+              maxLength: 2_796_204,
+              pattern: "^[A-Za-z0-9+/]+={0,2}$"
+            })
+          },
+          { additionalProperties: false }
+        ),
+        { minItems: 1, maxItems: 4 }
+      )
+    )
   },
   { additionalProperties: false }
 );
 export type CreateSupplierWorkHandoff = Static<typeof CreateSupplierWorkHandoffSchema>;
+
+export interface SupplierDocumentEvidence {
+  analysis?: {
+    id: string;
+    version: string;
+    sources_sha256: string;
+    batches_sha256: string;
+    batches: number;
+    analyzed_chunks: number;
+    reused_chunks: number;
+  };
+  sources: {
+    id: string;
+    version: string;
+    name: string;
+    sha256: string;
+    bytes: number;
+    coverage?: {
+      pages: number | null;
+      indexed_pages: number;
+      chunks: number;
+      analyzed_pages?: number;
+      analyzed_chunks?: number;
+    };
+  }[];
+  fields: {
+    source_id: string;
+    location: string;
+    field: string;
+    value: string;
+    status: "confirmed" | "review" | "skipped";
+    kind?: "literal" | "unconfirmed";
+    reason_code?:
+      | "formula_without_verified_value"
+      | "delivery_conflict"
+      | "unverified_pdf_quote"
+      | "missing_source_fact"
+      | "missing_pdf_text";
+    reason?: string;
+  }[];
+}
 
 export interface SupplierWorkHandoff {
   chat_id: string;
@@ -145,6 +246,7 @@ export interface SupplierWorkHandoff {
   attachment_indexes: number[];
   materials_version: number;
   inputs: { name: string; sha256: string }[];
+  documents?: SupplierDocumentEvidence;
 }
 
 export interface WorkCorrectionRule {
@@ -159,11 +261,26 @@ export interface SupplierWorkEvidence {
   format: "kosmora.supplier-comparison-evidence.v1";
   input_sha256: string;
   source_files: SupplierWorkHandoff["inputs"];
+  documents?: SupplierDocumentEvidence;
   applied_rule_versions?: { id: string; name: string; version: number; effect: string }[];
   ignored_rules?: { id: string; name: string; version: number }[];
   conflicting_rules?: SupplierWorkEvidence["applied_rule_versions"];
   checks: string[];
-  disputes: { supplier: string; item_id: string | null; reason: string }[];
+  disputes: {
+    supplier: string;
+    item_id: string | null;
+    reason: string;
+    reason_code?: "different_currency";
+  }[];
+  calculations?: {
+    kind: "calculated";
+    supplier: string;
+    item_id: string;
+    currency: string;
+    quantity: number;
+    unit_price: number;
+    csv_column: "Известная сумма";
+  }[];
 }
 
 export interface ManagerWork {
@@ -179,6 +296,7 @@ export interface ManagerWork {
     version?: number;
     instructions: string;
     attachments: ChatTextAttachment[];
+    drive_source?: DriveWorkSource;
   };
   memory_snapshot?: ProjectMemorySnapshot;
   graph_context?: ProjectMemorySnapshot;
@@ -195,6 +313,8 @@ export interface ManagerWork {
    * never move the timestamp or author. Separate from plan approval. */
   result_accepted_at?: string | null;
   result_accepted_by?: string | null;
+  /** Work version supplied when this result was first accepted. */
+  result_accepted_from_version?: number;
   inflight_run_id: string | null;
   queued_since?: string;
   paused_since?: string;

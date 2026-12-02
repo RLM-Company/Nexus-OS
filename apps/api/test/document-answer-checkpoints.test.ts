@@ -1,7 +1,12 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import type { SupplierWorkEvidence } from "@cosmora/contracts";
 import { loadServerConfig } from "@cosmora/config";
 import { ChatService } from "@cosmora/core";
 import {
@@ -9,8 +14,15 @@ import {
   runMigrations,
   ProjectStore,
   DocumentLibraryStore,
+  GeneralChatStore,
+  EmergencyStopStore,
+  ManagerWorkStore,
+  PolicyStore,
   DocumentAnswerStore
 } from "@cosmora/db";
+import { buildModelRuntime } from "../src/model-runtime.js";
+import { AccountStore } from "../src/account-settings/account-store.js";
+import { ManagerWorkCoordinator } from "../src/manager-work-coordinator.js";
 import { buildApp } from "../src/app.js";
 import {
   DocumentAnswerService,
@@ -75,7 +87,12 @@ it("continues a multi-format package after restart and exports the exact retaine
   let readers = 0;
   let inFlight = 0;
   let peak = 0;
+  let pauseOnce = true;
   let releasePaused: (() => void) | undefined;
+  let releaseInFlight: (() => void) | undefined;
+  const beforeReplacement = new Promise<void>((resolve) => {
+    releaseInFlight = resolve;
+  });
   const gateway: DocumentAnswerTransport = {
     assertRoute: () => undefined,
     async *stream(request) {
@@ -88,17 +105,20 @@ it("continues a multi-format package after restart and exports the exact retaine
         readers++;
         inFlight++;
         peak = Math.max(peak, inFlight);
-        if (input.includes("Проверка паузы") && input.includes("Line a-1 item")) {
+        if (pauseOnce && input.includes("Проверка паузы") && input.includes("Line a-1 item")) {
+          pauseOnce = false;
           await new Promise<void>((resolve) => {
             releasePaused = resolve;
           });
-        } else await new Promise<void>((resolve) => setImmediate(resolve));
+        } else if (input.includes("Проверка замены")) await beforeReplacement;
+        else await new Promise<void>((resolve) => setImmediate(resolve));
         inFlight--;
         const hit = /\[(S\d+)\] [^\n]+\n([^\n]+)/u.exec(input)!;
+        const quote = input.split("\n").find((line) => line.startsWith("Итог ")) ?? hit[2]!;
         delta =
           firstPass && input.includes("FAIL_BATCH_ONLY")
             ? "«несуществующий текст» [S999999]"
-            : `«${hit[2]!.slice(0, 75)}» [${hit[1]}]`;
+            : `«${quote.slice(0, 75)}» [${hit[1]}]`;
       } else {
         delta = /«[^»]+» \[S\d+\]/u.exec(input)![0];
       }
@@ -114,13 +134,34 @@ it("continues a multi-format package after restart and exports the exact retaine
       };
     }
   };
+  const config = loadServerConfig({
+    NODE_ENV: "test",
+    MODEL_PROVIDER: "mock",
+    MODEL_PROVIDER_ID: "mock"
+  });
+  const runtime = await buildModelRuntime(config);
+  let workCoordinator: ManagerWorkCoordinator;
   function build() {
     const library = new DocumentLibraryStore(db.sqlite);
     const store = new DocumentAnswerStore(db.sqlite);
+    const projects = new ProjectStore(db.sqlite);
+    const work = new ManagerWorkStore(db.sqlite);
+    workCoordinator = new ManagerWorkCoordinator({
+      store: work,
+      projects,
+      policy: new PolicyStore(db.sqlite),
+      emergency: new EmergencyStopStore(db.sqlite),
+      gateway: runtime.gateway,
+      manager: runtime.manager,
+      ownerBudget: new AccountStore(db.sqlite)
+    });
     app = buildApp({
-      config: loadServerConfig({ NODE_ENV: "test" }),
+      config,
       database: db,
-      projectStore: new ProjectStore(db.sqlite),
+      projectStore: projects,
+      generalChatStore: new GeneralChatStore(db.sqlite),
+      managerWorkStore: work,
+      managerWorkCoordinator: workCoordinator,
       documentLibrary: library,
       documentAnswerService: new DocumentAnswerService(
         library,
@@ -143,9 +184,24 @@ it("continues a multi-format package after restart and exports the exact retaine
     const base = `/api/v1/projects/${project}/document-library`;
     const original = build();
     const fileIds: string[] = [];
+    const inputs: Array<{ name: string; bytes: number; sha256: string; pages: number | null }> = [];
+    const evidenceDir = process.env.KOSWORK_DOCUMENT_EVIDENCE_DIR;
+    if (evidenceDir) mkdirSync(join(evidenceDir, "originals"), { recursive: true });
+    const record = (name: string, bytes: Buffer, pages: number | null) => {
+      inputs.push({
+        name,
+        bytes: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        pages
+      });
+      if (evidenceDir) writeFileSync(join(evidenceDir, "originals", name), bytes);
+    };
     let size = 0;
+    const pagesPerPdf = 144;
+    const totalPages = 4 * pagesPerPdf;
+    const totalChunks = totalPages + 2;
     for (const part of ["a", "b", "c", "d"]) {
-      const texts = Array.from({ length: 128 }, (_, index) =>
+      const texts = Array.from({ length: pagesPerPdf }, (_, index) =>
         [
           `Line ${part}-${index + 1} item 00123 amount 19 700`,
           ...(part === "b" && index === 62 ? ["FAIL_BATCH_ONLY"] : []),
@@ -156,12 +212,13 @@ it("continues a multi-format package after restart and exports the exact retaine
         ].join("\n")
       );
       const bytes = pdf(texts);
+      const name = `supplier-${part}.pdf`;
       const added = await original.inject({
         method: "POST",
         url: base,
         headers: {
           "content-type": "application/octet-stream",
-          "x-kosmora-file-name": `supplier-${part}.pdf`
+          "x-kosmora-file-name": name
         },
         payload: bytes
       });
@@ -173,12 +230,13 @@ it("continues a multi-format package after restart and exports the exact retaine
         payload: { pages: texts.map((text, i) => ({ page: i + 1, text })) }
       });
       expect(indexed.statusCode, indexed.body).toBe(200);
+      record(name, bytes, texts.length);
       size += bytes.length;
       fileIds.push(id);
     }
     for (const [name, text] of [
       ["proposal.csv", "Артикул,Сумма\n00123,19 700"],
-      ["conditions.txt", "Итог 19 700, кроме доставки."]
+      ["conditions.txt", "Поставщик: Альфа\nИтог 19 700, кроме доставки."]
     ] as const) {
       const bytes = Buffer.from(text);
       const added = await original.inject({
@@ -201,6 +259,7 @@ it("continues a multi-format package after restart and exports the exact retaine
           })
         ).statusCode
       ).toBe(200);
+      record(name, bytes, null);
       size += bytes.length;
       fileIds.push(id);
     }
@@ -225,7 +284,7 @@ it("continues a multi-format package after restart and exports the exact retaine
       { timeout: 7000 }
     );
     expect(first.coverage!.failed_chunks).toBeGreaterThan(0);
-    expect(first.coverage!.total_chunks).toBe(514);
+    expect(first.coverage!.total_chunks).toBe(totalChunks);
     expect(first.coverage!.files.reduce((n, f) => n + (f.bytes ?? 0), 0)).toBe(size);
     expect(size).toBeGreaterThan(500_000);
     expect(peak).toBe(3);
@@ -250,9 +309,10 @@ it("continues a multi-format package after restart and exports the exact retaine
         url: retryUrl,
         payload: { retry_request_id: "recovery-demo" }
       });
-    const result = await kick();
+    const [result, simultaneous] = await Promise.all([kick(), kick()]);
     expect(result.statusCode, result.body).toBe(202);
     const { id: newId } = result.json<{ id: string }>();
+    expect(simultaneous.json<{ id: string }>().id).toBe(newId);
     expect((await kick()).json<{ id: string }>().id).toBe(newId);
     const reloaded = new DocumentAnswerStore(db.sqlite);
     const last = await vi.waitFor(
@@ -266,11 +326,12 @@ it("continues a multi-format package after restart and exports the exact retaine
     expect(reloaded.get(project, owner, firstId)).toEqual(first);
     expect(last.coverage).toMatchObject({
       failed_chunks: 0,
-      analyzed_chunks: 514,
+      analyzed_chunks: totalChunks,
       reused_chunks: first.coverage!.analyzed_chunks
     });
-    expect(last.coverage!.files.reduce((n, f) => n + (f.analyzed_pages ?? 0), 0)).toBe(512);
-    expect(readers - firstReaders).toBe(1);
+    expect(last.coverage!.files.reduce((n, f) => n + (f.analyzed_pages ?? 0), 0)).toBe(totalPages);
+    const replayDispatches = readers - firstReaders;
+    expect(replayDispatches).toBe(1);
     expect(last.answer).toContain("00123 amount 19 700");
     const exported = await restarted.inject(`${base}/answers/${newId}/analysis.ndjson`);
     expect(exported.statusCode).toBe(200);
@@ -280,6 +341,98 @@ it("continues a multi-format package after restart and exports the exact retaine
     const { result: artifact } = JSON.parse(lines[1]!) as {
       result: { fragments: Array<{ page: number; current_fragment_url: string }> };
     };
+    const policy = new PolicyStore(db.sqlite);
+    policy.ensureProfile(project);
+    policy.updateProfile({
+      projectId: project,
+      baseLevel: "A2",
+      overrides: [],
+      expectedVersion: 1
+    });
+    const chat = new GeneralChatStore(db.sqlite).createChat(
+      "Сравни сохранённый пакет",
+      "document-work-fixture",
+      owner,
+      [
+        {
+          name: "offers.json",
+          content: JSON.stringify({
+            requirements: [{ itemId: "00123", label: "Крепёж", quantity: 1, unit: "шт" }],
+            offers: [
+              {
+                supplier: "Альфа",
+                currency: "RUB",
+                additionalCosts: [{ label: "включая доставку", amount: 0 }],
+                lines: [{ itemId: "00123", quantity: 1, unit: "шт", unitPrice: 19700 }]
+              },
+              { supplier: "Бета", currency: "USD", additionalCosts: [], lines: [] }
+            ]
+          })
+        }
+      ]
+    );
+    const workBase = `/api/v1/projects/${project}/work`;
+    const handoff = {
+      client_request_id: "large-document-work",
+      chat_id: chat.chat.id,
+      message_id: chat.userMessage.id,
+      attachment_indexes: [0],
+      materials_version: 0,
+      document_run: {
+        id: last.id,
+        version: last.updated_at,
+        sources_sha256: last.coverage!.sources_sha256
+      }
+    };
+    const premature = await restarted.inject({
+      method: "POST",
+      url: workBase + "/supplier-handoff",
+      payload: {
+        ...handoff,
+        document_run: {
+          id: first.id,
+          version: first.updated_at,
+          sources_sha256: first.coverage!.sources_sha256
+        }
+      }
+    });
+    expect(premature.statusCode, premature.body).toBe(409);
+    const workResponse = await restarted.inject({
+      method: "POST",
+      url: workBase + "/supplier-handoff",
+      payload: handoff
+    });
+    expect(workResponse.statusCode, workResponse.body).toBe(201);
+    const workId = workResponse.json<{ id: string }>().id;
+    await workCoordinator!.execute(workId, owner);
+    const downloads: Record<string, string> = {};
+    for (const artifactName of [
+      "supplier-comparison.csv",
+      "supplier-comparison.md",
+      "supplier-evidence.json"
+    ]) {
+      const file = await restarted.inject(`${workBase}/${workId}/files/${artifactName}`);
+      expect(file.statusCode, file.body).toBe(200);
+      downloads[artifactName] = file.body;
+    }
+    const workProof = JSON.parse(downloads["supplier-evidence.json"]!) as SupplierWorkEvidence;
+    expect(workProof.documents).toMatchObject({
+      analysis: {
+        ...handoff.document_run,
+        reused_chunks: first.coverage!.analyzed_chunks,
+        analyzed_chunks: totalChunks,
+        batches: firstReaders
+      }
+    });
+    expect(downloads["supplier-comparison.csv"]).toContain("19700");
+    expect(
+      workProof.documents?.fields.find((field) => field.reason_code === "delivery_conflict")
+    ).toMatchObject({ value: "Итог 19 700, кроме доставки." });
+    expect(last.coverage!.indexed_chunks_read).toBe(first.coverage!.failed_chunks);
+    if (evidenceDir) {
+      for (const [name, content] of Object.entries(downloads))
+        writeFileSync(join(evidenceDir, name), content);
+    }
     const sourceUrl = artifact.fragments[0]!.current_fragment_url;
     const originalSource = await restarted.inject(sourceUrl);
     expect(originalSource.statusCode, originalSource.body).toBe(200);
@@ -293,10 +446,10 @@ it("continues a multi-format package after restart and exports the exact retaine
     expect((await restarted.inject(sourceUrl.replace(project, "another-project"))).statusCode).toBe(
       404
     );
-    expect(lines[0]).toContain('"analyzed_pages":128');
+    expect(lines[0]).toContain(`"analyzed_pages":${pagesPerPdf}`);
     expect([...reloaded.batches({ ...last, owner_id: "other-owner" })]).toEqual([]);
     process.stdout.write(
-      `Large document fixture: ${size} bytes, 512 PDF pages, 514 chunks, ${firstReaders} analysis batches, 1 replay dispatch\n`
+      `Large document fixture: ${size} bytes, ${totalPages} PDF pages, ${totalChunks} chunks, ${firstReaders} analysis batches, 1 replay dispatch\n`
     );
     const pauseRun = await restarted.inject({
       method: "POST",
@@ -323,6 +476,229 @@ it("continues a multi-format package after restart and exports the exact retaine
     await vi.waitFor(() => expect(inFlight).toBe(0));
     expect(reloaded.get(project, owner, pausedId)).toEqual(confirmed);
     releasePaused = undefined;
+    await restarted.close();
+    db.close();
+    connection = false;
+
+    const child = fork(
+      fileURLToPath(new URL("./fixtures/document-answer-crash-server.ts", import.meta.url)),
+      [dbPath],
+      {
+        execArgv: ["--import", "tsx", "--conditions=development"],
+        stdio: ["ignore", "inherit", "inherit", "ipc"]
+      }
+    );
+    let crashed: { saved: string; chunks: number };
+    try {
+      const [{ address }] = (await once(child, "message", {
+        // Only cold fixture startup needs extra headroom on Windows.
+        // The subsequent committed-batch and recovery deadlines stay unchanged.
+        signal: AbortSignal.timeout(process.platform === "win32" ? 30_000 : 6000)
+      })) as [{ address: string }];
+      const committed = once(child, "message", { signal: AbortSignal.timeout(6000) });
+      const response = fetch(address + base + "/answers", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          mode: "deep",
+          question: "Проверка аварийного рестарта.",
+          file_ids: [fileIds[1]]
+        })
+      }).then(
+        () => "response",
+        () => "disconnected"
+      );
+      [crashed] = (await committed) as [typeof crashed];
+      expect(crashed.chunks).toBeGreaterThan(0);
+      const exited = once(child, "exit");
+      child.kill("SIGKILL");
+      expect(await exited).toEqual([null, "SIGKILL"]);
+      expect(await response).toBe("disconnected");
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    }
+
+    db = openDatabase(dbPath);
+    connection = true;
+    await runMigrations(db);
+    const crashStore = new DocumentAnswerStore(db.sqlite);
+    expect(crashStore.recoverInterrupted()).toBe(1);
+    expect(crashStore.get(project, owner, crashed.saved)).toMatchObject({
+      status: "failed",
+      error_code: "INTERRUPTED_UNCERTAIN",
+      coverage: { analyzed_chunks: crashed.chunks }
+    });
+    const resumedApp = build();
+    const crashRetryUrl = `${base}/answers/${crashed.saved}/retry`;
+    const beforeCrashRetry = readers;
+    const crashRequests = await Promise.all(
+      [0, 1].map(() =>
+        resumedApp.inject({
+          method: "POST",
+          url: crashRetryUrl,
+          payload: { retry_request_id: "crash-retry-two-tabs" }
+        })
+      )
+    );
+    expect(crashRequests.map((item) => item.statusCode)).toEqual([202, 202]);
+    const crashId = crashRequests[0]!.json<{ id: string }>().id;
+    expect(crashRequests[1]!.json<{ id: string }>().id).toBe(crashId);
+    const crashRecovered = await vi.waitFor(
+      () => {
+        const item = crashStore.get(project, owner, crashId)!;
+        expect(item.status, item.error_code ?? "").toBe("done");
+        return item;
+      },
+      { timeout: 5000 }
+    );
+    const crashDispatches = readers - beforeCrashRetry;
+    expect(crashRecovered.coverage).toMatchObject({
+      analyzed_chunks: pagesPerPdf,
+      indexed_chunks_read: pagesPerPdf - crashed.chunks,
+      reused_chunks: crashed.chunks,
+      failed_chunks: 0
+    });
+    const crashBatchCount = [...crashStore.batches(crashRecovered)].length;
+    expect(crashDispatches).toBe(crashBatchCount - 1);
+    const afterPause = await resumedApp.inject({
+      method: "POST",
+      url: `${base}/answers/${pausedId}/retry`,
+      payload: { retry_request_id: "paused-after-restart" }
+    });
+    expect(afterPause.statusCode, afterPause.body).toBe(202);
+    const resumedStore = new DocumentAnswerStore(db.sqlite);
+    const resumedId = afterPause.json<{ id: string }>().id;
+    const resumed = await vi.waitFor(() => {
+      const item = resumedStore.get(project, owner, resumedId)!;
+      expect(item.status, item.error_code ?? "").toBe("done");
+      return item;
+    });
+    expect(resumedStore.get(project, owner, pausedId)).toEqual(confirmed);
+    expect(resumed.coverage).toMatchObject({
+      analyzed_chunks: pagesPerPdf,
+      reused_chunks: confirmed.coverage!.analyzed_chunks,
+      failed_chunks: 0
+    });
+
+    const removedUrl = `${base}/${fileIds[0]}`;
+    expect((await resumedApp.inject({ method: "DELETE", url: removedUrl })).statusCode).toBe(204);
+    const originalAfterRemoval = await resumedApp.inject(removedUrl + "/download");
+    const fragmentAfterRemoval = await resumedApp.inject(sourceUrl);
+    expect(originalAfterRemoval.statusCode).toBe(404);
+    expect(fragmentAfterRemoval.statusCode).toBe(404);
+    const readersBeforeRefusal = readers;
+    const missingRetry = await resumedApp.inject({
+      method: "POST",
+      url: `${base}/answers/${pausedId}/retry`,
+      payload: { retry_request_id: "after-original-removal" }
+    });
+    expect(missingRetry.statusCode, missingRetry.body).toBe(422);
+    expect(missingRetry.json()).toEqual({ error: { code: "INVALID_SOURCES" } });
+    expect(readers).toBe(readersBeforeRefusal);
+    expect(resumedStore.get(project, owner, pausedId)).toEqual(confirmed);
+
+    const beforeReplacementReaders = readers;
+    const pendingReplacement = await resumedApp.inject({
+      method: "POST",
+      url: base + "/answers",
+      payload: { mode: "deep", question: "Проверка замены", file_ids: [fileIds[2]] }
+    });
+    expect(pendingReplacement.statusCode).toBe(202);
+    const removedRun = pendingReplacement.json<{ id: string }>().id;
+    await vi.waitFor(() => expect(readers - beforeReplacementReaders).toBe(3));
+    expect(
+      (await resumedApp.inject({ method: "DELETE", url: `${base}/${fileIds[2]}` })).statusCode
+    ).toBe(204);
+    const replacementText = "Replacement item 00123 amount 22 900";
+    const replacement = await resumedApp.inject({
+      method: "POST",
+      url: base,
+      payload: pdf([replacementText]),
+      headers: {
+        "content-type": "application/octet-stream",
+        "x-kosmora-file-name": "supplier-c.pdf"
+      }
+    });
+    expect(replacement.statusCode).toBe(201);
+    const replacementId = replacement.json<{ id: string }>().id;
+    expect(replacementId).not.toBe(fileIds[2]);
+    expect(
+      (
+        await resumedApp.inject({
+          method: "PUT",
+          url: `${base}/${replacementId}/index`,
+          payload: { pages: [{ page: 1, text: replacementText }] }
+        })
+      ).statusCode
+    ).toBe(200);
+    releaseInFlight?.();
+    const stopped = await vi.waitFor(() => {
+      const current = resumedStore.get(project, owner, removedRun)!;
+      expect(current.status).toBe("failed");
+      return current;
+    });
+    expect(stopped.error_code).toBe("INVALID_SOURCES");
+    expect(stopped.coverage?.analyzed_chunks).toBe(0);
+    expect(stopped.coverage?.indexed_chunks_read).toBeGreaterThan(0);
+    expect(readers - beforeReplacementReaders).toBe(3);
+    const refusedReplacement = await resumedApp.inject({
+      method: "POST",
+      url: `${base}/answers/${removedRun}/retry`,
+      payload: { retry_request_id: "after-replacing-supplier" }
+    });
+    expect(refusedReplacement.statusCode).toBe(422);
+    expect(
+      (await resumedApp.inject(`${workBase}/${workId}/files/supplier-comparison.csv`)).body
+    ).toBe(downloads["supplier-comparison.csv"]);
+
+    if (evidenceDir) {
+      writeFileSync(join(evidenceDir, "document-partial.ndjson"), incomplete.rawPayload);
+      writeFileSync(join(evidenceDir, "document-recovered.ndjson"), exported.rawPayload);
+      writeFileSync(
+        join(evidenceDir, "document-run.json"),
+        JSON.stringify(
+          {
+            inputs,
+            total_bytes: size,
+            initial_batch_dispatches: firstReaders,
+            peak_vitest_worker_rss_kib: process.resourceUsage().maxRSS,
+            published_work_id: workId,
+            replay_dispatches: replayDispatches,
+            initial_coverage: first.coverage,
+            recovered_coverage: last.coverage,
+            crash: {
+              exit_signal: "SIGKILL",
+              original_http: "disconnected",
+              incomplete_id: crashed.saved,
+              retry_id: crashId,
+              replay_http: crashRequests.map((item) => item.statusCode),
+              reused_batches: crashBatchCount - crashDispatches,
+              provider_batch_dispatches: crashDispatches,
+              coverage: crashRecovered.coverage
+            },
+            replacement: {
+              run_id: removedRun,
+              previous_file: fileIds[2],
+              replacement_file: replacementId,
+              provider_batches_in_flight: readers - beforeReplacementReaders,
+              error: stopped.error_code,
+              committed_chunks: stopped.coverage?.analyzed_chunks,
+              indexed_chunks_read: stopped.coverage?.indexed_chunks_read,
+              retry_http: refusedReplacement.statusCode
+            },
+            paused_coverage: confirmed.coverage,
+            resumed_coverage: resumed.coverage,
+            original_http_after_removal: originalAfterRemoval.statusCode,
+            source_fragment_http_after_removal: fragmentAfterRemoval.statusCode,
+            retry_http_after_removal: missingRetry.statusCode,
+            retry_error_after_removal: missingRetry.json<{ error: { code: string } }>().error.code,
+            exact_quotes: { item: "00123 amount 19 700", condition: "кроме доставки" }
+          },
+          null,
+          2
+        ) + "\n"
+      );
+    }
   } finally {
     await app?.close();
     if (connection) db.close();

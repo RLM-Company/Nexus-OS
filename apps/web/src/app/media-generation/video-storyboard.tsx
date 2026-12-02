@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { StudioStoryboard, StudioStoryboardChange } from "@cosmora/contracts";
+import { VideoAssemblyPanel } from "./video-assembly-panel";
 import styles from "./media-workbench.module.css";
 
 const endpoint = "/api/v1/media/storyboard";
@@ -18,11 +19,13 @@ export function VideoStoryboard({
   description,
   duration,
   onSelect,
-  onSelectClip
+  onSelectClip,
+  assembly
 }: {
   description: string;
   duration: string;
   onSelect: (description: string, duration: string) => void;
+  assembly?: { ready: boolean; max_clips: number } | undefined;
   onSelectClip?: (
     scene: { id: string; version: number },
     description: string,
@@ -183,6 +186,11 @@ export function VideoStoryboard({
               <a href={endpoint + "?download=1"}>Скачать раскадровку JSON</a>
             </>
           )}
+          <VideoAssemblyPanel
+            board={board}
+            ready={assembly?.ready === true}
+            maxClips={assembly?.max_clips ?? 0}
+          />
         </>
       ) : (
         <button

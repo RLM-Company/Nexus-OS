@@ -45,6 +45,27 @@ describe("supplier input extraction", () => {
     expect(report.csv).toContain("2000");
   });
 
+  it("resolves an offer opened before its specification without losing leading zeroes", () => {
+    const requirement = { itemId: " 00123 ", label: "Крепёж", quantity: 10, unit: "шт" };
+    const line = { itemId: "00123", quantity: 10, unit: "шт", unitPrice: 1970 };
+    const offers = complete.offers.map((offer) => ({
+      ...offer,
+      lines: [line],
+      additionalCosts: [{ label: "кроме доставки", amount: null }]
+    }));
+    const extraction = extractSupplierInput([{ offers }, { requirements: [requirement] }]);
+    expect(extraction.gaps).toEqual([]);
+    expect(extraction.ready).toBe(true);
+    const report = compareSupplierOffers(extraction.input!);
+    expect(report.rows[0]).toMatchObject({
+      deliveryDays: 3,
+      knownSubtotal: "19700",
+      total: null,
+      additionalCosts: [{ label: "кроме доставки", amount: null }],
+      lines: [{ itemId: "00123", offeredUnit: "шт", unitPrice: 1970 }]
+    });
+  });
+
   it("reports a missing currency as a question instead of inventing one", () => {
     const extraction = extractSupplierInput([
       {

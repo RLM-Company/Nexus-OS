@@ -4,7 +4,9 @@ import { AcceptedSkillView } from "./accepted-skill-view";
 import { CodeFiles } from "./ui/code-files";
 
 import Link from "next/link";
+import { ResearchWorkEvidence } from "./research-workspace/research-work-snapshot";
 import { WorkResultSources } from "./work-result-sources";
+import { WorkServiceActions } from "./service-write-journal";
 import { SupplierWorkResult } from "./supplier-work-result";
 import { WorkManagerDag } from "./work-manager-dag";
 import { WorkClarificationForm } from "./clarification-card";
@@ -15,6 +17,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   MANAGER_WORK_CONTROL_EVENTS,
   type CreateManagerWork,
+  type DriveWorkSource,
+  type DriveWorkSourceRef,
   type ManagerWork,
   type WorkDag
 } from "@cosmora/contracts";
@@ -100,12 +104,16 @@ function workStatusLabel(work: Work): string {
     : (labels[work.status] ?? "Состояние неизвестно");
 }
 const errors: Record<string, string> = {
+  DRIVE_AUTH_REQUIRED: "Доступ к Google Drive отозван или не подключён.",
+  DRIVE_CONNECTION_CHANGED: "Подключение Google Drive сменилось. Выберите новый снимок.",
+  WORK_DRIVE_SOURCE_CHANGED: "Снимок Drive изменился. Выберите и проверьте версию снова.",
   INVALID_SUPPLIER_ANSWER: "Добавьте недостающие данные в JSON. Исходные позиции сохраняются.",
   INVALID_BUSINESS_INPUT: "Проверьте исходные данные выбранного отчёта и запустите задачу снова.",
   BUSINESS_REPORT_TOO_LARGE:
     "Отчёт слишком большой. Сократите число позиций и запустите сравнение снова.",
   INVALID_MODEL_OUTPUT:
     "Модель вернула результат неподходящего формата. Автоматического платного повтора не будет.",
+  TASK_TIME_BUDGET: "Достигнут лимит времени. Сохранённые этапы доступны.",
   EXECUTION_BUDGET_EXCEEDED: "Достигнут заданный предел запросов или токенов.",
   PROJECT_TOKEN_LIMIT_EXCEEDED: "Достигнут лимит токенов проекта.",
   USAGE_LIMIT_EXCEEDED: "Достигнут личный лимит токенов. Проверьте расходы и лимиты аккаунта.",
@@ -172,10 +180,20 @@ function readPendingWork(key: string): CreateManagerWork | null {
     const raw = window.sessionStorage.getItem(key);
     if (!raw || raw.length > 1_500_000) return null;
     const draft = JSON.parse(raw) as Partial<CreateManagerWork> | null;
+    const source = draft?.drive_source;
+    const fieldCount = Object.keys(draft ?? {}).length - Number(Boolean(source));
     if (
       !draft ||
-      ![4, 5, 7].includes(Object.keys(draft).length) ||
-      (Object.keys(draft).length === 5 && !businessKind(draft as CreateManagerWork)) ||
+      (source &&
+        (typeof source !== "object" ||
+          Object.keys(source).length !== 4 ||
+          !/^[a-f0-9-]{36}$/.test(source.id) ||
+          !/^[a-f0-9-]{36}$/.test(source.connection_id) ||
+          !Number.isSafeInteger(source.source_version) ||
+          source.source_version < 1 ||
+          !/^[a-f0-9]{64}$/.test(source.sha256))) ||
+      ![4, 5, 7].includes(fieldCount) ||
+      (fieldCount === 5 && !businessKind(draft as CreateManagerWork)) ||
       (draft.output_contract &&
         "input" in draft.output_contract &&
         (typeof draft.output_contract.input !== "string" ||
@@ -187,7 +205,7 @@ function readPendingWork(key: string): CreateManagerWork | null {
       draft.goal.length > 8000 ||
       (draft.worker_role !== "analyst" && draft.worker_role !== "architect") ||
       typeof draft.require_critic !== "boolean" ||
-      (Object.keys(draft).length === 7 &&
+      (fieldCount === 7 &&
         (draft.max_model_requests !== 3 ||
           typeof draft.max_input_tokens !== "number" ||
           !Number.isInteger(draft.max_input_tokens) ||
@@ -254,6 +272,23 @@ export function ManagerWorkPanel({
   initialGoal: string;
   onPlanSnapshot: (graph: WorkDag) => void;
 }) {
+  const [driveSelection, setDriveSelection] = useState<{
+    projectId: string;
+    ref: DriveWorkSourceRef;
+  }>();
+  const [driveCatalog, setDriveCatalog] = useState<{
+    projectId: string;
+    items: DriveWorkSource[];
+  }>();
+  const [drivePreview, setDrivePreview] = useState<{
+    projectId: string;
+    ref: DriveWorkSourceRef;
+    content: string;
+    bytes: number;
+  }>();
+  const [drivePreviewLoading, setDrivePreviewLoading] = useState(false);
+  const [driveLoading, setDriveLoading] = useState(false);
+  const [driveError, setDriveError] = useState("");
   const [goal, setGoal] = useState(initialGoal);
   const [reportKind, setReportKind] = useState<BusinessKind | "">("");
   const supplierComparison = reportKind === "supplier_comparison";
@@ -286,11 +321,71 @@ export function ManagerWorkPanel({
   const base = "/api/v1/projects/" + encodeURIComponent(projectId) + "/work";
   const pendingKey = "kosmora:manager-work-pending:v1:" + projectId;
   const selectionKey = "kosmora:manager-work-selection:v1:" + projectId;
+  const driveSource =
+    !reportKind && driveSelection?.projectId === projectId ? driveSelection.ref : undefined;
+  const driveFiles = driveCatalog?.projectId === projectId ? driveCatalog.items : [];
+  const loadDriveFiles = async () => {
+    setDriveLoading(true);
+    setDriveError("");
+    try {
+      const { items } = await json<{ items: DriveWorkSource[] }>(base + "/drive-materials");
+      setDriveCatalog({ projectId, items });
+      if (
+        driveSource &&
+        !items.some(
+          (item) =>
+            item.id === driveSource.id &&
+            item.connection_id === driveSource.connection_id &&
+            item.source_version === driveSource.source_version &&
+            item.sha256 === driveSource.sha256
+        )
+      )
+        setDrivePreview(undefined);
+    } catch (cause) {
+      setDriveError(
+        cause instanceof Error ? cause.message : "Не удалось получить материалы Drive."
+      );
+    } finally {
+      setDriveLoading(false);
+    }
+  };
+  const previewedDrive =
+    drivePreview?.projectId === projectId && drivePreview.ref === driveSource
+      ? drivePreview
+      : undefined;
+  const previewDriveFile = async () => {
+    if (!driveSource) return;
+    setDrivePreviewLoading(true);
+    setDrivePreview(undefined);
+    setDriveError("");
+    setError("");
+    try {
+      const snapshot = await json<{ content: string; bytes: number }>(
+        base + "/drive-materials/preview",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(driveSource)
+        }
+      );
+      setDrivePreview({
+        projectId,
+        ref: driveSource,
+        content: snapshot.content,
+        bytes: snapshot.bytes
+      });
+    } catch (cause) {
+      setDriveError(cause instanceof Error ? cause.message : "Не удалось прочитать снимок Drive.");
+    } finally {
+      setDrivePreviewLoading(false);
+    }
+  };
   const draft = pending.current;
   const chainGoal = aiWorkChainGoal(goal);
   const pendingRequest =
     draft &&
     (requestInput(draft) === goal || (!reportKind && draft.goal === chainGoal)) &&
+    JSON.stringify(draft.drive_source) === JSON.stringify(driveSource) &&
     draft.worker_role === role &&
     Boolean(draft.require_critic) === critic &&
     businessKind(draft) === reportKind
@@ -302,6 +397,8 @@ export function ManagerWorkPanel({
     busy ||
     Boolean(pdfStatus) ||
     !goal.trim() ||
+    Boolean(driveSource && !previewedDrive && !pendingRequest) ||
+    drivePreviewLoading ||
     !runtime ||
     !historyLoaded ||
     executionGate !== "clear";
@@ -310,12 +407,13 @@ export function ManagerWorkPanel({
     queueMicrotask(() => {
       if (!active) return;
       const saved = readPendingWork(pendingKey);
-      if (!saved) return;
       pending.current = saved;
+      if (!saved) return;
       setGoal(
         businessKind(saved) ? requestInput(saved) : (aiWorkChainSource(saved.goal) ?? saved.goal)
       );
       setRole(saved.worker_role);
+      if (saved.drive_source) setDriveSelection({ projectId, ref: saved.drive_source });
       setReportKind(businessKind(saved));
       setCritic(Boolean(saved.require_critic));
       setError("Подтверждение предыдущего запуска потеряно. Повтор отправит тот же запрос.");
@@ -323,7 +421,7 @@ export function ManagerWorkPanel({
     return () => {
       active = false;
     };
-  }, [pendingKey]);
+  }, [pendingKey, projectId]);
   useEffect(() => {
     return startVisibleReadPolling(
       async (signal) => {
@@ -489,7 +587,7 @@ export function ManagerWorkPanel({
   const act = async (action?: keyof typeof MANAGER_WORK_CONTROL_EVENTS, plan = false) => {
     if ((!action || action === "resume" || action === "approve") && executionGate !== "clear")
       return;
-    if (lock.current || (action && !work)) return;
+    if (lock.current || (action && !work) || (!action && creationBlocked)) return;
     const controlled = action && work ? work : null;
     const epoch = ++mutationEpoch.current;
     lock.current = true;
@@ -509,6 +607,7 @@ export function ManagerWorkPanel({
             goal: reportKind && !supplierComparison ? businessLabels[reportKind] : requestedGoal,
             worker_role: role,
             require_critic: critic,
+            ...(driveSource ? { drive_source: driveSource } : {}),
             ...(reportKind === "supplier_comparison"
               ? { output_contract: { kind: reportKind } }
               : reportKind
@@ -526,6 +625,7 @@ export function ManagerWorkPanel({
       recordMutation(updated, epoch);
       if (!action) {
         pending.current = null;
+        setDriveSelection(undefined);
         savePendingWork(pendingKey, null);
       }
     } catch (cause) {
@@ -547,6 +647,16 @@ export function ManagerWorkPanel({
         if (epoch === mutationEpoch.current)
           setError("Ответ на команду потерян. Проверьте историю задачи перед повтором.");
         return;
+      }
+      if (
+        !action &&
+        driveSource &&
+        cause instanceof WorkHttpError &&
+        (cause.status === 404 || cause.status === 409)
+      ) {
+        pending.current = null;
+        savePendingWork(pendingKey, null);
+        setDrivePreview(undefined);
       }
       if (epoch === mutationEpoch.current)
         setError(
@@ -604,7 +714,7 @@ export function ManagerWorkPanel({
     }
   };
   const answerSupplierQuestion = async (questionWork: Work, answer: string) => {
-    if (lock.current || executionGate !== "clear") return;
+    if (lock.current || executionGate !== "clear") return false;
     const epoch = ++mutationEpoch.current;
     lock.current = true;
     setBusy(true);
@@ -616,17 +726,25 @@ export function ManagerWorkPanel({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ expected_version: questionWork.version, answer })
       });
+      if (
+        updated.id !== questionWork.id ||
+        updated.version < questionWork.version ||
+        updated.supplier_clarification?.answer !== answer
+      )
+        throw Error("Ответ не подтверждён сервером.");
       recordMutation(updated, epoch);
+      return true;
     } catch (cause) {
       if (!(cause instanceof WorkHttpError && cause.status < 500 && cause.status !== 409)) {
         const current = await json<Work>(url).catch(() => null);
         if (current?.id === questionWork.id && current.version >= questionWork.version) {
           recordMutation(current, epoch);
-          if (current.supplier_clarification?.answer === answer) return;
+          if (current.supplier_clarification?.answer === answer) return true;
         }
       }
       if (epoch === mutationEpoch.current)
         setError(cause instanceof Error ? cause.message : "Не удалось сохранить уточнение.");
+      return false;
     } finally {
       lock.current = false;
       setBusy(false);
@@ -635,6 +753,13 @@ export function ManagerWorkPanel({
   const resultControls =
     work?.status === "completed" ? (
       <>
+        {work.draft && (
+          <WorkServiceActions
+            key={projectId + ":" + work.id}
+            project={projectId}
+            workResult={{ id: work.id, version: work.version }}
+          />
+        )}
         <ul className="manager-work-files" aria-label="Готовые файлы">
           {work.draft?.files.map((file) => (
             <li key={file.name}>
@@ -655,7 +780,10 @@ export function ManagerWorkPanel({
         </ul>
         {work.result_accepted_at ? (
           <p className="manager-work-accepted" role="status">
-            Результат принят владельцем {new Date(work.result_accepted_at).toLocaleString("ru-RU")}.
+            {work.events.some((event) => event.message === "Результат принят участником проекта")
+              ? "Результат принят участником проекта"
+              : "Результат принят владельцем"}{" "}
+            {new Date(work.result_accepted_at).toLocaleString("ru-RU")}.
           </p>
         ) : (
           <button
@@ -680,6 +808,7 @@ export function ManagerWorkPanel({
         ]}
       />
     ) : null;
+  const acceptedDriveSource = work?.materials?.drive_source;
   const active = work && isActive(work);
   const projectHasActiveWork = Boolean(active) || works.some(isActive);
   return (
@@ -693,6 +822,12 @@ export function ManagerWorkPanel({
           {work ? workStatusLabel(work) : "Новая задача"}
         </span>
       </header>
+      {acceptedDriveSource && (
+        <p>
+          Google Drive · {acceptedDriveSource.name} · версия {acceptedDriveSource.source_version} ·
+          SHA-256 <code>{acceptedDriveSource.sha256}</code>
+        </p>
+      )}
       <p className="manager-work-runtime">
         {runtime?.mode === "mock"
           ? "Демонстрационный режим: модели не вызываются, файлы помечены mock."
@@ -827,6 +962,75 @@ export function ManagerWorkPanel({
             Подготовить версии
           </button>
         </>
+      )}
+      {!reportKind && (
+        <details
+          onToggle={(event) => {
+            if (event.currentTarget.open) void loadDriveFiles();
+          }}
+        >
+          <summary>Материал из Google Drive</summary>
+          {driveLoading && <p role="status">Загружаем доступные версии…</p>}
+          {driveError && <p role="alert">{driveError}</p>}
+          {driveCatalog?.projectId === projectId && !driveFiles.length && !driveLoading && (
+            <p>Доступных восстановленных текстовых файлов пока нет.</p>
+          )}
+          <label className="manager-work-field">
+            Версия файла
+            <select
+              disabled={busy || driveLoading || drivePreviewLoading}
+              value={driveSource?.id ?? ""}
+              onChange={(event) => {
+                setDrivePreview(undefined);
+                setDriveError("");
+                const file = driveFiles.find(({ id }) => id === event.target.value);
+                if (!file) return setDriveSelection(undefined);
+                const { id, connection_id, source_version, sha256 } = file;
+                setDriveSelection({
+                  projectId,
+                  ref: { id, connection_id, source_version, sha256 }
+                });
+              }}
+            >
+              <option value="">Без материала Drive</option>
+              {driveSource && !driveFiles.some(({ id }) => id === driveSource.id) && (
+                <option value={driveSource.id}>
+                  Выбранная версия {driveSource.source_version}
+                </option>
+              )}
+              {driveFiles.map(({ id, name, source_version, source_project }) => (
+                <option key={id} value={id}>
+                  {name} · версия {source_version} · {source_project}
+                </option>
+              ))}
+            </select>
+          </label>
+          {driveSource && (
+            <>
+              <p>
+                Версия {driveSource.source_version} · SHA-256 <code>{driveSource.sha256}</code>
+              </p>
+              <button
+                type="button"
+                disabled={busy || driveLoading || drivePreviewLoading}
+                onClick={() => void previewDriveFile()}
+              >
+                {drivePreviewLoading ? "Читаем снимок Drive…" : "Проверить и открыть снимок Drive"}
+              </button>
+              {previewedDrive && (
+                <div>
+                  <p>Проверено в Drive · {previewedDrive.bytes} байт</p>
+                  <pre
+                    aria-label="Содержимое снимка Drive"
+                    className="whitespace-pre-wrap break-words"
+                  >
+                    {previewedDrive.content}
+                  </pre>
+                </div>
+              )}
+            </>
+          )}
+        </details>
       )}
       {pdfStatus && <p role="status">{pdfStatus}</p>}
       <label className="manager-work-field">
@@ -1051,10 +1255,12 @@ export function ManagerWorkPanel({
               <WorkClarificationForm
                 key={work.id + ":" + work.supplier_clarification.question}
                 question={work.supplier_clarification.question}
+                workId={work.id}
                 busy={busy || executionGate !== "clear"}
                 submit={(answer) => answerSupplierQuestion(work, answer)}
               />
             )}
+          <ResearchWorkEvidence attachments={work.materials?.attachments} />
           {workIsSupplier ? (
             <SupplierWorkResult
               projectId={projectId}

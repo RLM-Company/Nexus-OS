@@ -1,3 +1,4 @@
+import { isValidChatAttachments, type DriveWorkSourceRef } from "@cosmora/contracts";
 import type { GoogleDriveStore, DriveContext } from "./google-drive-store.js";
 import type { GoogleDriveBackups } from "./google-drive-backups.js";
 import { DriveStorageError } from "./google-drive.js";
@@ -8,6 +9,7 @@ import {
   parseSnapshot,
   readSnapshotPart,
   snapshotHash,
+  snapshotFileBytes,
   snapshotPart,
   type SnapshotSelection
 } from "./google-drive-snapshot.js";
@@ -101,26 +103,9 @@ export class GoogleDriveBundles {
     return this.job(owner, async (context) => {
       const row = this.store.get(owner, id);
       if (row.state === "discarded") throw new DriveStorageError("BACKUP_CACHE_UNAVAILABLE");
-      const parts = JSON.parse(row.parts_json) as (string | null)[],
-        chunks: Buffer[] = [];
+      const parts = JSON.parse(row.parts_json) as (string | null)[];
       try {
-        for (let i = 0; i < row.part_count; i++) {
-          this.store.assertContext(context);
-          const part = parts[i] ?? this.store.partReceipt(row, i);
-          if (!part) throw new DriveStorageError("BACKUP_INCOMPLETE");
-          const zip = await this.copies.download(owner, part);
-          chunks.push(
-            readSnapshotPart(
-              zip,
-              { id, bytes: row.bytes, sha256: row.sha256, count: row.part_count },
-              i
-            )
-          );
-          parts[i] = part;
-        }
-        const payload = Buffer.concat(chunks);
-        if (payload.length !== row.bytes || snapshotHash(payload) !== row.sha256)
-          throw new DriveStorageError("BACKUP_INVALID");
+        const payload = await this.readSnapshot(context, row, parts);
         parseSnapshot(payload);
         this.store.progress(context, id, parts, "verified");
         return this.store.preview(context, id, payload);
@@ -138,6 +123,79 @@ export class GoogleDriveBundles {
         }
         throw error;
       }
+    });
+  }
+  private async readSnapshot(
+    context: DriveContext,
+    row: ReturnType<GoogleDriveBundleStore["get"]>,
+    parts: (string | null)[]
+  ) {
+    const { id } = row;
+    const chunks: Buffer[] = [];
+    for (let i = 0; i < row.part_count; i++) {
+      this.store.assertContext(context);
+      const part = parts[i] ?? this.store.partReceipt(row, i);
+      if (!part) throw new DriveStorageError("BACKUP_INCOMPLETE");
+      const zip = await this.copies.download(context.ownerId, part);
+      chunks.push(
+        readSnapshotPart(
+          zip,
+          { id, bytes: row.bytes, sha256: row.sha256, count: row.part_count },
+          i
+        )
+      );
+      parts[i] = part;
+    }
+    const payload = Buffer.concat(chunks);
+    if (payload.length !== row.bytes || snapshotHash(payload) !== row.sha256)
+      throw new DriveStorageError("BACKUP_INVALID");
+    this.store.assertContext(context);
+    return payload;
+  }
+  workFiles(owner: string) {
+    const context = this.drive.context(owner);
+    this.drive.readGrant(context);
+    return this.store.workFiles(owner, context.connectionId).map((source) => ({
+      ...source,
+      connection_id: context.connectionId
+    }));
+  }
+  readForWork(owner: string, ref: DriveWorkSourceRef) {
+    return this.job(owner, async (context) => {
+      const assertCurrent = () => {
+        if (context.connectionId !== ref.connection_id)
+          throw new DriveStorageError("DRIVE_CONNECTION_CHANGED");
+        this.store.assertContext(context);
+        this.drive.readGrant(context);
+      };
+      assertCurrent();
+      const [source] = this.store.workFiles(owner, context.connectionId, ref.id);
+      if (!source) throw new DriveStorageError("BACKUP_NOT_FOUND");
+      if (source.source_version !== ref.source_version || source.sha256 !== ref.sha256)
+        throw new DriveStorageError("WORK_DRIVE_SOURCE_CHANGED");
+      const row = this.store.get(owner, source.snapshot_id);
+      if (row.state !== "verified" || row.connection_id !== context.connectionId)
+        throw new DriveStorageError("WORK_DRIVE_SOURCE_CHANGED");
+      const parts = JSON.parse(row.parts_json) as (string | null)[];
+      const payload = await this.readSnapshot(context, row, parts);
+      const file = parseSnapshot(payload).files.find(
+        (candidate) =>
+          !candidate.encoding &&
+          candidate.project === source.source_project &&
+          candidate.name === source.name &&
+          candidate.version === source.source_version &&
+          candidate.sha256 === source.sha256
+      );
+      if (!file || snapshotHash(snapshotFileBytes(file)) !== source.sha256)
+        throw new DriveStorageError("WORK_DRIVE_SOURCE_CHANGED");
+      const attachment = { name: file.name, content: file.content };
+      if (!isValidChatAttachments([attachment]))
+        throw new DriveStorageError("WORK_DRIVE_MATERIAL_LIMIT");
+      return {
+        source: { ...source, connection_id: context.connectionId },
+        attachment,
+        assertCurrent
+      };
     });
   }
   restore(owner: string, id: string, token: string, operation: string) {

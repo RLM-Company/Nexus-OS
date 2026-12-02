@@ -164,6 +164,7 @@ async function scenario(
         publication_token: "publication-token-1",
         check: {
           status: "passed",
+          check_type: "syntax",
           review_hash: hash,
           stdout: "syntax checked",
           exitCode: 0,
@@ -225,6 +226,7 @@ async function scenario(
       expect(route.request().postDataJSON()).toEqual({
         review_hash: draft.plan.review_hash,
         publication_token: run.publication_token,
+        check: "syntax",
         approve: true
       });
       if (lostPublish === "base-changed") {
@@ -351,6 +353,22 @@ async function prepare(page: Page, navigate = true, editProposal = true) {
   );
   await page.screenshot({ path: "../../qa/koswork-code-terminal.png", fullPage: true });
 }
+
+test("blocks publication when the selected check command changes", async ({ page }) => {
+  const state = await scenario(page);
+  await prepare(page);
+  const review = page.getByRole("region", { name: "Проверка и публикация" });
+  const permission = review.getByRole("checkbox", { name: /Подтверждаю создание/ });
+  await expect(permission).toBeEnabled();
+  await permission.check();
+  await review.getByRole("combobox", { name: "Проверка" }).selectOption("node-test");
+  await expect(
+    review.getByText("Выбрана другая команда. Запустите её перед публикацией.")
+  ).toBeVisible();
+  await expect(permission).not.toBeChecked();
+  await expect(review.getByRole("button", { name: "Создать черновик PR в GitHub" })).toBeDisabled();
+  expect(state.publications()).toBe(0);
+});
 
 test("starts a task with the chosen GitHub branch and repository files", async ({ page }) => {
   const state = await scenario(page);
@@ -822,6 +840,10 @@ test("dirty project changes and new tasks require an explicit discard; cancellin
   });
   await prepare(page);
   const editor = page.getByLabel("+ Итоговое содержимое: src/value.js");
+  const taskDraft = page.getByRole("textbox", { name: "Задача", exact: true });
+  const readPaths = page.getByPlaceholder("src/example.js");
+  await taskDraft.fill("Контекст первой задачи и проекта");
+  await readPaths.fill("src/private-to-project-one.mjs");
   await editor.fill("export const value = 99;");
   page.once("dialog", (d) => d.dismiss());
   await page.getByRole("combobox", { name: "Проект", exact: true }).selectOption("project-2");
@@ -833,12 +855,16 @@ test("dirty project changes and new tasks require an explicit discard; cancellin
   await page.getByRole("button", { name: "Предложить исправление", exact: true }).click();
   expect(creates).toBe(1);
   await expect(editor).toHaveValue("export const value = 99;");
+  await expect(taskDraft).toHaveValue("Контекст первой задачи и проекта");
+  await expect(readPaths).toHaveValue("src/private-to-project-one.mjs");
   page.once("dialog", (d) => d.accept());
   await page.getByRole("combobox", { name: "Проект", exact: true }).selectOption("project-2");
   await expect(page.getByRole("combobox", { name: "Проект", exact: true })).toHaveValue(
     "project-2"
   );
   await expect(editor).toHaveValue("export const value = 3;");
+  await expect(taskDraft).toHaveValue("");
+  await expect(readPaths).toHaveValue("");
   expect(state.publications()).toBe(0);
 });
 
@@ -861,16 +887,21 @@ test("confirmed history selection survives reload and refuses another task's res
       ? route.fulfill({ json: { items: [first, second] } })
       : route.fallback()
   );
+  await page.route("**/api/v1/projects/project-1/code-agent/run-2", (route) =>
+    route.fulfill({ json: second })
+  );
   await page.reload();
   const editor = page.getByLabel("+ Итоговое содержимое: src/value.js");
+  const sessions = page.getByRole("combobox", { name: "Сохранённые задачи" });
   await expect(editor).toHaveValue("export const value = 3;");
   await editor.fill("export const value = 99;");
-  page.once("dialog", (d) => d.dismiss());
-  await page.getByRole("combobox", { name: "Сохранённые задачи" }).selectOption("run-2");
-  await expect(page.getByRole("combobox", { name: "Сохранённые задачи" })).toHaveValue("run-1");
+  await sessions.selectOption("run-2");
+  await expect(editor).toHaveValue("export const value = 2;");
+  await sessions.selectOption("run-1");
   await expect(editor).toHaveValue("export const value = 99;");
-  page.once("dialog", (d) => d.accept());
-  await page.getByRole("combobox", { name: "Сохранённые задачи" }).selectOption("run-2");
+  await expect(page.getByText("Правки ещё не сохранены.", { exact: false })).toBeVisible();
+  expect(state.snapshot().proposal).toEqual(first.proposal);
+  await sessions.selectOption("run-2");
   await expect(editor).toHaveValue("export const value = 2;");
   await page.reload();
   await expect(page.getByRole("heading", { name: "Вторая задача", exact: true })).toBeVisible();
@@ -884,6 +915,48 @@ test("confirmed history selection survives reload and refuses another task's res
   ).toBeVisible();
   await expect(editor).toHaveValue("export const value = 2;");
   expect(state.publications()).toBe(0);
+});
+
+test("late task responses do not replace the most recently selected task", async ({ page }) => {
+  const state = await scenario(page);
+  const first = state.snapshot();
+  const second = { ...first, id: "run-2", summary: "Delayed task result" };
+  const third = { ...first, id: "run-3", summary: "Latest selected task result" };
+  let release!: () => void;
+  let received!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const firstRead = new Promise<void>((resolve) => {
+    received = resolve;
+  });
+  await page.route("**/api/v1/projects/project-1/code-agent", (route) =>
+    route.fulfill({ json: { items: [first, second, third] } })
+  );
+  await page.route("**/api/v1/projects/project-1/code-agent/run-2", async (route) => {
+    received();
+    await gate;
+    await route.fulfill({ json: second });
+  });
+  await page.route("**/api/v1/projects/project-1/code-agent/run-3", (route) =>
+    route.fulfill({ json: third })
+  );
+  try {
+    await page.goto("/code-agent");
+    const selector = page.getByRole("combobox", { name: "Сохранённые задачи" });
+    await expect(selector).toHaveValue("run-1");
+    await selector.selectOption("run-2");
+    await firstRead;
+    await selector.selectOption("run-3");
+    await expect(page.getByText(third.summary)).toBeVisible();
+    const response = page.waitForResponse((response) => response.url().endsWith("/run-2"));
+    release();
+    await (await response).finished();
+    await expect(selector).toHaveValue("run-3");
+    await expect(page.getByText(second.summary)).toHaveCount(0);
+  } finally {
+    release();
+  }
 });
 
 test("declining native reload preserves the unsaved text without a new model or publish call", async ({
@@ -1018,6 +1091,9 @@ for (const missing of [true, false]) {
         json: { items: [{ ...template, id: "recent", task: "Явно выбранная недавняя" }] }
       })
     );
+    await page.route("**/api/v1/projects/project-1/code-agent/recent", (route) =>
+      route.fulfill({ json: { ...template, id: "recent", task: "Явно выбранная недавняя" } })
+    );
     await page.route(`**/api/v1/projects/project-1/code-agent/${id}`, (route) =>
       route.fulfill({
         status: missing ? 404 : 200,
@@ -1130,6 +1206,9 @@ for (const delayedStage of ["preview-diff", "invalidate-review"]) {
     await page.route("**/api/v1/projects/*/code-agent", (route) =>
       route.fulfill({ json: { items: [template, second] } })
     );
+    await page.route("**/api/v1/projects/project-1/code-agent/run-2", (route) =>
+      route.fulfill({ json: second })
+    );
     await page.route(`**/code-agent/run-1/${delayedStage}`, async (route) => {
       const body = route.request().postDataJSON() as { diff: string };
       arrived();
@@ -1173,7 +1252,6 @@ for (const delayedStage of ["preview-diff", "invalidate-review"]) {
         })
         .click();
       await received;
-      page.once("dialog", (d) => d.accept());
       await page.getByRole("combobox", { name: "Сохранённые задачи" }).selectOption("run-2");
       await expect(page.getByLabel("+ Итоговое содержимое: src/value.js")).toHaveValue(
         "export const value = 77;"
@@ -1773,4 +1851,170 @@ test("Koscode mobile navigation opens and closes without horizontal overflow", a
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
   ).toBe(true);
   await page.screenshot({ path: "../../qa/koscode-workbench-mobile.png", fullPage: true });
+});
+
+test("an already-dispatched diff preview cannot overwrite local changes after a newer proposal is observed", async ({
+  page
+}) => {
+  const state = await scenario(page);
+  await prepare(page);
+  const old = state.snapshot();
+  let arrived!: () => void;
+  let release!: () => void;
+  const requested = new Promise<void>((ready) => {
+    arrived = ready;
+  });
+  const held = new Promise<void>((ready) => {
+    release = ready;
+  });
+  await page.route("**/code-agent/run-1/preview-diff", async (route) => {
+    arrived();
+    await held;
+    await route.fulfill({
+      json: {
+        files: [
+          {
+            path: "src/value.js",
+            before: "export const value = 1;",
+            content: "export const value = 61;"
+          }
+        ],
+        normalizedDiff: "stale preview text",
+        normalizations: [],
+        snapshotDigest: "s".repeat(64),
+        resultDigest: "r".repeat(64),
+        baseSha: "a".repeat(40)
+      }
+    });
+  });
+  await page.route("**/code-agent/run-1", (route) =>
+    route.fulfill({
+      json: {
+        ...old,
+        version: Number(old.version) + 10,
+        proposal_hash: "f".repeat(64),
+        status: "proposed"
+      }
+    })
+  );
+  await page.getByText("Редактировать минимальный diff", { exact: true }).click();
+  const raw = page.getByLabel("Редактируемый unified diff", { exact: true });
+  const localDiff = (await raw.inputValue()).replace("value = 2", "value = 61");
+  await raw.fill(localDiff);
+  try {
+    await page
+      .getByRole("button", { name: "Проверить diff и перенести в выбранные изменения" })
+      .click();
+    await requested;
+    await page.getByRole("button", { name: "Обновить состояние", exact: true }).click();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Предложение на сервере изменилось" })
+    ).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(
+    page.getByRole("button", { name: "Проверить diff и перенести в выбранные изменения" })
+  ).toBeVisible();
+  await expect(raw).toHaveValue(localDiff);
+  await expect(page.getByLabel("+ Итоговое содержимое: src/value.js")).not.toHaveValue(
+    "export const value = 61;"
+  );
+});
+
+test("switching projects asks before clearing an unsubmitted task without editor edits", async ({
+  page
+}) => {
+  await scenario(page);
+  await page.route("**/api/v1/projects", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { id: "project-1", title: "Первый" },
+          { id: "project-2", title: "Второй" }
+        ]
+      }
+    })
+  );
+  await page.goto("/code-agent");
+  const project = page.getByRole("combobox", { name: "Проект", exact: true });
+  const task = page.getByRole("textbox", { name: "Задача", exact: true });
+  await expect(project).toHaveValue("project-1");
+  await task.fill("Несохранённое задание первого проекта");
+  const branch = page.getByLabel("Базовая ветка", { exact: true });
+  await branch.fill("feature/first-project");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await project.selectOption("project-2");
+  await expect(project).toHaveValue("project-1");
+  await expect(task).toHaveValue("Несохранённое задание первого проекта");
+  await expect(branch).toHaveValue("feature/first-project");
+  page.once("dialog", (dialog) => dialog.accept());
+  await project.selectOption("project-2");
+  await expect(project).toHaveValue("project-2");
+  await expect(task).toHaveValue("");
+  await expect(branch).toHaveValue("main");
+});
+
+test("replays the real temporary Git fixture from Koscode", async ({ page }) => {
+  const fixture = process.env.KOSCODE_UI_FIXTURE;
+  const project = process.env.KOSCODE_UI_PROJECT;
+  test.skip(!fixture || !project, "Requires the local Git and executor fixture");
+  test.setTimeout(60_000);
+  const target = new URL(fixture!);
+  expect(target.hostname).toBe("127.0.0.1");
+  const path = `/api/v1/projects/${project}/code-agent`;
+  await page.route("**/api/v1/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/projects")
+      return route.fulfill({
+        json: { items: [{ id: project, title: "Тестовый Git" }] }
+      });
+    if (url.pathname === "/api/v1/github/status")
+      return route.fulfill({
+        json: {
+          configured: true,
+          repository: "fixture-owner/koscode-synthetic",
+          default_branch: "main"
+        }
+      });
+    if (url.pathname === path || url.pathname.startsWith(path + "/")) {
+      const response = await route.fetch({ url: new URL(url.pathname + url.search, target).href });
+      return route.fulfill({ response });
+    }
+    return route.fulfill({ status: 404, json: {} });
+  });
+  await page.goto("/code-agent?project=" + project);
+  await page
+    .getByLabel("Задача", { exact: true })
+    .fill("Исправь сложение и сохрани контрольный тест");
+  await page.getByLabel("Файлы для чтения", { exact: false }).fill("src/add.mjs\nsrc/add.test.mjs");
+  await page.getByRole("button", { name: "Предложить исправление", exact: true }).click();
+  const review = page.getByRole("button", { name: "Сохранить выбранные изменения", exact: true });
+  await review.click();
+  const checks = page.getByRole("region", { name: "Проверка и публикация" });
+  await checks.getByRole("combobox", { name: "Проверка" }).selectOption("node-test");
+  await checks.getByRole("checkbox", { name: /Разрешаю запуск выбранной проверки/ }).check();
+  await checks.getByRole("button", { name: "Запустить проверку", exact: true }).click();
+  await expect(checks.getByLabel("Результат проверки")).toContainText("baseline sum must be five");
+  await checks
+    .getByRole("checkbox", { name: /Разрешаю одну дополнительную модельную попытку/ })
+    .check();
+  await checks
+    .getByRole("button", { name: "Исправить по результату проверки", exact: true })
+    .click();
+  await expect(
+    page.getByText("Correct the off-by-one error from the observed failure", { exact: true })
+  ).toBeVisible();
+  await review.click();
+  await expect(checks.getByLabel("Результат проверки")).toContainText("Успешно");
+  await page.reload();
+  const history = page.getByRole("region", { name: "История проверок" });
+  await expect(history.getByText(/node-test · exit 1/)).toBeVisible();
+  await expect(history.getByText(/node-test · exit 0/)).toBeVisible();
+  await checks.getByRole("checkbox", { name: /Подтверждаю создание/ }).check();
+  await checks.getByRole("button", { name: "Создать черновик PR в GitHub" }).click();
+  const result = page.getByRole("link", { name: /Открыть созданный PR/ });
+  await expect(result).toHaveAttribute("href", /\/pull\/1$/);
+  await page.reload();
+  await expect(result).toHaveAttribute("href", /\/pull\/1$/);
 });

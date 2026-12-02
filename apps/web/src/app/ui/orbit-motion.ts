@@ -10,10 +10,18 @@ export function useOrbitDetails(ref: RefObject<HTMLDetailsElement | null>) {
   const animation = useRef<Animation | null>(null);
   const target = useRef(false);
   const change = useCallback(
-    (open: boolean) => {
+    (open: boolean, returnFocus = false) => {
       const details = ref.current;
       const panel = details?.querySelector<HTMLElement>(":scope > :not(summary)");
       if (!details || !panel) return;
+      const restoreFocus = () => {
+        if (
+          returnFocus &&
+          !open &&
+          (document.activeElement === document.body || details.contains(document.activeElement))
+        )
+          details.querySelector("summary")?.focus({ preventScroll: true });
+      };
       target.current = open;
       const wasClosed = !details.open;
       const live = getComputedStyle(panel);
@@ -25,6 +33,7 @@ export function useOrbitDetails(ref: RefObject<HTMLDetailsElement | null>) {
       details.dataset.orbitExpanded = String(open);
       if (reduced() || (wasClosed && !open)) {
         details.open = open;
+        restoreFocus();
         animation.current = null;
         return;
       }
@@ -49,6 +58,9 @@ export function useOrbitDetails(ref: RefObject<HTMLDetailsElement | null>) {
           details.open = open;
           next.cancel();
           animation.current = null;
+          // Chromium can clear focus while native details finishes closing.
+          // Restore Escape's trigger without stealing focus from another control.
+          restoreFocus();
         })
         .catch(() => {});
     },
@@ -58,6 +70,7 @@ export function useOrbitDetails(ref: RefObject<HTMLDetailsElement | null>) {
     const details = ref.current;
     if (!details) return;
     const summary = details.querySelector("summary");
+    target.current = details.open;
     const click = (event: MouseEvent) => {
       if (!(event.target instanceof Node) || !summary?.contains(event.target)) return;
       // Respect component-level disabled/busy guards on the summary.
@@ -70,9 +83,10 @@ export function useOrbitDetails(ref: RefObject<HTMLDetailsElement | null>) {
         change(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || !target.current) return;
+      if (event.key !== "Escape" || event.defaultPrevented || (!target.current && !details.open))
+        return;
       event.preventDefault();
-      change(false);
+      change(false, true);
       summary?.focus();
     };
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");

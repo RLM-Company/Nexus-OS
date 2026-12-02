@@ -48,7 +48,8 @@ const run: CodeAgentRun = {
     stderr: "",
     truncated: false,
     journal: [],
-    review_hash: "3".repeat(64)
+    review_hash: "3".repeat(64),
+    check_type: "node-test"
   },
   log: [{ at: "2026-11-27T00:00:00.000Z", event: "Проверка завершена успешно" }],
   created_at: "2026-11-27T00:00:00.000Z"

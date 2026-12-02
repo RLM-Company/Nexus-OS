@@ -16,6 +16,12 @@ const pick = async (page: Page, action: string) => {
 test("B5 searches a specific message in place and leaves an unrelated draft intact", async ({
   page
 }) => {
+  const researchWrites: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST" && path.startsWith("/api/v1/research"))
+      researchWrites.push(path);
+  });
   await editor(page).fill("B5 код демо-архива");
   await send(page);
   await expect(answer(page)).toContainText("Обычный ответ B5.");
@@ -32,8 +38,15 @@ test("B5 searches a specific message in place and leaves an unrelated draft inta
     "href",
     "https://example.org/b5/archive"
   );
+  await expect(answer(page)).toContainText("Найденные источники");
   await expect(page).toHaveURL(url);
   await expect(editor(page)).toHaveValue("Независимый черновик");
+  await page.reload();
+  await expect(answer(page).getByRole("link", { name: "Демо-архив" })).toHaveAttribute(
+    "href",
+    "https://example.org/b5/archive"
+  );
+  expect(researchWrites).toEqual([]);
 });
 
 for (const [input, error] of [
@@ -75,29 +88,33 @@ test("B5 rewrites just the selected fragment, retains it across reload and suppo
 }) => {
   const original = "Ответьте, пожалуйста, сегодня.";
   const input = "B5 " + original + " Внутренняя заметка.";
-  const run = async () => {
+  const run = async (tone: string, version: string) => {
     await editor(page).fill(input);
     await editor(page).evaluate((element, length) => {
       (element as HTMLTextAreaElement).setSelectionRange(3, 3 + length);
     }, original.length);
     await pick(page, "Переписать текст");
     await expect(page.getByRole("group", { name: "Параметры новой версии" })).toBeVisible();
-    await page.getByLabel("Тон", { exact: true }).selectOption("деловой");
+    await page.getByLabel("Тон", { exact: true }).selectOption(tone);
     await page.getByLabel("Объём", { exact: true }).selectOption("shorter");
     await send(page);
-    await expect(answer(page)).toContainText("Просим ответить сегодня.");
+    await expect(answer(page)).toContainText(version);
     await expect(answer(page)).toContainText("Новая версия");
   };
-  await run();
+  const formal = "Просим ответить сегодня.";
+  const friendly = "Пожалуйста, дайте знать сегодня. Спасибо!";
+  await run("деловой", formal);
   await page.reload();
   await expect(answer(page)).toContainText("Просим ответить сегодня.");
   const source = page.locator(".message.user").first();
   await source.getByText("Исходный фрагмент", { exact: true }).click();
   await expect(source.locator("blockquote")).toHaveText(original);
-  await run();
+  await run("дружелюбный", friendly);
   const versions = page.locator(".message.assistant").filter({ hasText: "Новая версия" });
   await expect(versions).toHaveCount(2);
-  await expect(versions.getByText("Просим ответить сегодня.", { exact: true })).toHaveCount(2);
+  await expect(versions.first()).toContainText(formal);
+  await expect(versions.last()).toContainText(friendly);
+  await expect(source.locator("blockquote")).toHaveText(original);
 });
 
 test("B5 rejects empty and oversized selections and preserves the draft", async ({ page }) => {
@@ -131,4 +148,22 @@ test("B5 cancelled action restores its original input and action", async ({ page
   await page.getByRole("button", { name: /Вернуть запрос в редактор/ }).click();
   await expect(editor(page)).toHaveValue("B5 ожидание");
   await expect(page.getByRole("button", { name: "Дать подсказку", exact: true })).toBeVisible();
+});
+
+test("B5 cancels while quick search waits and restores the explicit search option", async ({
+  page
+}) => {
+  const submitted: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") submitted.push(new URL(request.url()).pathname);
+  });
+  const input = "B5 ожидание поиска";
+  await editor(page).fill(input);
+  await page.getByRole("checkbox", { name: "Искать в интернете" }).check();
+  await send(page);
+  await page.getByRole("button", { name: "Остановить", exact: true }).click();
+  await page.getByRole("button", { name: /Вернуть запрос в редактор/ }).click();
+  await expect(editor(page)).toHaveValue(input);
+  await expect(page.getByRole("checkbox", { name: "Искать в интернете" })).toBeChecked();
+  expect(submitted).not.toContain("/api/v1/research");
 });

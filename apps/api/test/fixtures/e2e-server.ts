@@ -1,14 +1,42 @@
+import { orionSearch, orionRead, orionAnswer } from "./research-breakthrough-provider.js";
 import { MockProviderAdapter } from "@cosmora/model-gateway";
-import { ResearchPageReader } from "../../src/research/page-reader.js";
+import { ResearchNetworkError, ResearchPageReader } from "../../src/research/page-reader.js";
 import { WebSearch } from "../../src/web-search.js";
 import { installPresentationWorkFixture } from "./presentation-work-provider.js";
 import { installChatReliabilityFixture } from "./chat-reliability-provider.js";
 import { installSiteWorkFixture } from "./site-work-provider.js";
 import { installGameWorkFixture } from "./game-work-provider.js";
+import { LOCAL_DEVELOPMENT_IDENTITY, StaticIdentityResolver } from "../../src/identity.js";
+import type { FastifyRequest } from "fastify";
 
 const researchQuestion = "Какой код указан в архиве лунной станции?";
+const refinedResearchQuestion = "Какой код архива лунной станции указан в реестре?";
 const researchUrl = "https://example.org/lunar-station-archive";
 const researchEvidence = "Код архива лунной станции — SELENE-047.";
+
+const coverageOrigin = "https://example.org/research-alpha/";
+const alphaPrice = "Тариф Alpha: 50 рублей, в архиве указано действие с 1 декабря.";
+const coveragePages = new Map([
+  ["archive", alphaPrice],
+  ["mirror-a", alphaPrice],
+  ["mirror-b", alphaPrice],
+  ["comparison", "Тариф Alpha: 5000 рублей, сравнение указывает 10 декабря."]
+]);
+const coverageHits = [
+  "archive?utm_source=fixture",
+  "archive",
+  "mirror-a",
+  "mirror-a#copy",
+  "mirror-b",
+  "missing",
+  "comparison",
+  "comparison?gclid=fixture",
+  "other-price",
+  "other-date",
+  "unread",
+  "late"
+];
+
 // Retain the prototype methods for the fixture and forward their original receiver with .call.
 // eslint-disable-next-line @typescript-eslint/unbound-method
 const originalSearch = WebSearch.prototype.search;
@@ -17,6 +45,15 @@ const originalRead = ResearchPageReader.prototype.read;
 const searchOrigin = process.env.WEB_SEARCH_ORIGIN;
 process.env.WEB_SEARCH_ORIGIN = searchOrigin || "http://127.0.0.1:8080";
 WebSearch.prototype.search = async function (query, signal, engine) {
+  const orion = orionSearch(query);
+  if (orion) return orion;
+  if (query === "B5 ожидание поиска") {
+    return await new Promise<never>((_resolve, reject) => {
+      const abort = () => reject(new Error("Fixture quick search stopped"));
+      if (signal?.aborted) abort();
+      else signal?.addEventListener("abort", abort, { once: true });
+    });
+  }
   if (query.startsWith("B5 ")) {
     const fixture = new WebSearch("http://127.0.0.1:8080", () =>
       Promise.resolve(
@@ -38,7 +75,14 @@ WebSearch.prototype.search = async function (query, signal, engine) {
     );
     return originalSearch.call(fixture, query, signal);
   }
-  if (query === researchQuestion) {
+  if (query.startsWith("Alpha: ")) {
+    return {
+      query,
+      searched_at: new Date().toISOString(),
+      items: coverageHits.map((path) => ({ title: path, url: coverageOrigin + path, snippet: "" }))
+    };
+  }
+  if (query === researchQuestion || query === refinedResearchQuestion) {
     return {
       query,
       searched_at: new Date().toISOString(),
@@ -49,6 +93,14 @@ WebSearch.prototype.search = async function (query, signal, engine) {
   return originalSearch.call(this, query, signal, engine);
 };
 ResearchPageReader.prototype.read = function (url, signal) {
+  const orion = orionRead(url);
+  if (orion) return orion;
+  if (url.startsWith(coverageOrigin)) {
+    const path = url.slice(coverageOrigin.length);
+    const text = coveragePages.get(path);
+    if (text) return Promise.resolve(text);
+    return Promise.reject(new ResearchNetworkError("HTTP_404"));
+  }
   if (url === researchUrl) {
     return Promise.resolve(researchEvidence + " Запись подтверждена реестром станции.");
   }
@@ -60,8 +112,33 @@ ResearchPageReader.prototype.read = function (url, signal) {
 // Stop reaches the executor so reload acceptance never races a one-second answer.
 const provider = new MockProviderAdapter("slow_stream");
 const stream = provider.stream.bind(provider);
+let supplierBatchRejected = false;
 MockProviderAdapter.prototype.stream = async function* (request, signal) {
   const prompt = [...request.messages].reverse().find((message) => message.role === "user");
+  if (prompt?.content.includes("BIZ-013 сохранённые условия доставки")) {
+    const input = prompt.content;
+    const saved = /«[^»]+» \[S\d+\]/u.exec(input)?.[0];
+    const chunk = /\[(S\d+)\] [^\n]+\n([\s\S]+)/u.exec(input);
+    const quote = chunk?.[2]?.split("\n").find((line) => /включая доставку/iu.test(line));
+    if (saved || (quote && chunk)) {
+      const reject = !supplierBatchRejected && !saved;
+      if (reject) supplierBatchRejected = true;
+      yield {
+        type: "text.delta",
+        delta: reject
+          ? "«Фрагмент отсутствует в источнике» [S9999]"
+          : (saved ?? `«${quote!.trim()}» [${chunk![1]}]`)
+      };
+      yield {
+        type: "response.completed",
+        provider: this.id,
+        model: this.modelId,
+        finishReason: "stop",
+        usage: { inputTokens: 40, outputTokens: 12 }
+      };
+      return;
+    }
+  }
   if (prompt?.content.startsWith("B5 ")) {
     const input = prompt.content;
     if (input.startsWith("B5 ожидание")) {
@@ -77,7 +154,7 @@ MockProviderAdapter.prototype.stream = async function* (request, signal) {
       input.includes("[kosmora_web_search]") &&
       input.includes("B5-047") &&
       input.includes("https://example.org/b5/archive")
-        ? "Код архива — B5-047. [Демо-архив](https://example.org/b5/archive)"
+        ? "Код архива — B5-047."
         : input.includes("kind: explain")
           ? "Дисперсия показывает разброс значений вокруг среднего."
           : input.includes("kind: hint")
@@ -91,7 +168,11 @@ MockProviderAdapter.prototype.stream = async function* (request, signal) {
                     input.includes("length: shorter") &&
                     input.includes("Ответьте, пожалуйста, сегодня.")
                   ? "Просим ответить сегодня."
-                  : "Обычный ответ B5.";
+                  : input.includes("kind: rewrite") &&
+                      input.includes("tone: дружелюбный") &&
+                      input.includes("Ответьте, пожалуйста, сегодня.")
+                    ? "Пожалуйста, дайте знать сегодня. Спасибо!"
+                    : "Обычный ответ B5.";
     yield { type: "text.delta", delta: answer };
     yield {
       type: "response.completed",
@@ -114,6 +195,62 @@ MockProviderAdapter.prototype.stream = async function* (request, signal) {
       model: this.modelId,
       finishReason: "stop",
       usage: { inputTokens: 8, outputTokens: 90 }
+    };
+    return;
+  }
+  const orion =
+    request.task_type === "research_synthesis" && prompt ? orionAnswer(prompt.content) : undefined;
+  if (orion) {
+    yield { type: "text.delta", delta: JSON.stringify(orion) };
+    yield {
+      type: "response.completed",
+      provider: this.id,
+      model: this.modelId,
+      finishReason: "stop",
+      usage: { inputTokens: 90, outputTokens: 35 }
+    };
+    return;
+  }
+  if (
+    request.task_type === "research_synthesis" &&
+    (prompt?.content.includes(researchQuestion) || prompt?.content.includes("Alpha: "))
+  ) {
+    const alpha = prompt.content.includes("Alpha: ");
+    const archive = prompt.content.includes(alpha ? alphaPrice : researchEvidence);
+    const comparison = alpha && prompt.content.includes("5000 рублей");
+    yield {
+      type: "text.delta",
+      delta: JSON.stringify({
+        summary: [
+          {
+            text: alpha
+              ? "Архив указывает 50 рублей с 1 декабря."
+              : "Код архива указан в реестре станции.",
+            citations: [{ source_id: archive ? "S1" : "S9", excerpt_id: "E1" }]
+          }
+        ],
+        disagreements: comparison
+          ? [
+              {
+                text: "Архив указывает 50 рублей с 1 декабря, сравнение — 5000 рублей с 10 декабря.",
+                citations: [
+                  { source_id: "S1", excerpt_id: "E1" },
+                  { source_id: "S5", excerpt_id: "E1" }
+                ]
+              }
+            ]
+          : [],
+        gaps: comparison
+          ? ["Нельзя установить, относятся ли две даты к одному набору условий."]
+          : []
+      })
+    };
+    yield {
+      type: "response.completed",
+      provider: this.id,
+      model: this.modelId,
+      finishReason: "stop",
+      usage: { inputTokens: 90, outputTokens: 35 }
     };
     return;
   }
@@ -151,4 +288,21 @@ installChatReliabilityFixture();
 installPresentationWorkFixture();
 installSiteWorkFixture();
 installGameWorkFixture();
+// The browser acceptance server has a second isolated owner for direct-link checks.
+// Production server startup never imports this fixture.
+// eslint-disable-next-line @typescript-eslint/unbound-method -- The fixture calls this with its original receiver.
+const defaultIdentity = StaticIdentityResolver.prototype.resolve;
+const alternateIdentity = {
+  ...LOCAL_DEVELOPMENT_IDENTITY,
+  owner_id: "e2e-chat-owner-b",
+  actor_id: "e2e-chat-owner-b",
+  session_id: "e2e-chat-owner-b-session"
+};
+Object.defineProperty(StaticIdentityResolver.prototype, "resolve", {
+  value(this: StaticIdentityResolver, request: FastifyRequest) {
+    return request.headers["x-kosmora-e2e-chat-owner"] === "b"
+      ? Promise.resolve(alternateIdentity)
+      : defaultIdentity.call(this);
+  }
+});
 await import("../../src/server.js");

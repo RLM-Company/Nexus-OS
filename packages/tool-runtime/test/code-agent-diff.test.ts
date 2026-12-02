@@ -272,4 +272,36 @@ describe("bounded exact unified diff application", () => {
     },
     GIT_INTEGRATION_TIMEOUT_MS
   );
+  it("applies nothing when a later file in the same patch is damaged", () => {
+    const first = {
+      path: "src/sum.js",
+      content: "// math\nexport const sum = (a,b) => a+b;\n// end\n"
+    };
+    const secondBefore = "value\n";
+    const broken =
+      renderCodeAgentUnifiedDiff([
+        { path: "src/sum.js", before: snapshot[0]!.content, content: first.content }
+      ]) +
+      renderCodeAgentUnifiedDiff([
+        {
+          path: "src/other.js",
+          before: secondBefore,
+          content: secondBefore.replace("value", "wrong")
+        }
+      ]).replace("-1,1 +1,1", "-2,1 +2,1") + // damaged start position: never repaired
+      renderCodeAgentUnifiedDiff([{ path: "src/third.js", before: null, content: "new\n" }]);
+    const wider = [...snapshot, { path: "src/other.js", content: secondBefore }];
+    expect(() =>
+      applyCodeAgentUnifiedDiff({
+        diff: broken,
+        snapshot: wider,
+        baseSha: sha,
+        expectedBaseSha: sha,
+        expectedSnapshotDigest: computeCodeAgentSnapshotDigest(wider),
+        existingPaths: ["src/sum.js", "src/other.js"]
+      })
+    ).toThrow("PATCH_POSITION");
+    // A damaged multi-file patch applies atomically or not at all.
+    expect(apply().files).toHaveLength(1);
+  });
 });

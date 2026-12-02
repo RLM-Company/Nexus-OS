@@ -1,7 +1,11 @@
 import type { GithubIssueContext } from "../github-issue-context.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { GithubDraft, GithubFileChange } from "../github-integration.js";
+import type {
+  GithubDraft,
+  GithubFileChange,
+  GithubPublicationCheckpoint
+} from "../github-integration.js";
 import type { CodeAgentCheckResult } from "@cosmora/tool-runtime";
 import type { ModelOutputCheckpoint } from "@cosmora/contracts";
 
@@ -16,6 +20,15 @@ export type CodeAgentStatus =
   | "uncertain"
   | "failed"
   | "cancelled";
+export type CodeAgentCheckAttempt = CodeAgentCheckResult & {
+  run_version: number;
+  base_sha: string;
+  proposal_hash: string;
+  review_hash?: string;
+  check_type: "syntax" | "node-test";
+  diff: string;
+  diff_sha256: string;
+};
 export interface CodeAgentRun {
   id: string;
   client_request_id?: string;
@@ -41,7 +54,7 @@ export interface CodeAgentRun {
   proposal_diff?: string;
   proposal_snapshot_digest?: string;
   proposal_normalizations?: Array<{ path: string; line: number; before: string; after: string }>;
-  patch_diagnostic?: { code: string; path?: string; line?: number };
+  patch_diagnostic?: { code: string; path?: string; line?: number } | undefined;
   /** Owner-only recovery draft. Never validated, executed or published as a proposal. */
   rejected_proposal_text?: string;
   output_checkpoint?: ModelOutputCheckpoint;
@@ -52,8 +65,14 @@ export interface CodeAgentRun {
   draft_id?: string;
   draft?: GithubDraft;
   publication_token?: string | undefined;
+  publication?: GithubPublicationCheckpoint;
+  check_attempts?: CodeAgentCheckAttempt[];
   check?:
-    | (CodeAgentCheckResult & { review_hash: string; check_type?: "syntax" | "node-test" })
+    | (CodeAgentCheckResult & {
+        review_hash: string;
+        proposal_hash?: string;
+        check_type?: "syntax" | "node-test";
+      })
     | undefined;
   /** A single explicitly authorized paid repair. Retained after failure/restart; never replayed. */
   repair_request?: {
@@ -66,6 +85,9 @@ export interface CodeAgentRun {
     source_check: CodeAgentCheckResult;
     state: "started" | "proposed";
   };
+  /** Owner-initiated reopen counter for cancelled/failed attempts. Not an
+   * automatic retry: each increment is an explicit action recorded in the log. */
+  reopen_count?: number | undefined;
   error?: string | undefined;
   provider_diagnostic?: string | undefined;
   log: Array<{ at: string; event: string }>;

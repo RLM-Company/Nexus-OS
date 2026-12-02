@@ -1,3 +1,4 @@
+import { crc32 } from "node:zlib";
 import { isMp4Video } from "./mp4-video.js";
 import { isValidChatAttachments, type ChatImageAttachment } from "@cosmora/contracts";
 import type {
@@ -86,6 +87,10 @@ export interface ImageAdapterOptions {
   readonly format?: MediaImageFormat;
 }
 
+export interface ImageEditAdapterOptions extends ImageAdapterOptions {
+  readonly mask?: Buffer;
+}
+
 export interface SpeechAdapterOptions {
   readonly voice?: MediaSpeechVoice;
   readonly format?: MediaSpeechFormat;
@@ -135,6 +140,37 @@ export const isPngBytes = (bytes: Uint8Array): boolean =>
   bytes[13] === 72 &&
   bytes[14] === 68 &&
   bytes[15] === 82;
+
+/** Check the PNG envelope and checksums without decompressing untrusted pixels. */
+function checkedPngGeometry(bytes: Buffer) {
+  if (!isPngBytes(bytes) || bytes.readUInt32BE(8) !== 13) return null;
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  if (!width || !height || width > 4096 || height > 4096) return null;
+  let pixels = false;
+  for (let at = 8; at + 12 <= bytes.length;) {
+    const size = bytes.readUInt32BE(at);
+    const end = at + 8 + size;
+    if (end + 4 > bytes.length || crc32(bytes.subarray(at + 4, end)) !== bytes.readUInt32BE(end))
+      return null;
+    const type = bytes.toString("ascii", at + 4, at + 8);
+    if (type === "IDAT" && size > 0) pixels = true;
+    if (type === "IEND")
+      return pixels && size === 0 && end + 4 === bytes.length
+        ? { width, height, alpha: bytes[25] === 4 || bytes[25] === 6 }
+        : null;
+    at = end + 4;
+  }
+  return null;
+}
+
+export function imageMaskMatches(mask: Buffer, image: Buffer): boolean {
+  const shape = checkedPngGeometry(mask);
+  const source = checkedPngGeometry(image);
+  return Boolean(
+    shape?.alpha && source && shape.width === source.width && shape.height === source.height
+  );
+}
 
 export const isJpegBytes = (bytes: Uint8Array): boolean =>
   bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
@@ -468,6 +504,10 @@ export class OpenAIMediaAdapter {
     this.baseUrl = normalized;
   }
 
+  get supportsImageMask(): boolean {
+    return this.baseUrl === `${OPENAI_ORIGIN}/v1`;
+  }
+
   private async request(
     path: string,
     body: BodyInit,
@@ -546,11 +586,25 @@ export class OpenAIMediaAdapter {
     references: readonly ChatImageAttachment[],
     model: "gpt-image-1",
     signal: AbortSignal,
-    options: ImageAdapterOptions = {}
+    options: ImageEditAdapterOptions = {}
   ): Promise<MediaBinary> {
     if (!references.length || !isValidChatAttachments(references))
       throw new MediaProviderError("INVALID_ASSET", "Invalid image references");
+    if (
+      options.mask &&
+      (!this.supportsImageMask ||
+        options.mask.length > 1_500_000 ||
+        references[0]?.media_type !== "image/png" ||
+        !imageMaskMatches(options.mask, Buffer.from(references[0].data_base64, "base64")))
+    )
+      throw new MediaProviderError("INVALID_ASSET", "Invalid or unsupported image mask");
     const form = new FormData();
+    if (options.mask)
+      form.append(
+        "mask",
+        new Blob([Uint8Array.from(options.mask)], { type: "image/png" }),
+        "mask.png"
+      );
     for (const [key, value] of Object.entries({
       model,
       prompt,

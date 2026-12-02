@@ -245,6 +245,9 @@
   border-bottom: 1px solid #eee;
   gap: 0.25rem;
 }
+.sourceMetadata {
+  overflow-wrap: anywhere;
+}
 .notice {
   border: 1px solid #bbb;
   background: var(--panel);

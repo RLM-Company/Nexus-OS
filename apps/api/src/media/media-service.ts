@@ -3,6 +3,7 @@ import {
   MediaCapabilityError,
   AUDIO_CREATIVE_ROUTES,
   VIDEO_CREATIVE_ROUTE,
+  MAX_STUDIO_VIDEO_BYTES,
   type GeminiVideoMediaAdapter,
   type VideoAspectRatio,
   type CreativeAudioKind,
@@ -15,7 +16,9 @@ import {
   validateSpeechParameters,
   validateTranscriptionParameters,
   verifyAudioRecordingSignature,
+  imageMaskMatches,
   type ImageAdapterOptions,
+  type ImageEditAdapterOptions,
   type ImageGenerationParametersInput,
   type MediaAudioMime,
   type MediaCapability,
@@ -45,17 +48,24 @@ import {
   updateStoryboard
 } from "./media-storyboard.js";
 
+import {
+  VIDEO_ASSEMBLY_MAX_CLIPS,
+  VIDEO_ASSEMBLY_TIMEOUT_MS,
+  type VideoAssembler
+} from "./video-assembly.js";
+
 type AudioMime = MediaAudioMime;
 type GeneratedBinary = Awaited<ReturnType<OpenAIMediaAdapter["generateImage"]>> & {
   usage?: CanonicalMediaUsage;
 };
 export type MediaAdapter = {
+  readonly supportsImageMask?: boolean;
   editImage?(
     prompt: string,
     references: readonly ChatImageAttachment[],
     model: "gpt-image-1",
     signal: AbortSignal,
-    options?: ImageAdapterOptions
+    options?: ImageEditAdapterOptions
   ): Promise<GeneratedBinary>;
   generateImage(
     prompt: string,
@@ -94,6 +104,7 @@ export interface MediaOptions {
   adapter?: MediaAdapter;
   creativeAudio?: Pick<ElevenLabsMediaAdapter, "generate">;
   video?: Pick<GeminiVideoMediaAdapter, "generate">;
+  videoAssembler?: VideoAssembler;
   ownerBudget?: OwnerMediaBudget;
   registry?: MediaCapabilityRegistry;
   emergencyStopped?: () => boolean;
@@ -103,6 +114,8 @@ export interface MediaOptions {
 
 export interface EnqueueImageRequest extends ImageGenerationParametersInput {
   readonly source_job_id?: string | undefined;
+  readonly mask_base64?: string | undefined;
+  readonly source_sha256?: string | undefined;
   readonly client_request_id?: string | undefined;
 }
 
@@ -143,6 +156,7 @@ export class MediaService {
   private readonly adapter: MediaAdapter | undefined;
   private readonly creativeAudio: MediaOptions["creativeAudio"];
   private readonly video: MediaOptions["video"];
+  private readonly videoAssembler: VideoAssembler | undefined;
   private readonly registry: MediaCapabilityRegistry;
   private readonly budget: OwnerMediaBudget | undefined;
   private readonly running = new Map<
@@ -159,9 +173,9 @@ export class MediaService {
   private readonly executionTimeoutMs: number;
 
   constructor(options: MediaOptions = {}) {
-    this.store = options.directory ? new MediaFileStore(options.directory) : null;
     this.creativeAudio = options.creativeAudio;
     this.video = options.video;
+    this.videoAssembler = options.videoAssembler;
     this.paidEnabled = options.paidEnabled === true;
     this.imageEditingEnabled = options.imageEditingEnabled === true;
     this.providerId = options.baseUrl?.startsWith("https://ru.cheapvibecode.ru/")
@@ -179,6 +193,15 @@ export class MediaService {
       (options.apiKey ? new OpenAIMediaAdapter(options.apiKey, fetch, options.baseUrl) : undefined);
     this.emergencyStopped = options.emergencyStopped ?? (() => false);
     this.ownerActive = options.ownerActive ?? (() => true);
+    this.store = options.directory
+      ? new MediaFileStore(options.directory, (ownerId) => {
+          try {
+            return !this.emergencyStopped() && this.ownerActive(ownerId);
+          } catch {
+            return false;
+          }
+        })
+      : null;
     this.budget = options.ownerBudget;
     this.executionTimeoutMs = options.executionTimeoutMs ?? DEFAULT_MAX_MS;
     if (
@@ -255,6 +278,12 @@ export class MediaService {
       (!this.imageEditingEnabled || !this.adapter?.editImage ? "EDITING_UNAVAILABLE" : null);
     result.image_editing = { ready: reason === null, model: result.image_generation.model, reason };
     return result;
+  }
+
+  imageMaskCapability() {
+    const editing = this.capabilities().image_editing;
+    const reason = editing.reason ?? (this.adapter?.supportsImageMask ? null : "MASK_UNAVAILABLE");
+    return { ...editing, ready: reason === null, reason };
   }
 
   creativeCapability(kind: CreativeAudioKind | "video") {
@@ -382,6 +411,87 @@ export class MediaService {
     );
   }
 
+  videoAssemblyCapability() {
+    const reason = !this.store
+      ? "STORAGE_UNAVAILABLE"
+      : !this.videoAssembler
+        ? "VIDEO_ASSEMBLER_UNAVAILABLE"
+        : this.closed
+          ? "MEDIA_STOPPED"
+          : this.emergencyStopped()
+            ? "EMERGENCY_STOP"
+            : null;
+    return { ready: reason === null, reason, model: null, max_clips: VIDEO_ASSEMBLY_MAX_CLIPS };
+  }
+
+  enqueueVideoAssembly(
+    ownerId: string,
+    request: { storyboard_version: number; clip_job_ids: string[] },
+    clientRequest: string | undefined
+  ): MediaJob {
+    const requestId = normalizeClientRequestId(clientRequest);
+    if (!requestId) throw Error("INVALID_CLIENT_REQUEST_ID");
+    const { storyboard_version } = request;
+    const clip_job_ids = [...request.clip_job_ids];
+    if (
+      clip_job_ids.length < 2 ||
+      clip_job_ids.length > VIDEO_ASSEMBLY_MAX_CLIPS ||
+      new Set(clip_job_ids).size !== clip_job_ids.length
+    )
+      throw Error("VIDEO_ASSEMBLY_LIMIT");
+    const sourceHashes: string[] = [];
+    return this.submit(
+      ownerId,
+      "video",
+      true,
+      {
+        client_request_id: requestId,
+        request_fingerprint: sha256Hex(
+          JSON.stringify(["assembly", storyboard_version, clip_job_ids])
+        ),
+        parameters: { assembly: true, storyboard_version, clip_job_ids, clip_sha256: sourceHashes }
+      },
+      async (signal) => ({
+        binary: await this.videoAssembler!(
+          clip_job_ids.map((id, index) => () => {
+            const asset = this.asset(id, ownerId);
+            return asset && sourceHashes[index] === sha256Hex(asset.bytes) ? asset.bytes : null;
+          }),
+          signal
+        )
+      }),
+      VIDEO_ASSEMBLY_TIMEOUT_MS,
+      () => {
+        const board = this.storyboard(ownerId);
+        if (board.version !== storyboard_version || board.scenes.length !== clip_job_ids.length)
+          throw Error("STORYBOARD_CONFLICT");
+        let bytes = 0;
+        clip_job_ids.forEach((id, index) => {
+          const clip = this.get(id, ownerId);
+          if (
+            !clip ||
+            clip.status !== "done" ||
+            clip.kind !== "video" ||
+            clip.asset?.mime !== "video/mp4" ||
+            !clip.asset.sha256
+          )
+            throw Error("MEDIA_SOURCE_NOT_FOUND");
+          const scene = board.scenes[index]!;
+          if (
+            clip.parameters?.scene_id !== scene.id ||
+            !scene.accepted_version ||
+            clip.parameters.scene_version !== scene.accepted_version
+          )
+            throw Error("STORYBOARD_CONFLICT");
+          bytes += clip.asset.bytes;
+          sourceHashes.push(clip.asset.sha256);
+        });
+        if (bytes > MAX_STUDIO_VIDEO_BYTES) throw Error("VIDEO_ASSEMBLY_LIMIT");
+      },
+      true
+    );
+  }
+
   private check(capability: MediaCapability, consent: boolean, ownerId: string): void {
     if (
       !this.capabilities()[capability].ready ||
@@ -421,7 +531,8 @@ export class MediaService {
       usage?: CanonicalMediaUsage;
     }>,
     timeoutMs = this.executionTimeoutMs,
-    prepare?: () => void
+    prepare?: () => void,
+    localAssembly = false
   ): MediaJob {
     const capability =
       kind === "image" ? "image_generation" : kind === "speech" ? "speech" : "transcription";
@@ -431,19 +542,14 @@ export class MediaService {
         : kind === "sfx" || kind === "music"
           ? AUDIO_CREATIVE_ROUTES[kind]
           : null;
-    if (kind === "sfx" || kind === "music" || kind === "video") {
-      if (
-        !this.creativeCapability(kind).ready ||
-        this.closedOwners.has(ownerId) ||
-        !this.ownerActive(ownerId)
-      )
-        throw Error("MEDIA_UNAVAILABLE");
-      if (!consent) throw Error("CONSENT_REQUIRED");
-    } else this.check(capability, consent, ownerId);
+    if (this.closed || !this.store || this.closedOwners.has(ownerId) || !this.ownerActive(ownerId))
+      throw Error("MEDIA_UNAVAILABLE");
+    if (!consent) throw Error("CONSENT_REQUIRED");
 
+    let interruptedAssembly: MediaJob | undefined;
     // Idempotent client_request_id check BEFORE busy/quota checks so retries return the existing job.
     if (metadata.client_request_id) {
-      const existing = this.store!.findByClientRequest(ownerId, kind, metadata.client_request_id);
+      const existing = this.store.findByClientRequest(ownerId, kind, metadata.client_request_id);
       if (existing) {
         if (
           existing.request_fingerprint &&
@@ -452,9 +558,22 @@ export class MediaService {
         ) {
           throw new Error("IDEMPOTENCY_CONFLICT");
         }
-        return existing;
+        if (
+          localAssembly &&
+          existing.provider === "local-ffmpeg" &&
+          existing.status === "failed" &&
+          existing.error_code === "INTERRUPTED"
+        )
+          interruptedAssembly = existing;
+        else return existing;
       }
     }
+
+    if (localAssembly) {
+      if (!this.videoAssemblyCapability().ready) throw Error("MEDIA_UNAVAILABLE");
+    } else if (kind === "sfx" || kind === "music" || kind === "video") {
+      if (!this.creativeCapability(kind).ready) throw Error("MEDIA_UNAVAILABLE");
+    } else this.check(capability, consent, ownerId);
 
     if (
       this.running.size >= 4 ||
@@ -468,11 +587,21 @@ export class MediaService {
     if (!route) throw new Error("MEDIA_UNAVAILABLE");
 
     prepare?.();
-    const job = this.store!.create(ownerId, kind, {
-      ...metadata,
-      model: route.model,
-      provider: creative?.provider ?? this.providerId
-    });
+    if (
+      interruptedAssembly &&
+      JSON.stringify(interruptedAssembly.parameters?.clip_sha256) !==
+        JSON.stringify(metadata.parameters?.clip_sha256)
+    )
+      throw Error("STORYBOARD_CONFLICT");
+    const job = interruptedAssembly
+      ? this.store.resumeInterruptedAssembly(interruptedAssembly.id, ownerId)
+      : this.store.create(ownerId, kind, {
+          ...metadata,
+          ...(localAssembly
+            ? { provider: "local-ffmpeg" }
+            : { model: route.model, provider: creative?.provider ?? this.providerId })
+        });
+    if (!job) throw Error("STORYBOARD_CONFLICT");
     const controller = new AbortController();
     const task = new Promise<void>((resolve) => {
       queueMicrotask(() => {
@@ -515,6 +644,34 @@ export class MediaService {
 
     if (kind === "image") {
       if (trimmed.length > 2000) throw new MediaCapabilityError("PROMPT_TOO_LONG");
+      const { mask_base64: encodedMask, source_sha256: expectedSourceHash } =
+        requestOptions as EnqueueImageRequest;
+      if (
+        expectedSourceHash !== undefined &&
+        (!encodedMask || !/^[a-f0-9]{64}$/u.test(expectedSourceHash))
+      )
+        throw new Error("IMAGE_MASK_INVALID");
+      let mask: Buffer | undefined;
+      if (encodedMask !== undefined) {
+        if (!this.imageMaskCapability().ready) throw new Error("IMAGE_MASK_UNAVAILABLE");
+        if (
+          (!source && inputs[0]?.media_type !== "image/png") ||
+          encodedMask.length > 2_000_000 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/u.test(encodedMask)
+        )
+          throw new Error("IMAGE_MASK_INVALID");
+        mask = Buffer.from(encodedMask, "base64");
+        if (
+          mask.toString("base64") !== encodedMask ||
+          (!source && !imageMaskMatches(mask, Buffer.from(inputs[0]!.data_base64, "base64")))
+        )
+          throw new Error("IMAGE_MASK_INVALID");
+      }
+      const maskDigest = mask && sha256Hex(mask);
+      const referenceSourceHash =
+        mask && !source ? sha256Hex(Buffer.from(inputs[0]!.data_base64, "base64")) : undefined;
+      if (referenceSourceHash && expectedSourceHash && expectedSourceHash !== referenceSourceHash)
+        throw new Error("IMAGE_SOURCE_CHANGED");
       const validated = validateImageParameters(route, requestOptions);
       const fingerprint = sha256Hex(
         JSON.stringify({
@@ -526,12 +683,26 @@ export class MediaService {
           format: validated.format,
           count: validated.count,
           ...(source ? { source_job_id: source } : {}),
+          ...(maskDigest ? { mask_sha256: maskDigest } : {}),
+          ...(expectedSourceHash ? { source_sha256: expectedSourceHash } : {}),
           references: inputs.map((reference) => ({
             mime: reference.media_type,
             sha256: sha256Hex(Buffer.from(reference.data_base64, "base64"))
           }))
         })
       );
+      const parameters = {
+        ...(source ? { source_job_id: source } : {}),
+        ...(maskDigest ? { mask_sha256: maskDigest } : {}),
+        ...(referenceSourceHash ? { source_sha256: referenceSourceHash } : {}),
+        prompt_sha256: sha256Hex(trimmed),
+        prompt_length: trimmed.length,
+        size: validated.size,
+        aspect_ratio: validated.aspect_ratio,
+        quality: validated.quality,
+        format: validated.format,
+        count: validated.count
+      };
       return this.submit(
         ownerId,
         "image",
@@ -539,23 +710,15 @@ export class MediaService {
         {
           client_request_id: clientRequestId,
           request_fingerprint: fingerprint,
-          parameters: {
-            ...(source ? { source_job_id: source } : {}),
-            prompt_sha256: sha256Hex(trimmed),
-            prompt_length: trimmed.length,
-            size: validated.size,
-            aspect_ratio: validated.aspect_ratio,
-            quality: validated.quality,
-            format: validated.format,
-            count: validated.count
-          }
+          parameters
         },
         async (signal) => ({
           binary: await (inputs.length
             ? this.adapter!.editImage!(trimmed, inputs, "gpt-image-1", signal, {
                 size: validated.size,
                 quality: validated.quality,
-                format: validated.format
+                format: validated.format,
+                ...(mask ? { mask } : {})
               })
             : this.adapter!.generateImage(trimmed, "gpt-image-1", signal, {
                 size: validated.size,
@@ -574,6 +737,14 @@ export class MediaService {
                 (asset.mime !== "image/png" && asset.mime !== "image/jpeg")
               )
                 throw new Error("IMAGE_REFERENCES_INVALID");
+              if (mask && (asset.mime !== "image/png" || !imageMaskMatches(mask, asset.bytes)))
+                throw new Error("IMAGE_MASK_INVALID");
+              if (mask) {
+                const sourceHash = sha256Hex(asset.bytes);
+                if (expectedSourceHash && sourceHash !== expectedSourceHash)
+                  throw new Error("IMAGE_SOURCE_CHANGED");
+                Object.assign(parameters, { source_sha256: sourceHash });
+              }
               const reference: ChatImageAttachment = {
                 kind: "image",
                 name: `source.${asset.extension}`,
@@ -791,20 +962,23 @@ export class MediaService {
         transition(job.id, job.owner_id, "cancelled");
         return;
       }
+      const localAssembly = job.kind === "video" && job.provider === "local-ffmpeg";
+      const budget = this.budget;
       const model = job.model;
-      if (!model || !this.budget) throw new Error("BUDGET_UNAVAILABLE");
-      // The shared ledger MUST reserve idempotently using this exact job id, before any provider dispatch.
-      await this.budget.reserve({
-        ownerId: job.owner_id,
-        operationId: job.id,
-        kind: job.kind,
-        model,
-        ...(job.kind === "sfx" || job.kind === "music" || job.kind === "video"
-          ? { provider: job.provider! }
-          : {})
-      });
-      reserved = true;
-      store.budget(job.id, job.owner_id, "reserved");
+      if (!localAssembly) {
+        if (!model || !budget) throw new Error("BUDGET_UNAVAILABLE");
+        await budget.reserve({
+          ownerId: job.owner_id,
+          operationId: job.id,
+          kind: job.kind,
+          model,
+          ...(job.kind === "sfx" || job.kind === "music" || job.kind === "video"
+            ? { provider: job.provider! }
+            : {})
+        });
+        reserved = true;
+        store.budget(job.id, job.owner_id, "reserved");
+      }
       if (isEmergencyStopped()) {
         transition(job.id, job.owner_id, "failed", "EMERGENCY_STOP");
         return;
@@ -813,7 +987,7 @@ export class MediaService {
         controller.signal.aborted ||
         this.closedOwners.has(job.owner_id) ||
         !isOwnerActive() ||
-        !transition(job.id, job.owner_id, "running")
+        !transition(job.id, job.owner_id, "running", null, "dispatch_started")
       ) {
         transition(job.id, job.owner_id, "cancelled");
         return;
@@ -837,14 +1011,19 @@ export class MediaService {
         transition(job.id, job.owner_id, "cancelled");
         return;
       }
+      if (localAssembly && output.binary) {
+        store.complete(job.id, job.owner_id, output.binary, "none");
+        return;
+      }
+      if (!budget) throw Error("BUDGET_UNAVAILABLE");
       const usage = canonicalUsage(output.usage ?? output.binary?.usage);
       // Canonical provider evidence alone allows reconciliation. No fake token-price conversion.
       if (usage) {
-        await this.budget.reconcile({ ownerId: job.owner_id, operationId: job.id, usage });
+        await budget.reconcile({ ownerId: job.owner_id, operationId: job.id, usage });
         ledgerSettled = true;
         store.budget(job.id, job.owner_id, "reconciled");
       } else {
-        await this.budget.uncertain({
+        await budget.uncertain({
           ownerId: job.owner_id,
           operationId: job.id,
           reason: "NO_CANONICAL_USAGE"
@@ -904,6 +1083,13 @@ export class MediaService {
         (error instanceof Error && error.message === "MEDIA_LIMIT")
       ) {
         transition(job.id, job.owner_id, "failed", "USAGE_LIMIT_EXCEEDED");
+      } else if (
+        error instanceof Error &&
+        ["VIDEO_CLIPS_INCOMPATIBLE", "VIDEO_ASSEMBLY_LIMIT", "MEDIA_SOURCE_NOT_FOUND"].includes(
+          error.message
+        )
+      ) {
+        transition(job.id, job.owner_id, "failed", error.message);
       } else if (error instanceof Error && error.message === "CORRUPT_MEDIA_BINARY") {
         transition(job.id, job.owner_id, "failed", "corrupt_response");
       } else if (error instanceof Error && error.message === "MEDIA_TYPE_MISMATCH") {

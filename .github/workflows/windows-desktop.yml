@@ -4,8 +4,17 @@ on:
   pull_request:
     paths:
       - "desktop/windows/**"
+      - "apps/api/src/manager-work-routes.ts"
+      - "apps/api/src/supplier-work-delivery.ts"
+      - "packages/contracts/src/manager-work.ts"
+      - "packages/db/src/manager-work-store.ts"
       - ".github/workflows/windows-desktop.yml"
   workflow_dispatch:
+    inputs:
+      live_smoke:
+        description: Run the approved live-origin diagnostic
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -140,10 +149,8 @@ jobs:
     needs: build
     runs-on: windows-latest
     timeout-minutes: 15
-    # Opt-in only (LIVE_ACCEPTANCE_PLAN_RU.md): until the owner creates the
-    # KOSMORA_LIVE_ORIGIN secret the job stays a visible no-op. The origin is
-    # used in-memory only; the packaged app re-validates the double opt-in
-    # (remoteOrigin config flag + env gate) and refuses loopback origins.
+    # The release operator explicitly enables live access for a pinned run.
+    if: github.event_name == 'workflow_dispatch' && inputs.live_smoke
     env:
       KOSMORA_LIVE_ORIGIN: ${{ secrets.KOSMORA_LIVE_ORIGIN }}
     steps:

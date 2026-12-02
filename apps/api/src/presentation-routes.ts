@@ -48,6 +48,7 @@ export function registerPresentationRoutes(
               kind: Type.Literal("image"),
               mime: Type.Union([Type.Literal("image/png"), Type.Literal("image/jpeg")]),
               alt: Type.String({ minLength: 1, maxLength: 160 }),
+              sha256: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
               data_base64: Type.String({
                 minLength: 1,
                 maxLength: (PRESENTATION_IMAGE_BYTES / 3) * 4

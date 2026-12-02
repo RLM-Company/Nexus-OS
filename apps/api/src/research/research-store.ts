@@ -40,11 +40,12 @@ export class ResearchStore {
         run.status = "paused";
         run.stage = "Остановлено при перезапуске сервера. Можно продолжить.";
       }
-      run.updated_at = new Date().toISOString();
       this.#write(run);
     }
   }
   #write(run: ResearchRun): void {
+    // History and export use updated_at as a revision, including writes in the same millisecond.
+    run.updated_at = new Date(Math.max(Date.now(), Date.parse(run.updated_at) + 1)).toISOString();
     this.sqlite
       .prepare(
         "UPDATE research_v1_runs SET status = ?, payload_json = ?, updated_at = ? WHERE id = ?"
@@ -57,7 +58,9 @@ export class ResearchStore {
     projectId: string,
     question: string,
     id: string = randomUUID(),
-    modelRequested?: boolean
+    modelRequested?: boolean,
+    parentRunId?: string,
+    reuseParentEvidence = false
   ): ResearchRun {
     if (this.isFenced(ownerId)) throw Error("RESEARCH_OWNER_QUIESCED");
     const count = this.sqlite
@@ -71,6 +74,9 @@ export class ResearchStore {
       actor_id: actorId,
       project_id: projectId,
       question,
+      ...(parentRunId ? { parent_run_id: parentRunId } : {}),
+      ...(reuseParentEvidence ? { reuse_parent_evidence: true } : {}),
+      activity: { searches: 0, read_attempts: 0, reused: 0, model_dispatches: 0 },
       status: "queued",
       stage: "В очереди",
       candidates: [],
@@ -135,7 +141,6 @@ export class ResearchStore {
     const run = this.get(id, ownerId);
     if (!run || !statuses.includes(run.status)) return null;
     change(run);
-    run.updated_at = new Date().toISOString();
     this.#write(run);
     return run;
   }

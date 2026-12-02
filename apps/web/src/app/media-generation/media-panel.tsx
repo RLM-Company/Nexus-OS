@@ -42,12 +42,14 @@ type Capability = { ready: boolean; model: string | null; reason: string | null 
 export type MediaCapabilities = {
   capabilities: {
     image_editing?: Capability;
+    image_region_editing?: Capability;
     image_generation: Capability & { constraints: ImageConstraints | null };
     speech: Capability & { constraints?: SpeechConstraints | null };
     transcription: Capability;
     sound_effects?: CreativeCapability;
     music_generation?: CreativeCapability;
     video_generation?: CreativeCapability;
+    video_assembly?: Capability & { max_clips: number };
   };
 };
 export const mediaAssetUrl = (id: string) => `/api/v1/media/assets/${encodeURIComponent(id)}`;
@@ -62,9 +64,13 @@ const statusName: Record<MediaJob["status"], string> = {
 export const mediaErrorName = (code: string | null) =>
   (
     ({
+      VIDEO_ASSEMBLY_LIMIT: "Превышено ограничение по количеству или размеру клипов.",
+      VIDEO_CLIPS_INCOMPATIBLE: "Клипы несовместимы для сборки. Проверьте формат кадра и кодеки.",
       timeout:
         "Истекло время ожидания провайдера. Исход операции может быть неизвестен: повтор автоматически не выполняется.",
       INTERRUPTED: "Сервис был перезапущен. Задача прервана и не запускается повторно.",
+      DISPATCH_OUTCOME_UNKNOWN:
+        "Сервис был перезапущен после отправки. Исход запроса неизвестен, автоматического повтора нет.",
       invalid_key: "Провайдер не принял учётные данные.",
       insufficient_funds: "У провайдера недостаточно средств или квоты.",
       rate_limit: "Провайдер ограничил частоту запросов.",
@@ -76,6 +82,9 @@ export const mediaErrorName = (code: string | null) =>
       MEDIA_LIMIT: "Достигнут лимит операций.",
       IDEMPOTENCY_CONFLICT:
         "Для этого идентификатора запуска изменены описание или параметры. Новый платный запрос не выполнен.",
+      IMAGE_MASK_INVALID: "Маска должна быть корректным PNG с альфа-каналом того же размера.",
+      IMAGE_SOURCE_CHANGED: "Исходный PNG изменился. Выберите исходник и маску заново.",
+      IMAGE_MASK_UNAVAILABLE: "Провайдер не подтвердил поддержку масок.",
       MEDIA_SOURCE_NOT_FOUND: "Исходное изображение удалено или недоступно.",
       STORYBOARD_SCENE_NOT_FOUND: "Версия сцены недоступна.",
       STORYBOARD_CONFLICT: "Описание или длительность изменились. Сохраните новую версию сцены.",
@@ -154,11 +163,16 @@ export function useMediaCapabilities() {
               constraints: parseImageConstraints(value.capabilities?.image_generation?.constraints)
             },
             image_editing: normalize(value.capabilities?.image_editing),
+            image_region_editing: normalize(value.capabilities?.image_region_editing),
             speech: { ...normalize(value.capabilities?.speech), constraints: speechConstraints },
             transcription: normalize(value.capabilities?.transcription),
             sound_effects: creative(value.capabilities?.sound_effects),
             music_generation: creative(value.capabilities?.music_generation),
-            video_generation: creative(value.capabilities?.video_generation)
+            video_generation: creative(value.capabilities?.video_generation),
+            video_assembly: {
+              ...normalize(value.capabilities?.video_assembly),
+              max_clips: value.capabilities?.video_assembly?.max_clips ?? 0
+            }
           });
         }
       })
@@ -179,6 +193,8 @@ type MediaStart =
       references: readonly ChatImageAttachment[];
       options?: ImageRequestOptions | undefined;
       sourceId?: string | undefined;
+      maskBase64?: string | undefined;
+      maskSourceHash?: string | undefined;
     }
   | {
       kind: "speech";
@@ -221,7 +237,7 @@ export function useMediaJob(recoveryKind?: Exclude<MediaJob["kind"], "transcript
         ? items.find(
             (item) => item.kind === recoveryKind && item.client_request_id === pendingId.current
           )
-        : items.find((item) => item.kind === recoveryKind);
+        : items.find((item) => item.kind === recoveryKind && item.parameters?.assembly !== true);
       setHistoryUnverified(false);
       if (found) {
         setJob(found);
@@ -369,6 +385,9 @@ export function useMediaJob(recoveryKind?: Exclude<MediaJob["kind"], "transcript
                   client_request_id: requestId,
                   ...(options ?? {}),
                   ...(operation.sourceId ? { source_job_id: operation.sourceId } : {}),
+                  ...(operation.maskBase64
+                    ? { mask_base64: operation.maskBase64, source_sha256: operation.maskSourceHash }
+                    : {}),
                   ...(operation.references.length ? { references: operation.references } : {})
                 }
               : {
@@ -482,6 +501,8 @@ export function MediaGenerationPanel({
   references = [],
   onUseResult,
   sourceId,
+  maskBase64,
+  maskSourceHash,
   onRestoreParameters,
   capabilities,
   options
@@ -491,6 +512,8 @@ export function MediaGenerationPanel({
   references?: readonly ChatImageAttachment[];
   onUseResult?: (item: MediaJob) => void;
   sourceId?: string | undefined;
+  maskBase64?: string | undefined;
+  maskSourceHash?: string | undefined;
   onRestoreParameters?: (options: ImageRequestOptions) => void;
   capabilities: MediaCapabilities["capabilities"] | null;
   options: ImageRequestOptions | null;
@@ -525,6 +548,7 @@ export function MediaGenerationPanel({
   const constraints = caps?.image_generation.constraints;
   const ready =
     (editing ? caps?.image_editing : caps?.image_generation)?.ready === true &&
+    (!maskBase64 || caps?.image_region_editing?.ready === true) &&
     Boolean(constraints) &&
     Boolean(options);
   const canReuse = (item: MediaJob) =>
@@ -638,7 +662,9 @@ export function MediaGenerationPanel({
               value: prompt.trim(),
               references,
               options: options ?? undefined,
-              sourceId
+              sourceId,
+              maskBase64,
+              maskSourceHash
             });
           }}
         >

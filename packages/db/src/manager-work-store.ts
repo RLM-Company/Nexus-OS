@@ -7,6 +7,9 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   WORK_EXECUTION_CONCURRENCY,
+  isValidChatAttachments,
+  type ChatTextAttachment,
+  type DriveWorkSource,
   type CreateManagerWork,
   type ManagerWork,
   type ManagerWorkFiles
@@ -17,6 +20,11 @@ import { WorkRuntimeStore } from "./work-runtime-store.js";
 import { ProjectStore } from "./project-store.js";
 
 export class ManagerWorkConflict extends Error {}
+type VerifiedDriveMaterial = {
+  source: DriveWorkSource;
+  attachment: ChatTextAttachment;
+  assertCurrent: () => void;
+};
 type WorkPrivacySnapshot = Readonly<{
   owner_id: string;
   work_epoch: number;
@@ -222,6 +230,14 @@ export class ManagerWorkStore {
     });
   }
 
+  findRequest(projectId: string, ownerId: string, requestId: string) {
+    return this.sqlite
+      .prepare(
+        "SELECT state_json FROM manager_work WHERE project_id = ? AND owner_id = ? AND client_request_id = ?"
+      )
+      .get(projectId, ownerId, requestId) as { state_json: string } | undefined;
+  }
+
   create(
     projectId: string,
     ownerId: string,
@@ -229,7 +245,8 @@ export class ManagerWorkStore {
     request: CreateManagerWork,
     dormant = false,
     dagBinding?: ManagerWork["dag_binding"],
-    supplierHandoff?: ManagerWork["supplier_handoff"]
+    supplierHandoff?: ManagerWork["supplier_handoff"],
+    driveMaterial?: VerifiedDriveMaterial
   ): ManagerWork | null {
     return this.transaction(() =>
       this.createAccepted(
@@ -239,7 +256,8 @@ export class ManagerWorkStore {
         request,
         dormant,
         dagBinding,
-        supplierHandoff
+        supplierHandoff,
+        driveMaterial
       )
     );
   }
@@ -251,7 +269,8 @@ export class ManagerWorkStore {
     request: CreateManagerWork,
     dormant: boolean,
     dagBinding?: ManagerWork["dag_binding"],
-    supplierHandoff?: ManagerWork["supplier_handoff"]
+    supplierHandoff?: ManagerWork["supplier_handoff"],
+    driveMaterial?: VerifiedDriveMaterial
   ): ManagerWork | null {
     this.assertWritable(ownerId);
     const mode = this.dag.projectMode(projectId, ownerId);
@@ -264,11 +283,7 @@ export class ManagerWorkStore {
         .get(projectId, ownerId)
     )
       return null;
-    const existing = this.sqlite
-      .prepare(
-        "SELECT state_json FROM manager_work WHERE project_id = ? AND owner_id = ? AND client_request_id = ?"
-      )
-      .get(projectId, ownerId, request.client_request_id) as { state_json: string } | undefined;
+    const existing = this.findRequest(projectId, ownerId, request.client_request_id);
     if (existing) {
       const state = JSON.parse(existing.state_json) as ManagerWork;
       if (
@@ -278,6 +293,19 @@ export class ManagerWorkStore {
       )
         throw new ManagerWorkConflict("IDEMPOTENCY_CONFLICT");
       return state;
+    }
+    if (request.drive_source) {
+      if (!driveMaterial) throw new ManagerWorkConflict("WORK_DRIVE_MATERIAL_REQUIRED");
+      const { id, sha256, source_version, connection_id } = driveMaterial.source;
+      const ref = request.drive_source;
+      if (
+        id !== ref.id ||
+        sha256 !== ref.sha256 ||
+        source_version !== ref.source_version ||
+        connection_id !== ref.connection_id
+      )
+        throw new ManagerWorkConflict("WORK_DRIVE_SOURCE_CHANGED");
+      driveMaterial.assertCurrent();
     }
     const outstanding = this.sqlite
       .prepare(
@@ -294,6 +322,15 @@ export class ManagerWorkStore {
     const materials = new ProjectStore(this.sqlite).getMaterials(projectId, ownerId);
     if (supplierHandoff && materials?.version !== supplierHandoff.materials_version)
       throw new ManagerWorkConflict("STALE_SUPPLIER_MATERIALS");
+    const attachments = [...(materials?.attachments ?? [])];
+    if (driveMaterial) {
+      const match = attachments.find((file) => file.name === driveMaterial.attachment.name);
+      if (match && match.content !== driveMaterial.attachment.content)
+        throw new ManagerWorkConflict("WORK_DRIVE_NAME_CONFLICT");
+      if (!match) attachments.push(driveMaterial.attachment);
+      if (!isValidChatAttachments(attachments))
+        throw new ManagerWorkConflict("WORK_DRIVE_MATERIAL_LIMIT");
+    }
     const rules =
       request.output_contract?.kind === "supplier_comparison"
         ? this.correctionRules
@@ -315,12 +352,13 @@ export class ManagerWorkStore {
       request,
       ...(supplierHandoff ? { supplier_handoff: supplierHandoff } : {}),
       ...(rules.length ? { correction_rules: rules } : {}),
-      ...(materials && (materials.instructions || materials.attachments.length)
+      ...(driveMaterial || materials?.instructions || attachments.length
         ? {
             materials: {
-              version: materials.version,
-              instructions: materials.instructions,
-              attachments: materials.attachments
+              ...(materials ? { version: materials.version } : {}),
+              instructions: materials?.instructions ?? "",
+              attachments,
+              ...(driveMaterial ? { drive_source: driveMaterial.source } : {})
             }
           }
         : {}),
@@ -512,23 +550,31 @@ export class ManagerWorkStore {
 
   /** Owner acceptance of a finished result. One immutable record, separate from
    * plan approval. Acceptance changes no file and publishes nothing. */
-  acceptResult(id: string, ownerId: string, actorId: string, expectedVersion: number): ManagerWork {
+  acceptResult(
+    id: string,
+    ownerId: string,
+    actorId: string,
+    expectedVersion: number,
+    role: "owner" | "editor" = "owner"
+  ): ManagerWork {
     return this.transaction(() => {
       this.assertWritable(ownerId);
       const state = this.get(id, ownerId);
       if (!state) throw new ManagerWorkConflict("WORK_NOT_FOUND");
-      if (!Number.isSafeInteger(expectedVersion) || state.version !== expectedVersion)
+      const replay =
+        Boolean(state.result_accepted_at) &&
+        state.result_accepted_by === actorId &&
+        state.result_accepted_from_version === expectedVersion;
+      if (!Number.isSafeInteger(expectedVersion) || (state.version !== expectedVersion && !replay))
         throw new ManagerWorkConflict("STALE_WORK");
       if (state.status !== "completed" || state.stage !== "done")
         throw new ManagerWorkConflict("WORK_RESULT_NOT_READY");
-      // Repeat acceptance returns the stored record without a second event or version.
-      if (state.result_accepted_at) return state;
       // A completion flag alone is not evidence that the modern result is still
       // available. Verify the complete published set in this same transaction.
       // Pre-checkpoint historical records retain their existing acceptance path.
       const modern =
         state.draft !== null ||
-        this.sqlite.prepare("SELECT 1 FROM work_checkpoints WHERE work_id = ? LIMIT 1").get(id) ||
+        this.hasExecutionCheckpoint(state) ||
         this.sqlite
           .prepare("SELECT 1 FROM work_artifact_versions WHERE work_id = ? LIMIT 1")
           .get(id);
@@ -547,11 +593,26 @@ export class ManagerWorkStore {
         )
           throw new ManagerWorkConflict("ARTIFACT_INTEGRITY_MISMATCH");
       }
+      // Repeat acceptance returns the verified record without a second event or version.
+      if (state.result_accepted_at) return state;
       const next = structuredClone(state);
       next.result_accepted_at = new Date().toISOString();
       next.result_accepted_by = actorId;
-      return this.persist(next, "Результат принят владельцем");
+      next.result_accepted_from_version = expectedVersion;
+      return this.persist(
+        next,
+        role === "owner" ? "Результат принят владельцем" : "Результат принят участником проекта"
+      );
     });
+  }
+
+  private hasExecutionCheckpoint(work: ManagerWork): boolean {
+    // Acceptance can add the first checkpoint to a historical Work result.
+    return Boolean(
+      this.sqlite
+        .prepare("SELECT 1 FROM work_checkpoints WHERE work_id = ? AND version <= ? LIMIT 1")
+        .get(work.id, work.result_accepted_from_version ?? work.version)
+    );
   }
 
   file(id: string, ownerId: string, name: string): string | null {
@@ -573,82 +634,86 @@ export class ManagerWorkStore {
     // Migration 26 deliberately did not invent versions/checkpoints for old
     // downloads. Modern work always has checkpoints: a missing version is not
     // permission to silently downgrade it to an unverified historical file.
-    if (this.sqlite.prepare("SELECT 1 FROM work_checkpoints WHERE work_id = ? LIMIT 1").get(id))
+    if (this.hasExecutionCheckpoint(work))
       throw new ManagerWorkConflict("ARTIFACT_INTEGRITY_MISMATCH");
     return row.content;
   }
 
   recover(): number {
-    const states = (
-      this.sqlite
-        .prepare(
-          "SELECT state_json FROM manager_work WHERE json_extract(state_json, '$.status') = 'running'"
+    const candidates = this.sqlite
+      .prepare(
+        "SELECT id, owner_id, version FROM manager_work WHERE json_extract(state_json, '$.status') = 'running'"
+      )
+      .all() as { id: string; owner_id: string; version: number }[];
+    let recovered = 0;
+    for (const candidate of candidates) {
+      const changed = this.transaction(() => {
+        const state = this.get(candidate.id, candidate.owner_id);
+        // Another worker or owner may already have advanced this work since startup
+        // took its snapshot. Do not overwrite it or abort recovery for later rows.
+        if (
+          state?.status !== "running" ||
+          state.version !== candidate.version ||
+          !this.ownerWritable(state.owner_id)
         )
-        .all() as { state_json: string }[]
-    )
-      .map((row) => JSON.parse(row.state_json) as ManagerWork)
-      // Privacy recovery owns fenced records. Do not mutate them or prevent
-      // unrelated owners from recovering after a process restart.
-      .filter((state) => this.ownerWritable(state.owner_id));
-    for (const state of states) {
-      // Publication commits files and immutable version flags together. A crash
-      // after that commit may leave the work running; finish from durable proof,
-      // without invoking the tool again or restoring any policy grant.
-      const published =
-        state.stage === "publish" &&
-        state.draft?.files.length &&
-        state.draft.files.every((file) => {
-          const record = this.sqlite
-            .prepare(
-              "SELECT f.content, a.sha256, a.bytes FROM manager_work_files f JOIN work_artifact_versions a ON a.work_id = f.execution_id AND a.name = f.name WHERE f.execution_id = ? AND f.name = ? AND a.project_id = ? AND a.published = 1 AND a.content = f.content"
-            )
-            .get(state.id, file.name, state.project_id) as
-            { content: string; sha256: string; bytes: number } | undefined;
-          return (
-            record?.content === file.content &&
-            record.bytes === Buffer.byteLength(file.content, "utf8") &&
-            record.sha256 === createHash("sha256").update(file.content, "utf8").digest("hex")
-          );
-        });
-      if (published) {
-        state.status = "completed";
-        state.stage = "done";
-        state.inflight_run_id = null;
-        state.error_code = null;
-        if (state.task_graph) {
-          for (const task of state.task_graph.tasks)
-            if (task.stage === "publish") task.status = "completed";
-          state.task_graph.completed = state.task_graph.total;
-          state.task_graph.waiting_decision = null;
-          state.task_graph.next_task_id = null;
-        }
-        this.transaction(() =>
+          return false;
+        // Publication commits files and immutable version flags together. A crash
+        // after that commit may leave the work running; finish from durable proof,
+        // without invoking the tool again or restoring any policy grant.
+        const published =
+          state.stage === "publish" &&
+          state.draft?.files.length &&
+          state.draft.files.every((file) => {
+            const record = this.sqlite
+              .prepare(
+                "SELECT f.content, a.sha256, a.bytes FROM manager_work_files f JOIN work_artifact_versions a ON a.work_id = f.execution_id AND a.name = f.name WHERE f.execution_id = ? AND f.name = ? AND a.project_id = ? AND a.published = 1 AND a.content = f.content"
+              )
+              .get(state.id, file.name, state.project_id) as
+              { content: string; sha256: string; bytes: number } | undefined;
+            return (
+              record?.content === file.content &&
+              record.bytes === Buffer.byteLength(file.content, "utf8") &&
+              record.sha256 === createHash("sha256").update(file.content, "utf8").digest("hex")
+            );
+          });
+        if (published) {
+          state.status = "completed";
+          state.stage = "done";
+          state.inflight_run_id = null;
+          state.error_code = null;
+          if (state.task_graph) {
+            for (const task of state.task_graph.tasks)
+              if (task.stage === "publish") task.status = "completed";
+            state.task_graph.completed = state.task_graph.total;
+            state.task_graph.waiting_decision = null;
+            state.task_graph.next_task_id = null;
+          }
           this.persist(
             state,
             "Завершено по подтверждённым сохранённым файлам; повтор не выполнялся",
             { includeDraft: false }
-          )
-        );
-        continue;
-      }
-      // An interrupted provider/tool operation must never be submitted twice.
-      state.status = state.inflight_run_id || state.stage === "publish" ? "failed" : "paused";
-      state.error_code = state.status === "failed" ? "RECOVERY_REQUIRED" : null;
-      if (state.task_graph) {
-        for (const task of state.task_graph.tasks) {
-          if (task.stage === state.stage && task.status === "running")
-            task.status = state.status === "failed" ? "failed" : "waiting";
+          );
+          return true;
         }
-        state.task_graph.waiting_decision = state.status === "failed" ? "recovery" : "resume";
-        state.task_graph.next_task_id =
-          state.status === "failed" ? null : state.id + ":" + state.stage;
-      }
-      this.transaction(() =>
+        // An interrupted provider/tool operation must never be submitted twice.
+        state.status = state.inflight_run_id || state.stage === "publish" ? "failed" : "paused";
+        state.error_code = state.status === "failed" ? "RECOVERY_REQUIRED" : null;
+        if (state.task_graph) {
+          for (const task of state.task_graph.tasks) {
+            if (task.stage === state.stage && task.status === "running")
+              task.status = state.status === "failed" ? "failed" : "waiting";
+          }
+          state.task_graph.waiting_decision = state.status === "failed" ? "recovery" : "resume";
+          state.task_graph.next_task_id =
+            state.status === "failed" ? null : state.id + ":" + state.stage;
+        }
         this.persist(state, "Процесс был прерван; автоматический повтор отключён", {
           includeDraft: false
-        })
-      );
+        });
+        return true;
+      });
+      if (changed) recovered++;
     }
-    return states.length;
+    return recovered;
   }
 }

@@ -57,6 +57,18 @@ const collect = async (iterable: AsyncIterable<ModelGatewayStreamEvent>) => {
   for await (const event of iterable) events.push(event);
   return events;
 };
+it("keeps opted-in project tools out of the owner's personal chat", () => {
+  const access = { forChat: () => [tool(() => Promise.resolve({ status: "EXECUTED" }))] };
+  const store = {
+    getChat: (id: string) => ({
+      project_id: id === "personal" ? null : "project",
+      confidential: false
+    })
+  };
+  expect(servicesForChat(access, store, "owner", "personal")).toEqual([]);
+  expect(servicesForChat(access, store, "owner", "project-chat")).toHaveLength(1);
+});
+
 it("fences a project chat that is moved or made confidential during work", async () => {
   let confidential = false,
     project = "one",

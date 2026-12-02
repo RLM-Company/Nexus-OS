@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import {
+  bindGameDiagnostic,
   gameErrorMessage,
   gameSourceVersion,
+  gameSourceVersionFromProject,
   mapWorkerErrorToGameLine
 } from "./game-error-diagnostic";
 import { gameWorkerSource } from "./game-project-runtime";
@@ -63,5 +65,78 @@ describe("worker error to game.js source mapping", () => {
     expect(newRuntime).toContain(after.text);
     expect(newRuntime).not.toContain("fillRect");
     expect(gameSourceVersion(after.text)).toBe(after.version);
+  });
+});
+
+describe("diagnostic binding to the edited project", () => {
+  const code = "game.onUpdate=()=>{ game.ctx.fillRect(0,0,1,1); };";
+  const v1 = JSON.stringify(
+    {
+      format: "kosmora.game-project.v1",
+      files: [
+        { name: "scene.html", content: "<p>s</p>" },
+        { name: "styles.css", content: "p{}" },
+        { name: "game.js", content: code }
+      ]
+    },
+    null,
+    2
+  );
+  const fixed = "game.onUpdate=()=>{ game.ctx.clearRect(0,0,1,1); };";
+  const v1Fixed = v1.replace(code, fixed);
+  const v2 = JSON.stringify({
+    format: "kosmora.game-project.v2",
+    title: "t",
+    files: { scene_html: "<p>s</p>", styles_css: "p{}", game_js: code },
+    launch: { runtime: "canvas2d_worker", auto_start: false },
+    assets: [],
+    scenes: [],
+    model: null
+  });
+
+  test("computes the exact game.js version from a v1 project", () => {
+    expect(gameSourceVersionFromProject(v1)).toBe(gameSourceVersion(code));
+    expect(gameSourceVersionFromProject(v1Fixed)).toBe(gameSourceVersion(fixed));
+    expect(gameSourceVersionFromProject(v2)).toBe(gameSourceVersion(code));
+    expect(gameSourceVersionFromProject("not json")).toBeNull();
+    expect(gameSourceVersionFromProject("{}")).toBeNull();
+  });
+
+  test("binds an error to its version and marks it stale after the fix", () => {
+    const diagnostic = {
+      line: 1,
+      message: "Error: boom",
+      sourceVersion: gameSourceVersion(code)
+    };
+    const current = bindGameDiagnostic(diagnostic, v1);
+    expect(current).toEqual({
+      file: "game.js",
+      line: 1,
+      message: "Error: boom",
+      sourceVersion: gameSourceVersion(code),
+      stale: false
+    });
+    const afterEdit = bindGameDiagnostic(diagnostic, v1Fixed);
+    expect(afterEdit.stale).toBe(true);
+    expect(afterEdit.sourceVersion).toBe(gameSourceVersion(code));
+  });
+
+  test("an unknown project state never marks the diagnostic stale", () => {
+    const diagnostic = { line: null, message: "TypeError: x", sourceVersion: "deadbeef" };
+    expect(bindGameDiagnostic(diagnostic, null).stale).toBe(false);
+    expect(bindGameDiagnostic(diagnostic, "not a project").stale).toBe(false);
+  });
+
+  test("a v2 project binds by the same game.js hash and marks a foreign version stale", () => {
+    const same = bindGameDiagnostic(
+      { line: 1, message: "Error: x", sourceVersion: gameSourceVersion(code) },
+      v2
+    );
+    expect(same.stale).toBe(false);
+    const foreign = bindGameDiagnostic(
+      { line: 1, message: "Error: x", sourceVersion: "deadbeef" },
+      v2
+    );
+    expect(foreign.stale).toBe(true);
   });
 });

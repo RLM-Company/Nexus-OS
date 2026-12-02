@@ -8,6 +8,7 @@ import {
 } from "@cosmora/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
+import { LOCAL_DEVELOPMENT_IDENTITY } from "../src/identity.js";
 import { buildModelRuntime } from "../src/model-runtime.js";
 import type {
   GeneralChatDetailResponse,
@@ -40,6 +41,16 @@ describe("ordinary chat API", () => {
       projectStore: new ProjectStore(database.sqlite),
       emergencyStopStore: new EmergencyStopStore(database.sqlite),
       modelGateway: runtime.gateway,
+      identityResolver: {
+        resolve: (request) =>
+          Promise.resolve({
+            ...LOCAL_DEVELOPMENT_IDENTITY,
+            owner_id:
+              request.headers["x-test-owner"] === "other"
+                ? "other"
+                : LOCAL_DEVELOPMENT_IDENTITY.owner_id
+          })
+      },
       chat: runtime.chat,
       manager: runtime.manager
     });
@@ -48,6 +59,63 @@ describe("ordinary chat API", () => {
   afterEach(async () => {
     await app.close();
     database.close();
+  });
+
+  it("returns a cache-disabled draft namespace for the authenticated browser owner", async () => {
+    const url = "/api/v1/ui/composer-draft-scope";
+    const local = await app.inject(url);
+    expect(local.statusCode, local.body).toBe(200);
+    expect(local.headers["cache-control"]).toBe("private, no-store");
+    expect(local.json()).toEqual({ scope: "local" });
+    const headers = { "x-test-owner": "other" };
+    const shared = await app.inject({ url, headers });
+    expect(shared.statusCode, shared.body).toBe(200);
+    expect(shared.json<{ scope: string }>().scope).toMatch(/^[a-f0-9]{64}$/u);
+    expect(shared.json()).toEqual((await app.inject({ url, headers })).json());
+  });
+
+  it("reconciles accepted sends using owner-scoped read-only receipts without dispatching a run", async () => {
+    const generalUrl = "/api/v1/chat-send-receipts/lost-general";
+    const projectId = crypto.randomUUID();
+    const projectUrl = "/api/v1/projects/" + projectId + "/send-receipts/lost-project";
+    expect((await app.inject(generalUrl)).statusCode).toBe(404);
+    expect((await app.inject(projectUrl)).statusCode).toBe(404);
+    const general = await app.inject({
+      method: "POST",
+      url: "/api/v1/chats",
+      payload: { initial_message: "Recover me", client_message_id: "lost-general" }
+    });
+    expect(general.statusCode, general.body).toBe(201);
+    const generalChatId = general.json<GeneralChatMessageAcceptedResponse>().chat.id;
+    const empty = await app.inject({
+      method: "POST",
+      url: "/api/v1/projects/empty",
+      payload: { title: "Receipt test", client_project_id: projectId }
+    });
+    expect(empty.statusCode, empty.body).toBe(201);
+    const project = await app.inject({
+      method: "POST",
+      url: "/api/v1/projects/" + projectId + "/messages",
+      payload: { content: "Recover project message", client_message_id: "lost-project" }
+    });
+    expect(project.statusCode, project.body).toBe(202);
+    for (const [url, post] of [
+      [generalUrl + "?chat_id=" + generalChatId, general],
+      [projectUrl, project]
+    ] as const) {
+      const receipt = await app.inject(url);
+      expect(receipt.statusCode, receipt.body).toBe(200);
+      expect(receipt.headers["cache-control"]).toBe("no-store");
+      expect(receipt.json()).toEqual(post.json());
+      const foreign = await app.inject({ url, headers: { "x-test-owner": "other" } });
+      expect(foreign.statusCode, foreign.body).toBe(404);
+      expect(foreign.body).not.toContain(post.json<GeneralChatMessageAcceptedResponse>().run_id);
+    }
+    expect((await app.inject(generalUrl + "?chat_id=other-chat")).statusCode).toBe(404);
+    expect((await app.inject(projectUrl.replace(projectId, "different-project"))).statusCode).toBe(
+      404
+    );
+    expect(modelRequests).toHaveLength(0);
   });
 
   it("accepts text files on both chat routes and returns them in durable history", async () => {

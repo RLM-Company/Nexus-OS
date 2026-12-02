@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   parsePresentationVisual,
   type PresentationSlide,
@@ -101,7 +101,14 @@ export function validatePresentation(input: unknown): asserts input is {
     if (slide.visual !== undefined) {
       if (slide.layout !== "content") throw new PresentationError("INVALID_DECK");
       try {
-        parsePresentationVisual(slide.visual);
+        const visual = parsePresentationVisual(slide.visual);
+        if (
+          visual.kind === "image" &&
+          visual.sha256 &&
+          createHash("sha256").update(Buffer.from(visual.data_base64, "base64")).digest("hex") !==
+            visual.sha256
+        )
+          throw new PresentationError("INVALID_DECK");
       } catch {
         throw new PresentationError("INVALID_DECK");
       }

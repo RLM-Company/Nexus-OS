@@ -74,3 +74,55 @@ test("runPackagedLiveSmoke refuses guard violations and bad origins before spawn
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test("live receipt retains window events and never serializes URLs or raw errors", () => {
+  const { EventEmitter } = require("node:events");
+  const { observeLiveNavigation, sanitizeLiveReport } = require("../gui-acceptance.cjs");
+  assert.deepEqual(
+    sanitizeLiveReport({ phase: "live-smoke", stage: "configuration-validated" }).events,
+    [{ stage: "configuration-validated" }]
+  );
+  const webContents = new EventEmitter();
+  const origin = "https://private.invalid";
+  const events = [];
+  const stop = observeLiveNavigation({ webContents }, origin, (stage, details) =>
+    events.push({ stage, ...details })
+  );
+  webContents.emit("will-redirect", { isMainFrame: true, url: origin + "/login?private=1" });
+  webContents.emit("did-navigate", {}, origin + "/login?private=1", 200);
+  webContents.emit(
+    "did-fail-load",
+    {},
+    -202,
+    "secret error",
+    "https://other.invalid/private",
+    true
+  );
+  events.push({
+    stage: "login-unconfirmed",
+    route: "connection",
+    loading: false,
+    windowVisible: true,
+    code: "LOGIN_TIMEOUT",
+    url: origin
+  });
+  stop();
+  webContents.emit("did-navigate", {}, origin, 500);
+  assert.deepEqual(sanitizeLiveReport({ events, origin }), {
+    schemaVersion: 2,
+    phase: "live-smoke",
+    ok: false,
+    events: [
+      { stage: "redirect", route: "login" },
+      { stage: "document", route: "login", httpStatus: 200 },
+      { stage: "navigation-failed", route: "foreign", netError: -202 },
+      {
+        stage: "login-unconfirmed",
+        route: "connection",
+        loading: false,
+        windowVisible: true,
+        code: "LOGIN_TIMEOUT"
+      }
+    ]
+  });
+});

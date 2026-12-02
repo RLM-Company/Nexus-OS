@@ -236,6 +236,7 @@ describe("project chat API", () => {
     expect(projectStore.getProject(id)?.title).toBe("Новое название");
   });
   it("streams and persists the mock manager response", async () => {
+    const dispatch = vi.spyOn(MockProviderAdapter.prototype, "stream");
     const created = await app.inject({
       method: "POST",
       url: "/api/v1/projects",
@@ -248,6 +249,11 @@ describe("project chat API", () => {
     expect(stream.headers["content-type"]).toContain("text/event-stream");
     expect(stream.body).toContain("event: message.delta");
     expect(stream.body).toContain("event: run.completed");
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    const request = dispatch.mock.calls[0]?.[0];
+    expect(request?.task_type).toBe("project_chat");
+    expect(request?.messages[0]?.content).toContain("Kosmora Manager");
+    expect(request?.messages[0]?.content).toContain("Качество текста:");
 
     const project = await app.inject({
       method: "GET",

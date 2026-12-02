@@ -267,6 +267,26 @@ export class PolicyStore {
     }
   }
 
+  getMcpConnection(projectId: string, ownerId: string) {
+    return this.#get(
+      this.#sqlite.prepare(
+        "SELECT enabled,generation FROM kosmora_mcp_connection_state WHERE project_id=? AND owner_id=?"
+      ),
+      projectId,
+      ownerId
+    ) as { enabled: number; generation: number } | undefined;
+  }
+
+  setMcpConnection(projectId: string, ownerId: string, enabled: boolean) {
+    this.#sqlite
+      .prepare(
+        `INSERT INTO kosmora_mcp_connection_state(project_id,owner_id,generation,enabled)
+       VALUES(?,?,1,?) ON CONFLICT(project_id,owner_id) DO UPDATE SET
+       enabled=excluded.enabled,generation=generation+1 WHERE enabled<>excluded.enabled`
+      )
+      .run(projectId, ownerId, enabled ? 1 : 0);
+  }
+
   getProfile(projectId: string): CapabilityProfile | null {
     const row = this.#get(
       this.#sqlite.prepare("SELECT profile_json FROM autonomy_profiles WHERE project_id = ?"),

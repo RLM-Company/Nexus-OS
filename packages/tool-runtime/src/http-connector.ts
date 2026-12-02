@@ -27,8 +27,14 @@ export type HttpConnectorResult = {
 
 export type HttpFetch = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body?: string }
-) => Promise<{ status: number; text(): Promise<string> }>;
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body?: string;
+    redirect: "error";
+    signal: AbortSignal;
+  }
+) => Promise<{ status: number; body?: ReadableStream<Uint8Array> | null; text(): Promise<string> }>;
 
 /** Allowlist of URL prefixes. A connector can never call an arbitrary host. */
 export type HttpConnectorOptions = {
@@ -36,6 +42,7 @@ export type HttpConnectorOptions = {
   allowedPrefixes?: readonly string[];
   fetchImpl: HttpFetch;
   maxResponseBytes?: number;
+  timeoutMs?: number;
 };
 
 const DEFAULT_MAX_BYTES = 256_000;
@@ -57,6 +64,16 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
     throw new Error("INVALID_CONNECTOR_BASE_URL");
   const prefixes = options.allowedPrefixes ?? [base.pathname.replace(/\/$/, "") + "/"];
   const maxBytes = options.maxResponseBytes ?? DEFAULT_MAX_BYTES;
+  const timeoutMs = options.timeoutMs ?? 20_000;
+  if (
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes < 1 ||
+    maxBytes > DEFAULT_MAX_BYTES ||
+    !Number.isSafeInteger(timeoutMs) ||
+    timeoutMs < 1 ||
+    timeoutMs > 60_000
+  )
+    throw new Error("INVALID_CONNECTOR_LIMIT");
 
   return {
     async execute(input: unknown): Promise<HttpConnectorResult> {
@@ -91,14 +108,45 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
         body = JSON.stringify(value.body);
         headers["content-type"] = "application/json";
       }
+      const signal = AbortSignal.timeout(timeoutMs);
       const response = await options.fetchImpl(url.toString(), {
         method,
         headers,
+        redirect: "error",
+        signal,
         ...(body === undefined ? {} : { body })
       });
-      const text = await response.text();
-      if (new TextEncoder().encode(text).byteLength > maxBytes)
-        throw new Error("CONNECTOR_RESPONSE_TOO_LARGE");
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error("CONNECTOR_REDIRECT_NOT_ALLOWED");
+      }
+      signal.throwIfAborted();
+      let text: string;
+      if (response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let bytes = 0;
+        text = "";
+        try {
+          for (;;) {
+            signal.throwIfAborted();
+            const next = await reader.read();
+            if (next.done) break;
+            bytes += next.value.byteLength;
+            if (bytes > maxBytes) throw new Error("CONNECTOR_RESPONSE_TOO_LARGE");
+            text += decoder.decode(next.value, { stream: true });
+          }
+          text += decoder.decode();
+        } finally {
+          await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
+        }
+      } else {
+        text = await response.text();
+        if (new TextEncoder().encode(text).byteLength > maxBytes)
+          throw new Error("CONNECTOR_RESPONSE_TOO_LARGE");
+      }
+      signal.throwIfAborted();
       return {
         status: response.status,
         ok: response.status >= 200 && response.status < 300,

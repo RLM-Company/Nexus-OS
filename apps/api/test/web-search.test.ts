@@ -13,7 +13,11 @@ it("bounds search results and never follows provider links or redirects", async 
         JSON.stringify({
           results: [
             { title: "<b>Docs</b>", url: "https://example.org/docs", content: "Text" },
-            { title: "Duplicate", url: "https://example.org/docs" },
+            { title: "Duplicate", url: "https://example.org/docs?utm_medium=ref#top" },
+            null,
+            { title: "Loopback", url: "http://127.0.0.1/" },
+            { title: "Local", url: "http://service.internal/" },
+            { title: "Port", url: "https://example.org:8080/docs" },
             { title: "Attack", url: "javascript:alert(1)" },
             { title: "Credential", url: "https://user:password@example.org/" }
           ]
@@ -22,6 +26,7 @@ it("bounds search results and never follows provider links or redirects", async 
     );
   });
   const result = await search.search("TypeScript docs");
+  expect(result.result_count).toBe(8);
   expect(result.items).toEqual([
     { title: "Docs", url: "https://example.org/docs", snippet: "Text" }
   ]);
@@ -78,6 +83,7 @@ it("does not present a blocked upstream engine as a successful empty search", as
       )
     )
   );
+  await expect(search.search("query")).rejects.toThrow("Search unavailable");
   await expect(search.search("query", undefined, "duckduckgo")).rejects.toThrow(
     "Search unavailable"
   );

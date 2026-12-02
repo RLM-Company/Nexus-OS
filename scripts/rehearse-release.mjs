@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -15,6 +16,7 @@ import process from "node:process";
  * Modes:
  *   node scripts/rehearse-release.mjs                      # full happy path
  *   node scripts/rehearse-release.mjs --fail-at <stage>    # rollback drill
+ *   node scripts/rehearse-release.mjs --rollback-root <previous-build> # two-version rollback
  *   node scripts/rehearse-release.mjs --low-disk           # low-disk drill
  *
  * Stages (in order): prepare, migrate, api-start, api-health, web-start,
@@ -26,6 +28,18 @@ const option = (name) => {
   const i = args.indexOf(name);
   return i === -1 ? undefined : args[i + 1];
 };
+const previousRoot = option("--rollback-root");
+if (args.includes("--rollback-root")) {
+  if (!previousRoot || previousRoot.startsWith("--"))
+    throw Error("--rollback-root requires the separately built previous worktree");
+  const { rehearseVersionRollback } = await import("./rehearse-version-rollback.mjs");
+  await rehearseVersionRollback({
+    previousRoot,
+    reportDir: option("--report-dir"),
+    requestedPort: Number(option("--api-port") ?? 0)
+  });
+  process.exit();
+}
 let failAt = option("--fail-at");
 const lowDisk = args.includes("--low-disk");
 const reportDirOverride = option("--report-dir");
@@ -103,6 +117,14 @@ const note = (stage, state, detail = {}) => {
     throw new Error(`[${stage}] ${report.reason}. Rollback: ${report.restore_command}`);
   }
 };
+const assertFreePort = (port) =>
+  new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", (error) =>
+      reject(new Error(`Rehearsal port ${port} could not be reserved: ${error.code ?? "unknown"}`))
+    );
+    server.listen(port, "127.0.0.1", () => server.close(resolve));
+  });
 const waitFor = async (url, predicate, timeoutMs = 25_000) => {
   const deadline = Date.now() + timeoutMs;
   let last;
@@ -132,23 +154,20 @@ const startProcess = (command, args, extraEnv, cwd = root) => {
   return { child, output: () => output };
 };
 const stop = (child) =>
-  new Promise((resolve) => {
-    if (!child || child.exitCode !== null) return resolve();
-    let done = false;
+  new Promise((resolve, reject) => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return resolve();
     const finish = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
+      clearTimeout(killTimer);
+      clearTimeout(deadline);
       resolve();
     };
     child.once("exit", finish);
-    const timer = setTimeout(() => {
-      if (!done) child.kill("SIGKILL");
-    }, 2000);
-    timer.unref();
+    const killTimer = setTimeout(() => child.kill("SIGKILL"), 2000);
+    const deadline = setTimeout(() => {
+      child.removeListener("exit", finish);
+      reject(new Error(`Rehearsal process ${child.pid} did not exit.`));
+    }, 3500);
     child.kill("SIGTERM");
-    // Never block teardown on a lingering child (e.g. Next keeping pipes open).
-    setTimeout(finish, 3500).unref();
   });
 
 let api;
@@ -175,6 +194,8 @@ try {
     });
     throw new Error(report.reason);
   }
+  if (ports.api === ports.web) throw new Error("Rehearsal API and web ports must be distinct.");
+  await Promise.all([assertFreePort(ports.api), assertFreePort(ports.web)]);
   note("prepare", "ok");
 
   note("migrate", "start");
@@ -250,13 +271,15 @@ try {
   note("web-health", "ok", { proxied_health: proxied });
 
   note("restart", "start");
-  await stop(api);
+  const firstApiPid = api.child.pid;
+  await stop(api.child);
   api = startProcess(process.execPath, [apiEntry]);
+  if (api.child.pid === firstApiPid) throw new Error("API process did not change on restart.");
   await waitFor(
     `http://127.0.0.1:${ports.api}/api/v1/health`,
     (status, body) => status === 200 && body.database === "ok"
   );
-  note("restart", "ok");
+  note("restart", "ok", { previous_pid: firstApiPid, pid: api.child.pid });
 
   note("verify-version", "start");
   const dbHash = createHash("sha256").update(readFileSync(db)).digest("hex");
@@ -264,11 +287,11 @@ try {
   note("verify-version", "ok", { database_sha256: dbHash });
 
   note("rollback", "start");
-  // Rollback is a restart of the previous known-good API against the same
-  // compatible schema; no data is deleted. In production the image digest is
-  // selected explicitly from build.json, never a mutable ':latest' tag.
-  await stop(api);
+  // Without --rollback-root this stage checks a same-build recovery only.
+  const restartedPid = api.child.pid;
+  await stop(api.child);
   api = startProcess(process.execPath, [apiEntry]);
+  if (api.child.pid === restartedPid) throw new Error("API process did not change on rollback.");
   const afterRollback = await waitFor(
     `http://127.0.0.1:${ports.api}/api/v1/health`,
     (status, body) => status === 200 && body.database === "ok"
@@ -276,7 +299,13 @@ try {
   const dbHashAfter = createHash("sha256").update(readFileSync(db)).digest("hex");
   if (dbHashAfter !== dbHash)
     throw new Error("Rollback changed the database; data safety violation.");
-  note("rollback", "ok", { health: afterRollback, database_unchanged: true });
+  note("rollback", "ok", {
+    health: afterRollback,
+    database_unchanged: true,
+    same_build_only: true,
+    previous_pid: restartedPid,
+    pid: api.child.pid
+  });
 
   report.status = "pass";
 } catch (error) {
@@ -288,6 +317,7 @@ try {
   }
   if (!report.failed_stage) {
     report.status = "error";
+    report.failed_stage = report.stages.findLast((entry) => entry.state === "start")?.stage ?? null;
     report.error = error instanceof Error ? error.message : String(error);
   }
   report.restore_command =
@@ -296,8 +326,13 @@ try {
   process.exitCode = 1;
   process.stderr.write(`Rehearsal FAILED: ${report.error ?? `stage ${report.failed_stage}`}\n`);
 } finally {
-  await stop(api);
-  await stop(web);
+  const cleanup = await Promise.allSettled([stop(api?.child), stop(web?.child)]);
+  const failure = cleanup.find((entry) => entry.status === "rejected");
+  if (failure) {
+    report.status = "error";
+    report.cleanup_error =
+      failure.reason instanceof Error ? failure.reason.message : "Cleanup failed.";
+  }
   report.finished_at = new Date().toISOString();
   persistReport();
   process.stdout.write(JSON.stringify(report, null, 2) + "\n", () => {

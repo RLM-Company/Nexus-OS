@@ -166,3 +166,48 @@ test("a canceled generation is superseded by the next attempt", () => {
   assert.equal(gate.isCurrent(next), true);
   assert.equal(gate.isInFlight(), true);
 });
+
+test("the release probe separates protected health, HTTP failure, redirect and transport", async (t) => {
+  const { createServer } = require("node:http");
+  const { once } = require("node:events");
+  const { probeServer } = require("../connection-policy.cjs");
+  let mode = "protected";
+  const server = createServer((request, response) => {
+    if (request.url === "/login") return response.writeHead(200).end();
+    if (mode === "redirect") return response.writeHead(307, { location: "/login?hidden=1" }).end();
+    if (mode === "unexpected") return response.writeHead(502).end();
+    response.writeHead(401).end();
+  }).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const results = [];
+  const observe = (stage, detail) => {
+    if (detail) results.push({ stage, ...detail });
+  };
+  assert.equal((await probeServer({ fetch }, origin, { observe })).ok, true);
+  mode = "redirect";
+  assert.equal((await probeServer({ fetch }, origin, { observe })).ok, false);
+  mode = "unexpected";
+  assert.equal((await probeServer({ fetch }, origin, { observe })).ok, false);
+  const transport = (code) => ({
+    fetch: () => {
+      throw Object.assign(new Error("https://private.invalid/?cookie=hidden"), { code });
+    }
+  });
+  assert.equal(
+    (await probeServer(transport("ERR_CERT_AUTHORITY_INVALID"), origin, { observe })).ok,
+    false
+  );
+  assert.equal((await probeServer(transport("ECONNREFUSED"), origin, { observe })).ok, false);
+  assert.deepEqual(results, [
+    { stage: "health", httpStatus: 401 },
+    { stage: "login-probe", httpStatus: 200 },
+    { stage: "health", httpStatus: 307 },
+    { stage: "health", code: "HTTP_REDIRECT" },
+    { stage: "health", httpStatus: 502 },
+    { stage: "health", code: "HTTP_STATUS" },
+    { stage: "health", code: "TLS" },
+    { stage: "health", code: "CONNECTION_REFUSED" }
+  ]);
+});

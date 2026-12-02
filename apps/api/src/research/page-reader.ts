@@ -2,7 +2,12 @@ import { lookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
-import { canonicalResearchUrl, extractResearchText, RESEARCH_LIMITS } from "@cosmora/core";
+import {
+  canonicalResearchUrl,
+  extractResearchText,
+  RESEARCH_LIMITS,
+  type ResearchSourceFailure
+} from "@cosmora/core";
 
 const blockedV4 = new BlockList();
 const blockedV6 = new BlockList();
@@ -43,7 +48,7 @@ for (const [network, prefix] of [
 
 export class ResearchNetworkError extends Error {
   constructor(
-    readonly code: "NETWORK_DENIED" | "ROBOTS_DENIED" | "UNAVAILABLE" | "SOURCE_TEMPORARY"
+    readonly code: Exclude<ResearchSourceFailure, "NO_RELEVANT_EXCERPTS" | "SOURCE_UNREACHABLE">
   ) {
     super(code);
   }
@@ -208,7 +213,7 @@ export const pinnedTransport: Transport = (url, address, limit, signal) =>
         const reported = Number(response.headers["content-length"]);
         if (Number.isFinite(reported) && reported > limit) {
           response.destroy();
-          reject(new ResearchNetworkError("UNAVAILABLE"));
+          reject(new ResearchNetworkError("SOURCE_TOO_LARGE"));
           return;
         }
         if (
@@ -216,14 +221,14 @@ export const pinnedTransport: Transport = (url, address, limit, signal) =>
           response.headers["content-encoding"] !== "identity"
         ) {
           response.destroy();
-          reject(new ResearchNetworkError("UNAVAILABLE"));
+          reject(new ResearchNetworkError("SOURCE_UNSUPPORTED_FORMAT"));
           return;
         }
         response.on("data", (chunk: Buffer) => {
           size += chunk.length;
           if (size > limit) {
             response.destroy();
-            reject(new ResearchNetworkError("UNAVAILABLE"));
+            reject(new ResearchNetworkError("SOURCE_TOO_LARGE"));
           } else chunks.push(chunk);
         });
         response.once("error", (error) => reject(classifyNetworkError(error)));
@@ -260,7 +265,7 @@ export class ResearchPageReader {
     const address = await new Promise<ResolvedAddress>((resolve, reject) => {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
       if (deadline.aborted) {
-        reject(new ResearchNetworkError("UNAVAILABLE"));
+        reject(new ResearchNetworkError("SOURCE_TEMPORARY"));
         return;
       }
       const abort = () => reject(new ResearchNetworkError("SOURCE_TEMPORARY"));
@@ -290,11 +295,9 @@ export class ResearchPageReader {
     }
     const response = await this.#transport(url, address, RESEARCH_LIMITS.maxPageBytes, signal);
     if (temporaryStatus(response.status)) deny("SOURCE_TEMPORARY");
-    if (
-      response.status !== 200 ||
-      !/^(text\/html|text\/plain|application\/xhtml\+xml)(?:;|$)/.test(response.contentType)
-    )
-      deny("UNAVAILABLE");
+    if (response.status !== 200) deny(`HTTP_${response.status}`);
+    if (!/^(text\/html|text\/plain|application\/xhtml\+xml)(?:;|$)/.test(response.contentType))
+      deny("SOURCE_UNSUPPORTED_FORMAT");
     return response.contentType.startsWith("text/plain")
       ? response.body.slice(0, RESEARCH_LIMITS.maxExtractCharacters)
       : extractResearchText(response.body);

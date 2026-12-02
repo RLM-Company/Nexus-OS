@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { ResearchSource } from "@cosmora/core";
 import styles from "./research-workspace.module.css";
 
 const resultLabels = {
@@ -13,13 +14,20 @@ const resultLabels = {
 export type SourceRecheckResult = {
   status: keyof typeof resultLabels;
   checked_at: string;
+  previous_digest?: string | null;
+  content_digest?: string;
+  missing_excerpts?: string[];
+  new_passages?: string[];
+  failure_reason?: ResearchSource["failure_reason"];
 };
 
 export function ResearchSourceRecheck({
   sources,
-  check
+  check,
+  failureLabel
 }: {
   sources: { title: string; url: string }[];
+  failureLabel: (reason: NonNullable<ResearchSource["failure_reason"]>) => string;
   check: (index: number, signal: AbortSignal) => Promise<SourceRecheckResult>;
 }) {
   const [index, setIndex] = useState(0);
@@ -80,9 +88,33 @@ export function ResearchSourceRecheck({
       {pending && <p role="status">Читаем страницу…</p>}
       {error && <p role="alert">{error}</p>}
       {result && (
-        <p role="status">
-          {resultLabels[result.status]} {new Date(result.checked_at).toLocaleString("ru")}
-        </p>
+        <div role="status" className={styles.sourceMetadata}>
+          <p>
+            {resultLabels[result.status]}{" "}
+            <time dateTime={result.checked_at}>
+              {new Date(result.checked_at).toLocaleString("ru")}
+            </time>
+          </p>
+          {result.previous_digest && (
+            <p>
+              SHA-256 сохранённого снимка <code>{result.previous_digest}</code>
+            </p>
+          )}
+          {result.content_digest && (
+            <p>
+              SHA-256 нового чтения <code>{result.content_digest}</code>
+            </p>
+          )}
+          {result.failure_reason && <p>{failureLabel(result.failure_reason)}</p>}
+          {result.missing_excerpts?.length ? (
+            <p>
+              В прочитанном тексте не найдены прежние выдержки{" "}
+              {result.missing_excerpts.map((id) => `S${index + 1}:${id}`).join(", ")}.
+            </p>
+          ) : null}
+          {result.status === "changed" &&
+            result.new_passages?.map((passage) => <blockquote key={passage}>{passage}</blockquote>)}
+        </div>
       )}
     </details>
   );

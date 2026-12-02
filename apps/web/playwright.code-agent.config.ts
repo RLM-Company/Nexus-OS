@@ -7,6 +7,7 @@ if (!Number.isSafeInteger(port) || port < 1024 || port > 65535)
   throw new Error("KOSMORA_CODE_AGENT_E2E_PORT must be a non-privileged TCP port");
 const production = ["1", "true"].includes(process.env.KOSMORA_E2E_PRODUCTION ?? "");
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+const fixtureBrowser = process.env.KOSCODE_UI_FIXTURE;
 export default defineConfig({
   testDir: "./e2e",
   testMatch: "code-agent.spec.ts",
@@ -17,12 +18,26 @@ export default defineConfig({
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     trace: "retain-on-failure",
-    launchOptions: executablePath ? { executablePath } : {}
+    launchOptions: executablePath
+      ? {
+          executablePath,
+          ...(fixtureBrowser
+            ? {
+                args: [
+                  "--disable-dev-shm-usage",
+                  "--disable-gpu",
+                  "--single-process",
+                  "--no-zygote"
+                ]
+              }
+            : {})
+        }
+      : {}
   },
   webServer: {
     command: production
       ? `pnpm --filter @cosmora/contracts build && pnpm build && node node_modules/next/dist/bin/next start -H 127.0.0.1 -p ${port}`
-      : `node node_modules/next/dist/bin/next dev -H 127.0.0.1 -p ${port}`,
+      : `node node_modules/next/dist/bin/next dev --webpack -H 127.0.0.1 -p ${port}`,
     url: `http://127.0.0.1:${port}/code-agent`,
     reuseExistingServer: false,
     timeout: production ? 180_000 : 90_000,

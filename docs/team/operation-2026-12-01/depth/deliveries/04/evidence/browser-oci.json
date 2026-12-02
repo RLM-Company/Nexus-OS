@@ -1,0 +1,270 @@
+{
+  "source": "Chromium, local Git, isolated OCI",
+  "base_sha": "38309602c1f1329da42366f5c7f0d663de9e298e",
+  "run_id": "d7d8f92f-2411-46f3-95fd-e282b4a95106",
+  "read_files": [
+    {
+      "path": "src/add.mjs",
+      "blob": "dc1ead94cd4babed702e1f1cb6d4f13aa1c9730e",
+      "sha256": "33a5a81349f3940bb66bd78fa2a9fc507a4c2346d61e4bd6ad0a915e506dd53a"
+    },
+    {
+      "path": "src/add.test.mjs",
+      "blob": "3f782c9b756cf1e4b48155d795d62654bbc04d04",
+      "sha256": "430d01d15fe0d47c998553e4f68ac858d7e9a4ebd93694e6649e2ce4f829999e"
+    }
+  ],
+  "attempts": [
+    {
+      "status": "failed",
+      "snapshotDigest": "3cd1ad601c6642e96f85c5b0ea17c071de89a3cbad9e3e6cc6006c87f9e6a1ab",
+      "exitCode": 1,
+      "stdout": "node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: baseline sum must be five\n\n6 !== 5\n\n    at file:///snapshot/workspace/src/add.test.mjs:5:8\n    at ModuleJob.run (node:internal/modules/esm/module_job:561:25)\n    at async node:internal/modules/esm/loader:647:26\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5) {\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: 6,\n  expected: 5,\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v24.23.0\n✖ /snapshot/workspace/src/add.test.mjs (35.568798ms)\nℹ tests 1\nℹ suites 0\nℹ pass 0\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 42.270223\n\n✖ failing tests:\n\ntest at src/add.test.mjs:1:1\n✖ /snapshot/workspace/src/add.test.mjs (35.568798ms)\n  'test failed'\n",
+      "stderr": "",
+      "truncated": false,
+      "cleanupVerified": true,
+      "journal": [
+        {
+          "at": "2026-12-02T05:21:46.637Z",
+          "event": "snapshot",
+          "detail": "3cd1ad601c6642e96f85c5b0ea17c071de89a3cbad9e3e6cc6006c87f9e6a1ab"
+        },
+        {
+          "at": "2026-12-02T05:21:46.637Z",
+          "event": "started",
+          "detail": "node-test:oci:no-network:non-root:read-only"
+        },
+        {
+          "at": "2026-12-02T05:21:52.619Z",
+          "event": "finished",
+          "detail": "failed:1"
+        }
+      ],
+      "run_version": 11,
+      "base_sha": "38309602c1f1329da42366f5c7f0d663de9e298e",
+      "proposal_hash": "9a47b2fd66fdda5c2b9a159f3513ad8878f72d8d9857c68baae465491e64bdb6",
+      "review_hash": "ca3586e0cbdf74b912016207b38d898117f80159e29f74835748759bd25ebf63",
+      "check_type": "node-test",
+      "diff": "diff --git a/src/add.mjs b/src/add.mjs\n--- a/src/add.mjs\n+++ b/src/add.mjs\n@@ -1,1 +1,1 @@\n-export const add = (a, b) => a - b;\n+export const add = (a, b) => a + b + 1;\ndiff --git a/src/add.test.mjs b/src/add.test.mjs\n--- a/src/add.test.mjs\n+++ b/src/add.test.mjs\n@@ -1,4 +1,7 @@\n-import assert from 'node:assert/strict';\n-import { add } from './add.mjs';\n-const baselineSum = add(2, 3);\n-assert.equal(baselineSum, 5, 'baseline sum must be five');\n+import { readFileSync } from 'node:fs';\n+import assert from 'node:assert/strict';\n+import { add } from './add.mjs';\n+const baselineSum = add(2, 3);\n+assert.equal(baselineSum, 5, 'baseline sum must be five');\n+assert.equal(add(-2, 1), -1);\n+assert.throws(() => readFileSync('../outside-workspace.txt'), error => ['ERR_ACCESS_DENIED', 'ENOENT'].includes(error.code));\n",
+      "diff_sha256": "b6f35b5f8798c52015eab37790207027f989c963dbef8612dbe32edc462acf89"
+    },
+    {
+      "status": "passed",
+      "snapshotDigest": "2360564bb9b6a94dbeaa8d3319d654d8c718ae1b55e79708e78c669a729af6b2",
+      "exitCode": 0,
+      "stdout": "✔ /snapshot/workspace/src/add.test.mjs (31.904873ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 38.155226\n",
+      "stderr": "",
+      "truncated": false,
+      "cleanupVerified": true,
+      "journal": [
+        {
+          "at": "2026-12-02T05:21:53.383Z",
+          "event": "snapshot",
+          "detail": "2360564bb9b6a94dbeaa8d3319d654d8c718ae1b55e79708e78c669a729af6b2"
+        },
+        {
+          "at": "2026-12-02T05:21:53.383Z",
+          "event": "started",
+          "detail": "node-test:oci:no-network:non-root:read-only"
+        },
+        {
+          "at": "2026-12-02T05:21:54.033Z",
+          "event": "finished",
+          "detail": "passed:0"
+        }
+      ],
+      "run_version": 18,
+      "base_sha": "38309602c1f1329da42366f5c7f0d663de9e298e",
+      "proposal_hash": "1265ef3e0b56045b17432bc88b0bcd39a0367d28edd98d023d53e80d77963141",
+      "check_type": "node-test",
+      "diff": "diff --git a/src/add.mjs b/src/add.mjs\n--- a/src/add.mjs\n+++ b/src/add.mjs\n@@ -1,1 +1,1 @@\n-export const add = (a, b) => a - b;\n+export const add = (a, b) => a + b;\ndiff --git a/src/add.test.mjs b/src/add.test.mjs\n--- a/src/add.test.mjs\n+++ b/src/add.test.mjs\n@@ -1,4 +1,7 @@\n-import assert from 'node:assert/strict';\n-import { add } from './add.mjs';\n-const baselineSum = add(2, 3);\n-assert.equal(baselineSum, 5, 'baseline sum must be five');\n+import { readFileSync } from 'node:fs';\n+import assert from 'node:assert/strict';\n+import { add } from './add.mjs';\n+const baselineSum = add(2, 3);\n+assert.equal(baselineSum, 5, 'baseline sum must be five');\n+assert.equal(add(-2, 1), -1);\n+assert.throws(() => readFileSync('../outside-workspace.txt'), error => ['ERR_ACCESS_DENIED', 'ENOENT'].includes(error.code));\n",
+      "diff_sha256": "15f946541fa1e1defff610d34a6b8bd8b1b6ad7f9ecf8c66b67481c2868b75ec",
+      "review_hash": "ac86428d298c5475b700296a0c19b8b246fe29a4b25a0f1a00af1ec166c597fa"
+    }
+  ],
+  "git_head": "1ca7a96ebeb2654d6cb23b918f46915996fed5ad",
+  "git_diff": "diff --git a/src/add.mjs b/src/add.mjs\nindex dc1ead9..d0f87bf 100644\n--- a/src/add.mjs\n+++ b/src/add.mjs\n@@ -1 +1 @@\n-export const add = (a, b) => a - b;\n+export const add = (a, b) => a + b;\ndiff --git a/src/add.test.mjs b/src/add.test.mjs\nindex 3f782c9..d666123 100644\n--- a/src/add.test.mjs\n+++ b/src/add.test.mjs\n@@ -1,4 +1,7 @@\n+import { readFileSync } from 'node:fs';\n import assert from 'node:assert/strict';\n import { add } from './add.mjs';\n const baselineSum = add(2, 3);\n assert.equal(baselineSum, 5, 'baseline sum must be five');\n+assert.equal(add(-2, 1), -1);\n+assert.throws(() => readFileSync('../outside-workspace.txt'), error => ['ERR_ACCESS_DENIED', 'ENOENT'].includes(error.code));\n",
+  "git_bytes": {
+    "src/add.mjs": "export const add = (a, b) => a + b;\n",
+    "src/add.test.mjs": "import { readFileSync } from 'node:fs';\nimport assert from 'node:assert/strict';\nimport { add } from './add.mjs';\nconst baselineSum = add(2, 3);\nassert.equal(baselineSum, 5, 'baseline sum must be five');\nassert.equal(add(-2, 1), -1);\nassert.throws(() => readFileSync('../outside-workspace.txt'), error => ['ERR_ACCESS_DENIED', 'ENOENT'].includes(error.code));\n",
+    "README.md": "# Synthetic workbench fixture\n"
+  },
+  "draft_pr_count": 1,
+  "draft_pr_url": "https://github.com/fixture-owner/koscode-synthetic/pull/1",
+  "write_requests": [
+    {
+      "method": "POST",
+      "path": "/git/trees"
+    },
+    {
+      "method": "POST",
+      "path": "/git/commits"
+    },
+    {
+      "method": "POST",
+      "path": "/git/refs"
+    },
+    {
+      "method": "POST",
+      "path": "/pulls"
+    }
+  ],
+  "adapter_journal": [
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/commits/main"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/git/blobs/dc1ead94cd4babed702e1f1cb6d4f13aa1c9730e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/blobs/3f782c9b756cf1e4b48155d795d62654bbc04d04"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/main"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/git/blobs/dc1ead94cd4babed702e1f1cb6d4f13aa1c9730e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/blobs/3f782c9b756cf1e4b48155d795d62654bbc04d04"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/commits/main"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/main"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/git/blobs/dc1ead94cd4babed702e1f1cb6d4f13aa1c9730e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/blobs/3f782c9b756cf1e4b48155d795d62654bbc04d04"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/main"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "POST",
+      "path": "/git/trees"
+    },
+    {
+      "method": "POST",
+      "path": "/git/commits"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/kosmora%2Fchange-b243ee95-467b-4e33-afe8-0ef5c34d3126"
+    },
+    {
+      "method": "POST",
+      "path": "/git/refs"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/main"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/kosmora%2Fchange-b243ee95-467b-4e33-afe8-0ef5c34d3126"
+    },
+    {
+      "method": "POST",
+      "path": "/pulls"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/commits/1ca7a96ebeb2654d6cb23b918f46915996fed5ad"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/1ca7a96ebeb2654d6cb23b918f46915996fed5ad"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/4e928c1871ddef01c7833e4937270212ccf80438"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/kosmora%2Fchange-b243ee95-467b-4e33-afe8-0ef5c34d3126"
+    },
+    {
+      "method": "GET",
+      "path": "/pulls"
+    }
+  ]
+}

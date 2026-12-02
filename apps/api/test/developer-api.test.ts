@@ -236,6 +236,13 @@ describe("developer API external client", () => {
     expect(usage.json<{ usage: Array<{ request_id: string }> }>().usage[0]?.request_id).toBe(
       body.id
     );
+    const sibling = await issue(["chat.read"]);
+    const siblingUsage = await app.inject({
+      method: "GET",
+      url: "/api/v1/developer/v1/usage",
+      headers: headers(sibling.token)
+    });
+    expect(siblingUsage.json<{ usage: unknown[] }>().usage).toEqual([]);
 
     const foreign = await app.inject({
       method: "POST",
@@ -412,7 +419,7 @@ describe("developer API external client", () => {
     }
   });
 
-  it("replays a task after a lost response and verifies a signed webhook", async () => {
+  it("rejects task admission without an executor and verifies a signed webhook", async () => {
     const key = await issue(["tasks.read", "tasks.write", "webhooks.write"]);
     const task = await app.inject({
       method: "POST",
@@ -420,16 +427,8 @@ describe("developer API external client", () => {
       headers: headers(key.token),
       payload: { goal: "Подготовить отчёт", client_request_id: "client-1" }
     });
-    expect(task.statusCode).toBe(201);
-    const replay = await app.inject({
-      method: "POST",
-      url: "/api/v1/developer/v1/tasks",
-      headers: headers(key.token),
-      payload: { goal: "Подготовить отчёт", client_request_id: "client-1" }
-    });
-    expect(replay.json<{ task_id: string }>().task_id).toBe(
-      task.json<{ task_id: string }>().task_id
-    );
+    expect(task.statusCode).toBe(503);
+    expect(task.json<{ error: { code: string } }>().error.code).toBe("TASK_EXECUTOR_UNAVAILABLE");
 
     const subscription = await app.inject({
       method: "POST",
@@ -466,6 +465,6 @@ describe("developer API external client", () => {
       payload
     });
     expect(duplicate.statusCode).toBe(200);
-    expect(store.listTasks("owner-a")).toHaveLength(1);
+    expect(store.listTasks("owner-a")).toHaveLength(0);
   });
 });

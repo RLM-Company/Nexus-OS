@@ -568,6 +568,34 @@
       "when": 1795939200000,
       "tag": "0084_service_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "6",
+      "when": 1795939200001,
+      "tag": "0085_developer_task_work_binding",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "6",
+      "when": 1795939200002,
+      "tag": "0086_meetings",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "6",
+      "when": 1795939200003,
+      "tag": "0087_chat_branch_fork",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "6",
+      "when": 1795939200004,
+      "tag": "0088_service_write_operations",
+      "breakpoints": true
     }
   ]
 }

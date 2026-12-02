@@ -26,6 +26,20 @@ export type ResearchStatus =
   | "cancelled";
 export type SourceStatus =
   "read" | "duplicate" | "robots_denied" | "network_denied" | "unavailable";
+export type ResearchSourceFailure =
+  | "ROBOTS_DENIED"
+  | "NETWORK_DENIED"
+  | "SOURCE_TEMPORARY"
+  | "SOURCE_UNREACHABLE"
+  | "SOURCE_TOO_LARGE"
+  | "SOURCE_UNSUPPORTED_FORMAT"
+  | "NO_RELEVANT_EXCERPTS"
+  | `HTTP_${number}`;
+export const RESEARCH_ORIGIN_LABELS = {
+  primary: "Первичный источник",
+  independent: "Независимое подтверждение"
+} as const;
+export type ResearchSourceOrigin = keyof typeof RESEARCH_ORIGIN_LABELS;
 export interface ResearchSource {
   title: string;
   url: string;
@@ -33,7 +47,13 @@ export interface ResearchSource {
   status: SourceStatus;
   passages: string[];
   checked_at: string;
+  failure_reason?: ResearchSourceFailure;
   content_digest?: string;
+  duplicate_of?: string;
+  duplicate_in_parent?: { run_id: string; source_id: string };
+  reused_from_run_id?: string;
+  project_source_id?: string;
+  origin?: { role: ResearchSourceOrigin; note: string };
 }
 export interface ResearchCandidate {
   title: string;
@@ -67,9 +87,15 @@ export interface ResearchRun {
   actor_id: string;
   project_id: string;
   question: string;
+  parent_run_id?: string;
+  reuse_parent_evidence?: boolean;
+  excluded_source_ids?: string[];
+  activity?: { searches: number; read_attempts: number; reused: number; model_dispatches: number };
   status: ResearchStatus;
   stage: string;
   candidates: ResearchCandidate[];
+  /** Provider result rows before the bounded candidate selection. */
+  discovery_count?: number;
   next_index: number;
   sources: ResearchSource[];
   attempts: number;
@@ -423,6 +449,7 @@ export interface ResearchSnapshotView {
   snapshots: { id: string; digest: string; checked_at: string }[];
   read_count: number;
   candidate_count: number;
+  checked_count: number;
   max_sources: number;
   attempts: number;
   max_attempts: number;
@@ -446,19 +473,26 @@ export function researchSnapshotView(run: ResearchRun): ResearchSnapshotView {
     snapshots,
     read_count,
     candidate_count: run.candidates.length,
+    checked_count: run.next_index,
     max_sources: RESEARCH_LIMITS.maxSources,
     attempts: run.attempts,
     max_attempts: RESEARCH_LIMITS.maxAttempts,
-    // A completed run may still be incomplete: more candidates existed than were
-    // read, or the source budget was reached. Never present this as exhaustive.
-    truncated_by_limits:
-      run.candidates.length > read_count || read_count >= RESEARCH_LIMITS.maxSources,
+    truncated_by_limits: run.candidates.length > run.next_index,
     contradictions: (run.answer?.disagreements ?? []).map((claim) => claim.text)
   };
 }
 
 const safeMarkdown = (text: string): string =>
   text.replace(/[\r\n]/g, " ").replace(/[\\`*_{}[\]()#+!<>|]/g, "\\$&");
+
+/** The excerpt and claim already appear in the report. List each cited snapshot once. */
+function citedExcerptReceipts(run: ResearchRun) {
+  return [
+    ...new Map(
+      run.receipts?.map((receipt) => [`${receipt.source_id}:${receipt.excerpt_id}`, receipt])
+    ).values()
+  ];
+}
 
 export function researchMarkdown(run: ResearchRun): string {
   const included = run.sources.filter(
@@ -468,6 +502,7 @@ export function researchMarkdown(run: ResearchRun): string {
     `# Исследование: ${safeMarkdown(run.question)}`,
     "",
     `Идентификатор исследования: ${run.id}.`,
+    ...(run.parent_run_id ? [`Исходное исследование: ${run.parent_run_id}.`] : []),
     "",
     `Статус: ${run.status}. Создано: ${run.created_at}. Обновлено: ${run.updated_at}.`,
     "",
@@ -513,6 +548,20 @@ export function researchMarkdown(run: ResearchRun): string {
       ""
     );
   }
+  const receipts = citedExcerptReceipts(run);
+  if (receipts.length) {
+    lines.push(
+      "## Квитанции источников",
+      "",
+      ...receipts.map(
+        ({ source_id, excerpt_id, url, checked_at, content_digest, excerpt_sha256 }) =>
+          `- ${source_id}:${excerpt_id} · ${url} · ${checked_at}` +
+          (content_digest ? ` · SHA-256 снимка \`${content_digest}\`` : "") +
+          ` · SHA-256 выдержки \`${excerpt_sha256}\``
+      ),
+      ""
+    );
+  }
   if (!included.length)
     lines.push("Не удалось получить пригодный текст ни одной разрешённой страницы.", "");
   else {
@@ -538,7 +587,7 @@ export function researchMarkdown(run: ResearchRun): string {
   lines.push("## Реестр источников", "");
   for (const [index, source] of run.sources.entries()) {
     lines.push(
-      `S${index + 1}. ${safeMarkdown(source.title)} — ${source.url} (${source.status}; ${source.checked_at})`
+      `S${index + 1}. ${safeMarkdown(source.title)} — ${source.url} (${source.status}; ${source.checked_at})${source.failure_reason ? ` — ${source.failure_reason}` : ""}${source.content_digest ? ` — SHA-256 ${source.content_digest}` : ""}${source.duplicate_of ? ` — совпадает со снимком ${source.duplicate_of}` : ""}${source.duplicate_in_parent ? ` — копия ${source.duplicate_in_parent.source_id} из прежнего отчёта ${source.duplicate_in_parent.run_id}` : ""}${source.origin ? ` — отметка владельца «${RESEARCH_ORIGIN_LABELS[source.origin.role]}»: ${safeMarkdown(source.origin.note)}` : ""}`
     );
   }
   // Honest deduplication: identical bounded text is ONE source, never several
@@ -611,7 +660,7 @@ export function researchMarkdown(run: ResearchRun): string {
     "",
     "## Ограничения",
     "",
-    `Прочитано страниц: ${run.sources.filter((s) => s.status === "read").length} из ${run.candidates.length} кандидатов; максимум ${RESEARCH_LIMITS.maxSources} прочитанных страниц. Источники могли измениться после даты проверки. Закрытый контент, авторизация и CAPTCHA не обходились.`,
+    `Прочитано страниц: ${run.sources.filter((s) => s.status === "read").length} из ${run.candidates.length} кандидатов (проверено адресов: ${view.checked_count}); максимум ${RESEARCH_LIMITS.maxSources} прочитанных страниц. Источники могли измениться после даты проверки. Закрытый контент, авторизация и CAPTCHA не обходились.`,
     ""
   );
   return lines.join("\n");
@@ -638,14 +687,25 @@ export function researchHtml(run: ResearchRun): string {
           (item) => item.source_id === cite.source_id && item.excerpt_id === cite.excerpt_id
         );
         return excerpt
-          ? `<a href="${h(excerpt.url)}" rel="noopener noreferrer">[${h(cite.source_id)}:${h(cite.excerpt_id)}]</a>`
+          ? `<a href="#excerpt-${h(cite.source_id)}-${h(cite.excerpt_id)}">[${h(cite.source_id)}:${h(cite.excerpt_id)}]</a>`
           : "";
       })
       .join(" ")}</li>`;
   const answerHtml = run.answer
     ? `<h2>Синтез модели по прочитанным источникам</h2><ul>${run.answer.summary.map(claimHtml).join("")}</ul><h2>Расхождения</h2>${run.answer.disagreements.length ? `<ul>${run.answer.disagreements.map(claimHtml).join("")}</ul>` : "<p>Не выявлены в полученных выдержках.</p>"}<h2>Недостаточно данных</h2><ul>${run.answer.gaps.map((gap) => `<li>${h(gap)}</li>`).join("")}</ul>`
     : "";
+  const receipts = citedExcerptReceipts(run);
+  const receiptsHtml = receipts.length
+    ? `<h2>Квитанции источников</h2><ul>${receipts
+        .map(
+          ({ source_id, excerpt_id, url, checked_at, content_digest, excerpt_sha256 }) =>
+            `<li>${h(source_id)}:${h(excerpt_id)} · <a href="${h(url)}" rel="noopener noreferrer">${h(url)}</a> · ${h(checked_at)}` +
+            (content_digest ? ` · SHA-256 снимка <code>${h(content_digest)}</code>` : "") +
+            ` · SHA-256 выдержки <code>${h(excerpt_sha256)}</code></li>`
+        )
+        .join("")}</ul>`
+    : "";
   const view = researchSnapshotView(run);
   const snapshotHtml = `<h2>Снимки источников</h2>${view.snapshots.length ? `<ul>${view.snapshots.map((s) => `<li>${h(s.id)}: дайджест ${h(s.digest)}…, получен ${h(s.checked_at)}</li>`).join("")}</ul>` : "<p>Снимки с дайджестом отсутствуют.</p>"}<h2>Границы исследования</h2><p>Прочитано ${view.read_count} из ${view.candidate_count} кандидатов (лимит ${view.max_sources}); попыток ${view.attempts} из ${view.max_attempts}. ${view.truncated_by_limits ? "Достигнут предел просмотра: исследование ограничено и не охватывает все найденные источники." : "Все найденные кандидаты рассмотрены в пределах лимита."}</p><h2>Противоречия (значения и единицы)</h2>${view.contradictions.length ? `<ol>${view.contradictions.map((c) => `<li>${h(c)}</li>`).join("")}</ol>` : "<p>Явных расхождений не зафиксировано; это не означает их отсутствия.</p>"}<p>Разные значения сохранены как есть: победитель не выбран, единицы не нормализованы.</p>`;
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Исследование — Kosmora</title><style>body{font:16px/1.65 system-ui,sans-serif;max-width:860px;margin:3rem auto;padding:0 1.5rem;color:#181818}blockquote{border-left:3px solid #999;padding-left:1rem;margin-left:0;white-space:pre-wrap}small{color:#555}a{color:inherit;overflow-wrap:anywhere}hr{border:0;border-top:1px solid #bbb}</style></head><body><h1>${h(run.question)}</h1><small>${h(run.updated_at)} · ${h(run.status)}</small>${answerHtml}<h2>Ответ по проверенным выдержкам</h2><p>Фрагменты прочитанных страниц. Модельный синтез не является независимой проверкой фактов.</p>${sources.length ? `<h2>Краткая сводка по источникам</h2><ol>${sources.map((source) => `<li>${h(source.passages[0]!.slice(0, 260))} <a href="${h(source.url)}" rel="noopener noreferrer">[S${run.sources.indexOf(source) + 1}:E1]</a></li>`).join("")}</ol><h2>Подтверждающие фрагменты</h2>` + sources.map((source) => `<section><h3>S${run.sources.indexOf(source) + 1}. ${h(source.title)}</h3>${source.passages.map((p, index) => `<p><strong>S${run.sources.indexOf(source) + 1}:E${index + 1}</strong></p><blockquote>${h(p)}</blockquote>`).join("")}<p><a rel="noopener noreferrer" href="${h(source.url)}">Источник S${run.sources.indexOf(source) + 1}</a></p></section>`).join("") : "<p>Пригодных выдержек не найдено.</p>"}<hr><h2>Реестр источников</h2><ol>${run.sources.map((source, index) => `<li>S${index + 1}: <a rel="noopener noreferrer" href="${h(source.url)}">${h(source.title)}</a> — ${h(source.status)} (${h(source.checked_at)})</li>`).join("")}</ol>${snapshotHtml}<p>Лимит: до ${RESEARCH_LIMITS.maxSources} прочитанных страниц. Вход на сайты и обход ограничений не выполнялись.</p></body></html>`;
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Исследование — Kosmora</title><style>body{font:16px/1.65 system-ui,sans-serif;max-width:860px;margin:3rem auto;padding:0 1.5rem;color:#181818}blockquote{border-left:3px solid #999;padding-left:1rem;margin-left:0;white-space:pre-wrap}small{color:#555}a{color:inherit;overflow-wrap:anywhere}hr{border:0;border-top:1px solid #bbb}</style></head><body><h1>${h(run.question)}</h1><small>${h(run.updated_at)} · ${h(run.status)}</small>${run.parent_run_id ? `<p>Исходное исследование: ${h(run.parent_run_id)}.</p>` : ""}${answerHtml}${receiptsHtml}<h2>Ответ по проверенным выдержкам</h2><p>Фрагменты прочитанных страниц. Модельный синтез не является независимой проверкой фактов.</p>${sources.length ? `<h2>Краткая сводка по источникам</h2><ol>${sources.map((source) => `<li>${h(source.passages[0]!.slice(0, 260))} <a href="${h(source.url)}" rel="noopener noreferrer">[S${run.sources.indexOf(source) + 1}:E1]</a></li>`).join("")}</ol><h2>Подтверждающие фрагменты</h2>` + sources.map((source) => `<section><h3>S${run.sources.indexOf(source) + 1}. ${h(source.title)}</h3>${source.passages.map((p, index) => `<p><strong>S${run.sources.indexOf(source) + 1}:E${index + 1}</strong></p><blockquote id="excerpt-S${run.sources.indexOf(source) + 1}-E${index + 1}">${h(p)}</blockquote>`).join("")}<p><a rel="noopener noreferrer" href="${h(source.url)}">Источник S${run.sources.indexOf(source) + 1}</a></p></section>`).join("") : "<p>Пригодных выдержек не найдено.</p>"}<hr><h2>Реестр источников</h2><ol>${run.sources.map((source, index) => `<li>S${index + 1}: <a rel="noopener noreferrer" href="${h(source.url)}">${h(source.title)}</a> — ${h(source.status)} (${h(source.checked_at)})${source.failure_reason ? ` — ${h(source.failure_reason)}` : ""}${source.content_digest ? ` — SHA-256 <code>${h(source.content_digest)}</code>` : ""}${source.duplicate_of ? ` — совпадает со снимком ${h(source.duplicate_of)}` : ""}${source.duplicate_in_parent ? ` — копия ${h(source.duplicate_in_parent.source_id)} из прежнего отчёта ${h(source.duplicate_in_parent.run_id)}` : ""}${source.origin ? ` — отметка владельца «${h(RESEARCH_ORIGIN_LABELS[source.origin.role])}»: ${h(source.origin.note)}` : ""}</li>`).join("")}</ol>${snapshotHtml}<p>Лимит: до ${RESEARCH_LIMITS.maxSources} прочитанных страниц. Вход на сайты и обход ограничений не выполнялись.</p></body></html>`;
 }

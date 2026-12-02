@@ -33,11 +33,12 @@ export function supplierWorkSources(work: ManagerWork): UsedSource[] {
       ...clarification,
       canonical
     ];
-  if (source.inputs.length)
+  if (source.inputs.length || source.documents)
     return [
       ...source.inputs.map((file, index) =>
         input(source.message_id + ":" + source.attachment_indexes[index], file.name, file.sha256)
       ),
+      ...(source.documents?.sources ?? []).map((file) => input(file.id, file.name, file.sha256)),
       ...clarification,
       canonical
     ];

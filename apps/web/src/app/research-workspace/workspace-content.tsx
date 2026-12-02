@@ -6,11 +6,21 @@ import styles from "./research-workspace.module.css";
 import { ReportCanvas } from "../canvas-editor/report-canvas";
 import { ResearchComparison, type ResearchSourceSnapshot } from "./research-comparison";
 import { ResearchSourceRecheck, type SourceRecheckResult } from "./research-source-recheck";
-import { ResearchReceipts } from "./research-receipts";
-import type { ResearchSourceReceipt } from "@cosmora/core";
+import { ResearchReceipts, ResearchSourceExclusion } from "./research-receipts";
+import { ResearchWorkSnapshot } from "./research-work-snapshot";
+import { ResearchSourceOriginControl } from "./research-source-origin";
+import type { ResearchRun, ResearchSource, ResearchSourceReceipt } from "@cosmora/core";
 
 type Project = { id: string; title: string };
-type Source = ResearchSourceSnapshot & { snippet: string; checked_at: string };
+type Source = ResearchSourceSnapshot & {
+  checked_at: string;
+  duplicate_of?: string;
+  duplicate_in_parent?: ResearchSource["duplicate_in_parent"];
+  reused_from_run_id?: string;
+  project_source_id?: string;
+  origin?: ResearchSource["origin"];
+  failure_reason?: ResearchSource["failure_reason"];
+};
 type Citation = { source_id: string; excerpt_id: string };
 type Claim = { text: string; citations: Citation[] };
 type Answer = { summary: Claim[]; disagreements: Claim[]; gaps: string[] };
@@ -18,6 +28,9 @@ type Run = {
   id: string;
   project_id: string;
   question: string;
+  parent_run_id?: string;
+  activity?: ResearchRun["activity"];
+  excluded_source_ids?: string[];
   status:
     | "queued"
     | "searching"
@@ -30,6 +43,7 @@ type Run = {
   stage: string;
   next_index: number;
   candidates: Array<{ url: string }>;
+  discovery_count?: number;
   sources: Source[];
   attempts: number;
   error_code: string | null;
@@ -63,6 +77,25 @@ const sourceStatuses: Record<Source["status"], string> = {
   network_denied: "Заблокирован сетевой границей",
   unavailable: "Недоступен"
 };
+
+const sourceFailureLabels: Record<
+  Exclude<NonNullable<Source["failure_reason"]>, `HTTP_${number}`>,
+  string
+> = {
+  ROBOTS_DENIED: "Доступ запрещён правилами чтения сайта",
+  NETWORK_DENIED: "Адрес вне разрешённой сетевой зоны",
+  SOURCE_TEMPORARY: "Временная ошибка после повторных попыток",
+  SOURCE_UNREACHABLE: "Не удалось подключиться к источнику",
+  SOURCE_TOO_LARGE: "Превышен допустимый размер ответа",
+  SOURCE_UNSUPPORTED_FORMAT: "Формат ответа не поддерживается",
+  NO_RELEVANT_EXCERPTS: "Подходящих выдержек в полученном тексте нет"
+};
+
+function sourceFailureLabel(reason: NonNullable<Source["failure_reason"]>) {
+  if (reason in sourceFailureLabels)
+    return sourceFailureLabels[reason as keyof typeof sourceFailureLabels];
+  return reason.replace(/^HTTP_/, "HTTP ");
+}
 
 async function api<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...options, cache: "no-store" });
@@ -98,12 +131,46 @@ async function includeSelectedRun(items: Run[], id: string | null, signal?: Abor
   return { items: [run, ...items], unavailable: false };
 }
 
+const refinementDraftKey = (id: string) => "cosmora:research-refinement:" + id;
+
+function saveRefinementDraft(id: string, value: string | null) {
+  try {
+    if (value === null) {
+      sessionStorage.removeItem(refinementDraftKey(id));
+      sessionStorage.removeItem(refinementReuseKey(id));
+    } else sessionStorage.setItem(refinementDraftKey(id), value);
+  } catch {
+    // The form still works when browser storage is disabled.
+  }
+}
+
+function readRefinementDraft(id: string) {
+  try {
+    return sessionStorage.getItem(refinementDraftKey(id))?.slice(0, 240) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const refinementReuseKey = (id: string) => refinementDraftKey(id) + ":reuse";
+
+function readRefinementReuse(id: string) {
+  try {
+    return sessionStorage.getItem(refinementReuseKey(id)) === "true";
+  } catch {
+    return false;
+  }
+}
+
 export function ResearchWorkspaceContent({ embedded = false }: { embedded?: boolean } = {}) {
   const Root = embedded ? "section" : "main";
   const [availability, setAvailability] = useState<ResearchStatus | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState("");
   const [question, setQuestion] = useState("");
+  const [reuseParentEvidence, setReuseParentEvidence] = useState(false);
+  const [refinement, setRefinement] = useState<Run | null>(null);
+  const questionInput = useRef<HTMLTextAreaElement>(null);
   const [synthesize, setSynthesize] = useState(false);
   const [runs, setRuns] = useState<Run[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -113,6 +180,15 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
   const pendingStart = useRef<{ payload: string; id: string } | null>(null);
   const startInFlight = useRef(false);
   const current = runs.find((run) => run.id === selected) ?? null;
+  const reportId = current?.id;
+  useEffect(() => {
+    if (!reportId) return;
+    const fragment = window.location.hash.slice(1);
+    if (!fragment.startsWith(`research-${reportId}-`)) return;
+    const citation = document.getElementById(fragment);
+    citation?.scrollIntoView();
+    citation?.focus({ preventScroll: true });
+  }, [reportId]);
   function selectRun(id: string | null) {
     selectedRun.current = id;
     setSelected(id);
@@ -127,7 +203,14 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
       const list = await api<{ items: Run[] }>("/api/v1/research");
       const history = await includeSelectedRun(list.items, id);
       if (id !== selectedRun.current) return;
-      setRuns(history.items);
+      setRuns((previous) => {
+        const byId = new Map(previous.map((run) => [run.id, run]));
+        return history.items.map((incoming) => {
+          const known = byId.get(incoming.id);
+          // A pending poll may carry a snapshot older than an acknowledged source edit.
+          return known && known.updated_at > incoming.updated_at ? known : incoming;
+        });
+      });
       setNotice(history.unavailable ? "Выбранный отчёт недоступен." : null);
     } catch (error) {
       if (id !== selectedRun.current) return;
@@ -153,6 +236,17 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
         setRuns(history.items);
         selectedRun.current = requested ?? history.items[0]?.id ?? null;
         setSelected(selectedRun.current);
+        const parent = history.items.find(
+          (run) => run.id === requested && run.status === "completed"
+        );
+        if (parent) {
+          const draft = readRefinementDraft(parent.id);
+          if (draft !== null) {
+            setRefinement(parent);
+            setReuseParentEvidence(readRefinementReuse(parent.id));
+            setQuestion(draft);
+          }
+        }
         if (history.unavailable) setNotice("Выбранный отчёт недоступен.");
       })
       .catch(() => {
@@ -189,6 +283,11 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
     setNotice(null);
     try {
       await api(`/api/v1/research/${current.id}`, { method: "DELETE" });
+      saveRefinementDraft(current.id, null);
+      if (refinement?.id === current.id) {
+        setRefinement(null);
+        setQuestion("");
+      }
       selectRun(null);
       await sync();
     } catch (error) {
@@ -199,9 +298,20 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
   };
   const create = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy || startInFlight.current || !projectId || question.trim().length < 8) return;
+    const destination = refinement?.project_id ?? projectId;
+    if (busy || startInFlight.current || !destination || question.trim().length < 8) return;
     startInFlight.current = true;
-    const body = { project_id: projectId, question: question.trim(), synthesize };
+    const body = {
+      project_id: destination,
+      question: question.trim(),
+      synthesize,
+      ...(refinement
+        ? {
+            parent_run_id: refinement.id,
+            ...(reuseParentEvidence ? { reuse_parent_evidence: true } : {})
+          }
+        : {})
+    };
     const payload = JSON.stringify(body);
     const previous = pendingStart.current;
     const id =
@@ -219,8 +329,10 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
         body: JSON.stringify({ ...body, client_request_id: id })
       });
       pendingStart.current = null;
+      if (refinement) saveRefinementDraft(refinement.id, null);
       selectRun(run.id);
       setQuestion("");
+      setRefinement(null);
       setSynthesize(false);
       await sync();
     } catch (error) {
@@ -240,7 +352,9 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
     const index = Number(citation.source_id.slice(1)) - 1;
     const excerpt = Number(citation.excerpt_id.slice(1)) - 1;
     const source = current?.sources[index];
-    return source?.status === "read" && source.passages[excerpt] ? source.url : null;
+    return source?.status === "read" && source.passages[excerpt]
+      ? `#research-${current?.id}-${citation.source_id}-${citation.excerpt_id}`
+      : null;
   };
   const claims = (items: Claim[]) => (
     <ul className={styles.summary}>
@@ -250,8 +364,8 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
           {claim.citations.map((cite, position) => {
             const url = citationUrl(cite);
             return url ? (
-              <a key={position} href={url} target="_blank" rel="noopener noreferrer">
-                [{cite.source_id}:{cite.excerpt_id}] ↗
+              <a key={position} href={url}>
+                [{cite.source_id}:{cite.excerpt_id}]
               </a>
             ) : (
               <span key={position}>[недействительный источник]</span>
@@ -262,6 +376,10 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
     </ul>
   );
   const sourceCount = current?.sources.filter((source) => source.status === "read").length ?? 0;
+  const duplicateCount =
+    current?.sources.filter((source) => source.status === "duplicate").length ?? 0;
+  const excerptCount =
+    current?.sources.reduce((count, source) => count + source.passages.length, 0) ?? 0;
   return (
     <Root className={styles.root}>
       <header className={styles.header}>
@@ -280,11 +398,28 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
       <div className={styles.columns}>
         <aside className={styles.sidebar}>
           <form onSubmit={(event) => void create(event)} className={styles.form}>
-            <h2>Новое исследование</h2>
+            <h2>{refinement ? "Уточнение вопроса" : "Новое исследование"}</h2>
+            {refinement && (
+              <p>
+                Новый отчёт для вопроса «{refinement.question}». Будут применены текущие исключения
+                проекта.
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    saveRefinementDraft(refinement.id, null);
+                    setRefinement(null);
+                  }}
+                >
+                  Отменить уточнение
+                </button>
+              </p>
+            )}
             <label>
               Проект
               <select
-                value={projectId}
+                value={refinement?.project_id ?? projectId}
+                disabled={Boolean(refinement)}
                 onChange={(event) => setProjectId(event.target.value)}
                 required
               >
@@ -298,8 +433,13 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
             <label>
               Вопрос
               <textarea
+                ref={questionInput}
                 value={question}
-                onChange={(event) => setQuestion(event.target.value)}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setQuestion(value);
+                  if (refinement) saveRefinementDraft(refinement.id, value);
+                }}
                 maxLength={240}
                 minLength={8}
                 rows={5}
@@ -307,6 +447,24 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 required
               />
             </label>
+            {refinement && (
+              <label className={styles.modelOption}>
+                <input
+                  type="checkbox"
+                  checked={reuseParentEvidence}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setReuseParentEvidence(checked);
+                    try {
+                      sessionStorage.setItem(refinementReuseKey(refinement.id), String(checked));
+                    } catch {
+                      // Storage availability does not prevent refinement.
+                    }
+                  }}
+                />{" "}
+                Использовать подходящие сохранённые выдержки
+              </label>
+            )}
             <label className={styles.modelOption}>
               <input
                 type="checkbox"
@@ -319,7 +477,11 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
             <button
               type="submit"
               disabled={
-                busy || !availability?.available || !projectId || question.trim().length < 8
+                busy ||
+                !availability?.available ||
+                !(refinement?.project_id ?? projectId) ||
+                question.trim().length < 8 ||
+                question.trim() === refinement?.question
               }
               className={styles.primary}
             >
@@ -388,6 +550,17 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
             <>
               <p className={styles.label}>ИССЛЕДОВАНИЕ · {statuses[current.status]}</p>
               <h2>{current.question}</h2>
+              {current.parent_run_id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectRun(current.parent_run_id!);
+                    void sync();
+                  }}
+                >
+                  Открыть исходное исследование
+                </button>
+              )}
               <p>{current.stage}</p>
               <div
                 className={styles.meter}
@@ -407,7 +580,37 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 {current.next_index} из {current.candidates.length} адресов проверено ·{" "}
                 {sourceCount} страниц прочитано · попытка {current.attempts} из 3
               </small>
+              <p className={styles.muted} aria-label="Покрытие исследования">
+                {current.discovery_count !== undefined && (
+                  <>
+                    Строк выдачи: {current.discovery_count} · вне списка адресов:{" "}
+                    {current.discovery_count - current.candidates.length}
+                    {" · "}
+                  </>
+                )}
+                Источников с выдержками: {sourceCount} · зеркал: {duplicateCount} · выдержек:{" "}
+                {excerptCount} · проверено без выдержек:{" "}
+                {current.next_index - sourceCount - duplicateCount} · не проверено из списка:{" "}
+                {current.candidates.length - current.next_index}
+              </p>
               <div className={styles.actions}>
+                {current.status === "completed" && (
+                  <button
+                    type="button"
+                    disabled={busy || !availability?.available}
+                    onClick={() => {
+                      const draft = readRefinementDraft(current.id) ?? current.question;
+                      selectRun(current.id);
+                      setRefinement(current);
+                      setReuseParentEvidence(readRefinementReuse(current.id));
+                      setQuestion(draft);
+                      saveRefinementDraft(current.id, draft);
+                      questionInput.current?.focus();
+                    }}
+                  >
+                    Уточнить вопрос
+                  </button>
+                )}
                 {["queued", "searching", "reading", "synthesizing"].includes(current.status) && (
                   <button disabled={busy} onClick={() => void invoke("pause")}>
                     Пауза
@@ -488,6 +691,16 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                   />
                 )}
               </div>
+              {current.activity && (
+                <p className={styles.muted} aria-label="Действия исследования">
+                  Поиск: {current.activity.searches} · попыток чтения:{" "}
+                  {current.activity.read_attempts} · повторно использовано:{" "}
+                  {current.activity.reused} · резервов модели: {current.activity.model_dispatches}
+                </p>
+              )}
+              {current.status === "completed" && (
+                <ResearchWorkSnapshot key={`${current.id}:${current.updated_at}`} run={current} />
+              )}
               {current.error_code && <p className={styles.notice}>Причина: {current.error_code}</p>}
               {current.model && (
                 <p className={styles.muted}>
@@ -559,8 +772,22 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                       <h4>
                         {source.title} · S{sourceIndex + 1}
                       </h4>
+                      {source.reused_from_run_id && (
+                        <p className={styles.muted}>
+                          Из сохранённого снимка ·{" "}
+                          <Link
+                            href={`/research-workspace?run_id=${encodeURIComponent(source.reused_from_run_id)}`}
+                          >
+                            Прежний отчёт
+                          </Link>
+                        </p>
+                      )}
                       {source.passages.map((passage, index) => (
-                        <blockquote key={index}>
+                        <blockquote
+                          id={`research-${current.id}-S${sourceIndex + 1}-E${index + 1}`}
+                          key={index}
+                          tabIndex={-1}
+                        >
                           <small>
                             S{sourceIndex + 1}:E{index + 1}
                           </small>{" "}
@@ -568,7 +795,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                         </blockquote>
                       ))}
                       <a href={source.url} rel="noopener noreferrer" target="_blank">
-                        Открыть первоисточник ↗
+                        Открыть страницу ↗
                       </a>
                     </li>
                   ) : null
@@ -585,12 +812,14 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                       run.status === "completed"
                   )}
                   statusLabels={sourceStatuses}
+                  failureLabel={sourceFailureLabel}
                 />
               )}
               {current.status === "completed" && current.sources.length > 0 && (
                 <ResearchSourceRecheck
                   key={"recheck-" + current.id}
                   sources={current.sources}
+                  failureLabel={sourceFailureLabel}
                   check={(index, signal) =>
                     api<SourceRecheckResult>(
                       "/api/v1/research/" + encodeURIComponent(current.id) + "/recheck-source",
@@ -607,21 +836,76 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               <h3>Реестр источников</h3>
               <ul className={styles.sources}>
                 {current.sources.map((source, index) => (
-                  <li key={source.url}>
+                  <li key={current.id + ":" + source.url}>
                     <strong>S{index + 1}</strong>
                     <a href={source.url} rel="noopener noreferrer" target="_blank">
                       {source.title}
                     </a>
+                    <small className={styles.sourceMetadata}>{source.url}</small>
                     <small>
-                      {sourceStatuses[source.status]} ·{" "}
-                      {new Date(source.checked_at).toLocaleString("ru")}
+                      {sourceStatuses[source.status]}
+                      {source.duplicate_of && ` · совпадает со снимком ${source.duplicate_of}`}
+                      {source.duplicate_in_parent && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          <Link
+                            href={`/research-workspace?run_id=${encodeURIComponent(source.duplicate_in_parent.run_id)}#research-${source.duplicate_in_parent.run_id}-${source.duplicate_in_parent.source_id}-E1`}
+                          >
+                            Копия {source.duplicate_in_parent.source_id} из прежнего отчёта
+                          </Link>
+                        </>
+                      )}
+                      {" · "}
+                      <time dateTime={source.checked_at}>
+                        {new Date(source.checked_at).toLocaleString("ru")}
+                      </time>
                     </small>
+                    {source.failure_reason && (
+                      <small>{sourceFailureLabel(source.failure_reason)}</small>
+                    )}
+                    {source.content_digest && (
+                      <small className={styles.sourceMetadata}>
+                        SHA-256 снимка <code>{source.content_digest}</code>
+                      </small>
+                    )}
+                    {current.status === "completed" && source.status === "read" && (
+                      <ResearchSourceOriginControl
+                        sourceId={`S${index + 1}`}
+                        origin={source.origin}
+                        save={async (role, note) => {
+                          const updated = await api<Run>(
+                            `/api/v1/research/${current.id}/source-origin`,
+                            {
+                              method: "PUT",
+                              headers: { "content-type": "application/json" },
+                              body: JSON.stringify({ source_index: index, role, note })
+                            }
+                          );
+                          setRuns((previous) =>
+                            previous.map((run) =>
+                              run.id === updated.id && run.updated_at <= updated.updated_at
+                                ? updated
+                                : run
+                            )
+                          );
+                        }}
+                      />
+                    )}
+                    {source.project_source_id && (
+                      <ResearchSourceExclusion
+                        projectId={current.project_id}
+                        sourceId={source.project_source_id}
+                        label={`Исключить S${index + 1} из новых исследований`}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>
               <p className={styles.muted}>
                 Ссылки позволяют проверить сведения. Доступные только после входа страницы и CAPTCHA
-                не обходятся. Не все публичные сайты разрешают автоматическое чтение.
+                не обходятся. Совпадение снимков выявляет копии текста. Происхождение страницы и
+                независимость других публикаций автоматически не подтверждаются.
               </p>
             </>
           )}

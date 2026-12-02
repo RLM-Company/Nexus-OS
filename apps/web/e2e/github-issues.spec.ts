@@ -84,7 +84,15 @@ test("search/state/permission refusal and cancellation are real reads; switching
   await page.getByRole("button", { name: "Отменить чтение issues" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("Чтение отменено");
   await page.getByRole("button", { name: "Найти issues", exact: true }).click();
-  await page.getByRole("combobox", { name: "Проект", exact: true }).selectOption("issue-project-b");
+  const project = page.getByRole("combobox", { name: "Проект", exact: true });
+  const confirmed = page.waitForEvent("dialog").then(async (dialog) => {
+    const message = dialog.message();
+    await dialog.accept();
+    return message;
+  });
+  await project.selectOption("issue-project-b");
+  expect(await confirmed).toBe("Очистить черновик задания при переходе в другой проект?");
+  await expect(project).toHaveValue("issue-project-b");
   await page.getByText("Выбрать задачу из GitHub Issues", { exact: true }).click();
   await expect(page.getByRole("button", { name: /^#1 Ошибка/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^#111 / })).toHaveCount(0);

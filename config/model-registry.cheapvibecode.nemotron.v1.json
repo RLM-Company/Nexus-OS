@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "registry_version": "cheapvibecode-nemotron-2026-11-30",
+  "generated_at": "2026-11-30T15:28:21.141Z",
+  "entries": [
+    {
+      "provider_id": "mock",
+      "model_id": "manager-b0.1",
+      "aliases": ["manager", "test"],
+      "protocol": "mock",
+      "status": "active",
+      "roles": [],
+      "task_types": [],
+      "capabilities": {
+        "streaming": true,
+        "structured_output": false,
+        "tool_calling": false,
+        "vision": false
+      },
+      "context_window_tokens": 100000,
+      "max_output_tokens": 100000,
+      "quality_tier": 1,
+      "latency_tier": 1,
+      "pricing": {
+        "currency": "USD",
+        "input_per_million_tokens": 0,
+        "output_per_million_tokens": 0
+      },
+      "privacy": {
+        "confidential_compatible": true,
+        "training_usage": "none",
+        "retention": "zero"
+      },
+      "source": {
+        "kind": "static",
+        "verified_at": "2026-08-24T00:00:00.000Z",
+        "valid_until": null,
+        "reference": "packages/model-gateway/src/mock-adapter.ts"
+      }
+    },
+    {
+      "provider_id": "cheapvibecode",
+      "model_id": "nemotron-3.5-super-vl",
+      "aliases": ["manager", "nemotron-3.5-super-vl"],
+      "protocol": "openai-compatible",
+      "status": "active",
+      "roles": [],
+      "task_types": [],
+      "capabilities": {
+        "streaming": true,
+        "structured_output": false,
+        "tool_calling": true,
+        "vision": true
+      },
+      "context_window_tokens": 1048576,
+      "max_output_tokens": 131072,
+      "quality_tier": 2,
+      "latency_tier": 3,
+      "pricing": null,
+      "privacy": {
+        "confidential_compatible": false,
+        "training_usage": "unknown",
+        "retention": "unknown"
+      },
+      "source": {
+        "kind": "authorized_discovery",
+        "verified_at": "2026-11-30T15:28:21.141Z",
+        "valid_until": "2026-12-07T15:28:21.141Z",
+        "reference": "https://ru.cheapvibecode.ru/v1/models"
+      }
+    }
+  ]
+}

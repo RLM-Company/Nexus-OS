@@ -5,6 +5,7 @@ import {
   openDatabase,
   runMigrations,
   ProjectStore,
+  ProjectSourceStore,
   DocumentLibraryStore,
   DocumentAnswerStore
 } from "@cosmora/db";
@@ -252,6 +253,7 @@ describe("real authenticated HTTP document answer flow (fixture transport, zero 
         config: loadServerConfig({ NODE_ENV: "test", MOCK_PROVIDER_MODE: "success" }),
         database: db,
         projectStore,
+        projectSourceStore: new ProjectSourceStore(db.sqlite),
         documentLibrary: library,
         documentAnswerService: service
       });
@@ -322,6 +324,36 @@ describe("real authenticated HTTP document answer flow (fixture transport, zero 
         url: `${url}/answers/${searchId}/retry`
       });
       expect(rejected.statusCode).toBe(422);
+      const exclusions = `/api/v1/projects/${project}/sources/exclusions`;
+      const updated = await app.inject({
+        method: "PUT",
+        url: exclusions,
+        payload: {
+          expected_version: 1,
+          exclusions: [
+            {
+              source_kind: "document_file",
+              source_id: fileId,
+              excluded_at: "2026-11-29T00:00:00Z",
+              reason: "Fixture"
+            }
+          ]
+        }
+      });
+      expect(updated.statusCode, updated.body).toBe(200);
+      for (const endpoint of [`${url}/answers`, `${url}/answers/${originalId}/retry`]) {
+        const blocked = await app.inject({
+          method: "POST",
+          url: endpoint,
+          ...(endpoint.endsWith("/retry")
+            ? {}
+            : {
+                payload: { mode: "deep", question: "Когда конец договора?", file_ids: [fileId] }
+              })
+        });
+        expect(blocked.statusCode, blocked.body).toBe(409);
+        expect(blocked.json<{ error: { code: string } }>().error.code).toBe("SOURCE_EXCLUDED");
+      }
     } finally {
       await app?.close();
       db.close();

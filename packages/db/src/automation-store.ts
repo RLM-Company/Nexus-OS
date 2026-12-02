@@ -385,6 +385,51 @@ export class AutomationStore {
     return rows.map(runView);
   }
 
+  /** Cross-owner scan for the server scheduler: enabled schedule triggers whose
+   * stored due_at has passed. Read-only; fences and due re-checks stay in the
+   * per-owner collect/claim methods, so a stale scan cannot double-run. */
+  listDueScheduleTriggers(limit = 100): AutomationTrigger[] {
+    const rows = this.sql
+      .prepare(
+        `SELECT * FROM automation_triggers
+         WHERE kind='schedule' AND status='enabled'
+           AND schedule_json IS NOT NULL AND json_valid(schedule_json)
+           AND json_extract(schedule_json,'$.due_at') IS NOT NULL
+           AND json_extract(schedule_json,'$.due_at') <= ?
+         ORDER BY json_extract(schedule_json,'$.due_at') ASC, id ASC LIMIT ?`
+      )
+      .all(new Date().toISOString(), limit) as TriggerRow[];
+    return rows.map(triggerView);
+  }
+
+  /** Cross-owner scan for the server scheduler: queued runs plus claimed/running
+   * runs whose lease has expired (crashed worker). CAS claim keeps two workers
+   * from starting the same run; fences are enforced on claim. */
+  listRunsWithExpiredLeases(limit = 200): AutomationRun[] {
+    const rows = this.sql
+      .prepare(
+        `SELECT * FROM automation_runs
+         WHERE status='queued'
+            OR (status IN ('claimed','running')
+                AND (lease_expires_at IS NULL OR lease_expires_at<=?))
+         ORDER BY created_at ASC, id ASC LIMIT ?`
+      )
+      .all(new Date().toISOString(), limit) as RunRow[];
+    return rows.map(runView);
+  }
+
+  /** Cross-owner scan: queued/claimed/running runs that may need reconciliation. */
+  listActiveRuns(limit = 200): AutomationRun[] {
+    const rows = this.sql
+      .prepare(
+        `SELECT * FROM automation_runs
+         WHERE status IN ('queued','claimed','running')
+         ORDER BY created_at ASC, id ASC LIMIT ?`
+      )
+      .all(limit) as RunRow[];
+    return rows.map(runView);
+  }
+
   /** Lease claim. Only one server process can own a queued run until the lease expires. */
   claim(
     owner: string,

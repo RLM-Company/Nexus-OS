@@ -133,7 +133,73 @@ function connectionViewState({ hasSavedOrigin, message = "", connecting = false 
   };
 }
 
+function classifyConnectionError(cause, aborted = false) {
+  if (aborted || cause?.name === "AbortError") return "TIMEOUT";
+  // Never publish arbitrary exception text. Electron puts Chromium codes in
+  // Error.message while Node fixtures expose their native code on the cause.
+  const reason = [cause?.code, cause?.cause?.code, cause?.message].join(" ");
+  if (/ERR_CERT_|ERR_SSL_|CERT_|TLS_|SELF_SIGNED/.test(reason)) return "TLS";
+  if (/ERR_NAME_NOT_RESOLVED|ENOTFOUND|EAI_AGAIN/.test(reason)) return "DNS";
+  if (/ERR_CONNECTION_REFUSED|ECONNREFUSED/.test(reason)) return "CONNECTION_REFUSED";
+  if (/ERR_TIMED_OUT|ERR_CONNECTION_TIMED_OUT|ETIMEDOUT/.test(reason)) return "TIMEOUT";
+  if (/ERR_ABORTED/.test(reason)) return "NAVIGATION_ABORTED";
+  return "NETWORK";
+}
+
+async function probeServer(browserSession, origin, { timeoutMs = 6000, observe } = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let stage = "health";
+  try {
+    const requestOptions = {
+      method: "GET",
+      cache: "no-store",
+      redirect: "manual",
+      signal: controller.signal
+    };
+    observe?.(stage);
+    let response = await browserSession.fetch(origin + "/api/v1/health", requestOptions);
+    // The owner gateway protects the health route before the first sign-in.
+    // Confirm its public login page is reachable, then let ordinary login proceed.
+    observe?.(stage, { httpStatus: response.status });
+    if (response.status === 401) {
+      stage = "login-probe";
+      observe?.(stage);
+      response = await browserSession.fetch(origin + "/login", requestOptions);
+      observe?.(stage, { httpStatus: response.status });
+    }
+    if (response.status >= 300 && response.status < 400) {
+      observe?.(stage, { code: "HTTP_REDIRECT" });
+      return {
+        ok: false,
+        message: "Сервер перенаправил проверку подключения. Проверьте адрес Kosmora."
+      };
+    }
+    if (!response.ok) {
+      observe?.(stage, { code: "HTTP_STATUS" });
+      return {
+        ok: false,
+        message: `Kosmora ответила ошибкой HTTP ${response.status}. Повторите попытку позже.`
+      };
+    }
+    return { ok: true };
+  } catch (cause) {
+    observe?.(stage, { code: classifyConnectionError(cause, controller.signal.aborted) });
+    if (cause && cause.name === "AbortError") {
+      return { ok: false, message: "Сервер Kosmora не ответил за 6 секунд." };
+    }
+    return {
+      ok: false,
+      message: "Не удалось подключиться к Kosmora. Проверьте сеть и TLS-сертификат."
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 module.exports = {
+  classifyConnectionError,
+  probeServer,
   connectionViewState,
   createLatestAttemptGate,
   isAllowedDownload,

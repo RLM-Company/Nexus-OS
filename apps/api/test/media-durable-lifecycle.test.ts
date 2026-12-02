@@ -1,6 +1,14 @@
 /* eslint-disable @typescript-eslint/require-await -- Deterministic fixtures implement asynchronous provider interfaces without artificial scheduling. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { MediaService } from "../src/media/media-service.js";
@@ -55,7 +63,7 @@ const adapter = {
     extension: "png" as const
   }),
   speak: async () => ({
-    bytes: Buffer.from("ID3-example"),
+    bytes: readFileSync(new URL("./fixtures/studio-effect.mp3", import.meta.url)),
     mime: "audio/mpeg" as const,
     extension: "mp3" as const
   }),
@@ -214,6 +222,80 @@ describe("durable media jobs, ownerBudget, privacy without provider spending", (
     expect(service.asset(bob.id, "bob")?.mime).toBe("audio/mpeg");
     expect(() => service.enqueue("alice", "image", "moon", true)).toThrow("MEDIA_UNAVAILABLE");
   });
+  it.each(["staged", "renamed", "corrupt", "revoked", "cancelled"] as const)(
+    "recovers a verified output across the %s commit boundary without another dispatch",
+    (boundary) => {
+      const dir = directory();
+      const store = new MediaFileStore(dir);
+      const id = store.create("alice", "image", {
+        client_request_id: "verified-fixture"
+      }).id;
+      store.transition(id, "alice", "running");
+      const finished = store.complete(
+        id,
+        "alice",
+        { bytes: png, mime: "image/png", extension: "png" },
+        "uncertain"
+      )!;
+      const path = join(dir, `${id}.png`);
+      writeFileSync(
+        join(dir, `${id}.json`),
+        JSON.stringify({
+          ...finished,
+          status: boundary === "cancelled" ? "cancelled" : "running",
+          execution_phase: "result_verified"
+        })
+      );
+      if (boundary !== "renamed") renameSync(path, path + ".verified");
+      if (boundary === "corrupt") {
+        const corrupt = Buffer.from(png);
+        corrupt[corrupt.length - 1] = corrupt[corrupt.length - 1]! ^ 1;
+        writeFileSync(path + ".verified", corrupt);
+      }
+      const generateImage = vi.fn();
+      const { ownerBudget } = ledger();
+      const service = new MediaService({
+        directory: dir,
+        paidEnabled: true,
+        ownerActive: () => boundary !== "revoked",
+        ownerBudget,
+        adapter: { generateImage, speak: vi.fn(), transcribe: vi.fn() }
+      });
+      try {
+        const replay = service.get(id, "alice");
+        if (boundary === "staged" || boundary === "renamed") {
+          expect(replay).toMatchObject({ status: "done", execution_phase: "published" });
+          expect(service.asset(id, "alice")?.bytes).toEqual(png);
+          expect(
+            service.enqueue("alice", "image", "fixture", true, {
+              client_request_id: "verified-fixture"
+            }).id
+          ).toBe(id);
+        } else {
+          expect(replay?.status).toBe(boundary === "corrupt" ? "failed" : "cancelled");
+          expect(service.asset(id, "alice")).toBeNull();
+          expect(existsSync(path)).toBe(false);
+        }
+        expect(existsSync(path + ".verified")).toBe(false);
+        expect(service.asset(id, "bob")).toBeNull();
+        expect(generateImage).not.toHaveBeenCalled();
+      } finally {
+        service.stop();
+      }
+    }
+  );
+
+  it("distinguishes restart before dispatch from an unknown provider outcome", () => {
+    const dir = directory();
+    const store = new MediaFileStore(dir);
+    const queued = store.create("alice", "image");
+    const sent = store.create("bob", "image");
+    store.transition(sent.id, "bob", "running", null, "dispatch_started");
+    const recovered = new MediaFileStore(dir);
+    expect(recovered.get(queued.id, "alice")?.error_code).toBe("INTERRUPTED");
+    expect(recovered.get(sent.id, "bob")?.error_code).toBe("DISPATCH_OUTCOME_UNKNOWN");
+  });
+
   it("restarts failed interrupted jobs and purges abandoned temp/asset files", () => {
     const dir = directory();
     const store = new MediaFileStore(dir);

@@ -64,14 +64,22 @@ export class ElevenLabsMediaAdapter {
 
 /** Validate the fixed MPEG-1 Layer III output through its complete sequence of frames. */
 export function isCreativeMp3(bytes: Uint8Array): boolean {
+  return estimateMp3DurationSeconds(bytes, true) !== null;
+}
+
+/** Measure complete Layer III frames. Speech can use lower MPEG 2/2.5 sample rates. */
+export function estimateMp3DurationSeconds(bytes: Uint8Array, creative = false): number | null {
   let offset = 0;
   if (bytes[0] === 73 && bytes[1] === 68 && bytes[2] === 51) {
-    if (bytes.length < 10 || bytes.subarray(6, 10).some((b) => b >= 128)) return false;
+    if (bytes.length < 10 || bytes.subarray(6, 10).some((b) => b >= 128)) return null;
     offset = 10 + bytes.subarray(6, 10).reduce((size, byte) => size * 128 + byte, 0);
     if ((bytes[5]! & 16) !== 0) offset += 10;
   }
-  const rates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+  const rates1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+  const rates2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+  const sampleRates = [44100, 48000, 32000];
   let frames = 0;
+  let duration = 0;
   while (offset + 4 <= bytes.length) {
     if (
       bytes.length - offset === 128 &&
@@ -82,12 +90,26 @@ export function isCreativeMp3(bytes: Uint8Array): boolean {
       offset += 128;
       break;
     }
+    const marker = bytes[offset + 1]!;
     const header = bytes[offset + 2]!;
-    const rate = rates[header >> 4];
-    if (bytes[offset] !== 255 || (bytes[offset + 1]! & 254) !== 250 || !rate || (header & 12) !== 0)
-      return false;
-    offset += Math.floor((144000 * rate) / 44100) + ((header >> 1) & 1);
+    const version = (marker >> 3) & 3;
+    const fullRate = version === 3;
+    const baseSampleRate = sampleRates[(header >> 2) & 3];
+    const bitRate = (fullRate ? rates1 : rates2)[header >> 4];
+    if (
+      bytes[offset] !== 255 ||
+      (marker & 0xe6) !== 0xe2 ||
+      version === 1 ||
+      !baseSampleRate ||
+      !bitRate ||
+      (creative && (!fullRate || baseSampleRate !== 44100))
+    )
+      return null;
+    const sampleRate = baseSampleRate / (fullRate ? 1 : version === 2 ? 2 : 4);
+    offset +=
+      Math.floor(((fullRate ? 144000 : 72000) * bitRate) / sampleRate) + ((header >> 1) & 1);
+    duration += (fullRate ? 1152 : 576) / sampleRate;
     frames++;
   }
-  return frames >= 2 && offset === bytes.length;
+  return frames >= 2 && offset === bytes.length ? duration : null;
 }

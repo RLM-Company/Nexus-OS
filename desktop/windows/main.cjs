@@ -58,13 +58,15 @@ const {
   isAllowedRemoteNavigation,
   isSafeExternalUrl,
   nextAvailableDownloadPath,
-  normalizeServerOrigin
+  normalizeServerOrigin,
+  probeServer,
+  classifyConnectionError
 } = require("./connection-policy.cjs");
 
 const DEFAULT_ORIGIN = "https://13.141.51.16";
 const SESSION_PARTITION = "persist:cosmora";
 const CONNECTION_FILE = "connection.json";
-const HEALTH_TIMEOUT_MS = 6000;
+let observeSmokeConnection;
 const guiAcceptanceMode = isGuiAcceptanceMode(process.argv);
 if (guiAcceptanceMode) assertGuiAcceptanceEnvironment({ isPackaged: app.isPackaged });
 
@@ -540,54 +542,13 @@ async function showConnection(message = "") {
   }
 }
 
-async function probeServer(browserSession, origin) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
-  try {
-    const requestOptions = {
-      method: "GET",
-      cache: "no-store",
-      redirect: "manual",
-      signal: controller.signal
-    };
-    let response = await browserSession.fetch(origin + "/api/v1/health", requestOptions);
-    // The owner gateway protects the health route before the first sign-in.
-    // Confirm its public login page is reachable, then let ordinary login proceed.
-    if (response.status === 401) {
-      response = await browserSession.fetch(origin + "/login", requestOptions);
-    }
-    if (response.status >= 300 && response.status < 400) {
-      return {
-        ok: false,
-        message: "Сервер перенаправил проверку подключения. Проверьте адрес Kosmora."
-      };
-    }
-    if (!response.ok) {
-      return {
-        ok: false,
-        message: `Kosmora ответила ошибкой HTTP ${response.status}. Повторите попытку позже.`
-      };
-    }
-    return { ok: true };
-  } catch (cause) {
-    if (cause && cause.name === "AbortError") {
-      return { ok: false, message: "Сервер Kosmora не ответил за 6 секунд." };
-    }
-    return {
-      ok: false,
-      message: "Не удалось подключиться к Kosmora. Проверьте сеть и TLS-сертификат."
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 async function openOrigin(origin, { persist = false } = {}) {
   const generation = connectionAttemptGate.begin();
   connectionAttemptPhase = "probe";
   const browserSession = session.fromPartition(SESSION_PARTITION, { cache: true });
   try {
-    const probe = await probeServer(browserSession, origin);
+    const observe = observeSmokeConnection;
+    const probe = await probeServer(browserSession, origin, { observe });
     if (!connectionAttemptGate.isCurrent(generation)) {
       return { ok: false, stale: true, message: "Эта попытка подключения уже заменена новой." };
     }
@@ -636,10 +597,13 @@ async function openOrigin(origin, { persist = false } = {}) {
           (preferences.get().restorePage ? preferences.get().lastPath : "/");
     if (requestedRoute !== "/") deferredRoute = requestedRoute;
     currentOrigin = origin;
+    observe?.("origin-selected");
     connectionAttemptPhase = "load";
     restoringInitialPage = true;
     try {
+      observe?.("navigation-started");
       await mainWindow.loadURL(origin);
+      observe?.("navigation-loaded");
       if (!connectionAttemptGate.isCurrent(generation)) {
         return { ok: false, stale: true, message: "Эта попытка подключения уже заменена новой." };
       }
@@ -658,8 +622,10 @@ async function openOrigin(origin, { persist = false } = {}) {
         restoringInitialPage = false;
         void restoreAfterAuthentication();
       }
+      if (persist) observe?.("origin-persisted");
       return { ok: true };
-    } catch {
+    } catch (cause) {
+      observe?.("navigation-failed", { code: classifyConnectionError(cause) });
       if (connectionAttemptGate.isCurrent(generation)) {
         currentOrigin = previousOrigin;
         if (requestedRoute !== "/") deferredRoute = requestedRoute;
@@ -1758,7 +1724,10 @@ if (gotSingleInstanceLock) {
             ),
           preferences,
           downloadCenter,
-          readSavedOrigin
+          readSavedOrigin,
+          setConnectionObserver: (observer) => {
+            observeSmokeConnection = observer;
+          }
         });
       } catch (cause) {
         console.error(cause instanceof Error ? cause.stack || cause.message : cause);

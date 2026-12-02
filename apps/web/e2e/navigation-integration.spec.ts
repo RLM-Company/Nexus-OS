@@ -775,3 +775,244 @@ test("quick switcher fits mobile and empty searches never dispatch actions", asy
   await page.screenshot({ path: "../../qa/kosmora-quick-switcher-mobile.png" });
   expect(writes).toEqual([]);
 });
+
+for (const [service, app, title, inputLabel, effect] of [
+  [
+    "gmail",
+    "Gmail",
+    "Gmail · Установить или снять звезду",
+    "Идентификатор письма",
+    "со звездой → без звезды"
+  ],
+  [
+    "google-calendar",
+    "Google Calendar",
+    "Google Calendar · Изменить занятость",
+    "Идентификатор события",
+    "занят → свободен"
+  ]
+] as const) {
+  test(`${app} keeps the reviewed version, receipt and revoke state after reload`, async ({
+    page
+  }) => {
+    await fixture(page);
+    const account = `**/api/v1/projects/${projectId}/integrations/accounts/${service}`;
+    const base = account + "/writes";
+    const operationId = "ee120001-0001-4000-8000-000000000005";
+    const receiptUrl = `/?surface=apps#integration_project=${projectId}&service_write=${operationId}`;
+    let requestId: string | undefined;
+    let version = 0;
+    let value = true;
+    let status: "preview" | "completed" | "uncertain" | "observed" = "preview";
+    let connected = true;
+    let confirms = 0;
+    let readbacks = 0;
+    const receipt = () => ({
+      operation_id: operationId,
+      receipt_url: receiptUrl,
+      request_id: requestId,
+      argument_version: version,
+      status,
+      arguments: { target_id: "mail_123", value },
+      previous_value: true,
+      reason: null,
+      automation_inbox_id: null
+    });
+    await page.route(`**/api/v1/projects/${projectId}/integrations/services`, (route) =>
+      route.fulfill({
+        json: {
+          stopped: false,
+          services: [
+            {
+              id: service,
+              app,
+              configured: connected,
+              operations: [],
+              account: {
+                oauth_available: true,
+                managed: true,
+                state: connected ? "connected" : "disconnected",
+                can_disconnect: connected,
+                write_available: true,
+                write_enabled: connected
+              }
+            }
+          ]
+        }
+      })
+    );
+    await page.route(account + "/disconnect", (route) => {
+      connected = false;
+      return route.fulfill({ json: { state: "disconnected" } });
+    });
+    await page.route(base, (route) =>
+      route.fulfill({ json: { operations: requestId ? [receipt()] : [] } })
+    );
+    await page.route(base + "/preview", (route) => {
+      const input = route.request().postDataJSON() as {
+        request_id: string;
+        arguments: { value: boolean };
+      };
+      expect(input.request_id).toBe(requestId ?? input.request_id);
+      requestId = input.request_id;
+      value = input.arguments.value;
+      version++;
+      return route.fulfill({ json: receipt() });
+    });
+    await page.route(base + "/*/confirm", (route) => {
+      expect(route.request().postDataJSON()).toEqual({ argument_version: 2 });
+      confirms++;
+      if (service === "google-calendar") {
+        status = "uncertain";
+        return route.abort("connectionreset");
+      }
+      status = "completed";
+      return route.fulfill({ json: receipt() });
+    });
+    await page.route(base + "/*/reconcile", (route) => {
+      expect(route.request().postDataJSON()).toEqual({ argument_version: 2 });
+      readbacks++;
+      status = "observed";
+      return route.fulfill({ json: receipt() });
+    });
+    await page.goto("/?surface=apps");
+    const journal = page.locator("details").filter({ has: page.getByText(title, { exact: true }) });
+    await journal.locator("summary").click();
+    await journal.getByLabel(inputLabel).fill("mail_123");
+    await journal.getByRole("button", { name: "Предпросмотр изменения" }).click();
+    const confirm = journal.getByRole("button", { name: "Подтвердить изменение" });
+    await expect(confirm).toBeEnabled();
+    expect(confirms).toBe(0);
+    await journal.getByLabel("Новое состояние").selectOption("false");
+    await expect(confirm).toBeDisabled();
+    await journal.getByRole("button", { name: "Предпросмотр изменения" }).click();
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
+    await expect(journal).toContainText(
+      service === "gmail" ? effect + " · Подтверждено" : "Ответ потерян"
+    );
+    await page.goto(receiptUrl);
+    await page.reload();
+    if (service === "google-calendar") {
+      await expect(journal).toContainText("Результат неизвестен · требуется сверка");
+      expect(confirms).toBe(1);
+      expect(readbacks).toBe(0);
+      await journal.getByRole("button", { name: "Сверить с сервисом", exact: true }).click();
+      await expect(journal).toContainText("Нужное состояние наблюдается, ответ провайдера потерян");
+    }
+    await expect(journal.getByRole("link", { name: `Операция ${operationId}` })).toHaveAttribute(
+      "href",
+      receiptUrl
+    );
+    await expect(journal).toContainText(effect);
+    await page.getByRole("button", { name: `Отключить ${app} в Kosmora`, exact: true }).click();
+    await expect(
+      page.getByRole("region", { name: "Аккаунты сервисов", exact: true })
+    ).toContainText("Доступ Kosmora отключён");
+    await page.reload();
+    await expect(journal).toContainText(effect);
+    await expect(journal.getByRole("button", { name: "Предпросмотр изменения" })).toHaveCount(0);
+    expect(confirms).toBe(1);
+    expect(readbacks).toBe(service === "gmail" ? 0 : 1);
+  });
+}
+
+test("distinguishes revoked service access from provider refusal and an unknown effect", async ({
+  page
+}) => {
+  await fixture(page);
+  const api = `**/api/v1/projects/${projectId}/integrations`;
+  await page.route(api + "/services", (route) =>
+    route.fulfill({
+      json: {
+        stopped: false,
+        services: [
+          {
+            id: "gmail",
+            app: "Gmail",
+            configured: false,
+            operations: [],
+            account: {
+              oauth_available: true,
+              managed: true,
+              state: "disconnected",
+              can_disconnect: false,
+              write_available: true,
+              write_enabled: false
+            }
+          }
+        ]
+      }
+    })
+  );
+  const operations = [
+    { target: "fixture_unsubmitted", status: "rejected", reason: "SERVICE_RECONNECT_REQUIRED" },
+    { target: "fixture_denied", status: "rejected", reason: "SERVICE_PROVIDER_REFUSED" },
+    { target: "fixture_ambiguous", status: "uncertain", reason: "SERVICE_RECONNECT_REQUIRED" }
+  ].map(({ target, ...status }, index) => {
+    const operation_id = `ee120001-0001-4000-8000-00000000001${index}`;
+    return {
+      ...status,
+      operation_id,
+      receipt_url: `/?surface=apps#integration_project=${projectId}&service_write=${operation_id}`,
+      request_id: operation_id,
+      argument_version: 1,
+      arguments: { target_id: target, value: true },
+      previous_value: false,
+      readback: null,
+      automation_inbox_id: null
+    };
+  });
+  await page.route(api + "/accounts/gmail/writes", (route) =>
+    route.fulfill({ json: { operations } })
+  );
+  await page.goto(operations[2]!.receipt_url);
+  await page.reload();
+  const journal = page.locator("details").filter({
+    has: page.getByText("Gmail · Установить или снять звезду", { exact: true })
+  });
+  await expect(
+    journal.getByText(/fixture_unsubmitted.*Доступ отозван · изменение не отправлено/)
+  ).toBeVisible();
+  await expect(journal.getByText(/fixture_denied.*Провайдер отклонил изменение/)).toBeVisible();
+  await expect(
+    journal.getByText(/fixture_ambiguous.*Результат неизвестен · доступ к сверке отозван/)
+  ).toBeVisible();
+  await expect(journal.getByRole("button", { name: "Сверить с сервисом" })).toBeDisabled();
+  await expect(journal.getByRole("button", { name: "Подтвердить изменение" })).toHaveCount(0);
+});
+
+test("MCP access stays revoked after reload and its journal link remains available", async ({
+  page
+}) => {
+  await fixture(page);
+  const base = `**/api/v1/projects/${projectId}/integrations/mcp`;
+  let connected = true;
+  let changes = 0;
+  await page.route(base, (route) =>
+    route.fulfill({ json: { assigned: true, configured: connected, stopped: false } })
+  );
+  await page.route(base + "/connection", (route) => {
+    connected = (route.request().postDataJSON() as { enabled: boolean }).enabled;
+    changes++;
+    return route.fulfill({ json: { configured: connected } });
+  });
+  await page.goto("/?surface=apps");
+  const panel = page.getByRole("region", { name: "MCP", exact: true });
+  await panel.getByRole("button", { name: "Отозвать доступ MCP" }).click();
+  await expect(panel).toContainText("Доступ MCP для проекта отозван.");
+  await page.reload();
+  await expect(panel).toContainText("Доступ MCP для проекта отозван.");
+  await expect(panel.getByRole("link", { name: "Журнал операций MCP" })).toHaveAttribute(
+    "href",
+    `/control-center?project=${projectId}#policy-decision-trace-title`
+  );
+  await expect(
+    panel.getByRole("button", { name: "Проверить MCP и показать инструменты" })
+  ).toHaveCount(0);
+  await panel.getByRole("button", { name: "Подключить MCP" }).click();
+  await expect(
+    panel.getByRole("button", { name: "Проверить MCP и показать инструменты" })
+  ).toBeVisible();
+  expect(changes).toBe(2);
+});

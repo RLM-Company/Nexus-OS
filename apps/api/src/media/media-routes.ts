@@ -9,6 +9,7 @@ import {
   type ChatImageAttachment
 } from "@cosmora/contracts";
 import { MediaCapabilityError, type MediaAudioMime } from "@cosmora/model-gateway";
+import { VIDEO_ASSEMBLY_MAX_CLIPS } from "./video-assembly.js";
 import type { MediaService } from "./media-service.js";
 
 const bad = (
@@ -42,7 +43,12 @@ const mapMediaRouteError = (reply: FastifyReply, error: unknown, fallbackCode: s
   if (code === "MEDIA_SOURCE_NOT_FOUND" || code === "STORYBOARD_SCENE_NOT_FOUND")
     return bad(reply, 404, code);
   if (code === "CONSENT_REQUIRED") return bad(reply, 403, code);
-  if (code === "MEDIA_BUSY" || code === "IDEMPOTENCY_CONFLICT" || code === "STORYBOARD_CONFLICT")
+  if (
+    code === "MEDIA_BUSY" ||
+    code === "IDEMPOTENCY_CONFLICT" ||
+    code === "STORYBOARD_CONFLICT" ||
+    code === "IMAGE_SOURCE_CHANGED"
+  )
     return bad(reply, 409, code);
   if (
     code === "MEDIA_LIMIT" ||
@@ -53,7 +59,9 @@ const mapMediaRouteError = (reply: FastifyReply, error: unknown, fallbackCode: s
   if (
     code === "TEXT_REQUIRED" ||
     code === "IMAGE_REFERENCES_INVALID" ||
+    code === "IMAGE_MASK_INVALID" ||
     code === "CREATIVE_OPTIONS_INVALID" ||
+    code === "VIDEO_ASSEMBLY_LIMIT" ||
     code === "REQUEST_ID_CONFLICT" ||
     code === "INVALID_CLIENT_REQUEST_ID" ||
     code === "AUDIO_SIZE_INVALID" ||
@@ -63,7 +71,11 @@ const mapMediaRouteError = (reply: FastifyReply, error: unknown, fallbackCode: s
   ) {
     return bad(reply, 400, code);
   }
-  if (code === "MEDIA_UNAVAILABLE" || code === "IMAGE_EDITING_UNAVAILABLE")
+  if (
+    code === "MEDIA_UNAVAILABLE" ||
+    code === "IMAGE_EDITING_UNAVAILABLE" ||
+    code === "IMAGE_MASK_UNAVAILABLE"
+  )
     return bad(reply, 503, code);
   return bad(reply, fallbackCode === "TRANSCRIPTION_FAILED" ? 400 : 503, fallbackCode);
 };
@@ -105,7 +117,8 @@ export function registerMediaRoutes(
   app.get("/api/v1/media/capabilities", () => ({
     capabilities: {
       ...service.capabilities(),
-      image_region_editing: unsupported,
+      image_region_editing: service.imageMaskCapability(),
+      video_assembly: service.videoAssemblyCapability(),
       video_generation: service.creativeCapability("video"),
       video_scene_regeneration: unsupported,
       sound_effects: service.creativeCapability("sfx"),
@@ -121,7 +134,8 @@ export function registerMediaRoutes(
 
   const storyboardError = (reply: FastifyReply, error: unknown) => {
     const code = error instanceof Error ? error.message : "";
-    if (code === "STORYBOARD_CONFLICT") return bad(reply, 409, code);
+    if (code === "STORYBOARD_CONFLICT" || code === "IMAGE_SOURCE_CHANGED")
+      return bad(reply, 409, code);
     if (code === "STORYBOARD_LIMIT") return bad(reply, 409, code);
     if (code === "STORYBOARD_SCENE_NOT_FOUND") return bad(reply, 404, code);
     return bad(reply, 503, "STORYBOARD_UNAVAILABLE");
@@ -255,6 +269,43 @@ export function registerMediaRoutes(
     }
   );
 
+  app.post<{
+    Body: { storyboard_version: number; clip_job_ids: string[]; client_request_id: string };
+  }>(
+    "/api/v1/media/video-assembly",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        body: Type.Object(
+          {
+            storyboard_version: Type.Integer({ minimum: 1 }),
+            clip_job_ids: Type.Array(Type.String({ format: "uuid" }), {
+              minItems: 2,
+              maxItems: VIDEO_ASSEMBLY_MAX_CLIPS
+            }),
+            client_request_id: Type.String({ minLength: 1, maxLength: 128 })
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      try {
+        return reply
+          .code(202)
+          .send(
+            service.enqueueVideoAssembly(
+              identityFor(request).owner_id,
+              request.body,
+              extractHeaderRequestId(request)
+            )
+          );
+      } catch (error) {
+        return mapMediaRouteError(reply, error, "MEDIA_FAILURE");
+      }
+    }
+  );
+
   app.post(
     "/api/v1/media/images",
     {
@@ -262,6 +313,8 @@ export function registerMediaRoutes(
         body: Type.Object(
           {
             prompt: Type.String({ minLength: 1, maxLength: 2000 }),
+            mask_base64: Type.Optional(Type.String({ minLength: 1, maxLength: 2_000_000 })),
+            source_sha256: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
             references: Type.Optional(Type.Array(ChatImageAttachmentSchema, { maxItems: 2 })),
             source_job_id: Type.Optional(Type.String({ format: "uuid" })),
             explicit_paid_consent: Type.Boolean(),
@@ -285,6 +338,8 @@ export function registerMediaRoutes(
     async (request, reply) => {
       const body = request.body as {
         prompt: string;
+        mask_base64?: string;
+        source_sha256?: string;
         references?: ChatImageAttachment[];
         source_job_id?: string;
         explicit_paid_consent: boolean;
@@ -311,6 +366,8 @@ export function registerMediaRoutes(
           {
             client_request_id: extractHeaderRequestId(request),
             source_job_id: body.source_job_id,
+            mask_base64: body.mask_base64,
+            source_sha256: body.source_sha256,
             size: body.size,
             resolution: body.resolution,
             aspect_ratio: body.aspect_ratio,

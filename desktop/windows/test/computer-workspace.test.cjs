@@ -464,6 +464,32 @@ test("replacing the selected directory with a new ordinary directory revokes the
   assert.notEqual(selected.id, original.id);
 });
 
+test("revokes the root when distinct filesystem IDs round to the same Number", async (t) => {
+  const f = fixture(t);
+  const root = fs.realpathSync.native(f.root);
+  const lstatSync = fs.lstatSync;
+  const firstInode = 1n << 54n;
+  let inode = firstInode;
+  t.mock.method(fs, "lstatSync", (candidate, options) => {
+    const stat = lstatSync(candidate, options);
+    if (path.relative(root, candidate) === "") {
+      stat.ino = options?.bigint ? inode : Number(inode);
+    }
+    return stat;
+  });
+
+  const selected = await f.workspace.connect(context, new AbortController().signal);
+  assert.equal(f.workspace.snapshot(context).id, selected.id);
+  inode += 1n;
+  assert.equal(Number(inode), Number(firstInode));
+  assert.throws(
+    () => f.workspace.snapshot(context),
+    (error) => error.code === "WORKSPACE_ROOT_CHANGED"
+  );
+  const replacement = await f.workspace.connect(context, new AbortController().signal);
+  assert.notEqual(replacement.id, selected.id);
+});
+
 test("binary browser transfers stay in the selected folder without overwriting an existing file", async (t) => {
   const f = fixture(t),
     selected = await f.workspace.connect(context, new AbortController().signal);

@@ -10,12 +10,14 @@ export function CodePatchEditor(props: {
   snapshotDigest: string;
   proposalHash: string;
   initialDiff: string;
+  draftDiff?: string | undefined;
   disabled: boolean;
+  isCurrent: () => boolean;
   onDirty: () => Promise<void>;
-  onDraftChange?: (dirty: boolean) => void;
+  onDraftChange?: (draft: string | null) => void;
   onApply: (preview: CodePatchPreview) => void;
 }) {
-  const [text, setText] = useState(props.initialDiff),
+  const [text, setText] = useState(props.draftDiff ?? props.initialDiff),
     [error, setError] = useState<string | null>(null),
     [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<CodePatchPreview | null>(null);
@@ -32,7 +34,7 @@ export function CodePatchEditor(props: {
     setError(null);
     try {
       await props.onDirty();
-      if (version.current !== captured) return;
+      if (version.current !== captured || !props.isCurrent()) return;
       const result = await codePatchRequest<CodePatchPreview>(
         props.project,
         `/${encodeURIComponent(props.id)}/preview-diff`,
@@ -43,12 +45,16 @@ export function CodePatchEditor(props: {
           diff: text
         }
       );
-      if (version.current !== captured) return;
+      if (version.current !== captured || !props.isCurrent()) return;
+      if (result.baseSha !== props.baseSha || result.snapshotDigest !== props.snapshotDigest)
+        throw new Error(
+          "Ответ проверки относится к другому снимку. Загрузите актуальное предложение."
+        );
       setText(result.normalizedDiff);
       setPreview(result);
       props.onApply(result);
     } catch (e) {
-      if (version.current === captured)
+      if (version.current === captured && props.isCurrent())
         setError(e instanceof Error ? e.message : "Патч не подтверждён.");
     } finally {
       setBusy(false);
@@ -72,7 +78,7 @@ export function CodePatchEditor(props: {
           onChange={(e) => {
             version.current++;
             setText(e.target.value);
-            props.onDraftChange?.(e.target.value !== props.initialDiff);
+            props.onDraftChange?.(e.target.value === props.initialDiff ? null : e.target.value);
             setPreview(null);
             setError(null);
             void props
@@ -93,7 +99,7 @@ export function CodePatchEditor(props: {
           setText(props.initialDiff);
           setPreview(null);
           setError(null);
-          props.onDraftChange?.(false);
+          props.onDraftChange?.(null);
         }}
       >
         Отменить правки diff

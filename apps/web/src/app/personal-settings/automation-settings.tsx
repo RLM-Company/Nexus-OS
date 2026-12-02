@@ -35,6 +35,7 @@ type Receipt = {
 };
 type Run = {
   id: string;
+  project_id: string;
   trigger_id: string;
   kind: string;
   status: string;
@@ -43,6 +44,7 @@ type Run = {
   error_reason?: string;
   confirmation_id?: string;
   external_action_id?: string;
+  dag_id?: string;
   occurrence_key: string;
   version: number;
   created_at: string;
@@ -428,6 +430,14 @@ export function AutomationSettings() {
                 <small>
                   Причина: {r.error_code} — {r.error_reason ?? ""}
                 </small>
+              )}
+              {r.status === "succeeded" && r.dag_id && r.project_id && (
+                <a
+                  href={`/api/v1/projects/${encodeURIComponent(r.project_id)}/work-dags/${encodeURIComponent(r.dag_id)}/results.zip`}
+                  download
+                >
+                  Скачать результат
+                </a>
               )}
               <div>
                 <button type="button" disabled={busy} onClick={() => void openRun(r.id)}>

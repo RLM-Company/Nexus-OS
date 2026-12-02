@@ -126,9 +126,25 @@ export async function extractLibraryPages(
   return [{ page: null, text }];
 }
 
+export class LibrarySourceUnavailableError extends Error {
+  constructor() {
+    super("Часть исходных файлов недоступна.");
+  }
+}
+
 export async function libraryFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const result = await fetch(url, { ...init, cache: "no-store" });
   if (!result.ok) {
+    if (result.status === 422 || result.status === 409) {
+      const problem = (await result.json().catch(() => null)) as {
+        error?: { code?: string };
+      } | null;
+      if (
+        (result.status === 422 && problem?.error?.code === "INVALID_SOURCES") ||
+        (result.status === 409 && problem?.error?.code === "SOURCE_EXCLUDED")
+      )
+        throw new LibrarySourceUnavailableError();
+    }
     // Do not display raw server error text or user documents in UI errors.
     throw new Error(`Ошибка библиотеки (${result.status}). Проверьте права, квоты или файл.`);
   }

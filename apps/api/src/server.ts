@@ -1,3 +1,4 @@
+import { meetingPrivacy } from "./meeting-privacy.js";
 import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
 import { configuredMcpDiscovery } from "./mcp-discovery.js";
 import { configuredServiceConnections } from "./service-integrations.js";
@@ -28,6 +29,7 @@ import {
   ManagerWorkStore,
   StarsMissionStore,
   StarsOrgStore,
+  MeetingStore,
   EmergencyStopStore,
   IdentityStore,
   openDatabase,
@@ -68,6 +70,7 @@ import { AccountStore } from "./account-settings/account-store.js";
 import { loadModelRegistryDocument } from "./model-runtime.js";
 import { ResearchStore } from "./research/research-store.js";
 import { MediaService } from "./media/media-service.js";
+import { videoAssembler } from "./media/video-assembly.js";
 import { runChatStudio } from "./media/chat-studio.js";
 import { generateChatImage } from "./media/chat-images.js";
 import { AccountMediaBudget } from "./media/account-media-budget.js";
@@ -106,6 +109,8 @@ import { OwnerSkillPrivacyAdapter } from "./owner-skill-privacy.js";
 import { EmailChangePrivacyAdapter } from "./email-change-privacy.js";
 import { canvasPrivacyAdapter } from "./canvas/canvas-privacy.js";
 import { ProjectAutomationStore } from "@cosmora/db";
+import { AutomationScheduler } from "./automation-scheduler.js";
+import { AutomationRunner } from "./automation-runner.js";
 import { PayStore } from "@cosmora/db";
 import { LocalMemoryRanker } from "./semantic-memory/local-ranker.js";
 import { SemanticHistoryIndex } from "./semantic-memory/index-service.js";
@@ -121,6 +126,7 @@ let managerBackgroundCoordinator: ManagerBackgroundRunCoordinator | undefined;
 let generalChatBackgroundCoordinator: GeneralChatBackgroundRunCoordinator | undefined;
 let integrationServiceTools: ServiceToolAccess | undefined;
 let managerWorkCoordinator: ManagerWorkCoordinator | undefined;
+let automationScheduler: AutomationScheduler | undefined;
 let shuttingDown = false;
 let researchCoordinator: ResearchCoordinator | null = null;
 const stopResearchCoordinator = (): Promise<void> | undefined => researchCoordinator?.stop();
@@ -141,6 +147,7 @@ const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
     managerBackgroundCoordinator?.stop(),
     generalChatBackgroundCoordinator?.stop(),
     managerWorkCoordinator?.stop(),
+    automationScheduler?.stop(),
     stopResearchCoordinator()
   ]);
   await app.close();
@@ -190,15 +197,18 @@ try {
   const notificationStore = new NotificationStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
   const researchStore = new ResearchStore(database.sqlite);
+  const meetingStore = new MeetingStore(database.sqlite);
   const ownerPrivacy = new OwnerPrivacyCoordinator(database.sqlite, {
     required: [
       ...REQUIRED_PRIVACY_STORES,
       "intelligence-graphs",
       "project-automation",
       "computer-control",
-      "cloud-storage"
+      "cloud-storage",
+      "meetings"
     ]
   });
+  ownerPrivacy.register(meetingPrivacy(database.sqlite, meetingStore));
   const graphRepository = new SqliteIntelligenceGraphWorkspaceRepository(database.sqlite);
   const graphService = new IntelligenceGraphWorkspaceService(graphRepository);
   const demoManagerStore = new DemoManagerStore(database.sqlite);
@@ -264,7 +274,9 @@ try {
   const elevenLabsCredential = process.env.KOSMORA_MEDIA_ELEVENLABS_API_KEY?.trim();
   const videoProject = process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_PROJECT?.trim();
   const videoCredential = process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_ACCESS_TOKEN?.trim();
+  const localVideoAssembler = await videoAssembler(process.env.KOSMORA_MEDIA_FFMPEG);
   const mediaService = new MediaService({
+    ...(localVideoAssembler ? { videoAssembler: localVideoAssembler } : {}),
     ...(process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_ENABLED === "true" &&
     videoProject &&
     validGeminiVideoProject(videoProject) &&
@@ -344,6 +356,7 @@ try {
   const agentInstanceStore = new AgentInstanceStore(database.sqlite, {
     delegationValidator: validateAgentDelegation
   });
+  const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
     mcpDiscovery: configuredMcpDiscovery(process.env),
     serviceConnections: configuredServiceConnections(process.env),
@@ -442,8 +455,9 @@ try {
     projectStore,
     demoManagerStore,
     managerWorkStore,
-    starsMissionStore: new StarsMissionStore(database.sqlite),
+    starsMissionStore,
     starsOrgStore: new StarsOrgStore(database.sqlite),
+    meetingStore,
     projectAutomationStore: new ProjectAutomationStore(database.sqlite),
     // Merchant activation is a separate release. This integration exposes read-only accounting and a disabled checkout.
     payStore: new PayStore(database.sqlite),
@@ -524,11 +538,28 @@ try {
   managerWorkCoordinator.start();
   managerBackgroundCoordinator.start();
   generalChatBackgroundCoordinator.start();
+  automationScheduler = new AutomationScheduler({
+    store: automationStore,
+    runner: new AutomationRunner({
+      store: automationStore,
+      workflows: managerWorkStore,
+      coordinator: managerWorkCoordinator,
+      projects: projectStore,
+      stars: starsMissionStore
+    }),
+    coordinator: managerWorkCoordinator,
+    logger: app.log,
+    ...(process.env.KOSMORA_AUTOMATION_TICK_MS
+      ? { intervalMs: Number(process.env.KOSMORA_AUTOMATION_TICK_MS) }
+      : {})
+  });
+  automationScheduler.start();
 } catch (error) {
   await Promise.all([
     managerBackgroundCoordinator?.stop(),
     generalChatBackgroundCoordinator?.stop(),
     managerWorkCoordinator?.stop(),
+    automationScheduler?.stop(),
     stopResearchCoordinator()
   ]);
   if (app) {

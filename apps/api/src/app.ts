@@ -36,6 +36,7 @@ import {
   AgentInstanceSchema,
   AgentStudioDecisionEventListResponseSchema,
   ApiErrorSchema,
+  EntityIdSchema,
   ActivateEmergencyStopRequestSchema,
   ActivateAgentTeamRequestSchema,
   ActivateAgentTeamResponseSchema,
@@ -178,7 +179,7 @@ import {
   type ModelGateway,
   type ModelGatewayStreamEvent
 } from "@cosmora/model-gateway";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import {
@@ -190,11 +191,12 @@ import {
 } from "./identity.js";
 import { EmergencyStopActivatedError, RuntimeMetrics } from "./operations.js";
 import type { DemoManagerCoordinator } from "./demo-manager-coordinator.js";
-import type { ManagerWorkStore, StarsMissionStore, StarsOrgStore } from "@cosmora/db";
+import type { ManagerWorkStore, StarsMissionStore, StarsOrgStore, MeetingStore } from "@cosmora/db";
 import { registerArtifactContextRoutes } from "./artifact-context-routes.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { registerManagerWorkRoutes } from "./manager-work-routes.js";
 import { registerStarsMissionRoutes } from "./stars-mission-routes.js";
+import { registerMeetingRoutes } from "./meeting-routes.js";
 import { registerIntelligenceGraphWorkspaceRoutes } from "./intelligence-graph-workspace-routes.js";
 import type { IntelligenceGraphWorkspaceService } from "@cosmora/core";
 import {
@@ -202,6 +204,7 @@ import {
   projectUsageLimitStepUpChallenge
 } from "./step-up-challenge.js";
 import { registerDeveloperApiRoutes } from "./developer-api/routes.js";
+import { DeveloperTaskRuntime } from "./developer-api/task-runtime.js";
 import type { DeveloperApiStore } from "@cosmora/db";
 import { registerGeneralChatRoutes, type ActiveModelRun } from "./general-chat-routes.js";
 import { registerCodeAgentRoutes } from "./code-agent/routes.js";
@@ -246,6 +249,7 @@ import type { ResearchCoordinator } from "./research/research-coordinator.js";
 import type { ResearchStore } from "./research/research-store.js";
 import { registerMediaRoutes } from "./media/media-routes.js";
 import { registerCanvasRoutes } from "./canvas/canvas-routes.js";
+import { registerGameSiteEditRoutes } from "./games/games-sites-edit-routes.js";
 import type { CanvasArtifactStore } from "@cosmora/db";
 import type { MediaService } from "./media/media-service.js";
 
@@ -296,6 +300,7 @@ export interface AppDependencies {
   managerWorkStore?: ManagerWorkStore;
   starsMissionStore?: StarsMissionStore;
   starsOrgStore?: StarsOrgStore;
+  meetingStore?: MeetingStore;
   projectAutomationStore?: ProjectAutomationStore;
   payStore?: PayStore;
   payGateway?: PayGateway;
@@ -523,7 +528,7 @@ const sendAgentStudioMutationError = (
 };
 
 const acceptedResponse = (
-  accepted: NonNullable<ReturnType<ProjectStore["createMessage"]>>
+  accepted: NonNullable<ReturnType<ProjectStore["findByClientMessageId"]>>
 ): MessageAcceptedResponse => ({
   project: accepted.project,
   chat_id: accepted.chatId,
@@ -955,6 +960,24 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     }
   );
 
+  app.get(
+    "/api/v1/ui/composer-draft-scope",
+    { schema: { response: { 200: Type.Object({ scope: Type.String() }) } } },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      const identity = identityFor(request);
+      return {
+        scope:
+          identity.assurance === "local" &&
+          identity.owner_id === LOCAL_DEVELOPMENT_IDENTITY.owner_id
+            ? "local"
+            : createHash("sha256")
+                .update("kosmora-browser-draft:" + identity.owner_id)
+                .digest("hex")
+      };
+    }
+  );
+
   if (dependencies.projectStore)
     registerGithubIssueRoutes({
       app,
@@ -998,9 +1021,20 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   }
   registerDocumentWorkspaceRoutes(app, identityFor);
   if (dependencies.documentLibrary)
-    registerDocumentLibraryRoutes(app, dependencies.documentLibrary, identityFor);
+    registerDocumentLibraryRoutes(
+      app,
+      dependencies.documentLibrary,
+      identityFor,
+      (projectId, owner) => projectSourceStore?.excludedDocumentFileIds(projectId, owner) ?? []
+    );
   if (dependencies.documentAnswerService)
-    registerDocumentAnswerRoutes(app, dependencies.documentAnswerService, identityFor);
+    registerDocumentAnswerRoutes(
+      app,
+      dependencies.documentAnswerService,
+      identityFor,
+      // Harness 2: project-level file exclusions are enforced before extraction.
+      (projectId, owner) => projectSourceStore?.excludedDocumentFileIds(projectId, owner) ?? []
+    );
   if (dependencies.chatHistorySearchStore)
     registerChatHistorySearchRoutes(app, dependencies.chatHistorySearchStore, identityFor);
   if (dependencies.presentationStore)
@@ -1077,6 +1111,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   }
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
   if (dependencies.canvasStore) registerCanvasRoutes(app, dependencies.canvasStore, identityFor);
+  if (dependencies.canvasStore)
+    registerGameSiteEditRoutes(app, dependencies.canvasStore, identityFor);
   if (dependencies.projectStore)
     registerProjectMaterialsRoutes(
       app,
@@ -1575,7 +1611,14 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerManagerWorkRoutes({
       app,
       store: dependencies.managerWorkStore,
+      ...(dependencies.googleDrive?.bundles ? { drive: dependencies.googleDrive.bundles } : {}),
       ...(dependencies.generalChatStore ? { chats: dependencies.generalChatStore } : {}),
+      ...(dependencies.documentLibrary ? { library: dependencies.documentLibrary } : {}),
+      ...(dependencies.documentAnswerService
+        ? { answers: dependencies.documentAnswerService.store }
+        : {}),
+      excludedDocuments: (projectId, owner) =>
+        projectSourceStore?.excludedDocumentFileIds(projectId, owner) ?? [],
       coordinator: dependencies.managerWorkCoordinator,
       projects: dependencies.projectStore,
       ...(dependencies.projectMembershipStore
@@ -1600,6 +1643,15 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       ...(dependencies.agentTeamRunStore ? { teamRuns: dependencies.agentTeamRunStore } : {}),
       ...(dependencies.starsOrgStore ? { orgStore: dependencies.starsOrgStore } : {}),
       identityFor
+    });
+
+  if (dependencies.meetingStore)
+    registerMeetingRoutes({
+      app,
+      store: dependencies.meetingStore,
+      identityFor,
+      ownerActive: (ownerId) =>
+        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active"
     });
 
   if (dependencies.computerControl?.enabled) {
@@ -1651,12 +1703,36 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   if (projectMembershipStore)
     registerProjectMembershipRoutes(app, projectMembershipStore, identityFor);
   if (dependencies.developerApiStore && dependencies.modelGateway && dependencies.chat) {
+    const tasks =
+      dependencies.managerWorkStore &&
+      dependencies.managerWorkCoordinator &&
+      dependencies.projectStore
+        ? new DeveloperTaskRuntime({
+            tasks: dependencies.developerApiStore,
+            works: dependencies.managerWorkStore,
+            coordinator: dependencies.managerWorkCoordinator,
+            projects: dependencies.projectStore,
+            inputTokens: Math.min(3_000_000, (dependencies.modelContextWindowTokens ?? 32000) * 3),
+            outputTokens: Math.min(300_000, dependencies.config.managerMaxOutputTokens * 3)
+          })
+        : undefined;
+    if (tasks) {
+      app.addHook("onReady", () => {
+        tasks.start();
+        return Promise.resolve();
+      });
+      app.addHook("onClose", () => {
+        tasks.stop();
+        return Promise.resolve();
+      });
+    }
     registerDeveloperApiRoutes({
       app,
       store: dependencies.developerApiStore,
       identityFor,
       gateway: dependencies.modelGateway,
-      chat: dependencies.chat
+      chat: dependencies.chat,
+      ...(tasks ? { tasks } : {})
     });
   }
   if (dependencies.generalChatStore && dependencies.modelGateway && dependencies.chat) {
@@ -3262,6 +3338,32 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
             .status(404)
             .send(errorBody(request.id, "PROJECT_NOT_FOUND", "Project not found"));
         return { project };
+      }
+    );
+
+    app.get(
+      "/api/v1/projects/:projectId/send-receipts/:clientMessageId",
+      {
+        schema: {
+          params: Type.Object({
+            projectId: Type.String({ minLength: 1, maxLength: 128 }),
+            clientMessageId: EntityIdSchema
+          }),
+          response: { 200: MessageAcceptedResponseSchema, 404: ApiErrorSchema }
+        }
+      },
+      async (request, reply) => {
+        reply.header("Cache-Control", "no-store");
+        const receipt = store.findByClientMessageId(
+          request.params.clientMessageId,
+          identityFor(request).owner_id
+        );
+        if (!receipt || receipt.project.id !== request.params.projectId) {
+          return reply
+            .status(404)
+            .send(errorBody(request.id, "CHAT_SEND_RECEIPT_NOT_FOUND", "Send receipt not found"));
+        }
+        return acceptedResponse(receipt);
       }
     );
 

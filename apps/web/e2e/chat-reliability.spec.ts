@@ -1,4 +1,8 @@
 import { expect, test } from "@playwright/test";
+import type {
+  GeneralChatDetailResponse,
+  GeneralChatMessageAcceptedResponse
+} from "@cosmora/contracts";
 import { settleRouteAction } from "../src/app/browser-route-teardown";
 
 // Optional diagnostic stress; never retries a failed case.
@@ -138,7 +142,12 @@ test("restores text and files after closing the tab, isolates chats, removes and
   await reopened.getByRole("button", { name: "Удалить draft.ts" }).click();
   await reopened.reload();
   await expect(reopened.getByRole("list", { name: "Прикреплённые файлы" })).toHaveCount(0);
+  await expect(reopened.getByLabel("Сообщение Kosmora")).toHaveValue("Несохранённый текст");
+  await expect(reopened.getByLabel("Текстовые файлы и код")).toBeEnabled();
   await reopened.getByLabel("Текстовые файлы и код").setInputFiles(draftFiles);
+  await expect(reopened.getByRole("list", { name: "Прикреплённые файлы" })).toContainText(
+    "draft.ts"
+  );
   const acknowledgement = reopened.waitForResponse(
     (reply) =>
       reply.request().method() === "POST" &&
@@ -422,6 +431,9 @@ for (const kind of ["personal", "project"] as const)
     }
     const posts: unknown[] = [];
     const statuses: number[] = [];
+    const accepted: GeneralChatMessageAcceptedResponse[] = [];
+    await page.route("**/send-receipts/*", (route) => route.abort("connectionreset"));
+    await page.route("**/chat-send-receipts/*", (route) => route.abort("connectionreset"));
     await page.route(
       projectId ? `**/api/v1/projects/${projectId}/messages` : "**/api/v1/chats",
       async (route) => {
@@ -429,6 +441,8 @@ for (const kind of ["personal", "project"] as const)
         posts.push(route.request().postDataJSON());
         const response = await route.fetch();
         statuses.push(response.status());
+        if (!projectId)
+          accepted.push((await response.json()) as GeneralChatMessageAcceptedResponse);
         if (posts.length === 1) await route.abort("connectionreset");
         else await route.fulfill({ response });
       }
@@ -463,6 +477,14 @@ for (const kind of ["personal", "project"] as const)
     expect(posts[0]).toMatchObject({
       attachments: [{ name: "retry.txt", content: "Сохранённое вложение" }]
     });
+    if (!projectId) {
+      expect(accepted).toHaveLength(2);
+      expect(accepted[1]?.run_id).toBe(accepted[0]?.run_id);
+      expect(accepted[1]?.user_message.id).toBe(accepted[0]?.user_message.id);
+      expect(accepted[1]?.user_message.attachments).toEqual([
+        { name: "retry.txt", content: "Сохранённое вложение" }
+      ]);
+    }
     await expect(page.locator(".message.user")).toHaveCount(1);
     await expect(page.locator(".message.assistant")).toHaveCount(1);
     expect(
@@ -474,6 +496,7 @@ test("two uncertain sends remain independently retryable after navigation and re
   page,
   request
 }) => {
+  await page.route("**/chat-send-receipts/*", (route) => route.abort("connectionreset"));
   const createChat = async (initialMessage: string, content: string) => {
     const response = await request.post("/api/v1/chats", {
       data: { initial_message: initialMessage, client_message_id: crypto.randomUUID() }
@@ -553,6 +576,7 @@ test("a later send in the same chat cannot erase the retry of an accepted messag
   const posts: unknown[] = [];
   const statuses: number[] = [];
   let acceptedStream = "";
+  await page.route("**/chat-send-receipts/*", (route) => route.abort("connectionreset"));
   await page.route(`**/api/v1/chats/${chat.id}/messages`, async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     posts.push(route.request().postDataJSON());
@@ -647,7 +671,8 @@ test("composer actions belong to their own chat and stay out of another chat req
 
 test("reload and lost network recover the same run without duplicate POSTs or messages", async ({
   page,
-  context
+  context,
+  request
 }) => {
   let posts = 0;
   page.on("request", (request) => {
@@ -659,9 +684,25 @@ test("reload and lost network recover the same run without duplicate POSTs or me
   });
   await page.goto("/");
   await page.getByLabel("Сообщение Kosmora").fill("Надёжность: восстановление потока");
+  const post = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === "/api/v1/chats"
+  );
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  const accepted = (await (await post).json()) as GeneralChatMessageAcceptedResponse;
   await expect(page.locator(".message.assistant")).toContainText("Начало ответа.");
   const url = page.url();
+  const chatPath = "/api/v1/chats/" + accepted.chat.id;
+  const before = (await (await request.get(chatPath)).json()) as GeneralChatDetailResponse;
+  const assistantId = before.messages.find((message) => message.role === "assistant")?.id;
+  expect(assistantId).toBeTruthy();
+  const otherTab = await context.newPage();
+  await otherTab.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+  await otherTab.goto(url);
+  await expect(otherTab.locator("#chat-message-" + accepted.user_message.id)).toBeVisible();
+  await expect(otherTab.locator("#chat-message-" + assistantId)).toContainText("Начало ответа.");
+  await otherTab.bringToFront();
+  await page.bringToFront();
   await page.reload();
   await expect(page.locator(".message.assistant")).toContainText("Начало ответа.");
   await context.setOffline(true);
@@ -670,12 +711,25 @@ test("reload and lost network recover the same run without duplicate POSTs or me
   await expect(page.getByRole("status")).toHaveText(/Ответ получен/);
   expect(page.url()).toBe(url);
   expect(posts).toBe(1);
+  const recovered = (await (await request.get(chatPath)).json()) as GeneralChatDetailResponse;
+  expect(recovered.messages.map((message) => [message.id, message.run_id])).toEqual([
+    [accepted.user_message.id, accepted.run_id],
+    [assistantId, accepted.run_id]
+  ]);
   await expect(page.locator(".message.user")).toHaveCount(1);
   await expect(page.locator(".message.assistant")).toHaveCount(1);
   await expect(page.locator(".message.assistant")).toContainText("Часть 10.");
   expect(
     (await page.locator(".message.assistant").innerText()).match(/Начало ответа\./g)
   ).toHaveLength(1);
+  await expect(otherTab.getByRole("status")).toHaveText(/Ответ получен/);
+  await expect(otherTab.locator(".message.user")).toHaveCount(1);
+  await expect(otherTab.locator(".message.assistant")).toHaveCount(1);
+  await expect(otherTab.locator("#chat-message-" + assistantId)).toHaveText(
+    await page.locator("#chat-message-" + assistantId).innerText(),
+    { useInnerText: true }
+  );
+  await otherTab.close();
 });
 
 test("late history and stream cannot affect the newly selected chat", async ({ page }) => {
@@ -817,6 +871,7 @@ test("a lost acknowledgement reload restores the exact text action before retryi
   const { chat } = (await created.json()) as { chat: { id: string } };
   const posts: Array<Record<string, unknown>> = [];
   const statuses: number[] = [];
+  await page.route("**/chat-send-receipts/*", (route) => route.abort("connectionreset"));
   await page.route(`**/api/v1/chats/${chat.id}/messages`, async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     posts.push(route.request().postDataJSON() as Record<string, unknown>);
@@ -895,4 +950,60 @@ test("a spoken request survives reload before the server acknowledgement", async
   expect(posts[1]).toEqual(posts[0]);
   await expect(page.locator(".message.user").filter({ hasText: transcript })).toHaveCount(1);
   await expect(editor).toHaveValue("");
+});
+
+test("reconciles an accepted new chat after losing the POST response without resending", async ({
+  page
+}) => {
+  let sends = 0;
+  await page.route("**/api/v1/chats", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    sends++;
+    const accepted = await route.fetch();
+    expect(accepted.status()).toBe(201);
+    await route.abort("connectionreset");
+  });
+  await page.goto("/");
+  const editor = page.getByLabel("Сообщение Kosmora");
+  await editor.fill("Восстанови подтверждение без повтора запроса");
+  const receipt = page.waitForResponse((r) => r.url().includes("/api/v1/chat-send-receipts/"));
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  expect((await receipt).status()).toBe(200);
+  await expect(page.getByRole("status")).toHaveText(/Ответ получен/);
+  await expect(editor).toHaveValue("");
+  await expect(page.locator(".message.user")).toHaveCount(1);
+  await expect(page.locator(".message.assistant")).toHaveCount(1);
+  expect(sends).toBe(1);
+});
+
+test("never restores or persists a confidential chat draft in browser storage", async ({
+  page,
+  request
+}) => {
+  const created = await request.post("/api/v1/chats", {
+    data: { initial_message: "Конфиденциальный чат", client_message_id: crypto.randomUUID() }
+  });
+  expect(created.status()).toBe(201);
+  const result = (await created.json()) as { chat: { id: string }; stream_url: string };
+  await request.get(result.stream_url);
+  expect(
+    (
+      await request.patch("/api/v1/chats/" + result.chat.id, { data: { confidential: true } })
+    ).status()
+  ).toBe(200);
+  const key = "cosmora:composer-draft:chat:" + result.chat.id;
+  await page.addInitScript(
+    (draftKey) => localStorage.setItem(draftKey, "Old unprotected text"),
+    key
+  );
+  await page.goto("/?chat=" + result.chat.id);
+  const editor = page.getByLabel("Сообщение Kosmora");
+  await expect(editor).toBeEnabled();
+  await expect(editor).toHaveValue("");
+  await editor.fill("Text available only within the current tab");
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await expect
+    .poll(() => page.evaluate((draftKey) => localStorage.getItem(draftKey), key))
+    .toBeNull();
+  await expect(editor).toHaveValue("Text available only within the current tab");
 });

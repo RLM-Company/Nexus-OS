@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { drizzle, type RemoteCallback, type SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import { migrate, type ProxyMigrator } from "drizzle-orm/sqlite-proxy/migrator";
 import * as schema from "./schema.js";
 import { upgradeAccountTaskDecomposition } from "./account-profile-upgrade.js";
@@ -90,6 +91,60 @@ export const assertDocumentLibraryUpgradeReady = (sqlite: DatabaseSync): void =>
       "SQLITE_LIBRARY_0025_UPGRADE_REQUIRED: stop API; back up; run scripts/retrofit-document-library.mjs offline"
     );
 };
+// The published service preview used the timestamp now assigned to the chat fork.
+function reconcileServicePreviewMigration(sqlite: DatabaseSync, folder: string): void {
+  const forkTimestamp = 1795939200003;
+  const serviceTimestamp = 1795939200004;
+  const serviceHash = "deb86c1df0d97ff2112cb27e875e2f6cb43d6c871ebef6da726ea12d63ab57f8";
+  const forkHash = "b092a50d79282bcaafb8680328c76bd3a7213e55dac36b9071a6c2a6d59154c0";
+  if (
+    !sqlite
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='__drizzle_migrations' AND type='table'")
+      .get()
+  )
+    return;
+  const last = sqlite.prepare(
+    "SELECT rowid,hash,created_at FROM __drizzle_migrations ORDER BY created_at DESC,rowid DESC LIMIT 1"
+  );
+  const previewEntry = () => {
+    const row = last.get();
+    return row?.hash === serviceHash && row.created_at === forkTimestamp ? row.rowid : undefined;
+  };
+  if (previewEntry() === undefined) return;
+  const migrations = readMigrationFiles({ migrationsFolder: folder });
+  const fork = migrations.find(
+    (entry) => entry.folderMillis === forkTimestamp && entry.hash === forkHash
+  );
+  const service = migrations.find(
+    (entry) => entry.folderMillis === serviceTimestamp && entry.hash === serviceHash
+  );
+  if (!fork || !service) return;
+
+  sqlite.exec("BEGIN IMMEDIATE");
+  try {
+    const rowid = previewEntry();
+    if (rowid !== undefined) {
+      const installed = sqlite
+        .prepare(
+          `SELECT name FROM sqlite_schema WHERE name IN
+         ('kosmora_service_write_operations','kosmora_service_write_operations_journal','kosmora_mcp_connection_state')`
+        )
+        .all();
+      if (installed.length !== 3) throw Error("SQLITE_SERVICE_PREVIEW_SCHEMA_INCOMPLETE");
+      // Rebuild chat branches with the canonical fork SQL. The service tables keep their rows.
+      for (const statement of fork.sql) sqlite.exec(statement);
+      sqlite.prepare("UPDATE __drizzle_migrations SET hash=? WHERE rowid=?").run(fork.hash, rowid);
+      sqlite
+        .prepare("INSERT INTO __drizzle_migrations(hash,created_at) VALUES(?,?)")
+        .run(service.hash, service.folderMillis);
+    }
+    sqlite.exec("COMMIT");
+  } catch (error) {
+    sqlite.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export const runMigrations = (
   database: Pick<DatabaseHandle, "db" | "sqlite">,
   folder = migrationsFolder
@@ -129,6 +184,7 @@ export const runMigrations = (
       "SQLITE_RETAINED_USAGE_SCHEMA_UPGRADE_REQUIRED: offline schema recovery needed before startup"
     );
   assertDocumentLibraryUpgradeReady(database.sqlite);
+  reconcileServicePreviewMigration(database.sqlite, folder);
   return migrate(database.db, applyQueries, { migrationsFolder: folder }).then(() => {
     if (folder === migrationsFolder) upgradeAccountTaskDecomposition(database.sqlite);
   });
@@ -147,6 +203,7 @@ export * from "./manager-demo-store.js";
 export * from "./manager-work-store.js";
 export * from "./stars-mission-store.js";
 export * from "./stars-org-store.js";
+export * from "./meeting-store.js";
 export * from "./pattern-library-store.js";
 export * from "./policy-store.js";
 export * from "./project-store.js";

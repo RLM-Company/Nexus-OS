@@ -201,3 +201,30 @@ test("cancelled deep run can be retried explicitly", async ({ page, request }) =
     .poll(() => answers.filter((item) => (item as { id?: string }).id === sourceId).length)
     .toBe(1);
 });
+
+test("shows confirmed source refusals without an uncertain attempt", async ({ page, request }) => {
+  const { id, path } = await project(request);
+  const sourceId = randomUUID();
+  const library = await open(page, id, path, () => [failedAnswer(sourceId)]);
+  const retry = library.getByRole("button", { name: "Повторить анализ", exact: true });
+  for (const [status, code] of [
+    [422, "INVALID_SOURCES"],
+    [409, "SOURCE_EXCLUDED"]
+  ] as const) {
+    await page.route(
+      `**${path}/answers/${sourceId}/retry`,
+      (route) => route.fulfill({ status, json: { error: { code } } }),
+      { times: 1 }
+    );
+    await retry.click();
+    await expect(
+      library.getByText("Повтор не запущен. Часть исходных файлов недоступна.")
+    ).toBeVisible();
+    await expect(library.getByText(/Исход запроса неизвестен/)).toHaveCount(0);
+    await page.reload();
+    await expect(retry).toBeEnabled();
+    await expect(library.getByRole("button", { name: "Сверить и повторить анализ" })).toHaveCount(
+      0
+    );
+  }
+});

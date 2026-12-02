@@ -50,6 +50,7 @@ describe("ManagerBackgroundRunCoordinator", () => {
   });
 
   it("executes a queued Manager run without any SSE consumer", async () => {
+    const dispatch = vi.spyOn(MockProviderAdapter.prototype, "stream");
     const accepted = store.createProject(
       "Выполни задачу даже если вкладка не открывала поток",
       "background-without-sse-1"
@@ -59,6 +60,10 @@ describe("ManagerBackgroundRunCoordinator", () => {
       timeout: 3_000
     });
 
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    const request = dispatch.mock.calls[0]?.[0];
+    expect(request?.task_type).toBe("project_chat");
+    expect(request?.messages[0]?.content).toContain("Качество текста:");
     expect(store.getAssistantMessage(accepted.run.id)).toMatchObject({
       status: "completed",
       error_code: null

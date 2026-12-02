@@ -79,6 +79,9 @@ const fieldInput = Type.Object(
   { additionalProperties: false }
 );
 
+const safeEvidenceText = (value: string) =>
+  value.replace(/[\r\n]/gu, " ").replace(/[\\`*_{}[\]<>]/gu, "\\$&");
+
 export function buildBusinessWorkFiles(work: ManagerWork): ManagerWorkFiles {
   const { request } = work;
   const output = request.output_contract;
@@ -87,14 +90,59 @@ export function buildBusinessWorkFiles(work: ManagerWork): ManagerWorkFiles {
     const input = JSON.parse(inputText) as Parameters<typeof compareSupplierOffers>[0];
     const rules = work.correction_rules ?? [];
     const ruleResult = resolveSupplierRules(rules);
+    const documents = work.supplier_handoff?.documents;
     const result = compareSupplierOffers(input, {
       separateDelivery: ruleResult.applied_rule_versions.some(
         (rule) => rule.effect === "delivery_separate_line"
-      )
+      ),
+      includeSourceDate: documents?.fields.some((field) => field.field === "дата") ?? false
     });
+    const documentSection = documents
+      ? "\n## Происхождение значений\n\n" +
+        (documents.analysis
+          ? `Сохранённый анализ ${documents.analysis.id} · версия ${documents.analysis.version} · ` +
+            `SHA-256 списка ${documents.analysis.sources_sha256} · партий ${documents.analysis.batches}, ` +
+            `фрагментов ${documents.analysis.analyzed_chunks}, переиспользовано ${documents.analysis.reused_chunks}.\n\n`
+          : "") +
+        documents.sources
+          .flatMap((source) => [
+            "- " +
+              safeEvidenceText(source.name) +
+              " · " +
+              source.version +
+              " · SHA-256 " +
+              source.sha256 +
+              " · " +
+              source.bytes +
+              " байт" +
+              (source.coverage?.analyzed_chunks !== undefined
+                ? ` · фрагментов ${source.coverage.analyzed_chunks} из ${source.coverage.chunks}` +
+                  (source.coverage.pages !== null
+                    ? `, страниц ${source.coverage.analyzed_pages ?? 0} из ${source.coverage.pages}`
+                    : "")
+                : ""),
+            ...documents.fields
+              .filter((field) => field.source_id === source.id)
+              .map(
+                (field) =>
+                  "  - " +
+                  safeEvidenceText(
+                    field.location +
+                      " · " +
+                      field.field +
+                      " · " +
+                      (field.value || "—") +
+                      " · " +
+                      (field.reason ?? "Подтверждено по оригиналу")
+                  )
+              )
+          ])
+          .join("\n") +
+        "\n"
+      : "";
     const files = [
       { name: "supplier-comparison.csv", content: result.csv },
-      { name: "supplier-comparison.md", content: result.markdown }
+      { name: "supplier-comparison.md", content: result.markdown + documentSection }
     ];
     if (work.supplier_handoff || work.supplier_clarification || rules.length > 0) {
       const disputes: SupplierWorkEvidence["disputes"] = [];
@@ -116,10 +164,38 @@ export function buildBusinessWorkFiles(work: ManagerWork): ManagerWorkFiles {
             reason: "Дополнительные расходы: " + row.additionalCostsStatus
           });
       }
+      if (documents && new Set(result.rows.map((row) => row.currency)).size > 1)
+        for (const row of result.rows)
+          disputes.push({
+            supplier: row.supplier,
+            item_id: null,
+            reason: "Разные валюты. Пересчёт и общий рейтинг не выполнялись.",
+            reason_code: "different_currency"
+          });
+      const calculations: SupplierWorkEvidence["calculations"] = documents
+        ? result.rows.flatMap((row) =>
+            row.lines.flatMap((line) =>
+              line.offeredQuantity === null || line.unitPrice === null
+                ? []
+                : [
+                    {
+                      kind: "calculated",
+                      supplier: row.supplier,
+                      item_id: line.itemId,
+                      currency: row.currency,
+                      quantity: line.offeredQuantity,
+                      unit_price: line.unitPrice,
+                      csv_column: "Известная сумма"
+                    }
+                  ]
+            )
+          )
+        : undefined;
       const evidence: SupplierWorkEvidence = {
         format: "kosmora.supplier-comparison-evidence.v1",
         input_sha256: createHash("sha256").update(inputText).digest("hex"),
         source_files: work.supplier_handoff?.inputs ?? [],
+        ...(work.supplier_handoff?.documents ? { documents: work.supplier_handoff.documents } : {}),
         applied_rule_versions: ruleResult.applied_rule_versions.flatMap((applied) => {
           const rule = rules.find((item) => item.id === applied.id);
           return rule ? [{ ...applied, name: rule.name }] : [];
@@ -136,7 +212,8 @@ export function buildBusinessWorkFiles(work: ManagerWork): ManagerWorkFiles {
           "Сопоставлены комплектация, единицы и цены по точному коду позиции.",
           "Проверены известные расходы и сроки. Пропуски отмечены отдельно."
         ],
-        disputes
+        disputes,
+        ...(calculations ? { calculations } : {})
       };
       files.push(
         { name: "supplier-input.json", content: inputText },

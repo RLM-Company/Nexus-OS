@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CreateManagerWork, ProjectMemoryInput } from "@cosmora/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ManagerWorkStore, openDatabase, ProjectStore, runMigrations } from "../src/index.js";
 
 const request: CreateManagerWork = {
@@ -262,6 +262,66 @@ describe("project memory and durable work records", () => {
       rmSync(directory, { recursive: true });
     }
   });
+  it("does not overwrite a concurrent stop or advance and continues recovering untouched work", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "kosmora-work-recovery-race-"));
+    const path = join(directory, "work.sqlite");
+    const f = await setup(path);
+    const other = openDatabase(path);
+    try {
+      const store = new ManagerWorkStore(other.sqlite);
+      const running = (project: string, owner: string, id: string) =>
+        f.store.claim(
+          f.store.create(project, owner, owner, { ...request, client_request_id: id })!
+        )!;
+      const stopped = running(f.a.id, "owner-a", "stop-race");
+      const advanced = running(f.b.id, "owner-a", "advance-race");
+      const untouched = running(f.c.id, "owner-b", "untouched");
+      const actualPrepare = f.db.sqlite.prepare.bind(f.db.sqlite);
+      let snapshotRead = false;
+      const spy = vi.spyOn(f.db.sqlite, "prepare").mockImplementation((sql) => {
+        const statement = actualPrepare(sql);
+        if (
+          !snapshotRead &&
+          sql.includes("FROM manager_work WHERE json_extract(state_json, '$.status') = 'running'")
+        ) {
+          const all = statement.all.bind(statement);
+          vi.spyOn(statement, "all").mockImplementation(() => {
+            const snapshot = all();
+            snapshotRead = true;
+            store.save({ ...stopped, status: "cancelled" });
+            store.save({ ...advanced, inflight_run_id: "advanced-after-snapshot" });
+            return snapshot;
+          });
+        }
+        return statement;
+      });
+      try {
+        expect(f.store.recover()).toBe(1);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(snapshotRead).toBe(true);
+      expect(f.store.get(stopped.id, "owner-a")).toMatchObject({
+        status: "cancelled",
+        version: stopped.version + 1
+      });
+      expect(f.store.get(advanced.id, "owner-a")).toMatchObject({
+        status: "running",
+        inflight_run_id: "advanced-after-snapshot",
+        version: advanced.version + 1
+      });
+      expect(f.store.get(untouched.id, "owner-b")).toMatchObject({
+        status: "paused",
+        version: untouched.version + 1
+      });
+      expect(f.store.pending()).toEqual([]);
+    } finally {
+      other.close();
+      f.db.close();
+      rmSync(directory, { recursive: true });
+    }
+  });
+
   it.each(["bytes", "hash", "content", "project", "unpublished", "missing"] as const)(
     "does not finish a crashed publication with %s damage or block another valid recovery",
     async (damage) => {

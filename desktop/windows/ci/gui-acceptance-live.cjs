@@ -4,7 +4,7 @@
 // freshly installed packaged Kosmora client to a real https origin WITHOUT
 // credentials and asserts the honest unauthenticated state (/login redirect,
 // origin persisted, no crash). The origin comes from the KOSMORA_LIVE_ORIGIN
-// CI secret and is never written to disk. The workflow step must set the
+// CI secret and is never written to the public log or report. The workflow step must set the
 // remote-origin env gate KOSMORA_GUI_ACCEPTANCE_ALLOW_REMOTE_ORIGIN=1; the
 // packaged app independently re-validates both opt-ins and refuses a loopback
 // origin. Exclusive to disposable GitHub-hosted Windows runners - never a
@@ -14,7 +14,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { assertGuiAcceptanceEnvironment } = require("../gui-acceptance.cjs");
+const { assertGuiAcceptanceEnvironment, sanitizeLiveReport } = require("../gui-acceptance.cjs");
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
@@ -47,32 +47,20 @@ function runProcess(exePath, args, env, timeoutMs = 150000) {
   return new Promise((resolve, reject) => {
     const child = spawn(exePath, args, {
       env: { ...process.env, ...env },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: "ignore",
       windowsHide: true
     });
-    let stdout = "";
-    let stderr = "";
     const timer = setTimeout(() => {
       child.kill();
-      reject(
-        new Error(
-          `Timed out waiting for ${path.basename(exePath)} (${args.join(" ")}): ${stderr.slice(-4000)} ${stdout.slice(-1000)}`
-        )
-      );
+      reject(new Error("PROCESS_TIMEOUT"));
     }, timeoutMs);
-    child.stdout?.on("data", (chunk) => {
-      stdout = (stdout + chunk.toString("utf8")).slice(-64000);
-    });
-    child.stderr?.on("data", (chunk) => {
-      stderr = (stderr + chunk.toString("utf8")).slice(-64000);
-    });
-    child.once("error", (err) => {
+    child.once("error", () => {
       clearTimeout(timer);
-      reject(err);
+      reject(new Error("PROCESS_START_FAILED"));
     });
     child.once("exit", (code) => {
       clearTimeout(timer);
-      resolve({ code, stdout, stderr });
+      resolve(code);
     });
   });
 }
@@ -127,39 +115,42 @@ async function runPackagedLiveSmoke({
     "utf8"
   );
 
+  let processExitCode = null;
+  let code = "REPORT_UNAVAILABLE";
   try {
-    const proc = await runProcess(resolvedApp, ["--cosmora-gui-acceptance"], {
-      COSMORA_GUI_ACCEPTANCE_CONFIG: configPath,
-      COSMORA_GUI_ACCEPTANCE_OUTPUT: outputPath
-    });
-    if (proc.code !== 0) {
-      throw new Error(
-        `Live acceptance smoke exited with code ${proc.code}: ${proc.stderr.slice(-4000)}`
-      );
+    try {
+      processExitCode = await runProcess(resolvedApp, ["--cosmora-gui-acceptance"], {
+        COSMORA_GUI_ACCEPTANCE_CONFIG: configPath,
+        COSMORA_GUI_ACCEPTANCE_OUTPUT: outputPath
+      });
+    } catch (error) {
+      code = error.message === "PROCESS_TIMEOUT" ? "PROCESS_TIMEOUT" : "PROCESS_START_FAILED";
     }
-    const report = JSON.parse(fs.readFileSync(outputPath, "utf8"));
-    if (report?.ok !== true || report.phase !== "live-smoke") {
-      throw new Error(`Unexpected live smoke report: ${JSON.stringify(report).slice(0, 2000)}`);
+    let raw;
+    try {
+      raw = JSON.parse(fs.readFileSync(outputPath, "utf8"));
+    } catch {
+      // The process may fail before writing its first checkpoint.
     }
-    if (report.savedOrigin !== liveOrigin || report.landedOnLogin !== true) {
-      throw new Error(
-        `Live smoke did not land on the live origin's login: ${JSON.stringify(report).slice(0, 2000)}`
+    const report = sanitizeLiveReport(raw);
+    if (processExitCode !== 0 || !report.ok) {
+      report.ok = false;
+      const failure = report.events.findLast(
+        (event) => event.code && event.code !== "LOGIN_TIMEOUT"
       );
+      code =
+        failure?.code ??
+        report.events.findLast((event) => event.code)?.code ??
+        (raw ? "SMOKE_UNCONFIRMED" : code);
+      report.code = code;
+      report.processExitCode = processExitCode;
     }
     fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
+    if (!report.ok)
+      throw new Error(
+        `Live acceptance smoke failed: ${code}; stages: ${JSON.stringify(report.events)}`
+      );
     return report;
-  } catch (error) {
-    let checkpoint = null;
-    try {
-      checkpoint = JSON.parse(fs.readFileSync(outputPath, "utf8"));
-    } catch {
-      checkpoint = null;
-    }
-    const message = error instanceof Error ? error.message : String(error);
-    fs.writeFileSync(reportPath, JSON.stringify({ ok: false, message, checkpoint }, null, 2));
-    throw new Error(`${message}; live smoke checkpoint: ${JSON.stringify(checkpoint)}`, {
-      cause: error
-    });
   } finally {
     fs.rmSync(configPath, { force: true });
     fs.rmSync(outputPath, { force: true });
@@ -181,10 +172,8 @@ if (require.main === module) {
       workRoot,
       origin: process.env.KOSMORA_LIVE_ORIGIN
     })
-      .then((report) => {
-        process.stdout.write(
-          `Live acceptance smoke OK: landed on login of ${report.savedOrigin}\n`
-        );
+      .then(() => {
+        process.stdout.write("Live acceptance smoke OK: login confirmed and origin persisted\n");
       })
       .catch((error) => {
         console.error(error instanceof Error ? error.stack || error.message : error);

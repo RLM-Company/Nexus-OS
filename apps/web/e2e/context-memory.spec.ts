@@ -83,6 +83,53 @@ async function open(page: Page, id: string, title: string) {
   return memory;
 }
 
+test("memory OFF survives reload and excludes a previously enabled source from the next run", async ({
+  page,
+  request
+}) => {
+  const source = await chat(request, "Синтетический ориентир памяти 00123");
+  const target = await chat(request, "Проверка выключенной памяти");
+  const base = api + "/api/v1/memory/targets/chat/" + target.id;
+  expect(
+    (
+      await request.put(base + "/settings", {
+        data: {
+          enabled: true,
+          use_personal: false,
+          source_chat_ids: [source.id],
+          project_ids: [],
+          expected_version: 0
+        }
+      })
+    ).status()
+  ).toBe(200);
+  const memory = await open(page, target.id, target.title);
+  const enabled = memory.getByLabel("Использовать общую память", { exact: true });
+  await expect(enabled).toBeChecked();
+  await enabled.uncheck();
+  await memory.getByRole("button", { name: "Сохранить доступ к памяти", exact: true }).click();
+  await expect
+    .poll(
+      async () =>
+        ((await (await request.get(base + "/settings")).json()) as { enabled: boolean }).enabled
+    )
+    .toBe(false);
+  await open(page, target.id, target.title);
+  await expect(enabled).not.toBeChecked();
+  const accepted = await request.post(api + "/api/v1/chats/" + target.id + "/messages", {
+    data: { content: "Повтори ориентир, если он доступен.", client_message_id: randomUUID() }
+  });
+  expect(accepted.status()).toBe(202);
+  const run = (await accepted.json()) as { run_id: string; stream_url: string };
+  expect(await (await request.get(api + run.stream_url)).text()).toContain("event: run.completed");
+  const usage = (await (await request.get(base + "/usage")).json()) as MemoryUsagePage;
+  expect(
+    usage.items
+      .filter(({ run_id }) => run_id === run.run_id)
+      .flatMap(({ snapshot }) => snapshot.sources)
+  ).toEqual([]);
+});
+
 test("selects cross-chat sources, saves profile facts, previews and reads original evidence", async ({
   page,
   request

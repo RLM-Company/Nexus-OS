@@ -19,6 +19,7 @@ import type {
 export interface ConnectorTransport {
   /** The transport may commit its receipt in the same database transaction as the effect. */
   mayCompleteInTransaction?: boolean;
+  requiresConfirmation?: boolean;
   execute(input: unknown, context: ToolExecutionContext): Promise<unknown>;
 }
 
@@ -111,6 +112,7 @@ export class ConnectorRegistry {
       const tool: GuardedTool<unknown, unknown> = {
         id: entry.toolId,
         ...(transport.mayCompleteInTransaction ? { mayCompleteInTransaction: true } : {}),
+        ...(transport.requiresConfirmation ? { requiresConfirmation: true } : {}),
         resolveCapabilities: () => entry.operation.capability_ids,
         execute: (input, context) => transport.execute(input, context)
       };

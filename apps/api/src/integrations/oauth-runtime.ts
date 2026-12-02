@@ -14,6 +14,7 @@ import {
   configuredOAuthProviders,
   exchangeOAuth,
   serviceProvider,
+  serviceWriteScope,
   type OAuthProvider
 } from "./oauth-providers.js";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -24,6 +25,7 @@ type Pending = {
   session: string;
   proof: string;
   verifier: string;
+  write: boolean;
   until: number;
 };
 
@@ -32,6 +34,7 @@ export class ServiceAccounts {
   private readonly refreshes = new Map<string, Promise<string>>();
   private readonly finishing = new Map<string, Promise<void>>();
   private readonly blocked = new Set<string>();
+  private readonly writes = new Map<string, Set<Promise<Response>>>();
   private guard: (scope: Scope) => boolean = () => true;
   constructor(
     readonly store: ServiceAccountStore,
@@ -51,6 +54,8 @@ export class ServiceAccounts {
     return {
       oauth_available: this.available(scope.service),
       managed: Boolean(row),
+      write_available: this.available(scope.service) && Boolean(serviceWriteScope(scope.service)),
+      write_enabled: this.writeEnabled(scope),
       state: row?.status ?? "disconnected",
       can_disconnect: Boolean(row?.connection_id),
       chat_enabled: row?.chat_enabled === 1
@@ -60,13 +65,74 @@ export class ServiceAccounts {
     if (this.blocked.has(scope.ownerId) || !this.guard(scope)) throw Error("OWNER_DATA_FENCED");
     this.store.epoch(scope.ownerId);
   }
-  begin(identity: IdentityContext, projectId: string, service: ServiceId) {
+  writeEnabled(scope: Scope) {
+    const required = serviceWriteScope(scope.service);
+    const row = this.store.row(scope);
+    if (!required || !row?.grant_ciphertext) return false;
+    try {
+      return this.store.grant(this.store.context(scope)).grant.scope.includes(required);
+    } catch {
+      return false;
+    }
+  }
+  writeContext(scope: Scope) {
+    this.active(scope);
+    const context = this.store.context(scope);
+    this.assertWrite(context);
+    return context;
+  }
+  private assertWrite(context: GrantContext) {
+    this.active(context);
+    const required = serviceWriteScope(context.service);
+    if (!required || !this.store.grant(context).grant.scope.includes(required))
+      throw Error("SERVICE_WRITE_SCOPE_REQUIRED");
+  }
+  async requestWriteResource(
+    context: GrantContext,
+    url: URL,
+    init: RequestInit,
+    beforeDispatch?: () => void
+  ) {
+    this.assertWrite(context);
+    const token = await this.token(context);
+    this.assertWrite(context);
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    beforeDispatch?.();
+    const job = this.request(url, {
+      ...init,
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000)
+    });
+    const mutation = init.method === "POST" || init.method === "PATCH";
+    const pending = this.writes.get(context.ownerId) ?? new Set<Promise<Response>>();
+    if (mutation) {
+      this.writes.set(context.ownerId, pending);
+      pending.add(job);
+    }
+    try {
+      const response = await job;
+      if (response.status === 401) this.store.requireReconnect(context);
+      return response;
+    } finally {
+      if (mutation) {
+        pending.delete(job);
+        if (!pending.size) this.writes.delete(context.ownerId);
+      }
+    }
+  }
+  assertWriteContext(context: GrantContext) {
+    this.assertWrite(context);
+  }
+  begin(identity: IdentityContext, projectId: string, service: ServiceId, write = false) {
     const scope = { ownerId: identity.owner_id, projectId, service };
     this.active(scope);
     if (this.finishing.has([identity.owner_id, projectId, service].join(":")))
       throw Error("SERVICE_OAUTH_BUSY");
     const provider = this.providers.find((item) => item.id === serviceProvider(service));
-    if (!provider) throw Error("SERVICE_OAUTH_UNAVAILABLE");
+    if (!provider || (write && !serviceWriteScope(service)))
+      throw Error("SERVICE_OAUTH_UNAVAILABLE");
     for (const [key, item] of this.pending)
       if (
         item.until <= this.now() ||
@@ -86,10 +152,11 @@ export class ServiceAccounts {
       session: hash(identity.session_id),
       proof: hash(proof),
       verifier,
+      write,
       until: this.now() + 600_000
     });
     return {
-      authorization_url: authorizationUrl(provider, service, state, verifier),
+      authorization_url: authorizationUrl(provider, service, state, verifier, write),
       state,
       proof,
       expires_at: this.now() + 600_000
@@ -157,7 +224,9 @@ export class ServiceAccounts {
         item.ticket.service,
         { code: input.code!, verifier: item.verifier },
         this.request,
-        this.now
+        this.now,
+        undefined,
+        item.write
       );
       this.active(item.ticket);
       this.store.assertTicket(item.ticket);
@@ -255,7 +324,11 @@ export class ServiceAccounts {
     this.blocked.add(owner);
     for (const [key, item] of this.pending)
       if (item.ticket.ownerId === owner) this.pending.delete(key);
-    await Promise.allSettled([...this.finishing.values(), ...this.refreshes.values()]);
+    await Promise.allSettled([
+      ...this.finishing.values(),
+      ...this.refreshes.values(),
+      ...(this.writes.get(owner) ?? [])
+    ]);
   }
   resume(owner: string) {
     this.blocked.delete(owner);

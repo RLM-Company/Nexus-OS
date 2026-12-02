@@ -25,7 +25,7 @@ import { ModelPicker, SystemMessage } from "./ui/kosmora-controls";
 import { CanvasEditor } from "./canvas-editor/canvas-editor";
 import canvasChat from "./canvas-editor/canvas-chat.module.css";
 import { ChatHistoryActions } from "./chat-history-actions";
-import { ChatBranches, ChatBranchButton } from "./chat-branches";
+import { ChatBranches, ChatBranchButton, ChatForkButton } from "./chat-branches";
 import { useChatNavigation, ChatContextPanel, ChatToCanvas } from "./chat-workspace";
 import { ChatItemMenu } from "./chat-item-menu";
 import { CreateProjectDialog } from "./create-project-dialog";
@@ -40,6 +40,7 @@ import { QuickSwitcher } from "./quick-switcher";
 import { pinsFirst } from "./pinned-navigation";
 import {
   DRAFT_LIMITS,
+  browserComposerDraftKey,
   captureComposerDraft,
   clearComposerDraft,
   clearComposerDraftIfUnchanged,
@@ -47,9 +48,11 @@ import {
 } from "./composer-draft-storage";
 import { restoredRunState, type TerminalRunObservation } from "./restored-run-state";
 import { recoverableRunDraft } from "./recoverable-run-draft";
+import { createChatStreamReplay } from "./chat-stream-replay";
 import { useLiveComposerText } from "./use-live-composer-text";
 import {
   chatSendRetryKey,
+  chatSendReceiptUrl,
   clearChatSendRetry,
   clearNewChatRetry,
   readChatSendRetry,
@@ -64,7 +67,9 @@ import {
 import { ProjectContextPanel } from "./project-context-panel";
 import { ProjectContextPreview } from "./project-context-preview";
 import { ManagerWorkPanel } from "./manager-work-panel";
+import { ChatWorkProgress } from "./chat-work-progress";
 import { canStartSupplierWork, SupplierWorkHandoff } from "./supplier-work-handoff";
+import { purgeLegacySupplierHandoffs } from "./supplier-office-draft";
 import { useExecutionGate } from "./use-execution-gate";
 import { useLocalVaultContext } from "./use-local-vault";
 import { WorkspaceIcon } from "./workspace-icons";
@@ -257,6 +262,16 @@ const replaceConsoleRoute = (
   const workId = currentParams.get("work");
   if (projectId && view === "plan" && currentParams.get("project") === projectId && workId)
     route += `&work=${encodeURIComponent(workId)}`;
+  const workProject = currentParams.get("work_project");
+  if (
+    generalChatId &&
+    currentParams.get("chat") === generalChatId &&
+    messageId &&
+    workId &&
+    workProject
+  ) {
+    route += `&work=${encodeURIComponent(workId)}&work_project=${encodeURIComponent(workProject)}`;
+  }
   if (currentParams.get("context_preview") === "1")
     route += `${route.includes("?") ? "&" : "?"}context_preview=1`;
   window.history.replaceState(window.history.state, "", route);
@@ -395,6 +410,12 @@ const safeApiErrorMessage = (status: number): string => {
   return "Не удалось выполнить запрос. Проверьте данные и повторите попытку.";
 };
 
+class ConsoleApiError extends Error {
+  constructor(readonly status: number) {
+    super(safeApiErrorMessage(status));
+  }
+}
+
 const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
   const headers = new Headers(init?.headers);
   if (init?.body !== undefined && init.body !== null && !headers.has("content-type")) {
@@ -404,7 +425,7 @@ const api = async <T,>(url: string, init?: RequestInit): Promise<T> => {
     ...init,
     headers
   });
-  if (!response.ok) throw new Error(safeApiErrorMessage(response.status));
+  if (!response.ok) throw new ConsoleApiError(response.status);
   return (await response.json()) as T;
 };
 
@@ -572,6 +593,7 @@ export default function Home() {
   const [draftActions, setDraftActions] = useState(
     () => new Map<string, KosmoraComposerActionsValue>()
   );
+  const [draftOwnerScope, setDraftOwnerScope] = useState<string | null | undefined>(undefined);
   const [draftStorageReadyKey, setDraftStorageReadyKey] = useState<string | null>(null);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [draftRecoveryNotice, setDraftRecoveryNotice] = useState<string | null>(null);
@@ -672,6 +694,10 @@ export default function Home() {
   const composerDraftKey = pendingProjectId
     ? `${COMPOSER_DRAFT_STORAGE_PREFIX}project-new-chat:${pendingProjectId}`
     : composerDraftStorageKey(activeProject?.id ?? selectedProjectRef.current, activeLocalChatId);
+  const accountDraftKey = browserComposerDraftKey(composerDraftKey, draftOwnerScope ?? null);
+  const privateChatDraft = activeLocalChat?.confidential === true;
+  const browserDraftKey =
+    privateChatDraft || (activeLocalChatId && !activeLocalChat) ? null : accountDraftKey;
   const taskPlan = useChatTaskPlan(
     activeProject?.id ?? null,
     projectView === "chat" && surface === "manager"
@@ -693,11 +719,15 @@ export default function Home() {
         : next;
     });
   };
-  const chatAttachments = useChatAttachments(`${composerDraftKey}:${viewEpochRef.current}`);
+  // No confirmed browser owner is a usable in-memory scope, not a pending lookup.
+  const attachmentOwner = draftOwnerScope === undefined ? "pending" : (draftOwnerScope ?? "memory");
+  const attachmentScope = `${composerDraftKey}:${attachmentOwner}:${privateChatDraft}:${viewEpochRef.current}`;
+  const chatAttachments = useChatAttachments(attachmentScope);
   const pendingComposeRef = useRef<{
     prompt: string;
     files: ChatAttachment[];
     epoch: number;
+    ownerScope: typeof draftOwnerScope;
   } | null>(null);
   const acceptedDraftRef = useRef<{
     key: string;
@@ -707,11 +737,11 @@ export default function Home() {
   } | null>(null);
   const pendingComposerFocusRef = useRef(false);
   const draftRecoveryKeyRef = useRef<string | null>(null);
-  const attachmentScope = `${composerDraftKey}:${viewEpochRef.current}`;
   const draftEpoch = viewEpochRef.current;
   const saveBrowserDraft = useBrowserComposerDraft(() => {
     if (
       desktopDraftBridge(window) ||
+      !browserDraftKey ||
       draftStorageReadyKey !== attachmentScope ||
       viewEpochRef.current !== draftEpoch
     )
@@ -725,7 +755,7 @@ export default function Home() {
     )
       return null;
     return {
-      key: composerDraftKey,
+      key: browserDraftKey,
       text: latest.text,
       revision: latest.revision,
       files: chatAttachments.snapshotFiles(),
@@ -798,13 +828,34 @@ export default function Home() {
         cancelled = true;
       };
     }
+    if (draftOwnerScope === undefined || (activeLocalChatId && !activeLocalChat)) return;
+    if (!browserDraftKey) {
+      setDraft("");
+      chatAttachments.replace([]);
+      setDraftRecoveryNotice(null);
+      setDraftNotice(
+        privateChatDraft
+          ? "Черновик конфиденциального чата хранится только в этой вкладке."
+          : "Черновик не сохранится без подтверждённого профиля."
+      );
+      if (privateChatDraft && accountDraftKey) {
+        try {
+          clearComposerDraft(window.localStorage, accountDraftKey);
+        } catch {
+          /* Browser policy may block storage. */
+        }
+      }
+      setDraftStorageReadyKey(attachmentScope);
+      return;
+    }
+    setDraftNotice(null);
     try {
-      const saved = readComposerDraft(window.localStorage, composerDraftKey);
+      const saved = readComposerDraft(window.localStorage, browserDraftKey);
       setDraft(saved.text);
       chatAttachments.replace(saved.files);
       if ("actions" in saved && saved.actions) updateDraftActions(composerDraftKey, saved.actions);
-      const sameScope = draftRecoveryKeyRef.current === composerDraftKey;
-      draftRecoveryKeyRef.current = composerDraftKey;
+      const sameScope = draftRecoveryKeyRef.current === browserDraftKey;
+      draftRecoveryKeyRef.current = browserDraftKey;
       // Strict-mode remount/reconciliation must not erase a recovery warning after
       // the available text has already been saved without the damaged materials.
       setDraftRecoveryNotice((current) => saved.notice ?? (sameScope ? current : null));
@@ -812,7 +863,7 @@ export default function Home() {
       setDraftRecoveryNotice("Сохранение черновика в этом браузере недоступно.");
     }
     setDraftStorageReadyKey(attachmentScope);
-  }, [attachmentScope]);
+  }, [attachmentScope, browserDraftKey]);
   useLocalVaultContext(
     initialRouteReady &&
       !loading &&
@@ -827,8 +878,10 @@ export default function Home() {
     const pending = pendingComposeRef.current;
     if (
       !pending ||
+      pending.epoch !== draftEpoch ||
       pending.epoch !== viewEpochRef.current ||
-      attachmentScope !== `${composerDraftKey}:${pending.epoch}` ||
+      pending.ownerScope !== draftOwnerScope ||
+      composerDraftKey !== composerDraftStorageKey(null, null) ||
       draftStorageReadyKey !== attachmentScope
     )
       return;
@@ -837,7 +890,14 @@ export default function Home() {
     chatAttachments.replace(pending.files);
     pendingComposerFocusRef.current = true;
     // Consume only after the new chat scope and its draft hydration have settled.
-  }, [attachmentScope, chatAttachments, composerDraftKey, draftStorageReadyKey]);
+  }, [
+    attachmentScope,
+    chatAttachments,
+    composerDraftKey,
+    draftEpoch,
+    draftOwnerScope,
+    draftStorageReadyKey
+  ]);
 
   useEffect(() => {
     if (
@@ -989,13 +1049,40 @@ export default function Home() {
     setLocalChatsHydrated(true);
   }, []);
 
+  const draftScopeRequestRef = useRef(0);
   const reloadShellData = useCallback(async (): Promise<void> => {
+    const scopeRequest = ++draftScopeRequestRef.current;
     setLoading(true);
     setError(null);
+    try {
+      purgeLegacySupplierHandoffs(window.sessionStorage);
+    } catch {
+      // The browser can deny local draft storage.
+    }
     try {
       await Promise.all([
         loadProjects(),
         loadGeneralChats(),
+        // The Windows bridge owns its draft identity. A browser scope changing
+        // while its IPC read is pending must not restart native hydration.
+        desktopDraftBridge(window)
+          ? Promise.resolve()
+          : api<{ scope?: unknown } | null>("/api/v1/ui/composer-draft-scope", {
+              cache: "no-store",
+              signal: AbortSignal.timeout(3000)
+            })
+              .then((data) => {
+                if (scopeRequest !== draftScopeRequestRef.current) return;
+                const scope = data?.scope;
+                setDraftOwnerScope(
+                  typeof scope === "string" && (scope === "local" || /^[a-f0-9]{64}$/u.test(scope))
+                    ? scope
+                    : null
+                );
+              })
+              .catch(() => {
+                if (scopeRequest === draftScopeRequestRef.current) setDraftOwnerScope(null);
+              }),
         api<ModelRuntimeStatus>("/api/v1/model-runtime").then(setRuntime),
         api<{ settings?: GreetingProfile }>("/api/v1/personal-settings")
           .then((data) => setGreetingProfile(data.settings ?? null))
@@ -1489,12 +1576,15 @@ export default function Home() {
       streamRef.current = source;
       let assistantId: string | null = null;
       let finished = false;
-      let streamContent = "";
+      const replay = createChatStreamReplay();
       const isCurrent = (): boolean =>
         epoch === viewEpochRef.current && streamRef.current === source;
 
       source.onopen = () => {
-        if (isCurrent()) setError(null);
+        if (isCurrent()) {
+          replay.reopen();
+          setError(null);
+        }
       };
 
       const closeSource = (): void => {
@@ -1530,13 +1620,14 @@ export default function Home() {
 
       source.addEventListener("message.delta", (raw) => {
         if (!isCurrent()) return;
-        setRunPhase("streaming");
         const event = JSON.parse(String(raw.data)) as {
-          data: { message_id: string; seq: number; delta: string };
+          data: { run_id: string; message_id: string; seq: number; delta: string };
         };
+        if (event.data.run_id !== accepted.run_id) return;
+        const content = replay.accept(event.data.message_id, event.data.seq, event.data.delta);
+        if (content === null) return;
         assistantId = event.data.message_id;
-        streamContent = event.data.seq === 0 ? event.data.delta : streamContent + event.data.delta;
-        const content = streamContent;
+        setRunPhase("streaming");
         setMessages((current) =>
           current.map((message) =>
             message.id === event.data.message_id
@@ -1630,12 +1721,15 @@ export default function Home() {
       const source = new EventSource(streamUrl);
       streamRef.current = source;
       let assistantId: string | null = null;
-      let streamContent = "";
+      const replay = createChatStreamReplay();
       let finished = false;
       const isCurrent = (): boolean =>
         epoch === viewEpochRef.current && streamRef.current === source;
       source.onopen = () => {
-        if (isCurrent()) setError(null);
+        if (isCurrent()) {
+          replay.reopen();
+          setError(null);
+        }
       };
       const closeSource = (): void => {
         source.close();
@@ -1673,19 +1767,20 @@ export default function Home() {
       });
       source.addEventListener("message.delta", (raw) => {
         if (!isCurrent()) return;
-        setRunPhase("streaming");
         const event = JSON.parse(String(raw.data)) as {
-          data: { message_id: string; seq: number; delta: string };
+          data: { run_id: string; message_id: string; seq: number; delta: string };
         };
+        if (event.data.run_id !== accepted.run_id) return;
+        const content = replay.accept(event.data.message_id, event.data.seq, event.data.delta);
+        if (content === null) return;
         assistantId = event.data.message_id;
-        streamContent = event.data.seq === 0 ? event.data.delta : streamContent + event.data.delta;
+        setRunPhase("streaming");
         updateMessages((current) =>
           current.map((message) =>
             message.id === event.data.message_id
               ? {
                   ...message,
-                  content:
-                    streamContent.length >= message.content.length ? streamContent : message.content
+                  content: content.length >= message.content.length ? content : message.content
                 }
               : message
           )
@@ -1969,7 +2064,7 @@ export default function Home() {
       loading ||
       !initialRouteReady ||
       draftStorageReadyKey !== attachmentScope ||
-      chatAttachments.reading ||
+      chatAttachments.snapshotReading() ||
       submitPendingRef.current ||
       executionGate !== "clear"
     )
@@ -1988,8 +2083,8 @@ export default function Home() {
       void nativeDraft.save(nativeScope, recoverableDraft).catch(() => undefined);
     let stored: ReturnType<typeof captureComposerDraft> | null = null;
     try {
-      if (!desktopDraftBridge(window))
-        stored = captureComposerDraft(window.localStorage, composerDraftKey);
+      if (!desktopDraftBridge(window) && browserDraftKey)
+        stored = captureComposerDraft(window.localStorage, browserDraftKey);
     } catch {
       /* Unavailable storage must not block sending. */
     }
@@ -2009,8 +2104,8 @@ export default function Home() {
       }
       if (native && scope) void native.clear(scope).catch(() => undefined);
       try {
-        if (stored)
-          return clearComposerDraftIfUnchanged(window.localStorage, composerDraftKey, stored);
+        if (stored && browserDraftKey)
+          return clearComposerDraftIfUnchanged(window.localStorage, browserDraftKey, stored);
       } catch {
         /* Acceptance is authoritative when storage is unavailable. */
       }
@@ -2039,10 +2134,31 @@ export default function Home() {
         clientId();
       pendingChatSendRef.current = { path, payload, id };
       if (key) saveChatSendRetry(key, id);
-      const accepted = await api<T>(path, {
-        method: "POST",
-        body: JSON.stringify({ ...body, client_message_id: id })
-      });
+      let accepted: T;
+      try {
+        accepted = await api<T>(path, {
+          method: "POST",
+          body: JSON.stringify({ ...body, client_message_id: id })
+        });
+      } catch (cause) {
+        // Never repeat a POST silently. Ask the server whether it committed this ID;
+        // a missing receipt does not prove an in-flight POST will never commit.
+        const receipt = chatSendReceiptUrl(path, id);
+        if (
+          !receipt ||
+          submittedEpoch !== viewEpochRef.current ||
+          (cause instanceof ConsoleApiError && cause.status < 500)
+        )
+          throw cause;
+        try {
+          accepted = await api<T>(receipt, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(3000)
+          });
+        } catch {
+          throw cause;
+        }
+      }
       pendingChatSendRef.current = null;
       if (key) clearChatSendRetry(key.scope, id);
       return accepted;
@@ -2323,7 +2439,7 @@ export default function Home() {
           ?.clear(scope)
           .catch(() => undefined);
       try {
-        clearComposerDraft(window.localStorage, composerDraftKey);
+        if (browserDraftKey) clearComposerDraft(window.localStorage, browserDraftKey);
       } catch {
         /* Still clear the current view. */
       }
@@ -2370,7 +2486,7 @@ export default function Home() {
       }
     } catch {
       if (epoch === viewEpochRef.current)
-        setError("Вариант сохранён. Не удалось открыть переписку; выберите её в истории.");
+        setError("Не удалось открыть сохранённую переписку. Выберите её в истории.");
     } finally {
       if (epoch === viewEpochRef.current) setLoading(false);
     }
@@ -3410,6 +3526,12 @@ export default function Home() {
                 onCreated={(accepted) => void openChatBranch(accepted.chat.id, accepted)}
               />
             )}
+            {chatMode === "kosmora" && activeLocalChat && !activeLocalChat.confidential && (
+              <ChatWorkProgress
+                key={`work-progress:${activeLocalChat.id}`}
+                chatId={activeLocalChat.id}
+              />
+            )}
             {activeLocalChatId && contextChatId === activeLocalChatId && (
               <ChatContextPanel
                 key={`context:${activeLocalChatId}`}
@@ -3501,6 +3623,20 @@ export default function Home() {
                                 }
                               />
                             )}
+                          {chatMode === "kosmora" &&
+                            activeLocalChatId &&
+                            message.role === "assistant" &&
+                            message.status === "completed" && (
+                              <ChatForkButton
+                                key={activeLocalChatId + ":" + message.id}
+                                chatId={activeLocalChatId}
+                                messageId={message.id}
+                                confidential={activeLocalChat?.confidential ?? true}
+                                disabled={loading || executionGate !== "clear"}
+                                onOpen={(id) => void openChatBranch(id)}
+                                onError={setError}
+                              />
+                            )}
                         </>
                       }
                       onFollowUp={(prompt) => {
@@ -3537,8 +3673,8 @@ export default function Home() {
                       activeLocalChatId &&
                       message.role === "user" &&
                       message.status === "completed" &&
-                      !localChats.find((chat) => chat.id === activeLocalChatId)?.confidential &&
-                      canStartSupplierWork(message) && (
+                      activeLocalChat &&
+                      !activeLocalChat.confidential && (
                         <>
                           <button
                             type="button"
@@ -3551,13 +3687,20 @@ export default function Home() {
                               })
                             }
                           >
-                            Сравнить поставщиков в Koswork
+                            {canStartSupplierWork(message)
+                              ? "Сравнить поставщиков в Koswork"
+                              : "Сравнить документы поставщиков в Koswork"}
                           </button>
                           {supplierSelection?.chatId === activeLocalChatId &&
                             supplierSelection.messageId === message.id && (
                               <SupplierWorkHandoff
+                                key={`${draftOwnerScope}:${message.id}`}
                                 chatId={activeLocalChatId}
                                 message={message}
+                                ownerScope={draftOwnerScope ?? null}
+                                navigationStamp={() =>
+                                  `${viewEpochRef.current}:${latestDraftRef.current.revision}`
+                                }
                                 projects={projects.filter(
                                   (project) =>
                                     project.status === "ACTIVE" || project.status === "DRAFT"
@@ -3867,6 +4010,35 @@ export default function Home() {
           <VoiceAssistant
             onClose={() => setVoiceAssistantOpen(false)}
             onSend={(text) => submit(undefined, text)}
+            onCreateTask={
+              activeProject
+                ? async (task) => {
+                    const response = await fetch(
+                      `/api/v1/projects/${encodeURIComponent(activeProject.id)}/work`,
+                      {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        credentials: "same-origin",
+                        cache: "no-store",
+                        body: JSON.stringify({
+                          client_request_id: crypto.randomUUID(),
+                          goal: task,
+                          worker_role: "analyst"
+                        })
+                      }
+                    );
+                    if (!response.ok) {
+                      const detail = (await response.json().catch(() => null)) as {
+                        error?: string;
+                      } | null;
+                      throw new Error(
+                        detail?.error ?? `Ошибка постановки задачи (${response.status})`
+                      );
+                    }
+                    return (await response.json()) as { id: string };
+                  }
+                : undefined
+            }
             busy={sending || loading}
             canSend={
               initialRouteReady &&
@@ -3908,7 +4080,12 @@ export default function Home() {
             onNavigate={selectSurface}
             onCompose={(prompt, files = []) => {
               newChat();
-              pendingComposeRef.current = { prompt, files, epoch: viewEpochRef.current };
+              pendingComposeRef.current = {
+                prompt,
+                files,
+                epoch: viewEpochRef.current,
+                ownerScope: draftOwnerScope
+              };
             }}
             preferences={preferences}
             onPreferences={updatePreferences}

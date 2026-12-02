@@ -7,6 +7,7 @@ export class GithubIntegrationError extends Error {
     readonly code:
       | "GITHUB_UNAVAILABLE"
       | "GITHUB_NOT_CONFIGURED"
+      | "GITHUB_OBJECT_NOT_FOUND"
       | "GITHUB_INVALID_FILE"
       | "GITHUB_BASE_CHANGED"
       | "GITHUB_CONFLICT"
@@ -54,6 +55,46 @@ export interface GithubDraft {
   pr_url: string | null;
   published_sha: string | null;
   created_at: string;
+}
+export interface GithubPublicationCheckpoint {
+  stage:
+    | "tree-pending"
+    | "commit-ready"
+    | "commit-pending"
+    | "ref-ready"
+    | "ref-pending"
+    | "pr-ready"
+    | "pr-pending";
+  date: string;
+  tree?: string;
+  commit?: string;
+}
+
+const publicationIdentity = { name: "Kosmora", email: "kosmora@users.noreply.github.com" };
+function gitObjectHash(type: "blob" | "commit", content: string) {
+  return createHash("sha1")
+    .update(`${type} ${Buffer.byteLength(content)}\0`)
+    .update(content)
+    .digest("hex");
+}
+function publicationCommit(plan: ChangePlan, tree: string, date: string) {
+  const identity = { ...publicationIdentity, date };
+  const time = Math.floor(Date.parse(date) / 1000);
+  const author = `${identity.name} <${identity.email}> ${time} +0000`;
+  const message = plan.title + "\n\nKosmora-Review: " + plan.review_hash;
+  const raw = `tree ${tree}\nparent ${plan.base_sha}\nauthor ${author}\ncommitter ${author}\n\n${message}\n`;
+  return {
+    sha: gitObjectHash("commit", raw),
+    body: { message, tree, parents: [plan.base_sha], author: identity, committer: identity }
+  };
+}
+const publicationMarker = (plan: ChangePlan) => "Kosmora-Review: " + plan.review_hash;
+interface PublicationPull {
+  html_url: string;
+  body?: string;
+  draft: boolean;
+  head: { sha: string; ref: string; repo?: { full_name: string } };
+  base: { ref: string; repo?: { full_name: string } };
 }
 const validPath = (path: string): boolean => {
   const parts = path.split("/");
@@ -160,6 +201,14 @@ const validResponse = (path: string, body: unknown, value: unknown): boolean => 
       value.object.type === "commit" &&
       isSha(value.object.sha)
     );
+  if (path.startsWith("/git/commits/"))
+    return (
+      isSha(value.sha) &&
+      record(value.tree) &&
+      isSha(value.tree.sha) &&
+      Array.isArray(value.parents) &&
+      value.parents.every((parent: unknown) => record(parent) && isSha(parent.sha))
+    );
   if (path === "/git/trees" || path === "/git/commits") return isSha(value.sha);
   if (path === "/pulls") return typeof value.html_url === "string";
   return false;
@@ -202,7 +251,12 @@ export class GithubIntegration {
   get configured(): boolean {
     return this.#token.length > 0 && this.ownerId.length > 0;
   }
-  async #request<T>(path: string, body?: unknown, scope?: GithubReadScope): Promise<T> {
+  async #request<T>(
+    path: string,
+    body?: unknown,
+    scope?: GithubReadScope,
+    lookup = false
+  ): Promise<T> {
     if (!this.configured) throw new GithubIntegrationError("GITHUB_NOT_CONFIGURED");
     try {
       assertReadScope(scope);
@@ -221,6 +275,8 @@ export class GithubIntegration {
           ...(scope?.signal ? [scope.signal] : [])
         ])
       });
+      if (lookup && response.status === 404)
+        throw new GithubIntegrationError("GITHUB_OBJECT_NOT_FOUND");
       if (response.status === 401 || response.status === 403) {
         throw new GithubIntegrationError(
           response.headers.get("x-ratelimit-remaining") === "0" ||
@@ -518,6 +574,217 @@ export class GithubIntegration {
       throw new GithubIntegrationError("GITHUB_UNAVAILABLE");
     return this.#prUrl(pr.html_url);
   }
+  private async publicationLookup<T>(path: string, scope: GithubReadScope) {
+    try {
+      return await this.#request<T>(path, undefined, scope, true);
+    } catch (error) {
+      if (error instanceof GithubIntegrationError && error.code === "GITHUB_OBJECT_NOT_FOUND")
+        return null;
+      throw error;
+    }
+  }
+
+  private async verifyPublicationCommit(
+    plan: ChangePlan,
+    saved: GithubPublicationCheckpoint,
+    scope: GithubReadScope
+  ) {
+    if (
+      !saved.tree ||
+      !saved.commit ||
+      publicationCommit(plan, saved.tree, saved.date).sha !== saved.commit
+    )
+      throw new GithubIntegrationError("GITHUB_CONFLICT");
+    const commit = await this.publicationLookup<{
+      sha: string;
+      tree: { sha: string };
+      parents: { sha: string }[];
+    }>("/git/commits/" + saved.commit, scope);
+    if (!commit) return false;
+    if (
+      commit.sha !== saved.commit ||
+      commit.tree.sha !== saved.tree ||
+      commit.parents.length !== 1 ||
+      commit.parents[0]?.sha !== plan.base_sha
+    )
+      throw new GithubIntegrationError("GITHUB_CONFLICT");
+
+    const original = await this.tree(plan.base_sha, scope);
+    const actual = await this.tree(saved.commit, scope);
+    if (
+      original.truncated ||
+      actual.truncated ||
+      original.sha !== plan.base_sha ||
+      original.tree_sha !== plan.base_tree ||
+      actual.sha !== saved.commit ||
+      actual.tree_sha !== saved.tree
+    )
+      throw new GithubIntegrationError("GITHUB_CONFLICT");
+    const expected = new Map(
+      original.items
+        .filter(({ type }) => type !== "tree")
+        .map(({ path, mode, type, sha }) => [path, { mode, type, sha }] as const)
+    );
+    for (const file of plan.files)
+      expected.set(file.path, {
+        mode: file.mode,
+        type: "blob",
+        sha: gitObjectHash("blob", file.content)
+      });
+    const files = actual.items.filter(({ type }) => type !== "tree");
+    if (
+      files.length !== expected.size ||
+      !files.every(({ path, mode, type, sha }) => {
+        const file = expected.get(path);
+        if (!file || file.mode !== mode || file.type !== type || file.sha !== sha) return false;
+        expected.delete(path);
+        return true;
+      })
+    )
+      throw new GithubIntegrationError("GITHUB_CONFLICT");
+    return true;
+  }
+
+  private verifyPublicationPull(plan: ChangePlan, commit: string, pr: PublicationPull) {
+    if (
+      pr.draft !== true ||
+      !pr.body?.split("\n").includes(publicationMarker(plan)) ||
+      pr.head?.sha !== commit ||
+      pr.head.ref !== plan.branch ||
+      pr.base?.ref !== plan.base_branch ||
+      pr.head.repo?.full_name !== this.repository ||
+      pr.base.repo?.full_name !== this.repository
+    )
+      throw new GithubIntegrationError("GITHUB_CONFLICT");
+    return this.#prUrl(pr.html_url);
+  }
+
+  async resumePublication(
+    plan: ChangePlan,
+    saved: GithubPublicationCheckpoint | undefined,
+    scope: GithubReadScope,
+    checkpoint: (stage: GithubPublicationCheckpoint) => void,
+    dispatch: boolean
+  ): Promise<string | null> {
+    if (
+      plan.repository !== this.repository ||
+      plan.workspace_scope !== (await this.status(scope)).workspace_scope
+    )
+      throw new GithubIntegrationError("GITHUB_CONFLICT");
+    let state = saved;
+    const advance = (
+      stage: GithubPublicationCheckpoint["stage"],
+      update: Partial<GithubPublicationCheckpoint> = {}
+    ) => {
+      state = { ...state, date: state?.date ?? new Date().toISOString(), ...update, stage };
+      checkpoint(state);
+    };
+    if (state) {
+      if (state.stage === "tree-pending") return null;
+      if (!(await this.verifyPublicationCommit(plan, state, scope))) {
+        if (state.stage !== "commit-ready") return null;
+      } else if (state.stage === "commit-pending" || state.stage === "commit-ready")
+        advance("ref-ready");
+      if (
+        state.stage === "ref-pending" ||
+        state.stage === "pr-ready" ||
+        state.stage === "pr-pending"
+      ) {
+        const ref = await this.publicationLookup<{ ref: string; object: { sha: string } }>(
+          `/git/ref/heads/${encodeURIComponent(plan.branch)}`,
+          scope
+        );
+        if (!ref) return null;
+        if (ref.ref !== `refs/heads/${plan.branch}` || ref.object.sha !== state.commit)
+          throw new GithubIntegrationError("GITHUB_CONFLICT");
+        if (state.stage === "ref-pending") advance("pr-ready");
+        const owner = this.repository.split("/")[0]!;
+        const prs = await this.#request<PublicationPull[]>(
+          `/pulls?state=all&head=${encodeURIComponent(`${owner}:${plan.branch}`)}&per_page=10`,
+          undefined,
+          scope
+        );
+        if (prs.length) {
+          if (prs.length !== 1) throw new GithubIntegrationError("GITHUB_CONFLICT");
+          return this.verifyPublicationPull(plan, state.commit, prs[0]!);
+        }
+        if (state.stage === "pr-pending") return null;
+      }
+    }
+    if (!dispatch) return null;
+    const head = await this.#branchTree(plan.base_branch, scope);
+    if (head.sha !== plan.base_sha || head.tree_sha !== plan.base_tree)
+      throw new GithubIntegrationError("GITHUB_BASE_CHANGED");
+    if (!state) {
+      advance("tree-pending");
+      const tree = await this.#request<{ sha: string }>(
+        "/git/trees",
+        {
+          base_tree: plan.base_tree,
+          tree: plan.files.map(({ path, content, mode }) => ({ path, content, mode, type: "blob" }))
+        },
+        scope
+      );
+      advance("commit-ready", {
+        tree: tree.sha,
+        commit: publicationCommit(plan, tree.sha, state!.date).sha
+      });
+    }
+    if (state!.stage === "commit-ready") {
+      const expected = publicationCommit(plan, state!.tree!, state!.date);
+      advance("commit-pending");
+      const commit = await this.#request<{ sha: string }>("/git/commits", expected.body, scope);
+      if (commit.sha !== expected.sha) throw new GithubIntegrationError("GITHUB_CONFLICT");
+      advance("ref-ready");
+    }
+    if (state!.stage === "ref-ready") {
+      const current = await this.publicationLookup<{ ref: string; object: { sha: string } }>(
+        `/git/ref/heads/${encodeURIComponent(plan.branch)}`,
+        scope
+      );
+      if (!current) advance("ref-pending");
+      const ref =
+        current ??
+        (await this.#request<{ ref: string; object: { sha: string } }>(
+          "/git/refs",
+          { ref: `refs/heads/${plan.branch}`, sha: state!.commit },
+          scope
+        ));
+      if (ref.ref !== `refs/heads/${plan.branch}` || ref.object.sha !== state!.commit)
+        throw new GithubIntegrationError("GITHUB_CONFLICT");
+      advance("pr-ready");
+    }
+    // A prior successful ref operation must still expose the reviewed SHA before a PR is sent.
+    if (state!.stage !== "pr-ready") return null;
+    const base = await this.#request<{ object: { sha: string } }>(
+      `/git/ref/heads/${encodeURIComponent(plan.base_branch)}`,
+      undefined,
+      scope
+    );
+    if (base.object.sha !== plan.base_sha) throw new GithubIntegrationError("GITHUB_BASE_CHANGED");
+    const ref = await this.#request<{ ref: string; object: { sha: string } }>(
+      `/git/ref/heads/${encodeURIComponent(plan.branch)}`,
+      undefined,
+      scope
+    );
+    if (ref.ref !== `refs/heads/${plan.branch}` || ref.object.sha !== state!.commit)
+      throw new GithubIntegrationError("GITHUB_CONFLICT");
+    advance("pr-pending");
+    const pr = await this.#request<PublicationPull>(
+      "/pulls",
+      {
+        title: plan.title,
+        head: plan.branch,
+        base: plan.base_branch,
+        draft: true,
+        body:
+          "Изменения просмотрены и подтверждены владельцем в Kosmora.\n\n" + publicationMarker(plan)
+      },
+      scope
+    );
+    return this.verifyPublicationPull(plan, state!.commit, pr);
+  }
+
   async reconcile(draft: GithubDraft): Promise<string | null> {
     if (draft.plan.repository !== this.repository)
       throw new GithubIntegrationError("GITHUB_CONFLICT");
@@ -697,11 +964,11 @@ export class GithubDraftStore {
       )
       .run(sha(commit), id, owner);
   }
-  reconcile(id: string, owner: string, url: string): void {
+  reconcile(id: string, owner: string, url: string, commit?: string): void {
     this.sqlite
       .prepare(
-        "UPDATE github_change_drafts SET status = 'published', pr_url = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND status IN ('publishing', 'uncertain')"
+        "UPDATE github_change_drafts SET status = 'published', pr_url = ?, published_sha = COALESCE(?, published_sha), updated_at = ? WHERE id = ? AND owner_id = ? AND status IN ('publishing', 'uncertain')"
       )
-      .run(url, new Date().toISOString(), id, owner);
+      .run(url, commit ? sha(commit) : null, new Date().toISOString(), id, owner);
   }
 }

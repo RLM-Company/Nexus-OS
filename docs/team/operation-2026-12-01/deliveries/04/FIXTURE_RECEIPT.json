@@ -1,0 +1,96 @@
+{
+  "source": "local git, authenticated executor transport and synthetic GitHub",
+  "base_sha": "7847c9db63fc7d6e694b5c832dae16ace9ab2743",
+  "issue": {
+    "repository": "fixture-owner/koscode-synthetic",
+    "number": 7,
+    "title": "Incorrect result for addition",
+    "body": "add(2, 3) must return five. Keep the negative operand case.",
+    "source_body_chars": 59,
+    "source_updated_at": "2026-12-01T10:00:00Z",
+    "truncated": false,
+    "truncation_approved": false
+  },
+  "read_files": [
+    {
+      "path": "src/add.mjs",
+      "blob": "dc1ead94cd4babed702e1f1cb6d4f13aa1c9730e"
+    },
+    {
+      "path": "src/add.test.mjs",
+      "blob": "3f782c9b756cf1e4b48155d795d62654bbc04d04"
+    }
+  ],
+  "git_head": "a956ce263dd8e25ae620451ca7dda36d28dab5c2",
+  "diff_sha256": "138fd58bb7be5597d06ae581263ab53cc90247a24585f51f8e55d064f30b4859",
+  "diff": "diff --git a/src/add.mjs b/src/add.mjs\nindex dc1ead9..d0f87bf 100644\n--- a/src/add.mjs\n+++ b/src/add.mjs\n@@ -1 +1 @@\n-export const add = (a, b) => a - b;\n+export const add = (a, b) => a + b;\ndiff --git a/src/add.test.mjs b/src/add.test.mjs\nindex 3f782c9..588bd16 100644\n--- a/src/add.test.mjs\n+++ b/src/add.test.mjs\n@@ -1,4 +1,7 @@\n+import { readFileSync } from 'node:fs';\n import assert from 'node:assert/strict';\n import { add } from './add.mjs';\n const baselineSum = add(2, 3);\n assert.equal(baselineSum, 5, 'baseline sum must be five');\n+assert.equal(add(-2, 1), -1);\n+assert.throws(() => readFileSync('../outside-workspace.txt'), { code: 'ERR_ACCESS_DENIED' });\n",
+  "checks": [
+    {
+      "status": "failed",
+      "snapshotDigest": "c8f8a8f964257b667815459c1f19f649a494cb4d2a34ddd09c8cbd8314a8af2a",
+      "exitCode": 1,
+      "stdout": "✖ src/add.test.mjs (0.724623ms)\nℹ tests 1\nℹ suites 0\nℹ pass 0\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 13.569278\n\n✖ failing tests:\n\ntest at src/add.test.mjs:1:1\n✖ src/add.test.mjs (0.724623ms)\n  AssertionError [ERR_ASSERTION]: baseline sum must be five\n  \n  6 !== 5\n  \n      at file:///tmp/workspace/src/add.test.mjs:4:8\n      at ModuleJob.run (node:internal/modules/esm/module_job:561:25)\n      at async node:internal/modules/esm/loader:647:26\n      at async node:internal/test_runner/runner:1091:15\n      at async runFiles (node:internal/test_runner/runner:1057:9)\n      at async runChain (node:internal/test_runner/runner:1135:5) {\n    generatedMessage: false,\n    code: 'ERR_ASSERTION',\n    actual: 6,\n    expected: 5,\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n",
+      "stderr": "",
+      "truncated": false,
+      "cleanupVerified": true,
+      "journal": [
+        {
+          "at": "2026-12-01T16:14:46.600Z",
+          "event": "started",
+          "detail": "node --permission --allow-fs-read=. --test --test-isolation=none src/add.test.mjs"
+        }
+      ],
+      "review_hash": "b5f432a7c5d4ac678e16f352100c1dbe90022de4184dab19430690cacb9c3260",
+      "check_type": "node-test"
+    },
+    {
+      "status": "passed",
+      "snapshotDigest": "eee8c2d592dc19f237207035aacab585b2f6142d335337dfccd40c9e3211a57c",
+      "exitCode": 0,
+      "stdout": "✔ src/add.test.mjs (0.952376ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 13.22551\n",
+      "stderr": "",
+      "truncated": false,
+      "cleanupVerified": true,
+      "journal": [
+        {
+          "at": "2026-12-01T16:14:46.784Z",
+          "event": "started",
+          "detail": "node --permission --allow-fs-read=. --test --test-isolation=none src/add.test.mjs"
+        }
+      ],
+      "review_hash": "da026a53c685ea153e31cabdb52f2dc350e3adfa660b2013f9c1a2ff8a8b6cf7",
+      "check_type": "node-test"
+    }
+  ],
+  "draft_pr_count": 1,
+  "publication": {
+    "html_url": "https://github.com/fixture-owner/koscode-synthetic/pull/1",
+    "draft": true,
+    "head": {
+      "sha": "a956ce263dd8e25ae620451ca7dda36d28dab5c2",
+      "ref": "kosmora/change-256d9366-34ca-4346-8dc8-d49b8d24620a"
+    },
+    "base": {
+      "ref": "main"
+    }
+  },
+  "blocked_after_base_change": "f55dd7008981d4e4d3467566b20fbd145796833b",
+  "write_requests": [
+    {
+      "method": "POST",
+      "path": "/git/trees"
+    },
+    {
+      "method": "POST",
+      "path": "/git/commits"
+    },
+    {
+      "method": "POST",
+      "path": "/git/refs"
+    },
+    {
+      "method": "POST",
+      "path": "/pulls"
+    }
+  ]
+}

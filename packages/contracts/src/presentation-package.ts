@@ -2,7 +2,13 @@ import { imageDimensions } from "./chat-attachments.js";
 
 export type PresentationVisual =
   | { kind: "table"; rows: string[][] }
-  | { kind: "image"; mime: "image/png" | "image/jpeg"; alt: string; data_base64: string };
+  | {
+      kind: "image";
+      mime: "image/png" | "image/jpeg";
+      alt: string;
+      data_base64: string;
+      sha256?: string;
+    };
 export const PRESENTATION_IMAGE_BYTES = 48_000;
 export const PRESENTATION_TABLE_LIMITS = { rows: 5, columns: 4, cell: 36 } as const;
 
@@ -103,7 +109,9 @@ export function parsePresentationVisual(input: unknown): PresentationVisual {
   }
   if (
     value.kind !== "image" ||
-    Object.keys(value).some((key) => !["kind", "mime", "alt", "data_base64"].includes(key))
+    Object.keys(value).some(
+      (key) => !["kind", "mime", "alt", "data_base64", "sha256"].includes(key)
+    )
   )
     return fail();
   const mime = value.mime;
@@ -124,7 +132,10 @@ export function parsePresentationVisual(input: unknown): PresentationVisual {
     dimensions.height > 1024
   )
     return fail();
-  return { kind: "image", mime, alt, data_base64 };
+  const sha256 = value.sha256;
+  if (sha256 !== undefined && (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(sha256)))
+    return fail();
+  return { kind: "image", mime, alt, data_base64, ...(sha256 ? { sha256 } : {}) };
 }
 
 /** Imports text and bounded slide visuals; legacy exported IDs/versions never become account identity. */

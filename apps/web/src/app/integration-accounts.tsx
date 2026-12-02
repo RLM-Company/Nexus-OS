@@ -7,6 +7,8 @@ export type AccountView = {
   state: string;
   can_disconnect: boolean;
   chat_enabled?: boolean;
+  write_available?: boolean;
+  write_enabled?: boolean;
 };
 const nonce = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{43}$/u.test(value);
@@ -108,7 +110,7 @@ export function IntegrationAccounts({
       active = false;
     };
   }, [base, project, onChange]);
-  async function action(id: string, mode: "connect" | "disconnect") {
+  async function action(id: string, mode: "connect" | "disconnect", write = false) {
     if (busy || stopped) return;
     setBusy(true);
     setMessage("");
@@ -116,7 +118,7 @@ export function IntegrationAccounts({
       const response = await fetch(`${base}/${encodeURIComponent(id)}/${mode}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}"
+        body: JSON.stringify(write ? { access: "write" } : {})
       });
       const value = (await response.json()) as {
         authorization_url?: string;
@@ -234,8 +236,22 @@ export function IntegrationAccounts({
               disabled={busy || stopped || !service.account?.oauth_available}
               onClick={() => void action(service.id, "connect")}
             >
-              {service.account?.can_disconnect ? "Переподключить" : "Подключить"} {service.app}
+              {service.account?.write_enabled
+                ? "Оставить только чтение"
+                : service.account?.can_disconnect
+                  ? "Переподключить"
+                  : "Подключить"}{" "}
+              {service.app}
             </button>
+            {service.account?.write_available && !service.account.write_enabled && (
+              <button
+                type="button"
+                disabled={busy || stopped}
+                onClick={() => void action(service.id, "connect", true)}
+              >
+                Подключить {service.app} с правом изменений
+              </button>
+            )}
             {service.account?.can_disconnect && (
               <button
                 type="button"

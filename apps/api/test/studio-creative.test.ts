@@ -1,7 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { StudioStoryboard } from "@cosmora/contracts";
+import { videoAssembler } from "../src/media/video-assembly.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { AccountMediaBudget } from "../src/media/account-media-budget.js";
 import { AccountStore } from "../src/account-settings/account-store.js";
@@ -16,7 +19,7 @@ import { ElevenLabsMediaAdapter, GeminiVideoMediaAdapter } from "@cosmora/model-
 import { buildApp } from "../src/app.js";
 import { StaticIdentityResolver } from "../src/identity.js";
 import { MediaService } from "../src/media/media-service.js";
-import type { MediaJob } from "../src/media/media-store.js";
+import { MediaFileStore, type MediaJob } from "../src/media/media-store.js";
 
 const mp3 = readFileSync(new URL("./fixtures/studio-effect.mp3", import.meta.url));
 const mp4 = readFileSync(new URL("./fixtures/studio-clip.mp4", import.meta.url));
@@ -65,12 +68,15 @@ function post(app: ReturnType<typeof owned>, body: Record<string, unknown>) {
     payload: { explicit_paid_consent: true, ...body }
   });
 }
-function settle(app: ReturnType<typeof owned>, id: string) {
-  return vi.waitFor(async () => {
-    const item = (await app.inject(prefix + "/jobs/" + id)).json<MediaJob>();
-    expect(item.status).toMatch(/done|failed|cancelled/);
-    return item;
-  });
+function settle(app: ReturnType<typeof owned>, id: string, timeout = 1000) {
+  return vi.waitFor(
+    async () => {
+      const item = (await app.inject(prefix + "/jobs/" + id)).json<MediaJob>();
+      expect(item.status).toMatch(/done|failed|cancelled/);
+      return item;
+    },
+    { timeout }
+  );
 }
 
 it("sends separate SFX and music contracts and preserves verified MP3 bytes, owner scope and request identity", async () => {
@@ -467,3 +473,392 @@ it("writes one owned media file into a durable chat reply only on a confirmed St
     database.close();
   }
 });
+
+const ffmpeg = process.env.KOSMORA_TEST_FFMPEG ?? "/usr/bin/ffmpeg";
+it.skipIf(!existsSync(ffmpeg))(
+  "assembles three accepted owner clips with sound in order and reopens the verified MP4",
+  async () => {
+    const scenes = [
+      { color: "red", frequency: 330 },
+      { color: "lime", frequency: 550 },
+      { color: "blue", frequency: 880 }
+    ];
+    const sources = scenes.map(({ color, frequency }) =>
+      execFileSync(ffmpeg, [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        `color=${color}:s=160x90:r=12:d=3`,
+        "-f",
+        "lavfi",
+        "-i",
+        `sine=frequency=${frequency}:sample_rate=48000:duration=3`,
+        "-c:a",
+        "aac",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "1",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "frag_keyframe+empty_moov",
+        "-f",
+        "mp4",
+        "pipe:1"
+      ])
+    );
+    let dispatches = 0;
+    const directory = temp();
+    const options = {
+      directory,
+      paidEnabled: true,
+      ownerBudget,
+      video: {
+        generate: () =>
+          Promise.resolve({
+            bytes: sources[dispatches++]!,
+            mime: "video/mp4" as const,
+            extension: "mp4" as const
+          })
+      }
+    };
+    const assembler = await videoAssembler(ffmpeg);
+    expect(assembler).toBeDefined();
+    const media = new MediaService({ ...options, videoAssembler: assembler! });
+    const app = owned("owner-a", media);
+    const headers = { "x-kosmora-media-consent": "explicit" };
+    const clipIds: string[] = [];
+    let board = (await app.inject(prefix + "/storyboard")).json<StudioStoryboard>();
+    for (const [index, { color }] of scenes.entries()) {
+      const added = await app.inject({
+        method: "PUT",
+        url: prefix + "/storyboard",
+        payload: {
+          action: "add",
+          operation_id: crypto.randomUUID(),
+          expected_version: board.version,
+          description: color,
+          duration_seconds: 5
+        }
+      });
+      expect(added.statusCode, added.body).toBe(200);
+      board = added.json<StudioStoryboard>();
+      const scene = board.scenes[index]!;
+      const accepted = await app.inject({
+        method: "PUT",
+        url: prefix + "/storyboard",
+        payload: {
+          action: "accept",
+          operation_id: crypto.randomUUID(),
+          expected_version: board.version,
+          scene_id: scene.id,
+          revision: 1
+        }
+      });
+      expect(accepted.statusCode, accepted.body).toBe(200);
+      board = accepted.json<StudioStoryboard>();
+      const clip = await app.inject({
+        method: "POST",
+        url: prefix + "/video",
+        headers,
+        payload: {
+          prompt: color,
+          duration_seconds: 5,
+          aspect_ratio: "16:9",
+          explicit_paid_consent: true,
+          client_request_id: `clip-${index}`,
+          scene: { id: scene.id, version: 1 }
+        }
+      });
+      expect(clip.statusCode, clip.body).toBe(202);
+      const id = clip.json<MediaJob>().id;
+      const finished = await settle(app, id);
+      expect(finished.status, JSON.stringify(finished)).toBe("done");
+      clipIds.push(id);
+    }
+
+    // A held first mux proves cancellation after the job entered running.
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let holdFirst = true;
+    const assemblyService = new MediaService({
+      directory,
+      videoAssembler: async (clips, signal) => {
+        if (holdFirst) {
+          holdFirst = false;
+          entered.resolve();
+          await release.promise;
+        }
+        return assembler!(clips, signal);
+      }
+    });
+    const recovered = owned("owner-a", assemblyService);
+    const recoveredStranger = owned("owner-b", assemblyService);
+    expect((await recovered.inject(prefix + "/capabilities")).json()).toMatchObject({
+      capabilities: {
+        video_generation: { ready: false },
+        video_assembly: { ready: true, max_clips: 6 }
+      }
+    });
+    const body = {
+      storyboard_version: board.version,
+      clip_job_ids: clipIds,
+      client_request_id: "assemble-owner-a"
+    };
+    const assemble = (account: ReturnType<typeof owned>, payload = body) =>
+      account.inject({
+        method: "POST",
+        url: prefix + "/video-assembly",
+        headers,
+        payload
+      });
+    expect((await assemble(recoveredStranger)).statusCode).toBe(409);
+    expect(
+      (await assemble(recovered, { ...body, clip_job_ids: [...clipIds].reverse() })).statusCode
+    ).toBe(409);
+    expect(
+      (await assemble(recovered, { ...body, storyboard_version: board.version - 1 })).statusCode
+    ).toBe(409);
+    const cancelled = await assemble(recovered, {
+      ...body,
+      client_request_id: "assembly-cancelled"
+    });
+    expect(cancelled.statusCode, cancelled.body).toBe(202);
+    const cancelledId = cancelled.json<MediaJob>().id;
+    try {
+      await entered.promise;
+      expect(
+        (await recovered.inject(prefix + "/jobs/" + cancelledId)).json<MediaJob>().status
+      ).toBe("running");
+      const stopped = await recovered.inject({
+        method: "DELETE",
+        url: prefix + "/jobs/" + cancelledId
+      });
+      expect(stopped.statusCode).toBe(200);
+    } finally {
+      release.resolve();
+    }
+    expect((await settle(recovered, cancelledId)).status).toBe("cancelled");
+    expect((await recovered.inject(prefix + "/assets/" + cancelledId)).statusCode).toBe(404);
+
+    const first = await vi.waitFor(async () => {
+      const started = await assemble(recovered);
+      expect(started.statusCode, started.body).toBe(202);
+      return started;
+    });
+    const id = first.json<MediaJob>().id;
+    expect((await assemble(recovered)).json<MediaJob>().id).toBe(id);
+    const finished = await settle(recovered, id, 10_000);
+    expect(finished, JSON.stringify(finished)).toMatchObject({
+      status: "done",
+      budget_state: "none",
+      provider: "local-ffmpeg",
+      parameters: { assembly: true, clip_job_ids: clipIds, storyboard_version: board.version }
+    });
+    const output = await recovered.inject(prefix + "/assets/" + id + "?download=1");
+    expect(output.statusCode).toBe(200);
+    expect(output.headers["content-type"]).toBe("video/mp4");
+    expect(finished.asset?.sha256).toBe(
+      createHash("sha256").update(output.rawPayload).digest("hex")
+    );
+    expect((await recoveredStranger.inject(prefix + "/assets/" + id)).statusCode).toBe(404);
+
+    const pixel = (seconds: number) =>
+      execFileSync(
+        ffmpeg,
+        [
+          "-v",
+          "error",
+          "-threads",
+          "1",
+          "-i",
+          "pipe:0",
+          "-ss",
+          String(seconds),
+          "-frames:v",
+          "1",
+          "-filter_threads",
+          "1",
+          "-vf",
+          "scale=1:1",
+          "-c:v",
+          "rawvideo",
+          "-threads",
+          "1",
+          "-pix_fmt",
+          "rgb24",
+          "-f",
+          "rawvideo",
+          "pipe:1"
+        ],
+        { input: output.rawPayload }
+      );
+    expect(pixel(1)[0]).toBeGreaterThan(200);
+    expect(pixel(4)[1]).toBeGreaterThan(200);
+    expect(pixel(7)[2]).toBeGreaterThan(200);
+
+    const detectedFrequency = (seconds: number) => {
+      const rate = 8000;
+      const decoded = execFileSync(
+        ffmpeg,
+        [
+          "-v",
+          "error",
+          "-i",
+          "pipe:0",
+          "-ss",
+          String(seconds),
+          "-t",
+          "0.5",
+          "-map",
+          "0:a:0",
+          "-ac",
+          "1",
+          "-ar",
+          String(rate),
+          "-f",
+          "s16le",
+          "pipe:1"
+        ],
+        { input: output.rawPayload }
+      );
+      expect(decoded.length).toBe(rate);
+      let risingCrossings = 0;
+      for (let offset = 2; offset < decoded.length; offset += 2) {
+        if (decoded.readInt16LE(offset - 2) <= 0 && decoded.readInt16LE(offset) > 0)
+          risingCrossings++;
+      }
+      return risingCrossings * 2;
+    };
+    for (const [index, { frequency }] of scenes.entries()) {
+      expect(Math.abs(detectedFrequency(1 + index * 3) - frequency)).toBeLessThan(12);
+    }
+    const reopened = owned("owner-a", new MediaService({ directory }));
+    expect((await assemble(reopened)).json<MediaJob>().id).toBe(id);
+    expect((await reopened.inject(prefix + "/assets/" + id)).rawPayload).toEqual(output.rawPayload);
+    const persisted = new MediaFileStore(directory);
+    const interrupted = persisted.create("owner-a", "video", {
+      request_fingerprint: finished.request_fingerprint ?? null,
+      client_request_id: "interrupted-assembly",
+      parameters: finished.parameters ?? null,
+      provider: "local-ffmpeg"
+    });
+    persisted.transition(interrupted.id, "owner-a", "running", null, "dispatch_started");
+    // Simulate a process boundary after the renderer opened the first clip.
+    expect(readFileSync(join(directory, `${clipIds[0]}.mp4`))).toBeTruthy();
+    const readClips: string[] = [];
+    const restarted = owned(
+      "owner-a",
+      new MediaService({
+        directory,
+        videoAssembler: (clips, signal) =>
+          assembler!(
+            clips.map((read) => () => {
+              const bytes = read();
+              if (bytes) readClips.push(createHash("sha256").update(bytes).digest("hex"));
+              return bytes;
+            }),
+            signal
+          )
+      })
+    );
+    const sameRequest = { ...body, client_request_id: "interrupted-assembly" };
+    expect((await restarted.inject(prefix + "/jobs/" + interrupted.id)).json()).toMatchObject({
+      status: "failed",
+      error_code: "INTERRUPTED"
+    });
+    expect((await assemble(restarted, sameRequest)).json()).toMatchObject({ id: interrupted.id });
+    expect((await assemble(restarted, sameRequest)).json()).toMatchObject({ id: interrupted.id });
+    expect((await settle(restarted, interrupted.id, 10_000)).status).toBe("done");
+    expect(readClips).toEqual(finished.parameters?.clip_sha256);
+    const proof = process.env.KOSMORA_STUDIO_PROOF_DIR;
+    if (proof) {
+      mkdirSync(proof, { recursive: true });
+      writeFileSync(join(proof, "assembly.mp4"), output.rawPayload);
+      writeFileSync(join(proof, "synthetic-creative-audio.mp3"), mp3);
+      writeFileSync(
+        join(proof, "assembly-jobs.json"),
+        JSON.stringify(
+          {
+            first: finished,
+            recovered_id: interrupted.id,
+            clip_digests: readClips,
+            provider_calls: dispatches
+          },
+          null,
+          2
+        )
+      );
+    }
+    expect((await restarted.inject(prefix + "/assets/" + id)).rawPayload).toEqual(
+      output.rawPayload
+    );
+    expect(ownerBudget.reserve).toHaveBeenCalledTimes(3);
+    expect(dispatches).toBe(3);
+  },
+  20_000
+);
+
+it("reports local assembly unavailable without an operator-configured binary", async () => {
+  expect(await videoAssembler(undefined)).toBeUndefined();
+  expect(await videoAssembler("ffmpeg")).toBeUndefined();
+  const app = owned("owner-a", new MediaService({ directory: temp() }));
+  expect((await app.inject(prefix + "/capabilities")).json()).toMatchObject({
+    capabilities: { video_assembly: { ready: false, reason: "VIDEO_ASSEMBLER_UNAVAILABLE" } }
+  });
+  const denied = await app.inject({
+    method: "POST",
+    url: prefix + "/video-assembly",
+    headers: { "x-kosmora-media-consent": "explicit" },
+    payload: {
+      storyboard_version: 1,
+      clip_job_ids: [crypto.randomUUID(), crypto.randomUUID()],
+      client_request_id: "unavailable"
+    }
+  });
+  expect(denied.statusCode).toBe(503);
+  expect((await app.inject(prefix + "/jobs")).json()).toEqual({ items: [] });
+});
+
+it.skipIf(!existsSync(ffmpeg))(
+  "rejects clips with incompatible tracks and plans beyond assembly bounds",
+  async () => {
+    const assembler = await videoAssembler(ffmpeg);
+    expect(assembler).toBeDefined();
+    const mismatched = execFileSync(ffmpeg, [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=black:s=180x90:r=12:d=3",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      "-pix_fmt",
+      "yuv420p",
+      "-movflags",
+      "frag_keyframe+empty_moov",
+      "-f",
+      "mp4",
+      "pipe:1"
+    ]);
+    const signal = new AbortController().signal;
+    await expect(assembler!([() => mp4, () => mismatched], signal)).rejects.toThrow(
+      "VIDEO_CLIPS_INCOMPATIBLE"
+    );
+    await expect(
+      assembler!(
+        Array.from({ length: 7 }, () => () => mp4),
+        signal
+      )
+    ).rejects.toThrow("VIDEO_ASSEMBLY_LIMIT");
+    await expect(
+      assembler!([() => mp4, () => Buffer.alloc(24 * 1024 * 1024)], signal)
+    ).rejects.toThrow("VIDEO_ASSEMBLY_LIMIT");
+  }
+);

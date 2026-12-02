@@ -1,7 +1,13 @@
 import { validateDataTable } from "@cosmora/contracts/data-workspace";
 
 type Requirement = { itemId: string; label: string; quantity: number; unit: string };
-type OfferLine = { itemId: string; quantity: number; unit: string; unitPrice: number | null };
+type OfferLine = {
+  itemId: string;
+  quantity: number;
+  unit: string;
+  unitPrice: number | null;
+  sourceDate?: string;
+};
 type AdditionalCost = { label: string; amount: number | null };
 type Offer = {
   supplier: string;
@@ -163,7 +169,7 @@ function compareOffer(offer: Offer, requirements: Map<string, Requirement>) {
 /** Align by exact, unique item IDs. Currency and unit conversions require explicit source data. */
 export function compareSupplierOffers(
   input: SupplierComparisonInput,
-  options?: { separateDelivery: boolean }
+  options?: { separateDelivery: boolean; includeSourceDate?: boolean }
 ) {
   if (
     !input ||
@@ -280,6 +286,14 @@ export function compareSupplierOffers(
         null,
         "условия по позиции требуют уточнения"
       ]);
+  }
+  if (options?.includeSourceDate) {
+    headers.push("Дата из предложения");
+    for (const record of records) {
+      const offer = record[0] === "Требование" ? offers.get(String(record[1])) : undefined;
+      const date = offer?.lines.find((line) => line.itemId === record[4])?.sourceDate;
+      record.push(typeof date === "string" ? date : null);
+    }
   }
   validateDataTable({
     delimiter: ",",

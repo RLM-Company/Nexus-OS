@@ -1,0 +1,383 @@
+/* eslint-disable @typescript-eslint/require-await -- the local model adapter is deterministic. */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Fastify inject() returns a loosely-typed response; assertions would be stripped by the same lint rule. */
+import { createHash } from "node:crypto";
+import { loadServerConfig } from "@cosmora/config";
+import type { IdentityContext, ModelRequest } from "@cosmora/contracts";
+import {
+  DeveloperApiStore,
+  EmergencyStopStore,
+  ManagerWorkStore,
+  PolicyStore,
+  ProjectStore,
+  StarsMissionStore,
+  StarsOrgStore,
+  openDatabase,
+  runMigrations
+} from "@cosmora/db";
+import { ModelGateway, ModelRegistry, ModelRouter } from "@cosmora/model-gateway";
+import { afterEach, describe, expect, it } from "vitest";
+import { buildApp } from "../src/app.js";
+import { ManagerWorkCoordinator } from "../src/manager-work-coordinator.js";
+import { buildModelRuntime, loadModelRegistryDocument } from "../src/model-runtime.js";
+import { StaticIdentityResolver } from "../src/identity.js";
+import { createDeveloperIdentityResolver } from "../src/developer-api/developer-key-resolver.js";
+import { AccountStore as OwnerAccounts } from "../src/account-settings/account-store.js";
+
+const cleanups: Array<() => void> = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+});
+const owner = "stars-owner";
+const identity: IdentityContext = {
+  owner_id: owner,
+  actor_id: owner,
+  actor_kind: "owner",
+  session_id: "test",
+  assurance: "local",
+  authenticated_at: "2026-11-28T00:00:00.000Z"
+} as IdentityContext;
+const orgNodes = (projA: string) => [
+  {
+    id: "owner",
+    role: "owner" as const,
+    manager_id: null,
+    responsibility_zones: [],
+    project_ids: [],
+    effective_from: "2026-11-28T00:00:00.000Z"
+  },
+  {
+    id: "chief",
+    role: "chief" as const,
+    manager_id: "owner",
+    responsibility_zones: ["plan", "review"],
+    project_ids: [],
+    effective_from: "2026-11-28T00:00:00.000Z"
+  },
+  {
+    id: "sub-a",
+    role: "submanager" as const,
+    manager_id: "chief",
+    responsibility_zones: ["research", "delivery"],
+    project_ids: [projA],
+    effective_from: "2026-11-28T00:00:00.000Z"
+  },
+  {
+    id: "senior",
+    role: "senior" as const,
+    manager_id: "chief",
+    responsibility_zones: ["review"],
+    project_ids: [],
+    effective_from: "2026-11-28T00:00:00.000Z"
+  },
+  {
+    id: "ex-a",
+    role: "executor" as const,
+    manager_id: "sub-a",
+    responsibility_zones: ["research"],
+    project_ids: [],
+    effective_from: "2026-11-28T00:00:00.000Z"
+  },
+  {
+    id: "ex-b",
+    role: "executor" as const,
+    manager_id: "sub-a",
+    responsibility_zones: ["delivery"],
+    project_ids: [],
+    effective_from: "2026-11-28T00:00:00.000Z"
+  }
+];
+const post = (app: Awaited<ReturnType<typeof buildApp>>, url: string, body: unknown) =>
+  app.inject({ method: "POST", url, payload: body as never });
+
+describe("real model agents run a Stars mission through WorkDAG", () => {
+  it("delegates dependent work, verifies and accepts the same supplier fixture visible through developer API", async () => {
+    const db = openDatabase(":memory:");
+    cleanups.push(() => db.close());
+    await runMigrations(db);
+    const config = loadServerConfig({ NODE_ENV: "test", MOCK_PROVIDER_MODE: "success" });
+    const accounts = new OwnerAccounts(db.sqlite);
+    accounts.migrate();
+    const projects = new ProjectStore(db.sqlite);
+    const projA = projects.createProject("Проект А", "proj-a", owner).project.id;
+    const policy = new PolicyStore(db.sqlite);
+    policy.ensureProfile(projA);
+    policy.updateProfile({
+      projectId: projA,
+      baseLevel: "A2",
+      overrides: [],
+      expectedVersion: 1
+    });
+    const runtime = await buildModelRuntime(config);
+    const calls: ModelRequest[] = [];
+    const csvName = "supplier-comparison.csv";
+    let supplierCsv = "";
+    const adapter = {
+      id: "mock",
+      modelId: "manager-b0.1",
+      async *stream(request: ModelRequest) {
+        calls.push(request);
+        const goal = (request as unknown as { instructions?: string }).instructions ?? "";
+        const payload =
+          request.task_type === "manager_work_plan"
+            ? {
+                summary: "Создать смету по поручению",
+                instructions: "Create summary.md and supplier-comparison.csv",
+                complexity: "simple",
+                needs_critic: false,
+                requires_external_actions: false
+              }
+            : request.task_type === "manager_work_review"
+              ? { verdict: "PASS", reason: "Материал соответствует критерию" }
+              : {
+                  files: [
+                    {
+                      name: "summary.md",
+                      content: goal.includes("Зона: delivery")
+                        ? "Доставка: 3 дня\nИтог: 400"
+                        : "Поставщик А: 200\nДоставка: 3 дня"
+                    },
+                    { name: csvName, content: supplierCsv }
+                  ]
+                };
+        yield { type: "text.delta" as const, delta: JSON.stringify(payload) };
+        yield {
+          type: "response.completed" as const,
+          provider: "mock",
+          model: "manager-b0.1",
+          finishReason: "stop",
+          usage: { inputTokens: 120, outputTokens: 90 }
+        };
+      }
+    };
+    const gateway = new ModelGateway(
+      [adapter],
+      new ModelRouter(
+        new ModelRegistry(loadModelRegistryDocument("config/model-registry.v1.json"))
+      ),
+      [],
+      {
+        maxAttemptsPerRoute: 2,
+        now: () => Date.now(),
+        retryBaseDelayMs: 1,
+        retryMaxDelayMs: 1,
+        circuitFailureThreshold: 10,
+        circuitOpenMs: 1000
+      }
+    );
+    const works = new ManagerWorkStore(db.sqlite, { maxConcurrentWork: 1 });
+    const coordinator = new ManagerWorkCoordinator({
+      store: works,
+      projects,
+      policy,
+      emergency: new EmergencyStopStore(db.sqlite),
+      gateway,
+      manager: runtime.manager,
+      ownerBudget: accounts,
+      maxConcurrentWork: 1
+    });
+    const keys = new DeveloperApiStore(db.sqlite);
+    const app = buildApp({
+      config,
+      database: db,
+      modelGateway: runtime.gateway,
+      chat: runtime.chat,
+      projectStore: projects,
+      managerWorkStore: works,
+      managerWorkCoordinator: coordinator,
+      developerApiStore: keys,
+      starsMissionStore: new StarsMissionStore(db.sqlite),
+      starsOrgStore: new StarsOrgStore(db.sqlite),
+      identityResolver: createDeveloperIdentityResolver(keys, new StaticIdentityResolver(identity))
+    });
+    cleanups.push(() => void app.close());
+
+    const projectUrl = `/api/v1/projects/${projA}`;
+    const requirement = { itemId: "00123", label: "Крепёж", quantity: 10, unit: "шт" };
+    const offer = (supplier: string, quantity: number, unitPrice: number) => ({
+      supplier,
+      currency: "RUB",
+      deliveryDays: 4,
+      additionalCosts: [],
+      lines: [{ itemId: requirement.itemId, quantity, unit: requirement.unit, unitPrice }]
+    });
+    const business = await post(app, projectUrl + "/work", {
+      client_request_id: "stars-developer-supplier-parity",
+      goal: JSON.stringify({
+        requirements: [requirement],
+        offers: [offer("Альфа", 10, 1970), offer("Бета", 8, 1800)]
+      }),
+      worker_role: "analyst",
+      output_contract: { kind: "supplier_comparison" }
+    });
+    expect(business.statusCode, business.body).toBe(201);
+    const businessId = business.json<{ id: string }>().id;
+    await coordinator.execute(businessId, owner);
+    const businessDownload = await app.inject(`${projectUrl}/work/${businessId}/files/${csvName}`);
+    expect(businessDownload.statusCode, businessDownload.body).toBe(200);
+    supplierCsv = businessDownload.body;
+    expect(supplierCsv).toContain("00123");
+    expect(createHash("sha256").update(supplierCsv).digest("hex")).toBe(
+      "4abb0de560b3db1da6f1c0cb1d7dc3b3a4b37acd83b5099287933257b330e42d"
+    );
+
+    // Permanent org: chief over two submanagers, one per project, plus a senior.
+    const orgResponse = await post(app, "/api/v1/stars/org/stars-wave", { nodes: orgNodes(projA) });
+    expect(orgResponse.statusCode, orgResponse.body).toBe(201);
+    // Mission brief on project A with a responsible chief and acceptance rules.
+    const missionResponse = await post(app, "/api/v1/stars/missions", {
+      client_request_id: "real-team-1",
+      team_scope: "stars-wave",
+      goal: "Свести смету двух поставщиков в общий проверенный файл"
+    });
+    expect(missionResponse.statusCode, missionResponse.body).toBe(200);
+    const missionId = missionResponse.json().id;
+    const briefed = await post(app, `/api/v1/stars/missions/${missionId}/events`, {
+      type: "brief",
+      goal: "Свести смету двух поставщиков",
+      expected_version: missionResponse.json().version
+    });
+    expect(briefed.statusCode, briefed.body).toBe(200);
+
+    // Plan with one manager and two dependent executors.
+    const planned = await post(app, `/api/v1/stars/missions/${missionId}/events`, {
+      type: "plan",
+      agents: [
+        {
+          id: "chief",
+          role: "manager",
+          task: "руководить сведением",
+          context_scopes: ["stars-wave"]
+        },
+        {
+          id: "ex-a",
+          role: "executor",
+          task: "смета поставщика А (research)",
+          context_scopes: ["stars-wave"]
+        },
+        {
+          id: "ex-b",
+          role: "executor",
+          task: "смета поставщика Б (delivery)",
+          context_scopes: ["stars-wave"]
+        }
+      ],
+      dependencies: { "ex-b": ["ex-a"] },
+      expected_version: briefed.json().version
+    });
+    expect(planned.statusCode, planned.body).toBe(200);
+
+    // Delegate on project A: the research zone resolves to sub-a, delivery to sub-b.
+    const delegated = await post(app, `/api/v1/stars/missions/${missionId}/delegation`, {
+      project_id: projA,
+      zones: { "ex-a": "research", "ex-b": "delivery" }
+    });
+    expect(delegated.statusCode, delegated.body).toBe(200);
+    const graphId = delegated.json().delegation.graph_id;
+
+    // Arm the plan and run each ready node through the real coordinator with
+    // the local mock model (no paid calls).
+    const armed = await post(app, `/api/v1/stars/missions/${missionId}/delegation/execute`, {
+      expected_version: delegated.json().mission_version,
+      max_model_requests: 24
+    });
+    expect(armed.statusCode, armed.body).toBe(200);
+    for (let wave = 0; wave < 8; wave++) {
+      coordinator.dag.advance();
+      const graph = coordinator.dag.get(graphId, owner, projA)!;
+      const pending = graph.nodes.filter(
+        (node) =>
+          node.attempts.at(-1) && !["completed", "failed", "cancelled"].includes(node.status)
+      );
+      for (const node of pending) {
+        const workId = node.attempts.at(-1)!.work_id;
+        await coordinator.execute(workId, owner);
+      }
+      const after = coordinator.dag.get(graphId, owner, projA)!;
+      if (after.nodes.every((node) => node.status === "completed")) break;
+      const blocker = after.nodes.find((node) => node.blocked_reason);
+      if (blocker) console.log("BLOCKED:", blocker.id, blocker.blocked_reason);
+    }
+    const finished = coordinator.dag.get(graphId, owner, projA)!;
+    expect(finished.nodes.map((node) => node.status)).toEqual(["completed", "completed"]);
+    // The dependent executor really received the first result as evidence.
+    const firstArtifact = finished.nodes[0]!.artifacts[0]!;
+    expect(finished.nodes[1]!.attempts[0]!.source_artifact_ids).toContain(firstArtifact.id);
+    expect(calls.length).toBeGreaterThanOrEqual(4);
+
+    // Executors report their verified artifacts back to the mission, the
+    // senior verifies each result, then combines; PASS is not human acceptance.
+    const postEvent = async (body: Record<string, unknown>) => {
+      const current = (
+        await app.inject({ method: "GET", url: `/api/v1/stars/missions/${missionId}` })
+      ).json();
+      const response = await post(app, `/api/v1/stars/missions/${missionId}/events`, {
+        ...body,
+        expected_version: current.version
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json();
+    };
+    for (const [index, agent] of ["ex-a", "ex-b"].entries()) {
+      const artifact = finished.nodes[index]!.artifacts.find((file) => file.name === csvName)!;
+      const download = await app.inject(`${projectUrl}/work-artifacts/${artifact.id}/download`);
+      expect(download.statusCode, download.body).toBe(200);
+      expect(download.rawPayload).toEqual(businessDownload.rawPayload);
+      await postEvent({
+        type: "result",
+        agent_id: agent,
+        summary: `Результат ${agent}: смета готова`,
+        artifact_ref: `work:${graphId}:${artifact.id}`
+      });
+    }
+    await postEvent({
+      type: "verify",
+      agent_id: "ex-a",
+      verdict: "verified",
+      verified_by: "senior"
+    });
+    await postEvent({
+      type: "verify",
+      agent_id: "ex-b",
+      verdict: "verified",
+      verified_by: "senior"
+    });
+    const combined = await postEvent({
+      type: "combine",
+      summary: "Общая смета двух поставщиков проверена старшим"
+    });
+    expect(combined.stage).toBe("completed");
+    const accepted = await postEvent({ type: "accept", actor: "owner" });
+    expect((accepted as unknown as { accepted_by_human: string | null }).accepted_by_human).toBe(
+      "owner"
+    );
+
+    const key = keys.issue(owner, ["tasks.read", "tasks.write", "files.read"], 600_000);
+    const headers = { authorization: `Bearer ${key.token}` };
+    const developerUrl = "/api/v1/developer/v1/tasks";
+    const submitted = await app.inject({
+      method: "POST",
+      url: developerUrl,
+      headers,
+      payload: {
+        project_id: projA,
+        goal: "Свести ту же смету на локальной фикстуре",
+        client_request_id: "supplier-parity"
+      }
+    });
+    expect(submitted.statusCode, submitted.body).toBe(201);
+    const task = submitted.json<{ task_id: string; work_id: string }>();
+    await coordinator.execute(task.work_id, owner);
+    const projected = await app.inject({ url: `${developerUrl}/${task.task_id}`, headers });
+    expect(projected.statusCode, projected.body).toBe(200);
+    const files = projected.json<{
+      files: Array<{ name: string; download_url: string; sha256: string }>;
+    }>().files;
+    const file = files.find((artifact) => artifact.name === csvName)!;
+    expect(file.sha256).toBe(
+      createHash("sha256").update(businessDownload.rawPayload).digest("hex")
+    );
+    const downloaded = await app.inject({ url: file.download_url, headers });
+    expect(downloaded.statusCode, downloaded.body).toBe(200);
+    expect(downloaded.rawPayload).toEqual(businessDownload.rawPayload);
+  }, 120_000);
+});

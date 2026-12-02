@@ -131,13 +131,19 @@ export function registerCodeAgentRoutes(
         return { project };
       }, reply)
   );
-  const owned = (request: FastifyRequest<{ Params: Params }>) => {
+  const projectOwner = (request: FastifyRequest, projectId: string) => {
     const identity = identityFor(request);
     if (
+      identity.actor_kind !== "owner" ||
+      identity.actor_id !== identity.owner_id ||
       identity.owner_id !== service.deps.github.ownerId ||
-      !service.deps.projects.getProject(request.params.projectId, identity.owner_id)
+      !service.deps.projects.getProject(projectId, identity.owner_id)
     )
       throw new CodeAgentError("PROJECT_NOT_FOUND");
+    return identity;
+  };
+  const owned = (request: FastifyRequest<{ Params: Params }>) => {
+    const identity = projectOwner(request, request.params.projectId);
     if (request.params.id) {
       const run = service.deps.store.get(request.params.id, identity.owner_id);
       if (!run || run.project_id !== request.params.projectId)
@@ -151,7 +157,10 @@ export function registerCodeAgentRoutes(
       return {
         items: service.deps.store
           .list(request.params.projectId, identity.owner_id)
-          .map((r) => service.view(r))
+          .flatMap((run) => {
+            const visible = service.readView(run);
+            return visible ? [visible] : [];
+          })
       };
     }, reply)
   );
@@ -170,16 +179,13 @@ export function registerCodeAgentRoutes(
     },
     (request, reply) =>
       handle(() => {
-        const identity = identityFor(request);
-        if (
-          identity.owner_id !== service.deps.github.ownerId ||
-          !service.deps.projects.getProject(request.params.projectId, identity.owner_id)
-        )
-          throw new CodeAgentError("PROJECT_NOT_FOUND");
+        const identity = projectOwner(request, request.params.projectId);
         const run = service.deps.store.findRequest(identity.owner_id, request.params.requestId);
         if (!run || run.project_id !== request.params.projectId)
           throw new CodeAgentError("RUN_NOT_FOUND");
-        return service.view(run);
+        const view = service.readView(run);
+        if (!view) throw new CodeAgentError("RUN_NOT_FOUND");
+        return view;
       }, reply)
   );
   app.post<{
@@ -336,11 +342,16 @@ export function registerCodeAgentRoutes(
   app.get<{ Params: Params }>(base + "/:id", { schema: { params } }, (request, reply) =>
     handle(() => {
       const identity = owned(request);
-      return service.view(service.deps.store.get(request.params.id, identity.owner_id)!);
+      const view = service.readView(service.deps.store.get(request.params.id, identity.owner_id)!);
+      if (!view) throw new CodeAgentError("RUN_NOT_FOUND");
+      return view;
     }, reply)
   );
   app.post<{ Params: Params }>(base + "/:id/cancel", { schema: { params } }, (request, reply) =>
     handle(() => service.cancel(request.params.id, owned(request).owner_id), reply)
+  );
+  app.post<{ Params: Params }>(base + "/:id/reopen", { schema: { params } }, (request, reply) =>
+    handle(() => service.reopen(request.params.id, owned(request).owner_id), reply)
   );
   app.post<{
     Params: Params;
@@ -417,7 +428,12 @@ export function registerCodeAgentRoutes(
   );
   app.post<{
     Params: Params;
-    Body: { review_hash: string; publication_token: string; approve: true };
+    Body: {
+      review_hash: string;
+      publication_token: string;
+      check?: "syntax" | "node-test";
+      approve: true;
+    };
   }>(
     base + "/:id/publish",
     {
@@ -427,6 +443,7 @@ export function registerCodeAgentRoutes(
           {
             review_hash: hash,
             publication_token: Type.String({ format: "uuid" }),
+            check: Type.Optional(autoCheck.properties.check),
             approve: Type.Literal(true)
           },
           { additionalProperties: false }

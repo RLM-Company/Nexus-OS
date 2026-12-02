@@ -4,6 +4,7 @@
     "team_scope": "team-stars",
     "version": 11,
     "goal": "Подготовить сравнение предложений поставщиков",
+    "brief": null,
     "stage": "completed",
     "agents": [
       {
@@ -52,7 +53,7 @@
         "from": "manager",
         "to": "extractor-2",
         "text": "Добавить валюту",
-        "at": 1795701982601
+        "at": 1795882838938
       }
     ],
     "results": [
@@ -72,6 +73,10 @@
       }
     ],
     "combined_result": "Общий итог: предложения сравнены, расходы указаны",
+    "accepted_by_human": null,
+    "stop_reason": null,
+    "conflicts": [],
+    "resolution": null,
     "question": null,
     "history": [
       "mission created",
