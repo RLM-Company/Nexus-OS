@@ -48,9 +48,11 @@ const agentCapabilities = [
 ] as const;
 
 export function MeetingPanel({
-  onPrepareTask
+  onPrepareTask,
+  onPrepareStars
 }: {
   onPrepareTask?: ((task: string) => void) | undefined;
+  onPrepareStars?: ((meetingId: string, taskIndex: number) => boolean) | undefined;
 }) {
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const [title, setTitle] = useState("Локальная тестовая встреча");
@@ -343,6 +345,17 @@ export function MeetingPanel({
                   {onPrepareTask && meeting.status === "ended" && (
                     <button type="button" onClick={() => onPrepareTask(task.text)}>
                       Подготовить поручение Koswork
+                    </button>
+                  )}
+                  {onPrepareStars && meeting.status === "ended" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!onPrepareStars(meeting.id, index))
+                          setError("Не удалось открыть поручение Stars.");
+                      }}
+                    >
+                      Подготовить поручение Stars
                     </button>
                   )}
                 </li>

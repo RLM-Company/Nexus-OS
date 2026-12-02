@@ -20,6 +20,7 @@ import { ChatResponse } from "./chat-response";
 import { VoiceComposer } from "./voice/voice-composer";
 import { CompactVoicePlayback } from "./voice/voice-playback";
 import { VoiceAssistant } from "./voice/voice-assistant";
+import { meetingStarsDraftKey } from "./voice/meeting-stars-handoff";
 import { LoadingDots } from "./ui/feedback";
 import { ModelPicker, SystemMessage } from "./ui/kosmora-controls";
 import { CanvasEditor } from "./canvas-editor/canvas-editor";
@@ -4035,6 +4036,26 @@ export default function Home() {
               return true;
             }}
             onDictate={(text) => setDraft((current) => (current ? `${current} ${text}` : text))}
+            onPrepareStars={
+              activeProject
+                ? (meetingId, taskIndex) => {
+                    try {
+                      sessionStorage.setItem(
+                        meetingStarsDraftKey,
+                        JSON.stringify({
+                          meetingId,
+                          taskIndex,
+                          projectId: activeProject.id
+                        })
+                      );
+                    } catch {
+                      return false;
+                    }
+                    window.location.assign("/stars");
+                    return true;
+                  }
+                : undefined
+            }
             onCreateTask={
               activeProject && chatMode !== "coscode" && executionGate === "clear"
                 ? async (task, requestId) => {

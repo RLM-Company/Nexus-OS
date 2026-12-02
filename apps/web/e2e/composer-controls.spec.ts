@@ -550,9 +550,18 @@ test("confirms an edited voice Work task and stops the exact execution", async (
   });
 });
 
-test("records a synthetic meeting role, revocation and linked outcomes", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
+test("records a synthetic meeting role, revocation and linked outcomes", async ({
+  page,
+  request
+}) => {
+  const created = await request.post("/api/v1/projects/empty", {
+    data: { title: "Тест связи встречи и Stars", client_project_id: crypto.randomUUID() }
+  });
+  expect(created.status()).toBe(201);
+  const { project } = (await created.json()) as { project: { id: string } };
+  await page.goto("/?project=" + project.id);
+  await page.getByLabel("Настройки чата", { exact: true }).click();
+  await page.getByRole("button", { name: "Голосовой помощник", exact: true }).click();
   const meeting = page.getByRole("region", { name: "Тестовый созвон с агентом" });
   await expect(meeting).toContainText("Синтетический созвон");
   await meeting.getByLabel("Участвовать голосом").check();
@@ -576,4 +585,27 @@ test("records a synthetic meeting role, revocation and linked outcomes", async (
   );
   await meeting.getByRole("button", { name: "Завершить и сформировать итог" }).click();
   await expect(meeting).toContainText("статус ended");
+  let missions = 0;
+  page.on("request", (req) => {
+    if (req.method() === "POST" && new URL(req.url()).pathname === "/api/v1/stars/missions")
+      missions++;
+  });
+  await meeting.getByRole("button", { name: "Подготовить поручение Stars" }).click();
+  await expect(page).toHaveURL(/\/stars/);
+  await expect(page.getByLabel("Проект команды")).toHaveValue(project.id);
+  await expect(page.getByLabel("Поручение", { exact: true })).toHaveValue("Запросить новую смету");
+  expect(missions).toBe(0);
+  const mission = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/v1/stars/missions" &&
+      response.request().method() === "POST"
+  );
+  await page.getByRole("button", { name: "Начать миссию" }).click();
+  const response = await mission;
+  expect(response.ok()).toBe(true);
+  expect(await response.json()).toMatchObject({
+    goal: "Запросить новую смету",
+    team_scope: project.id
+  });
+  expect(missions).toBe(1);
 });

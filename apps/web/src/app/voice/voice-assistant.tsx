@@ -32,6 +32,7 @@ export function VoiceAssistant({
   onNavigate,
   onDictate,
   onCreateTask,
+  onPrepareStars,
   busy,
   canSend,
   reply,
@@ -42,6 +43,7 @@ export function VoiceAssistant({
   onNavigate: (target: string) => boolean;
   onDictate: (text: string) => void;
   onCreateTask?: ((task: string, requestId: string) => Promise<VoiceWork>) | undefined;
+  onPrepareStars?: ((meetingId: string, taskIndex: number) => boolean) | undefined;
   busy: boolean;
   canSend: boolean;
   reply: { id: string; text: string } | null;
@@ -389,6 +391,7 @@ export function VoiceAssistant({
         </div>
       )}
       <MeetingPanel
+        onPrepareStars={onPrepareStars}
         onPrepareTask={
           onCreateTask && !activeWork.current
             ? (task) => {
