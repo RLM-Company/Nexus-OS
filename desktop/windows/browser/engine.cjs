@@ -152,11 +152,18 @@ function createBrowserEngine({
     const web = tab.view.webContents;
     if (!web.debugger.isAttached()) web.debugger.attach("1.3");
     if (!tab.world) {
+      const version = tab.version;
+      const assertRenderer = () => {
+        if (tab.view?.webContents !== web || tab.version !== version || web.isDestroyed())
+          throw Error("BROWSER_STALE");
+      };
       const { frameTree } = await send(web, "Page.getFrameTree");
+      assertRenderer();
       const { executionContextId } = await send(web, "Page.createIsolatedWorld", {
         frameId: frameTree.frame.id,
         worldName: "koswork-browser-observer"
       });
+      assertRenderer();
       tab.world = executionContextId;
     }
     return web;
