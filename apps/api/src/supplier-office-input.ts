@@ -237,7 +237,14 @@ function readOffers(targets: Target[], record: RecordField, offers: Map<string, 
       }
       const offer = prior ?? { supplier, currency, deliveryDays, lines: [], additionalCosts: [] };
       if (offer.lines.some((line) => line.itemId === itemId)) throw invalid();
-      offer.lines.push({ itemId, quantity, unit, unitPrice });
+      const sourceDate = textCell(cellFor("дата"));
+      offer.lines.push({
+        itemId,
+        quantity,
+        unit,
+        unitPrice,
+        ...(sourceDate ? { sourceDate } : {})
+      });
       offers.set(supplier, offer);
       for (const label of requiredColumns) {
         const cell = cellFor(label);
@@ -268,20 +275,26 @@ function readOffers(targets: Target[], record: RecordField, offers: Map<string, 
           deliveryDays === null ? "review" : "confirmed",
           deliveryDays === null ? "Срок не подтверждён." : undefined
         );
-      for (const label of ["условие", "дата"]) {
-        const value = textCell(cellFor(label));
-        if (!value) continue;
+      if (headers.has("дата"))
         record(
-          cellLocation(label),
-          label,
-          value,
-          label === "условие" ? "review" : "confirmed",
-          label === "условие"
-            ? "Условие приведено дословно. В полной цене требуются подтверждённые расходы."
-            : undefined
+          cellLocation("дата"),
+          "дата",
+          sourceDate,
+          sourceDate ? "confirmed" : "review",
+          sourceDate ? undefined : "Дата в текстовом виде не подтверждена.",
+          sourceDate ? undefined : "missing_source_fact"
         );
-        if (label === "условие" && !offer.additionalCosts.some((cost) => cost.label === value))
-          offer.additionalCosts.push({ label: value, amount: null });
+      const condition = textCell(cellFor("условие"));
+      if (condition) {
+        record(
+          cellLocation("условие"),
+          "условие",
+          condition,
+          "confirmed",
+          "Условие приведено дословно. В полной цене требуются подтверждённые расходы."
+        );
+        if (!offer.additionalCosts.some((cost) => cost.label === condition))
+          offer.additionalCosts.push({ label: condition, amount: null });
       }
     }
   }

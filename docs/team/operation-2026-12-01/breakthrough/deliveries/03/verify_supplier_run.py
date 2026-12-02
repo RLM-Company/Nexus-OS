@@ -81,7 +81,7 @@ def verify(root):
         assert scan_source["sha256"] == sha256(scan.read_bytes())
         assert scan.stat().st_size == scan_source["bytes"] == run["scan_pdf_bytes"]
         for key, expected in {
-            "pages": run["scan_pages"], "indexed_pages": run["scan_pages"],
+            "pages": run["scan_pages"], "indexed_pages": run.get("indexed_pages", run["scan_pages"]),
             "chunks": run["indexed_parts"],
         }.items():
             assert scan_source["coverage"][key] == expected

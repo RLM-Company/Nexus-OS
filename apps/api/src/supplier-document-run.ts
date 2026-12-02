@@ -144,6 +144,18 @@ export function attachSupplierDocumentRun({
   }
   for (const [id, file] of files) {
     if (file.read !== file.chunks) throw Error("SUPPLIER_DOCUMENT_STALE");
+    const coverage = documents.sources.find((source) => source.id === id)?.coverage;
+    if (file.pdf && coverage?.pages != null && coverage.indexed_pages < coverage.pages)
+      documents.fields.push({
+        source_id: id,
+        field: "Покрытие PDF",
+        location: "Индекс документа",
+        value: `${coverage.indexed_pages} из ${coverage.pages} стр.`,
+        status: "skipped",
+        kind: "unconfirmed",
+        reason_code: "missing_pdf_text",
+        reason: "На части страниц нет извлечённого или распознанного текста."
+      });
     if (file.pdf && !file.found)
       documents.fields.push({
         source_id: id,

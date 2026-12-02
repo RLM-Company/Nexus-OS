@@ -90,12 +90,13 @@ export function buildBusinessWorkFiles(work: ManagerWork): ManagerWorkFiles {
     const input = JSON.parse(inputText) as Parameters<typeof compareSupplierOffers>[0];
     const rules = work.correction_rules ?? [];
     const ruleResult = resolveSupplierRules(rules);
+    const documents = work.supplier_handoff?.documents;
     const result = compareSupplierOffers(input, {
       separateDelivery: ruleResult.applied_rule_versions.some(
         (rule) => rule.effect === "delivery_separate_line"
-      )
+      ),
+      includeSourceDate: documents?.fields.some((field) => field.field === "дата") ?? false
     });
-    const documents = work.supplier_handoff?.documents;
     const documentSection = documents
       ? "\n## Происхождение значений\n\n" +
         (documents.analysis

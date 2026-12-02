@@ -233,7 +233,8 @@ export interface SupplierDocumentEvidence {
       | "formula_without_verified_value"
       | "delivery_conflict"
       | "unverified_pdf_quote"
-      | "missing_source_fact";
+      | "missing_source_fact"
+      | "missing_pdf_text";
     reason?: string;
   }[];
 }

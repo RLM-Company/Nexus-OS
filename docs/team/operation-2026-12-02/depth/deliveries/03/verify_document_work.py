@@ -73,10 +73,17 @@ def verify_rows(root, receipt):
 def verify_browser(root, language):
     docs = Path(__file__).resolve().parents[4]
     baseline = docs / "operation-2026-12-01/breakthrough/deliveries/03/verify_supplier_run.py"
-    office = runpy.run_path(str(baseline))["verify"](root)
+    office_verifier = runpy.run_path(str(baseline))
+    office = office_verifier["verify"](root)
     receipt = read_json(root / "supplier-evidence.json")
     analysis = verify_checkpoints(root / "document-run.ndjson", receipt)
-    verify_rows(root, receipt)
+    rows = verify_rows(root, receipt)
+    date = office_verifier["worksheet_value"](
+        office_verifier["xml_from"](
+            root / "Предложения.xlsx", "xl/worksheets/sheet1.xml"
+        ), "H2"
+    )
+    assert rows["Альфа", "00123"]["Дата из предложения"] == date == "01.12.2026"
     fields = receipt["documents"]["fields"]
     assert any(field.get("kind") == "literal" and field["value"] == "19 700" for field in fields)
     assert any(field.get("reason_code") == "formula_without_verified_value" for field in fields)
@@ -86,17 +93,30 @@ def verify_browser(root, language):
         assert outer.testzip() == "bad.txt"
         with ZipFile(BytesIO(outer.read("пакет.zip"))) as inner:
             assert inner.read("скан.pdf") == scan.read_bytes()
+    if office["artifact"]["scan_pages"] > 1:
+        assert any(field.get("reason_code") == "missing_pdf_text" for field in fields)
     with TemporaryDirectory() as directory:
         temporary = Path(directory)
         (temporary / "rus.traineddata").write_bytes(gzip.decompress(language.read_bytes()))
         image = temporary / "scan"
-        subprocess.run(["pdftoppm", "-r", "180", "-singlefile", "-png", str(scan), str(image)], check=True)
+        subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-r", "180", "-singlefile", "-png", str(scan), str(image)], check=True)
         ocr = subprocess.check_output(
             ["tesseract", str(image.with_suffix(".png")), "stdout", "--tessdata-dir", directory,
              "-l", "rus", "--psm", "6"], text=True
         )
         assert "включая доставку" in ocr.casefold()
         assert "00123" in ocr
+        if office["artifact"]["scan_pages"] > 1:
+            subprocess.run(
+                ["pdftoppm", "-f", "2", "-l", "2", "-r", "180", "-singlefile", "-png",
+                 str(scan), str(image)],
+                check=True
+            )
+            blank = subprocess.check_output(
+                ["tesseract", str(image.with_suffix(".png")), "stdout", "--tessdata-dir",
+                 directory, "-l", "rus", "--psm", "6"], text=True
+            )
+            assert not blank.strip()
     return {"office": office, "analysis": analysis, "independent_scan_readback": ocr.strip()}
 
 
