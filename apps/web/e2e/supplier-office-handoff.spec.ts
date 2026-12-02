@@ -374,6 +374,18 @@ for (const withPdf of [false, true]) {
 
     if (scan) {
       expect((await request.delete(scan.sourceUrl)).status()).toBe(204);
+      const originalAttempt = await request.post(handoff, { data });
+      expect(originalAttempt.status()).toBe(201);
+      expect(await originalAttempt.json()).toMatchObject({ id });
+      const foreign = await browser.newContext({
+        baseURL: new URL(page.url()).origin,
+        extraHTTPHeaders: { "x-kosmora-e2e-chat-owner": "b" }
+      });
+      try {
+        expect((await foreign.request.post(handoff, { data })).status()).toBe(404);
+      } finally {
+        await foreign.close();
+      }
       const revoked = await request.post(handoff, {
         data: { ...data, materials_version: materialsVersion + 1, client_request_id: randomUUID() }
       });

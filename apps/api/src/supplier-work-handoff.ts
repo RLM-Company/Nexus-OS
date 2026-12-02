@@ -6,6 +6,7 @@ import {
   EntityIdSchema,
   type CreateSupplierWorkHandoff,
   type IdentityContext,
+  type ManagerWork,
   type SupplierWorkHandoff
 } from "@cosmora/contracts";
 import {
@@ -20,6 +21,48 @@ import { Type } from "typebox";
 import { parseSupplierWorkPart } from "./supplier-work-input.js";
 import { extractSupplierOffice } from "./supplier-office-input.js";
 import { readSupplierPdfEvidence } from "./supplier-pdf-evidence.js";
+
+function matchesStoredPdfAttempt(
+  work: ManagerWork,
+  selection: CreateSupplierWorkHandoff,
+  indexes: number[],
+  actor: string
+): boolean {
+  const handoff = work.supplier_handoff;
+  const documents = handoff?.documents;
+  const pdfs = selection.pdf_sources;
+  if (!handoff || !documents || !pdfs || work.actor_id !== actor) return false;
+  if (
+    handoff.chat_id !== selection.chat_id ||
+    handoff.message_id !== selection.message_id ||
+    handoff.materials_version !== selection.materials_version ||
+    handoff.attachment_indexes.length !== indexes.length ||
+    indexes.some((index, i) => handoff.attachment_indexes[i] !== index)
+  )
+    return false;
+
+  const office = selection.office_documents ?? [];
+  if (documents.sources.length !== office.length + pdfs.length) return false;
+  return (
+    office.every((file, i) => {
+      const previous = documents.sources[i];
+      const bytes = Buffer.from(file.bytes, "base64");
+      return (
+        bytes.toString("base64") === file.bytes &&
+        previous?.name === file.name &&
+        previous.sha256 === createHash("sha256").update(bytes).digest("hex")
+      );
+    }) &&
+    pdfs.every((ref, i) => {
+      const previous = documents.sources[office.length + i];
+      return (
+        previous?.id === ref.file_id &&
+        previous.version === ref.version &&
+        previous.sha256 === ref.sha256
+      );
+    })
+  );
+}
 
 export function registerSupplierWorkHandoff({
   app,
@@ -62,6 +105,18 @@ export function registerSupplierWorkHandoff({
         return reply.code(404).send({ error: "SUPPLIER_SOURCE_NOT_FOUND" });
 
       const indexes = selection.attachment_indexes.slice().sort((a, b) => a - b);
+      // An acknowledged admission owns its immutable snapshot. The library may
+      // revoke that PDF before a client can recover the original 201. This is a
+      // readback of a matching attempt after the current chat/project guards.
+      if (selection.pdf_sources) {
+        const saved = store.findRequest(projectId, owner, selection.client_request_id);
+        if (saved) {
+          const prior = JSON.parse(saved.state_json) as ManagerWork;
+          return matchesStoredPdfAttempt(prior, selection, indexes, actor)
+            ? reply.code(201).send(prior)
+            : reply.code(409).send({ error: "IDEMPOTENCY_CONFLICT" });
+        }
+      }
       const documentInput = Boolean(selection.office_documents || selection.pdf_sources);
       let goal: string;
       let documents: SupplierWorkHandoff["documents"];
@@ -153,8 +208,13 @@ export function registerSupplierWorkHandoff({
           ? reply.code(201).send(result)
           : reply.code(409).send({ error: "PROJECT_INACTIVE" });
       } catch (cause) {
-        if (cause instanceof ManagerWorkConflict)
+        if (cause instanceof ManagerWorkConflict) {
+          if (cause.message === "STALE_SUPPLIER_MATERIALS") {
+            const current = projects.getMaterials(projectId, owner);
+            if (current) reply.header("X-Kosmora-Materials-Version", current.version);
+          }
           return reply.code(409).send({ error: cause.message });
+        }
         throw cause;
       }
     }
