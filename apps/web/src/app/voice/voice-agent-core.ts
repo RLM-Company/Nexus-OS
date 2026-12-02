@@ -42,6 +42,8 @@ export type VoiceIntentKind =
   | "speak_reply"
   | "stop_speaking"
   | "stop_task"
+  | "pause_task"
+  | "resume_task"
   | "create_task"
   | "clarify";
 

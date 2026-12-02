@@ -52,7 +52,7 @@ describe("voice agent state machine", () => {
 
 describe("local voice intents", () => {
   it("recognizes navigation, dictation, chat search and stops without a model", () => {
-    expect(recognizeVoiceIntent("открой проект")).toMatchObject({
+    expect(recognizeVoiceIntent("открой настройки")).toMatchObject({
       matched: true,
       intent: { kind: "navigate", requires_confirmation: false }
     });
