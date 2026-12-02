@@ -42,28 +42,25 @@ export class StarsMissionStore {
 
   /** CAS by mission version. A stale write is rejected before any mutation. */
   save(next: StoredStarsMission, ownerId: string, expectedVersion: number): StoredStarsMission {
-    const current = this.get(next.id, ownerId);
-    const expected = current?.version ?? 0;
-    if (expectedVersion !== expected || next.version !== expected + 1)
+    if (expectedVersion < 0 || next.version !== expectedVersion + 1)
       throw new StarsMissionConflict("STALE_MISSION_VERSION");
     const now = new Date().toISOString();
-    const written = this.db
-      .prepare(
-        "INSERT INTO stars_missions(mission_id,owner_id,team_scope,version,state_json,created_at,updated_at) " +
-          "VALUES(?,?,?,?,?,?,?) ON CONFLICT(mission_id,owner_id) DO UPDATE SET " +
-          "team_scope=excluded.team_scope,version=excluded.version,state_json=excluded.state_json,updated_at=excluded.updated_at WHERE stars_missions.version=?"
-      )
-      .run(
-        next.id,
-        ownerId,
-        next.team_scope,
-        next.version,
-        JSON.stringify(next),
-        now,
-        now,
-        expectedVersion
-      );
-    if (!written.changes) throw new StarsMissionConflict("STALE_MISSION_VERSION");
+    const json = JSON.stringify(next);
+    const result =
+      expectedVersion === 0
+        ? this.db
+            .prepare(
+              "INSERT INTO stars_missions(mission_id,owner_id,team_scope,version,state_json,created_at,updated_at) " +
+                "VALUES(?,?,?,?,?,?,?) ON CONFLICT(mission_id,owner_id) DO NOTHING"
+            )
+            .run(next.id, ownerId, next.team_scope, next.version, json, now, now)
+        : this.db
+            .prepare(
+              "UPDATE stars_missions SET version=?,state_json=?,updated_at=? " +
+                "WHERE mission_id=? AND owner_id=? AND team_scope=? AND version=?"
+            )
+            .run(next.version, json, now, next.id, ownerId, next.team_scope, expectedVersion);
+    if (!result.changes) throw new StarsMissionConflict("STALE_MISSION_VERSION");
     return next;
   }
 }
