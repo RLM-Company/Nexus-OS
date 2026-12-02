@@ -69,6 +69,7 @@ import { ProjectContextPreview } from "./project-context-preview";
 import { ManagerWorkPanel } from "./manager-work-panel";
 import { ChatWorkProgress } from "./chat-work-progress";
 import { canStartSupplierWork, SupplierWorkHandoff } from "./supplier-work-handoff";
+import { purgeLegacySupplierHandoffs } from "./supplier-office-draft";
 import { useExecutionGate } from "./use-execution-gate";
 import { useLocalVaultContext } from "./use-local-vault";
 import { WorkspaceIcon } from "./workspace-icons";
@@ -1053,6 +1054,11 @@ export default function Home() {
     const scopeRequest = ++draftScopeRequestRef.current;
     setLoading(true);
     setError(null);
+    try {
+      purgeLegacySupplierHandoffs(window.sessionStorage);
+    } catch {
+      // The browser can deny local draft storage.
+    }
     try {
       await Promise.all([
         loadProjects(),

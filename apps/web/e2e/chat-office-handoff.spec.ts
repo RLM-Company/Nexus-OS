@@ -160,6 +160,22 @@ test("reviews Office and a PDF from ZIP in Kosmora and recovers the same Work af
   });
   await submit.click();
   await expect(preview.getByRole("alert")).toContainText("Ответ не получен");
+  expect((await request.delete(scan.sourceUrl)).status()).toBe(204);
+  const sent = JSON.parse(requests[0]!) as Record<string, unknown>;
+  const replacement = await request.post(project + "/work/supplier-handoff", {
+    data: { ...sent, client_request_id: randomUUID() }
+  });
+  expect(replacement.status()).toBe(404);
+  const changed = await request.post(project + "/work/supplier-handoff", {
+    data: {
+      ...sent,
+      pdf_sources: [
+        { file_id: scan.saved.id, version: scan.saved.updated_at, sha256: "0".repeat(64) }
+      ]
+    }
+  });
+  expect(changed.status()).toBe(409);
+  expect(await changed.json()).toEqual({ error: "IDEMPOTENCY_CONFLICT" });
   await page.reload();
   await action.click();
   await expect(selected.locator("code")).toHaveText(hashes);
@@ -205,6 +221,11 @@ test("reviews Office and a PDF from ZIP in Kosmora and recovers the same Work af
   const progress = page.getByRole("region", { name: "Поручение из этого сообщения" });
   await expect(progress.locator("[data-work-id]")).toHaveAttribute("data-work-id", work.id);
   await expect(progress).toContainText("Результат принят владельцем");
+  await action.click();
+  await expect(selected).toHaveCount(0);
+  await expect(pdfList).toHaveCount(0);
+  await preview.getByRole("button", { name: "Отмена", exact: true }).click();
+  expect(await (await request.get(workPath)).json()).toEqual(finalWork);
   await expect(origin).toHaveAttribute("href", originUrl!);
   await origin.click();
   await expect(page).toHaveURL((url) => url.pathname + url.search === originUrl);
@@ -223,4 +244,148 @@ test("reviews Office and a PDF from ZIP in Kosmora and recovers the same Work af
     ),
     contentType: "application/json"
   });
+});
+
+test("preserves a newer Office draft in another tab and isolates it from the next browser owner", async ({
+  page,
+  context,
+  request
+}) => {
+  test.setTimeout(90_000);
+  const projectId = randomUUID();
+  const base = "/api/v1/projects/" + projectId;
+  expect(
+    (
+      await request.post("/api/v1/projects/empty", {
+        data: { title: "Локальная проверка черновиков", client_project_id: projectId }
+      })
+    ).status()
+  ).toBe(201);
+  await context.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+  const scan = await indexSupplierScan(page, request, projectId);
+  const createChat = async (tab: typeof page, text: string) => {
+    await tab.goto("/?mode=kosmora");
+    await tab.getByLabel("Сообщение Kosmora").fill(text);
+    await tab.getByRole("button", { name: "Отправить", exact: true }).click();
+    await expect(tab).toHaveURL((url) => Boolean(url.searchParams.get("chat")));
+    return tab.url();
+  };
+  const sourceUrl = await createChat(page, "Сверь приватный комплект владельца А.");
+  const open = async (tab: typeof page) => {
+    await tab.getByRole("button", { name: "Сравнить документы поставщиков в Koswork" }).click();
+    return tab.getByRole("region", { name: "Передача в Koswork" });
+  };
+  const picker = (form: ReturnType<typeof page.getByRole>) =>
+    form.getByLabel("Выбрать DOCX и XLSX");
+  const files = originals();
+  const first = await open(page);
+  await first.getByRole("combobox", { name: "Проект" }).selectOption(projectId);
+  await picker(first).setInputFiles(
+    files.map(({ name, bytes }) => ({ name, buffer: bytes, mimeType: "application/octet-stream" }))
+  );
+  await expect(
+    first.getByRole("list", { name: "Выбранные оригиналы DOCX и XLSX" }).locator("li")
+  ).toHaveCount(2);
+  const other = await context.newPage();
+  await other.goto(sourceUrl);
+  const otherForm = await open(other);
+  await expect(otherForm).toContainText("Требования.docx");
+  await otherForm.getByRole("combobox", { name: "Проект" }).selectOption(projectId);
+  await otherForm.getByRole("button", { name: "Загрузить список PDF" }).click();
+  await otherForm.getByLabel("Выбрать готовый PDF").selectOption(scan.saved.id);
+  await expect(otherForm.getByRole("list", { name: "Выбранные PDF из библиотеки" })).toContainText(
+    sha256(scan.pdf)
+  );
+
+  let accepted!: (work: ManagerWork) => void;
+  const acceptance = new Promise<ManagerWork>((resolve) => {
+    accepted = resolve;
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**" + base + "/work/supplier-handoff", async (route) => {
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    accepted((await response.json()) as ManagerWork);
+    await gate;
+    await route.fulfill({ response });
+  });
+  await first.getByRole("button", { name: "Создать задачу сравнения", exact: true }).click();
+  const work = await acceptance;
+  const newName = "Новый-комплект-А.xlsx";
+  try {
+    await picker(otherForm).setInputFiles({
+      name: newName,
+      buffer: files[1]!.bytes,
+      mimeType: "application/octet-stream"
+    });
+    await expect(otherForm).toContainText(newName);
+    await expect(picker(otherForm)).toBeEnabled();
+    await page.getByLabel("Сообщение Kosmora").fill("Новый ввод после POST.");
+  } finally {
+    release();
+  }
+  await expect(first.getByRole("link", { name: "Открыть принятую задачу" })).toHaveAttribute(
+    "href",
+    new RegExp("work=" + work.id)
+  );
+  await expect(page.getByLabel("Сообщение Kosmora")).toHaveValue("Новый ввод после POST.");
+  await expect(page).toHaveURL(sourceUrl);
+  await other.reload();
+  const restored = await open(other);
+  await expect(restored).toContainText(newName);
+  await expect(restored).toContainText(sha256(scan.pdf));
+
+  const originalScope = await (await request.get("/api/v1/ui/composer-draft-scope")).json();
+  await other.evaluate((fileId) => {
+    sessionStorage.setItem("cosmora:supplier-handoff:legacy-fixture", JSON.stringify({ fileId }));
+  }, scan.saved.id);
+  await other.setExtraHTTPHeaders({ "x-kosmora-e2e-chat-owner": "b" });
+  const bHeaders = { "x-kosmora-e2e-chat-owner": "b" };
+  const secondScope = await (
+    await other.request.get("/api/v1/ui/composer-draft-scope", { headers: bHeaders })
+  ).json();
+  expect(secondScope.scope).not.toBe(originalScope.scope);
+  expect((await other.request.get(base + "/work/" + work.id, { headers: bHeaders })).status()).toBe(
+    404
+  );
+  await other.goto(sourceUrl);
+  await expect(
+    other.getByText("Сверь приватный комплект владельца А.", { exact: true })
+  ).toHaveCount(0);
+  await expect
+    .poll(() =>
+      other.evaluate(() => sessionStorage.getItem("cosmora:supplier-handoff:legacy-fixture"))
+    )
+    .toBeNull();
+
+  await other.addInitScript(() => {
+    Object.defineProperty(indexedDB, "open", {
+      value() {
+        throw new DOMException("Storage disabled", "SecurityError");
+      }
+    });
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("kosmora:supplier-handoff:v2:"))
+        throw new DOMException("Storage disabled", "QuotaExceededError");
+      return setItem.call(this, key, value);
+    };
+  });
+  await createChat(other, "Собственный комплект владельца Б.");
+  const second = await open(other);
+  await expect(second).not.toContainText(newName);
+  await expect(second).not.toContainText("Новый ввод после POST.");
+  await expect(second).not.toContainText(sha256(scan.pdf));
+  await expect(second.locator(`a[href*="${scan.saved.id}"]`)).toHaveCount(0);
+  await expect(second).toContainText("Черновик оригиналов не удалось прочитать");
+  await picker(second).setInputFiles({
+    name: "Комплект-Б.xlsx",
+    buffer: files[1]!.bytes,
+    mimeType: "application/octet-stream"
+  });
+  await expect(second).toContainText("Комплект-Б.xlsx");
+  await expect(second).toContainText("Черновик оригиналов доступен, пока эта форма открыта.");
 });

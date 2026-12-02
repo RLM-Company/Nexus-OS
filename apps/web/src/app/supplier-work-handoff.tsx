@@ -184,13 +184,6 @@ export function SupplierWorkHandoff({
 
   useEffect(() => () => submission.current?.abort(), []);
   useEffect(() => {
-    try {
-      sessionStorage.removeItem("cosmora:supplier-handoff:" + chatId + ":" + message.id);
-    } catch {
-      // Legacy drafts are never read.
-    }
-  }, [chatId, message.id]);
-  useEffect(() => {
     if (!officeDraftKey) return;
     let active = true;
     void loadSupplierOfficeDraft(officeDraftKey)
