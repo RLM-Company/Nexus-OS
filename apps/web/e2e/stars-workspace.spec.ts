@@ -177,6 +177,15 @@ test("shows the live WorkDAG map and downloads the verified selected step after 
     runtime: { version: number };
   };
   const graph = root + "/work-dags/" + linked.execution.graph_id;
+  await page.route(
+    "**" + graph + "/control",
+    async (route) => {
+      const admitted = await route.fetch();
+      expect(admitted.ok()).toBe(true);
+      await route.abort("connectionreset");
+    },
+    { times: 1 }
+  );
   page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: "Запустить план команды" }).click();
   const link = detail.getByRole("link", { name: "Скачать файлы выбранного шага" });
@@ -184,6 +193,11 @@ test("shows the live WorkDAG map and downloads the verified selected step after 
   await page.reload();
   await expect(manager).toHaveAttribute("aria-pressed", "true");
   await expect(detail.getByRole("list", { name: "Версии файлов результата" })).toBeVisible();
+  const sources = detail.getByRole("list", { name: "Источники попытки" }).getByRole("listitem");
+  await expect(sources).toHaveCount(2);
+  for (const source of await sources.all()) {
+    await expect(source).toContainText(/версия \d+ · [0-9a-f]{64}/);
+  }
   const download = await request.get((await link.getAttribute("href"))!);
   expect(download.ok()).toBe(true);
   expect((await download.body()).subarray(0, 4)).toEqual(Buffer.from([80, 75, 3, 4]));

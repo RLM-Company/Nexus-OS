@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { WorkDag, WorkDagNode } from "@cosmora/contracts";
+import type { WorkDag } from "@cosmora/contracts";
 
 export function StarsStepDetails({
   project,
@@ -14,7 +14,8 @@ export function StarsStepDetails({
   nodeId: string;
   version: number;
 }) {
-  const [detail, setDetail] = useState<{ node: WorkDagNode; version: number } | null>(null);
+  const [plan, setPlan] = useState<WorkDag | null>(null);
+  const [retry, setRetry] = useState(0);
   const [error, setError] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -32,24 +33,39 @@ export function StarsStepDetails({
         if (plan.id !== graph || plan.project_id !== project || plan.version < version || !node)
           throw new Error();
         if (!controller.signal.aborted) {
-          setDetail({ node, version: plan.version });
+          setPlan(plan);
           setError(false);
         }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          setDetail(null);
+          setPlan(null);
           setError(true);
         }
       });
     return () => controller.abort();
-  }, [project, graph, nodeId, version]);
+  }, [project, graph, nodeId, version, retry]);
 
   if (error)
-    return <p role="status">Подробности шага недоступны. Работу можно открыть в Koswork.</p>;
-  if (!detail || detail.version < version || detail.node.id !== nodeId) return null;
-  const { node } = detail;
+    return (
+      <>
+        <p role="status">Подробности шага недоступны.</p>
+        <button type="button" onClick={() => setRetry((current) => current + 1)}>
+          Повторить чтение шага
+        </button>
+      </>
+    );
+  if (!plan || plan.version < version) return null;
+  const node = plan.nodes.find((entry) => entry.id === nodeId);
+  if (!node) return null;
   const attempt = node.attempts.at(-1);
+  const sources = new Map(
+    plan.nodes.flatMap((source) =>
+      source.artifacts
+        .filter((file) => file.published)
+        .map((file) => [file.id, { file, source }] as const)
+    )
+  );
   const measurement = node.result?.timing;
   const modelTime =
     attempt && measurement?.work_id === attempt.work_id && measurement.attempt === attempt.number
@@ -78,6 +94,28 @@ export function StarsStepDetails({
           Записанное время модели ·{" "}
           {(modelTime / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} с
         </p>
+      )}
+      {!!attempt?.source_artifact_ids.length && (
+        <section>
+          <h4>Файлы из предыдущих шагов в попытке {attempt.number}</h4>
+          <ul aria-label="Источники попытки">
+            {attempt.source_artifact_ids.map((id) => {
+              const evidence = sources.get(id);
+              return (
+                <li key={id}>
+                  {evidence ? (
+                    <>
+                      {evidence.source.title} · {evidence.file.name} · версия{" "}
+                      {evidence.file.version} · <code>{evidence.file.sha256}</code>
+                    </>
+                  ) : (
+                    <>Метаданные источника недоступны · {id}</>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
       {node.artifacts.length > 0 && (
         <ul aria-label="Версии файлов результата">
