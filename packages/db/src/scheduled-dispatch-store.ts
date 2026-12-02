@@ -32,7 +32,7 @@ const decode = (row: Row): ScheduledDispatch => ({
 });
 
 /** Persisted schedule for delayed chat messages and task placement.
- * No background timer: a due row becomes `ready` only on an explicit tick. */
+ * Stars drafts are collected by the existing automation scheduler. */
 export class ScheduledDispatchStore {
   constructor(
     private readonly sql: DatabaseSync,
@@ -127,6 +127,56 @@ export class ScheduledDispatchStore {
         )
         .all(ownerId, nowIso) as Row[]
     ).map(decode);
+  }
+
+  dueTeamTasks(nowIso: string): ScheduledDispatch[] {
+    return (
+      this.sql
+        .prepare(
+          "SELECT d.* FROM scheduled_dispatches d JOIN projects p ON p.id=d.project_id AND p.owner_id=d.owner_id " +
+            "WHERE d.kind='team_task' AND d.status IN ('scheduled','ready') AND d.due_at<=? " +
+            "AND p.status IN ('ACTIVE','DRAFT') " +
+            "AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=d.owner_id AND l.state<>'active') " +
+            "AND NOT EXISTS (SELECT 1 FROM work_owner_fences f WHERE f.owner_id=d.owner_id AND f.fenced=1) " +
+            "ORDER BY d.due_at,d.id LIMIT 50"
+        )
+        .all(nowIso) as Row[]
+    ).map(decode);
+  }
+
+  /** Persist the mission and advance this exact occurrence in one SQLite commit. */
+  completeTeamOccurrence(
+    item: ScheduledDispatch,
+    nextDueAt: string | null,
+    nowIso: string,
+    createMission: () => void
+  ): boolean {
+    this.sql.exec("BEGIN IMMEDIATE");
+    try {
+      const updated = this.sql
+        .prepare(
+          "UPDATE scheduled_dispatches SET status=?,due_at=?,updated_at=? " +
+            "WHERE id=? AND owner_id=? AND kind='team_task' AND status IN ('scheduled','ready') AND due_at=? AND due_at<=? " +
+            "AND EXISTS (SELECT 1 FROM projects p WHERE p.id=project_id AND p.owner_id=scheduled_dispatches.owner_id AND p.status IN ('ACTIVE','DRAFT')) " +
+            "AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=scheduled_dispatches.owner_id AND l.state<>'active') " +
+            "AND NOT EXISTS (SELECT 1 FROM work_owner_fences f WHERE f.owner_id=scheduled_dispatches.owner_id AND f.fenced=1)"
+        )
+        .run(
+          nextDueAt ? "scheduled" : "dispatched",
+          nextDueAt ?? item.due_at,
+          nowIso,
+          item.id,
+          item.owner_id,
+          item.due_at,
+          nowIso
+        );
+      if (updated.changes) createMission();
+      this.sql.exec("COMMIT");
+      return Boolean(updated.changes);
+    } catch (error) {
+      this.sql.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   markReady(ids: string[], ownerId: string): void {

@@ -10,6 +10,7 @@ import type {
 
 export type MissionExecution = {
   execution?: { project_id: string; graph_id: string; manager_node_id: string };
+  execution_acceptance?: { graph_version: number; sha256: string; accepted_at: string };
   runtime?: {
     status: string;
     version: number;
@@ -17,6 +18,7 @@ export type MissionExecution = {
     nodes: {
       id: string;
       title: string;
+      depends_on?: string[];
       status: string;
       artifact_count: number;
       instance_id: string | null;
@@ -59,8 +61,10 @@ export function StarsExecution<Mission extends MissionExecution>({
     try {
       const plan = await post<PlanAgentTeamResponse>(team + "/plan", {});
       setItems(plan.items);
-      if (plan.items.length !== 3)
-        setNotice("В Agent Studio нужны три действующих описания ролей для этого проекта.");
+      if (plan.items.length < 3)
+        setNotice(
+          "В Agent Studio нужны действующие описания менеджера и как минимум двух исполнителей."
+        );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Не удалось получить состав");
     } finally {
@@ -89,7 +93,7 @@ export function StarsExecution<Mission extends MissionExecution>({
     }
   };
 
-  const updateRun = async (operation: "cancel" | "replace", payload: unknown) => {
+  const updateRun = async (operation: "cancel" | "replace" | "accept", payload: unknown) => {
     if (pending) return;
     setPending(true);
     setNotice("");
@@ -125,6 +129,15 @@ export function StarsExecution<Mission extends MissionExecution>({
                 <li key={node.id}>
                   {node.title} · {node.status} · файлов {node.artifact_count} · попыток{" "}
                   {node.attempts}
+                  {!!node.depends_on?.length && (
+                    <small>
+                      {" "}
+                      · После:{" "}
+                      {node.depends_on
+                        .map((id) => runtime.nodes.find((part) => part.id === id)?.title ?? id)
+                        .join(", ")}
+                    </small>
+                  )}
                   {node.status === "failed" &&
                     node.instance_id &&
                     node.id !== mission.execution?.manager_node_id && (
@@ -167,11 +180,27 @@ export function StarsExecution<Mission extends MissionExecution>({
               </button>
             )}
             {finished && (
-              <p>
-                <a href={`/api/v1/projects/${project}/work-dags/${graph}/results.zip`}>
-                  Скачать проверенные файлы ZIP
-                </a>
-              </p>
+              <>
+                <p>
+                  <a href={`/api/v1/projects/${project}/work-dags/${graph}/results.zip`}>
+                    Скачать проверенные файлы ZIP
+                  </a>
+                </p>
+                {mission.execution_acceptance ? (
+                  <p role="status">
+                    Итог принят · версия {mission.execution_acceptance.graph_version} · SHA-256{" "}
+                    {mission.execution_acceptance.sha256}
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() => void updateRun("accept", { expected_version: runtime.version })}
+                  >
+                    Принять результат команды
+                  </button>
+                )}
+              </>
             )}
           </>
         ) : (
@@ -188,7 +217,7 @@ export function StarsExecution<Mission extends MissionExecution>({
       <button type="button" onClick={() => void prepare()} disabled={pending}>
         Подготовить состав Agent Studio
       </button>
-      {items.length === 3 && (
+      {items.length >= 3 && (
         <>
           <label>
             Менеджер команды

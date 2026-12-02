@@ -366,20 +366,23 @@ export class ManagerWorkCoordinator {
       stage === "plan" ? "manager" : stage === "review" ? "critic" : work.request.worker_role;
     request.agent_id = "cosmora-work-" + request.role;
     request.task_type = "manager_work_" + stage;
-    const resolved =
-      recalledMemory ??
-      this.dependencies.store.contextMemory.resolve(
-        { kind: "project", id: work.project_id },
-        work.owner_id,
-        work.request.goal,
-        this.dependencies.store.sources.excludedSourceIds(work.project_id, work.owner_id)
-      );
-    const personalSkills =
-      this.dependencies.store.skills.forWork(work.id, work.owner_id)?.items ?? [];
+    const taskOnly = work.dag_binding?.task_only;
+    const resolved = taskOnly
+      ? undefined
+      : (recalledMemory ??
+        this.dependencies.store.contextMemory.resolve(
+          { kind: "project", id: work.project_id },
+          work.owner_id,
+          work.request.goal,
+          this.dependencies.store.sources.excludedSourceIds(work.project_id, work.owner_id)
+        ));
+    const personalSkills = taskOnly
+      ? []
+      : (this.dependencies.store.skills.forWork(work.id, work.owner_id)?.items ?? []);
     const projectMemory = this.dependencies.store.memory.visibleSnapshot(
       work.project_id,
       work.owner_id,
-      work.memory_snapshot
+      taskOnly ? undefined : work.memory_snapshot
     );
     const render = (recalled: ContextMemoryBundle | undefined): ModelMessage[] => [
       {
@@ -413,7 +416,7 @@ export class ManagerWorkCoordinator {
           recalled_memory: recalled?.items.length ? recalled : undefined,
           personal_skills: personalSkills,
           materials: work.materials,
-          optional_graph_context: work.graph_context,
+          optional_graph_context: taskOnly ? undefined : work.graph_context,
           project_memory: projectMemory,
           plan: stage !== "plan" ? work.plan : undefined,
           draft: stage === "review" ? work.draft : undefined
@@ -479,7 +482,7 @@ export class ManagerWorkCoordinator {
     if (!this.dependencies.ownerBudget) throw new Error("OWNER_BUDGET_UNAVAILABLE");
     if (work.model_requests >= (work.request.max_model_requests ?? Infinity))
       throw new Error("EXECUTION_BUDGET_EXCEEDED");
-    if (this.dependencies.graph) {
+    if (!work.dag_binding?.task_only && this.dependencies.graph) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const controller = new AbortController();
       try {
@@ -549,14 +552,16 @@ export class ManagerWorkCoordinator {
       }
     }, 50);
     try {
-      const recalled = await store.contextMemory.resolveAsync(
-        { kind: "project", id: work.project_id },
-        work.owner_id,
-        work.request.goal,
-        store.sources.excludedSourceIds(work.project_id, work.owner_id),
-        6000,
-        controller.signal
-      );
+      const recalled = work.dag_binding?.task_only
+        ? undefined
+        : await store.contextMemory.resolveAsync(
+            { kind: "project", id: work.project_id },
+            work.owner_id,
+            work.request.goal,
+            store.sources.excludedSourceIds(work.project_id, work.owner_id),
+            6000,
+            controller.signal
+          );
       controller.signal.throwIfAborted();
       const request = this.request(work, runId, recalled);
       const snapshot = contextMemoryUsage(request);

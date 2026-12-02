@@ -5,10 +5,12 @@ import {
   ManagerWorkStore,
   ProjectAutomationStore,
   ProjectStore,
+  ScheduledDispatchStore,
+  StarsMissionStore,
   openDatabase,
   runMigrations
 } from "@cosmora/db";
-import { knowledgeHash } from "@cosmora/core";
+import { createStarsMission, knowledgeHash } from "@cosmora/core";
 import type { WorkDag } from "@cosmora/contracts";
 import { buildApp } from "../src/app.js";
 import { BearerSessionIdentityResolver } from "../src/identity.js";
@@ -400,6 +402,28 @@ it("does not evaluate in-progress outputs or corrupted artifacts", async () => {
 });
 it("uses durable global and Work fences, exports all records, deletes only one owner and retains no shadow worker", async () => {
   await book();
+  const stars = new StarsMissionStore(db.sqlite);
+  stars.save(
+    createStarsMission({ id: "mission-a", team_scope: scope.project, goal: "Own draft" }),
+    "owner-a",
+    0
+  );
+  stars.save(
+    createStarsMission({ id: "mission-b", team_scope: "other", goal: "Foreign draft" }),
+    "owner-b",
+    0
+  );
+  const schedules = new ScheduledDispatchStore(db.sqlite);
+  schedules.create({
+    ownerId: "owner-a",
+    clientRequestId: "schedule",
+    chatId: null,
+    projectId: scope.project,
+    kind: "team_task",
+    mode: "once",
+    dueAt: clock,
+    payload: { text: "Scheduled draft" }
+  });
   const privacy = new ProjectAutomationPrivacy(db.sqlite);
   expect(() => privacy.export("owner-a")).toThrow("FENCE_REQUIRED");
   db.sqlite
@@ -412,12 +436,18 @@ it("uses durable global and Work fences, exports all records, deletes only one o
       .statusCode
   ).toBe(423);
   expect(await privacy.quiesce("owner-a", 1)).toEqual({ drained: true, fence_epoch: 1 });
-  expect((await privacy.export("owner-a")).records.automation).toHaveLength(2);
+  const exported = (await privacy.export("owner-a")).records;
+  expect(exported.automation).toHaveLength(2);
+  expect(exported.stars_missions).toHaveLength(1);
+  expect(exported.scheduled_dispatches).toHaveLength(1);
   db.sqlite
     .prepare("UPDATE kosmora_owner_data_lifecycle SET state='deleting' WHERE owner_id='owner-a'")
     .run();
   expect(() => privacy.delete("owner-a", 2)).toThrow("FENCE_REQUIRED");
-  expect(await privacy.delete("owner-a", 1)).toEqual({ deleted_records: 2 });
+  expect(await privacy.delete("owner-a", 1)).toEqual({ deleted_records: 4 });
+  expect(stars.list("owner-a")).toEqual([]);
+  expect(stars.list("owner-b")).toHaveLength(1);
+  expect(schedules.list("owner-a")).toEqual([]);
   expect(await privacy.delete("owner-a", 1)).toEqual({ deleted_records: 0 });
 });
 it("does not call the deprecated Gemini runtime when the real executor is absent", async () => {

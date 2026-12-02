@@ -341,9 +341,11 @@ export class ManagerWorkStore {
       .prepare("UPDATE projects SET status='ACTIVE' WHERE id=? AND owner_id=? AND status='DRAFT'")
       .run(projectId, ownerId);
     const at = new Date().toISOString();
-    const materials = chatSnapshot?.revision
-      ? chatSnapshot.priorMaterials
-      : new ProjectStore(this.sqlite).getMaterials(projectId, ownerId);
+    const materials = dagBinding?.task_only
+      ? null
+      : chatSnapshot?.revision
+        ? chatSnapshot.priorMaterials
+        : new ProjectStore(this.sqlite).getMaterials(projectId, ownerId);
     if (supplierHandoff && materials?.version !== supplierHandoff.materials_version)
       throw new ManagerWorkConflict("STALE_SUPPLIER_MATERIALS");
     const attachments = [...(materials?.attachments ?? [])];
@@ -401,7 +403,9 @@ export class ManagerWorkStore {
             }
           }
         : {}),
-      memory_snapshot: this.memory.snapshot(projectId, ownerId),
+      ...(!dagBinding?.task_only
+        ? { memory_snapshot: this.memory.snapshot(projectId, ownerId) }
+        : {}),
       status: dormant || mode === "paused" ? "paused" : "queued",
       ...(!dormant && mode !== "paused" ? { queued_since: at } : {}),
       stage: "plan",
@@ -426,7 +430,8 @@ export class ManagerWorkStore {
         "INSERT INTO manager_work (id, project_id, owner_id, client_request_id, version, state_json) VALUES (?, ?, ?, ?, 1, ?)"
       )
       .run(state.id, projectId, ownerId, request.client_request_id, JSON.stringify(state));
-    this.skills.captureWork(state.id, projectId, ownerId, dagBinding?.graph_id);
+    if (!dagBinding?.task_only)
+      this.skills.captureWork(state.id, projectId, ownerId, dagBinding?.graph_id);
     this.runtime.checkpoint(state);
     return state;
   }

@@ -4,6 +4,11 @@ import { createHash } from "node:crypto";
 import { loadServerConfig } from "@cosmora/config";
 import type { IdentityContext, ModelRequest } from "@cosmora/contracts";
 import {
+  AgentBlueprintStore,
+  AgentInstanceStore,
+  AgentTeamStore,
+  AgentTeamRunStore,
+  PatternLibraryStore,
   DeveloperApiStore,
   EmergencyStopStore,
   ManagerWorkStore,
@@ -16,6 +21,8 @@ import {
 } from "@cosmora/db";
 import { ModelGateway, ModelRegistry, ModelRouter } from "@cosmora/model-gateway";
 import { afterEach, describe, expect, it } from "vitest";
+import { TeamGraphAdapter } from "../src/team-graph-adapter.js";
+import { validateAgentDelegation } from "@cosmora/policy-engine";
 import { buildApp } from "../src/app.js";
 import { ManagerWorkCoordinator } from "../src/manager-work-coordinator.js";
 import { buildModelRuntime, loadModelRegistryDocument } from "../src/model-runtime.js";
@@ -176,6 +183,16 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       maxConcurrentWork: 1
     });
     const keys = new DeveloperApiStore(db.sqlite);
+    const blueprints = new AgentBlueprintStore(db.sqlite);
+    const patterns = new PatternLibraryStore(db.sqlite);
+    const instances = new AgentInstanceStore(db.sqlite, {
+      delegationValidator: validateAgentDelegation
+    });
+    const teams = new AgentTeamStore(db.sqlite, { blueprints, instances });
+    const teamRuns = new AgentTeamRunStore(db.sqlite, {
+      instances,
+      graph: new TeamGraphAdapter(coordinator.dag, works)
+    });
     const app = buildApp({
       config,
       database: db,
@@ -186,6 +203,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       managerWorkCoordinator: coordinator,
       developerApiStore: keys,
       starsMissionStore: new StarsMissionStore(db.sqlite),
+      agentTeamRunStore: teamRuns,
       starsOrgStore: new StarsOrgStore(db.sqlite),
       identityResolver: createDeveloperIdentityResolver(keys, new StaticIdentityResolver(identity))
     });
@@ -350,6 +368,151 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     expect((accepted as unknown as { accepted_by_human: string | null }).accepted_by_human).toBe(
       "owner"
     );
+
+    const agentFunction = patterns.createFunction(identity, {
+      project_id: projA,
+      name: "Оценка поставки",
+      description: "Проверка разрешённых записей",
+      result_contract: "Таблица и объяснение"
+    });
+    const pattern = patterns.createPattern(identity, {
+      project_id: projA,
+      name: "Прозрачная оценка",
+      description: "Объяснение на основании данных",
+      instructions: "Сверять условия и явно указывать неизвестное",
+      allowed_function_ids: [agentFunction.function_id],
+      known_limitations: [],
+      test_status: "untested"
+    });
+    for (const task of ["Свести отчёт", "Проверить цену", "Проверить условия"]) {
+      blueprints.createBlueprint(identity, {
+        project_id: projA,
+        function_ref: { id: agentFunction.function_id, version: 1 },
+        behavior_pattern_ref: { id: pattern.pattern_id, version: 1 },
+        model_profile_ref: { id: "cosmora-mars", version: 1 },
+        grant: {
+          project_id: projA,
+          capability_ids: [],
+          tool_ids: [],
+          data_scope_ids: [],
+          object_ids: [],
+          budget: { currency: "USD", money_minor: 0, tokens: 10000, operations: 0 },
+          delegation_depth: 0,
+          valid_until: new Date(Date.now() + 10 * 60_000).toISOString()
+        },
+        memory_scope: { read_mode: "task", source_ids: [], write_back: "result_only" },
+        task_contract: task,
+        start_condition: "После подтверждения плана",
+        close_conditions: ["Сохранён отчёт"]
+      });
+    }
+    const roster = teams.plan(identity, projA);
+    const instanceIds = roster.items.map(({ instance_id }) => instance_id);
+    const confirmed = teams.confirm(identity, projA, instanceIds);
+    const boundMission = async (label: string) => {
+      const start = await post(app, "/api/v1/stars/missions", {
+        client_request_id: label,
+        team_scope: projA,
+        goal: "Проверить смету " + label
+      });
+      const base = `/api/v1/stars/missions/${start.json().id}`;
+      const brief = await post(app, base + "/events", {
+        type: "brief",
+        goal: "Проверить смету " + label,
+        expected_version: start.json().version
+      });
+      const prepared = await post(app, base + "/events", {
+        type: "plan",
+        agents: [
+          { id: "manager", role: "manager", task: "Свести итог", context_scopes: [projA] },
+          { id: "worker-a", role: "executor", task: "Проверить цену", context_scopes: [projA] },
+          { id: "worker-b", role: "executor", task: "Проверить условия", context_scopes: [projA] }
+        ],
+        dependencies: { manager: ["worker-a", "worker-b"] },
+        expected_version: brief.json().version
+      });
+      const input = {
+        composition_id: confirmed.composition_id,
+        manager_instance_id: instanceIds[0],
+        expected_version: prepared.json().version
+      };
+      const bound = await post(app, base + "/execution", input);
+      expect(bound.statusCode, bound.body).toBe(200);
+      const replay = await post(app, base + "/execution", input);
+      expect(replay.json().execution).toEqual(bound.json().execution);
+      return { base, state: bound.json() };
+    };
+    const privateMarker = "INDEPENDENT-PROJECT-MEMORY-57712";
+    projects.setMaterials(projA, owner, {
+      version: 0,
+      instructions: privateMarker,
+      attachments: [{ name: "private.txt", content: privateMarker }]
+    });
+    works.memory.create(projA, owner, {
+      title: "Неподключённая память",
+      content: privateMarker,
+      source: { kind: "owner", reference: "acceptance fixture" },
+      pinned: true
+    });
+    const newCalls = calls.length;
+    const first = await boundMission("bound-roster-a");
+    const second = await boundMission("bound-roster-b");
+    const actualGraphId = first.state.execution.graph_id as string;
+    expect(second.state.execution.graph_id).not.toBe(actualGraphId);
+    expect(
+      second.state.runtime.nodes.map((node: { instance_id: string }) => node.instance_id)
+    ).not.toEqual(
+      first.state.runtime.nodes.map((node: { instance_id: string }) => node.instance_id)
+    );
+    expect(
+      (
+        await post(app, first.base + "/execution/accept", {
+          expected_version: first.state.runtime.version
+        })
+      ).statusCode
+    ).toBe(409);
+    const boundGraph = coordinator.dag.get(actualGraphId, owner, projA)!;
+    coordinator.dag.control(actualGraphId, owner, {
+      version: boundGraph.version,
+      action: "run_plan",
+      acknowledge_cost: true,
+      max_model_requests: 9
+    });
+    for (let step = 0; step < 3; step++) {
+      coordinator.dag.advance();
+      const active = coordinator.dag.get(actualGraphId, owner)!;
+      const child = active.nodes
+        .find((node) => node.status === "running")
+        ?.attempts.at(-1)?.work_id;
+      expect(child).toBeTruthy();
+      await coordinator.execute(child!, owner);
+      coordinator.dag.reconcileAll();
+    }
+    const missionCalls = JSON.stringify(calls.slice(newCalls));
+    expect(missionCalls).not.toContain(privateMarker);
+    expect(missionCalls).toContain("Проверить цену");
+    expect(missionCalls).toContain("Dependency artifacts");
+    expect(missionCalls).toContain(csvName);
+    const final = coordinator.dag.get(actualGraphId, owner)!;
+    expect(final.nodes.every((node) => node.status === "completed")).toBe(true);
+    const receiptUrl = first.base + "/execution/accept";
+    const receipt = await post(app, receiptUrl, { expected_version: final.version });
+    expect(receipt.statusCode, receipt.body).toBe(200);
+    expect(receipt.json().execution_acceptance).toMatchObject({
+      graph_id: actualGraphId,
+      graph_version: final.version,
+      accepted_by: owner,
+      evidence: expect.arrayContaining([
+        expect.objectContaining({
+          name: csvName,
+          sha256: createHash("sha256").update(supplierCsv).digest("hex")
+        })
+      ])
+    });
+    const receiptReplay = await post(app, receiptUrl, { expected_version: final.version });
+    expect(receiptReplay.json().execution_acceptance).toEqual(receipt.json().execution_acceptance);
+    const untouched = await app.inject(second.base);
+    expect(untouched.json().runtime.status).toBe("awaiting_owner_run");
 
     const key = keys.issue(owner, ["tasks.read", "tasks.write", "files.read"], 600_000);
     const headers = { authorization: `Bearer ${key.token}` };

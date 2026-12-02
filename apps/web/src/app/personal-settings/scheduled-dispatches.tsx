@@ -10,6 +10,7 @@ type Dispatch = {
   status: "scheduled" | "ready" | "dispatched" | "cancelled";
   chat_id: string | null;
   project_id: string | null;
+  mission_id?: string;
   payload: { text: string; title?: string };
 };
 const KIND_LABEL: Record<Dispatch["kind"], string> = {
@@ -27,7 +28,7 @@ const MODE_LABEL: Record<Dispatch["mode"], string> = {
 const STATUS_LABEL: Record<Dispatch["status"], string> = {
   scheduled: "Запланировано",
   ready: "Готово к отправке",
-  dispatched: "Исполнено",
+  dispatched: "Передано",
   cancelled: "Отменено"
 };
 
@@ -101,8 +102,8 @@ export function ScheduledDispatches() {
       <h2>Планировка</h2>
       <p className={styles.muted}>
         Расстановка задач для Koswork, Koscode и команды по дням, а также отправка сообщения в
-        заданное время в любом чате, включая обычный. Отправка выполняется явным тиком и не
-        запускает модель скрытно.
+        заданное время. Для команды по расписанию сохраняется черновик миссии Stars. Состав и запуск
+        подтверждаются отдельно. Для других типов используйте проверку времени и отправку.
       </p>
       <div className={styles.scheduleForm}>
         <label>
@@ -172,6 +173,11 @@ export function ScheduledDispatches() {
                 {new Date(item.due_at).toLocaleString()} · {STATUS_LABEL[item.status]}
               </small>
               <div>
+                {item.mission_id && (
+                  <a href={"/stars?mission=" + encodeURIComponent(item.mission_id)}>
+                    Открыть миссию Stars
+                  </a>
+                )}
                 {item.status === "ready" && (
                   <button
                     type="button"
