@@ -10,7 +10,8 @@
     "demo:lan": "node --env-file-if-exists=../../.env --require ../../scripts/windows-node-user.cjs --import tsx --conditions=development src/server.ts",
     "lint": "eslint src test",
     "start": "node --env-file-if-exists=../../.env dist/server.js",
-    "test": "vitest run",
+    "test": "vitest run --exclude '**/document-answer-checkpoints.test.ts' --exclude '**/service-write.test.ts' && pnpm test:recovery",
+    "test:recovery": "vitest run --maxWorkers=1 test/document-answer-checkpoints.test.ts test/service-write.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
