@@ -54,7 +54,7 @@ describe("task hand-off between two isolated runners", () => {
     }
     const carried = JSON.parse(
       readFileSync(join(workspaceA, "task-transfer-1", "checkpoint.json"), "utf8")
-    ) as { completed: string[] };
+    ) as { task_id: string; completed: string[] };
     expect(carried.completed).toEqual(["prepare"]);
 
     // Hand-off through the lease boundary: the checkpoint copies verbatim but
@@ -90,11 +90,30 @@ describe("task hand-off between two isolated runners", () => {
     // Worker B resumes from the transferred checkpoint in its own workspace and
     // finishes the remaining steps exactly once: no duplicate artifacts.
     const transferredTask = { ...task, holder: "agent-b" };
-    const done = resumeIsolatedRunner(workspaceB, transferredTask);
+    expect(() => resumeIsolatedRunner(workspaceB, transferredTask)).toThrow("INVALID_CHECKPOINT");
+    expect(() =>
+      resumeIsolatedRunner(workspaceB, transferredTask, {
+        transferred: { task_id: "another-task", completed: ["prepare"] }
+      })
+    ).toThrow("INVALID_CHECKPOINT");
+    const seen: number[] = [];
+    const done = resumeIsolatedRunner(workspaceB, transferredTask, {
+      transferred: handoff.checkpoint,
+      onStep: (index) => {
+        seen.push(index);
+      }
+    });
     expect(done.completed).toBe(true);
     expect(done.artifacts).toHaveLength(1);
-    expect(readFileSync(join(done.workspace, "report.txt"), "utf8")).toContain("verify");
-    expect(readFileSync(join(done.workspace, "report.txt"), "utf8")).toContain("publish");
+    expect(seen).toEqual([1, 2]);
+    expect(readFileSync(join(done.workspace, "report.txt"), "utf8")).toBe(
+      `${task.goal}\nprepare\nverify\npublish\n`
+    );
+    expect(JSON.parse(readFileSync(done.checkpoint, "utf8"))).toEqual({
+      task_id: task.task_id,
+      holder: "agent-b",
+      completed: task.steps
+    });
 
     // The finished task cannot be re-leased on either runner.
     expect(() =>
