@@ -440,7 +440,13 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       expect(bound.statusCode, bound.body).toBe(200);
       const replay = await post(app, base + "/execution", input);
       expect(replay.json().execution).toEqual(bound.json().execution);
-      return { base, state: bound.json() };
+      return {
+        base,
+        state: bound.json<{
+          execution: { graph_id: string };
+          runtime: { version: number; nodes: { instance_id: string }[] };
+        }>()
+      };
     };
     const privateMarker = "INDEPENDENT-PROJECT-MEMORY-57712";
     projects.setMaterials(projA, owner, {
@@ -457,12 +463,10 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const newCalls = calls.length;
     const first = await boundMission("bound-roster-a");
     const second = await boundMission("bound-roster-b");
-    const actualGraphId = first.state.execution.graph_id as string;
+    const actualGraphId = first.state.execution.graph_id;
     expect(second.state.execution.graph_id).not.toBe(actualGraphId);
-    expect(
-      second.state.runtime.nodes.map((node: { instance_id: string }) => node.instance_id)
-    ).not.toEqual(
-      first.state.runtime.nodes.map((node: { instance_id: string }) => node.instance_id)
+    expect(second.state.runtime.nodes.map((node) => node.instance_id)).not.toEqual(
+      first.state.runtime.nodes.map((node) => node.instance_id)
     );
     expect(
       (
