@@ -305,7 +305,13 @@ for (const withPdf of [false, true]) {
         shared.getByRole("button", { name: "Принять результат", exact: true }).click()
       ]);
       const races = [browserAcceptance, competingAcceptance];
-      expect(races.map((entry) => entry.status()).sort()).toEqual([200, 409]);
+      expect(races.map((entry) => entry.status())).toEqual([200, 200]);
+      expect(await competingAcceptance.json()).toEqual(await browserAcceptance.json());
+      const staleOwner = await request.post(delivery + "/accept", {
+        data: { expected_version: version }
+      });
+      expect(staleOwner.status()).toBe(409);
+      expect(await staleOwner.json()).toEqual({ error: "STALE_WORK" });
       const prior = (await (await request.get(workPath)).json()) as {
         result_accepted_at: string;
         result_accepted_by: string;
@@ -412,7 +418,8 @@ for (const withPdf of [false, true]) {
                 revoked_pdf_http: 404
               }
             : {}),
-          concurrent_accepts: [200, 409],
+          concurrent_accepts: [200, 200],
+          other_actor_stale_accept: 409,
           revoked_download: 404
         },
         null,
