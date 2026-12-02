@@ -42,7 +42,10 @@ function persistReceipt(key: string, value: Receipt | null) {
 }
 
 class WorkResponseError extends Error {
-  constructor(readonly status: number, readonly code?: string) {
+  constructor(
+    readonly status: number,
+    readonly code?: string
+  ) {
     super(`Koswork: HTTP ${status}`);
   }
 }
@@ -61,7 +64,8 @@ async function request<T>(path: string, signal?: AbortSignal, body?: unknown): P
         })
   });
   if (!response.ok) {
-    const detail: unknown = response.status === 409 ? await response.json().catch(() => null) : null;
+    const detail: unknown =
+      response.status === 409 ? await response.json().catch(() => null) : null;
     const code =
       detail && typeof detail === "object" && "error" in detail && typeof detail.error === "string"
         ? detail.error
