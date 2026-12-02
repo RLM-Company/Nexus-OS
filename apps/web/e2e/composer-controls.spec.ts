@@ -552,12 +552,18 @@ test("confirms an edited voice Work task and stops the exact execution", async (
   const work = (await response.json()) as { id: string; request: { goal: string } };
   expect(work.request.goal).toBe(corrected);
   await expect(page.getByText(/Задача Koswork создана/)).toBeVisible();
-  const cancel = page.waitForResponse((response) =>
-    response.url().endsWith(path + "/" + work.id + "/control")
-  );
+  const controlPath = path + "/" + work.id + "/control";
+  const conflicts: string[] = [];
+  await page.route("**" + controlPath, async (route) => {
+    if (conflicts.length) return route.continue();
+    const body = route.request().postDataJSON();
+    const stale = await route.fetch({ postData: { ...body, version: body.version + 1000 } });
+    conflicts.push((await stale.json()).error);
+    await route.fulfill({ response: stale });
+  });
   await page.getByRole("button", { name: "Говорить", exact: true }).click();
-  expect((await cancel).status()).toBe(200);
   await expect(page.getByText("Задача Koswork остановлена.")).toBeVisible();
+  expect(conflicts).toEqual(["STALE_EXECUTION"]);
   expect(await (await request.get(path + "/" + work.id)).json()).toMatchObject({
     id: work.id,
     status: "cancelled",

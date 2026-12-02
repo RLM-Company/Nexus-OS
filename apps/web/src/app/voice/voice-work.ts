@@ -42,7 +42,7 @@ function persistReceipt(key: string, value: Receipt | null) {
 }
 
 class WorkResponseError extends Error {
-  constructor(readonly status: number) {
+  constructor(readonly status: number, readonly code?: string) {
     super(`Koswork: HTTP ${status}`);
   }
 }
@@ -60,7 +60,14 @@ async function request<T>(path: string, signal?: AbortSignal, body?: unknown): P
           body: JSON.stringify(body)
         })
   });
-  if (!response.ok) throw new WorkResponseError(response.status);
+  if (!response.ok) {
+    const detail: unknown = response.status === 409 ? await response.json().catch(() => null) : null;
+    const code =
+      detail && typeof detail === "object" && "error" in detail && typeof detail.error === "string"
+        ? detail.error
+        : undefined;
+    throw new WorkResponseError(response.status, code);
+  }
   return response.json() as Promise<T>;
 }
 
@@ -90,7 +97,8 @@ export function useVoiceWork(projectId?: string) {
   function observe(current: ManagerWork, expected: Receipt) {
     if (
       current.project_id !== projectId ||
-      current.request.client_request_id !== expected.requestId
+      current.request.client_request_id !== expected.requestId ||
+      (expected.workId !== undefined && current.id !== expected.workId)
     )
       throw Error("Квитанция относится к другому запуску.");
     if (pointer.current?.requestId !== expected.requestId) return;
@@ -158,15 +166,26 @@ export function useVoiceWork(projectId?: string) {
   async function control(action: Action) {
     if (!receipt?.workId) throw Error("Квитанция запуска недоступна.");
     const item = path + "/" + encodeURIComponent(receipt.workId);
-    const current = await request<ManagerWork>(item);
-    const updated = terminalVoiceWork(current.status)
-      ? current
-      : await request<ManagerWork>(item + "/control", undefined, {
+    for (let attempt = 1; ; attempt++) {
+      const current = await request<ManagerWork>(item);
+      observe(current, receipt);
+      if (terminalVoiceWork(current.status)) return current.status;
+      try {
+        const updated = await request<ManagerWork>(item + "/control", undefined, {
           version: current.version,
           action
         });
-    observe(updated, receipt);
-    return updated.status;
+        observe(updated, receipt);
+        return updated.status;
+      } catch (error) {
+        if (
+          action !== "cancel" ||
+          attempt === 3 ||
+          !(error instanceof WorkResponseError && error.code === "STALE_EXECUTION")
+        )
+          throw error;
+      }
+    }
   }
 
   return { path, receipt, work, unverified, create, control };
