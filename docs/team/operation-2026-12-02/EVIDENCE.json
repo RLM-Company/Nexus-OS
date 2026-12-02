@@ -1,0 +1,1539 @@
+{
+  "checked_at": "2026-12-02T12:23:00.840Z",
+  "scope": "repository and published CI; no live acceptance or product merges",
+  "main_sha": "1e0cea3df2140884700421a25f4a787d78b93d03",
+  "candidate_sha": "0265897eabcf9fc82ad57e5d2108fa10f8f4101e",
+  "graph": [
+    {
+      "pr": 723,
+      "head": "e721dde7be1dac0fef6c26cad38694a81725538d",
+      "included": true,
+      "uniquePatches": 0,
+      "equivalentPatches": 0,
+      "delta": "281 files changed, 23394 insertions(+), 1204 deletions(-)"
+    },
+    {
+      "pr": 724,
+      "head": "e11012169d9f44968afae83d312525d0d1f732f7",
+      "included": true,
+      "uniquePatches": 0,
+      "equivalentPatches": 0,
+      "delta": "20 files changed, 1209 insertions(+), 101 deletions(-)"
+    },
+    {
+      "pr": 725,
+      "available": false
+    },
+    {
+      "pr": 726,
+      "head": "c5789f7ab7302444b1dac20663e115ca59d04875",
+      "included": false,
+      "uniquePatches": 1,
+      "equivalentPatches": 0,
+      "delta": "5 files changed, 384 insertions(+), 5 deletions(-)"
+    },
+    {
+      "pr": 727,
+      "head": "aa3b45349113665a980136e1eedf9ddb100223bc",
+      "included": false,
+      "uniquePatches": 15,
+      "equivalentPatches": 0,
+      "delta": "158 files changed, 14736 insertions(+), 802 deletions(-)"
+    },
+    {
+      "pr": 739,
+      "head": "1635b3370f6688b55663c78ccb97b02d0e69072d",
+      "included": true,
+      "uniquePatches": 0,
+      "equivalentPatches": 0,
+      "delta": "316 files changed, 28643 insertions(+), 1472 deletions(-)"
+    },
+    {
+      "pr": 744,
+      "head": "0265897eabcf9fc82ad57e5d2108fa10f8f4101e",
+      "included": true,
+      "uniquePatches": 0,
+      "equivalentPatches": 0,
+      "delta": "339 files changed, 32386 insertions(+), 1731 deletions(-)"
+    },
+    {
+      "pr": 745,
+      "head": "acf481459f9b6702569dc9f92a101687530ce801",
+      "included": false,
+      "uniquePatches": 4,
+      "equivalentPatches": 2,
+      "delta": "318 files changed, 29528 insertions(+), 1477 deletions(-)"
+    },
+    {
+      "pr": 746,
+      "head": "e3b6e1072d5e7811978dc135e0403439ccf6bbf3",
+      "included": false,
+      "uniquePatches": 1,
+      "equivalentPatches": 1,
+      "delta": "325 files changed, 29320 insertions(+), 1513 deletions(-)"
+    },
+    {
+      "pr": 747,
+      "head": "7bd1911ee92c6c320c523620369066df5c3bdb4f",
+      "included": false,
+      "uniquePatches": 2,
+      "equivalentPatches": 1,
+      "delta": "320 files changed, 29386 insertions(+), 1494 deletions(-)"
+    },
+    {
+      "pr": 748,
+      "head": "070915c46f14ff64fa3df4af24836abe06d852b9",
+      "included": false,
+      "uniquePatches": 3,
+      "equivalentPatches": 1,
+      "delta": "326 files changed, 31349 insertions(+), 1584 deletions(-)"
+    },
+    {
+      "pr": 749,
+      "head": "d9657f9bfa896bf1c1ae0e2c524f3164bb0f2ba9",
+      "included": false,
+      "uniquePatches": 4,
+      "equivalentPatches": 0,
+      "delta": "317 files changed, 29461 insertions(+), 1465 deletions(-)"
+    },
+    {
+      "pr": 750,
+      "head": "654d8b5914cd08736554d0ed7b45a2283fc8e1b6",
+      "included": false,
+      "uniquePatches": 1,
+      "equivalentPatches": 1,
+      "delta": "323 files changed, 30220 insertions(+), 1528 deletions(-)"
+    }
+  ],
+  "deliveries": [
+    {
+      "pr": 750,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/750",
+      "state": "OPEN",
+      "base": "breakthrough/01-release-20261201",
+      "head_sha": "654d8b5914cd08736554d0ed7b45a2283fc8e1b6",
+      "updated_at": "2026-12-02T05:22:52Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46816683944/job/143239945897"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46816684042/job/143240065950"
+        },
+        {
+          "name": "Test, build and lifecycle-test NSIS installer",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46816684040/job/143239947086"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46816684042/job/143240065735"
+        },
+        {
+          "name": "Live server acceptance smoke",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46816684040/job/143241741427"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46816684042/job/143240066017"
+        }
+      ]
+    },
+    {
+      "pr": 749,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/749",
+      "state": "OPEN",
+      "base": "breakthrough/01-release-20261201",
+      "head_sha": "d9657f9bfa896bf1c1ae0e2c524f3164bb0f2ba9",
+      "updated_at": "2026-12-02T05:18:10Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46816111265/job/143238017564"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46816111167/job/143238135337"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46816111167/job/143238135011"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46816111167/job/143238135507"
+        }
+      ]
+    },
+    {
+      "pr": 748,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/748",
+      "state": "OPEN",
+      "base": "breakthrough/01-release-20261201",
+      "head_sha": "070915c46f14ff64fa3df4af24836abe06d852b9",
+      "updated_at": "2026-12-02T05:30:18Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46817278242/job/143241965022"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46817278214/job/143242076788"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46817278214/job/143242076959"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46817278214/job/143242077178"
+        }
+      ]
+    },
+    {
+      "pr": 747,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/747",
+      "state": "OPEN",
+      "base": "breakthrough/01-release-20261201",
+      "head_sha": "7bd1911ee92c6c320c523620369066df5c3bdb4f",
+      "updated_at": "2026-12-02T05:18:39Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815917835/job/143237366526"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815917812/job/143237479047"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815917812/job/143237479103"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815917812/job/143237478656"
+        }
+      ]
+    },
+    {
+      "pr": 746,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/746",
+      "state": "OPEN",
+      "base": "breakthrough/01-release-20261201",
+      "head_sha": "e3b6e1072d5e7811978dc135e0403439ccf6bbf3",
+      "updated_at": "2026-12-02T05:48:01Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815517869/job/143236039925"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815517875/job/143242185008"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815517875/job/143242182361"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815517875/job/143242184155"
+        }
+      ]
+    },
+    {
+      "pr": 745,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/745",
+      "state": "OPEN",
+      "base": "breakthrough/01-release-20261201",
+      "head_sha": "acf481459f9b6702569dc9f92a101687530ce801",
+      "updated_at": "2026-12-02T05:16:01Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815804682/job/143236984830"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815804665/job/143237091383"
+        },
+        {
+          "name": "Test, build and lifecycle-test NSIS installer",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815804694/job/143237025449"
+        },
+        {
+          "name": "Live server acceptance smoke",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815804694/job/143239019380"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815804665/job/143237091148"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46815804665/job/143237090813"
+        }
+      ]
+    },
+    {
+      "pr": 744,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/744",
+      "state": "OPEN",
+      "base": "breakthrough/01-release-20261201",
+      "head_sha": "0265897eabcf9fc82ad57e5d2108fa10f8f4101e",
+      "updated_at": "2026-12-02T05:38:05Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46818546704/job/143246185791"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46818546650/job/143246300186"
+        },
+        {
+          "name": "Verify the two-build rollback and archive synthetic results",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46818546756/job/143246186132"
+        },
+        {
+          "name": "Test, build and lifecycle-test NSIS installer",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46818546661/job/143246186091"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46818546650/job/143246299794"
+        },
+        {
+          "name": "Live server acceptance smoke",
+          "status": "SKIPPED",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46818546661/job/143248146673"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46818546650/job/143246300157"
+        }
+      ]
+    },
+    {
+      "pr": 743,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/743",
+      "state": "OPEN",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "b81c75921f0c2247967a9f1617fe53b42573d3db",
+      "updated_at": "2026-12-01T21:18:05Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46746224269/job/142996599305"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46746223009/job/142996791052"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46746223009/job/142996790730"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46746223009/job/142996791204"
+        }
+      ]
+    },
+    {
+      "pr": 742,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/742",
+      "state": "OPEN",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "9ef11e4c0bd7ebe1b0f2f2f7228c758df77ce604",
+      "updated_at": "2026-12-01T21:11:54Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46746111411/job/142996190484"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46746111397/job/142996387197"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46746111397/job/142996386477"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46746111397/job/142996386916"
+        }
+      ]
+    },
+    {
+      "pr": 741,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/741",
+      "state": "OPEN",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "ac3d361f002860300b9c47edb8f4c3af7211f0a6",
+      "updated_at": "2026-12-01T21:06:07Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46745022393/job/142992230402"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46745022399/job/142992439795"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46745022399/job/142992439654"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46745022399/job/142992438923"
+        }
+      ]
+    },
+    {
+      "pr": 740,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/740",
+      "state": "OPEN",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "3fea3c91a9bd70ebac336ce5b85f52d052b68aff",
+      "updated_at": "2026-12-01T20:58:14Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46743190841/job/142985626246"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46743190889/job/142985816690"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46743190889/job/142985815905"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46743190889/job/142985816657"
+        }
+      ]
+    },
+    {
+      "pr": 739,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/739",
+      "state": "OPEN",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "1635b3370f6688b55663c78ccb97b02d0e69072d",
+      "updated_at": "2026-12-02T05:15:42Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46810122250/job/143217945416"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46810122307/job/143218056403"
+        },
+        {
+          "name": "Test, build and lifecycle-test NSIS installer",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46810122281/job/143221087460"
+        },
+        {
+          "name": "Live server acceptance smoke",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46810122281/job/143221085869"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46810122307/job/143218056083"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46810122307/job/143218056480"
+        }
+      ]
+    },
+    {
+      "pr": 738,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/738",
+      "state": "OPEN",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "723b7237ac33a0d4709cdb76e98e293439462d10",
+      "updated_at": "2026-12-01T21:18:26Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "Verify monorepo",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46747373293/job/143000914448"
+        },
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46747373291/job/143000736808"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46747373293/job/143000914950"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46747373293/job/143000915180"
+        }
+      ]
+    },
+    {
+      "pr": 737,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/737",
+      "state": "MERGED",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "33e7794aabe842ac22fbd6c8b5e9b0824de83f0a",
+      "updated_at": "2026-12-01T19:38:32Z",
+      "merged_at": "2026-12-01T19:37:53Z",
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46727306968/job/142928723547"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46727306944/job/142928725662"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46727306944/job/142928725591"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46727306944/job/142928725292"
+        }
+      ]
+    },
+    {
+      "pr": 736,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/736",
+      "state": "MERGED",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "be5d51a4f43ce8b688188419345ba97cf7b583df",
+      "updated_at": "2026-12-01T19:37:53Z",
+      "merged_at": "2026-12-01T19:37:53Z",
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46691884968/job/142801243028"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46691884986/job/142801245986"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46691884986/job/142801245214"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46691884986/job/142801245932"
+        }
+      ]
+    },
+    {
+      "pr": 735,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/735",
+      "state": "MERGED",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "c1f57554bbdcacf4b88d008228ce9d45575ad57f",
+      "updated_at": "2026-12-01T19:37:53Z",
+      "merged_at": "2026-12-01T19:37:53Z",
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46707467763/job/142857462357"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46707467754/job/142857481665"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46707467754/job/142857481347"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46707467754/job/142857481787"
+        }
+      ]
+    },
+    {
+      "pr": 734,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/734",
+      "state": "MERGED",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "72ed314958d28f6dd373b5bcfcf956075888991a",
+      "updated_at": "2026-12-01T16:19:27Z",
+      "merged_at": "2026-12-01T16:19:27Z",
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46689545081/job/142792813073"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46689545468/job/142792810530"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46689545468/job/142792811459"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46689545468/job/142792811221"
+        }
+      ]
+    },
+    {
+      "pr": 733,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/733",
+      "state": "MERGED",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "21a18f13bb37cd542d8a6cefd735bd863b86266f",
+      "updated_at": "2026-12-01T19:37:53Z",
+      "merged_at": "2026-12-01T19:37:53Z",
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46690096202/job/142794786607"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46690096449/job/142795001130"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46690096449/job/142795000695"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46690096449/job/142795001265"
+        }
+      ]
+    },
+    {
+      "pr": 732,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/732",
+      "state": "MERGED",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "2e40622b3427f7f8113aab1768f8ed1d6f437cbb",
+      "updated_at": "2026-12-01T19:37:53Z",
+      "merged_at": "2026-12-01T19:37:52Z",
+      "checks": [
+        {
+          "name": "Verify monorepo",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46691468870/job/142799930819"
+        },
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46691468535/job/142799736606"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46691468870/job/142799930866"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46691468870/job/142799930222"
+        }
+      ]
+    },
+    {
+      "pr": 731,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/731",
+      "state": "MERGED",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "0caf307f916363e2e2bed0b0e125826950c83da0",
+      "updated_at": "2026-12-01T16:28:52Z",
+      "merged_at": "2026-12-01T16:12:24Z",
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46681230272/job/142762835276"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46681230199/job/142763056243"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46681230199/job/142763056272"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46681230199/job/142763056140"
+        }
+      ]
+    },
+    {
+      "pr": 730,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/730",
+      "state": "MERGED",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "c9e84e4b161dd09d058f82dc3a146ec5d5361c2d",
+      "updated_at": "2026-12-01T16:12:25Z",
+      "merged_at": "2026-12-01T16:12:24Z",
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46680608979/job/142760590493"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46680609423/job/142760781195"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46680609423/job/142760781914"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46680609423/job/142760781369"
+        }
+      ]
+    },
+    {
+      "pr": 729,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/729",
+      "state": "MERGED",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "06f70d6ea8e7dff02aa98603de7f654772eb98b3",
+      "updated_at": "2026-12-01T20:51:36Z",
+      "merged_at": "2026-12-01T16:12:24Z",
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46680354818/job/142759653636"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46680355009/job/142759873544"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46680355009/job/142759873876"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46680355009/job/142759873228"
+        }
+      ]
+    },
+    {
+      "pr": 728,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/728",
+      "state": "MERGED",
+      "base": "integration/team-completion-20261129",
+      "head_sha": "ac29c3500b1aae1ffacfa194db8dc908d4cfa525",
+      "updated_at": "2026-12-01T16:30:19Z",
+      "merged_at": "2026-12-01T16:12:24Z",
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46680316752/job/142759514901"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46680317693/job/142759723997"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46680317693/job/142759723455"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46680317693/job/142759724014"
+        }
+      ]
+    },
+    {
+      "pr": 727,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/727",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "aa3b45349113665a980136e1eedf9ddb100223bc",
+      "updated_at": "2026-12-01T13:55:14Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "Verify monorepo",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46661538014/job/142692116355"
+        },
+        {
+          "name": "Test, build and lifecycle-test NSIS installer",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46661538263/job/142692134658"
+        },
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46661538502/job/142692117230"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46661538014/job/142692116039"
+        },
+        {
+          "name": "Live server acceptance smoke",
+          "status": "SKIPPED",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46661538263/job/142694398710"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46661538014/job/142692115512"
+        }
+      ]
+    },
+    {
+      "pr": 726,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/726",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "c5789f7ab7302444b1dac20663e115ca59d04875",
+      "updated_at": "2026-12-01T12:14:22Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46644155349/job/142630826979"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46644155290/job/142630828565"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46644155290/job/142630828372"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46644155290/job/142630827852"
+        }
+      ]
+    },
+    {
+      "pr": 725,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/725",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "38d5ba63744156a657a9ce0cb4301fde4017abae",
+      "updated_at": "2026-12-01T05:16:16Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "Verify monorepo",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46581720727/job/142417662366"
+        },
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46581720972/job/142417662619"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46581720727/job/142417661874"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46581720727/job/142417662245"
+        }
+      ]
+    },
+    {
+      "pr": 724,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/724",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "e11012169d9f44968afae83d312525d0d1f732f7",
+      "updated_at": "2026-11-30T00:05:10Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46326768360/job/141547266863"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46326768359/job/141547266927"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46326768359/job/141547267143"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46326768359/job/141547267144"
+        }
+      ]
+    },
+    {
+      "pr": 723,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/723",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "e721dde7be1dac0fef6c26cad38694a81725538d",
+      "updated_at": "2026-12-01T21:17:25Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46736431055/job/142961452622"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46736431221/job/142961454193"
+        },
+        {
+          "name": "Test, build and lifecycle-test NSIS installer",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46736430990/job/142961453227"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46736431221/job/142961454099"
+        },
+        {
+          "name": "Live server acceptance smoke",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46736430990/job/142964320395"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46736431221/job/142961453739"
+        }
+      ]
+    },
+    {
+      "pr": 722,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/722",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "e697be9d8e67a68d73eb8f1390b53c032049ecc6",
+      "updated_at": "2026-11-29T16:23:47Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46283774698/job/141411634488"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46283774700/job/141411635063"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46283774700/job/141411634978"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46283774700/job/141411634857"
+        }
+      ]
+    },
+    {
+      "pr": 721,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/721",
+      "state": "MERGED",
+      "base": "main",
+      "head_sha": "f9ec1939f37df3b31915d705605b084efd03a663",
+      "updated_at": "2026-11-29T15:56:15Z",
+      "merged_at": "2026-11-29T15:56:14Z",
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46279408356/job/141397930716"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46279408354/job/141397931106"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46279408354/job/141397930951"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46279408354/job/141397931090"
+        }
+      ]
+    },
+    {
+      "pr": 720,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/720",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "ae9aa2a679389ac2ea8af7f5e4f10f180e009774",
+      "updated_at": "2026-11-29T14:33:19Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46273444706/job/141379266581"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46273444711/job/141379350526"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46273444711/job/141379350256"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46273444711/job/141379350547"
+        }
+      ]
+    },
+    {
+      "pr": 719,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/719",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "195d3203efcea5d6c2986ca85a6aa28d5ee19753",
+      "updated_at": "2026-11-29T14:22:54Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46272519155/job/141376371750"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46272519055/job/141376372295"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46272519055/job/141376372216"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46272519055/job/141376371912"
+        }
+      ]
+    },
+    {
+      "pr": 718,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/718",
+      "state": "MERGED",
+      "base": "main",
+      "head_sha": "d80e411908e62f79c27a9267f234e9696eb512d0",
+      "updated_at": "2026-11-29T06:42:11Z",
+      "merged_at": "2026-11-29T06:42:11Z",
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46233441916/job/141254132176"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46233441962/job/141254132276"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46233441962/job/141254132322"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46233441962/job/141254132181"
+        }
+      ]
+    },
+    {
+      "pr": 717,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/717",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "bcf0648a6d1ec6f5ca79239f21c339959120a42c",
+      "updated_at": "2026-11-29T00:31:52Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46206831799/job/141171339081"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46206831792/job/141171339150"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46206831792/job/141171339312"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46206831792/job/141171339342"
+        }
+      ]
+    },
+    {
+      "pr": 716,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/716",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "ee9e0f688f8a5430cb2f0690536efd89c9673dbc",
+      "updated_at": "2026-11-29T07:06:07Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46236446139/job/141263421935"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46236446133/job/141263422305"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46236446133/job/141263422108"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46236446133/job/141263422332"
+        }
+      ]
+    },
+    {
+      "pr": 715,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/715",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "1f5f604794b0a019ffbb07ebe947b9cefc5c8090",
+      "updated_at": "2026-11-28T22:04:13Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46194750146/job/141133305589"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46194750133/job/141142094979"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46194750133/job/141142068227"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46194750133/job/141142069022"
+        }
+      ]
+    },
+    {
+      "pr": 714,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/714",
+      "state": "MERGED",
+      "base": "main",
+      "head_sha": "39e4e1904dfd6b4656653ac21353e5845453ea03",
+      "updated_at": "2026-11-28T22:15:34Z",
+      "merged_at": "2026-11-28T22:15:34Z",
+      "checks": [
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46193913573/job/141130761993"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46193913573/job/141130761907"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46193913573/job/141130761713"
+        }
+      ]
+    },
+    {
+      "pr": 713,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/713",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "28c87f257da601efda67b276e6f218c8eab03bb0",
+      "updated_at": "2026-11-30T15:50:22Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46454938375/job/141975223719"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46454938493/job/141975224298"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46454938493/job/141975223653"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46454938493/job/141975224612"
+        }
+      ]
+    },
+    {
+      "pr": 712,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/712",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "684d3e4d15544a1c2db5f7b585c9da654f24d93f",
+      "updated_at": "2026-11-28T19:05:39Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46179347361/job/141085145954"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46179347252/job/141085145898"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46179347252/job/141085146075"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46179347252/job/141085145662"
+        }
+      ]
+    },
+    {
+      "pr": 711,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/711",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "e57c7fb4652ddccdcd10fb0f76f439f27142e61c",
+      "updated_at": "2026-11-29T00:46:22Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46207999648/job/141175017477"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46207999673/job/141175017717"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46207999673/job/141175017950"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46207999673/job/141175017976"
+        }
+      ]
+    },
+    {
+      "pr": 710,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/710",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "6702139acd6451bd4b11ba402d2e3c0fa1e11db3",
+      "updated_at": "2026-12-01T14:39:51Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46669996831/job/142722288770"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46669996949/job/142722294046"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46669996949/job/142722294715"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46669996949/job/142722294619"
+        }
+      ]
+    },
+    {
+      "pr": 709,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/709",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "55b032b79101003df78d2037bd90043856ac926d",
+      "updated_at": "2026-11-29T17:06:44Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "Test, build and lifecycle-test NSIS installer",
+          "status": "FAILURE",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46287750426/job/141424164181"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46287750408/job/141424247223"
+        },
+        {
+          "name": "Live server acceptance smoke",
+          "status": "SKIPPED",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46287750426/job/141425421091"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46287750408/job/141424247167"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46287750408/job/141424246956"
+        }
+      ]
+    },
+    {
+      "pr": 708,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/708",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "1249bad411fd063ad501d89b049083875b485899",
+      "updated_at": "2026-11-28T16:09:02Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46161939305/job/141030963618"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46161939323/job/141030963780"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46161939323/job/141030964123"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46161939323/job/141030964198"
+        }
+      ]
+    },
+    {
+      "pr": 707,
+      "url": "https://github.com/RLM-Company/Nexus-OS/pull/707",
+      "state": "OPEN",
+      "base": "main",
+      "head_sha": "6e49040ddcfd9d3a7e820aa724a62cbfdb01edee",
+      "updated_at": "2026-11-28T12:28:08Z",
+      "merged_at": null,
+      "checks": [
+        {
+          "name": "identity-tests",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46143326143/job/140973870973"
+        },
+        {
+          "name": "Verify monorepo",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46143326146/job/140973871583"
+        },
+        {
+          "name": "Browser acceptance",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46143326146/job/140973871405"
+        },
+        {
+          "name": "Code sandbox isolation",
+          "status": "SUCCESS",
+          "url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/46143326146/job/140973871692"
+        }
+      ]
+    }
+  ]
+}
