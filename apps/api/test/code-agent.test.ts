@@ -2468,6 +2468,59 @@ describe("Code agent real gateway/GitHub/policy vertical", () => {
     }
   });
 
+  it("keeps a late green result from binding to a different proposal", async () => {
+    let entered!: () => void;
+    let release!: () => void;
+    const running = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const f = await fixture({
+      runner: {
+        async run(input) {
+          entered();
+          await gate;
+          return {
+            status: "passed",
+            cleanupVerified: true,
+            snapshotDigest: computeCodeAgentSnapshotDigest(input.files),
+            exitCode: 0,
+            stdout: "completed older check",
+            stderr: "",
+            truncated: false,
+            journal: []
+          };
+        }
+      }
+    });
+    try {
+      const id = await f.start();
+      const reviewed = await f.review(id);
+      f.service.check(id, owner, {
+        review_hash: reviewed.draft!.plan.review_hash,
+        check: "node-test",
+        approve: true
+      });
+      await running;
+      const revised = "f".repeat(64);
+      f.store.save(
+        { ...f.get(id), proposal_hash: revised },
+        "Fixture changed the durable proposal"
+      );
+      release();
+      await f.service.whenIdle();
+      const latest = f.get(id);
+      expect(latest.proposal_hash).toBe(revised);
+      expect(latest.error).toBe("CHECK_PROPOSAL_CHANGED");
+      expect(latest.publication_token).toBeUndefined();
+      expect(f.githubCalls.every(({ method }) => method === "GET")).toBe(true);
+    } finally {
+      release();
+    }
+  });
+
   it("requires a recorded check command before publishing a saved review", async () => {
     const f = await fixture();
     const id = await f.start();

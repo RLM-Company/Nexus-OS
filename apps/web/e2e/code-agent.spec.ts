@@ -1091,6 +1091,9 @@ for (const missing of [true, false]) {
         json: { items: [{ ...template, id: "recent", task: "Явно выбранная недавняя" }] }
       })
     );
+    await page.route("**/api/v1/projects/project-1/code-agent/recent", (route) =>
+      route.fulfill({ json: { ...template, id: "recent", task: "Явно выбранная недавняя" } })
+    );
     await page.route(`**/api/v1/projects/project-1/code-agent/${id}`, (route) =>
       route.fulfill({
         status: missing ? 404 : 200,

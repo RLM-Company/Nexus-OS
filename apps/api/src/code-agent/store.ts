@@ -68,7 +68,11 @@ export interface CodeAgentRun {
   publication?: GithubPublicationCheckpoint;
   check_attempts?: CodeAgentCheckAttempt[];
   check?:
-    | (CodeAgentCheckResult & { review_hash: string; check_type?: "syntax" | "node-test" })
+    | (CodeAgentCheckResult & {
+        review_hash: string;
+        proposal_hash?: string;
+        check_type?: "syntax" | "node-test";
+      })
     | undefined;
   /** A single explicitly authorized paid repair. Retained after failure/restart; never replayed. */
   repair_request?: {

@@ -31,3 +31,11 @@ KOSCODE_WORKBENCH_OCI_IMAGE="$APPROVED_LOCAL_IMAGE_ID" KOSCODE_RUN_BROWSER_FIXTU
 ```
 
 Draft PR поставки — [#748](https://github.com/RLM-Company/Nexus-OS/pull/748). Внешний блокер — одно разрешение владельца на отдельно назначенный sandbox GitHub с закреплённой моделью, веткой, исходным SHA и одним Draft PR.
+
+## Подтверждённый OCI и защита от позднего результата
+
+- Проверенный в GitHub HEAD `6fa71d65498d24dbc821abaeeaa5fe0846438014`. [Code sandbox isolation](https://github.com/RLM-Company/Nexus-OS/actions/runs/46816381316/job/143238930401) прошёл весь путь Chromium → Koscode API → временный Git → OCI. Исходный Git SHA `38309602c1f1329da42366f5c7f0d663de9e298e`, точный commit результата `1ca7a96ebeb2654d6cb23b918f46915996fed5ad`, Draft PR фикстуры один. Образ `sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f`.
+- [Квитанция браузера и OCI](evidence/browser-oci.json) сохранила exit 1 → 0, снимки, две версии diff, stdout/stderr и фактические Git-байты. [Квитанция executor](evidence/executor-oci.json) сохранила timeout, отмену, очистку и повтор с тем же digest. Источник — [архив CI](https://github.com/RLM-Company/Nexus-OS/actions/runs/46816381316/artifacts/15572738552), SHA-256 архива `b00f52f7477ae0f7a4be173d95d7f4eb073269d7a0d9c572dcf8282eba4d5b7c`.
+- Отрицательный тест позднего зелёного ответа показал, что проверка старого предложения могла выдать новый токен. После исправления ответ даёт `CHECK_PROPOSAL_CHANGED` и не выдаёт токен, даже если исходный обзор файлов совпадает. Дополнительно обновлён браузерный сценарий ручного возврата после 404: выбор другой задачи читается с сервера до показа её состояния.
+- Воспроизводимые наборы — `pnpm --filter @cosmora/api exec vitest run test/code-agent-workbench.acceptance.test.ts test/code-agent.test.ts test/code-agent-view.test.ts test/code-agent-github-tree.test.ts --maxWorkers=2` и `pnpm --filter @cosmora/web exec playwright test -c playwright.code-agent.config.ts`.
+- Локально 52/52 браузерных сценария в двух прогонах, плюс отдельный сквозной Chromium/Git. Первые два отказа браузерных фикстур скрыли отсутствие GET для явно выбранной «недавней» задачи. Обе проверки прошли после добавления ответа маршрута. Локальные тесты runtime — 37 passed; OCI подтверждён в CI.
