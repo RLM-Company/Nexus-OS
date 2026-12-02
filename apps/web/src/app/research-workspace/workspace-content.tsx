@@ -492,6 +492,23 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               />{" "}
               Синтезировать ответ моделью (учитываются расходы)
             </label>
+            {question.trim().length >= 8 && (
+              <details>
+                <summary>План поиска</summary>
+                <ol>
+                  <li>Искать по вопросу «{question.trim()}» в SearxNG.</li>
+                  {refinement && reuseParentEvidence && (
+                    <li>Сопоставить результаты с подходящими сохранёнными выдержками.</li>
+                  )}
+                  <li>Прочитать до {availability?.limits.maxSources ?? 4} разрешённых страниц.</li>
+                  <li>
+                    {synthesize
+                      ? "Сопоставить выдержки, отметить расхождения и подготовить выводы со ссылками."
+                      : "Сохранить прочитанные выдержки и ссылки на страницы."}
+                  </li>
+                </ol>
+              </details>
+            )}
             <button
               type="submit"
               disabled={
@@ -626,6 +643,20 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 {["queued", "searching", "reading", "synthesizing"].includes(current.status) && (
                   <button disabled={busy} onClick={() => void invoke("pause")}>
                     Пауза
+                  </button>
+                )}
+                {current.status === "failed" && current.error_code === "SEARCH_UNAVAILABLE" && (
+                  <button
+                    type="button"
+                    disabled={busy || !availability?.available}
+                    onClick={() => {
+                      setRefinement(null);
+                      setProjectId(current.project_id);
+                      setQuestion(current.question);
+                      questionInput.current?.focus();
+                    }}
+                  >
+                    Подготовить новый поиск
                   </button>
                 )}
                 {current.status === "paused" && (

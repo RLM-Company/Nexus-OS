@@ -188,6 +188,49 @@ describe("research v1, source-grounded workflow", () => {
     expect(markdown).toContain("S3:E1");
   });
 
+  it("stops an unavailable search after the available attempts without producing sources", async () => {
+    const repository = store();
+    let searches = 0;
+    let reads = 0;
+    const search = {
+      configured: true,
+      async search() {
+        searches++;
+        throw Error("Provider unavailable");
+      }
+    };
+    const coordinator = new ResearchCoordinator(
+      repository,
+      search,
+      new ResearchPageReader({
+        resolver,
+        async transport() {
+          reads++;
+          throw Error("Unexpected page read");
+        }
+      }),
+      undefined,
+      Date.now,
+      () => true
+    );
+    const run = repository.create(owner, actor, project, "История промышленности");
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      expect(coordinator.launch(repository.get(run.id, owner)!)).toBe(true);
+      await waitUntil(() => repository.get(run.id, owner)?.error_code === "SEARCH_UNAVAILABLE");
+      expect(repository.get(run.id, owner)).toMatchObject({
+        attempts: attempt,
+        status: attempt < 3 ? "paused" : "failed",
+        candidates: [],
+        sources: []
+      });
+    }
+    const failed = repository.get(run.id, owner)!;
+    expect(coordinator.launch(failed)).toBe(false);
+    expect(failed.answer ?? null).toBeNull();
+    expect(searches).toBe(3);
+    expect(reads).toBe(0);
+  });
+
   it("runs search -> safe fetch -> cited report -> owner-scoped persistence", async () => {
     const repository = store();
     const coordinator = new ResearchCoordinator(

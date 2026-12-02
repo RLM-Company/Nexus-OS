@@ -42,6 +42,11 @@ test("compares dated Orion reports and traces an accepted Work field to its save
   await researchForm.getByRole("combobox", { name: "Проект", exact: true }).selectOption(projectId);
   await researchForm.getByRole("textbox", { name: "Вопрос", exact: true }).fill(firstQuestion);
   await researchForm.getByRole("checkbox", { name: /Синтезировать ответ моделью/ }).check();
+  await researchForm.getByText("План поиска", { exact: true }).click();
+  await expect(researchForm.getByText("Искать по вопросу", { exact: false })).toContainText(
+    firstQuestion
+  );
+  await expect(researchForm.getByText(/отметить расхождения/)).toBeVisible();
   const queued = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === root.slice(0, -1) &&
@@ -454,4 +459,49 @@ test("refines a saved report with measured reuse and fixed source excerpts", asy
   await expect(page.getByText("Из сохранённого снимка", { exact: false }).first()).toBeVisible();
   expect((await read(childId)).activity).toEqual(child.activity);
   expect(await read(id)).toEqual(original);
+});
+
+test("an unavailable search preserves its failed report and prepares a fresh draft", async ({
+  page,
+  request
+}) => {
+  const title = "Проект недоступного поиска";
+  const created = await request.post("/api/v1/projects/empty", {
+    data: { title, client_project_id: randomUUID() }
+  });
+  const projectId = ((await created.json()) as { project: { id: string } }).project.id;
+  expect(
+    await request.put(`/api/v1/projects/${projectId}/autonomy-profile`, {
+      data: { base_level: "A2", overrides: [], expected_version: 1 }
+    })
+  ).toBeOK();
+
+  const question = "B5 сбой поиска";
+  await page.goto("/research-workspace");
+  await page.getByRole("combobox", { name: "Проект", exact: true }).selectOption(projectId);
+  await page.getByRole("textbox", { name: "Вопрос", exact: true }).fill(question);
+  await page.getByRole("button", { name: "Исследовать", exact: true }).click();
+  const paused = page.getByText("Поисковая служба недоступна. Можно повторить попытку");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await expect(paused).toBeVisible();
+    await page.getByRole("button", { name: "Продолжить", exact: true }).click();
+  }
+  const exhausted = page.getByText(
+    "Поисковая служба недоступна. Попытки этого исследования исчерпаны"
+  );
+  await expect(exhausted).toBeVisible();
+  const id = new URL(page.url()).searchParams.get("run_id");
+  const saved = await request.get(root + id);
+  expect(await saved.json()).toMatchObject({
+    status: "failed",
+    error_code: "SEARCH_UNAVAILABLE",
+    attempts: 3,
+    sources: [],
+    candidates: []
+  });
+  await page.reload();
+  await expect(exhausted).toBeVisible();
+  await page.getByRole("button", { name: "Подготовить новый поиск", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Вопрос", exact: true })).toHaveValue(question);
+  expect(new URL(page.url()).searchParams.get("run_id")).toBe(id);
 });
