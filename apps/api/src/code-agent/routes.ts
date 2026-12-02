@@ -420,7 +420,12 @@ export function registerCodeAgentRoutes(
   );
   app.post<{
     Params: Params;
-    Body: { review_hash: string; publication_token: string; approve: true };
+    Body: {
+      review_hash: string;
+      publication_token: string;
+      check?: "syntax" | "node-test";
+      approve: true;
+    };
   }>(
     base + "/:id/publish",
     {
@@ -430,6 +435,7 @@ export function registerCodeAgentRoutes(
           {
             review_hash: hash,
             publication_token: Type.String({ format: "uuid" }),
+            check: Type.Optional(autoCheck.properties.check),
             approve: Type.Literal(true)
           },
           { additionalProperties: false }

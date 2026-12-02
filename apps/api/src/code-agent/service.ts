@@ -44,11 +44,46 @@ import {
   selectCodeTreePaths
 } from "./proposal-input.js";
 import type { CodeOwnerBudget, CodeOwnerBudgetKey } from "./owner-budget.js";
-import { CodeAgentError, type CodeAgentStore, type CodeAgentRun } from "./store.js";
+import {
+  CodeAgentError,
+  type CodeAgentStore,
+  type CodeAgentRun,
+  type CodeAgentCheckAttempt
+} from "./store.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const isSupportedCheckCommand = (value: unknown): value is "syntax" | "node-test" =>
   value === "syntax" || value === "node-test";
+type PublishApproval = {
+  review_hash: string;
+  publication_token: string;
+  check?: "node-test" | "syntax";
+  approve: true;
+};
+function appendCheckAttempt(
+  run: CodeAgentRun,
+  result: CodeAgentCheckResult,
+  checked: {
+    version: number;
+    command: CodeAgentCheckAttempt["check_type"];
+    diff: string;
+    reviewHash?: string;
+  }
+): CodeAgentCheckAttempt[] {
+  return [
+    ...(run.check_attempts ?? []).slice(-7),
+    {
+      ...result,
+      run_version: checked.version,
+      base_sha: run.base_sha,
+      proposal_hash: run.proposal_hash!,
+      ...(checked.reviewHash ? { review_hash: checked.reviewHash } : {}),
+      check_type: checked.command,
+      diff: checked.diff,
+      diff_sha256: createHash("sha256").update(checked.diff).digest("hex")
+    }
+  ];
+}
 export const safeCodePath = isSafeCodeContextPath;
 /**
  * Owner-facing projection of a durable run. Immutable source, internal identity and
@@ -213,7 +248,8 @@ export class CodeAgentService {
       capabilities: { repair_once: this.deps.ownerBudget ? 2 : 0 },
       context_files: run.snapshot.map((f) => ({
         path: f.path,
-        size_bytes: Buffer.byteLength(f.content)
+        size_bytes: Buffer.byteLength(f.content),
+        sha256: createHash("sha256").update(f.content).digest("hex")
       })),
       usage: {
         input_tokens: ledger.reduce((n, row) => n + (row.actual_input_tokens ?? 0), 0),
@@ -1454,6 +1490,8 @@ export class CodeAgentService {
     } catch {
       throw new CodeAgentError("CHECK_RESULT_INVALID");
     }
+    if (signal.aborted && result.cleanupVerified === true)
+      result = { ...result, status: "cancelled" };
     this.deps.store.save(
       {
         ...latest,
@@ -1462,11 +1500,13 @@ export class CodeAgentService {
           signal.reason instanceof CodeAgentError && signal.reason.message === "TASK_TIME_BUDGET"
             ? "TASK_TIME_BUDGET"
             : undefined,
+        check_attempts: appendCheckAttempt(latest, result, {
+          version: run.version,
+          command: run.auto_check_requested!,
+          diff: run.proposal_diff ?? renderCodeAgentUnifiedDiff(run.proposal ?? [])
+        }),
         proposal_check: {
           ...result,
-          ...(signal.aborted && result.cleanupVerified === true
-            ? { status: "cancelled" as const }
-            : {}),
           proposal_hash: run.proposal_hash!,
           check_type: run.auto_check_requested!
         }
@@ -1570,6 +1610,8 @@ export class CodeAgentService {
       } catch {
         throw new CodeAgentError("CHECK_RESULT_INVALID");
       }
+      if (signal.aborted && check.cleanupVerified === true)
+        check = { ...check, status: "cancelled" };
       this.deps.store.save(
         {
           ...latest,
@@ -1580,11 +1622,14 @@ export class CodeAgentService {
             signal.reason instanceof CodeAgentError && signal.reason.message === "TASK_TIME_BUDGET"
               ? "TASK_TIME_BUDGET"
               : undefined,
+          check_attempts: appendCheckAttempt(latest, check, {
+            version: next.version,
+            command: input.check,
+            diff: renderCodeAgentUnifiedDiff(draft.plan.files),
+            reviewHash: input.review_hash
+          }),
           check: {
             ...check,
-            ...(signal.aborted && check.cleanupVerified === true
-              ? { status: "cancelled" as const }
-              : {}),
             review_hash: input.review_hash,
             check_type: input.check
           }
@@ -1777,7 +1822,7 @@ export class CodeAgentService {
   async publish(
     id: string,
     owner: string,
-    input: { review_hash: string; publication_token: string; approve: true }
+    input: PublishApproval
   ): Promise<ReturnType<CodeAgentService["view"]>> {
     const run = this.current(id, owner);
     if (["publishing", "uncertain", "published"].includes(run.status)) {
@@ -1791,6 +1836,8 @@ export class CodeAgentService {
       )
         throw new CodeAgentError("STALE_REVIEW");
       for (const file of draft.plan.files) assertCodeContextContentSafe(file.content);
+      if (input.check !== undefined && input.check !== run.check?.check_type)
+        throw new CodeAgentError("CHECK_COMMAND_CHANGED");
       if (run.status === "published") {
         if (draft.status !== "published" || !draft.pr_url) throw new CodeAgentError("STALE_REVIEW");
         return this.view(run);
@@ -1804,11 +1851,7 @@ export class CodeAgentService {
     }
     return this.externalOperation(run, () => this.publishAccepted(id, owner, input));
   }
-  private async publishAccepted(
-    id: string,
-    owner: string,
-    input: { review_hash: string; publication_token: string; approve: true }
-  ) {
+  private async publishAccepted(id: string, owner: string, input: PublishApproval) {
     const run = this.current(id, owner);
     const draft = this.reviewed(run, input.review_hash);
     if (
@@ -1819,6 +1862,8 @@ export class CodeAgentService {
       run.publication_token !== input.publication_token
     )
       throw new CodeAgentError("CHECK_REQUIRED");
+    if (input.check !== undefined && input.check !== run.check.check_type)
+      throw new CodeAgentError("CHECK_COMMAND_CHANGED");
     const snapshot = new Map(run.snapshot.map((f) => [f.path, f]));
     for (const f of draft.plan.files) snapshot.set(f.path, { path: f.path, content: f.content });
     if (

@@ -16,6 +16,15 @@ export type CodeAgentStatus =
   | "uncertain"
   | "failed"
   | "cancelled";
+export type CodeAgentCheckAttempt = CodeAgentCheckResult & {
+  run_version: number;
+  base_sha: string;
+  proposal_hash: string;
+  review_hash?: string;
+  check_type: "syntax" | "node-test";
+  diff: string;
+  diff_sha256: string;
+};
 export interface CodeAgentRun {
   id: string;
   client_request_id?: string;
@@ -52,6 +61,7 @@ export interface CodeAgentRun {
   draft_id?: string;
   draft?: GithubDraft;
   publication_token?: string | undefined;
+  check_attempts?: CodeAgentCheckAttempt[];
   check?:
     | (CodeAgentCheckResult & { review_hash: string; check_type?: "syntax" | "node-test" })
     | undefined;

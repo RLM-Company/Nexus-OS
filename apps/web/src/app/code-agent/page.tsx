@@ -21,6 +21,23 @@ import { GithubIssueContextEditor } from "./github-issue-context-editor";
 import { issueInputSize, type IssueContext } from "./github-issues-client";
 
 type FileChange = { path: string; before: string | null; content: string };
+type CheckAttempt = {
+  run_version: number;
+  base_sha: string;
+  proposal_hash: string;
+  review_hash?: string;
+  check_type: "syntax" | "node-test";
+  diff: string;
+  diff_sha256: string;
+  status: string;
+  exitCode: number | null;
+  snapshotDigest: string;
+  cleanupVerified?: boolean;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  journal: Array<{ event: string; detail: string }>;
+};
 type Run = {
   id: string;
   version?: number;
@@ -45,7 +62,8 @@ type Run = {
   publication_token?: string;
   proposal?: FileChange[];
   summary?: string;
-  context_files?: Array<{ path: string; size_bytes: number }>;
+  context_files?: Array<{ path: string; size_bytes: number; sha256?: string }>;
+  check_attempts?: CheckAttempt[];
   proposal_diff?: string;
   proposal_snapshot_digest?: string;
   proposal_normalizations?: Array<{ path: string; line: number; before: string; after: string }>;
@@ -323,6 +341,7 @@ export default function CodeAgentPage() {
       setPublishApproved(false);
     }
     if (restore || proposalIdentity.current !== identity) {
+      if (restore && value.check?.check_type) setCheckType(value.check.check_type);
       setEditorConflict(false);
       if (restore) setEditorRevision((version) => version + 1);
       editingInvalidated.current = false;
@@ -561,6 +580,7 @@ export default function CodeAgentPage() {
     !!run.publication_token &&
     hasVerifiedCodeCheck(run.check) &&
     !!run.check &&
+    run.check.check_type === checkType &&
     run.check.review_hash === review?.review_hash &&
     matchesReview;
   const editable =
@@ -1108,6 +1128,12 @@ export default function CodeAgentPage() {
                         {run.context_files.map((file) => (
                           <li key={file.path}>
                             <code>{file.path}</code> · {file.size_bytes} байт
+                            {file.sha256 && (
+                              <>
+                                {" "}
+                                · SHA-256 <code>{file.sha256}</code>
+                              </>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -1348,6 +1374,51 @@ export default function CodeAgentPage() {
                   </section>
                 )}
 
+                {!!run.check_attempts?.length && (
+                  <section className={styles.panel} aria-label="История проверок">
+                    <h2>История проверок</h2>
+                    {run.check_attempts.map((attempt) => (
+                      <details key={attempt.run_version}>
+                        <summary>
+                          Версия {attempt.run_version} · {attempt.check_type} ·{" "}
+                          {attempt.exitCode === null
+                            ? "код завершения не получен"
+                            : `exit ${attempt.exitCode}`}
+                        </summary>
+                        <p>
+                          Основа <code>{attempt.base_sha}</code>
+                        </p>
+                        <p>
+                          Предложение <code>{attempt.proposal_hash}</code>
+                        </p>
+                        {attempt.review_hash && (
+                          <p>
+                            Просмотр <code>{attempt.review_hash}</code>
+                          </p>
+                        )}
+                        <p>
+                          Снимок <code>{attempt.snapshotDigest}</code>
+                        </p>
+                        <p>
+                          SHA-256 diff <code>{attempt.diff_sha256}</code>
+                        </p>
+                        {attempt.journal
+                          .filter(({ event }) => event === "started")
+                          .map(({ detail }, index) => (
+                            <p key={index}>
+                              <code>{detail}</code>
+                            </p>
+                          ))}
+                        <CodeCheckEvidence check={attempt} />
+                        <TerminalOutput {...attempt} />
+                        <details>
+                          <summary>Проверенный diff</summary>
+                          <pre>{attempt.diff}</pre>
+                        </details>
+                      </details>
+                    ))}
+                  </section>
+                )}
                 {run.repair_request && (
                   <section className={styles.panel} aria-label="Попытка исправления">
                     <h2>Попытка исправления использована</h2>
@@ -1379,6 +1450,7 @@ export default function CodeAgentPage() {
                         onChange={(event) => {
                           setCheckType(event.target.value);
                           setCheckApproved(false);
+                          setPublishApproved(false);
                         }}
                       >
                         <option value="syntax">Синтаксис JavaScript (node --check)</option>
@@ -1480,6 +1552,9 @@ export default function CodeAgentPage() {
                       )}
                     <hr />
                     <h2>3. Создайте черновик PR</h2>
+                    {run.check?.status === "passed" && run.check.check_type !== checkType && (
+                      <p role="status">Выбрана другая команда. Запустите её перед публикацией.</p>
+                    )}
                     <p>
                       Ветка: <code>{review.branch}</code>
                     </p>
@@ -1511,6 +1586,7 @@ export default function CodeAgentPage() {
                           api<Run>(`${root}/${encodeURIComponent(run.id)}/publish`, {
                             review_hash: review.review_hash,
                             publication_token: run.publication_token,
+                            check: checkType,
                             approve: true
                           }).catch(async (reason: unknown) => {
                             if (reason instanceof ApiFailure && reason.code === "UNAUTHORIZED") {
@@ -1519,7 +1595,13 @@ export default function CodeAgentPage() {
                             } else {
                               if (
                                 reason instanceof ApiFailure &&
-                                reason.code === "GITHUB_BASE_CHANGED"
+                                [
+                                  "GITHUB_BASE_CHANGED",
+                                  "CHECK_COMMAND_CHANGED",
+                                  "CHECK_REQUIRED",
+                                  "CHECK_SNAPSHOT_MISMATCH",
+                                  "STALE_REVIEW"
+                                ].includes(reason.code)
                               ) {
                                 markPublication(project, run.id, false);
                                 setUnknownPublish(false);
