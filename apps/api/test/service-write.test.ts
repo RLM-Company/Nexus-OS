@@ -1,3 +1,9 @@
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { loadServerConfig } from "@cosmora/config";
@@ -41,8 +47,8 @@ afterEach(async () => {
   for (const dispose of cleanups.splice(0)) await dispose();
 });
 
-async function fixture(service: "gmail" | "google-calendar" = "gmail") {
-  const db = openDatabase(":memory:");
+async function fixture(service: "gmail" | "google-calendar" = "gmail", path = ":memory:") {
+  const db = openDatabase(path);
   await runMigrations(db);
   const projects = new ProjectStore(db.sqlite);
   const policy = new PolicyStore(db.sqlite);
@@ -196,6 +202,9 @@ async function fixture(service: "gmail" | "google-calendar" = "gmail") {
     root,
     writesPath,
     counts: () => ({ writes, reads, refreshes }),
+    recordProviderValue(confirmed: boolean) {
+      value = confirmed;
+    },
     changeProviderRevision() {
       otherLabel = !otherLabel;
       revision++;
@@ -517,6 +526,54 @@ it.each(["gmail", "google-calendar"] as const)(
     expect(f.counts().writes).toBe(1);
   }
 );
+
+it("recovers a real interrupted dispatch from SQLite without a second provider mutation", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "service-write-interrupt-"));
+  const path = join(directory, "journal.sqlite");
+  const f = await fixture("gmail", path);
+  cleanups.push(() => Promise.resolve(rmSync(directory, { recursive: true, force: true })));
+  await f.connect();
+  const reviewed = (await f.preview()).json<WriteReceipt>();
+  const worker = fork(
+    fileURLToPath(new URL("./fixtures/service-write-interrupted.ts", import.meta.url)),
+    [path, owner, f.project, reviewed.operation_id, String(reviewed.argument_version)],
+    {
+      execArgv: ["--import", "tsx", "--conditions=development"],
+      stdio: ["ignore", "ignore", "inherit", "ipc"]
+    }
+  );
+  const exit = once(worker, "exit");
+  await expect(
+    Promise.race([
+      once(worker, "message", { signal: AbortSignal.timeout(6000) }).then(
+        ([message]) => message as unknown
+      ),
+      exit.then(() => {
+        throw Error("Dispatch process exited before the provider recorded the call");
+      })
+    ]).finally(() => worker.kill("SIGKILL"))
+  ).resolves.toEqual({ value: true, writes: 1 });
+  expect(await exit).toEqual([null, "SIGKILL"]);
+  f.recordProviderValue(true);
+  await f.restart();
+  expect((await f.journal()).json()).toMatchObject({
+    operations: [{ operation_id: reviewed.operation_id, status: "running" }]
+  });
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+  try {
+    expect((await f.action(reviewed, "reconcile")).json()).toMatchObject({
+      operation_id: reviewed.operation_id,
+      status: "observed",
+      provider_acknowledged: false,
+      readback: { value: true }
+    });
+    expect((await f.action(reviewed)).json()).toMatchObject({ status: "observed" });
+  } finally {
+    clock.mockRestore();
+  }
+  expect(f.counts()).toMatchObject({ writes: 0, reads: 2 });
+}, 10_000);
 
 it.each(["before", "after"] as const)(
   "recovers the exact request after the client disconnects %s server confirmation",
