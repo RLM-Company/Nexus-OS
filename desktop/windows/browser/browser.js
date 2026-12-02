@@ -39,6 +39,8 @@ const messages = {
   COMPUTER_IDENTITY_CHANGED: "Аккаунт или сервер изменился. Откройте браузер заново.",
   COMPUTER_ROUTE_UNAVAILABLE: "Сейчас нет подходящего модельного маршрута.",
   COMPUTER_SESSION_STOPPED: "Задача остановлена. Проверьте результат перед повторным запуском.",
+  COMPUTER_SESSION_RECOVERY_UNAVAILABLE:
+    "Не удалось безопасно завершить предыдущий сеанс или сохранить новый. Проверьте соединение и профиль Windows, затем повторите запуск.",
   COMPUTER_OWNER_UNVERIFIED: "Нужен подтверждённый вход в Kosmora.",
   COMPUTER_HISTORY_UNAVAILABLE: "Журнал недоступен. Действия остановлены; проверьте результат.",
   COMPUTER_RECOVERY_RESTART_REQUIRED: "После ошибки требуется перезапуск приложения.",

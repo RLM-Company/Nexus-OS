@@ -34,6 +34,7 @@ const { registerDocumentScheme, createPdfReaderHost } = require("./document-read
 registerDocumentScheme(protocol);
 const pdfReader = createPdfReaderHost({ BrowserWindow, session });
 const { createComputerHistory } = require("./computer-history.cjs");
+const { createComputerSessionRecovery } = require("./computer-session-recovery.cjs");
 const { fetchElectronOwner } = require("./owner-session.cjs");
 const { createDraftSessionGate } = require("./draft-session-gate.cjs");
 const { createDownloadCenter } = require("./download-center.cjs");
@@ -116,6 +117,9 @@ const localTextCodec = {
 };
 const textDrafts = createDraftStore(profileDirectory, { codec: localTextCodec });
 const computerHistory = createComputerHistory(profileDirectory, { codec: localTextCodec });
+const computerSessionRecovery = createComputerSessionRecovery(profileDirectory, {
+  codec: localTextCodec
+});
 const workCycleHistory = createComputerHistory(profileDirectory, {
   codec: localTextCodec,
   namespace: "work"
@@ -228,6 +232,7 @@ const kosworkBrowser =
         globalShortcut,
         taskGate,
         history: computerHistory,
+        sessionRecovery: computerSessionRecovery,
         workspace: browserWorkspace,
         profiles: managedBrowserProfiles,
         identity: async () => {
@@ -284,6 +289,7 @@ const kosworkWorkCycle =
         taskGate,
         executionMode: "work",
         history: workCycleHistory,
+        sessionRecovery: computerSessionRecovery,
         workspace: workCycleWorkspace,
         profiles: managedBrowserProfiles,
         createComputer: () =>
@@ -306,6 +312,7 @@ const computerConsole =
         shell,
         globalShortcut,
         history: computerHistory,
+        sessionRecovery: computerSessionRecovery,
         workspace: computerWorkspace,
         taskGate,
         openBrowser: () => kosworkBrowser?.show(),
@@ -574,6 +581,7 @@ async function openOrigin(origin, { persist = false } = {}) {
         textDrafts.clearAll();
         workCycleHistory.clearAll();
         computerHistory.clearAll();
+        computerSessionRecovery.clearAll();
         computerWorkspace.forget();
         await kosworkWorkCycle?.forget();
         await kosworkBrowser?.forget();
@@ -772,6 +780,7 @@ async function nativeLogout() {
     textDrafts.clearAll();
     workCycleHistory.clearAll();
     computerHistory.clearAll();
+    computerSessionRecovery.clearAll();
     computerWorkspace.forget();
     await kosworkWorkCycle?.forget();
     await kosworkBrowser?.forget();
@@ -926,6 +935,7 @@ function clearDraftsForHostedLogout(url, { alsoClearSession = false } = {}) {
     textDrafts.clearAll();
     workCycleHistory.clearAll();
     computerHistory.clearAll();
+    computerSessionRecovery.clearAll();
     computerWorkspace.forget();
     void kosworkWorkCycle?.forget().catch(() => {});
     void kosworkBrowser?.forget().catch(() => {});
