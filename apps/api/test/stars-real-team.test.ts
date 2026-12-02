@@ -20,6 +20,7 @@ import { buildApp } from "../src/app.js";
 import { ManagerWorkCoordinator } from "../src/manager-work-coordinator.js";
 import { buildModelRuntime, loadModelRegistryDocument } from "../src/model-runtime.js";
 import { StaticIdentityResolver } from "../src/identity.js";
+import type { starsRuntimeStatus } from "../src/stars-runtime-status.js";
 import { createDeveloperIdentityResolver } from "../src/developer-api/developer-key-resolver.js";
 import { AccountStore as OwnerAccounts } from "../src/account-settings/account-store.js";
 
@@ -276,11 +277,53 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
 
     // Arm the plan and run each ready node through the real coordinator with
     // the local mock model (no paid calls).
-    const armed = await post(app, `/api/v1/stars/missions/${missionId}/delegation/execute`, {
-      expected_version: delegated.json().mission_version,
-      max_model_requests: 24
-    });
+    const executePath = `/api/v1/stars/missions/${missionId}/delegation/execute`;
+    const start = { expected_version: delegated.json().mission_version, max_model_requests: 24 };
+    const [armed, duplicate] = await Promise.all([
+      post(app, executePath, start),
+      post(app, executePath, start)
+    ]);
     expect(armed.statusCode, armed.body).toBe(200);
+    expect(duplicate.statusCode, duplicate.body).toBe(200);
+    expect(duplicate.json().graph).toEqual(armed.json().graph);
+    expect((await post(app, executePath, { ...start, max_model_requests: 25 })).statusCode).toBe(
+      409
+    );
+
+    const admitted = coordinator.dag.get(graphId, owner, projA)!;
+    const initialAttempt = admitted.nodes[0]!.attempts[0]!.work_id;
+    expect(admitted.nodes[0]!.attempts).toHaveLength(1);
+    const sibling = coordinator.dag.create(projA, owner, owner, {
+      client_request_id: "unrelated-plan",
+      title: "Отдельный план",
+      nodes: [{ id: "unrelated", title: "Отдельный шаг", goal: "Сохранить план", depends_on: [] }]
+    });
+    const beforePause = calls.length;
+    const control = `/api/v1/stars/missions/${missionId}/execution/control`;
+    const paused = await post(app, control, {
+      action: "pause",
+      expected_version: admitted.version
+    });
+    expect(paused.statusCode, paused.body).toBe(200);
+    expect(paused.json()).toMatchObject({ execution_status: { status: "paused" } });
+    expect(coordinator.dag.get(sibling.id, owner)?.mode).toBe("active");
+    const repeatedStart = await post(app, executePath, start);
+    expect(repeatedStart.json().graph.mode).toBe("paused");
+    await coordinator.execute(initialAttempt, owner);
+    expect(calls).toHaveLength(beforePause);
+    const stale = await post(app, control, {
+      action: "resume",
+      expected_version: admitted.version
+    });
+    expect(stale.statusCode, stale.body).toBe(409);
+    const resume = await post(app, control, {
+      action: "resume",
+      expected_version: paused.json().execution_status.version
+    });
+    expect(resume.statusCode, resume.body).toBe(200);
+    expect(
+      coordinator.dag.get(graphId, owner)?.nodes[0]!.attempts.map((item) => item.work_id)
+    ).toEqual([initialAttempt]);
     for (let wave = 0; wave < 8; wave++) {
       coordinator.dag.advance();
       const graph = coordinator.dag.get(graphId, owner, projA)!;
@@ -303,6 +346,34 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const firstArtifact = finished.nodes[0]!.artifacts[0]!;
     expect(finished.nodes[1]!.attempts[0]!.source_artifact_ids).toContain(firstArtifact.id);
     expect(calls.length).toBeGreaterThanOrEqual(4);
+
+    // Reopen from the mission URL, then follow the stored source and download.
+    const missionRead = await app.inject(`/api/v1/stars/missions/${missionId}`);
+    expect(missionRead.statusCode, missionRead.body).toBe(200);
+    const runtimeStatus = missionRead.json<{
+      execution_status: ReturnType<typeof starsRuntimeStatus>;
+    }>().execution_status;
+    expect(runtimeStatus).toMatchObject({
+      graph_id: graphId,
+      project_id: projA,
+      status: "completed",
+      next_action: "open_results",
+      composition_version: 1,
+      nodes: [
+        { id: "ex-a", assignee: { agent_id: "ex-a", role: "executor", manager_id: "sub-a" } },
+        {
+          id: "ex-b",
+          depends_on: ["ex-a"],
+          attempt: { source_artifact_ids: expect.arrayContaining([firstArtifact.id]) }
+        }
+      ]
+    });
+    const persistedCsv = runtimeStatus.nodes[1]!.files.find((file) => file.name === csvName)!;
+    const recoveredDownload = await app.inject(persistedCsv.download_url);
+    expect(recoveredDownload.rawPayload).toEqual(businessDownload.rawPayload);
+    expect(persistedCsv.sha256).toBe(
+      createHash("sha256").update(recoveredDownload.rawPayload).digest("hex")
+    );
 
     // Executors report their verified artifacts back to the mission, the
     // senior verifies each result, then combines; PASS is not human acceptance.
