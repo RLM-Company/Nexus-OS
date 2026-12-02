@@ -467,6 +467,101 @@ export class WorkDagCoordinator {
     }
     return this.works.dag.save(projectDagStatuses(graph), "Не запущенные шаги отредактированы");
   }
+  controlMissionMode(
+    id: string,
+    owner: string,
+    project: string,
+    version: number,
+    action: "pause" | "resume" | "cancel"
+  ): WorkDag {
+    const graph = this.current(id, owner, version);
+    if (graph.project_id !== project) throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (graph.mode === "cancelled" && action !== "cancel")
+      throw new WorkDagConflict("MISSION_CANCELLED");
+    if (graph.nodes.every((node) => node.status === "completed"))
+      throw new WorkDagConflict("PLAN_COMPLETED");
+
+    const children = graph.nodes.flatMap((node) => {
+      const attempt = node.attempts.at(-1);
+      if (!attempt) return [];
+      const child = this.works.get(attempt.work_id, owner);
+      if (
+        !child ||
+        child.project_id !== project ||
+        !child.dag_binding?.bound ||
+        child.dag_binding.graph_id !== graph.id ||
+        child.dag_binding.node_id !== node.id ||
+        child.dag_binding.attempt !== attempt.number
+      )
+        throw new WorkDagConflict("WORK_NOT_BOUND");
+      return [child];
+    });
+
+    if (action === "resume") {
+      if (
+        graph.mode !== "paused" &&
+        !(
+          graph.execution?.status === "paused" &&
+          graph.execution.reason === "RESTART_REQUIRES_RESUME"
+        )
+      )
+        throw new WorkDagConflict("INVALID_TRANSITION");
+      const block = this.manager.schedulingBlock(project, owner);
+      if (block) throw new WorkDagConflict(block);
+      if (this.works.dag.projectMode(project, owner) !== "active")
+        throw new WorkDagConflict("PROJECT_PAUSED");
+      if (
+        children.some(
+          (child) => child.status === "failed" && child.error_code === "RECOVERY_REQUIRED"
+        )
+      )
+        throw new WorkDagConflict("RECOVERY_REQUIRED");
+      for (const child of children) {
+        if (child.status === "paused" && !child.inflight_run_id && !child.error_code)
+          this.manager.control(child.id, owner, child.version, "resume");
+        else if (
+          child.pause_requested &&
+          !["paused", "completed", "failed", "cancelled"].includes(child.status)
+        )
+          this.works.save({ ...child, pause_requested: false });
+      }
+      graph.mode = "active";
+      if (
+        graph.execution?.status === "paused" &&
+        (graph.execution.reason === "STARS_MISSION_PAUSED" ||
+          graph.execution.reason === "RESTART_REQUIRES_RESUME")
+      ) {
+        graph.execution.status = "running";
+        graph.execution.reason = null;
+      }
+      return this.reconcile(this.works.dag.save(graph, "Возобновлена миссия Stars"));
+    }
+
+    const cancelled = action === "cancel";
+    graph.mode = cancelled ? "cancelled" : "paused";
+    if (graph.execution && (cancelled || ["running", "waiting"].includes(graph.execution.status))) {
+      graph.execution.status = cancelled ? "stopped" : "paused";
+      graph.execution.reason = cancelled ? "STARS_MISSION_CANCELLED" : "STARS_MISSION_PAUSED";
+    }
+    if (cancelled)
+      for (const node of graph.nodes)
+        if (!["completed", "failed", "cancelled"].includes(node.status)) {
+          node.status = "cancelled";
+          node.blocked_reason = "STARS_MISSION_CANCELLED";
+        }
+    // Persist the graph-local queue fence before touching admitted children.
+    const saved = this.works.dag.save(
+      graph,
+      cancelled ? "Отменена миссия Stars" : "Миссия Stars поставлена на паузу"
+    );
+    for (const child of children) {
+      if (["completed", "failed", "cancelled"].includes(child.status)) continue;
+      if (!cancelled && child.pause_requested) continue;
+      this.manager.control(child.id, owner, child.version, action);
+    }
+    return this.reconcile(saved);
+  }
+
   control(id: string, owner: string, input: WorkDagControl, automated = false): WorkDag {
     let graph = this.current(id, owner, input.version);
     if (input.action === "cancel_step") {
