@@ -85,7 +85,8 @@ function fixture(t) {
       return "";
     }
     if (command === "docker" && args[0] === "version") return "fixture-daemon\n";
-    if (command === "docker" && args[0] === "image") return `${digest} 1048576 amd64 linux\n`;
+    if (command === "docker" && args[0] === "image")
+      return `${digest} 1048576 amd64 linux ${commit}\n`;
     assert.equal(command, "docker");
     assert.equal(args[0], "build");
     assert.equal(options.cwd, contexts.at(-1));
@@ -219,4 +220,22 @@ test("malformed CLI flags cannot silently disable an expected failure drill", ()
     releaseDir: "/release",
     expectedCommit: commit
   });
+});
+
+test("another image revision cannot be recorded as this release", (t) => {
+  const f = fixture(t);
+  assert.throws(
+    () =>
+      buildImage({
+        releaseDir: f.dir,
+        run(command, args, options) {
+          if (command === "docker" && args[0] === "image")
+            return `${digest} 1048576 amd64 linux ${"c".repeat(40)}`;
+          return f.run(command, args, options);
+        }
+      }),
+    /BUILD_IMAGE_IDENTITY_INVALID/
+  );
+  assert.equal(f.receipt().image, null);
+  assert.equal(f.receipt().failed_stage, "inspect-image");
 });

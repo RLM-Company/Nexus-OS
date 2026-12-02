@@ -129,25 +129,26 @@ export function buildImage({ releaseDir, expectedCommit, failAt, run = execute }
       "image",
       "inspect",
       "--format",
-      "{{.Id}} {{.Size}} {{.Architecture}} {{.Os}}",
+      '{{.Id}} {{.Size}} {{.Architecture}} {{.Os}} {{index .Config.Labels "org.opencontainers.image.revision"}}',
       tag
     ]).trim();
-    const [digest, rawSize, architecture, os] = inspected.split(/\s+/u),
+    const [digest, rawSize, architecture, os, revision] = inspected.split(/\s+/u),
       size = Number(rawSize);
     if (
       !/^sha256:[a-f0-9]{64}$/u.test(digest ?? "") ||
       !Number.isSafeInteger(size) ||
       size <= 0 ||
       architecture !== "amd64" ||
-      os !== "linux"
+      os !== "linux" ||
+      revision !== manifest.commit
     )
       throw Error("BUILD_IMAGE_IDENTITY_INVALID");
-    stage("inspect-image", "ok", { digest, size, architecture, os });
+    stage("inspect-image", "ok", { digest, size, architecture, os, revision });
     stage("cleanup", "start");
     cleanupContext();
     stage("cleanup", "ok");
     stage("record", "start");
-    progress.image = { digest, bytes: size, tag, architecture, os };
+    progress.image = { digest, bytes: size, tag, architecture, os, revision };
     progress.requirements = {
       disk_bytes: Math.ceil(size * 2.5 + manifest.source_bytes + 512 * 1024 * 1024),
       memory_bytes: 2 * 1024 * 1024 * 1024,
