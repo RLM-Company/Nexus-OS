@@ -35,14 +35,20 @@ test("compares dated Orion reports and traces an accepted Work field to its save
     await expect.poll(async () => (await read(id)).status).toBe("completed");
     return read(id);
   };
-  const opened = await request.post(root.slice(0, -1), {
-    data: {
-      project_id: projectId,
-      question: firstQuestion,
-      client_request_id: randomUUID(),
-      synthesize: true
-    }
-  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Добавить в чат", exact: true }).click();
+  await page.getByRole("button", { name: "Deep Research", exact: true }).click();
+  const researchForm = page.locator("form").filter({ hasText: "Новое исследование" });
+  await researchForm.getByRole("combobox", { name: "Проект", exact: true }).selectOption(projectId);
+  await researchForm.getByRole("textbox", { name: "Вопрос", exact: true }).fill(firstQuestion);
+  await researchForm.getByRole("checkbox", { name: /Синтезировать ответ моделью/ }).check();
+  const queued = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === root.slice(0, -1) &&
+      response.request().method() === "POST"
+  );
+  await researchForm.getByRole("button", { name: "Исследовать", exact: true }).click();
+  const opened = await queued;
   expect(opened.status()).toBe(201);
   const before = await ready(((await opened.json()) as { id: string }).id);
   expect(before.sources.map(({ status }) => status)).toEqual([

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { SupplierWorkEvidence } from "@cosmora/contracts";
 import { loadServerConfig } from "@cosmora/config";
 import { ChatService } from "@cosmora/core";
@@ -76,9 +76,65 @@ const route = {
   estimated_cost: null
 };
 
+let tmp: string;
+let dbPath: string;
+let child: ReturnType<typeof fork> | undefined;
+let crashAddress: string;
+let fixtureStartupMs: number;
+
+beforeAll(
+  async () => {
+    tmp = mkdtempSync(join(tmpdir(), "nexus-answer-batches-"));
+    dbPath = join(tmp, "fixture.db");
+    const database = openDatabase(dbPath);
+    try {
+      await runMigrations(database);
+    } finally {
+      database.close();
+    }
+    // Start the TypeScript fixture outside the product test's deadline.
+    // The HTTP request and the first durable batch still run inside the test.
+    const started = Date.now();
+    const crashProcess = fork(
+      fileURLToPath(new URL("./fixtures/document-answer-crash-server.ts", import.meta.url)),
+      [dbPath],
+      {
+        execArgv: ["--import", "tsx", "--conditions=development"],
+        stdio: ["ignore", "inherit", "inherit", "ipc"]
+      }
+    );
+    child = crashProcess;
+    const startup = new AbortController();
+    const signal = AbortSignal.any([
+      startup.signal,
+      AbortSignal.timeout(process.platform === "win32" ? 30_000 : 6000)
+    ]);
+    try {
+      const [ready] = (await Promise.race([
+        once(crashProcess, "message", { signal }),
+        once(crashProcess, "exit", { signal }).then(([code, signal]) => {
+          throw Error(`Checkpoint fixture exited before listening: ${code}/${signal}`);
+        })
+      ])) as [{ address: string }];
+      crashAddress = ready.address;
+      fixtureStartupMs = Date.now() - started;
+    } finally {
+      startup.abort();
+    }
+  },
+  process.platform === "win32" ? 35_000 : 10_000
+);
+
+afterAll(async () => {
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, "exit");
+    child.kill("SIGKILL");
+    await exited;
+  }
+  if (tmp) rmSync(tmp, { recursive: true, force: true });
+});
+
 it("continues a multi-format package after restart and exports the exact retained batches", async () => {
-  const tmp = mkdtempSync(join(tmpdir(), "nexus-answer-batches-"));
-  const dbPath = join(tmp, "fixture.db");
   const owner = "local-owner";
   let db = openDatabase(dbPath);
   let connection = true;
@@ -178,7 +234,6 @@ it("continues a multi-format package after restart and exports the exact retaine
     return app;
   }
   try {
-    await runMigrations(db);
     const project = new ProjectStore(db.sqlite).createProject("Package", "source-pack", owner)
       .project.id;
     const base = `/api/v1/projects/${project}/document-library`;
@@ -480,23 +535,11 @@ it("continues a multi-format package after restart and exports the exact retaine
     db.close();
     connection = false;
 
-    const child = fork(
-      fileURLToPath(new URL("./fixtures/document-answer-crash-server.ts", import.meta.url)),
-      [dbPath],
-      {
-        execArgv: ["--import", "tsx", "--conditions=development"],
-        stdio: ["ignore", "inherit", "inherit", "ipc"]
-      }
-    );
+    if (!child) throw Error("Checkpoint fixture is missing");
     let crashed: { saved: string; chunks: number };
-    try {
-      const [{ address }] = (await once(child, "message", {
-        // Only cold fixture startup needs extra headroom on Windows.
-        // The subsequent committed-batch and recovery deadlines stay unchanged.
-        signal: AbortSignal.timeout(process.platform === "win32" ? 30_000 : 6000)
-      })) as [{ address: string }];
+    {
       const committed = once(child, "message", { signal: AbortSignal.timeout(6000) });
-      const response = fetch(address + base + "/answers", {
+      const response = fetch(crashAddress + base + "/answers", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -514,8 +557,6 @@ it("continues a multi-format package after restart and exports the exact retaine
       child.kill("SIGKILL");
       expect(await exited).toEqual([null, "SIGKILL"]);
       expect(await response).toBe("disconnected");
-    } finally {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     }
 
     db = openDatabase(dbPath);
@@ -661,6 +702,7 @@ it("continues a multi-format package after restart and exports the exact retaine
             inputs,
             total_bytes: size,
             initial_batch_dispatches: firstReaders,
+            crash_fixture_startup_ms: fixtureStartupMs,
             peak_vitest_worker_rss_kib: process.resourceUsage().maxRSS,
             published_work_id: workId,
             replay_dispatches: replayDispatches,
@@ -702,6 +744,5 @@ it("continues a multi-format package after restart and exports the exact retaine
   } finally {
     await app?.close();
     if (connection) db.close();
-    rmSync(tmp, { recursive: true, force: true });
   }
 });
