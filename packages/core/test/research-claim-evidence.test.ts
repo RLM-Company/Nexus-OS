@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { researchClaimKind } from "@cosmora/contracts";
 import {
   researchEvidence,
+  researchHtml,
+  researchMarkdown,
   verifyResearchClaim,
   type ResearchRun,
   type ResearchClaimCheckInput
@@ -116,4 +119,39 @@ describe("verifyResearchClaim: negative regressions from REWORK_TASK", () => {
     ]);
     expect(report.reason).not.toContain("истина");
   });
+});
+
+it("separates saved quotations, model inferences, contradictions and unsupported values in exports", () => {
+  const report = run("Цена Alpha: 5000 рублей.");
+  report.sources.push({
+    ...report.sources[0]!,
+    url: "https://example.test/other",
+    passages: ["Цена Alpha: 61 рубль."]
+  });
+  const a = { source_id: "S1", excerpt_id: "E1" };
+  const b = { source_id: "S2", excerpt_id: "E1" };
+  report.answer = {
+    summary: [
+      { text: "Цена Alpha: 5000 рублей.", citations: [a] },
+      { text: "Первый прайс указывает 5000 рублей.", citations: [a] },
+      { text: "Цена Alpha: 50 рублей.", citations: [a] }
+    ],
+    disagreements: [{ text: "Прайсы расходятся: 5000 и 61.", citations: [a, b] }],
+    gaps: []
+  };
+  expect(researchClaimKind(report.answer.summary[2]!, report.sources)).toBe("unconfirmed");
+  const md = researchMarkdown(report);
+  const html = researchHtml(report);
+  for (const label of [
+    "Дословно в источнике",
+    "Вывод модели",
+    "Противоречие",
+    "Не подтверждено выдержками"
+  ]) {
+    expect(md).toContain(label);
+    expect(html).toContain(label);
+  }
+  expect(md).toContain("[снимок](#excerpt-S1-E1)");
+  expect(md).toContain('<a id="excerpt-S1-E1"></a>');
+  expect(html).toContain('href="#excerpt-S1-E1"');
 });

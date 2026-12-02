@@ -10,6 +10,7 @@ import { ResearchReceipts, ResearchSourceExclusion } from "./research-receipts";
 import { ResearchWorkSnapshot } from "./research-work-snapshot";
 import { ResearchSourceOriginControl } from "./research-source-origin";
 import type { ResearchRun, ResearchSource, ResearchSourceReceipt } from "@cosmora/core";
+import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
 
 type Project = { id: string; title: string };
 type Source = ResearchSourceSnapshot & {
@@ -23,7 +24,12 @@ type Source = ResearchSourceSnapshot & {
 };
 type Citation = { source_id: string; excerpt_id: string };
 type Claim = { text: string; citations: Citation[] };
-type Answer = { summary: Claim[]; disagreements: Claim[]; gaps: string[] };
+type Answer = {
+  summary: Claim[];
+  disagreements: Claim[];
+  gaps: string[];
+  follow_up_questions?: string[];
+};
 type Run = {
   id: string;
   project_id: string;
@@ -356,11 +362,23 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
       ? `#research-${current?.id}-${citation.source_id}-${citation.excerpt_id}`
       : null;
   };
-  const claims = (items: Claim[]) => (
+  const openRefinement = (run: Run, draft: string) => {
+    selectRun(run.id);
+    setRefinement(run);
+    setReuseParentEvidence(readRefinementReuse(run.id));
+    setQuestion(draft);
+    saveRefinementDraft(run.id, draft);
+    questionInput.current?.focus();
+  };
+
+  const claims = (items: Claim[], disagreement = false) => (
     <ul className={styles.summary}>
       {items.map((claim, index) => (
         <li key={index}>
-          {claim.text}{" "}
+          <small>
+            {RESEARCH_CLAIM_LABELS[researchClaimKind(claim, current?.sources ?? [], disagreement)]}
+          </small>{" "}
+          <span>{claim.text}</span>{" "}
           {claim.citations.map((cite, position) => {
             const url = citationUrl(cite);
             return url ? (
@@ -599,13 +617,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                     type="button"
                     disabled={busy || !availability?.available}
                     onClick={() => {
-                      const draft = readRefinementDraft(current.id) ?? current.question;
-                      selectRun(current.id);
-                      setRefinement(current);
-                      setReuseParentEvidence(readRefinementReuse(current.id));
-                      setQuestion(draft);
-                      saveRefinementDraft(current.id, draft);
-                      questionInput.current?.focus();
+                      openRefinement(current, readRefinementDraft(current.id) ?? current.question);
                     }}
                   >
                     Уточнить вопрос
@@ -717,10 +729,14 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               {current.answer && (
                 <section>
                   <h3>Исследовательский ответ</h3>
+                  <p className={styles.muted}>
+                    Дословные утверждения отражают содержимое снимков. Выводы модели требуют
+                    отдельной проверки.
+                  </p>
                   {claims(current.answer.summary)}
                   <h3>Расхождения между источниками</h3>
                   {current.answer.disagreements.length ? (
-                    claims(current.answer.disagreements)
+                    claims(current.answer.disagreements, true)
                   ) : (
                     <p>По доступным выдержкам существенных расхождений не отмечено.</p>
                   )}
@@ -734,6 +750,25 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                   ) : (
                     <p>Модель не выделила пробелы; полнота не гарантируется.</p>
                   )}
+                  {current.status === "completed" &&
+                    Boolean(current.answer.follow_up_questions?.length) && (
+                      <>
+                        <h3>Вопросы для уточнения</h3>
+                        <ul>
+                          {current.answer.follow_up_questions!.map((suggestion) => (
+                            <li key={suggestion}>
+                              <button
+                                type="button"
+                                disabled={busy || !availability?.available}
+                                onClick={() => openRefinement(current, suggestion)}
+                              >
+                                {suggestion}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
                 </section>
               )}
               {Boolean(current.receipts?.length) && (

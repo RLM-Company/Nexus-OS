@@ -184,7 +184,13 @@ describe("real authenticated HTTP document answer flow (fixture transport, zero 
         failed_chunks: 1,
         files: [
           { name: "contract.txt", analyzed_chunks: 1 },
-          { name: "appendix.pdf", analyzed_chunks: 1, indexed_pages: 1, total_pages: 2 },
+          {
+            name: "appendix.pdf",
+            analyzed_chunks: 1,
+            indexed_pages: 1,
+            total_pages: 2,
+            unindexed_page_ranges: [[1, 1]]
+          },
           { name: "notes.txt", analyzed_chunks: 0, failed_chunks: 1 }
         ]
       });

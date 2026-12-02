@@ -103,6 +103,40 @@ describe("developer API external client", () => {
     expect(ownerKeys.statusCode).toBe(200);
   });
 
+  it("keeps unavailable usage unknown and independent across two client keys", async () => {
+    const first = await issue(["chat.write", "chat.read"]);
+    const second = await issue(["chat.write", "chat.read"]);
+    const call = (token: string, stream: boolean, id: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/developer/v1/chat/completions",
+        headers: headers(token),
+        payload: {
+          messages: [{ role: "user", content: "Compute totals" }],
+          stream,
+          client_request_id: id
+        }
+      });
+    for (const key of [first, second]) {
+      const result = await call(key.token, false, "same-id");
+      expect(result.statusCode).toBe(200);
+      expect(result.json()).toMatchObject({ usage: { request_id: "same-id" } });
+      expect(store.listUsage("owner-a", key.key_id)).toHaveLength(1);
+    }
+    const original = gateway.stream.bind(gateway);
+    vi.spyOn(gateway, "stream").mockImplementation(async function* (request, signal) {
+      for await (const event of original(request, signal))
+        yield event.type === "response.completed"
+          ? { ...event, usage: { inputTokens: null, outputTokens: null } }
+          : event;
+    });
+    expect((await call(first.token, true, "unknown-stream")).body).toContain(
+      'event: run.completed\ndata: {"usage":null}'
+    );
+    expect((await call(first.token, false, "unknown-json")).json()).toMatchObject({ usage: null });
+    expect(store.listUsage("owner-a", first.key_id)).toHaveLength(1);
+  });
+
   it("isolates simultaneous streams with identical client IDs across keys and owners", async () => {
     const first = await issue(["chat.write"]);
     const sameOwner = await issue(["chat.write"]);
@@ -465,6 +499,13 @@ describe("developer API external client", () => {
       payload
     });
     expect(duplicate.statusCode).toBe(200);
+    const badBytes = await app.inject({
+      method: "POST",
+      url: `/api/v1/developer/v1/webhooks/receive/${webhook_id}`,
+      headers: { "content-type": "application/json", "x-kosmora-signature": signature },
+      payload: JSON.stringify(payload, null, 2)
+    });
+    expect(badBytes.statusCode).toBe(401);
     expect(store.listTasks("owner-a")).toHaveLength(0);
   });
 });

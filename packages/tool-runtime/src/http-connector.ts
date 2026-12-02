@@ -12,9 +12,11 @@ import type { ConnectorTransport } from "./connector-registry.js";
  * fixture; a real deployment must inject a vetted, owner-approved transport.
  * No credentials, tokens or endpoints live in descriptors or in this module.
  */
+type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
+
 export type HttpConnectorInput = {
   path: string;
-  method?: "GET" | "POST" | "PUT" | "DELETE";
+  method?: HttpMethod;
   body?: unknown;
   headers?: Record<string, string>;
 };
@@ -40,6 +42,7 @@ export type HttpFetch = (
 export type HttpConnectorOptions = {
   baseUrl: string;
   allowedPrefixes?: readonly string[];
+  allowedMethods?: readonly HttpMethod[];
   fetchImpl: HttpFetch;
   maxResponseBytes?: number;
   timeoutMs?: number;
@@ -63,6 +66,9 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
   )
     throw new Error("INVALID_CONNECTOR_BASE_URL");
   const prefixes = options.allowedPrefixes ?? [base.pathname.replace(/\/$/, "") + "/"];
+  const methods = new Set(options.allowedMethods ?? ["GET"]);
+  if (!methods.size || [...methods].some((method) => !SAFE_METHODS.has(method)))
+    throw new Error("INVALID_CONNECTOR_METHOD");
   const maxBytes = options.maxResponseBytes ?? DEFAULT_MAX_BYTES;
   const timeoutMs = options.timeoutMs ?? 20_000;
   if (
@@ -75,19 +81,30 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
   )
     throw new Error("INVALID_CONNECTOR_LIMIT");
 
+  const canWrite = [...methods].some((method) => method !== "GET");
   return {
+    requiresConfirmation: canWrite,
+    bindInputToIntent: canWrite,
+    // This adapter enforces its configured origin/method/path constraints. Any
+    // extra object scopes or conditions require a service-specific adapter.
+    validateScopedExecution: (_input, verdict) =>
+      verdict.evaluated_capabilities.every(
+        (entry) => entry.mode !== "SCOPED" || (!entry.scope.length && !entry.conditions.length)
+      ),
     async execute(input: unknown): Promise<HttpConnectorResult> {
       const value = input as HttpConnectorInput;
       if (!value || typeof value.path !== "string" || !value.path.startsWith("/"))
         throw new Error("INVALID_CONNECTOR_PATH");
       const method = value.method ?? "GET";
-      if (!SAFE_METHODS.has(method)) throw new Error("INVALID_CONNECTOR_METHOD");
+      if (!methods.has(method)) throw new Error("INVALID_CONNECTOR_METHOD");
       const url = new URL(value.path, base);
       if (
         url.username ||
         url.password ||
         url.hash ||
         url.origin !== base.origin ||
+        /%(?:2f|5c|25|00)/iu.test(url.pathname) ||
+        url.searchParams.has("_method") ||
         !prefixes.some((prefix) => url.pathname.startsWith(prefix))
       )
         throw new Error("CONNECTOR_PATH_NOT_ALLOWED");
@@ -96,15 +113,23 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
       // belong to the vetted transport, not to a model-supplied payload.
       for (const [name, header] of Object.entries(value.headers ?? {})) {
         if (
-          ["authorization", "proxy-authorization", "x-api-key", "cookie", "host"].includes(
-            name.toLowerCase()
-          )
+          [
+            "authorization",
+            "proxy-authorization",
+            "x-api-key",
+            "cookie",
+            "host",
+            "x-http-method-override",
+            "x-method-override",
+            "x-http-method"
+          ].includes(name.toLowerCase())
         )
           continue;
         headers[name] = header;
       }
       let body: string | undefined;
       if (value.body !== undefined) {
+        if (method === "GET") throw new Error("INVALID_CONNECTOR_METHOD");
         body = JSON.stringify(value.body);
         headers["content-type"] = "application/json";
       }

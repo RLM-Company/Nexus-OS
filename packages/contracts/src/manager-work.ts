@@ -217,6 +217,7 @@ export interface SupplierDocumentEvidence {
     coverage?: {
       pages: number | null;
       indexed_pages: number;
+      unindexed_page_ranges?: Array<[number, number]>;
       chunks: number;
       analyzed_pages?: number;
       analyzed_chunks?: number;

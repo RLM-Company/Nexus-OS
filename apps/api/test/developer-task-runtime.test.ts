@@ -1,3 +1,5 @@
+import { createHash, createHmac } from "node:crypto";
+import type { DeveloperWebhookTransport } from "../src/developer-api/webhook-runtime.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -38,7 +40,11 @@ afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
   vi.restoreAllMocks();
 });
-async function fixture(level: "A0" | "A2" = "A2", afterText?: (stage: string) => Promise<void>) {
+async function fixture(
+  level: "A0" | "A2" = "A2",
+  afterText?: (stage: string) => Promise<void>,
+  notify?: DeveloperWebhookTransport
+) {
   const db = openDatabase(":memory:");
   await runMigrations(db);
   const projects = new ProjectStore(db.sqlite),
@@ -100,7 +106,11 @@ async function fixture(level: "A0" | "A2" = "A2", afterText?: (stage: string) =>
     manager: runtime.manager,
     ownerBudget: budget
   });
-  const key = keys.issue("owner-a", ["tasks.read", "tasks.write", "files.read"], 600000);
+  const key = keys.issue(
+    "owner-a",
+    ["tasks.read", "tasks.write", "files.read", "webhooks.write"],
+    600000
+  );
   const app = buildApp({
     config,
     database: db,
@@ -109,6 +119,7 @@ async function fixture(level: "A0" | "A2" = "A2", afterText?: (stage: string) =>
     managerWorkStore: works,
     managerWorkCoordinator: coordinator,
     developerApiStore: keys,
+    ...(notify ? { developerWebhookTransport: notify } : {}),
     modelGateway: runtime.gateway,
     chat: runtime.chat,
     identityResolver: createDeveloperIdentityResolver(
@@ -228,6 +239,140 @@ describe("developer tasks use actual Work execution", { timeout: 20000 }, () => 
         })
       ).statusCode
     ).toBe(403);
+  });
+
+  it("streams terminal Work, verifies an outgoing signature and recovers a lost acknowledgement", async () => {
+    const deliveries: { id: string; body: string; attempt: string }[] = [];
+    const processed = new Set<string>();
+    let secret = "";
+    const send: DeveloperWebhookTransport = (url, input, active) => {
+      active();
+      expect(url.href).toBe("https://client.example/hooks");
+      const headers = new Headers(input.headers);
+      expect(headers.has("authorization")).toBe(false);
+      const body = input.body;
+      if (typeof body !== "string") throw Error("Expected the raw JSON body");
+      const id = headers.get("x-kosmora-delivery-id")!;
+      const timestamp = headers.get("x-kosmora-timestamp");
+      expect(Math.abs(Date.now() - Number(timestamp) * 1000)).toBeLessThan(5000);
+      const verified = createHmac("sha256", createHash("sha256").update(secret).digest())
+        .update(timestamp + ".")
+        .update(body)
+        .digest("hex");
+      expect(headers.get("x-kosmora-signature")).toBe(verified);
+      expect(JSON.parse(body)).toMatchObject({
+        delivery_id: id,
+        event: "task.completed",
+        status: "completed"
+      });
+      deliveries.push({ id, body, attempt: headers.get("x-kosmora-delivery-attempt")! });
+      if (!processed.has(id)) {
+        processed.add(id);
+        return Promise.reject(Error("Callback processed the event, but its response was lost"));
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    };
+    const f = await fixture("A2", undefined, send);
+    const endpoint = "/api/v1/developer/v1/webhooks";
+    const sub = (
+      await f.app.inject({
+        method: "POST",
+        url: endpoint,
+        headers: f.headers(),
+        payload: { url: "https://client.example/hooks", events: ["task.completed"] }
+      })
+    ).json<{ secret: string; subscription: { webhook_id: string } }>();
+    secret = sub.secret;
+    const second = f.keys.issue("owner-a", ["webhooks.write", "tasks.read"], 600000);
+    const other = await f.app.inject({
+      method: "POST",
+      url: endpoint,
+      headers: f.headers(second.token),
+      payload: { url: "https://other.example/hooks", events: ["task.completed"] }
+    });
+    expect(other.statusCode).toBe(201);
+    const foreign = f.keys.issue("owner-b", ["tasks.write", "tasks.read"], 600000);
+    const denied = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/developer/v1/tasks",
+      headers: f.headers(foreign.token),
+      payload: {
+        project_id: "api-task-project",
+        goal: "Compute totals",
+        client_request_id: "another"
+      }
+    });
+    expect(denied.statusCode).toBe(404);
+
+    const task = (await f.create()).json<Task>();
+    const path = "/api/v1/developer/v1/tasks/" + task.task_id;
+    const stream = f.app.inject({ method: "GET", url: path + "/events", headers: f.headers() });
+    await f.coordinator.execute(task.work_id, "owner-a");
+    const sse = await stream;
+    expect(sse.headers["content-type"]).toContain("text/event-stream");
+    const statuses = sse.body
+      .split("\n")
+      .filter((line) => line.startsWith("data: "))
+      .map((line) => JSON.parse(line.slice(6)) as Task);
+    expect(statuses.at(-1)).toMatchObject({ status: "completed", files: [{ name: "result.md" }] });
+    const journalUrl = endpoint + "/" + sub.subscription.webhook_id + "/deliveries";
+    const viewJournal = () =>
+      f.app.inject({ method: "GET", url: journalUrl, headers: f.headers() });
+    await expect
+      .poll(
+        async () =>
+          (await viewJournal()).json<{
+            deliveries: { status: string }[];
+          }>().deliveries[0]?.status,
+        { timeout: 5000 }
+      )
+      .toBe("delivered");
+    expect(deliveries.map(({ id }) => id)).toEqual([deliveries[0]!.id, deliveries[0]!.id]);
+    expect(deliveries.map(({ body }) => body)).toEqual([deliveries[0]!.body, deliveries[0]!.body]);
+    expect(deliveries.map(({ attempt }) => attempt)).toEqual(["1", "2"]);
+    expect(processed.size).toBe(1);
+    expect((await viewJournal()).json()).toMatchObject({
+      deliveries: [
+        {
+          delivery_id: deliveries[0]!.id,
+          task_id: task.task_id,
+          status: "delivered",
+          attempt: 2,
+          last_http_status: 204
+        }
+      ]
+    });
+    expect(
+      (await f.app.inject({ method: "GET", url: journalUrl, headers: f.headers(second.token) }))
+        .statusCode
+    ).toBe(404);
+    expect(
+      (
+        await f.app.inject({
+          method: "GET",
+          url: path + "/events",
+          headers: f.headers(second.token)
+        })
+      ).statusCode
+    ).toBe(404);
+    const report = await f.app.inject({
+      method: "GET",
+      url: path + "/files/result.md",
+      headers: f.headers()
+    });
+    expect(report.statusCode).toBe(200);
+    expect(createHash("sha256").update(report.rawPayload).digest("hex")).toBe(
+      statuses.at(-1)?.files?.[0]?.sha256
+    );
+    expect((await f.create()).json<Task>().task_id).toBe(task.task_id);
+    expect((await viewJournal()).json()).toMatchObject({
+      deliveries: [{ delivery_id: deliveries[0]!.id }]
+    });
+    f.keys.revoke("owner-a", f.key.key_id);
+    expect(
+      (await f.app.inject({ method: "GET", url: path + "/events", headers: f.headers() }))
+        .statusCode
+    ).toBe(401);
   });
 
   it("preserves default approval and write permissions rather than silently escalating them", async () => {

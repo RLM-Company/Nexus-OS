@@ -1,3 +1,4 @@
+import { formatUnindexedPages } from "./studio-files-report";
 import type { ReactNode } from "react";
 import type { SupplierWorkEvidence, SupplierWorkHandoff } from "@cosmora/contracts";
 import { ProjectCorrectionRules } from "./project-correction-rules";
@@ -116,6 +117,12 @@ export function SupplierWorkResult({
                     <p>
                       Индексировано страниц {file.coverage.indexed_pages} из{" "}
                       {file.coverage.pages ?? "?"}, фрагментов {file.coverage.chunks}.
+                    </p>
+                  )}
+                  {!!file.coverage?.unindexed_page_ranges?.length && (
+                    <p>
+                      Без текста в индексе страницы{" "}
+                      {formatUnindexedPages(file.coverage.unindexed_page_ranges)}.
                     </p>
                   )}
                   {file.coverage?.analyzed_chunks !== undefined && (

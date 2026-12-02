@@ -199,8 +199,9 @@ export class DocumentAnswerService {
           failed_chunks: 0,
           is_pdf: file.format === "pdf",
           total_pages: file.pdf_pages,
-          indexed_pages:
-            file.format === "pdf" ? this.library.indexedPdfPages(projectId, ownerId, file.id) : null
+          ...(file.format === "pdf"
+            ? this.library.pdfIndexCoverage(projectId, ownerId, file.id, file.pdf_pages)
+            : { indexed_pages: null })
         }))
       };
       if (!coverage.total_chunks) throw new DocumentAnswerError("INVALID_SOURCES");

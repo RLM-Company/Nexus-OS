@@ -1,5 +1,14 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it } from "vitest";
-import { openDatabase, runMigrations, DeveloperApiStore, DeveloperApiError } from "../src/index.js";
+import {
+  openDatabase,
+  runMigrations,
+  DeveloperApiStore,
+  DeveloperApiError,
+  ProjectStore
+} from "../src/index.js";
 
 const setup = async () => {
   const db = openDatabase(":memory:");
@@ -121,5 +130,73 @@ it("stores webhook subscriptions and deduplicates signed deliveries", async () =
     expect(store.signingKey(subscription.webhook_id)).toBeNull();
   } finally {
     db.close();
+  }
+});
+
+it("recovers a delivery after process loss and fences expired leases and revoked keys", async () => {
+  const temporary = mkdtempSync(join(tmpdir(), "kosmora-webhook-outbox-"));
+  const file = join(temporary, "outbox.sqlite");
+  let db = openDatabase(file);
+  try {
+    await runMigrations(db);
+    const store = new DeveloperApiStore(db.sqlite);
+    const owner = "owner-a";
+    const project = "project-a";
+    new ProjectStore(db.sqlite).createEmptyProject(project, "Webhook fixture", owner);
+    const key = store.issue(owner, ["webhooks.write", "tasks.write"], 120_000);
+    const { subscription } = store.subscribe(
+      owner,
+      "https://client.example/hooks",
+      ["task.completed"],
+      new Date(),
+      key.key_id
+    );
+    const task = store.createTask(owner, key.key_id, {
+      project_id: project,
+      goal: "Prepare report",
+      client_request_id: "restart"
+    });
+    store.setTaskStatus(owner, task.task_id, "completed", "report.md");
+    store.setTaskStatus(owner, task.task_id, "completed", "report.md");
+    const now = new Date();
+    const first = store.claimWebhook(now)!;
+    expect(first.attempt).toBe(1);
+    expect(store.webhookTarget(first, now)?.url).toBe("https://client.example/hooks");
+
+    db.close();
+    db = openDatabase(file);
+    const resumed = new DeveloperApiStore(db.sqlite);
+    expect(resumed.claimWebhook(new Date(now.getTime() + 29_999))).toBeNull();
+    const recoveredAt = new Date(now.getTime() + 30_001);
+    const second = resumed.claimWebhook(recoveredAt)!;
+    expect(second).toMatchObject({
+      delivery_id: first.delivery_id,
+      payload_json: first.payload_json,
+      attempt: 2
+    });
+    expect(second.lease_id).not.toBe(first.lease_id);
+    resumed.finishWebhook(first, { status: 204, error: null, retry: false }, recoveredAt);
+    expect(resumed.webhookDeliveries(owner, key.key_id, subscription.webhook_id)).toMatchObject([
+      { attempt: 2, status: "pending" }
+    ]);
+
+    resumed.revoke(owner, key.key_id, recoveredAt);
+    expect(resumed.webhookTarget(second, recoveredAt)).toBeNull();
+    resumed.finishWebhook(
+      second,
+      { status: null, error: "GRANT_UNAVAILABLE", retry: false },
+      recoveredAt
+    );
+    expect(resumed.webhookDeliveries(owner, key.key_id, subscription.webhook_id)).toMatchObject([
+      {
+        delivery_id: first.delivery_id,
+        attempt: 2,
+        status: "failed",
+        last_error: "GRANT_UNAVAILABLE"
+      }
+    ]);
+  } finally {
+    db.close();
+    rmSync(temporary, { recursive: true, force: true });
   }
 });

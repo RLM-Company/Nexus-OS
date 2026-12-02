@@ -68,6 +68,8 @@ test("compares dated Orion reports and traces an accepted Work field to its save
   }
   const route = (id: string) => "/research-workspace?run_id=" + id;
   await page.goto(route(before.id));
+  await expect(page.getByText("Вывод модели", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Противоречие", { exact: true }).first()).toBeVisible();
 
   const save = async (name: string, id: string) => {
     let markdown = "";
@@ -95,7 +97,10 @@ test("compares dated Orion reports and traces an accepted Work field to its save
     return markdown;
   };
   const olderExport = await save("orion-before", before.id);
-  await page.getByRole("button", { name: "Уточнить вопрос", exact: true }).click();
+  const followUp = "Какая цена указана в подписанном соглашении на поставку Orion?";
+  await page.getByRole("button", { name: followUp, exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Вопрос", exact: true })).toHaveValue(followUp);
+  expect(new URL(page.url()).searchParams.get("run_id")).toBe(before.id);
   await page.getByRole("textbox", { name: "Вопрос", exact: true }).fill(revisedQuestion);
   await page.reload();
   await expect(page.getByRole("textbox", { name: "Вопрос", exact: true })).toHaveValue(

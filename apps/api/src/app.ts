@@ -205,6 +205,10 @@ import {
 } from "./step-up-challenge.js";
 import { registerDeveloperApiRoutes } from "./developer-api/routes.js";
 import { DeveloperTaskRuntime } from "./developer-api/task-runtime.js";
+import {
+  DeveloperWebhookRuntime,
+  type DeveloperWebhookTransport
+} from "./developer-api/webhook-runtime.js";
 import type { DeveloperApiStore } from "@cosmora/db";
 import { registerGeneralChatRoutes, type ActiveModelRun } from "./general-chat-routes.js";
 import { registerCodeAgentRoutes } from "./code-agent/routes.js";
@@ -265,6 +269,7 @@ export interface AppDependencies {
   googleDrive?: GoogleDriveRuntime;
   /** Owner-approved HTTP connector transport; injected by the server, never from descriptors. */
   httpConnectorTransport?: ConnectorTransport;
+  httpConnectorWriteTransport?: ConnectorTransport;
   /** Fixture-only Calendar/Mail transports for controlled test contours. */
   fixtureServiceAdapters?: {
     transports: Record<string, ConnectorTransport>;
@@ -318,6 +323,7 @@ export interface AppDependencies {
   modelGateway?: ModelGateway;
   serviceToolsCreated?: (tools: ServiceToolAccess) => void;
   developerApiStore?: DeveloperApiStore;
+  developerWebhookTransport?: DeveloperWebhookTransport;
   chat?: ChatService;
   manager?: ManagerService;
   modelRegistryVersion?: string;
@@ -925,7 +931,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.githubIntegration,
     dependencies.fixtureServiceAdapters,
     dependencies.serviceConnections,
-    dependencies.serviceAccounts
+    dependencies.serviceAccounts,
+    dependencies.httpConnectorWriteTransport
   );
   dependencies.serviceToolsCreated?.(serviceTools);
   if (dependencies.projectStore) registerApexRoutes(app, dependencies.projectStore, identityFor);
@@ -1716,6 +1723,15 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
             outputTokens: Math.min(300_000, dependencies.config.managerMaxOutputTokens * 3)
           })
         : undefined;
+    const webhooks = new DeveloperWebhookRuntime(
+      dependencies.developerApiStore,
+      dependencies.developerWebhookTransport
+    );
+    app.addHook("onReady", () => {
+      webhooks.start();
+      return Promise.resolve();
+    });
+    app.addHook("onClose", () => webhooks.stop());
     if (tasks) {
       app.addHook("onReady", () => {
         tasks.start();
