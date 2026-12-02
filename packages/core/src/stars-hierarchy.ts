@@ -47,13 +47,25 @@ const digest = (nodes: StarsOrgNode[]): string =>
 
 function validate(teamScope: string, nodes: StarsOrgNode[]): void {
   if (!teamScope || !nodes.length) throw new StarsOrgConflict("INVALID_ORG");
-  const ids = new Set(nodes.filter((node) => node.status === "active").map((node) => node.id));
-  if (ids.size !== nodes.filter((node) => node.status === "active").length)
-    throw new StarsOrgConflict("INVALID_ORG");
+  const active = nodes.filter((node) => node.status === "active");
+  const byId = new Map(active.map((node) => [node.id, node]));
+  if (byId.size !== active.length) throw new StarsOrgConflict("INVALID_ORG");
   const owners = new Map<string, string>();
-  for (const node of nodes) {
-    if (node.status !== "active") continue;
-    if (node.manager_id && !ids.has(node.manager_id)) throw new StarsOrgConflict("UNKNOWN_MANAGER");
+  const checked = new Set<string>();
+  for (const node of active) {
+    const chain = new Set([node.id]);
+    let managerId = node.manager_id;
+    while (managerId !== null) {
+      if (chain.has(managerId)) throw new StarsOrgConflict("INVALID_ORG");
+      const manager = byId.get(managerId);
+      if (!manager) throw new StarsOrgConflict("UNKNOWN_MANAGER");
+      if (!["owner", "chief", "submanager"].includes(manager.role))
+        throw new StarsOrgConflict("INVALID_ORG");
+      if (checked.has(managerId)) break;
+      chain.add(managerId);
+      managerId = manager.manager_id;
+    }
+    for (const checkedId of chain) checked.add(checkedId);
     for (const project of node.project_ids) {
       // Oversight scope (owner/chief) is not direct ownership; only managers
       // assigned to a concrete project can be its single accountable owner.
@@ -113,18 +125,42 @@ export function accountableManager(
   return candidates.length === 1 ? candidates[0]! : null;
 }
 
-/** Delegation target: direct report of the manager with the required zone. */
+/** Resolve an executor through the active reporting chain. Intermediate
+ * managers may only delegate their declared zone and project scope. */
 export function resolveAssignee(
   snapshot: StarsOrgSnapshot,
   managerId: string,
-  zone: string
+  zone: string,
+  projectId?: string
 ): StarsOrgNode | null {
-  const matches = snapshot.nodes.filter(
+  const active = new Map(
+    snapshot.nodes.filter((node) => node.status === "active").map((node) => [node.id, node])
+  );
+  if (!active.has(managerId)) return null;
+  const reportsToManager = (executor: StarsOrgNode): boolean => {
+    const visited = new Set([executor.id]);
+    let parentId = executor.manager_id;
+    while (parentId !== null) {
+      if (parentId === managerId) return true;
+      const parent = active.get(parentId);
+      if (
+        visited.has(parentId) ||
+        !parent ||
+        !["chief", "submanager"].includes(parent.role) ||
+        !parent.responsibility_zones.some((entry) => entry === zone || entry === "*") ||
+        (projectId !== undefined &&
+          parent.project_ids.length > 0 &&
+          !parent.project_ids.includes(projectId))
+      )
+        return false;
+      visited.add(parentId);
+      parentId = parent.manager_id;
+    }
+    return false;
+  };
+  const matches = [...active.values()].filter(
     (node) =>
-      node.status === "active" &&
-      node.manager_id === managerId &&
-      node.responsibility_zones.includes(zone) &&
-      node.role === "executor"
+      node.role === "executor" && node.responsibility_zones.includes(zone) && reportsToManager(node)
   );
   return matches.length === 1 ? matches[0]! : null;
 }

@@ -12,6 +12,7 @@ import {
 import { MeetingStoreConflict, type MeetingStore, type StoredMeeting } from "@cosmora/db";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
+import type { MediaService } from "./media/media-service.js";
 
 const capability = Type.Union([
   Type.Literal("listen"),
@@ -92,11 +93,13 @@ const MeetingEventSchema = Type.Union([
 export function registerMeetingRoutes({
   app,
   store,
+  media,
   identityFor,
   ownerActive = () => true
 }: {
   app: FastifyInstance;
   store: MeetingStore;
+  media?: Pick<MediaService, "get"> | undefined;
   identityFor: (request: FastifyRequest) => IdentityContext;
   ownerActive?: (ownerId: string) => boolean;
 }): void {
@@ -208,6 +211,73 @@ export function registerMeetingRoutes({
           request.body
         );
         return store.save(toStored(next), owner, current.version);
+      } catch (cause) {
+        return replyError(reply, cause);
+      }
+    }
+  );
+
+  app.post<{
+    Params: { id: string };
+    Body: { expected_version: number; job_id: string; confirmed: true };
+  }>(
+    base + "/:id/transcriptions",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            ...versioned,
+            job_id: Type.String({ pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }),
+            confirmed: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      const identity = identityFor(request);
+      if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+        return reply.code(403).send({ error: "OWNER_REQUIRED" });
+      const current = store.get(request.params.id, identity.owner_id);
+      if (!current) return reply.code(404).send({ error: "MEETING_NOT_FOUND" });
+      if (current.status !== "active") return reply.code(409).send({ error: "MEETING_ENDED" });
+      const agent = current.participants.find(({ id, role }) => id === "agent" && role === "agent");
+      if (!agent?.capabilities.includes("transcribe"))
+        return reply.code(403).send({ error: "CAPABILITY_REVOKED" });
+      const { job_id, expected_version } = request.body;
+      if (current.transcript.some((turn) => turn.recording?.job_id === job_id)) return current;
+      if (expected_version !== current.version)
+        return reply.code(409).send({ error: "STALE_MEETING_VERSION" });
+
+      const job = media?.get(job_id, identity.owner_id);
+      if (!job) return reply.code(404).send({ error: "TRANSCRIPTION_NOT_FOUND" });
+      const sha256 = job.parameters?.audio_sha256;
+      if (
+        job.kind !== "transcription" ||
+        job.status !== "done" ||
+        typeof job.transcript !== "string" ||
+        !job.transcript.trim() ||
+        job.transcript.length > 8000 ||
+        !Number.isFinite(Date.parse(job.created_at)) ||
+        typeof sha256 !== "string" ||
+        !/^[a-f0-9]{64}$/u.test(sha256)
+      )
+        return reply.code(422).send({ error: "TRANSCRIPTION_NOT_AVAILABLE" });
+      const next = applyMeetingEvent(
+        current as unknown as Parameters<typeof applyMeetingEvent>[0],
+        {
+          type: "transcribe",
+          participant_id: agent.id,
+          text: job.transcript,
+          at: job.created_at
+        }
+      );
+      const turn = next.transcript.at(-1)!;
+      turn.recording = { job_id, sha256 };
+      try {
+        return store.save(toStored(next), identity.owner_id, expected_version);
       } catch (cause) {
         return replyError(reply, cause);
       }

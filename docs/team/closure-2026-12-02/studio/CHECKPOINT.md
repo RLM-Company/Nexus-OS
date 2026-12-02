@@ -1,6 +1,6 @@
 # Studio · closure/studio
 
-- BASE_SHA `845ff16cd56b2999ba7b6aee883000fd5f4a58f1` (#773). Начальная база `f336edd77399734f5a85834005645722fe012582` (#759, включает #755).
+- BASE_SHA `55f45ab80271da200648ce4d80a558c10406f0e4`. База прогона после #773 `845ff16cd56b2999ba7b6aee883000fd5f4a58f1`. Начальная база `f336edd77399734f5a85834005645722fe012582` (#759, включает #755).
 - Первый проверенный HEAD_SHA `7003ccc3e7109233b9f10ae31f0fa77a6fda6fc2`. Точная голова обновлённой ветки указана в PR.
 - Ветка `closure/studio`.
 - [PR #766](https://github.com/RLM-Company/Nexus-OS/pull/766). MERGED_SHA фиксируется после зелёного CI точной головы и слияния.
@@ -46,4 +46,4 @@ KOSMORA_STUDIO_HTTP_IMAGE_FIXTURE=1 KOSMORA_E2E_PRODUCTION=1 \
 
 Две головы получили тайм-аут документальной фикстуры в общем CI. На второй голове `12916dd80e706850993a7785357245114b2b8fea` локальные `pnpm check:core` (1431 API-тест, 1 пропущен) и 49 браузерных сценариев Studio прошли. Фикстура заняла 3,037 с. Общая база теперь включает #773, где запуск дочернего сервера вынесен за пределы измеряемого сценария. [Повтор общего CI до исправления](https://github.com/RLM-Company/Nexus-OS/actions/runs/46970130070) · [дефект #771](https://github.com/RLM-Company/Nexus-OS/issues/771).
 
-Следующий шаг · проверить CI обновлённой головы PR перед слиянием. Для живой проверки в разрешённой среде есть `scripts/media-live-acceptance.mjs`, лимит первого прогона `KOSMORA_MEDIA_LIVE_MAX_OPS=1`.
+На голове `2c931407b719afa71de69723fe4fadd1888b7192` прошли локальный `pnpm check:core` и [полный GitHub CI](https://github.com/RLM-Company/Nexus-OS/actions/runs/46973329381). Следующий шаг · проверить совмещённую с актуальным main голову PR и слить её. Для живой проверки в разрешённой среде есть `scripts/media-live-acceptance.mjs`, лимит первого прогона `KOSMORA_MEDIA_LIVE_MAX_OPS=1`.
