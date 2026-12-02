@@ -20,6 +20,8 @@ export interface ConnectorTransport {
   /** The transport may commit its receipt in the same database transaction as the effect. */
   mayCompleteInTransaction?: boolean;
   requiresConfirmation?: boolean;
+  bindInputToIntent?: boolean;
+  validateScopedExecution?: GuardedTool<unknown, unknown>["validateScopedExecution"];
   execute(input: unknown, context: ToolExecutionContext): Promise<unknown>;
 }
 
@@ -113,6 +115,10 @@ export class ConnectorRegistry {
         id: entry.toolId,
         ...(transport.mayCompleteInTransaction ? { mayCompleteInTransaction: true } : {}),
         ...(transport.requiresConfirmation ? { requiresConfirmation: true } : {}),
+        ...(transport.bindInputToIntent ? { bindInputToIntent: true } : {}),
+        ...(transport.validateScopedExecution
+          ? { validateScopedExecution: transport.validateScopedExecution }
+          : {}),
         resolveCapabilities: () => entry.operation.capability_ids,
         execute: (input, context) => transport.execute(input, context)
       };

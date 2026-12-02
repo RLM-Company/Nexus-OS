@@ -106,6 +106,7 @@ export function orionAnswer(content: string): ResearchAnswer | undefined {
             citations: [cite(first), cite(conflicting)]
           }
         ],
+    follow_up_questions: ["Какая цена указана в подписанном соглашении на поставку Orion?"],
     gaps: [
       latest
         ? "Без дополнительных свидетельств нельзя определить, какая цена действует."

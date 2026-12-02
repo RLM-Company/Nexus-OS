@@ -1,5 +1,6 @@
 /** Bounded source-grounded research, with optional accounted model synthesis. */
 import { createHash } from "node:crypto";
+import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
 
 export const RESEARCH_LIMITS = {
   maxSources: 4,
@@ -72,6 +73,7 @@ export interface ResearchAnswer {
   summary: ResearchClaim[];
   disagreements: ResearchClaim[];
   gaps: string[];
+  follow_up_questions?: string[];
 }
 export type ResearchModelPhase = "pending" | "dispatching" | "settled" | "uncertain" | "failed";
 export interface ResearchModelState {
@@ -316,7 +318,11 @@ export function parseResearchAnswer(raw: string, run: ResearchRun): ResearchAnsw
   if (!data || typeof data !== "object" || Array.isArray(data))
     throw Error("SYNTHESIS_INVALID_SCHEMA");
   const object = data as Record<string, unknown>;
-  if (Object.keys(object).some((key) => !["summary", "disagreements", "gaps"].includes(key)))
+  if (
+    Object.keys(object).some(
+      (key) => !["summary", "disagreements", "gaps", "follow_up_questions"].includes(key)
+    )
+  )
     throw Error("SYNTHESIS_INVALID_SCHEMA");
   const evidence = new Set(
     researchEvidence(run).map((item) => `${item.source_id}:${item.excerpt_id}`)
@@ -365,7 +371,24 @@ export function parseResearchAnswer(raw: string, run: ResearchRun): ResearchAnsw
     !object.gaps.every((text) => validateText(text, 500))
   )
     throw Error("SYNTHESIS_INVALID_SCHEMA");
-  return { summary, disagreements, gaps: object.gaps };
+  const questions = object.follow_up_questions;
+  if (
+    questions !== undefined &&
+    (!Array.isArray(questions) ||
+      questions.length > 3 ||
+      !questions.every(
+        (text) => validateText(text, 240) && text.trim().length >= 8 && text.trim().endsWith("?")
+      ))
+  )
+    throw Error("SYNTHESIS_INVALID_SCHEMA");
+  return {
+    summary,
+    disagreements,
+    gaps: object.gaps,
+    ...(questions?.length
+      ? { follow_up_questions: [...new Set(questions.map((text: string) => text.trim()))] }
+      : {})
+  };
 }
 
 /** Explicit claim check against a TRUSTED source excerpt from the run.
@@ -512,14 +535,14 @@ export function researchMarkdown(run: ResearchRun): string {
     ""
   ];
   if (run.answer) {
-    const linked = (claim: ResearchClaim) =>
-      `${safeMarkdown(claim.text)} ${claim.citations
+    const linked = (claim: ResearchClaim, disagreement = false) =>
+      `**${RESEARCH_CLAIM_LABELS[researchClaimKind(claim, run.sources, disagreement)]}** · ${safeMarkdown(claim.text)} ${claim.citations
         .map((cite) => {
           const evidence = researchEvidence(run).find(
             (item) => item.source_id === cite.source_id && item.excerpt_id === cite.excerpt_id
           );
           return evidence
-            ? `[${cite.source_id}:${cite.excerpt_id}](${evidence.url})`
+            ? `[${cite.source_id}:${cite.excerpt_id}](${evidence.url}) [снимок](#excerpt-${cite.source_id}-${cite.excerpt_id})`
             : "[недействительная ссылка]";
         })
         .join(" ")}`;
@@ -535,7 +558,7 @@ export function researchMarkdown(run: ResearchRun): string {
       "## Расхождения",
       "",
       ...(run.answer.disagreements.length
-        ? run.answer.disagreements.map((claim) => `- ${linked(claim)}`)
+        ? run.answer.disagreements.map((claim) => `- ${linked(claim, true)}`)
         : [
             "Существенных расхождений в доступных фрагментах не обнаружено (не означает их отсутствия)."
           ]),
@@ -547,6 +570,13 @@ export function researchMarkdown(run: ResearchRun): string {
         : ["Модель не перечислила пробелы; полнота исследования не гарантируется."]),
       ""
     );
+    if (run.answer.follow_up_questions?.length)
+      lines.push(
+        "",
+        "## Вопросы для уточнения",
+        "",
+        ...run.answer.follow_up_questions.map((question) => `- ${safeMarkdown(question)}`)
+      );
   }
   const receipts = citedExcerptReceipts(run);
   if (receipts.length) {
@@ -579,7 +609,7 @@ export function researchMarkdown(run: ResearchRun): string {
     const id = `S${run.sources.indexOf(source) + 1}`;
     lines.push(`### ${id}. ${safeMarkdown(source.title)}`, "");
     for (const [index, passage] of source.passages.entries()) {
-      lines.push(`**${id}:E${index + 1}**`, "");
+      lines.push(`<a id="excerpt-${id}-E${index + 1}"></a>`, "", `**${id}:E${index + 1}**`, "");
       lines.push(...passage.split(/\r?\n/).map((line) => `> ${safeMarkdown(line)}`), "");
     }
     lines.push(`Источник ${id}: ${source.url}`, "");
@@ -680,8 +710,8 @@ export function researchHtml(run: ResearchRun): string {
     (source) => source.status === "read" && source.passages.length
   );
   const h = escapeResearchHtml;
-  const claimHtml = (claim: ResearchClaim) =>
-    `<li>${h(claim.text)} ${claim.citations
+  const claimHtml = (claim: ResearchClaim, disagreement = false) =>
+    `<li><strong>${h(RESEARCH_CLAIM_LABELS[researchClaimKind(claim, run.sources, disagreement)])}</strong> · ${h(claim.text)} ${claim.citations
       .map((cite) => {
         const excerpt = researchEvidence(run).find(
           (item) => item.source_id === cite.source_id && item.excerpt_id === cite.excerpt_id
@@ -692,7 +722,7 @@ export function researchHtml(run: ResearchRun): string {
       })
       .join(" ")}</li>`;
   const answerHtml = run.answer
-    ? `<h2>Синтез модели по прочитанным источникам</h2><ul>${run.answer.summary.map(claimHtml).join("")}</ul><h2>Расхождения</h2>${run.answer.disagreements.length ? `<ul>${run.answer.disagreements.map(claimHtml).join("")}</ul>` : "<p>Не выявлены в полученных выдержках.</p>"}<h2>Недостаточно данных</h2><ul>${run.answer.gaps.map((gap) => `<li>${h(gap)}</li>`).join("")}</ul>`
+    ? `<h2>Синтез модели по прочитанным источникам</h2><ul>${run.answer.summary.map((claim) => claimHtml(claim)).join("")}</ul><h2>Расхождения</h2>${run.answer.disagreements.length ? `<ul>${run.answer.disagreements.map((claim) => claimHtml(claim, true)).join("")}</ul>` : "<p>Не выявлены в полученных выдержках.</p>"}<h2>Недостаточно данных</h2><ul>${run.answer.gaps.map((gap) => `<li>${h(gap)}</li>`).join("")}</ul>${run.answer.follow_up_questions?.length ? `<h2>Вопросы для уточнения</h2><ul>${run.answer.follow_up_questions.map((question) => `<li>${h(question)}</li>`).join("")}</ul>` : ""}`
     : "";
   const receipts = citedExcerptReceipts(run);
   const receiptsHtml = receipts.length

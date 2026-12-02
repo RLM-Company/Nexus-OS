@@ -30,7 +30,8 @@ export function registerConnectorRoutes(
   github?: GithubIntegration,
   fixtures?: { transports: Record<string, ConnectorTransport> },
   services?: readonly ServiceConnection[],
-  accounts?: ServiceAccounts
+  accounts?: ServiceAccounts,
+  httpWrite?: ConnectorTransport
 ) {
   const runtime = policyStore ? new GuardedToolRuntime(policyStore) : undefined;
   const registry = runtime ? new ConnectorRegistry(runtime) : undefined;
@@ -46,7 +47,28 @@ export function registerConnectorRoutes(
       transports.restore_backup
     );
   }
-  if (http) registry?.bindTransport(connectorToolId("http-api", "call"), http);
+  if (http)
+    registry?.bindTransport(connectorToolId("http-api", "call"), {
+      execute: (input, context) => {
+        const method = (input as { method?: unknown } | null)?.method;
+        if (method !== undefined && method !== "GET") throw new Error("HTTP_READ_METHOD_REQUIRED");
+        return http.execute(input, context);
+      }
+    });
+  if (httpWrite)
+    registry?.bindTransport(connectorToolId("http-api", "write"), {
+      requiresConfirmation: true,
+      bindInputToIntent: true,
+      ...(httpWrite.validateScopedExecution
+        ? { validateScopedExecution: httpWrite.validateScopedExecution }
+        : {}),
+      execute: (input, context) => {
+        const method = (input as { method?: unknown } | null)?.method;
+        if (method !== "POST" && method !== "PUT" && method !== "DELETE")
+          throw new Error("HTTP_WRITE_METHOD_REQUIRED");
+        return httpWrite.execute(input, context);
+      }
+    });
   if (github)
     registry?.bindTransport(
       connectorToolId("github", "read_file"),

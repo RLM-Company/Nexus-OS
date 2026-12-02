@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
+import { setTimeout as wait } from "node:timers/promises";
 import { createHash, createHmac } from "node:crypto";
 import {
   DeveloperChatRequestSchema,
@@ -12,9 +13,10 @@ import {
 } from "@cosmora/contracts";
 import { DeveloperApiStore, DeveloperApiError } from "@cosmora/db";
 import { runParallelRoute } from "./parallel-route.js";
-import type { ModelGateway } from "@cosmora/model-gateway";
+import type { ModelGateway, ModelGatewayStreamEvent } from "@cosmora/model-gateway";
 import type { ChatService } from "@cosmora/core";
 import type { DeveloperTaskRuntime } from "./task-runtime.js";
+import { developerWebhookUrl } from "./webhook-runtime.js";
 
 export interface DeveloperApiDependencies {
   app: FastifyInstance;
@@ -122,15 +124,25 @@ export function registerDeveloperApiRoutes(deps: DeveloperApiDependencies) {
           createHash("sha256")
             .update(JSON.stringify([identity.owner_id, identity.actor_id, requestId]))
             .digest("hex");
-        const recordUsage = (usage: {
-          request_id: string;
-          run_id?: string;
-          model: string;
-          input_tokens: number;
-          output_tokens: number;
-          first_token_ms?: number;
-          total_ms?: number;
-        }) => store.recordUsage(identity.owner_id, identity.actor_id, usage);
+        const recordUsage = async (
+          event: Extract<ModelGatewayStreamEvent, { type: "response.completed" }>,
+          id = requestId,
+          parent?: string
+        ) => {
+          if (event.usage.inputTokens === null || event.usage.outputTokens === null) return null;
+          const usage = {
+            request_id: id,
+            ...(parent ? { run_id: parent } : {}),
+            model: event.model,
+            input_tokens: event.usage.inputTokens,
+            output_tokens: event.usage.outputTokens,
+            ...(event.timing ?? {})
+          };
+          if (!(await usageValid(usage))) return null;
+          store.requireScope(identity.actor_id, "chat.write");
+          store.recordUsage(identity.owner_id, identity.actor_id, usage);
+          return usage;
+        };
         const modelRequest = chat.buildRequest({
           chatId: "developer:" + identity.owner_id,
           runId: executionId,
@@ -158,20 +170,13 @@ export function registerDeveloperApiRoutes(deps: DeveloperApiDependencies) {
           try {
             for await (const event of gateway.stream(modelRequest, controller.signal)) {
               if (controller.signal.aborted) break;
+              store.requireScope(identity.actor_id, "chat.write");
               if (event.type === "text.delta")
                 reply.raw.write(
                   `event: message.delta\ndata: ${JSON.stringify({ delta: event.delta })}\n\n`
                 );
               else if (event.type === "response.completed") {
-                const usage = {
-                  request_id: requestId,
-                  model: event.model,
-                  input_tokens: event.usage.inputTokens ?? 0,
-                  output_tokens: event.usage.outputTokens ?? 0,
-                  ...(event.timing ?? {})
-                };
-                if (!(await usageValid(usage))) continue;
-                recordUsage(usage);
+                const usage = await recordUsage(event);
                 reply.raw.write(`event: run.completed\ndata: ${JSON.stringify({ usage })}\n\n`);
               }
             }
@@ -217,16 +222,8 @@ export function registerDeveloperApiRoutes(deps: DeveloperApiDependencies) {
                 for await (const event of gateway.stream(partRequest, signal)) {
                   signal.throwIfAborted();
                   if (event.type === "text.delta") text += event.delta;
-                  else if (event.type === "response.completed") {
-                    recordUsage({
-                      request_id: childId,
-                      run_id: requestId,
-                      model: event.model,
-                      input_tokens: event.usage.inputTokens ?? 0,
-                      output_tokens: event.usage.outputTokens ?? 0,
-                      ...(event.timing ?? {})
-                    });
-                  }
+                  else if (event.type === "response.completed")
+                    await recordUsage(event, childId, requestId);
                 }
                 const verdict = /^PASS\b/u.test(text.trim()) ? "PASS" : "RETRY";
                 return { text, verdict };
@@ -256,26 +253,10 @@ export function registerDeveloperApiRoutes(deps: DeveloperApiDependencies) {
           }
         }
         let answer = "";
-        let usage: {
-          request_id: string;
-          model: string;
-          input_tokens: number;
-          output_tokens: number;
-          first_token_ms?: number;
-          total_ms?: number;
-        } | null = null;
+        let usage: Awaited<ReturnType<typeof recordUsage>> = null;
         for await (const event of gateway.stream(modelRequest)) {
           if (event.type === "text.delta") answer += event.delta;
-          else if (event.type === "response.completed") {
-            usage = {
-              request_id: requestId,
-              model: event.model,
-              input_tokens: event.usage.inputTokens ?? 0,
-              output_tokens: event.usage.outputTokens ?? 0,
-              ...(event.timing ?? {})
-            };
-            recordUsage(usage);
-          }
+          else if (event.type === "response.completed") usage = await recordUsage(event);
         }
         return {
           id: requestId,
@@ -409,61 +390,196 @@ export function registerDeveloperApiRoutes(deps: DeveloperApiDependencies) {
       }
     );
 
+    routes.get<{ Params: { taskId: string } }>(
+      `${base}/tasks/:taskId/events`,
+      {
+        schema: { params: Type.Object({ taskId: Type.String({ minLength: 1, maxLength: 128 }) }) }
+      },
+      async (request, reply) => {
+        const { owner_id, actor_id } = scopes(request, "tasks.read");
+        if (!deps.tasks) throw new DeveloperApiError("TASK_EXECUTOR_UNAVAILABLE");
+        const id = request.params.taskId;
+        // Reject foreign IDs before streaming headers are sent.
+        let task = deps.tasks.get(owner_id, actor_id, id);
+        const disconnected = new AbortController();
+        const onClose = () => disconnected.abort();
+        reply.raw.once("close", onClose);
+        const deadline = AbortSignal.any([disconnected.signal, AbortSignal.timeout(30_000)]);
+        reply.hijack();
+        reply.raw.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+          "X-Accel-Buffering": "no"
+        });
+        let previous = "";
+        try {
+          while (!deadline.aborted) {
+            store.requireScope(actor_id, "tasks.read");
+            const data = JSON.stringify(task);
+            if (data !== previous) {
+              reply.raw.write("event: task.status\ndata: " + data + "\n\n");
+              previous = data;
+            }
+            if (["completed", "failed", "cancelled"].includes(task.status)) break;
+            await wait(250, undefined, { signal: deadline });
+            store.requireScope(actor_id, "tasks.read");
+            task = deps.tasks.get(owner_id, actor_id, id);
+          }
+        } catch (error) {
+          if (!deadline.aborted && !reply.raw.destroyed)
+            reply.raw.write(
+              "event: task.error\ndata: " +
+                JSON.stringify({
+                  code: error instanceof DeveloperApiError ? error.code : "TASK_SYNC_FAILED"
+                }) +
+                "\n\n"
+            );
+        } finally {
+          reply.raw.off("close", onClose);
+          if (!reply.raw.destroyed) reply.raw.end();
+        }
+      }
+    );
+
     routes.post(
       `${base}/webhooks`,
       {
         schema: {
           body: Type.Object({
             url: Type.String({ minLength: 8, maxLength: 2048 }),
-            events: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
-              minItems: 1,
-              maxItems: 20
-            })
+            events: Type.Array(
+              Type.Union([
+                Type.Literal("task.completed"),
+                Type.Literal("task.failed"),
+                Type.Literal("task.cancelled")
+              ]),
+              { minItems: 1, maxItems: 3, uniqueItems: true }
+            )
           })
         }
       },
       (request, reply) => {
         const identity = scopes(request, "webhooks.write");
         const body = request.body as { url: string; events: string[] };
-        return reply.code(201).send(store.subscribe(identity.owner_id, body.url, body.events));
+        let url: URL;
+        try {
+          url = developerWebhookUrl(body.url);
+        } catch {
+          throw new DeveloperApiError("INVALID_REQUEST");
+        }
+        return reply
+          .code(201)
+          .send(
+            store.subscribe(identity.owner_id, url.href, body.events, new Date(), identity.actor_id)
+          );
       }
     );
+    const subscriptionOwner = (request: FastifyRequest) => {
+      const identity = identityFor(request);
+      if (identity.session_id.startsWith("developer:")) {
+        store.requireScope(identity.actor_id, "webhooks.write");
+        return { owner: identity.owner_id, key: identity.actor_id };
+      }
+      return { owner: ownerOnly(request), key: undefined };
+    };
     routes.get(`${base}/webhooks`, (request) => {
-      const identity = scopes(request, "webhooks.write");
-      return { subscriptions: store.subscriptions(identity.owner_id) };
+      const { owner, key } = subscriptionOwner(request);
+      return { subscriptions: store.subscriptions(owner, key) };
     });
     routes.delete(
       `${base}/webhooks/:webhookId`,
       { schema: { params: Type.Object({ webhookId: Type.String() }) } },
       (request) => {
-        const identity = scopes(request, "webhooks.write");
-        store.revokeWebhook(identity.owner_id, (request.params as { webhookId: string }).webhookId);
+        const { owner, key } = subscriptionOwner(request);
+        store.revokeWebhook(owner, (request.params as { webhookId: string }).webhookId, key);
         return { ok: true };
       }
     );
-
-    /** Verified inbound delivery receiver: HMAC over raw body, no owner identity required. */
-    routes.post(
-      `${base}/webhooks/receive/:webhookId`,
+    routes.get<{ Params: { webhookId: string } }>(
+      `${base}/webhooks/:webhookId/deliveries`,
       { schema: { params: Type.Object({ webhookId: Type.String() }) } },
-      (request, reply) => {
-        const webhookId = (request.params as { webhookId: string }).webhookId;
-        const key = store.signingKey(webhookId);
-        const signature = request.headers["x-kosmora-signature"];
-        if (!key || typeof signature !== "string")
-          return reply.code(401).send({ error: { code: "INVALID_SIGNATURE" } });
-        const raw = JSON.stringify(request.body ?? {});
-        const expected = createHmac("sha256", key).update(raw).digest("hex");
-        if (!DeveloperApiStore.safeEqual(signature, expected))
-          return reply.code(401).send({ error: { code: "INVALID_SIGNATURE" } });
-        const body = request.body as { event?: string; attempt?: number };
-        if (!body?.event) return reply.code(400).send({ error: { code: "INVALID_REQUEST" } });
-        const owner = store.ownerOfWebhook(webhookId);
-        if (!owner) return reply.code(404).send({ error: { code: "WEBHOOK_NOT_FOUND" } });
-        store.recordDelivery(owner, webhookId, body.event, body, body.attempt ?? 1);
-        return { ok: true, event: body.event, attempt: body.attempt ?? 1 };
+      (request) => {
+        const identity = scopes(request, "webhooks.write");
+        return {
+          deliveries: store.webhookDeliveries(
+            identity.owner_id,
+            identity.actor_id,
+            request.params.webhookId
+          )
+        };
       }
     );
+
+    // A scoped parser preserves the exact signed bytes while ordinary JSON API routes retain their parser.
+    routes.register((inbound, _options, done) => {
+      inbound.removeContentTypeParser("application/json");
+      inbound.addContentTypeParser(
+        "application/json",
+        { parseAs: "buffer" },
+        (_request, body, next) => next(null, body)
+      );
+      inbound.post<{ Params: { webhookId: string }; Body: Buffer }>(
+        `${base}/webhooks/receive/:webhookId`,
+        { bodyLimit: 32_768, schema: { params: Type.Object({ webhookId: Type.String() }) } },
+        (request, reply) => {
+          const key = store.signingKey(request.params.webhookId);
+          const signature = request.headers["x-kosmora-signature"];
+          const timestamp = request.headers["x-kosmora-timestamp"];
+          const invalidSignature = () =>
+            reply.code(401).send({ error: { code: "INVALID_SIGNATURE" } });
+          const raw = request.body;
+          if (
+            !key ||
+            !Buffer.isBuffer(raw) ||
+            typeof signature !== "string" ||
+            !/^[a-f0-9]{64}$/.test(signature)
+          )
+            return invalidSignature();
+          const mac = createHmac("sha256", key);
+          if (timestamp !== undefined) {
+            if (
+              typeof timestamp !== "string" ||
+              !/^\d{10}$/.test(timestamp) ||
+              Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300
+            )
+              return invalidSignature();
+            mac.update(timestamp + ".");
+          }
+          if (!DeveloperApiStore.safeEqual(signature, mac.update(raw).digest("hex")))
+            return invalidSignature();
+          let body: { delivery_id?: string; event?: string; attempt?: number } | null;
+          try {
+            body = JSON.parse(raw.toString("utf8")) as typeof body;
+          } catch {
+            body = null;
+          }
+          if (
+            !body ||
+            typeof body.event !== "string" ||
+            !body.event ||
+            body.event.length > 64 ||
+            (body.attempt !== undefined && (!Number.isInteger(body.attempt) || body.attempt < 1)) ||
+            (timestamp !== undefined &&
+              (typeof body.delivery_id !== "string" ||
+                !/^dld_[a-f0-9]{24}$/.test(body.delivery_id) ||
+                body.delivery_id !== request.headers["x-kosmora-delivery-id"]))
+          )
+            return reply.code(400).send({ error: { code: "INVALID_REQUEST" } });
+          const owner = store.ownerOfWebhook(request.params.webhookId);
+          if (!owner) return reply.code(404).send({ error: { code: "WEBHOOK_NOT_FOUND" } });
+          store.recordDelivery(
+            owner,
+            request.params.webhookId,
+            body.event,
+            body,
+            body.attempt ?? 1
+          );
+          return { ok: true, event: body.event, attempt: body.attempt ?? 1 };
+        }
+      );
+      done();
+    });
   });
 }
 

@@ -39,7 +39,7 @@ export function readSupplierPdfEvidence(
       throw Error("SUPPLIER_DOCUMENT_STALE");
     const coverage = {
       pages: file.pdf_pages,
-      indexed_pages: library.indexedPdfPages(projectId, ownerId, file.id),
+      ...library.pdfIndexCoverage(projectId, ownerId, file.id, file.pdf_pages),
       chunks: file.chunks
     };
     documents.sources.push({

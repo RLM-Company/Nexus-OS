@@ -338,15 +338,26 @@ export class DocumentLibraryStore {
       .all(fileId, projectId, ownerId, afterOrdinal, beforeOrdinal) as LibraryHitRow[];
   }
 
-  indexedPdfPages(projectId: string, ownerId: string, fileId: string): number {
-    const row = this.sqlite
+  pdfIndexCoverage(projectId: string, ownerId: string, fileId: string, totalPages: number | null) {
+    const indexed = this.sqlite
       .prepare(
-        `SELECT COUNT(DISTINCT c.page) AS pages FROM document_library_chunks c
+        `SELECT DISTINCT c.page FROM document_library_chunks c
         JOIN document_library_files f ON f.id=c.file_id
-        WHERE f.id=? AND f.project_id=? AND f.owner_id=? AND f.status='ready'`
+        WHERE f.id=? AND f.project_id=? AND f.owner_id=? AND f.status='ready'
+          AND c.page IS NOT NULL ORDER BY c.page`
       )
-      .get(fileId, projectId, ownerId) as { pages: number };
-    return row.pages;
+      .all(fileId, projectId, ownerId) as { page: number }[];
+    const coverage = { indexed_pages: indexed.length };
+    if (totalPages === null) return coverage;
+    const ranges: Array<[number, number]> = [];
+    let next = 1;
+    for (const { page } of indexed) {
+      if (page > totalPages) throw new DocumentLibraryError("INVALID_INDEX");
+      if (page > next) ranges.push([next, page - 1]);
+      next = page + 1;
+    }
+    if (next <= totalPages) ranges.push([next, totalPages]);
+    return { ...coverage, unindexed_page_ranges: ranges };
   }
 
   search(

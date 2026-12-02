@@ -1,8 +1,9 @@
 import { PolicyStore, ProjectStore, openDatabase, runMigrations } from "@cosmora/db";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ConnectorDescriptor } from "@cosmora/contracts";
 import {
   ConnectorRegistry,
+  FIRST_SLICE_CONNECTORS,
   GuardedToolRuntime,
   createHttpConnectorTransport,
   mcpToolCall,
@@ -47,6 +48,7 @@ describe("HTTP/MCP-compatible connector transport", () => {
     };
     const transport = createHttpConnectorTransport({
       baseUrl: "https://api.example.test/v1/",
+      allowedMethods: ["GET", "POST"],
       fetchImpl
     });
     const context = {} as Parameters<typeof transport.execute>[1];
@@ -61,6 +63,7 @@ describe("HTTP/MCP-compatible connector transport", () => {
           Cookie: "fixture",
           Host: "other.example",
           "Proxy-Authorization": "fixture",
+          "X-HTTP-Method-Override": "DELETE",
           "x-ok": "1"
         }
       },
@@ -81,6 +84,98 @@ describe("HTTP/MCP-compatible connector transport", () => {
     await expect(
       transport.execute({ path: "/v1/x", method: "PATCH" as "GET" }, context)
     ).rejects.toThrow("INVALID_CONNECTOR_METHOD");
+  });
+
+  it("requests confirmation for an HTTP write and replays its saved result", async () => {
+    const db = openDatabase(":memory:");
+    try {
+      await runMigrations(db);
+      const projectId = new ProjectStore(db.sqlite).createEmptyProject(
+        "project",
+        "HTTP fixture"
+      ).id;
+      const policy = new PolicyStore(db.sqlite);
+      const profile = policy.ensureProfile(projectId, NOW);
+      policy.updateProfile({
+        projectId,
+        baseLevel: "A2",
+        overrides: [],
+        expectedVersion: profile!.version,
+        issuedAt: NOW
+      });
+      const runtime = new GuardedToolRuntime(policy, { now: () => NOW });
+      const registry = new ConnectorRegistry(runtime);
+      registry.register(FIRST_SLICE_CONNECTORS);
+      const effect = vi.fn(emptyFetch);
+      const toolId = connectorToolId("http-api", "write");
+      registry.bindTransport(
+        toolId,
+        createHttpConnectorTransport({
+          baseUrl: "https://api.example.test/v1/",
+          allowedMethods: ["POST"],
+          fetchImpl: effect
+        })
+      );
+      registry.bindToRuntime();
+      const request = {
+        toolId,
+        projectId,
+        operationId: "http-operation",
+        actorId: "manager",
+        objectIds: [projectId],
+        purpose: "Update synthetic item",
+        idempotencyKey: "http-write",
+        input: { method: "POST", path: "/v1/items", body: { id: 1 } }
+      };
+      const pending = await runtime.invoke(request);
+      expect(pending.status).toBe("WAITING_CONFIRMATION");
+      expect(effect).not.toHaveBeenCalled();
+      if (pending.status !== "WAITING_CONFIRMATION") throw Error("Expected explicit approval");
+      expect(
+        policy.decideConfirmation({
+          confirmationId: pending.confirmation.confirmation_id,
+          challengeNonce: pending.confirmation.challenge_nonce,
+          decision: "approve",
+          decidedBy: "local-owner",
+          approvalMethod: "session",
+          decidedAt: NOW
+        }).status
+      ).toBe("APPROVED");
+      expect(
+        await runtime.invoke({
+          ...request,
+          input: { ...request.input, body: { id: 2 } }
+        })
+      ).toMatchObject({ status: "PAUSED" });
+      expect(effect).not.toHaveBeenCalled();
+      const executed = await runtime.invoke(request);
+      expect(executed.status, JSON.stringify(executed.verdict)).toBe("EXECUTED");
+      expect(await runtime.invoke(request)).toMatchObject({ status: "EXECUTED", replayed: true });
+      expect(effect).toHaveBeenCalledTimes(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("advertises read by default and requires confirmation for an allowlisted write", async () => {
+    const read = createHttpConnectorTransport({
+      baseUrl: "https://api.example.test/v1",
+      fetchImpl: emptyFetch
+    });
+    const write = createHttpConnectorTransport({
+      baseUrl: "https://api.example.test/v1/",
+      allowedMethods: ["POST"],
+      fetchImpl: emptyFetch
+    });
+    const context = {} as Parameters<typeof read.execute>[1];
+    await expect(read.execute({ path: "/v1/items", method: "POST" }, context)).rejects.toThrow(
+      "INVALID_CONNECTOR_METHOD"
+    );
+    expect(read.requiresConfirmation).toBe(false);
+    expect(write.requiresConfirmation).toBe(true);
+    await expect(
+      write.execute({ path: "/v1/%252foutside", method: "POST" }, context)
+    ).rejects.toThrow("CONNECTOR_PATH_NOT_ALLOWED");
   });
 
   it("rejects credentials in URLs and counts UTF-8 bytes rather than characters", async () => {
@@ -229,7 +324,7 @@ describe("HTTP/MCP-compatible connector transport", () => {
         objectIds: [projectId],
         purpose: "bound call",
         idempotencyKey: "k2",
-        input: mcpToolCall("files.read", { path: "a.txt" })
+        input: { path: "/v1/files/a.txt" }
       };
       const first = await registry.invoke(invocation);
       const replay = await registry.invoke(invocation);

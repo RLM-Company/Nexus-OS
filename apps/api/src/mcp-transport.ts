@@ -3,10 +3,19 @@ import { request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 import { resolvePublicAddress, type ResolvedAddress } from "./research/page-reader.js";
 
-export async function requestPublicMcp(
+export function requestPublicMcp(
   input: string | URL | Request,
   init?: RequestInit,
-  assertActive = () => {}
+  assertActive?: () => void
+) {
+  return requestPinnedPublicHttps(input, init, assertActive, "MCP");
+}
+
+export async function requestPinnedPublicHttps(
+  input: string | URL | Request,
+  init?: RequestInit,
+  assertActive = () => {},
+  service = "WEBHOOK"
 ) {
   if (
     !(input instanceof URL) ||
@@ -18,11 +27,11 @@ export async function requestPublicMcp(
     (init.method !== "POST" && init.method !== "DELETE") ||
     (init.body !== undefined && typeof init.body !== "string")
   )
-    throw Error("MCP_NETWORK_DENIED");
+    throw Error(service + "_NETWORK_DENIED");
   const signal = init.signal ?? AbortSignal.timeout(10_000);
   signal.throwIfAborted();
   const address = await new Promise<ResolvedAddress>((resolve, reject) => {
-    const listener = addAbortListener(signal, () => reject(Error("MCP_NETWORK_TIMEOUT")));
+    const listener = addAbortListener(signal, () => reject(Error(service + "_NETWORK_TIMEOUT")));
     void resolvePublicAddress(input.hostname)
       .then(resolve, reject)
       .finally(() => listener[Symbol.dispose]());
@@ -48,7 +57,7 @@ export async function requestPublicMcp(
         const encoding = incoming.headers["content-encoding"];
         if ((status >= 300 && status < 400) || (encoding && encoding !== "identity")) {
           incoming.destroy();
-          reject(Error("MCP_NETWORK_DENIED"));
+          reject(Error(service + "_NETWORK_DENIED"));
           return;
         }
         const body = [204, 205, 304].includes(status)

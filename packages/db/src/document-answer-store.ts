@@ -27,6 +27,7 @@ export type DocumentAnalysisCoverage = {
     is_pdf: boolean;
     total_pages: number | null;
     indexed_pages: number | null;
+    unindexed_page_ranges?: Array<[number, number]>;
   }>;
 };
 export type DocumentAnswer = {
