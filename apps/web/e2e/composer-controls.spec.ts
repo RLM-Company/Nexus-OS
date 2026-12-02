@@ -610,3 +610,65 @@ test("records a synthetic meeting role, revocation and linked outcomes", async (
   });
   expect(missions).toBe(1);
 });
+
+test("recovers a voice Work response after disconnect and downloads the exact saved result", async ({
+  page,
+  request
+}) => {
+  const created = await request.post("/api/v1/projects/empty", {
+    data: { title: "Результат голосового Work", client_project_id: crypto.randomUUID() }
+  });
+  expect(created.status()).toBe(201);
+  const { project } = (await created.json()) as { project: { id: string } };
+  const path = "/api/v1/projects/" + project.id + "/work";
+  expect(
+    (
+      await request.put("/api/v1/projects/" + project.id + "/autonomy-profile", {
+        data: { base_level: "A2", overrides: [], expected_version: 1 }
+      })
+    ).status()
+  ).toBe(200);
+  await speechFixture(page, 25, ["поставь задачу подготовить тестовый отчёт"]);
+  const open = async () => {
+    await expect(page.getByRole("heading", { name: "Результат голосового Work" })).toBeVisible();
+    await page.getByLabel("Настройки чата", { exact: true }).click();
+    await page.getByRole("button", { name: "Голосовой помощник", exact: true }).click();
+  };
+  let writes = 0;
+  let committed: { id: string; request: { goal: string } } | undefined;
+  const destination = "**" + path;
+  await page.route(destination, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    writes++;
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    committed = (await response.json()) as typeof committed;
+    await route.abort("connectionreset");
+  });
+  await page.goto("/?project=" + project.id);
+  await open();
+  await page.getByRole("button", { name: "Говорить", exact: true }).click();
+  const task = page.getByRole("region", { name: "Подтверждение голосовой задачи" });
+  const corrected = "Создай полный документ с уточнённым планом сверки";
+  await task.getByLabel("Поручение Koswork").fill(corrected);
+  await task.getByRole("button", { name: "Поставить задачу" }).click();
+  await expect.poll(() => committed?.request.goal).toBe(corrected);
+  const id = committed!.id;
+  await page.reload();
+  await open();
+  const result = page.getByRole("region", { name: "Результат голосового поручения" });
+  await expect(result.getByRole("link", { name: "Открыть задачу Koswork" })).toHaveAttribute(
+    "href",
+    new RegExp(id)
+  );
+  const file = result.getByRole("link", { name: "result.md", exact: true });
+  await expect(file).toBeVisible();
+  const url = await file.getAttribute("href");
+  expect(url).toBe(path + "/" + id + "/files/result.md");
+  const download = await request.get(url!);
+  expect(download.status()).toBe(200);
+  expect(await download.text()).toContain("Живая модель не вызывалась");
+  const saved = await request.get(path + "/" + id);
+  expect(await saved.json()).toMatchObject({ status: "completed", request: { goal: corrected } });
+  expect(writes).toBe(1);
+});
