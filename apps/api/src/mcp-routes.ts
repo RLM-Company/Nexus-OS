@@ -44,6 +44,11 @@ export function registerMcpRoutes(
   const origin = new URL(dependencies.origin).origin;
   const toolId = connectorToolId(descriptor.id, "discover");
   const configured = Boolean(pilot && registry && projects && policy && stop);
+  const supportedNames = new Set(pilot?.approvedTools?.map(({ name }) => name));
+  const supportedCatalog = (result: Awaited<ReturnType<McpDiscovery["discover"]>>) => ({
+    ...result,
+    tools: result.tools.filter((name) => supportedNames.has(name))
+  });
   const stopped = (project: string, owner: string) =>
     !dependencies.ownerActive(owner) || Boolean(stop?.getBlockingStop(project, owner));
   const assigned = (project: string, owner: string) =>
@@ -109,7 +114,7 @@ export function registerMcpRoutes(
         active();
         const result = await pilot.discover(active);
         active();
-        return result;
+        return supportedCatalog(result);
       }
     });
   }
@@ -291,7 +296,7 @@ export function registerMcpRoutes(
       if (result.status === "EXECUTED")
         return {
           status: result.status,
-          ...result.result,
+          ...supportedCatalog(result.result),
           operation_id: result.verdict.operation_id
         };
       if (result.status === "WAITING_CONFIRMATION")

@@ -26,3 +26,9 @@
 - API · `pnpm --filter @cosmora/api exec vitest run test/service-write.test.ts` → 22/22. Фикстура имитирует сбой после durable claim и восстанавливает HTTP-приложение с тем же SQL-хранилищем. Отдельно рвёт настоящий localhost TCP-ответ до обработчика и после записи журнала.
 - UI · `navigation-integration.spec.ts --grep 'distinguishes revoked|keeps the reviewed version'` → 3/3 в Chromium. Синтетическая квитанция `ee120001-0001-4000-8000-000000000012` открывается после reload с недоступной сверкой. Предыдущий совместный прогон Work, Gmail и Calendar → 3/3.
 - Следующий срез · разрешённый документальный инструмент MCP, новые возможности upstream и отказ после reload.
+
+## MCP · документальный read-only инструмент
+
+- До исправления удалённый `tools/list` возвращал новое имя `remote_new_tool` в публичный каталог Kosmora. Теперь в discovery и повторе квитанции проходит только локальный allowlist. Возможности SDK/протокола и разрешённые документы сохраняются.
+- Фикстура с HTTP и JSON-RPC получила `read_fixture`, явно вызвала его с `report.txt` и прочитала «19 700 ₽». Текст ответа объявлял новое имя, состав выдачи остался прежним. Прямой вызов неизвестного ID получил 404 без сетевого вызова. После отзыва и повторного запуска сервера каталог исчез и тот же вызов получил 503 без второго HTTP-вызова MCP. Сохранены согласование протокола, capability, закрытие сессии, DNS и ограничения редиректов.
+- API · `pnpm --filter @cosmora/api exec vitest run test/mcp-discovery.test.ts test/mcp-tool-call.test.ts test/mcp-transport.test.ts` → 30/30.
