@@ -1790,7 +1790,12 @@ export class CodeAgentService {
         publication_token: undefined,
         // Historical rows may predate output redaction. Reuse only the validator's
         // canonical result in the new checkpoint as well as the model prompt.
-        check: { ...feedback, review_hash: input.review_hash, check_type: proof.check_type },
+        check: {
+          ...feedback,
+          review_hash: input.review_hash,
+          check_type: proof.check_type,
+          ...(proof.proposal_hash !== undefined ? { proposal_hash: proof.proposal_hash } : {})
+        },
         auto_check_requested: proof.check_type,
         repair_request: {
           client_request_id: input.client_request_id,
