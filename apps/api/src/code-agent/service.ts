@@ -25,6 +25,7 @@ import {
   computeCodeAgentSnapshotDigest,
   validateCodeAgentCheckResult,
   isVerifiedCodeAgentCheck,
+  type CodeAgentCheckResult,
   type CodeAgentWorkspaceRunner
 } from "@cosmora/tool-runtime";
 import {
