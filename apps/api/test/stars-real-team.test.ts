@@ -304,6 +304,36 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     expect(finished.nodes[1]!.attempts[0]!.source_artifact_ids).toContain(firstArtifact.id);
     expect(calls.length).toBeGreaterThanOrEqual(4);
 
+    // Reopen from the mission URL, then follow the stored source and download.
+    const missionRead = await app.inject(`/api/v1/stars/missions/${missionId}`);
+    expect(missionRead.statusCode, missionRead.body).toBe(200);
+    const runtimeStatus = missionRead.json<{
+      execution_status: ReturnType<
+        typeof import("../src/stars-runtime-status.js").starsRuntimeStatus
+      >;
+    }>().execution_status;
+    expect(runtimeStatus).toMatchObject({
+      graph_id: graphId,
+      project_id: projA,
+      status: "completed",
+      next_action: "open_results",
+      composition_version: 1,
+      nodes: [
+        { id: "ex-a", assignee: { agent_id: "ex-a", role: "executor", manager_id: "sub-a" } },
+        {
+          id: "ex-b",
+          depends_on: ["ex-a"],
+          attempt: { source_artifact_ids: expect.arrayContaining([firstArtifact.id]) }
+        }
+      ]
+    });
+    const persistedCsv = runtimeStatus.nodes[1]!.files.find((file) => file.name === csvName)!;
+    const recoveredDownload = await app.inject(persistedCsv.download_url);
+    expect(recoveredDownload.rawPayload).toEqual(businessDownload.rawPayload);
+    expect(persistedCsv.sha256).toBe(
+      createHash("sha256").update(recoveredDownload.rawPayload).digest("hex")
+    );
+
     // Executors report their verified artifacts back to the mission, the
     // senior verifies each result, then combines; PASS is not human acceptance.
     const postEvent = async (body: Record<string, unknown>) => {
