@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ManagerWork } from "@cosmora/contracts";
 import { startVisibleReadPolling } from "../visible-read-poller";
 
-type Receipt = { requestId: string; workId?: string };
+type Receipt = { requestId: string; workId?: string; goalHash?: string };
 type Action = "cancel" | "pause" | "resume";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
@@ -12,9 +12,21 @@ function readReceipt(key: string): Receipt | null {
     if (!raw) return null;
     const value = JSON.parse(raw) as Partial<Receipt> | null;
     if (typeof value?.requestId !== "string" || !uuid.test(value.requestId)) return null;
-    if (value.workId === undefined) return { requestId: value.requestId };
-    if (typeof value.workId !== "string" || !uuid.test(value.workId)) return null;
-    return { requestId: value.requestId, workId: value.workId };
+    if (
+      value.workId !== undefined &&
+      (typeof value.workId !== "string" || !uuid.test(value.workId))
+    )
+      return null;
+    if (
+      value.goalHash !== undefined &&
+      (typeof value.goalHash !== "string" || !/^[a-f0-9]{64}$/u.test(value.goalHash))
+    )
+      return null;
+    return {
+      requestId: value.requestId,
+      ...(value.workId === undefined ? {} : { workId: value.workId }),
+      ...(value.goalHash === undefined ? {} : { goalHash: value.goalHash })
+    };
   } catch {
     return null;
   }
@@ -82,8 +94,7 @@ export function useVoiceWork(projectId?: string) {
     )
       throw Error("Квитанция относится к другому запуску.");
     if (pointer.current?.requestId !== expected.requestId) return;
-    if (pointer.current.workId !== current.id)
-      remember({ requestId: expected.requestId, workId: current.id });
+    if (pointer.current.workId !== current.id) remember({ ...expected, workId: current.id });
     setWork((previous) =>
       previous?.id === current.id && previous.version > current.version ? previous : current
     );
@@ -115,14 +126,19 @@ export function useVoiceWork(projectId?: string) {
 
   async function create(task: string, requestId: string) {
     if (!path) throw Error("Проект недоступен.");
-    if (pointer.current && !terminal && pointer.current.requestId !== requestId)
-      throw Error("Предыдущий запуск ещё сверяется. Проверьте его в Koswork.");
-    const expected = { requestId };
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(task));
+    const goalHash = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0")
+    ).join("");
+    const previous = terminal ? null : pointer.current;
+    if (previous && previous.requestId !== requestId && previous.goalHash !== goalHash)
+      throw Error("Исход запуска неизвестен. Для повтора подтвердите прежний текст поручения.");
+    const expected = previous ?? { requestId, goalHash };
     remember(expected);
     setWork(null);
     try {
       const current = await request<ManagerWork>(path, undefined, {
-        client_request_id: requestId,
+        client_request_id: expected.requestId,
         goal: task,
         worker_role: "analyst"
       });

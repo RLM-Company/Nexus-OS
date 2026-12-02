@@ -779,3 +779,40 @@ test("keeps an unsupported navigation command local", async ({ page }) => {
   ).toBeVisible();
   expect(posts.filter((url) => /\/api\/v1\/(chats|projects)/.test(url))).toEqual([]);
 });
+
+test("reuses the confirmed voice request after reload when the first POST never reached Work", async ({
+  page,
+  request
+}) => {
+  const response = await request.post("/api/v1/projects/empty", {
+    data: { title: "Повтор голосового Work", client_project_id: crypto.randomUUID() }
+  });
+  expect(response.status()).toBe(201);
+  const { project } = (await response.json()) as { project: { id: string } };
+  const path = "/api/v1/projects/" + project.id + "/work";
+  const inputs: string[] = [];
+  await page.route("**" + path, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = route.request().postDataJSON() as { client_request_id: string };
+    inputs.push(body.client_request_id);
+    if (inputs.length === 1) return route.abort("connectionreset");
+    await route.continue();
+  });
+  await speechFixture(page, 25, ["поставь задачу подготовить отчёт о проверке"]);
+  const confirm = async () => {
+    await expect(page.getByRole("heading", { name: "Повтор голосового Work" })).toBeVisible();
+    await page.getByLabel("Настройки чата", { exact: true }).click();
+    await page.getByRole("button", { name: "Голосовой помощник", exact: true }).click();
+    await page.getByRole("button", { name: "Говорить", exact: true }).click();
+    await page.getByRole("button", { name: "Поставить задачу", exact: true }).click();
+  };
+  await page.goto("/?project=" + project.id);
+  await confirm();
+  await expect.poll(() => inputs.length).toBe(1);
+  expect(await (await request.get(path)).json()).toEqual({ items: [] });
+  await page.reload();
+  await confirm();
+  await expect(page.getByRole("link", { name: "Открыть задачу Koswork" })).toBeVisible();
+  expect(inputs).toEqual([inputs[0], inputs[0]]);
+  expect(((await (await request.get(path)).json()) as { items: unknown[] }).items).toHaveLength(1);
+});
