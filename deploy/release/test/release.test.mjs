@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { verifyGitSource, verifySourceRelease } from "../verify-source.mjs";
 
 const root = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 const scripts = {
@@ -50,6 +51,16 @@ test("release artifact is reproducible from an exact SHA and extracts cleanly", 
   assert.equal(manifest.archive.sha256, hashA);
   assert.equal(manifest.production_deployed, false);
   assert.ok(manifest.migrations.length > 0);
+  const verified = verifySourceRelease(a, sha);
+  verifyGitSource(
+    verified.files,
+    execFileSync("git", ["ls-tree", "-r", "-z", sha], { cwd: root, encoding: "utf8" }),
+    execFileSync("git", ["rev-parse", "--show-object-format"], {
+      cwd: root,
+      encoding: "utf8"
+    }).trim()
+  );
+  assert.equal(verified.files.length, manifest.source_files);
 });
 
 test("exact-SHA guard refuses a different commit", (t) => {
