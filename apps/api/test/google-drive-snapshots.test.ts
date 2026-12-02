@@ -1032,6 +1032,27 @@ describe("complete Drive snapshots and restore", () => {
         });
         expect(denied.statusCode).toBe(404);
         expect(google.urls).toHaveLength(beforeStale);
+        const previewPath = "/work/drive-materials/preview";
+        const selectedSnapshot = await send(previewPath, input.drive_source);
+        expect(selectedSnapshot.statusCode, selectedSnapshot.body).toBe(200);
+        expect(selectedSnapshot.json()).toEqual({
+          source,
+          content: download.body,
+          bytes: download.rawPayload.length
+        });
+        expect(selectedSnapshot.headers["cache-control"]).toBe("private, no-store");
+        expect(
+          (await send(previewPath, { ...input.drive_source, source_version: source_version + 1 }))
+            .statusCode
+        ).toBe(409);
+        const foreignPreview = await consumer.inject({
+          method: "POST",
+          url: `/api/v1/projects/${foreign.id}${previewPath}`,
+          payload: input.drive_source,
+          headers: { origin }
+        });
+        expect(foreignPreview.statusCode).toBe(404);
+
         const cleared = await consumer.inject({
           method: "PUT",
           url: materials,
@@ -1149,6 +1170,9 @@ describe("complete Drive snapshots and restore", () => {
         });
         expect((await app.inject({ url: materials })).json()).toMatchObject({ version: 3 });
 
+        expect((await send(previewPath, input.drive_source)).json()).toEqual({
+          error: "DRIVE_AUTH_REQUIRED"
+        });
         const refused = await send("/work", { ...input, client_request_id: randomUUID() });
         expect(refused.json()).toEqual({ error: "DRIVE_AUTH_REQUIRED" });
         expect((await send("/work", input)).json()).toMatchObject({ id });
