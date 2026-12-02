@@ -14,8 +14,13 @@ const setup = async () => {
   const chats = new GeneralChatStore(db.sqlite);
   const projects = new ProjectStore(db.sqlite);
   const works = new ManagerWorkStore(db.sqlite);
-  const projectA = projects.createProject("Проект A", "project-a", "a").project.id;
-  const projectB = projects.createProject("Проект B", "project-b", "a").project.id;
+  const seedProject = (title: string, key: string) => {
+    const created = projects.createProject(title, key, "a");
+    projects.cancelRun(created.run.id, "a");
+    return created.project.id;
+  };
+  const projectA = seedProject("Проект A", "project-a");
+  const projectB = seedProject("Проект B", "project-b");
   return { db, chats, projects, memory: works.memory, projectA, projectB };
 };
 
@@ -26,6 +31,19 @@ const chat = (chats: GeneralChatStore, id: string, text: string, title = "Чат
   chats.updateChat(created.chat.id, "a", { title });
   return created.chat.id;
 };
+
+const allowSource = (chats: GeneralChatStore, target: string, source: string) =>
+  chats.contextMemory.updateSettings(
+    { kind: "chat", id: target },
+    {
+      expected_version: 0,
+      enabled: true,
+      use_personal: false,
+      source_chat_ids: [source],
+      project_ids: []
+    },
+    "a"
+  );
 
 describe("projectChatContext", () => {
   it("returns [] for a chat outside any project", async () => {
@@ -45,6 +63,8 @@ describe("projectChatContext", () => {
       const targetId = chat(chats, "c2", "Новый вопрос", "Отчёт");
       chats.updateChat(sourceId, "a", { project_id: projectA });
       chats.updateChat(targetId, "a", { project_id: projectA });
+      expect(projectChatContext(targetId, "a", { chats, projects, memory })).toEqual([]);
+      allowSource(chats, targetId, sourceId);
       const items = projectChatContext(targetId, "a", { chats, projects, memory });
       expect(items.length).toBeGreaterThan(0);
       expect(items.some((i) => i.text.includes("Срок до 20 ноября"))).toBe(true);

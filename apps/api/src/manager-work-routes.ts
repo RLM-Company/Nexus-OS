@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { GoogleDriveBundles } from "./cloud-storage/google-drive-bundles.js";
 import { DriveStorageError } from "./cloud-storage/google-drive.js";
 import { registerSupplierWorkHandoff } from "./supplier-work-handoff.js";
@@ -11,12 +12,14 @@ import { registerWorkRuntimeRoutes } from "./work-runtime-routes.js";
 import {
   CreateManagerWorkSchema,
   DriveWorkSourceRefSchema,
+  EntityIdSchema,
   type DriveWorkSourceRef,
   type CreateManagerWork,
   type IdentityContext
 } from "@cosmora/contracts";
 import {
   ManagerWorkConflict,
+  IdempotencyConflictError,
   type DocumentLibraryStore,
   type DocumentAnswerStore,
   type GeneralChatStore,
@@ -199,6 +202,77 @@ export function registerManagerWorkRoutes(options: {
       }
     }
   );
+  const chats = options.chats;
+  if (chats) {
+    const sourceParams = Type.Object({ chatId: EntityIdSchema, messageId: EntityIdSchema });
+    const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+    app.post<{ Params: { chatId: string; messageId: string } }>(
+      "/api/v1/chats/:chatId/messages/:messageId/work",
+      { schema: { params: sourceParams } },
+      (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        const { owner_id: owner, actor_id: actor, actor_kind: actorKind } = identityFor(request);
+        const { chatId, messageId } = request.params;
+        const chat = chats.getChat(chatId, owner);
+        const message = chat && chats.getMessage(chatId, messageId, owner);
+        if (
+          actorKind !== "owner" ||
+          actor !== owner ||
+          chat?.mode !== "work" ||
+          chat.confidential ||
+          message?.role !== "user" ||
+          message.status !== "completed" ||
+          chats.workspace.context(chatId, owner).excluded_ids.includes(messageId)
+        )
+          return reply.code(404).send({ error: "WORK_CHAT_SOURCE_NOT_FOUND" });
+        const attachments = (message.attachments ?? []).filter((file) => "content" in file);
+        if (
+          attachments.length !== (message.attachments ?? []).length ||
+          !message.content.trim() ||
+          message.content.length > 8000
+        )
+          return reply.code(422).send({ error: "WORK_CHAT_SOURCE_UNSUPPORTED" });
+        const projectId =
+          chat.project_id ??
+          sha256(JSON.stringify(["chat-work-project", owner, chatId])).slice(0, 40);
+        const goal = message.content;
+        const id = sha256(JSON.stringify(["chat-work", owner, chatId, messageId])).slice(0, 40);
+        try {
+          store.assertWritable(owner);
+          const accepted = store.findChatHandoff(owner, id);
+          if (accepted) return reply.send({ id: accepted.id, project_id: accepted.project_id });
+          if (!chat.project_id && !projects.getProject(projectId, owner))
+            projects.createEmptyProject(projectId, "Поручение Koswork", owner);
+          const work = store.create(
+            projectId,
+            owner,
+            actor,
+            { client_request_id: id, goal, worker_role: "analyst" },
+            false,
+            undefined,
+            undefined,
+            undefined,
+            {
+              source: {
+                chat_id: chatId,
+                message_id: messageId,
+                sha256: sha256(goal),
+                files: attachments.map(({ name, content }) => ({ name, sha256: sha256(content) }))
+              },
+              attachments
+            }
+          );
+          return work
+            ? reply.code(201).send({ id: work.id, project_id: work.project_id })
+            : reply.code(409).send({ error: "PROJECT_INACTIVE" });
+        } catch (error) {
+          if (error instanceof ManagerWorkConflict || error instanceof IdempotencyConflictError)
+            return reply.code(409).send({ error: error.message });
+          throw error;
+        }
+      }
+    );
+  }
   app.get<{ Params: Params }>(base + "/:id", { schema: { params } }, (request, reply) => {
     const work = get(request);
     return work ?? reply.code(404).send({ error: "WORK_NOT_FOUND" });

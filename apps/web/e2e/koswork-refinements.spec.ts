@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test, expect } from "@playwright/test";
 
 test("new-chat mode preserves draft, stores Work and stays between title and actions", async ({
@@ -115,6 +116,7 @@ test("effort drag commits once on release and failed save restores previous valu
   await page.getByLabel("Выбор модели", { exact: true }).click();
   const slider = page.getByRole("slider", { name: "Уровень усилий" });
   await expect(slider).toBeEnabled();
+  await slider.scrollIntoViewIfNeeded();
   const box = await slider.boundingBox();
   await page.mouse.move(box!.x + 8, box!.y + box!.height / 2);
   await page.mouse.down();
@@ -202,4 +204,93 @@ test("usage analytics shows real counters, filters rows, opens details and fits 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.screenshot({ path: "../../qa/koswork-account-mobile.png", fullPage: true });
+});
+
+test("recovers a Work handoff from the same chat message and downloads the finished file", async ({
+  page,
+  request
+}) => {
+  const goal = "Подготовь краткое резюме условий поставки";
+  const file = { name: "terms.txt", content: "Поставка по будням и по согласованному адресу." };
+  const created = await request.post("/api/v1/chats", {
+    data: {
+      initial_message: goal,
+      client_message_id: crypto.randomUUID(),
+      mode: "work",
+      attachments: [file]
+    }
+  });
+  expect(created.status()).toBe(201);
+  const { chat, user_message: source } = (await created.json()) as {
+    chat: { id: string };
+    user_message: { id: string };
+  };
+  const endpoint = `/api/v1/chats/${chat.id}/messages/${source.id}/work`;
+  const wrongOwner = await request.post(endpoint, { headers: { "x-kosmora-e2e-chat-owner": "b" } });
+  expect(wrongOwner.status()).toBe(404);
+
+  let receipt: { id: string; project_id: string } | undefined;
+  await page.route(`**${endpoint}`, async (route) => {
+    const response = await route.fetch();
+    if (!receipt) {
+      expect(response.status()).toBe(201);
+      receipt = await response.json();
+      await route.abort("connectionreset");
+    } else {
+      expect(response.status()).toBe(200);
+      expect(await response.json()).toEqual(receipt);
+      await route.fulfill({ response });
+    }
+  });
+  const chatLink = `/?chat=${chat.id}`;
+  await page.goto(chatLink);
+  const transfer = page.getByRole("button", { name: "Передать поручение в Koswork" });
+  await transfer.click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Не удалось подтвердить передачу" })
+  ).toBeVisible();
+  await page.reload();
+  await transfer.click();
+  await expect(page).toHaveURL(new RegExp(`work=${receipt?.id}`));
+  await expect(page.getByRole("link", { name: "Исходное поручение из чата" })).toHaveAttribute(
+    "href",
+    `/?chat=${chat.id}&message=${source.id}`
+  );
+  const workPath = `/api/v1/projects/${receipt!.project_id}/work`;
+  const works = (await (await request.get(workPath)).json()) as { items: { id: string }[] };
+  expect(works.items.map(({ id }) => id)).toEqual([receipt!.id]);
+  const work = (await (await request.get(`${workPath}/${receipt!.id}`)).json()) as {
+    request: { goal: string };
+    materials: { attachments: (typeof file)[] };
+    chat_source: { chat_id: string; message_id: string; files: { name: string; sha256: string }[] };
+  };
+  expect(work.request.goal).toBe(goal);
+  expect(work.materials.attachments).toEqual([file]);
+  expect(work.chat_source).toMatchObject({ chat_id: chat.id, message_id: source.id });
+  expect(work.chat_source.files).toEqual([
+    { name: file.name, sha256: createHash("sha256").update(file.content).digest("hex") }
+  ]);
+  await page.reload();
+  await page.getByRole("button", { name: "Подтвердить план", exact: true }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Профиль проекта запрещает сохранение файлов" })
+  ).toBeVisible();
+  const workUrl = `${workPath}/${receipt!.id}`;
+  const blocked = (await (await request.get(workUrl)).json()) as { model_requests: number };
+  const policy = await request.put(`/api/v1/projects/${receipt!.project_id}/autonomy-profile`, {
+    data: { base_level: "A2", overrides: [], expected_version: 1 }
+  });
+  expect(policy.status()).toBe(200);
+  await page.getByRole("button", { name: "Продолжить", exact: true }).click();
+  const download = page.getByRole("link", { name: "result.md", exact: true });
+  await expect(download).toBeVisible({ timeout: 20000 });
+  const downloadPath = await download.getAttribute("href");
+  const result = await request.get(downloadPath!);
+  expect(result.ok()).toBe(true);
+  expect(await result.text()).toContain("# Kosmora mock");
+  await page.getByRole("button", { name: "Принять результат", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Результат принят владельцем" })
+  ).toBeVisible();
+  expect((await (await request.get(workUrl)).json()).model_requests).toBe(blocked.model_requests);
 });

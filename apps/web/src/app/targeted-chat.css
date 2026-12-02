@@ -546,6 +546,10 @@
   width: 20px;
   height: 20px;
 }
+.product-shell .composer-tools [data-model-picker] > div {
+  left: 0;
+  right: auto;
+}
 @media (max-width: 600px) {
   .product-shell .composer-tools [data-model-picker] > div {
     position: fixed;

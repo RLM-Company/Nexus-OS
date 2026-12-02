@@ -519,6 +519,7 @@ try {
       generateChatImage(mediaService, owner, prompt, signal, references, run),
     search: new WebSearch(process.env.WEB_SEARCH_ORIGIN),
     store: generalChatStore,
+    projectContext: { projects: projectStore, memory: managerWorkStore.memory },
     modelGateway: modelRuntime.gateway,
     taskSplitRoutes: config.chatTaskSplitRoutes,
     chat: modelRuntime.chat,

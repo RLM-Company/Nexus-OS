@@ -29,6 +29,7 @@ import { aiWorkChainGoal, aiWorkChainSource, requestsAiWorkChain } from "./ai-wo
 type Work = {
   id: string;
   request?: Pick<CreateManagerWork, "goal" | "output_contract">;
+  chat_source?: ManagerWork["chat_source"];
   supplier_handoff?: ManagerWork["supplier_handoff"];
   supplier_clarification?: ManagerWork["supplier_clarification"];
   materials?: ManagerWork["materials"];
@@ -1172,6 +1173,13 @@ export function ManagerWorkPanel({
             label="Skills этой задачи"
           />
           <p className="manager-work-usage">Обращений к модели: {work.model_requests} / 3</p>
+          {work.chat_source && (
+            <Link
+              href={`/?${new URLSearchParams({ chat: work.chat_source.chat_id, message: work.chat_source.message_id })}`}
+            >
+              Исходное поручение из чата
+            </Link>
+          )}
           {work.plan && (
             <div className="manager-work-plan">
               <strong>{work.plan.summary}</strong>
