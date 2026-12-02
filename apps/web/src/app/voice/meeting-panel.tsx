@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import styles from "./voice-assistant.module.css";
+import { MeetingRecording } from "./meeting-recording";
 
 type MeetingParticipant = {
   id: string;
@@ -13,7 +14,13 @@ type Meeting = {
   status: "active" | "ended";
   version: number;
   participants: MeetingParticipant[];
-  transcript: Array<{ participant_id: string; capability: string; text: string; at: string }>;
+  transcript: Array<{
+    participant_id: string;
+    capability: string;
+    text: string;
+    at: string;
+    recording?: { job_id: string; sha256: string };
+  }>;
   tasks: Array<{ from: string; text: string; at: string }>;
   minutes: Array<{ at: string; kind: string; text: string }>;
 };
@@ -110,13 +117,13 @@ export function MeetingPanel({
     }
   };
 
-  const act = async (body: Record<string, unknown>) => {
+  const act = async (body: Record<string, unknown>, operation = "events") => {
     if (!meeting) return;
     setBusy(true);
     setError("");
     try {
       const next = await api<Meeting>(
-        `/api/v1/meetings/${encodeURIComponent(meeting.id)}/events`,
+        `/api/v1/meetings/${encodeURIComponent(meeting.id)}/${operation}`,
         "POST",
         { ...body, expected_version: meeting.version }
       );
@@ -124,12 +131,19 @@ export function MeetingPanel({
       return true;
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Действие отклонено.";
+      if (message === "STALE_MEETING_VERSION" || message === "CAPABILITY_REVOKED") {
+        await reload(meeting.id);
+      }
       setError(
         message === "CAPABILITY_REVOKED"
           ? "Право отозвано: действие запрещено немедленно."
           : message === "MEETING_ENDED"
             ? "Встреча завершена: поздние реплики не принимаются."
-            : message
+            : message === "STALE_MEETING_VERSION"
+              ? "Права или реплики изменились. Проверьте обновлённую встречу."
+              : message === "TRANSCRIPTION_NOT_AVAILABLE"
+                ? "Выберите готовую расшифровку длиной до 8000 знаков."
+                : message
       );
       return false;
     } finally {
@@ -279,12 +293,37 @@ export function MeetingPanel({
               Записать реплику
             </button>
           </div>
+          {meeting.status === "active" &&
+            meeting.participants.some(
+              ({ id, capabilities }) => id === "agent" && capabilities.includes("transcribe")
+            ) && (
+              <MeetingRecording
+                busy={busy}
+                onImport={(jobId) => act({ job_id: jobId, confirmed: true }, "transcriptions")}
+              />
+            )}
           {meeting.transcript.length > 0 && (
             <ul aria-label="Транскрипт встречи">
               {meeting.transcript.map((turn, index) => (
                 <li key={index} id={fragmentId(index)}>
-                  [{new Date(turn.at).toLocaleTimeString()}] {turn.participant_id} (
-                  {turn.capability}): {turn.text}
+                  {turn.recording ? (
+                    <>
+                      <span>
+                        Расшифровка записи · говорящий не установлен · обработка{" "}
+                        {new Date(turn.at).toLocaleString("ru-RU")}
+                      </span>
+                      <blockquote>{turn.text}</blockquote>
+                      <small>
+                        Запись {turn.recording.job_id} · SHA-256{" "}
+                        <code>{turn.recording.sha256}</code>
+                      </small>
+                    </>
+                  ) : (
+                    <>
+                      [{new Date(turn.at).toLocaleTimeString()}] {turn.participant_id} (
+                      {turn.capability}): {turn.text}
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
