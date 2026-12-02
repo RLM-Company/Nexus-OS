@@ -561,7 +561,7 @@ for (const mode of ["office", "pdf", "document-run"]) {
 
     if (scan) {
       if (!run) expect((await request.delete(scan.sourceUrl)).status()).toBe(204);
-      const originalAttempt = await request.post(handoff, { data });
+      const originalAttempt = await request.post(handoff, { data: retryData });
       expect(originalAttempt.status()).toBe(201);
       expect(await originalAttempt.json()).toMatchObject({ id });
       const foreign = await browser.newContext({
@@ -569,7 +569,7 @@ for (const mode of ["office", "pdf", "document-run"]) {
         extraHTTPHeaders: { "x-kosmora-e2e-chat-owner": "b" }
       });
       try {
-        expect((await foreign.request.post(handoff, { data })).status()).toBe(404);
+        expect((await foreign.request.post(handoff, { data: retryData })).status()).toBe(404);
       } finally {
         await foreign.close();
       }
