@@ -166,8 +166,9 @@ export class WorkDagCoordinator {
     return live;
   }
   /** Timer-only scheduling: GET/reconciliation never starts a paid operation. */
-  advance(): void {
+  advance(onlyGraphId?: string): void {
     for (const record of this.works.dag.active()) {
+      if (onlyGraphId !== undefined && record.id !== onlyGraphId) continue;
       if (!record.execution || !["running", "waiting"].includes(record.execution.status)) continue;
       if (!this.works.ownerWritable(record.owner_id)) continue;
       try {
@@ -476,6 +477,7 @@ export class WorkDagCoordinator {
   ): WorkDag {
     const graph = this.current(id, owner, version);
     if (graph.project_id !== project) throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
     if (graph.mode === "cancelled" && action !== "cancel")
       throw new WorkDagConflict("MISSION_CANCELLED");
     if (graph.nodes.every((node) => node.status === "completed"))

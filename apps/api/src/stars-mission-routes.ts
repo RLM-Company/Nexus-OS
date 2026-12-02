@@ -253,7 +253,10 @@ export function registerStarsMissionRoutes({
         }
       },
       (request, reply) => {
-        const owner = identityFor(request).owner_id;
+        const identity = identityFor(request);
+        const owner = identity.owner_id;
+        if (identity.actor_kind !== "owner" || identity.actor_id !== owner)
+          return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
         const mission = store.get(request.params.id, owner);
         if (!mission) return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
         const delegation = mission.delegation as
@@ -275,7 +278,7 @@ export function registerStarsMissionRoutes({
             acknowledge_cost: true,
             max_model_requests: request.body.max_model_requests
           });
-          dag.advance();
+          dag.advance(delegation.graph_id);
           return {
             graph: dag.get(delegation.graph_id, owner, delegation.project_id),
             armed_version: armed.version
@@ -607,7 +610,7 @@ export function registerStarsMissionRoutes({
           request.body.expected_version,
           request.body.action
         );
-        if (request.body.action === "resume") dag.advance();
+        if (request.body.action === "resume") dag.advance(run.graph_id);
         return withExecution(mission, owner);
       } catch (error) {
         if (error instanceof WorkDagConflict || error instanceof ManagerWorkConflict)
