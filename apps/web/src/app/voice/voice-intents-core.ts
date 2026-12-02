@@ -1,7 +1,7 @@
 /** Local intent recognition for ordinary Kosmora voice commands.
  * Pure phrase matching: no model call per frame, no network, no hidden reading.
- * An utterance that matches nothing stays "unknown" — the UI must clarify or
- * hand it to a work mode explicitly, never auto-dispatch a paid request. */
+ * Commands outside the supported interface stay local. Other conversational
+ * phrases may go to the current chat, subject to its normal send gate. */
 import type { VoiceIntent } from "./voice-agent-core";
 
 type IntentRule = {
@@ -73,6 +73,12 @@ const RULES: IntentRule[] = [
     requires_confirmation: true,
     test: /^(?:поставь|создай)\s+задач[уию]\s*[:,-]?\s*(.+)$/iu,
     payload: (match) => ({ task: match[1]?.trim() ?? "" })
+  },
+  {
+    kind: "clarify",
+    requires_confirmation: false,
+    test: /^(?:открой|перейди)\s+\S/iu,
+    payload: () => ({})
   }
 ];
 
