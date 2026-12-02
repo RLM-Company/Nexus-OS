@@ -3668,7 +3668,7 @@ export default function Home() {
                       message.role === "user" &&
                       message.status === "completed" &&
                       !localChats.find((chat) => chat.id === activeLocalChatId)?.confidential &&
-                      canStartSupplierWork(message) && (
+                      Boolean(message.content.trim() || message.attachments?.length) && (
                         <>
                           <button
                             type="button"
@@ -3681,7 +3681,9 @@ export default function Home() {
                               })
                             }
                           >
-                            Сравнить поставщиков в Koswork
+                            {canStartSupplierWork(message)
+                              ? "Сравнить поставщиков в Koswork"
+                              : "Сравнить DOCX и XLSX в Koswork"}
                           </button>
                           {supplierSelection?.chatId === activeLocalChatId &&
                             supplierSelection.messageId === message.id && (
