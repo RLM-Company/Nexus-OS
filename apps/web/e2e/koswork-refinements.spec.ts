@@ -380,3 +380,91 @@ test("recovers a Work handoff from the same chat message and downloads the finis
     acceptedWork.result_accepted_at
   );
 });
+
+test("revises a project Work result while keeping the original materials and files", async ({
+  page,
+  request
+}) => {
+  const projectId = crypto.randomUUID();
+  const project = "/api/v1/projects/" + projectId;
+  const created = await request.post("/api/v1/projects/empty", {
+    data: { title: "Сверка результата проекта", client_project_id: projectId }
+  });
+  expect(created.status()).toBe(201);
+  const originalInstructions = "Сохранить условие поставки по будням.";
+  const material = { name: "terms.txt", content: "Срок отгрузки четыре рабочих дня." };
+  expect(
+    (
+      await request.put(project + "/materials", {
+        data: { version: 0, instructions: originalInstructions, attachments: [material] }
+      })
+    ).status()
+  ).toBe(200);
+  await page.goto("/?project=" + projectId + "&view=plan&mode=work");
+  const panel = page.getByRole("region", { name: "Выполнение задачи Manager" });
+  await panel.getByLabel("Задача для выполнения").fill("Создай условия поставки");
+  await panel.getByRole("button", { name: "Создать файлы", exact: true }).click();
+  await panel.getByText("Уточнить план", { exact: true }).click();
+  const notes = "Отдельно вывести условия приёмки проекта.";
+  await panel.getByLabel("Условия выполнения").fill(notes);
+  await panel.getByRole("button", { name: "Сохранить план", exact: true }).click();
+  await expect(panel.getByRole("paragraph").filter({ hasText: notes })).toBeVisible();
+  await panel.getByRole("button", { name: "Подтвердить план", exact: true }).click();
+  await expect(
+    panel.getByRole("alert").filter({ hasText: "Профиль проекта запрещает сохранение" })
+  ).toBeVisible();
+  expect(
+    (
+      await request.put(project + "/autonomy-profile", {
+        data: { expected_version: 1, overrides: [], base_level: "A2" }
+      })
+    ).status()
+  ).toBe(200);
+  await panel.getByRole("button", { name: "Продолжить", exact: true }).click();
+  const link = panel.getByRole("link", { name: "result.md", exact: true });
+  await expect(link).toBeVisible();
+  const oldHref = (await link.getAttribute("href"))!;
+  const baseline = await request.get(oldHref);
+  expect(baseline.status()).toBe(200);
+  const oldBytes = await baseline.body();
+  const oldId = /\/work\/([^/]+)\/files\//.exec(oldHref)?.[1];
+  expect(oldId).toBeTruthy();
+  expect(
+    (
+      await request.put(project + "/materials", {
+        data: { version: 1, instructions: "Замена для нового поручения.", attachments: [] }
+      })
+    ).status()
+  ).toBe(200);
+
+  await panel.getByText("Доработать результат", { exact: true }).click();
+  await panel.getByLabel("Замечания к результату").fill("BIZ-CORE: добавь приёмку по будним дням");
+  const revised = page.waitForResponse((response) => response.url().endsWith("/result/revise"));
+  await panel.getByRole("button", { name: "Создать доработку", exact: true }).click();
+  const response = await revised;
+  expect(response.status()).toBe(201);
+  const work = await response.json();
+  expect(work).toMatchObject({
+    materials: { version: 1, instructions: originalInstructions },
+    revision_source: {
+      work_id: oldId,
+      files: [{ name: "result.md", sha256: createHash("sha256").update(oldBytes).digest("hex") }]
+    }
+  });
+  expect(work.chat_source).toBeUndefined();
+  expect(work.materials.attachments).toContainEqual(material);
+  expect(work.materials.attachments).toContainEqual({
+    name: "previous-result.md",
+    content: oldBytes.toString("utf8")
+  });
+  await expect(page).toHaveURL(new RegExp("work=" + work.id));
+  await expect(panel.getByRole("link", { name: "Исходное поручение из чата" })).toHaveCount(0);
+  await expect(link).toBeVisible();
+  const nextHref = (await link.getAttribute("href"))!;
+  expect(await (await request.get(nextHref)).text()).toContain("Приёмка проводится по будним дням");
+  expect(await (await request.get(oldHref)).body()).toEqual(oldBytes);
+  await page.reload();
+  await expect(link).toHaveAttribute("href", nextHref);
+  await panel.getByRole("link", { name: /Предыдущий результат, версия/ }).click();
+  await expect(link).toHaveAttribute("href", oldHref);
+});

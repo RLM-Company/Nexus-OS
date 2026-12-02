@@ -160,7 +160,7 @@ function workStatusLabel(work: Work): string {
     : (labels[work.status] ?? "Состояние неизвестно");
 }
 const errors: Record<string, string> = {
-  WORK_RESULT_NOT_REVISABLE: "Доработка доступна для сохранённого результата задачи из чата.",
+  WORK_RESULT_NOT_REVISABLE: "Этот результат нельзя доработать через форму текстовой задачи.",
   WORK_REVISION_GOAL_LIMIT: "Цель и замечания превышают допустимый объём. Сократите замечания.",
   WORK_CHAT_MATERIAL_CONFLICT:
     "Имена исходных файлов и результата совпадают. Проверьте вложения задачи.",
@@ -319,7 +319,7 @@ function workFromUrl(projectId: string): string | null {
 
 function replaceSelectedWork(projectId: string, work: Work) {
   const url = new URL(window.location.href);
-  if (work.supplier_handoff || workFromUrl(projectId)) {
+  if (work.supplier_handoff || work.revision_source || workFromUrl(projectId)) {
     url.searchParams.set("work", work.id);
     window.history.replaceState(window.history.state, "", url);
   }
@@ -896,19 +896,21 @@ export function ManagerWorkPanel({
             </li>
           ))}
         </ul>
-        {work.chat_source && !work.materials?.drive_source && (
-          <WorkRevisionForm
-            key={`${work.owner_id}:${projectId}:${work.id}`}
-            version={work.version}
-            draftKey={
-              work.owner_id
-                ? `kosmora:work-revision:v1:${encodeURIComponent(work.owner_id)}:${projectId}:${work.id}`
-                : null
-            }
-            busy={busy || executionGate !== "clear"}
-            revise={(feedback, version) => reviseResult(work, feedback, version)}
-          />
-        )}
+        {!!work.draft?.files.length &&
+          !work.request?.output_contract &&
+          !work.materials?.drive_source && (
+            <WorkRevisionForm
+              key={`${work.owner_id}:${projectId}:${work.id}`}
+              version={work.version}
+              draftKey={
+                work.owner_id
+                  ? `kosmora:work-revision:v1:${encodeURIComponent(work.owner_id)}:${projectId}:${work.id}`
+                  : null
+              }
+              busy={busy || executionGate !== "clear"}
+              revise={(feedback, version) => reviseResult(work, feedback, version)}
+            />
+          )}
         {work.result_accepted_at ? (
           <p className="manager-work-accepted" role="status">
             {work.events.some((event) => event.message === "Результат принят участником проекта")
@@ -1349,7 +1351,7 @@ export function ManagerWorkPanel({
                 "Работа остановлена. Сохранённые этапы доступны; автоматического повтора нет."}
             </p>
           )}
-          {work.status === "awaiting_approval" && work.chat_source && work.plan && (
+          {work.status === "awaiting_approval" && !work.request?.output_contract && work.plan && (
             <WorkPlanEdit
               key={work.id}
               current={work.plan.instructions}
