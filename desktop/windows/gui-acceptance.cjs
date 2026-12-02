@@ -182,13 +182,106 @@ async function waitFor(
   );
 }
 
+const liveStages = new Set([
+  "configuration-validated",
+  "connection-page-ready",
+  "connection-dispatched",
+  "health",
+  "login-probe",
+  "origin-selected",
+  "navigation-started",
+  "navigation-loaded",
+  "navigation-failed",
+  "redirect",
+  "document",
+  "origin-persisted",
+  "login-unconfirmed",
+  "connected-to-live-login",
+  "ready"
+]);
+const liveCodes = new Set([
+  "HTTP_REDIRECT",
+  "HTTP_STATUS",
+  "TIMEOUT",
+  "TLS",
+  "DNS",
+  "CONNECTION_REFUSED",
+  "NETWORK",
+  "NAVIGATION_ABORTED",
+  "LOGIN_TIMEOUT"
+]);
+const liveRoutes = new Set(["connection", "login", "root", "same-origin", "foreign", "unknown"]);
+
+function liveRoute(url, origin) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "file:" && parsed.pathname.endsWith("/connection.html"))
+      return "connection";
+    if (parsed.origin !== origin) return "foreign";
+    if (parsed.pathname === "/login" || parsed.pathname === "/login/") return "login";
+    return parsed.pathname === "/" ? "root" : "same-origin";
+  } catch {
+    return "unknown";
+  }
+}
+
+function sanitizeLiveEvent(value) {
+  if (!liveStages.has(value?.stage)) return null;
+  const event = { stage: value.stage };
+  if (liveCodes.has(value.code)) event.code = value.code;
+  if (liveRoutes.has(value.route)) event.route = value.route;
+  if (Number.isInteger(value.httpStatus) && value.httpStatus >= 100 && value.httpStatus <= 599)
+    event.httpStatus = value.httpStatus;
+  if (Number.isInteger(value.netError) && value.netError >= -999 && value.netError < 0)
+    event.netError = value.netError;
+  if (typeof value.windowVisible === "boolean") event.windowVisible = value.windowVisible;
+  if (typeof value.loading === "boolean") event.loading = value.loading;
+  return event;
+}
+
+function sanitizeLiveReport(raw) {
+  return {
+    schemaVersion: 2,
+    phase: "live-smoke",
+    ok:
+      raw?.ok === true &&
+      raw.phase === "live-smoke" &&
+      raw.landedOnLogin === true &&
+      raw.originPersisted === true,
+    events: Array.isArray(raw?.events)
+      ? raw.events.slice(-32).map(sanitizeLiveEvent).filter(Boolean)
+      : []
+  };
+}
+
+function observeLiveNavigation(win, origin, observe) {
+  const handlers = {
+    "will-redirect": (event, url, _inPlace, isMainFrame) => {
+      if ((event.isMainFrame ?? isMainFrame) === false) return;
+      observe("redirect", { route: liveRoute(event.url ?? url, origin) });
+    },
+    "did-navigate": (_event, url, httpStatus) => {
+      observe("document", { route: liveRoute(url, origin), httpStatus });
+    },
+    "did-fail-load": (_event, netError, _description, url, isMainFrame) => {
+      if (isMainFrame) observe("navigation-failed", { route: liveRoute(url, origin), netError });
+    }
+  };
+  for (const [name, handler] of Object.entries(handlers)) win.webContents.on(name, handler);
+  return () => {
+    for (const [name, handler] of Object.entries(handlers))
+      win.webContents.removeListener(name, handler);
+  };
+}
+
 async function runPackagedGuiAcceptance({
   app,
   getMainWindow,
   getDownloadWindow,
   preferences,
   downloadCenter,
-  readSavedOrigin
+  readSavedOrigin,
+  setConnectionObserver
 }) {
   const tempDir = app.getPath("temp");
   const config = readGuiAcceptanceConfig({
@@ -236,55 +329,73 @@ async function runPackagedGuiAcceptance({
     if (setupState.mode !== "setup") {
       throw new Error(`Expected setup mode for live smoke, got ${setupState.mode}`);
     }
-    checkpoint("connection-page-ready");
-
-    await win.webContents.executeJavaScript(
-      `(() => {
-        const input = document.querySelector("#origin");
-        if (input) input.value = ${JSON.stringify(config.origin)};
-        void window.cosmoraDesktop.connect({ origin: ${JSON.stringify(config.origin)} });
-        return true;
-      })()`
-    );
-
-    // An unreachable or failing origin keeps the window on connection.html;
-    // the waitFor then times out and the app exits non-zero (honest failure).
-    await waitFor(
-      () =>
-        !win.webContents.isLoading() &&
-        win.webContents.getURL().startsWith(`${config.origin}/login`),
-      { label: "live origin /login redirect", timeoutMs: 45000 }
-    );
-    checkpoint("connected-to-live-login");
-
-    const bridgeCheck = await win.webContents.executeJavaScript(
-      `({
-        hasConnectionBridge: typeof window.cosmoraDesktop !== "undefined",
-        hasDraftBridge: typeof window.kosmoraDesktopDraft === "object"
-      })`
-    );
-    if (bridgeCheck.hasConnectionBridge || !bridgeCheck.hasDraftBridge) {
-      throw new Error(
-        `Unexpected remote bridge exposure on live /login: ${JSON.stringify(bridgeCheck)}`
+    const events = [{ stage: "configuration-validated" }];
+    const save = (extra = {}) =>
+      writeGuiAcceptanceReport({
+        outputPath: config.outputPath,
+        tempDir,
+        payload: { schemaVersion: 2, phase: "live-smoke", ok: false, events, ...extra }
+      });
+    const windowState = () =>
+      win.isDestroyed()
+        ? { route: "unknown", windowVisible: false, loading: false }
+        : {
+            route: liveRoute(win.webContents.getURL(), config.origin),
+            windowVisible: win.isVisible(),
+            loading: win.webContents.isLoading()
+          };
+    const observe = (stage, detail) => {
+      const event = sanitizeLiveEvent({ stage, ...detail });
+      if (!event) return;
+      events.push(event);
+      if (events.length > 32) events.shift();
+      save();
+    };
+    observe("connection-page-ready", windowState());
+    const stopObserving = observeLiveNavigation(win, config.origin, observe);
+    setConnectionObserver(observe);
+    try {
+      observe("connection-dispatched");
+      await win.webContents.executeJavaScript(
+        `(() => {
+          void window.cosmoraDesktop.connect({ origin: ${JSON.stringify(config.origin)} });
+          return true;
+        })()`
       );
+      try {
+        await waitFor(
+          () => {
+            const state = windowState();
+            return !state.loading && state.route === "login";
+          },
+          { label: "live origin /login redirect", timeoutMs: 45000 }
+        );
+      } catch {
+        observe("login-unconfirmed", { ...windowState(), code: "LOGIN_TIMEOUT" });
+        throw new Error("Live login was not confirmed. Inspect the smoke stages.");
+      }
+      observe("connected-to-live-login", windowState());
+
+      const bridgeCheck = await win.webContents.executeJavaScript(
+        `({
+          hasConnectionBridge: typeof window.cosmoraDesktop !== "undefined",
+          hasDraftBridge: typeof window.kosmoraDesktopDraft === "object"
+        })`
+      );
+      if (bridgeCheck.hasConnectionBridge || !bridgeCheck.hasDraftBridge)
+        throw new Error("Unexpected bridge exposure on live login.");
+
+      await waitFor(() => readSavedOrigin().origin === config.origin, {
+        label: "persisted live origin",
+        timeoutMs: 45000
+      });
+      observe("ready", windowState());
+      save({ ok: true, landedOnLogin: true, originPersisted: true });
+    } finally {
+      setConnectionObserver(undefined);
+      stopObserving();
     }
 
-    await waitFor(() => readSavedOrigin().origin === config.origin, {
-      label: "persisted live origin",
-      timeoutMs: 45000
-    });
-
-    writeGuiAcceptanceReport({
-      outputPath: config.outputPath,
-      tempDir,
-      payload: {
-        schemaVersion: 1,
-        phase: "live-smoke",
-        ok: true,
-        landedOnLogin: true,
-        savedOrigin: readSavedOrigin().origin
-      }
-    });
     app.quit();
     return;
   }
@@ -646,6 +757,8 @@ async function runPackagedGuiAcceptance({
 
 module.exports = {
   GUI_ACCEPTANCE_FLAG,
+  sanitizeLiveReport,
+  observeLiveNavigation,
   isGuiAcceptanceMode,
   assertGuiAcceptanceEnvironment,
   readGuiAcceptanceConfig,
