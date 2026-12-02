@@ -88,6 +88,11 @@ test("generates a quiz, saves versions and exports a playable offline HTML file"
     .getByRole("button", { name: /Космическая викторина.*v2/ })
     .click();
   await expect(source).toHaveValue(edited);
+  const nativeDownload = page.waitForEvent("download");
+  await canvas.getByRole("button", { name: "Скачать исходники Godot", exact: true }).click();
+  const nativeFile = await nativeDownload;
+  expect(nativeFile.suggestedFilename()).toMatch(/-godot\.zip$/);
+  await nativeFile.saveAs(testInfo.outputPath("studio-quiz-godot.zip"));
 });
 
 test("memory prototype finds all pairs and restarts cleanly", async ({ page, request }) => {

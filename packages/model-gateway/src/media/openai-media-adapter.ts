@@ -1,6 +1,10 @@
 import { crc32 } from "node:zlib";
 import { isMp4Video } from "./mp4-video.js";
-import { isValidChatAttachments, type ChatImageAttachment } from "@cosmora/contracts";
+import {
+  imageDimensions,
+  isValidChatAttachments,
+  type ChatImageAttachment
+} from "@cosmora/contracts";
 import type {
   MediaAudioMime,
   MediaCapability,
@@ -185,6 +189,61 @@ export const isWebpBytes = (bytes: Uint8Array): boolean =>
   bytes[9] === 0x45 &&
   bytes[10] === 0x42 &&
   bytes[11] === 0x50;
+
+/** Validate the image container and return the geometry used in the published receipt. */
+export function verifiedImageDimensions(bytes: Uint8Array, mime: MediaImageMime) {
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let size: { width: number; height: number } | null = null;
+  if (mime === "image/png") size = checkedPngGeometry(data);
+  if (mime === "image/jpeg" && data.at(-2) === 0xff && data.at(-1) === 0xd9)
+    size = imageDimensions(bytes, mime);
+  if (mime === "image/webp" && isWebpBytes(data)) size = webpGeometry(data);
+  if (!size || !size.width || !size.height || size.width > 4096 || size.height > 4096) return null;
+  return { width: size.width, height: size.height };
+}
+
+function webpGeometry(bytes: Buffer) {
+  if (bytes.length < 20 || bytes.readUInt32LE(4) !== bytes.length - 8) return null;
+  let canvas: { width: number; height: number } | undefined;
+  let pixels: typeof canvas;
+  let offset = 12;
+  for (; offset + 8 <= bytes.length;) {
+    const kind = bytes.toString("ascii", offset, offset + 4);
+    const length = bytes.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    offset = start + length + (length % 2);
+    if (offset > bytes.length) return null;
+    if (kind === "VP8X" && length === 10 && start === 20 && !(bytes[start]! & 2)) {
+      canvas = {
+        width: bytes.readUIntLE(start + 4, 3) + 1,
+        height: bytes.readUIntLE(start + 7, 3) + 1
+      };
+    } else if (kind === "VP8L" && length > 5 && bytes[start] === 0x2f && !pixels) {
+      const header = bytes.readUInt32LE(start + 1);
+      if (header >>> 29) return null;
+      pixels = { width: (header & 0x3fff) + 1, height: ((header >>> 14) & 0x3fff) + 1 };
+    } else if (
+      kind === "VP8 " &&
+      length > 10 &&
+      bytes.readUIntLE(start + 3, 3) === 0x2a019d &&
+      !pixels
+    ) {
+      pixels = {
+        width: bytes.readUInt16LE(start + 6) & 0x3fff,
+        height: bytes.readUInt16LE(start + 8) & 0x3fff
+      };
+    } else if (["VP8X", "VP8L", "VP8 ", "ANIM", "ANMF"].includes(kind)) {
+      return null;
+    }
+  }
+  if (
+    offset !== bytes.length ||
+    !pixels ||
+    (canvas && (canvas.width !== pixels.width || canvas.height !== pixels.height))
+  )
+    return null;
+  return pixels;
+}
 
 export const isGifBytes = (bytes: Uint8Array): boolean =>
   bytes.length > 6 &&
@@ -686,6 +745,10 @@ export class OpenAIMediaAdapter {
         }
       );
     }
+    if (!verifiedImageDimensions(bytes, expected.mime))
+      throw new MediaProviderError("INVALID_ASSET", "Incomplete image or invalid geometry", {
+        normalizedCode: "corrupt_response"
+      });
     const usage = providerUsage((payload as { usage?: unknown } | null)?.usage);
     return {
       bytes,

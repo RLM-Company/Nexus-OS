@@ -42,7 +42,12 @@ export function emptyStoryboard(): StudioStoryboard {
   return { format: "kosmora.storyboard.v1", version: 0, last_operation_id: null, scenes: [] };
 }
 
-export function updateStoryboard(directory: string, owner: string, change: StudioStoryboardChange) {
+export function updateStoryboard(
+  directory: string,
+  owner: string,
+  change: StudioStoryboardChange,
+  validateClip: (scene: StudioStoryboard["scenes"][number], clipId: string) => void
+) {
   const stored = readRecord(directory, owner);
   const board = stored?.board ?? emptyStoryboard();
   const fingerprint = createHash("sha256")
@@ -53,7 +58,9 @@ export function updateStoryboard(directory: string, owner: string, change: Studi
         "scene_id" in change ? change.scene_id : null,
         change.action === "accept"
           ? change.revision
-          : [change.description.trim(), change.duration_seconds]
+          : change.action === "select_clip"
+            ? change.clip_job_id
+            : [change.description.trim(), change.duration_seconds]
       ])
     )
     .digest("hex");
@@ -83,7 +90,11 @@ export function updateStoryboard(directory: string, owner: string, change: Studi
     if (change.action === "accept") {
       if (!scene.revisions.some(({ version }) => version === change.revision))
         throw Error("STORYBOARD_SCENE_NOT_FOUND");
+      if (scene.accepted_version !== change.revision) delete scene.selected_clip_id;
       scene.accepted_version = change.revision;
+    } else if (change.action === "select_clip") {
+      validateClip(scene, change.clip_job_id);
+      scene.selected_clip_id = change.clip_job_id;
     } else {
       if (scene.revisions.length >= 12) throw Error("STORYBOARD_LIMIT");
       scene.revisions.push({

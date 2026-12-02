@@ -597,6 +597,26 @@ it.skipIf(!existsSync(ffmpeg))(
     });
     const recovered = owned("owner-a", assemblyService);
     const recoveredStranger = owned("owner-b", assemblyService);
+    const pin = (account: typeof recovered, index: number, clipId: string) =>
+      account.inject({
+        method: "PUT",
+        url: prefix + "/storyboard",
+        payload: {
+          action: "select_clip",
+          operation_id: crypto.randomUUID(),
+          expected_version: board.version,
+          scene_id: board.scenes[index]!.id,
+          clip_job_id: clipId
+        }
+      });
+    expect((await pin(recovered, 0, clipIds[1]!)).statusCode).toBe(409);
+    for (const [index, clipId] of clipIds.entries()) {
+      const pinned = await pin(recovered, index, clipId);
+      expect(pinned.statusCode, pinned.body).toBe(200);
+      board = pinned.json<StudioStoryboard>();
+    }
+    const selected = (await recovered.inject(prefix + "/storyboard")).json<StudioStoryboard>();
+    expect(selected.scenes.map(({ selected_clip_id }) => selected_clip_id)).toEqual(clipIds);
     expect((await recovered.inject(prefix + "/capabilities")).json()).toMatchObject({
       capabilities: {
         video_generation: { ready: false },

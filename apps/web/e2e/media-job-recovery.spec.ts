@@ -475,6 +475,13 @@ test("edits a saved PNG with a mask and compares both versions after reload", as
     "src",
     new RegExp(jobId)
   );
+  await page.getByRole("combobox", { name: "Сравнить с версией из истории" }).selectOption(jobId);
+  await expect(
+    page.getByRole("img", { name: "Изображение из истории для сравнения" })
+  ).toHaveAttribute("src", new RegExp(jobId));
+  expect(
+    await page.getByRole("link", { name: "Скачать сравниваемую версию" }).getAttribute("href")
+  ).toContain(jobId);
   const editedFile = page.waitForEvent("download");
   await page.getByRole("link", { name: "Скачать PNG" }).click();
   expect(await readFile(await (await editedFile).path())).toEqual(blue);
@@ -621,5 +628,74 @@ test("Studio sends the original mask only with the matching PNG and explicit con
     "src",
     new RegExp(jobId)
   );
+  expect(posts).toBe(1);
+});
+
+test("Sound restores a paid transcription after losing the response and downloads the saved text", async ({
+  page
+}) => {
+  const { join } = await import("node:path");
+  const audio = await readFile(join(__dirname, "../../api/test/fixtures/studio-effect.mp3"));
+  const text = "Сохранённая расшифровка аудиофайла.";
+  const id = "eddcba23-298d-4c09-9c2a-a58e6284ea3b";
+  let posts = 0;
+  let requestId = "";
+  await page.route("**/api/v1/media/capabilities", (route) =>
+    route.fulfill({
+      json: {
+        capabilities: {
+          transcription: { ready: true, model: "fixture", reason: null }
+        }
+      }
+    })
+  );
+  await page.route("**/api/v1/media/jobs", (route) =>
+    route.fulfill({
+      json: {
+        items: posts
+          ? [
+              {
+                id,
+                kind: "transcription",
+                status: "done",
+                error_code: null,
+                asset: null,
+                created_at: "2026-12-01T10:00:00Z",
+                client_request_id: requestId,
+                transcript: text
+              }
+            ]
+          : []
+      }
+    })
+  );
+  await page.route("**/api/v1/media/transcriptions", async (route) => {
+    requestId = route.request().headers()["idempotency-key"]!;
+    expect(requestId).toMatch(/^[a-f0-9-]{36}$/u);
+    expect(route.request().postDataJSON()).toEqual({
+      audio_base64: audio.toString("base64"),
+      mime: "audio/mpeg",
+      explicit_paid_consent: true,
+      client_request_id: requestId
+    });
+    posts++;
+    await route.abort("failed");
+  });
+  await page.goto("/?surface=sound");
+  const panel = page.getByRole("region", { name: "Расшифровка аудио" });
+  await panel.getByLabel("Аудиофайл для расшифровки").setInputFiles({
+    name: "recording.mp3",
+    mimeType: "audio/mpeg",
+    buffer: audio
+  });
+  await expect(panel.getByRole("button", { name: "Расшифровать аудио" })).toBeDisabled();
+  await panel.getByLabel("Разрешаю платную расшифровку").check();
+  await panel.getByRole("button", { name: "Расшифровать аудио" }).click();
+  await expect(panel.getByLabel("Текст расшифровки")).toHaveValue(text);
+  await page.reload();
+  await expect(panel.getByLabel("Текст расшифровки")).toHaveValue(text);
+  const started = page.waitForEvent("download");
+  await panel.getByRole("button", { name: "Скачать расшифровку TXT" }).click();
+  expect(await readFile(await (await started).path(), "utf8")).toBe(text);
   expect(posts).toBe(1);
 });

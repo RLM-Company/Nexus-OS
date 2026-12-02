@@ -54,12 +54,15 @@ test("develops a custom game, versions source files and exports an offline sourc
     "Source game ready"
   );
   const stage = frame.locator("#game-stage");
-  const before = await stage.screenshot();
+  await stage.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  const bounds = await stage.boundingBox();
+  expect(bounds).not.toBeNull();
+  const before = await page.screenshot({ clip: bounds! });
   await stage.focus();
   await page.keyboard.down("ArrowRight");
   await page.waitForTimeout(250);
   await page.keyboard.up("ArrowRight");
-  expect((await stage.screenshot()).equals(before)).toBe(false);
+  expect((await page.screenshot({ clip: bounds! })).equals(before)).toBe(false);
   await page.screenshot({ path: info.outputPath("games-development.png"), fullPage: true });
   await canvas.getByRole("button", { name: "Остановить игру", exact: true }).click();
   await expect(page.locator('iframe[title="Проект игры Kosmora"]')).toHaveCount(0);

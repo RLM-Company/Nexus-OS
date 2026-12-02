@@ -13,6 +13,7 @@ import {
 import { IMAGE_SIZE_FOR_RATIO, resolveImageOptions } from "./media-image-options";
 import { SpeechStudio } from "../voice/voice-playback";
 import { CreativeMediaPanel } from "./creative-media-panel";
+import { TranscriptionPanel } from "./transcription-panel";
 import { VideoStoryboard } from "./video-storyboard";
 import styles from "./media-workbench.module.css";
 
@@ -257,6 +258,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
         )}
         <SpeechStudio />
         <CreativeMediaPanel kind="sfx" capability={capabilities?.sound_effects} />
+        <TranscriptionPanel ready={capabilities?.transcription.ready === true} />
       </section>
     );
   const imageConstraints = capabilities?.image_generation.constraints;
@@ -496,18 +498,20 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               </label>
             </>
           )}
-          <label className={styles.field}>
-            Стиль
-            <select
-              aria-label="Стиль"
-              value={style}
-              onChange={(event) => setStyle(event.target.value)}
-            >
-              {["Авто", "Фотореализм", "Иллюстрация", "Кино", "Минимализм"].map((value) => (
-                <option key={value}>{value}</option>
-              ))}
-            </select>
-          </label>
+          {!video && (
+            <label className={styles.field}>
+              Стиль
+              <select
+                aria-label="Стиль"
+                value={style}
+                onChange={(event) => setStyle(event.target.value)}
+              >
+                {["Авто", "Фотореализм", "Иллюстрация", "Кино", "Минимализм"].map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+            </label>
+          )}
           {video && (
             <label className={styles.field}>
               Длительность
@@ -525,7 +529,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
           <p className={styles.hint}>
             {video
               ? capabilities?.video_generation?.ready
-                ? "Создайте отдельный клип из черновика или выберите сохранённую версию сцены."
+                ? "Создайте клип из текста черновика или сохранённой сцены. Подключённый маршрут принимает текст."
                 : "Видеогенерация не подключена. Черновик не запускает провайдера."
               : imageOptions
                 ? `Маршрут: ${imageOptions.format.toUpperCase()} · ${IMAGE_SIZE_FOR_RATIO[imageOptions.aspect_ratio].replace("x", " × ")}. Стиль передаётся в описании.`

@@ -23,7 +23,14 @@ export type MediaJob = {
   error_code: string | null;
   created_at: string;
   updated_at?: string;
-  asset: { mime: string; extension: string; bytes: number; sha256?: string } | null;
+  asset: {
+    mime: string;
+    extension: string;
+    bytes: number;
+    sha256?: string;
+    width?: number;
+    height?: number;
+  } | null;
   transcript?: string | null;
   budget_state?: MediaBudgetState;
   client_request_id?: string | null;
@@ -202,6 +209,11 @@ type MediaStart =
       options?: { voice?: string; speed: number; format: string } | undefined;
     }
   | {
+      kind: "transcription";
+      value: string;
+      options: { mime: string };
+    }
+  | {
       kind: "video";
       value: string;
       options: {
@@ -216,7 +228,7 @@ type MediaStart =
       options: { duration_seconds: number; instrumental?: boolean };
     };
 
-export function useMediaJob(recoveryKind?: Exclude<MediaJob["kind"], "transcription">) {
+export function useMediaJob(recoveryKind?: MediaJob["kind"]) {
   const starting = useRef(false);
   const pendingId = useRef<string | null>(null);
   const storageKey = recoveryKind ? "kosmora:media:pending:" + recoveryKind : null;
@@ -367,9 +379,11 @@ export function useMediaJob(recoveryKind?: Exclude<MediaJob["kind"], "transcript
             ? "images"
             : kind === "speech"
               ? "speech"
-              : kind === "video"
-                ? "video"
-                : "creative-audio";
+              : kind === "transcription"
+                ? "transcriptions"
+                : kind === "video"
+                  ? "video"
+                  : "creative-audio";
         const response = await fetch(`/api/v1/media/${endpoint}`, {
           method: "POST",
           headers: {
@@ -393,9 +407,11 @@ export function useMediaJob(recoveryKind?: Exclude<MediaJob["kind"], "transcript
               : {
                   ...(kind === "speech"
                     ? { text: value }
-                    : kind === "video"
-                      ? { prompt: value }
-                      : { kind, prompt: value }),
+                    : kind === "transcription"
+                      ? { audio_base64: value }
+                      : kind === "video"
+                        ? { prompt: value }
+                        : { kind, prompt: value }),
                   explicit_paid_consent: true,
                   client_request_id: requestId,
                   ...options
@@ -537,6 +553,7 @@ export function MediaGenerationPanel({
   const [historyLimit, setHistoryLimit] = useState(8);
   const [revision, setRevision] = useState(0);
   const [compare, setCompare] = useState(false);
+  const [comparison, setComparison] = useState<{ current: string; other: string }>();
   const editing = Boolean(sourceId || references.length);
   const parent =
     typeof job?.parameters?.source_job_id === "string"
@@ -558,6 +575,11 @@ export function MediaGenerationPanel({
     (item.asset?.mime === "image/png" || item.asset?.mime === "image/jpeg");
   const showImage = (item: MediaJob) =>
     item.status === "done" && item.asset?.mime?.startsWith("image/") === true;
+  const alternatives = history.filter((item) => item.id !== job?.id && showImage(item));
+  const other =
+    comparison?.current === job?.id
+      ? alternatives.find((item) => item.id === comparison?.other)
+      : undefined;
   const restoreParameters = (item: MediaJob) => {
     if (!item.parameters || !onRestoreParameters) return;
     const values = item.parameters;
@@ -721,6 +743,11 @@ export function MediaGenerationPanel({
             <>
               {/* Authenticated same-origin asset; never use the prompt as an image source. */}
               <img src={mediaAssetUrl(job.id)} alt="Сгенерированное изображение" />
+              {job.asset?.width && job.asset.height && (
+                <p>
+                  {job.asset.width} × {job.asset.height} пикселей
+                </p>
+              )}
               <a href={`${mediaAssetUrl(job.id)}?download=1`}>
                 Скачать {job.asset?.extension.toUpperCase()}
               </a>
@@ -764,6 +791,31 @@ export function MediaGenerationPanel({
                     </figure>
                   )}
                 </>
+              )}
+              {alternatives.length > 0 && (
+                <label>
+                  Сравнить с версией из истории
+                  <select
+                    value={other?.id ?? ""}
+                    onChange={(event) =>
+                      setComparison({ current: job.id, other: event.target.value })
+                    }
+                  >
+                    <option value="">Выберите изображение</option>
+                    {alternatives.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {new Date(item.created_at).toLocaleString("ru")} ·{" "}
+                        {item.asset?.extension.toUpperCase()}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {other && (
+                <figure>
+                  <img src={mediaAssetUrl(other.id)} alt="Изображение из истории для сравнения" />
+                  <a href={`${mediaAssetUrl(other.id)}?download=1`}>Скачать сравниваемую версию</a>
+                </figure>
               )}
               <button type="button" onClick={() => void remove(job.id)}>
                 Удалить

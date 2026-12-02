@@ -20,13 +20,13 @@ function diagnostic(text, workerLine) {
   try { parent.postMessage({type:'kosmora-game-diagnostic',source:'game.js',line:workerLine,text:String(text||'').slice(0,1000)},'*'); } catch(e) {}
 }
 function stop(message) {
-  cancelAnimationFrame(frame); clearInterval(timer);
+  clearInterval(frame); clearInterval(timer);
   if(worker) worker.terminate(); worker=null; waiting=false;
   status.textContent=message || 'Остановлено';
 }
-function tick(now) {
+function tick() {
   if(!worker) return;
-  frame=requestAnimationFrame(tick);
+  const now=performance.now();
   if(waiting || document.hidden) { last=now; return; }
   const dt=last ? Math.min(.05,(now-last)/1000) : 0; last=now;
   waiting=true; sentAt=performance.now(); worker.postMessage({type:'frame',dt});
@@ -48,7 +48,10 @@ function start() {
       if(++messages>200000) { stop('Достигнут предел сообщений запуска'); return; }
       const message=event.data;
       if(!message || typeof message !== 'object') return;
-      if(message.type==='ready') { status.textContent='Игра запущена'; waiting=false; last=0; frame=requestAnimationFrame(tick); }
+      if(message.type==='ready') {
+        status.textContent='Игра запущена'; waiting=false; last=0;
+        tick(); frame=setInterval(tick, 1000/60);
+      }
       else if(message.type==='done') waiting=false;
       else if(message.type==='error') { report('Ошибка',message.text); diagnostic(message.text,message.worker_line); stop('Ошибка в game.js'); }
       else if(message.type==='log') report('Консоль',message.text);
