@@ -20,6 +20,7 @@ import { buildApp } from "../src/app.js";
 import { ManagerWorkCoordinator } from "../src/manager-work-coordinator.js";
 import { buildModelRuntime, loadModelRegistryDocument } from "../src/model-runtime.js";
 import { StaticIdentityResolver } from "../src/identity.js";
+import type { starsRuntimeStatus } from "../src/stars-runtime-status.js";
 import { createDeveloperIdentityResolver } from "../src/developer-api/developer-key-resolver.js";
 import { AccountStore as OwnerAccounts } from "../src/account-settings/account-store.js";
 
@@ -308,9 +309,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const missionRead = await app.inject(`/api/v1/stars/missions/${missionId}`);
     expect(missionRead.statusCode, missionRead.body).toBe(200);
     const runtimeStatus = missionRead.json<{
-      execution_status: ReturnType<
-        typeof import("../src/stars-runtime-status.js").starsRuntimeStatus
-      >;
+      execution_status: ReturnType<typeof starsRuntimeStatus>;
     }>().execution_status;
     expect(runtimeStatus).toMatchObject({
       graph_id: graphId,
