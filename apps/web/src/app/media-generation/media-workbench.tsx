@@ -38,8 +38,12 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
   const refs = useRef<Reference[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const maskInput = useRef<HTMLInputElement>(null);
-  const sourceImage = useRef<HTMLImageElement>(null);
-  const [mask, setMask] = useState<{ sourceId: string; name: string; base64: string }>();
+  const [mask, setMask] = useState<{
+    sourceId: string;
+    name: string;
+    base64: string;
+    sourceHash: string;
+  }>();
   const firstReference = references[0];
   const maskSourceId = sourceId ?? firstReference?.id;
   const maskSourceMime = source?.mime ?? firstReference?.media_type;
@@ -146,13 +150,19 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
         throw new Error("Выберите PNG-маску до 1,5 МБ.");
       const bytes = new Uint8Array(await file.arrayBuffer());
       const size = imageDimensions(bytes, "image/png");
-      const sourceSize = sourceId
-        ? { width: sourceImage.current?.naturalWidth, height: sourceImage.current?.naturalHeight }
-        : reference &&
-          imageDimensions(
-            Uint8Array.from(atob(reference.data_base64), (char) => char.charCodeAt(0)),
-            "image/png"
-          );
+      let sourceBytes: Uint8Array<ArrayBuffer>;
+      if (sourceId) {
+        const response = await fetch(mediaAssetUrl(sourceId), {
+          cache: "no-store",
+          signal: AbortSignal.timeout(8000)
+        });
+        if (!response.ok || response.headers.get("content-type") !== "image/png")
+          throw new Error("Исходный PNG недоступен. Выберите его снова.");
+        sourceBytes = new Uint8Array(await response.arrayBuffer());
+      } else {
+        sourceBytes = Uint8Array.from(atob(reference!.data_base64), (char) => char.charCodeAt(0));
+      }
+      const sourceSize = imageDimensions(sourceBytes, "image/png");
       if (
         !size ||
         !sourceSize ||
@@ -164,8 +174,12 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
       let raw = "";
       for (let offset = 0; offset < bytes.length; offset += 8192)
         raw += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+      const digest = await crypto.subtle.digest("SHA-256", sourceBytes);
+      const sourceHash = Array.from(new Uint8Array(digest), (value) =>
+        value.toString(16).padStart(2, "0")
+      ).join("");
       if (sequence === epoch.current && (sourceId || refs.current[0]?.id === maskSourceId))
-        setMask({ sourceId: maskSourceId, name: file.name, base64: btoa(raw) });
+        setMask({ sourceId: maskSourceId, name: file.name, base64: btoa(raw), sourceHash });
     } catch (cause) {
       if (sequence === epoch.current)
         setError(cause instanceof Error ? cause.message : "Не удалось прочитать маску.");
@@ -385,12 +399,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               )}
               {source && (
                 <div>
-                  <img
-                    ref={sourceImage}
-                    src={mediaAssetUrl(source.id)}
-                    alt="Исходник для правки"
-                    width={96}
-                  />
+                  <img src={mediaAssetUrl(source.id)} alt="Исходник для правки" width={96} />
                   <button
                     type="button"
                     aria-label={`Убрать референс ${source.name}`}
@@ -577,6 +586,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               onUseResult={selectSource}
               sourceId={sourceId}
               maskBase64={activeMask?.base64}
+              maskSourceHash={activeMask?.sourceHash}
               onRestoreParameters={(saved) => {
                 setRatio(saved.aspect_ratio);
                 setQuality(saved.quality);

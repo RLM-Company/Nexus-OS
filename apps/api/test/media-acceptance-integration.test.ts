@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/require-await -- Async deterministic media and budget fixtures. */
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -436,6 +437,7 @@ describe("reviewed Gemini media integration", () => {
       expect((await settle(service, originalId)).status).toBe("done");
       const payload = {
         source_job_id: originalId,
+        source_sha256: createHash("sha256").update(source).digest("hex"),
         mask_base64: mask,
         client_request_id: "edit-saved"
       };
@@ -444,6 +446,12 @@ describe("reviewed Gemini media integration", () => {
       expect(
         (await submit({ ...payload, mask_base64: source.toString("base64") })).statusCode
       ).toBe(400);
+      const mismatchedSource = await submit({
+        ...payload,
+        source_sha256: createHash("sha256").update(edited).digest("hex")
+      });
+      expect(mismatchedSource.statusCode).toBe(409);
+      expect(mismatchedSource.json()).toMatchObject({ error: { code: "IMAGE_SOURCE_CHANGED" } });
       expect(fetchImpl).toHaveBeenCalledTimes(1);
       const second = await submit(payload);
       expect(second.statusCode, second.body).toBe(202);
@@ -463,6 +471,7 @@ describe("reviewed Gemini media integration", () => {
       );
       expect((await submit(payload)).json<{ id: string }>().id).toBe(editedId);
       expect(fetchImpl).toHaveBeenCalledTimes(2);
+      expect((await submit({ ...payload, source_sha256: "0".repeat(64) })).statusCode).toBe(409);
       const reloaded = new MediaService({ directory: options.directory });
       expect(reloaded.asset(originalId, "alice")?.bytes).toEqual(source);
       expect(reloaded.asset(editedId, "alice")?.bytes).toEqual(edited);
