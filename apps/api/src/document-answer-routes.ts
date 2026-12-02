@@ -78,7 +78,8 @@ export function registerDocumentAnswerRoutes(
           req.body.question,
           req.body.file_ids,
           req.body.mode,
-          excludedFileIds(req.params.projectId, identityFor(req).owner_id)
+          excludedFileIds(req.params.projectId, identityFor(req).owner_id),
+          () => excludedFileIds(req.params.projectId, identityFor(req).owner_id)
         );
         return reply.code(202).send(answer);
       } catch (cause) {
@@ -138,7 +139,8 @@ export function registerDocumentAnswerRoutes(
           identityFor(req).owner_id,
           req.params.id,
           retryRequestId,
-          excludedFileIds(req.params.projectId, identityFor(req).owner_id)
+          excludedFileIds(req.params.projectId, identityFor(req).owner_id),
+          () => excludedFileIds(req.params.projectId, identityFor(req).owner_id)
         );
         return reply.code(202).send(answer);
       } catch (cause) {

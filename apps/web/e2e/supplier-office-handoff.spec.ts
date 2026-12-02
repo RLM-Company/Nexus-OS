@@ -101,8 +101,10 @@ async function saveResearchMaterial(request: APIRequestContext, projectId: strin
   return { id, markdown, digest, attachment, attachment_sha256 };
 }
 
-for (const withPdf of [false, true]) {
-  test(`extracts and checks ${withPdf ? "Office and nested ZIP scan" : "Office"} supplier originals through Work and an invited editor`, async ({
+for (const mode of ["office", "pdf", "document-run"]) {
+  const withPdf = mode !== "office";
+  const withRun = mode === "document-run";
+  test(`extracts and checks ${withRun ? "Office and saved document run" : withPdf ? "Office and nested ZIP scan" : "Office"} supplier originals through Work and an invited editor`, async ({
     page,
     browser,
     request
@@ -141,6 +143,40 @@ for (const withPdf of [false, true]) {
     const scan = withPdf ? await indexSupplierScan(page, request, projectId) : null;
     const research = withPdf ? await saveResearchMaterial(request, projectId) : null;
     const materialsVersion = research ? 1 : 0;
+    let run: { id: string; version: string; sources_sha256: string } | undefined;
+    if (scan && withRun) {
+      const library = page.getByRole("region", { name: "Библиотека проекта", exact: true });
+      await library.getByRole("button", { name: "Выбрать видимые" }).click();
+      await library.getByLabel("Вопрос к документам").fill("BIZ-013 сохранённые условия доставки");
+      const route = project + "/document-library/answers";
+      const started = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === route && response.request().method() === "POST"
+      );
+      await library.getByRole("button", { name: "Подробный анализ", exact: true }).click();
+      const admitted = await started;
+      expect(admitted.status(), await admitted.text()).toBe(202);
+      const { id } = (await admitted.json()) as { id: string };
+      let completed:
+        { status: string; updated_at: string; coverage: { sources_sha256: string } } | undefined;
+      await expect
+        .poll(
+          async () => {
+            completed = (await (await request.get(route + "/" + id)).json()) as typeof completed;
+            return completed?.status;
+          },
+          { timeout: 30_000 }
+        )
+        .toBe("done");
+      run = {
+        id,
+        version: completed!.updated_at,
+        sources_sha256: completed!.coverage.sources_sha256
+      };
+      const saved = await request.get(route + "/" + id + "/analysis.ndjson");
+      expect(saved.status(), await saved.text()).toBe(200);
+      await writeFile(info.outputPath("document-run.ndjson"), await saved.body());
+    }
     if (scan) await page.goto(sourceUrl);
     const handoff = project + "/work/supplier-handoff";
     const data = {
@@ -150,13 +186,15 @@ for (const withPdf of [false, true]) {
       attachment_indexes: [],
       materials_version: materialsVersion,
       office_documents: files.map(({ name, bytes }) => ({ name, bytes: bytes.toString("base64") })),
-      ...(scan
-        ? {
-            pdf_sources: [
-              { file_id: scan.saved.id, version: scan.saved.updated_at, sha256: sha256(scan.pdf) }
-            ]
-          }
-        : {})
+      ...(run
+        ? { document_run: run }
+        : scan
+          ? {
+              pdf_sources: [
+                { file_id: scan.saved.id, version: scan.saved.updated_at, sha256: sha256(scan.pdf) }
+              ]
+            }
+          : {})
     };
     const broken = await page.request.post(handoff, {
       data: {
@@ -173,18 +211,60 @@ for (const withPdf of [false, true]) {
       const stale = await request.post(handoff, {
         data: {
           ...data,
-          pdf_sources: [
-            { file_id: scan.saved.id, version: scan.saved.updated_at, sha256: "a".repeat(64) }
-          ]
+          ...(run
+            ? { document_run: { ...run, sources_sha256: "a".repeat(64) } }
+            : {
+                pdf_sources: [
+                  { file_id: scan.saved.id, version: scan.saved.updated_at, sha256: "a".repeat(64) }
+                ]
+              })
         }
       });
       expect(stale.status()).toBe(409);
       expect(await stale.json()).toEqual({ error: "SUPPLIER_DOCUMENT_STALE" });
     }
-    const accepted = await page.request.post(handoff, { data });
-    expect(accepted.status(), await accepted.text()).toBe(201);
-    const { id } = (await accepted.json()) as { id: string };
-    expect(await (await request.post(handoff, { data })).json()).toMatchObject({ id });
+    let id: string;
+    let retryData = data;
+    if (run) {
+      const openHandoff = () =>
+        page.getByRole("button", { name: "Сравнить документы поставщиков в Koswork" }).click();
+      await openHandoff();
+      const form = page.getByRole("region", { name: "Передача в Koswork" });
+      await form.getByRole("combobox", { name: "Проект", exact: true }).selectOption(projectId);
+      await form.getByLabel("Выбрать DOCX и XLSX").setInputFiles(
+        files.map(({ name, bytes }) => ({
+          name,
+          buffer: bytes,
+          mimeType: name.endsWith(".docx")
+            ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        }))
+      );
+      await form.getByRole("combobox", { name: "Завершённый анализ" }).selectOption(run.id);
+      await expect(
+        form.getByRole("list", { name: "Источники сохранённого анализа" })
+      ).toContainText(sha256(scan!.pdf));
+      await page.reload();
+      await openHandoff();
+      await expect(form.getByRole("combobox", { name: "Завершённый анализ" })).toHaveValue(run.id);
+      const pending = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === handoff && response.request().method() === "POST"
+      );
+      await form.getByRole("button", { name: "Создать задачу сравнения" }).click();
+      const accepted = await pending;
+      expect(accepted.status()).toBe(201);
+      retryData = accepted.request().postDataJSON() as typeof data;
+      await page.waitForURL(
+        (url) => url.searchParams.get("mode") === "work" && url.searchParams.has("work")
+      );
+      id = new URL(page.url()).searchParams.get("work")!;
+    } else {
+      const accepted = await page.request.post(handoff, { data });
+      expect(accepted.status(), await accepted.text()).toBe(201);
+      ({ id } = (await accepted.json()) as { id: string });
+    }
+    expect(await (await request.post(handoff, { data: retryData })).json()).toMatchObject({ id });
     await page.goto(`/?project=${projectId}&view=plan&mode=work&work=${id}`);
     const result = page.getByRole("region", { name: "Сдача сравнения поставщиков" });
     await expect(result.getByText("Выполненные проверки")).toBeVisible();
@@ -222,6 +302,13 @@ for (const withPdf of [false, true]) {
       ...files.map(({ name, bytes }) => ({ name, sha256: sha256(bytes) })),
       ...(scan ? [{ name: scan.saved.name, sha256: sha256(scan.pdf) }] : [])
     ]);
+    if (run)
+      expect(receipt.documents?.analysis).toMatchObject({
+        ...run,
+        batches: 1,
+        analyzed_chunks: scan!.saved.chunks,
+        reused_chunks: 0
+      });
     if (scan)
       expect(receipt.documents?.sources.at(-1)).toMatchObject({
         id: scan.saved.id,
@@ -348,7 +435,7 @@ for (const withPdf of [false, true]) {
       expect(
         (
           await request.post(handoff, {
-            data: { ...data, materials_version: materialsVersion + 1 }
+            data: { ...retryData, materials_version: materialsVersion + 1 }
           })
         ).status()
       ).toBe(409);
@@ -363,6 +450,13 @@ for (const withPdf of [false, true]) {
       });
       await tab.reload();
       await expect(shared.getByRole("status")).toContainText("Результат принят");
+      if (run) {
+        expect((await request.delete(scan!.sourceUrl)).status()).toBe(204);
+        await tab.reload();
+        await expect(shared).toContainText("недоступен для повторной сверки");
+        await expect(shared.getByRole("status")).toContainText("Результат принят");
+        expect(await (await member.request.get(csvUrl)).body()).toEqual(csv);
+      }
       expect((await request.delete(members + "/" + memberId)).status()).toBe(200);
       expect((await member.request.get(csvUrl)).status()).toBe(404);
       await tab.reload();
@@ -373,7 +467,7 @@ for (const withPdf of [false, true]) {
     }
 
     if (scan) {
-      expect((await request.delete(scan.sourceUrl)).status()).toBe(204);
+      if (!run) expect((await request.delete(scan.sourceUrl)).status()).toBe(204);
       const originalAttempt = await request.post(handoff, { data });
       expect(originalAttempt.status()).toBe(201);
       expect(await originalAttempt.json()).toMatchObject({ id });

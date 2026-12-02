@@ -46,7 +46,8 @@ type RecordField = (
   field: string,
   value: string,
   status?: Field["status"],
-  reason?: string
+  reason?: string,
+  reasonCode?: Field["reason_code"]
 ) => void;
 type Offer = SupplierComparisonInput["offers"][number];
 type WorkingOffer = Omit<Offer, "lines" | "additionalCosts"> & {
@@ -251,6 +252,11 @@ function readOffers(targets: Target[], record: RecordField, offers: Map<string, 
             ? priceCell?.formula != null
               ? "Формула не пересчитывается. Нужна подтверждённая цена."
               : "Цена не подтверждена."
+            : undefined,
+          unknownPrice
+            ? priceCell?.formula != null
+              ? "formula_without_verified_value"
+              : "missing_source_fact"
             : undefined
         );
       }
@@ -295,7 +301,14 @@ export function extractSupplierOffice(files: readonly OfficeFile[]) {
     const { source, targets } = readOffice(file);
     if (documents.sources.some((saved) => saved.id === source.id)) throw invalid();
     documents.sources.push(source);
-    const record: RecordField = (location, field, value, status = "confirmed", reason) => {
+    const record: RecordField = (
+      location,
+      field,
+      value,
+      status = "confirmed",
+      reason,
+      reasonCode
+    ) => {
       if (value.length > 500 || documents.fields.length >= 300) throw limit();
       documents.fields.push({
         source_id: source.id,
@@ -303,6 +316,8 @@ export function extractSupplierOffice(files: readonly OfficeFile[]) {
         field,
         value,
         status,
+        kind: status === "confirmed" ? "literal" : "unconfirmed",
+        ...(reasonCode ? { reason_code: reasonCode } : {}),
         ...(reason ? { reason } : {})
       });
     };

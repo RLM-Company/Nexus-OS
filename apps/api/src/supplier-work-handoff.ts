@@ -12,6 +12,7 @@ import {
 import {
   ManagerWorkConflict,
   type DocumentLibraryStore,
+  type DocumentAnswerStore,
   type GeneralChatStore,
   type ManagerWorkStore,
   type ProjectStore
@@ -20,7 +21,9 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { parseSupplierWorkPart } from "./supplier-work-input.js";
 import { extractSupplierOffice } from "./supplier-office-input.js";
-import { readSupplierPdfEvidence } from "./supplier-pdf-evidence.js";
+import { applySupplierPdfConditions, readSupplierPdfEvidence } from "./supplier-pdf-evidence.js";
+
+import { attachSupplierDocumentRun } from "./supplier-document-run.js";
 
 function matchesAcceptedDocuments(
   selection: CreateSupplierWorkHandoff,
@@ -29,7 +32,24 @@ function matchesAcceptedDocuments(
   const sources = handoff.documents?.sources ?? [];
   const office = selection.office_documents ?? [];
   const pdf = selection.pdf_sources ?? [];
-  if (sources.length !== office.length + pdf.length) return false;
+  const directCount = office.length + pdf.length;
+  const analysis = handoff.documents?.analysis;
+  const run = selection.document_run;
+  if (Boolean(run) !== Boolean(analysis)) return false;
+  if (analysis && run) {
+    const savedManifest = sources
+      .slice(directCount)
+      .map(({ id, version, sha256 }) => [id, version, sha256]);
+    if (
+      savedManifest.length === 0 ||
+      analysis.id !== run.id ||
+      analysis.version !== run.version ||
+      analysis.sources_sha256 !== run.sources_sha256 ||
+      createHash("sha256").update(JSON.stringify(savedManifest)).digest("hex") !==
+        run.sources_sha256
+    )
+      return false;
+  } else if (sources.length !== directCount) return false;
   return (
     office.every((document, index) => {
       const bytes = Buffer.from(document.bytes, "base64");
@@ -62,6 +82,8 @@ export function registerSupplierWorkHandoff({
   projects,
   chats,
   library,
+  answers,
+  excludedDocuments,
   identityFor
 }: {
   app: FastifyInstance;
@@ -69,6 +91,8 @@ export function registerSupplierWorkHandoff({
   projects: ProjectStore;
   chats: GeneralChatStore;
   library?: DocumentLibraryStore;
+  answers?: DocumentAnswerStore;
+  excludedDocuments?: (projectId: string, ownerId: string) => readonly string[];
   identityFor: (request: FastifyRequest) => IdentityContext;
 }): void {
   app.post<{ Params: { projectId: string }; Body: CreateSupplierWorkHandoff }>(
@@ -128,7 +152,9 @@ export function registerSupplierWorkHandoff({
           throw cause;
         }
       }
-      const documentInput = Boolean(selection.office_documents || selection.pdf_sources);
+      const documentInput = Boolean(
+        selection.office_documents || selection.pdf_sources || selection.document_run
+      );
       let goal: string;
       let documents: SupplierWorkHandoff["documents"];
       const inputs: SupplierWorkHandoff["inputs"] = [];
@@ -161,7 +187,10 @@ export function registerSupplierWorkHandoff({
             requirements.push(...extracted.requirements);
             offers.push(...extracted.offers);
           }
+          const excluded = new Set(excludedDocuments?.(projectId, owner));
           if (selection.pdf_sources) {
+            if (selection.pdf_sources.some((source) => excluded.has(source.file_id)))
+              throw Error("SUPPLIER_DOCUMENT_NOT_FOUND");
             documents ??= { sources: [], fields: [] };
             offers = readSupplierPdfEvidence(
               library,
@@ -171,6 +200,19 @@ export function registerSupplierWorkHandoff({
               documents,
               offers
             );
+          }
+          if (selection.document_run) {
+            documents ??= { sources: [], fields: [] };
+            const conditions = attachSupplierDocumentRun({
+              library,
+              answers,
+              projectId,
+              ownerId: owner,
+              reference: selection.document_run,
+              excluded,
+              documents
+            });
+            offers = applySupplierPdfConditions(conditions, documents, offers);
           }
           if (documents) {
             if (JSON.stringify(documents, null, 2).length > 45_000)

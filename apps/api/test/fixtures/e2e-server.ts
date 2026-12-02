@@ -114,6 +114,23 @@ const provider = new MockProviderAdapter("slow_stream");
 const stream = provider.stream.bind(provider);
 MockProviderAdapter.prototype.stream = async function* (request, signal) {
   const prompt = [...request.messages].reverse().find((message) => message.role === "user");
+  if (prompt?.content.includes("BIZ-013 сохранённые условия доставки")) {
+    const input = prompt.content;
+    const saved = /«[^»]+» \[S\d+\]/u.exec(input)?.[0];
+    const chunk = /\[(S\d+)\] [^\n]+\n([\s\S]+)/u.exec(input);
+    const quote = chunk?.[2]?.split("\n").find((line) => /включая доставку/iu.test(line));
+    if (saved || (quote && chunk)) {
+      yield { type: "text.delta", delta: saved ?? `«${quote!.trim()}» [${chunk![1]}]` };
+      yield {
+        type: "response.completed",
+        provider: this.id,
+        model: this.modelId,
+        finishReason: "stop",
+        usage: { inputTokens: 40, outputTokens: 12 }
+      };
+      return;
+    }
+  }
   if (prompt?.content.startsWith("B5 ")) {
     const input = prompt.content;
     if (input.startsWith("B5 ожидание")) {

@@ -3,6 +3,7 @@ import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
 import {
   ManagerWorkConflict,
   type ManagerWorkStore,
+  type DocumentLibraryStore,
   type ProjectMembershipStore
 } from "@cosmora/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -17,11 +18,15 @@ export function registerSupplierWorkDelivery({
   app,
   store,
   membership,
+  library,
+  excludedDocuments,
   identityFor
 }: {
   app: FastifyInstance;
   store: ManagerWorkStore;
   membership?: ProjectMembershipStore;
+  library?: DocumentLibraryStore;
+  excludedDocuments?: (projectId: string, ownerId: string) => readonly string[];
   identityFor: (request: FastifyRequest) => IdentityContext;
 }): void {
   const base = "/api/v1/projects/:projectId/work/:id/supplier-delivery";
@@ -72,13 +77,28 @@ export function registerSupplierWorkDelivery({
         files.some((file) => store.file(work.id, access.ownerId, file.name) === null)
       )
         throw new ManagerWorkConflict("ARTIFACT_INTEGRITY_MISMATCH");
+      const proof = JSON.parse(evidence) as SupplierWorkEvidence;
+      const excluded = new Set(excludedDocuments?.(work.project_id, access.ownerId));
+      const unavailable =
+        proof.documents?.analysis &&
+        proof.documents.sources.some((source) => {
+          if (!source.coverage) return false;
+          if (excluded.has(source.id)) return true;
+          const file = library?.get(work.project_id, access.ownerId, source.id);
+          return file?.status !== "ready" || file.updated_at !== source.version;
+        });
       return {
         version: work.version,
         materials_version:
           work.supplier_handoff?.materials_version ?? work.materials?.version ?? null,
         can_accept: access.role !== "viewer",
         accepted_at: work.result_accepted_at ?? null,
-        evidence: JSON.parse(evidence) as SupplierWorkEvidence,
+        evidence: proof,
+        ...(proof.documents?.analysis
+          ? {
+              source_recheck: unavailable ? "unavailable" : "available"
+            }
+          : {}),
         files: files.map(({ name, version, sha256 }) => ({ name, version, sha256 }))
       };
     })
