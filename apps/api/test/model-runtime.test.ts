@@ -62,19 +62,47 @@ const externalConfig = () =>
 
 describe("buildModelRuntime", () => {
   it.each([
-    ["cheapvibecode", "https://ru.cheapvibecode.ru/v1", "hy4", true],
-    ["other", "https://ru.cheapvibecode.ru/v1", "hy4", false],
-    ["cheapvibecode", "https://other.example/v1", "hy4", false],
-    ["cheapvibecode", "https://ru.cheapvibecode.ru/v1", "another-model", false]
+    ["cheapvibecode", "https://ru.cheapvibecode.ru/v1", "hy4", true, "hy4-free"],
+    ["other", "https://ru.cheapvibecode.ru/v1", "hy4", false, "hy4-free"],
+    ["cheapvibecode", "https://other.example/v1", "hy4", false, "hy4-free"],
+    ["cheapvibecode", "https://ru.cheapvibecode.ru/v1", "another-model", false, "hy4-free"],
+    [
+      "cheapvibecode",
+      "https://ru.cheapvibecode.ru/v1",
+      "nemotron-3.5-super-vl",
+      true,
+      "nvidia/nemotron-3.5-super-vl:free"
+    ],
+    [
+      "other",
+      "https://ru.cheapvibecode.ru/v1",
+      "nemotron-3.5-super-vl",
+      false,
+      "nvidia/nemotron-3.5-super-vl:free"
+    ],
+    [
+      "cheapvibecode",
+      "https://other.example/v1",
+      "nemotron-3.5-super-vl",
+      false,
+      "nvidia/nemotron-3.5-super-vl:free"
+    ],
+    [
+      "cheapvibecode",
+      "https://ru.cheapvibecode.ru/v1",
+      "hy4",
+      false,
+      "nvidia/nemotron-3.5-super-vl:free"
+    ]
   ] as const)(
-    "scopes the reviewed Hy4 response alias to %s / %s / %s",
-    async (provider, url, model, allowed) => {
+    "scopes the reviewed response alias to %s / %s / %s",
+    async (provider, url, model, allowed, responseModel) => {
       vi.stubGlobal(
         "fetch",
         vi.fn(() =>
           Promise.resolve(
             new Response(
-              `data: ${JSON.stringify({ model: "hy4-free", choices: [{ index: 0, delta: { content: "OK" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } })}\n\ndata: [DONE]\n\n`,
+              `data: ${JSON.stringify({ model: responseModel, choices: [{ index: 0, delta: { content: "OK" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } })}\n\ndata: [DONE]\n\n`,
               { headers: { "content-type": "text/event-stream" } }
             )
           )
@@ -107,8 +135,8 @@ describe("buildModelRuntime", () => {
         if (allowed)
           expect((await run()).at(-1)).toMatchObject({
             type: "response.completed",
-            model: "hy4-free",
-            route: { model_id: "hy4" }
+            model: responseModel,
+            route: { model_id: model }
           });
         else
           await expect(run()).rejects.toMatchObject({ code: "PROVIDER_ERROR", retryable: false });
