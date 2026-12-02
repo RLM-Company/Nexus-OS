@@ -16,6 +16,7 @@ export type MeetingTurn = {
   capability: MeetingCapability;
   text: string;
   at: string;
+  recording?: { job_id: string; sha256: string };
 };
 export type MeetingTask = {
   from: string;
