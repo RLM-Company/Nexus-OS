@@ -42,6 +42,14 @@ test("reviews a connection action in Work and disables an obsolete confirmation 
       ? route.fulfill({ json: { source, content: "exact fixture bytes", bytes: 19 } })
       : route.fulfill({ status: 409, json: { error: "DRIVE_AUTH_REQUIRED" } });
   });
+  await page.route("**" + path + "/work", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = route.request().postDataJSON() as { drive_source?: { id: string } };
+    if (!body.drive_source) return route.fallback();
+    expect(body.drive_source.id).toBe(sources[0]!.id);
+    expect(driveConnected).toBe(false);
+    return route.fulfill({ status: 409, json: { error: "DRIVE_AUTH_REQUIRED" } });
+  });
   await page.route("**" + path + "/integrations/services", (route) =>
     route.fulfill({
       json: { stopped: false, services: [{ id: "gmail", account: { write_enabled: true } }] }
@@ -122,7 +130,13 @@ test("reviews a connection action in Work and disables an obsolete confirmation 
   await expect(snapshot).toHaveCount(0);
   await expect(create).toBeDisabled();
   await versions.selectOption(sources[0]!.id);
+  await openSnapshot.click();
+  await expect(create).toBeEnabled();
   driveConnected = false;
+  await create.click();
+  await expect(work.getByRole("alert")).toContainText("Доступ к Google Drive отозван");
+  await expect(snapshot).toHaveCount(0);
+  await expect(create).toBeDisabled();
   await openSnapshot.click();
   await expect(work.getByRole("alert")).toContainText("Доступ к Google Drive отозван");
   await expect(create).toBeDisabled();

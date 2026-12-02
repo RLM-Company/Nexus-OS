@@ -836,6 +836,45 @@ describe("complete Drive snapshots and restore", () => {
 
       const selected = (await loadSources()).files.find(({ name }) => name === "report.html")!;
       const archive = await save({ chat_ids: [], file_ids: [selected.id], include_results: false });
+      const secondSource = projects.createProject(
+        "Second source project",
+        randomUUID(),
+        owner
+      ).project;
+      const secondWork = "other-source-work";
+      db.sqlite
+        .prepare(
+          `INSERT INTO manager_work(id,project_id,owner_id,client_request_id,version,state_json)
+           VALUES(?,?,?,'other-source',1,?)`
+        )
+        .run(secondWork, secondSource.id, owner, JSON.stringify({ status: "completed" }));
+      const latestText = "Revision 2 · 65 ₽";
+      const otherText = "Other project · 500 ₽";
+      db.sqlite
+        .prepare(
+          "UPDATE work_artifact_versions SET version=2,content=?,sha256=?,bytes=? WHERE id='artifact'"
+        )
+        .run(latestText, snapshotHash(Buffer.from(latestText)), Buffer.byteLength(latestText));
+      db.sqlite
+        .prepare(
+          `INSERT INTO work_artifact_versions(id,project_id,work_id,name,version,content,sha256,bytes,published,created_at)
+           VALUES('artifact-other',?,?,'report.html',1,?,?,?,1,?)`
+        )
+        .run(
+          secondSource.id,
+          secondWork,
+          otherText,
+          snapshotHash(Buffer.from(otherText)),
+          Buffer.byteLength(otherText),
+          new Date().toISOString()
+        );
+      const files = (await loadSources()).files.filter(({ name }) => name === "report.html");
+      expect(files).toHaveLength(2);
+      const later = await save({
+        chat_ids: [],
+        file_ids: files.map(({ id }) => id),
+        include_results: false
+      });
       const before = google.urls.length;
       const forbidden = await foreignApp.inject({
         method: "POST",
@@ -855,17 +894,21 @@ describe("complete Drive snapshots and restore", () => {
       });
       expect(restored.statusCode).toBe(200);
       const result = restored.json<{ id: string; files: { id: string }[] }>();
+      const laterReview = await preview(later.id);
+      const restoredLater = await post(`/backups/${later.id}/restore`, {
+        token: laterReview.token,
+        operation_id: randomUUID()
+      });
+      expect(restoredLater.statusCode, restoredLater.body).toBe(200);
       const fileId = result.files[0]!.id;
-      expect((await get("/restored-files")).json()).toMatchObject({
-        items: [
-          {
-            id: fileId,
-            restore_id: result.id,
-            name: selected.name,
-            source_project: selected.project,
-            source_version: selected.version
-          }
-        ]
+      const restoredFiles = (await get("/restored-files")).json<{ items: { id: string }[] }>();
+      expect(restoredFiles.items).toHaveLength(3);
+      expect(restoredFiles.items.find(({ id }) => id === fileId)).toMatchObject({
+        id: fileId,
+        restore_id: result.id,
+        name: selected.name,
+        source_project: selected.project,
+        source_version: selected.version
       });
       const download = await get(`/restored-files/${fileId}`);
       expect(snapshotHash(download.rawPayload)).toBe(selected.sha256);
@@ -980,7 +1023,20 @@ describe("complete Drive snapshots and restore", () => {
         emergencyStopStore: emergency,
         accountStore: account,
         modelGateway: gateway,
-        manager
+        manager,
+        identityResolver: {
+          resolve: (request) =>
+            Promise.resolve(
+              request.headers["x-fixture-account"] === "other"
+                ? {
+                    ...LOCAL_DEVELOPMENT_IDENTITY,
+                    owner_id: "other-owner",
+                    actor_id: "other-owner",
+                    session_id: "other-session"
+                  }
+                : LOCAL_DEVELOPMENT_IDENTITY
+            )
+        }
       });
       try {
         const path = `/api/v1/projects/${destination.id}`;
@@ -994,14 +1050,25 @@ describe("complete Drive snapshots and restore", () => {
         const accepted = chat.json<{ run_id: string; stream_url: string }>();
         const catalog = await consumer.inject({ url: path + "/work/drive-materials" });
         expect(catalog.statusCode, catalog.body).toBe(200);
-        const [source] = catalog.json<{
+        const candidates = catalog.json<{
           items: {
             id: string;
+            name: string;
+            source_project: string;
             connection_id: string;
             source_version: number;
             sha256: string;
           }[];
         }>().items;
+        expect(candidates.map(({ name }) => name)).toEqual(Array(3).fill("report.html"));
+        const source = candidates.find(({ id }) => id === fileId);
+        const chosenV2 = candidates.find(
+          ({ source_project, source_version }) =>
+            source_project === "Original project" && source_version === 2
+        )!;
+        const chosenOtherProject = candidates.find(
+          ({ source_project }) => source_project === "Second source project"
+        )!;
         expect(source).toMatchObject({
           id: fileId,
           source_version: selected.version,
@@ -1040,6 +1107,23 @@ describe("complete Drive snapshots and restore", () => {
           content: download.body,
           bytes: download.rawPayload.length
         });
+        const exactRef = ({
+          id,
+          connection_id,
+          source_version,
+          sha256
+        }: NonNullable<typeof source>) => ({ id, connection_id, source_version, sha256 });
+        for (const [candidate, expected] of [
+          [chosenV2, latestText],
+          [chosenOtherProject, otherText]
+        ] as const) {
+          expect((await send(previewPath, exactRef(candidate))).json()).toEqual({
+            source: candidate,
+            content: expected,
+            bytes: Buffer.byteLength(expected)
+          });
+          expect(candidate.sha256).toBe(snapshotHash(Buffer.from(expected)));
+        }
         expect(selectedSnapshot.headers["cache-control"]).toBe("private, no-store");
         expect(
           (await send(previewPath, { ...input.drive_source, source_version: source_version + 1 }))
@@ -1102,6 +1186,14 @@ describe("complete Drive snapshots and restore", () => {
         expect(ready.status, loaded.body).toBe("completed");
         expect(ready.materials?.drive_source).toMatchObject(source!);
 
+        const finalResult = await send("/work/" + id + "/result/accept", {
+          expected_version: ready.version
+        });
+        expect(finalResult.statusCode, finalResult.body).toBe(200);
+        const acceptedWork = finalResult.json<ManagerWork>();
+        expect(acceptedWork.result_accepted_at).toBeTruthy();
+        expect(acceptedWork.materials?.drive_source).toMatchObject(source!);
+
         const gmail = "/integrations/accounts/gmail";
         const consent = (await send(gmail + "/connect", { access: "write" })).json<{
           state: string;
@@ -1120,7 +1212,7 @@ describe("complete Drive snapshots and restore", () => {
             })
           ).statusCode
         ).toBe(200);
-        const binding = { id, version: ready.version };
+        const binding = { id, version: acceptedWork.version };
         const proposed = await send(gmail + "/writes/preview", {
           request_id: randomUUID(),
           arguments: { target_id: "fixture_mail", value: true, work_result: binding }
@@ -1176,7 +1268,76 @@ describe("complete Drive snapshots and restore", () => {
         const refused = await send("/work", { ...input, client_request_id: randomUUID() });
         expect(refused.json()).toEqual({ error: "DRIVE_AUTH_REQUIRED" });
         expect((await send("/work", input)).json()).toMatchObject({ id });
+        expect((await send(previewPath, exactRef(chosenV2))).json()).toEqual({
+          error: "DRIVE_AUTH_REQUIRED"
+        });
+        expect((await consumer.inject({ url: path + "/work/" + id })).json()).toEqual(acceptedWork);
+        const foreignWork = await consumer.inject({
+          url: path + "/work/" + id,
+          headers: { "x-fixture-account": "other" }
+        });
+        expect(foreignWork.statusCode).toBe(404);
+        expect(foreignWork.json()).toEqual({ error: "WORK_NOT_FOUND" });
         expect(google.urls).toHaveLength(afterRevoke);
+        const { state: nextState, proof: nextProof } = (await post("/connect")).json<{
+          state: string;
+          proof: string;
+        }>();
+        const reconnected = await post("/finish", {
+          state: nextState,
+          proof: nextProof,
+          code: "owner-code"
+        });
+        expect(reconnected.statusCode, reconnected.body).toBe(200);
+        const afterReconnect = google.urls.length;
+        expect((await send(previewPath, input.drive_source)).json()).toEqual({
+          error: "DRIVE_CONNECTION_CHANGED"
+        });
+        expect((await send("/work", { ...input, client_request_id: randomUUID() })).json()).toEqual(
+          {
+            error: "DRIVE_CONNECTION_CHANGED"
+          }
+        );
+        expect(google.urls).toHaveLength(afterReconnect);
+        expect((await consumer.inject({ url: path + "/work/" + id })).json()).toEqual(acceptedWork);
+        const nextSource = files.find(({ project }) => project === "Original project")!;
+        const nextArchive = await save({
+          chat_ids: [],
+          file_ids: [nextSource.id],
+          include_results: false
+        });
+        const nextPreview = await preview(nextArchive.id);
+        expect(
+          (
+            await post(`/backups/${nextArchive.id}/restore`, {
+              token: nextPreview.token,
+              operation_id: randomUUID()
+            })
+          ).statusCode
+        ).toBe(200);
+        const listed = (await consumer.inject({ url: path + "/work/drive-materials" })).json<{
+          items: NonNullable<typeof source>[];
+        }>().items;
+        expect(listed).toHaveLength(1);
+        const listedRef = exactRef(listed[0]!);
+        expect(listedRef.connection_id).not.toBe(input.drive_source.connection_id);
+        expect(listedRef.source_version).toBe(2);
+
+        expect((await post("/disconnect")).statusCode).toBe(200);
+        const afterListRevoke = google.urls.length;
+        expect((await send(previewPath, listedRef)).json()).toEqual({
+          error: "DRIVE_AUTH_REQUIRED"
+        });
+        expect(
+          (
+            await send("/work", {
+              ...input,
+              drive_source: listedRef,
+              client_request_id: randomUUID()
+            })
+          ).json()
+        ).toEqual({ error: "DRIVE_AUTH_REQUIRED" });
+        expect(google.urls).toHaveLength(afterListRevoke);
       } finally {
         await coordinator.stop();
         await consumer.close();

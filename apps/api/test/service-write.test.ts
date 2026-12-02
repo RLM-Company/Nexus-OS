@@ -670,7 +670,7 @@ it.each(["gmail", "google-calendar"] as const)(
     });
     const once = f.counts();
     await f.restart();
-    const rejected = (await f.action(reviewed)).json();
+    const rejected = (await f.action(reviewed)).json<WriteReceipt>();
     expect(rejected).toMatchObject({
       operation_id: reviewed.operation_id,
       status: "rejected",

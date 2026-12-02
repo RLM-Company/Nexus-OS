@@ -357,6 +357,7 @@ export function ManagerWorkPanel({
     setDrivePreviewLoading(true);
     setDrivePreview(undefined);
     setDriveError("");
+    setError("");
     try {
       const snapshot = await json<{ content: string; bytes: number }>(
         base + "/drive-materials/preview",
@@ -645,6 +646,16 @@ export function ManagerWorkPanel({
         if (epoch === mutationEpoch.current)
           setError("Ответ на команду потерян. Проверьте историю задачи перед повтором.");
         return;
+      }
+      if (
+        !action &&
+        driveSource &&
+        cause instanceof WorkHttpError &&
+        (cause.status === 404 || cause.status === 409)
+      ) {
+        pending.current = null;
+        savePendingWork(pendingKey, null);
+        setDrivePreview(undefined);
       }
       if (epoch === mutationEpoch.current)
         setError(
