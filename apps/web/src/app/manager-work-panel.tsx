@@ -4,6 +4,7 @@ import { AcceptedSkillView } from "./accepted-skill-view";
 import { CodeFiles } from "./ui/code-files";
 
 import Link from "next/link";
+import { ResearchWorkEvidence } from "./research-workspace/research-work-snapshot";
 import { WorkResultSources } from "./work-result-sources";
 import { WorkServiceActions } from "./service-write-journal";
 import { SupplierWorkResult } from "./supplier-work-result";
@@ -1173,6 +1174,7 @@ export function ManagerWorkPanel({
                 submit={(answer) => answerSupplierQuestion(work, answer)}
               />
             )}
+          <ResearchWorkEvidence attachments={work.materials?.attachments} />
           {workIsSupplier ? (
             <SupplierWorkResult
               projectId={projectId}

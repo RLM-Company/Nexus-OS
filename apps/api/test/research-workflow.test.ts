@@ -122,16 +122,25 @@ describe("research v1, source-grounded workflow", () => {
     await expect(
       mixed.read("https://example.org/something", new AbortController().signal)
     ).rejects.toMatchObject({ code: "NETWORK_DENIED" });
+    const requests: string[] = [];
     const redirected = new ResearchPageReader({
       resolver,
-      transport: async (url) =>
-        url.pathname === "/robots.txt"
+      transport: async (url) => {
+        requests.push(url.href);
+        return url.pathname === "/robots.txt"
           ? { status: 404, contentType: "", body: "" }
-          : { status: 302, contentType: "text/html", body: "go elsewhere" }
+          : {
+              status: 302,
+              contentType: "text/html",
+              body: "Redirect to http://127.0.0.1/test-only",
+              location: "http://127.0.0.1/test-only"
+            };
+      }
     });
     await expect(
       redirected.read("https://example.org/redirect", new AbortController().signal)
     ).rejects.toBeInstanceOf(ResearchNetworkError);
+    expect(requests).toEqual(["https://example.org/robots.txt", "https://example.org/redirect"]);
   });
   it("retains mirror URLs without counting identical extracted text as independent evidence", async () => {
     const repository = store();

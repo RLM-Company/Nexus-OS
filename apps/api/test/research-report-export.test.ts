@@ -212,8 +212,9 @@ describe("saved research report snapshots", () => {
       const html = await app.inject({ method: "GET", url: path.replace(/md$/, "html") });
       expect(html.statusCode).toBe(200);
       expect(html.body).toContain(
-        "<strong>S1:E2</strong></p><blockquote>Точная цитата\nВторая строка"
+        '<strong>S1:E2</strong></p><blockquote id="excerpt-S1-E2">Точная цитата\nВторая строка'
       );
+      expect(html.body).toContain('href="#excerpt-S1-E2"');
       const etag = `"${createHash("sha256").update(result.body).digest("hex")}"`;
       expect(result.headers.etag).toBe(etag);
       expect(result.headers["cache-control"]).toBe("private, no-store");

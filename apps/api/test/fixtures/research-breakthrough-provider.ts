@@ -6,6 +6,8 @@ const first = "Закупка Orion: архив устанавливает це�
 const second = "Закупка Orion: архив устанавливает цену 65 рублей за штуку с 10 декабря.";
 const independent =
   "Закупка Orion: независимый журнал наблюдений подтверждает 50 рублей за штуку с 1 декабря.";
+const revisedRegister =
+  "Закупка Orion: независимый журнал наблюдений указывает 72 рубля за штуку с 10 декабря.";
 const conflicting = "Закупка Orion: обзор указывает 5000 рублей за штуку с 10 декабря.";
 const delivery = "Закупка Orion: доставка учитывается отдельно и занимает 4 рабочих дня.";
 const hits = [
@@ -42,10 +44,11 @@ export function orionRead(url: string) {
   if (!url.startsWith(origin)) return;
   switch (url.slice(origin.length)) {
     case "archive":
-    case "mirror":
       return Promise.resolve(revised ? second : first);
+    case "mirror":
+      return Promise.resolve(first);
     case "register":
-      return Promise.resolve(independent);
+      return Promise.resolve(revised ? revisedRegister : independent);
     case "conflict":
       return revised
         ? Promise.reject(new ResearchNetworkError("HTTP_404"))
@@ -69,6 +72,7 @@ export function orionAnswer(content: string): ResearchAnswer | undefined {
     return { source_id: evidence.source_id, excerpt_id: evidence.excerpt_id };
   };
   const latest = request.excerpts?.some(({ excerpt }) => excerpt === second);
+  const registerAvailable = request.excerpts?.some(({ excerpt }) => excerpt === revisedRegister);
   return {
     summary: [
       latest
@@ -79,10 +83,23 @@ export function orionAnswer(content: string): ResearchAnswer | undefined {
         : {
             text: "Архив и независимый журнал указывают 50 рублей за штуку с 1 декабря.",
             citations: [cite(first), cite(independent)]
+          },
+      latest
+        ? {
+            text: "Доставка занимает 4 рабочих дня и учитывается отдельно.",
+            citations: [cite(delivery)]
           }
+        : { text: "Обзор публикует цену 5000 рублей.", citations: [cite(conflicting)] }
     ],
     disagreements: latest
-      ? []
+      ? registerAvailable
+        ? [
+            {
+              text: "Архив и независимый журнал расходятся по цене с 10 декабря: 65 и 72 рубля. Текущая цена не установлена.",
+              citations: [cite(second), cite(revisedRegister)]
+            }
+          ]
+        : []
       : [
           {
             text: "Обзор указывает 5000 рублей за штуку с 10 декабря.",
@@ -91,7 +108,7 @@ export function orionAnswer(content: string): ResearchAnswer | undefined {
         ],
     gaps: [
       latest
-        ? "Независимый журнал подтверждает только цену с 1 декабря. Актуальную цену независимо сверить пока нельзя."
+        ? "Без дополнительных свидетельств нельзя определить, какая цена действует."
         : "Из выдержек нельзя установить, сопоставимы ли условия обзора и архива."
     ]
   };

@@ -198,10 +198,15 @@ export class ResearchCoordinator {
       } else cb(run);
     });
   }
-  private reusableSource(run: ResearchRun, url: string): ResearchSource | undefined {
-    if (!run.reuse_parent_evidence || !run.parent_run_id) return;
+  private parentReport(run: ResearchRun): ResearchRun | undefined {
+    if (!run.parent_run_id) return;
     const parent = this.store.get(run.parent_run_id, run.owner_id);
-    if (parent?.project_id !== run.project_id || parent.status !== "completed") return;
+    if (parent?.project_id === run.project_id && parent.status === "completed") return parent;
+  }
+  private reusableSource(run: ResearchRun, url: string): ResearchSource | undefined {
+    if (!run.reuse_parent_evidence) return;
+    const parent = this.parentReport(run);
+    if (!parent) return;
     const saved = parent.sources.find((source) => source.url === url && source.status === "read");
     if (!saved?.content_digest) return;
     const oldNumbers = new Set(parent.question.match(/\p{N}+/gu) ?? []);
@@ -209,7 +214,7 @@ export class ResearchCoordinator {
       (value) => !oldNumbers.has(value)
     );
     const passages = researchPassages(saved.passages.join("\n"), run.question).filter((quote) => {
-      const numbers = quote.match(/\p{N}+/gu) ?? [];
+      const numbers: string[] = quote.match(/\p{N}+/gu) ?? [];
       return addedNumbers.every((value) => numbers.includes(value));
     });
     if (!passages.length) return;
@@ -237,6 +242,7 @@ export class ResearchCoordinator {
         const excluded = this.excludedSourceIds(run);
         run = this.activeUpdate(id, owner, ["searching"], (state) => {
           state.discovery_count = result.result_count ?? result.items.length;
+          if (excluded.size) state.excluded_source_ids = [...excluded].sort();
           state.candidates = deduplicateCandidates(result.items).filter(
             ({ url }) => !excluded.has(createHash("sha256").update(url).digest("hex"))
           );
@@ -273,6 +279,9 @@ export class ResearchCoordinator {
       const sourceId = createHash("sha256").update(candidate.url).digest("hex");
       if (this.excludedSourceIds(run).has(sourceId)) {
         run = this.activeUpdate(id, owner, ["reading"], (state) => {
+          state.excluded_source_ids = [
+            ...new Set([...(state.excluded_source_ids ?? []), sourceId])
+          ];
           state.next_index++;
         });
         if (run?.status !== "reading") return;
@@ -309,6 +318,7 @@ export class ResearchCoordinator {
       let passages: string[] = [];
       let contentDigest: string | undefined;
       let duplicateOf: string | undefined;
+      let duplicateInParent: ResearchSource["duplicate_in_parent"];
       let failureReason: ResearchSource["failure_reason"];
       try {
         const text = await this.reader.read(candidate.url, timed);
@@ -318,10 +328,24 @@ export class ResearchCoordinator {
         const originalIndex = run.sources.findIndex(
           (source) => source.status === "read" && source.content_digest === digest
         );
+        const parent = this.parentReport(run);
+        const historical = parent?.sources.find(
+          (source) =>
+            source.url === candidate.url &&
+            source.status === "duplicate" &&
+            source.content_digest === digest
+        );
         if (originalIndex >= 0) {
           status = "duplicate";
           contentDigest = digest;
           duplicateOf = `S${originalIndex + 1}`;
+        } else if (parent && (historical?.duplicate_of || historical?.duplicate_in_parent)) {
+          status = "duplicate";
+          contentDigest = digest;
+          duplicateInParent = historical.duplicate_in_parent ?? {
+            run_id: parent.id,
+            source_id: historical.duplicate_of!
+          };
         } else {
           passages = researchPassages(text, run.question);
           if (passages.length) {
@@ -367,7 +391,8 @@ export class ResearchCoordinator {
           checked_at: new Date().toISOString(),
           ...(contentDigest ? { content_digest: contentDigest } : {}),
           ...(failureReason ? { failure_reason: failureReason } : {}),
-          ...(duplicateOf ? { duplicate_of: duplicateOf } : {})
+          ...(duplicateOf ? { duplicate_of: duplicateOf } : {}),
+          ...(duplicateInParent ? { duplicate_in_parent: duplicateInParent } : {})
         });
         state.next_index++;
       });
@@ -432,6 +457,7 @@ export class ResearchCoordinator {
       if (timed.aborted) return;
       this.activeUpdate(id, owner, ["synthesizing"], (state) => {
         if (state.model?.run_id !== modelRunId) return;
+        if (excluded.size) state.excluded_source_ids = [...excluded].sort();
         state.answer = result.answer;
         // Attach receipts to the user-visible run at the same moment as the
         // answer. No join is required downstream; unverified citations yield
