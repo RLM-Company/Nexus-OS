@@ -52,7 +52,8 @@ describe("project folder scenario (slice E)", () => {
       ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
       headers: body === undefined ? {} : { "content-type": "application/json" }
     });
-  const projectId = () => projects.createProject("Папка", crypto.randomUUID()).project.id;
+  const projectId = () =>
+    projects.createEmptyProject(crypto.randomUUID(), "Папка", LOCAL_OWNER_ID).id;
 
   it("create project -> create chat in it -> transfer -> retry -> reload -> isolation", async () => {
     const pA = projectId();
@@ -119,6 +120,8 @@ describe("project folder scenario (slice E)", () => {
     });
     expect(second.statusCode).toBe(201);
     const secondId = second.json<{ chat: { id: string } }>().chat.id;
+    // Настройки памяти изменяются только когда нет активного запроса владельца.
+    store.cancelRun(second.json<{ run: { id: string } }>().run.id, LOCAL_OWNER_ID);
     const allowedSource = await call("PUT", `/api/v1/memory/targets/chat/${secondId}/settings`, {
       expected_version: 0,
       enabled: true,
@@ -128,7 +131,12 @@ describe("project folder scenario (slice E)", () => {
     });
     expect(allowedSource.statusCode).toBe(200);
     // Запуск ответа, чтобы buildRequest собрал проектный контекст.
-    const run = second.json<{ run?: { id?: string }; stream_url?: string }>();
+    const followUp = await call("POST", `/api/v1/chats/${secondId}/messages`, {
+      content: "Сделай отчёт с учётом договорённостей",
+      client_message_id: crypto.randomUUID()
+    });
+    expect(followUp.statusCode).toBe(201);
+    const run = followUp.json<{ run?: { id?: string }; stream_url?: string }>();
     if (run.stream_url) await call("GET", run.stream_url);
     const userText = requests
       .flatMap((r) => r.messages)
