@@ -24,6 +24,13 @@ const media = mkdtempSync(join(tmpdir(), "nexus-e2e-media-"));
 process.on("exit", () => rmSync(media, { recursive: true, force: true }));
 process.env.KOSMORA_MEDIA_DIR = media;
 process.env.KOSMORA_MEDIA_PAID_ENABLED = "false";
+if (process.env.KOSMORA_STUDIO_HTTP_IMAGE_FIXTURE === "1") {
+  const { installStudioImageTransport } = await import("./studio-image-transport.js");
+  installStudioImageTransport();
+  delete process.env.KOSMORA_MEDIA_BASE_URL;
+  process.env.KOSMORA_MEDIA_OPENAI_API_KEY = "local-image-transport-fixture";
+  process.env.KOSMORA_MEDIA_PAID_ENABLED = "true";
+}
 process.env.MODEL_PROVIDER = "mock";
 process.env.MODEL_PROVIDER_ID = "mock";
 process.env.MODEL_NAME = "manager";

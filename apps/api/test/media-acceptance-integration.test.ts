@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/require-await -- Async deterministic media and budget fixtures. */
 import { createHash } from "node:crypto";
+import { crc32 } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -424,6 +425,46 @@ describe("reviewed Gemini media integration", () => {
     if (out) {
       mkdirSync(out, { recursive: true });
       writeFileSync(join(out, "synthetic-speech.wav"), wave);
+    }
+  });
+
+  it("refuses a provider PNG with a valid envelope and broken compressed pixels without replaying the paid request", async () => {
+    const corrupt = Buffer.from(png);
+    const start = corrupt.indexOf("IDAT");
+    const end = start + 4 + corrupt.readUInt32BE(start - 4);
+    corrupt[start + 4] = 0;
+    corrupt.writeUInt32BE(crc32(corrupt.subarray(start, end)), end);
+    const transport = vi.fn<typeof fetch>(async () =>
+      Response.json({ data: [{ b64_json: corrupt.toString("base64") }] })
+    );
+    const service = create({ adapter: new OpenAIMediaAdapter("fixture-only", transport) });
+    const app = Fastify();
+    registerMediaRoutes(app, service, () => ({ owner_id: "alice" }) as never);
+    const submit = () =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/media/images",
+        headers: { "x-kosmora-media-consent": "explicit" },
+        payload: {
+          prompt: "изображение",
+          explicit_paid_consent: true,
+          client_request_id: "broken-pixels"
+        }
+      });
+    try {
+      const first = await submit();
+      expect(first.statusCode).toBe(202);
+      const { id } = first.json<{ id: string }>();
+      expect(await settle(service, id)).toMatchObject({
+        status: "failed",
+        error_code: "corrupt_response",
+        asset: null
+      });
+      expect((await app.inject(`/api/v1/media/assets/${id}`)).statusCode).toBe(404);
+      expect((await submit()).json()).toMatchObject({ id });
+      expect(transport).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close();
     }
   });
 
