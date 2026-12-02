@@ -9,7 +9,9 @@ import {
   readSupplierOfficeFile,
   saveSupplierOfficeDraft,
   SUPPLIER_OFFICE_FILE_LIMIT,
+  supplierAttemptReceipt,
   supplierFileHash,
+  type SupplierAttemptReceipt,
   type SupplierOfficeDraft
 } from "./supplier-office-draft";
 import { SupplierPdfPicker, type SupplierPdfSelection } from "./supplier-pdf-selection";
@@ -22,7 +24,7 @@ type Materials = {
 };
 type Source = { id: string; content: string; attachments?: ChatAttachment[] };
 type ProjectChoice = { id: string; title: string };
-type Attempt = { signature: string; id: string };
+type Attempt = { signature: string; id: string; materialsHash: string; previous?: string };
 type PdfDraft = { projectId: string; files: SupplierPdfSelection[] };
 type DocumentRun = NonNullable<CreateSupplierWorkHandoff["document_run"]> & {
   question: string;
@@ -37,7 +39,8 @@ type StoredHandoff = {
   documentRun?: DocumentRunDraft | null;
 };
 
-function savedHandoff(key: string): StoredHandoff {
+function savedHandoff(key: string | null): StoredHandoff {
+  if (!key) return {};
   try {
     const raw = sessionStorage.getItem(key);
     return raw ? ((JSON.parse(raw) as StoredHandoff | null) ?? {}) : {};
@@ -46,15 +49,43 @@ function savedHandoff(key: string): StoredHandoff {
   }
 }
 
-function attemptedVersion(attempt: Attempt | null): number | undefined {
-  if (!attempt) return;
+const hashText = (value: string) => supplierFileHash(new TextEncoder().encode(value));
+const attemptKey = (scope: string | null, signature: string) =>
+  hashText(JSON.stringify(["supplier-handoff:v2", scope, signature]));
+const materialsHash = (instructions: string, attachments: ChatTextAttachment[]) =>
+  hashText(JSON.stringify([instructions, attachments]));
+async function proposedProjectId(scope: string | null, chatId: string, messageId: string) {
+  const hash = await hashText(JSON.stringify(["supplier-project", scope, chatId, messageId]));
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
+
+function changedMaterialFiles(previous: Materials, current: Materials) {
+  const before = new Map(previous.attachments.map((file) => [file.name, file]));
+  const after = new Map(current.attachments.map((file) => [file.name, file]));
+  return Array.from(new Set([...before.keys(), ...after.keys()])).filter((name) => {
+    const prior = before.get(name);
+    const next = after.get(name);
+    return prior?.content !== next?.content || prior?.source_type !== next?.source_type;
+  });
+}
+
+function attemptedSelection(attempt: Attempt | null) {
+  if (!attempt) return null;
   try {
-    const [, selection] = JSON.parse(attempt.signature) as [unknown, { materials_version: number }];
-    if (Number.isSafeInteger(selection.materials_version) && selection.materials_version >= 0)
-      return selection.materials_version;
+    const [projectId, selection] = JSON.parse(attempt.signature) as [
+      string,
+      { materials_version: number }
+    ];
+    if (
+      typeof projectId === "string" &&
+      Number.isSafeInteger(selection.materials_version) &&
+      selection.materials_version >= 0
+    )
+      return { projectId, version: selection.materials_version };
   } catch {
     // An unreadable attempt cannot identify the earlier version.
   }
+  return null;
 }
 
 export function supplierWorkUrl(projectId: string, workId: string): string {
@@ -107,6 +138,7 @@ export function SupplierWorkHandoff({
   projects,
   restrictedProjectId,
   ownerScope,
+  navigationStamp,
   onClose,
   disabled
 }: {
@@ -115,12 +147,13 @@ export function SupplierWorkHandoff({
   projects: ProjectChoice[];
   restrictedProjectId: string | null;
   ownerScope: string | null;
+  navigationStamp: () => string;
   onClose: () => void;
   disabled: boolean;
 }) {
   const files = jsonFiles(message);
-  const storageKey = "cosmora:supplier-handoff:" + chatId + ":" + message.id;
   const officeDraftKey = ownerScope ? `${ownerScope}:${chatId}:${message.id}` : null;
+  const storageKey = officeDraftKey ? "kosmora:supplier-handoff:v2:" + officeDraftKey : null;
   const [initial] = useState(() => savedHandoff(storageKey));
   const [projectId, setProjectId] = useState(() => {
     const stored = initial.selection?.projectId;
@@ -133,6 +166,7 @@ export function SupplierWorkHandoff({
       .filter((index) => !Array.isArray(stored) || stored.includes(index));
   });
   const [materials, setMaterials] = useState<Materials | null>(null);
+  const [previousMaterials, setPreviousMaterials] = useState<Materials | null>(null);
   const [origin, setOrigin] = useState<ChatBranchList["fork_origin"]>();
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
@@ -146,12 +180,25 @@ export function SupplierWorkHandoff({
   const [availableRuns, setAvailableRuns] = useState<{ projectId: string; runs: DocumentRun[] }>();
   const [runLoadFailed, setRunLoadFailed] = useState<string>();
   const [offlineNotice, setOfflineNotice] = useState("");
+  const [storageNotice, setStorageNotice] = useState("");
   const lock = useRef(false);
   const newProject = useRef(initial.project ?? null);
   const [attempt, setAttempt] = useState(initial.request ?? null);
+  const [receipt, setReceipt] = useState<{
+    signature: string;
+    value: SupplierAttemptReceipt;
+  } | null>(null);
+  const [acceptedWork, setAcceptedWork] = useState<{ id: string; projectId: string } | null>(null);
   const submission = useRef<AbortController | null>(null);
 
   useEffect(() => () => submission.current?.abort(), []);
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem("cosmora:supplier-handoff:" + chatId + ":" + message.id);
+    } catch {
+      // Legacy drafts are never read.
+    }
+  }, [chatId, message.id]);
   useEffect(() => {
     if (!officeDraftKey) return;
     let active = true;
@@ -298,7 +345,8 @@ export function SupplierWorkHandoff({
       ...(pdfSources.length > 0 ? [{ pdfSources }] : []),
       ...(documentRun ? [{ documentRun }] : [])
     ]);
-  const priorVersion = attemptedVersion(attempt);
+  const prior = attemptedSelection(attempt);
+  const priorVersion = prior?.version;
   const retryVersion = (destination: string) =>
     priorVersion !== undefined && attempt?.signature === signature(destination, priorVersion)
       ? priorVersion
@@ -306,6 +354,28 @@ export function SupplierWorkHandoff({
   const pendingVersion = retryVersion(projectId);
   const recoveringEarlierVersion =
     preview && pendingVersion !== undefined && pendingVersion !== preview.version;
+  const previewSignature =
+    preview && (projectId || newProject.current)
+      ? signature(projectId || newProject.current!, preview.version)
+      : null;
+  useEffect(() => {
+    if (!ownerScope || !previewSignature || !officeReady) return;
+    let active = true;
+    void attemptKey(ownerScope, previewSignature)
+      .then((key) => supplierAttemptReceipt(key))
+      .then((value) => {
+        if (active) setReceipt(value ? { signature: previewSignature, value } : null);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [officeReady, ownerScope, previewSignature]);
+  const confirmed = receipt?.signature === previewSignature ? receipt.value : null;
+  const changedFiles =
+    previousMaterials && materials?.project_id === previousMaterials.project_id
+      ? changedMaterialFiles(previousMaterials, materials)
+      : [];
   const remember = (
     selectedProject = projectId,
     selectedIndexes = indexes,
@@ -313,6 +383,7 @@ export function SupplierWorkHandoff({
     savedPdf = pdfDraft,
     savedRun = runDraft
   ) => {
+    if (!storageKey) return;
     try {
       sessionStorage.setItem(
         storageKey,
@@ -325,7 +396,43 @@ export function SupplierWorkHandoff({
         } satisfies StoredHandoff)
       );
     } catch {
-      // The current view keeps its selection and retry identity.
+      setStorageNotice("Черновик передачи доступен, пока эта форма открыта.");
+    }
+  };
+  const findEarlierWork = async () => {
+    if (!prior || !attempt || lock.current) return;
+    const controller = new AbortController();
+    submission.current = controller;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(
+        "/api/v1/projects/" + encodeURIComponent(prior.projectId) + "/work",
+        {
+          cache: "no-store",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])
+        }
+      );
+      if (!response.ok) throw Error("Прежняя отправка сейчас недоступна.");
+      const { items } = (await response.json()) as { items: ManagerWork[] };
+      if (controller.signal.aborted) return;
+      const found = items.find(
+        (work) =>
+          work.project_id === prior.projectId &&
+          work.request.client_request_id === attempt.id &&
+          work.supplier_handoff?.chat_id === chatId &&
+          work.supplier_handoff.message_id === message.id &&
+          work.supplier_handoff.materials_version === prior.version
+      );
+      if (!found) throw Error("Прежняя задача пока не найдена. Выбор файлов сохранён.");
+      setAcceptedWork({ id: found.id, projectId: found.project_id });
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setError(cause instanceof Error ? cause.message : "Прежняя отправка сейчас недоступна.");
+    } finally {
+      lock.current = false;
+      if (!controller.signal.aborted) setBusy(false);
     }
   };
   const setOfficeFiles = async (
@@ -350,10 +457,11 @@ export function SupplierWorkHandoff({
       setOfficeBusy(false);
     }
   };
-  const submit = async () => {
+  const submit = async (startAnother = false) => {
     if (lock.current || disabled || officeBusy || pdfBusy || !officeReady || !preview || !hasInput)
       return;
     const controller = new AbortController();
+    const initialNavigation = navigationStamp();
     submission.current = controller;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]);
     lock.current = true;
@@ -362,7 +470,7 @@ export function SupplierWorkHandoff({
     try {
       let destination = projectId;
       if (!destination) {
-        newProject.current ??= crypto.randomUUID();
+        newProject.current ??= await proposedProjectId(ownerScope, chatId, message.id);
         remember();
         const response = await fetch("/api/v1/projects/empty", {
           method: "POST",
@@ -378,12 +486,23 @@ export function SupplierWorkHandoff({
         destination = body.project.id;
       }
 
-      const version = retryVersion(destination) ?? preview.version;
+      const version = (startAnother ? undefined : retryVersion(destination)) ?? preview.version;
       const requestSignature = signature(destination, version);
-      const outgoing =
-        attempt?.signature === requestSignature
+      const key = await attemptKey(ownerScope, requestSignature);
+      const shared = ownerScope ? await supplierAttemptReceipt(key).catch(() => null) : null;
+      const previous = startAnother ? confirmed?.requestId : undefined;
+      if (startAnother && !previous) return;
+      const outgoing: Attempt =
+        !startAnother && attempt?.signature === requestSignature
           ? attempt
-          : { signature: requestSignature, id: crypto.randomUUID() };
+          : {
+              signature: requestSignature,
+              id: previous
+                ? await hashText(key + ":" + previous)
+                : (confirmed?.requestId ?? shared?.requestId ?? key),
+              materialsHash: await materialsHash(preview.instructions, preview.attachments),
+              ...(previous ? { previous } : {})
+            };
       setAttempt(outgoing);
       remember(projectId, indexes, outgoing);
       const body: CreateSupplierWorkHandoff = {
@@ -405,12 +524,13 @@ export function SupplierWorkHandoff({
         }
       );
       const work = (await response.json()) as Partial<
-        Pick<ManagerWork, "id" | "supplier_handoff">
+        Pick<ManagerWork, "id" | "project_id" | "request" | "supplier_handoff" | "materials">
       > & { error?: string };
       if (work.error === "STALE_SUPPLIER_MATERIALS") {
         setAttempt(null);
         setProjectId(destination);
         remember(destination, indexes, null);
+        setPreviousMaterials(materials);
         setMaterials(null);
         setRevision((current) => current + 1);
         throw Error(
@@ -444,6 +564,32 @@ export function SupplierWorkHandoff({
             : "Снимок источников устарел. Проверьте версии и выберите источники снова."
         );
       if (!response.ok || !work.id) throw Error("Не удалось перенести сообщение в Koswork.");
+      const handoff = work.supplier_handoff;
+      const expectedIndexes = selection(version).attachment_indexes;
+      const expectedInputs = await Promise.all(
+        expectedIndexes.map(async (index) => {
+          const file = files.find((file) => file.index === index)!;
+          return { name: file.name, sha256: await hashText(file.content) };
+        })
+      );
+      if (
+        !handoff ||
+        work.project_id !== destination ||
+        work.request?.client_request_id !== outgoing.id ||
+        handoff.chat_id !== chatId ||
+        handoff.message_id !== message.id ||
+        handoff.message !== message.content ||
+        handoff.materials_version !== version ||
+        JSON.stringify(handoff.attachment_indexes) !== JSON.stringify(expectedIndexes) ||
+        JSON.stringify(handoff.inputs) !== JSON.stringify(expectedInputs) ||
+        (work.materials?.version ?? version) !== version ||
+        outgoing.materialsHash !==
+          (await materialsHash(
+            work.materials?.instructions ?? "",
+            work.materials?.attachments ?? []
+          ))
+      )
+        throw Error("Комплект в квитанции отличается от подтверждённого. Повторите тот же запрос.");
       const expectedDocuments = [
         ...officeDraft.map(({ name, sha256, size }) => ({
           name,
@@ -461,8 +607,8 @@ export function SupplierWorkHandoff({
         })),
         ...(selectedRun?.files ?? [])
       ];
-      const accepted = work.supplier_handoff?.documents?.sources;
-      const analysis = work.supplier_handoff?.documents?.analysis;
+      const accepted = handoff.documents?.sources ?? [];
+      const analysis = handoff.documents?.analysis;
       if (
         documentRun &&
         (analysis?.id !== documentRun.id ||
@@ -471,30 +617,39 @@ export function SupplierWorkHandoff({
       )
         throw Error("Сохранённый анализ не подтверждён. Повторите отправку с тем же выбором.");
       if (
-        expectedDocuments.length > 0 &&
-        (accepted?.length !== expectedDocuments.length ||
-          expectedDocuments.some((file, index) => {
-            const actual = accepted[index];
-            return (
-              actual?.id !== file.id ||
-              actual.name !== file.name ||
-              actual.sha256 !== file.sha256 ||
-              actual.version !== file.version ||
-              actual.bytes !== file.bytes
-            );
-          }))
+        accepted.length !== expectedDocuments.length ||
+        expectedDocuments.some((file, index) => {
+          const actual = accepted[index];
+          return (
+            actual?.id !== file.id ||
+            actual.name !== file.name ||
+            actual.sha256 !== file.sha256 ||
+            actual.version !== file.version ||
+            actual.bytes !== file.bytes
+          );
+        })
       )
         throw Error("Версии оригиналов не подтверждены. Повторите отправку с тем же выбором.");
       if (!controller.signal.aborted) {
-        if (officeDraftKey && officeDraft.length > 0)
-          await clearAcceptedSupplierOfficeDraft(officeDraftKey, officeDraft).catch(
-            () => undefined
-          );
+        if (ownerScope)
+          await supplierAttemptReceipt(
+            key,
+            { requestId: outgoing.id, workId: work.id },
+            outgoing.previous
+          ).catch(() => undefined);
+        const newerDraft = officeDraftKey
+          ? await clearAcceptedSupplierOfficeDraft(officeDraftKey, officeDraft).catch(() => false)
+          : false;
         if (controller.signal.aborted) return;
         try {
-          sessionStorage.removeItem(storageKey);
+          if (storageKey) sessionStorage.removeItem(storageKey);
         } catch {
           // Navigation can proceed after acknowledgement.
+        }
+        if (newerDraft || initialNavigation !== navigationStamp()) {
+          setAttempt(null);
+          setAcceptedWork({ id: work.id, projectId: destination });
+          return;
         }
         window.location.assign(supplierWorkUrl(destination, work.id));
       }
@@ -704,6 +859,14 @@ export function SupplierWorkHandoff({
           {preview ? (
             <>
               <p>Версия материалов проекта {preview.version}.</p>
+              {previousMaterials && previousMaterials.version !== preview.version && (
+                <p>
+                  Версия {previousMaterials.version} обновлена до {preview.version}.
+                  {previousMaterials.instructions !== preview.instructions &&
+                    " Изменились инструкции проекта."}
+                  {changedFiles.length > 0 && ` Изменились материалы: ${changedFiles.join(", ")}.`}
+                </p>
+              )}
               <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
                 {preview.instructions || "Сохранённых инструкций нет."}
               </p>
@@ -742,7 +905,32 @@ export function SupplierWorkHandoff({
           чате.
         </p>
         {error && <p role="alert">{error}</p>}
+        {storageNotice && <p role="status">{storageNotice}</p>}
+        {confirmed && !attempt && (
+          <p>
+            Этот комплект уже принят в Koswork.{" "}
+            <a href={supplierWorkUrl(projectId, confirmed.workId)}>Открыть прежнюю задачу</a>
+          </p>
+        )}
+        {acceptedWork && (
+          <p role="status">
+            Прежняя отправка принята. Более новый выбор сохранён.{" "}
+            <a href={supplierWorkUrl(acceptedWork.projectId, acceptedWork.id)}>
+              Открыть принятую задачу
+            </a>
+          </p>
+        )}
         <div className="proposal-actions">
+          {attempt && prior && pendingVersion === undefined && projectId && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy || officeBusy || pdfBusy || disabled}
+              onClick={() => void findEarlierWork()}
+            >
+              Найти прежнюю отправку
+            </button>
+          )}
           <button
             type="button"
             disabled={
@@ -752,6 +940,16 @@ export function SupplierWorkHandoff({
           >
             Создать задачу сравнения
           </button>
+          {confirmed && !attempt && !recoveringEarlierVersion && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy || officeBusy || pdfBusy || disabled}
+              onClick={() => void submit(true)}
+            >
+              Начать новое сравнение с этим комплектом
+            </button>
+          )}
           <button
             type="button"
             className="secondary"

@@ -3692,6 +3692,9 @@ export default function Home() {
                                 chatId={activeLocalChatId}
                                 message={message}
                                 ownerScope={draftOwnerScope ?? null}
+                                navigationStamp={() =>
+                                  `${viewEpochRef.current}:${latestDraftRef.current.revision}`
+                                }
                                 projects={projects.filter(
                                   (project) =>
                                     project.status === "ACTIVE" || project.status === "DRAFT"

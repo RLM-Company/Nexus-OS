@@ -126,6 +126,7 @@ export function SupplierPdfPicker({
               {file.name} · версия <time dateTime={file.version}>{file.version}</time> ·{" "}
               {file.bytes} байт · SHA-256{" "}
               <code style={{ overflowWrap: "anywhere" }}>{file.sha256}</code>{" "}
+              <a href={`${base}/${encodeURIComponent(file.file_id)}/download`}>Скачать оригинал</a>{" "}
               <button
                 type="button"
                 aria-label={`Убрать ${file.name}`}
