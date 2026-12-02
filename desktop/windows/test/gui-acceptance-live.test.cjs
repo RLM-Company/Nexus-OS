@@ -78,6 +78,10 @@ test("runPackagedLiveSmoke refuses guard violations and bad origins before spawn
 test("live receipt retains window events and never serializes URLs or raw errors", () => {
   const { EventEmitter } = require("node:events");
   const { observeLiveNavigation, sanitizeLiveReport } = require("../gui-acceptance.cjs");
+  assert.deepEqual(
+    sanitizeLiveReport({ phase: "live-smoke", stage: "configuration-validated" }).events,
+    [{ stage: "configuration-validated" }]
+  );
   const webContents = new EventEmitter();
   const origin = "https://private.invalid";
   const events = [];

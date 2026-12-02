@@ -396,6 +396,22 @@ async function runPackagedGuiAcceptanceSuite({ appExePath, workRoot }) {
     const phase1Report = JSON.parse(fs.readFileSync(output1Path, "utf8"));
     assert.equal(phase1Report.ok, true);
     assert.equal(phase1Report.savedOrigin, fixture.origin);
+    const trace = phase1Report.connectionTrace;
+    assert.ok(trace.some((event) => event.stage === "health" && event.httpStatus === 200));
+    assert.ok(trace.some((event) => event.stage === "origin-selected"));
+    assert.ok(trace.some((event) => event.stage === "navigation-started"));
+    assert.ok(
+      trace.some(
+        (event) => event.stage === "document" && event.route === "login" && event.httpStatus === 200
+      )
+    );
+    assert.ok(trace.some((event) => event.stage === "origin-persisted"));
+    assert.deepEqual(trace.at(-1), {
+      stage: "ready",
+      route: "login",
+      loading: false,
+      windowVisible: true
+    });
     assert.equal(phase1Report.lastPath, WORKSPACE_ROUTE);
     assert.equal(phase1Report.downloadsCount, 2);
     assert.equal(phase1Report.nativeIdentityRedirectDenied, true);

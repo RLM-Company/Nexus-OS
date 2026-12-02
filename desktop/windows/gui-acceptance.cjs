@@ -240,6 +240,7 @@ function sanitizeLiveEvent(value) {
 }
 
 function sanitizeLiveReport(raw) {
+  const events = Array.isArray(raw?.events) ? raw.events.slice(-32) : [{ stage: raw?.stage }];
   return {
     schemaVersion: 2,
     phase: "live-smoke",
@@ -248,9 +249,7 @@ function sanitizeLiveReport(raw) {
       raw.phase === "live-smoke" &&
       raw.landedOnLogin === true &&
       raw.originPersisted === true,
-    events: Array.isArray(raw?.events)
-      ? raw.events.slice(-32).map(sanitizeLiveEvent).filter(Boolean)
-      : []
+    events: events.map(sanitizeLiveEvent).filter(Boolean)
   };
 }
 
@@ -374,6 +373,15 @@ async function runPackagedGuiAcceptance({
         observe("login-unconfirmed", { ...windowState(), code: "LOGIN_TIMEOUT" });
         throw new Error("Live login was not confirmed. Inspect the smoke stages.");
       }
+      const documentStatus = events.findLast((event) => event.stage === "document")?.httpStatus;
+      if (documentStatus && (documentStatus < 200 || documentStatus >= 300)) {
+        observe("login-unconfirmed", {
+          ...windowState(),
+          code: "HTTP_STATUS",
+          httpStatus: documentStatus
+        });
+        throw new Error("The live login returned an unexpected HTTP status.");
+      }
       observe("connected-to-live-login", windowState());
 
       const bridgeCheck = await win.webContents.executeJavaScript(
@@ -422,25 +430,39 @@ async function runPackagedGuiAcceptance({
     }
 
     checkpoint("connection-page-ready");
-    await win.webContents.executeJavaScript(
-      `(() => {
-        const input = document.querySelector("#origin");
-        if (input) input.value = ${JSON.stringify(config.origin)};
-        void window.cosmoraDesktop.connect({ origin: ${JSON.stringify(config.origin)} });
-        return true;
-      })()`
-    );
-
-    await waitFor(
-      () =>
-        !win.webContents.isLoading() &&
-        win.webContents.getURL().startsWith(`${config.origin}/login`),
-      { label: "redirect to /login page" }
-    );
-    checkpoint("connected-to-login");
-    await waitFor(() => readSavedOrigin().origin === config.origin, {
-      label: "persisted origin after connection"
-    });
+    const connectionTrace = [];
+    const trace = (stage, detail) => {
+      const event = sanitizeLiveEvent({ stage, ...detail });
+      if (event) connectionTrace.push(event);
+    };
+    const stopTracing = observeLiveNavigation(win, config.origin, trace);
+    setConnectionObserver(trace);
+    try {
+      await win.webContents.executeJavaScript(
+        `(() => {
+          void window.cosmoraDesktop.connect({ origin: ${JSON.stringify(config.origin)} });
+          return true;
+        })()`
+      );
+      await waitFor(
+        () =>
+          !win.webContents.isLoading() &&
+          liveRoute(win.webContents.getURL(), config.origin) === "login",
+        { label: "redirect to /login page" }
+      );
+      checkpoint("connected-to-login");
+      await waitFor(() => readSavedOrigin().origin === config.origin, {
+        label: "persisted origin after connection"
+      });
+      trace("ready", {
+        route: "login",
+        windowVisible: win.isVisible(),
+        loading: win.webContents.isLoading()
+      });
+    } finally {
+      setConnectionObserver(undefined);
+      stopTracing();
+    }
 
     const bridgeCheck = await win.webContents.executeJavaScript(
       `({
@@ -602,6 +624,7 @@ async function runPackagedGuiAcceptance({
         savedOrigin: readSavedOrigin().origin,
         lastPath: preferences.get().lastPath,
         draftSaved: true,
+        connectionTrace,
         nativeBrowser,
         nativePdf,
         nativeIdentityRedirectDenied: true,
