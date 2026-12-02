@@ -41,3 +41,5 @@ UI записи проверен в Chromium на отдельном синте�
 
 - `KOSMORA_E2E_CHROMIUM_EXECUTABLE=/tmp/chromium-closure-voice pnpm --filter @cosmora/web exec playwright test -c playwright.acceptance.config.ts composer-controls.spec.ts --grep 'owner recording'` → 1/1.
 - `pnpm --filter @cosmora/api exec vitest run test/meeting-api.test.ts test/media-acceptance-integration.test.ts` → 25/25.
+
+[Контракт #778](https://github.com/RLM-Company/Nexus-OS/pull/778) предшествует [интерфейсу #779](https://github.com/RLM-Company/Nexus-OS/pull/779). Финальный совместный локальный прогон · 22/22 Chromium на production Web, 25/25 Meeting/Media API, 3/3 Core, 6/6 Voice. Неподдерживаемая фраза навигации отвечает локально с нулём запросов к модели. Первый проход нового сценария с уже начатой старой сборкой закономерно не увидел нового сообщения; повтор после сборки прошёл. Web/API typecheck, scoped ESLint, diff и `pnpm check:secrets` прошли.

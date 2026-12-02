@@ -764,3 +764,18 @@ test("imports an owner recording into a meeting once and hides import after revo
   await expect(meeting.getByLabel("Расшифровывать", { exact: true })).not.toBeChecked();
   await expect(meeting.getByText("Добавить готовую расшифровку", { exact: true })).toHaveCount(0);
 });
+
+test("keeps an unsupported navigation command local", async ({ page }) => {
+  await speechFixture(page, 25, ["открой неизвестный раздел"]);
+  const posts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
+  await page.getByRole("button", { name: "Говорить", exact: true }).click();
+  await expect(
+    page.getByText("Эта команда навигации недоступна голосом.", { exact: false })
+  ).toBeVisible();
+  expect(posts.filter((url) => /\/api\/v1\/(chats|projects)/.test(url))).toEqual([]);
+});
