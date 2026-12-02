@@ -1,0 +1,112 @@
+name: Release rehearsal evidence
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-evidence-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.event.pull_request.head.ref == 'depth/01-release-20261202' && github.event.pull_request.head.repo.full_name == github.repository
+    name: Verify the two-build rollback and archive synthetic results
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+      PREVIOUS_SHA: e721dde7be1dac0fef6c26cad38694a81725538d
+      NEXT_TELEMETRY_DISABLED: "1"
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Check out the exact candidate
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Verify the reproducible Linux source manifest
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          node scripts/build-release.mjs "$CANDIDATE_SHA" "$RUNNER_TEMP/source-a" depth-01
+          node scripts/build-release.mjs "$CANDIDATE_SHA" "$RUNNER_TEMP/source-b" depth-01
+          cmp "$RUNNER_TEMP/source-a/kosmora-linux-x64-depth-01/source.tar.gz" \
+              "$RUNNER_TEMP/source-b/kosmora-linux-x64-depth-01/source.tar.gz"
+
+      - name: Build each API from its own checkout
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @cosmora/api... build
+          git worktree add --detach "$RUNNER_TEMP/rollback-base" "$PREVIOUS_SHA"
+          (
+            cd "$RUNNER_TEMP/rollback-base"
+            pnpm install --frozen-lockfile
+            pnpm --filter @cosmora/api... build
+          )
+
+      - name: Prove a version change and independent SQLite readback
+        shell: bash
+        run: |
+          node scripts/rehearse-release.mjs \
+            --rollback-root "$RUNNER_TEMP/rollback-base" \
+            --report-dir "$RUNNER_TEMP/rollback"
+
+      - name: Recover synthetic document batches
+        shell: bash
+        run: |
+          KOSWORK_DOCUMENT_EVIDENCE_DIR="$RUNNER_TEMP/document-analysis" \
+            pnpm --filter @cosmora/api exec vitest run test/document-answer-checkpoints.test.ts
+
+      - name: Download Chromium for the local fixture
+        run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+
+      - name: Verify the browser handoff and accepted CSV
+        shell: bash
+        run: |
+          pnpm --filter @cosmora/web build
+          KOSMORA_E2E_PRODUCTION=1 pnpm --filter @cosmora/web exec playwright test \
+            -c playwright.acceptance.config.ts chat-office-handoff.spec.ts \
+            supplier-office-handoff.spec.ts supplier-work-handoff.spec.ts \
+            --workers=1 --output "$RUNNER_TEMP/browser"
+
+      - name: Assemble and hash the synthetic evidence
+        shell: bash
+        run: |
+          bundle="$RUNNER_TEMP/release-evidence"
+          mkdir -p "$bundle/rollback" "$bundle/browser"
+          cp docs/team/operation-2026-12-02/depth/deliveries/01/CHECKPOINT.md "$bundle/"
+          cp "$RUNNER_TEMP/source-a/kosmora-linux-x64-depth-01/manifest.json" "$bundle/linux-source-manifest.json"
+          cp "$RUNNER_TEMP/rollback/"{rollback.json,before-upgrade.sqlite,after-upgrade.sqlite,restored-work.sqlite,before-upgrade.csv,after-upgrade.csv,before-upgrade-research.md} "$bundle/rollback/"
+          cp -a "$RUNNER_TEMP/document-analysis" "$bundle/"
+          while IFS= read -r -d '' file; do
+            relative="${file#"$RUNNER_TEMP/browser/"}"
+            mkdir -p "$bundle/browser/$(dirname "$relative")"
+            cp "$file" "$bundle/browser/$relative"
+          done < <(find "$RUNNER_TEMP/browser" -type f \( -name '*.csv' -o -name '*.ndjson' -o -name '*.docx' -o -name '*.xlsx' -o -name '*.pdf' -o -name '*.zip' -o -name 'supplier-*.json' \) -print0)
+          (
+            cd "$bundle"
+            find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+            sha256sum --check SHA256SUMS
+          )
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kosmora-release-evidence-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/release-evidence/
+          if-no-files-found: error
+          retention-days: 14
