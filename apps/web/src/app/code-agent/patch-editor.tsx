@@ -10,13 +10,14 @@ export function CodePatchEditor(props: {
   snapshotDigest: string;
   proposalHash: string;
   initialDiff: string;
+  draftDiff?: string | undefined;
   disabled: boolean;
   isCurrent: () => boolean;
   onDirty: () => Promise<void>;
-  onDraftChange?: (dirty: boolean) => void;
+  onDraftChange?: (draft: string | null) => void;
   onApply: (preview: CodePatchPreview) => void;
 }) {
-  const [text, setText] = useState(props.initialDiff),
+  const [text, setText] = useState(props.draftDiff ?? props.initialDiff),
     [error, setError] = useState<string | null>(null),
     [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<CodePatchPreview | null>(null);
@@ -77,7 +78,7 @@ export function CodePatchEditor(props: {
           onChange={(e) => {
             version.current++;
             setText(e.target.value);
-            props.onDraftChange?.(e.target.value !== props.initialDiff);
+            props.onDraftChange?.(e.target.value === props.initialDiff ? null : e.target.value);
             setPreview(null);
             setError(null);
             void props
@@ -98,7 +99,7 @@ export function CodePatchEditor(props: {
           setText(props.initialDiff);
           setPreview(null);
           setError(null);
-          props.onDraftChange?.(false);
+          props.onDraftChange?.(null);
         }}
       >
         Отменить правки diff

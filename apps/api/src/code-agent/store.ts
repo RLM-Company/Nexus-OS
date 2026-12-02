@@ -1,7 +1,11 @@
 import type { GithubIssueContext } from "../github-issue-context.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { GithubDraft, GithubFileChange } from "../github-integration.js";
+import type {
+  GithubDraft,
+  GithubFileChange,
+  GithubPublicationCheckpoint
+} from "../github-integration.js";
 import type { CodeAgentCheckResult } from "@cosmora/tool-runtime";
 import type { ModelOutputCheckpoint } from "@cosmora/contracts";
 
@@ -61,6 +65,7 @@ export interface CodeAgentRun {
   draft_id?: string;
   draft?: GithubDraft;
   publication_token?: string | undefined;
+  publication?: GithubPublicationCheckpoint;
   check_attempts?: CodeAgentCheckAttempt[];
   check?:
     | (CodeAgentCheckResult & { review_hash: string; check_type?: "syntax" | "node-test" })

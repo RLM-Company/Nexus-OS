@@ -1,0 +1,216 @@
+{
+  "lost_after": "ref",
+  "base_sha": "38309602c1f1329da42366f5c7f0d663de9e298e",
+  "review_hash": "4ff07e480bf2a572a48fd17427413e9b859c4687ff63266031652cb8e23a4599",
+  "checkpoint": {
+    "date": "2026-12-02T05:17:36.178Z",
+    "stage": "pr-pending",
+    "tree": "45e7f983e7fb96e9d09c1fb5c0e666e9d74deb83",
+    "commit": "a459839514cf28bc2e53a80c5c71e5a24a7e8cc4"
+  },
+  "git_head": "a459839514cf28bc2e53a80c5c71e5a24a7e8cc4",
+  "draft_pr_count": 1,
+  "draft_pr_url": "https://github.com/fixture-owner/koscode-synthetic/pull/1",
+  "writes_before_reconciliation": [
+    {
+      "method": "POST",
+      "path": "/git/trees"
+    },
+    {
+      "method": "POST",
+      "path": "/git/commits"
+    },
+    {
+      "method": "POST",
+      "path": "/git/refs"
+    }
+  ],
+  "write_count": 4,
+  "adapter_journal": [
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/commits/main"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/git/blobs/dc1ead94cd4babed702e1f1cb6d4f13aa1c9730e"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/main"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/git/blobs/dc1ead94cd4babed702e1f1cb6d4f13aa1c9730e"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/main"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "POST",
+      "path": "/git/trees"
+    },
+    {
+      "method": "POST",
+      "path": "/git/commits"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/kosmora%2Fchange-39071ef0-ee42-4be3-8471-49d8c3f45f25"
+    },
+    {
+      "method": "POST",
+      "path": "/git/refs"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/commits/a459839514cf28bc2e53a80c5c71e5a24a7e8cc4"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/a459839514cf28bc2e53a80c5c71e5a24a7e8cc4"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/45e7f983e7fb96e9d09c1fb5c0e666e9d74deb83"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/kosmora%2Fchange-39071ef0-ee42-4be3-8471-49d8c3f45f25"
+    },
+    {
+      "method": "GET",
+      "path": "/pulls"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/commits/a459839514cf28bc2e53a80c5c71e5a24a7e8cc4"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/a459839514cf28bc2e53a80c5c71e5a24a7e8cc4"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/45e7f983e7fb96e9d09c1fb5c0e666e9d74deb83"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/kosmora%2Fchange-39071ef0-ee42-4be3-8471-49d8c3f45f25"
+    },
+    {
+      "method": "GET",
+      "path": ""
+    },
+    {
+      "method": "GET",
+      "path": "/git/commits/a459839514cf28bc2e53a80c5c71e5a24a7e8cc4"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/a459839514cf28bc2e53a80c5c71e5a24a7e8cc4"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/45e7f983e7fb96e9d09c1fb5c0e666e9d74deb83"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/kosmora%2Fchange-39071ef0-ee42-4be3-8471-49d8c3f45f25"
+    },
+    {
+      "method": "GET",
+      "path": "/pulls"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/main"
+    },
+    {
+      "method": "GET",
+      "path": "/commits/38309602c1f1329da42366f5c7f0d663de9e298e"
+    },
+    {
+      "method": "GET",
+      "path": "/git/trees/c478719459218f1eb116e55280564c7b9f0da27f"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/main"
+    },
+    {
+      "method": "GET",
+      "path": "/git/ref/heads/kosmora%2Fchange-39071ef0-ee42-4be3-8471-49d8c3f45f25"
+    },
+    {
+      "method": "POST",
+      "path": "/pulls"
+    }
+  ],
+  "conflict_checked": "branch SHA"
+}
