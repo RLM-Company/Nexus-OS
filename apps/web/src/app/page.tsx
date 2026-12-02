@@ -4010,32 +4010,57 @@ export default function Home() {
           <VoiceAssistant
             onClose={() => setVoiceAssistantOpen(false)}
             onSend={(text) => submit(undefined, text)}
+            onNavigate={(target) => {
+              if (target === "new_chat") {
+                if (draft.trim() || chatAttachments.files.length) return false;
+                newChat();
+                return true;
+              }
+              if (target === "stars") {
+                window.location.assign("/stars");
+                return true;
+              }
+              const routes: Partial<Record<string, WorkspaceSurface>> = {
+                чат: "manager",
+                работу: "work",
+                koswork: "work",
+                koscode: "code",
+                настройки: "settings",
+                игры: "games",
+                сайты: "sites"
+              };
+              const destination = routes[target];
+              if (!destination) return false;
+              selectSurface(destination);
+              return true;
+            }}
+            onDictate={(text) => setDraft((current) => (current ? `${current} ${text}` : text))}
             onCreateTask={
-              activeProject
-                ? async (task) => {
-                    const response = await fetch(
-                      `/api/v1/projects/${encodeURIComponent(activeProject.id)}/work`,
-                      {
-                        method: "POST",
-                        headers: { "content-type": "application/json" },
-                        credentials: "same-origin",
-                        cache: "no-store",
-                        body: JSON.stringify({
-                          client_request_id: crypto.randomUUID(),
-                          goal: task,
-                          worker_role: "analyst"
-                        })
+              activeProject && chatMode !== "coscode" && executionGate === "clear"
+                ? async (task, requestId) => {
+                    const path = `/api/v1/projects/${encodeURIComponent(activeProject.id)}/work`;
+                    const work = await api<{ id: string }>(path, {
+                      method: "POST",
+                      body: JSON.stringify({
+                        client_request_id: requestId,
+                        goal: task,
+                        worker_role: "analyst"
+                      })
+                    });
+                    const item = path + "/" + encodeURIComponent(work.id);
+                    return {
+                      id: work.id,
+                      control: async (action) => {
+                        const current = await api<{ status: string; version: number }>(item);
+                        if (["cancelled", "completed", "failed"].includes(current.status))
+                          return current.status;
+                        const updated = await api<{ status: string }>(item + "/control", {
+                          method: "POST",
+                          body: JSON.stringify({ version: current.version, action })
+                        });
+                        return updated.status;
                       }
-                    );
-                    if (!response.ok) {
-                      const detail = (await response.json().catch(() => null)) as {
-                        error?: string;
-                      } | null;
-                      throw new Error(
-                        detail?.error ?? `Ошибка постановки задачи (${response.status})`
-                      );
-                    }
-                    return (await response.json()) as { id: string };
+                    };
                   }
                 : undefined
             }

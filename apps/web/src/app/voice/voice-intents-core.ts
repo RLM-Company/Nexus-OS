@@ -15,8 +15,14 @@ const RULES: IntentRule[] = [
   {
     kind: "navigate",
     requires_confirmation: false,
-    test: /^(?:открой|перейди|покажи)\s+(?:раздел\s+)?(?:проект|чат|работ|koswork|koscode|stars|настройки|библиотеку|игры|сайты)/iu,
-    payload: (match) => ({ target: match[0] ?? "" })
+    test: /^(?:открой|перейди (?:в|к)|покажи)\s+(?:раздел\s+)?(чат|работу|koswork|koscode|stars|настройки|игры|сайты)[.!]?$/iu,
+    payload: (match) => ({ target: match[1]?.toLowerCase() ?? "" })
+  },
+  {
+    kind: "navigate",
+    requires_confirmation: false,
+    test: /^(?:начни|открой|создай)\s+новый чат[.!]?$/iu,
+    payload: () => ({ target: "new_chat" })
   },
   {
     kind: "dictate",
@@ -47,7 +53,19 @@ const RULES: IntentRule[] = [
   {
     kind: "stop_task",
     requires_confirmation: false,
-    test: /^(?:останови|отмени)\s+(?:задачу|работу|поручение)\s*$/iu,
+    test: /^(?:стоп|(?:останови|отмени)\s+(?:задачу|работу|поручение))[.!]?$/iu,
+    payload: () => ({})
+  },
+  {
+    kind: "pause_task",
+    requires_confirmation: false,
+    test: /^поставь (?:задачу|работу|поручение) на паузу[.!]?$/iu,
+    payload: () => ({})
+  },
+  {
+    kind: "resume_task",
+    requires_confirmation: false,
+    test: /^продолжи (?:задачу|работу|поручение)[.!]?$/iu,
     payload: () => ({})
   },
   {

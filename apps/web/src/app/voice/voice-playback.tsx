@@ -8,6 +8,7 @@ import {
   type MediaJob
 } from "../media-generation/media-panel";
 import styles from "./voice.module.css";
+import { playBrowserSpeech, stopBrowserSpeech } from "./browser-playback";
 import { WorkspaceIcon } from "../workspace-icons";
 import { mediaBudgetLabel, mediaBudgetNotice } from "../media-generation/media-budget-status";
 import { parseMediaJobListResponse } from "../media-generation/media-job-response";
@@ -26,11 +27,7 @@ export function CompactVoicePlayback({ text }: { text: string }) {
   useEffect(() => {
     setAvailable("speechSynthesis" in window && "SpeechSynthesisUtterance" in window);
     return () => {
-      if (utterance.current) {
-        utterance.current.onend = null;
-        utterance.current.onerror = null;
-        window.speechSynthesis?.cancel();
-      }
+      if (utterance.current) stopBrowserSpeech(utterance.current);
     };
   }, []);
   const label = speaking ? "Остановить озвучивание" : "Озвучить ответ";
@@ -43,23 +40,14 @@ export function CompactVoicePlayback({ text }: { text: string }) {
       aria-pressed={speaking}
       disabled={!available}
       onClick={() => {
-        window.speechSynthesis.cancel();
         if (speaking) {
-          setSpeaking(false);
+          if (utterance.current) stopBrowserSpeech(utterance.current);
           return;
         }
-        const next = new SpeechSynthesisUtterance(text);
-        try {
-          const rate = Number(localStorage.getItem("kosmora:voice-rate.v1") ?? 1);
-          if (Number.isFinite(rate) && rate >= 0.75 && rate <= 1.5) next.rate = rate;
-        } catch {
-          /* Browser storage is optional for speech playback. */
-        }
-        utterance.current = next;
-        next.lang = /[а-яё]/i.test(text) ? "ru-RU" : "en-US";
-        next.onend = next.onerror = () => setSpeaking(false);
-        window.speechSynthesis.speak(next);
-        setSpeaking(true);
+        utterance.current = playBrowserSpeech(text, {
+          onFinish: () => setSpeaking(false)
+        });
+        setSpeaking(Boolean(utterance.current));
       }}
     >
       <WorkspaceIcon name={speaking ? "stop" : "sound"} />
@@ -86,25 +74,21 @@ function ExpandedPlayback({
   const [speaking, setSpeaking] = useState(false);
   const [browserAvailable, setBrowserAvailable] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const browserUtterance = useRef<SpeechSynthesisUtterance | null>(null);
   useEffect(() => {
     setBrowserAvailable("speechSynthesis" in window && "SpeechSynthesisUtterance" in window);
     return () => {
-      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      if (browserUtterance.current) stopBrowserSpeech(browserUtterance.current);
       audioRef.current?.pause();
     };
   }, []);
   const play = () => {
     if (!browserAvailable || !text.trim()) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "ru-RU";
-    utterance.onend = () => setSpeaking(false);
-    utterance.onerror = () => setSpeaking(false);
-    window.speechSynthesis.speak(utterance);
-    setSpeaking(true);
+    browserUtterance.current = playBrowserSpeech(text, { onFinish: () => setSpeaking(false) });
+    setSpeaking(Boolean(browserUtterance.current));
   };
   const stop = () => {
-    window.speechSynthesis?.cancel();
+    if (browserUtterance.current) stopBrowserSpeech(browserUtterance.current);
     setSpeaking(false);
     audioRef.current?.pause();
   };
