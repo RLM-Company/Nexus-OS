@@ -211,3 +211,59 @@ test("the release probe separates protected health, HTTP failure, redirect and t
     { stage: "health", code: "CONNECTION_REFUSED" }
   ]);
 });
+
+test("failed connection reports the specific stage without exposing server details", async () => {
+  const { probeServer } = require("../connection-policy.cjs");
+  const origin = "https://private.example";
+  const fail = (code) => ({
+    fetch: async () => {
+      throw Object.assign(new Error(origin + "/private?token=hidden"), { code });
+    }
+  });
+  assert.match((await probeServer(fail("ERR_NAME_NOT_RESOLVED"), origin)).message, /DNS/);
+  assert.match((await probeServer(fail("ERR_CERT_COMMON_NAME_INVALID"), origin)).message, /TLS/);
+  const responses = [new Response("", { status: 401 }), new Response("", { status: 503 })];
+  const result = await probeServer({ fetch: async () => responses.shift() }, origin);
+  assert.equal(result.ok, false);
+  assert.match(result.message, /страниц.*входа.*HTTP 503/i);
+  assert.doesNotMatch(result.message, /private|hidden/);
+});
+
+test("connection setup offers the current server and saved profiles keep their own origin", () => {
+  const { readConnectionOrigin } = require("../connection-policy.cjs");
+  assert.deepEqual(
+    readConnectionOrigin(() => {
+      throw Error("missing profile");
+    }),
+    {
+      saved: false,
+      origin: "https://169.40.37.208"
+    }
+  );
+  assert.deepEqual(
+    readConnectionOrigin(() => '{"origin":"https://13.141.51.16"}'),
+    {
+      saved: true,
+      origin: "https://13.141.51.16"
+    }
+  );
+});
+
+test("a successful health probe does not make a failed login document successful", async () => {
+  const { EventEmitter } = require("node:events");
+  const { loadServerDocument } = require("../connection-policy.cjs");
+  const origin = "https://private.example";
+  const webContents = new EventEmitter();
+  let httpStatus = 503;
+  const window = {
+    webContents,
+    async loadURL(url) {
+      assert.equal(url, origin);
+      webContents.emit("did-navigate", {}, origin + "/login", httpStatus);
+    }
+  };
+  assert.deepEqual(await loadServerDocument(window, origin), { ok: false, httpStatus: 503 });
+  assert.equal(webContents.listenerCount("did-navigate"), 0);
+  httpStatus = 200;
+  assert.deepEqual(await loadServerDocument(window, origin), { ok: true, httpStatus: 200 });
+});

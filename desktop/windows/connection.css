@@ -213,7 +213,7 @@ button:disabled {
 }
 
 .error {
-  margin: 0;
+  margin: 16px 0 0;
   color: #333333;
   font-size: 13px;
   line-height: 1.5;

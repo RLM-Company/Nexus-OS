@@ -458,6 +458,30 @@ async function runPackagedGuiAcceptance({
     }
 
     checkpoint("connection-page-ready");
+    const failedLoginEndpoint = `${config.origin}/test-control/mode`;
+    await fetch(failedLoginEndpoint + "?state=failed-login-document", { method: "POST" });
+    await win.webContents.executeJavaScript(
+      `(() => {
+        document.querySelector("#origin").value = ${JSON.stringify(config.origin)};
+        document.querySelector("#connection-form").requestSubmit();
+      })()`
+    );
+    await waitFor(
+      async () => {
+        if (win.webContents.isLoading() || !win.webContents.getURL().endsWith("/connection.html"))
+          return false;
+        return win.webContents.executeJavaScript(
+          `(() => {
+          const alert = document.querySelector("#error");
+          return alert.getClientRects().length > 0 && alert.textContent.includes("HTTP 503");
+        })()`
+        );
+      },
+      { label: "visible error after HTTP 503 login document" }
+    );
+    if (readSavedOrigin().saved) throw new Error("A failed login document persisted a server.");
+    await fetch(failedLoginEndpoint + "?state=online", { method: "POST" });
+    checkpoint("failed-login-document-recovered");
     const connectionTrace = [];
     const trace = (stage, detail) => {
       const event = sanitizeLiveEvent({ stage, ...detail });
