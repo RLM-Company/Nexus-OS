@@ -1496,5 +1496,8 @@ test("reload after a foreground renderer crash creates a fresh view with the sam
   assert.equal(f.engine.state().liveTabs, 1);
   assert.equal(f.views.length, 2);
   assert.equal(f.calls.filter(({ method }) => method === "loadURL").length, 2);
-  assert.equal(f.calls.some(({ method }) => method.startsWith("Input.")), false);
+  assert.equal(
+    f.calls.some(({ method }) => method.startsWith("Input.")),
+    false
+  );
 });
