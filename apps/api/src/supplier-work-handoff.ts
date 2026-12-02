@@ -6,6 +6,7 @@ import {
   EntityIdSchema,
   type CreateSupplierWorkHandoff,
   type IdentityContext,
+  type ManagerWork,
   type SupplierWorkHandoff
 } from "@cosmora/contracts";
 import {
@@ -20,6 +21,40 @@ import { Type } from "typebox";
 import { parseSupplierWorkPart } from "./supplier-work-input.js";
 import { extractSupplierOffice } from "./supplier-office-input.js";
 import { readSupplierPdfEvidence } from "./supplier-pdf-evidence.js";
+
+function matchesAcceptedDocuments(
+  selection: CreateSupplierWorkHandoff,
+  handoff: SupplierWorkHandoff
+): boolean {
+  const sources = handoff.documents?.sources ?? [];
+  const office = selection.office_documents ?? [];
+  const pdf = selection.pdf_sources ?? [];
+  if (sources.length !== office.length + pdf.length) return false;
+  return (
+    office.every((document, index) => {
+      const bytes = Buffer.from(document.bytes, "base64");
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const source = sources[index];
+      return (
+        bytes.toString("base64") === document.bytes &&
+        source?.id === "office:" + sha256 &&
+        source.version === "sha256:" + sha256 &&
+        source.name === document.name &&
+        source.bytes === bytes.length &&
+        source.sha256 === sha256
+      );
+    }) &&
+    pdf.every((ref, index) => {
+      const source = sources[index + office.length];
+      return (
+        source?.coverage !== undefined &&
+        source.id === ref.file_id &&
+        source.version === ref.version &&
+        source.sha256 === ref.sha256
+      );
+    })
+  );
+}
 
 export function registerSupplierWorkHandoff({
   app,
@@ -62,6 +97,37 @@ export function registerSupplierWorkHandoff({
         return reply.code(404).send({ error: "SUPPLIER_SOURCE_NOT_FOUND" });
 
       const indexes = selection.attachment_indexes.slice().sort((a, b) => a - b);
+      // Reconcile an accepted request using the immutable receipt. A new request
+      // still resolves every PDF against the current library and its access rules.
+      const existing = store.findRequest(projectId, owner, selection.client_request_id);
+      if (existing) {
+        try {
+          store.assertWritable(owner);
+          if (store.dag.projectMode(projectId, owner) === "cancelled")
+            throw new ManagerWorkConflict("PROJECT_CANCELLED");
+          if (project.status !== "DRAFT" && project.status !== "ACTIVE")
+            throw new ManagerWorkConflict("PROJECT_INACTIVE");
+          const work = JSON.parse(existing.state_json) as ManagerWork;
+          const accepted = work.supplier_handoff;
+          if (
+            work.actor_id !== actor ||
+            work.request.output_contract?.kind !== "supplier_comparison" ||
+            !accepted ||
+            accepted.chat_id !== chat.id ||
+            accepted.message_id !== message.id ||
+            accepted.message !== message.content ||
+            accepted.materials_version !== selection.materials_version ||
+            JSON.stringify(accepted.attachment_indexes) !== JSON.stringify(indexes) ||
+            !matchesAcceptedDocuments(selection, accepted)
+          )
+            throw new ManagerWorkConflict("IDEMPOTENCY_CONFLICT");
+          return reply.code(201).send(work);
+        } catch (cause) {
+          if (cause instanceof ManagerWorkConflict)
+            return reply.code(409).send({ error: cause.message });
+          throw cause;
+        }
+      }
       const documentInput = Boolean(selection.office_documents || selection.pdf_sources);
       let goal: string;
       let documents: SupplierWorkHandoff["documents"];
