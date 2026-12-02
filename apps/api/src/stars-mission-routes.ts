@@ -34,6 +34,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { bindStarsTeam, starsTeamStatus } from "./stars-team-adapter.js";
+import { starsRuntimeStatus } from "./stars-runtime-status.js";
 import type { WorkDagCoordinator } from "./work-dag-coordinator.js";
 
 type MissionRun = {
@@ -322,7 +323,19 @@ export function registerStarsMissionRoutes({
 
   const withExecution = (mission: StoredStarsMission, owner: string) => {
     const run = mission.execution as MissionRun | undefined;
-    if (!run) return mission;
+    if (!run) {
+      const delegation = mission.delegation as
+        { graph_id: string; project_id: string; composition_version: number } | undefined;
+      if (!delegation) return mission;
+      return {
+        ...mission,
+        execution_status: starsRuntimeStatus(
+          delegation,
+          dag?.get(delegation.graph_id, owner, delegation.project_id),
+          orgStore?.version(mission.team_scope, owner, delegation.composition_version) ?? null
+        )
+      };
+    }
     const graph = dag?.get(run.graph_id, owner, run.project_id);
     const parts =
       graph &&
@@ -338,6 +351,10 @@ export function registerStarsMissionRoutes({
       graph.nodes.every((node) => ["completed", "failed", "cancelled"].includes(node.status));
     return {
       ...mission,
+      execution_status: starsRuntimeStatus(run, graph, null, {
+        manager_node_id: run.manager_node_id,
+        parts: parts ?? []
+      }),
       runtime: graph
         ? {
             mode: graph.mode,
