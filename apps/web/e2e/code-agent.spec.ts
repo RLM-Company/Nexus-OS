@@ -1955,6 +1955,51 @@ test("switching projects asks before clearing an unsubmitted task without editor
   await expect(branch).toHaveValue("main");
 });
 
+test("keeps the active branch commit when the previous source tree arrives late", async ({
+  page
+}) => {
+  await scenario(page);
+  const oldRequested = Promise.withResolvers<void>();
+  const releaseOld = Promise.withResolvers<void>();
+  await page.route("**/code-agent/repository?**", async (route) => {
+    const branch = new URL(route.request().url()).searchParams.get("ref");
+    if (branch === "main") {
+      oldRequested.resolve();
+      await releaseOld.promise;
+    }
+    const current = branch === "feature/docs";
+    await route.fulfill({
+      json: {
+        kind: "tree",
+        repository: "RLM-Company/Nexus-OS",
+        base_sha: (current ? "b" : "a").repeat(40),
+        paths: [current ? "src/from-feature.js" : "src/from-main.js"],
+        total_count: 1,
+        next_page: null
+      }
+    });
+  });
+  await page.goto("/code-agent");
+  const source = page.getByRole("region", { name: "Исходники репозитория" });
+  const button = source.getByRole("button", { name: "Открыть дерево файлов" });
+  const previous = page.waitForResponse((response) =>
+    response.url().includes("/code-agent/repository?ref=main&")
+  );
+  await button.click();
+  await oldRequested.promise;
+  try {
+    await page.getByLabel("Базовая ветка", { exact: true }).fill("feature/docs");
+    await button.click();
+    await expect(source.getByText("b".repeat(40), { exact: true })).toBeVisible();
+    await expect(source.getByRole("button", { name: "src/from-feature.js" })).toBeVisible();
+  } finally {
+    releaseOld.resolve();
+  }
+  await previous;
+  await expect(source.getByRole("button", { name: "src/from-main.js" })).toHaveCount(0);
+  await expect(source.getByText("b".repeat(40), { exact: true })).toBeVisible();
+});
+
 test("replays the real temporary Git fixture from Koscode", async ({ page }) => {
   const fixture = process.env.KOSCODE_UI_FIXTURE;
   const project = process.env.KOSCODE_UI_PROJECT;

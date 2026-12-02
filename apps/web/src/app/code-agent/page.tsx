@@ -917,8 +917,9 @@ export default function CodeAgentPage() {
                     list="code-agent-branches"
                     onChange={(event) => {
                       taskInputEdited.current = true;
-                      setBranch(event.target.value);
-                      setSourceSha(null);
+                      const next = event.target.value;
+                      if (next.trim() !== branch.trim()) setSourceSha(null);
+                      setBranch(next);
                     }}
                   />
                   <datalist id="code-agent-branches">
