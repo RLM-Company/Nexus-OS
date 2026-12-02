@@ -9,7 +9,14 @@ type ResearchSourceStatus = ResearchSource["status"];
 
 export type ResearchSourceSnapshot = Pick<
   ResearchSource,
-  "title" | "url" | "status" | "passages" | "content_digest" | "checked_at" | "failure_reason"
+  | "title"
+  | "url"
+  | "status"
+  | "passages"
+  | "content_digest"
+  | "checked_at"
+  | "failure_reason"
+  | "project_source_id"
 >;
 
 export type SavedResearch = {
@@ -18,6 +25,7 @@ export type SavedResearch = {
   updated_at: string;
   sources: ResearchSourceSnapshot[];
   answer?: ResearchAnswer | null;
+  excluded_source_ids?: string[];
 };
 
 function reportCitation(run: SavedResearch, citation: ResearchCitation) {
@@ -74,7 +82,13 @@ export function ResearchComparison({
           const source = baseline.sources[Number(citation.source_id.slice(1)) - 1];
           const quote = source?.passages[Number(citation.excerpt_id.slice(1)) - 1];
           const change = source && changedByUrl.get(source.url);
-          if (!quote || !change) return [];
+          if (!source || !quote) return [];
+          if (
+            source.project_source_id &&
+            current.excluded_source_ids?.includes(source.project_source_id)
+          )
+            return [{ citation, reason: "выдержка исключена из нового отчёта настройкой проекта" }];
+          if (!change) return [];
           const next = change.newSource;
           if (!next) return [{ citation, reason: "источника нет в текущем отчёте" }];
           if (next.status !== "read" && next.status !== "duplicate")

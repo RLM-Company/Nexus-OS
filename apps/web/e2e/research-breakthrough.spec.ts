@@ -83,6 +83,10 @@ test("compares dated Orion reports and traces an accepted Work field to its save
       const response = await request.get(root + id + "/export/" + format);
       expect(response.headers().etag).toBe('"' + sha256(content) + '"');
       if (format === "md") markdown = content;
+      else {
+        expect(content).toContain('href="#excerpt-S1-E1"');
+        expect(content).toContain('id="excerpt-S1-E1"');
+      }
       await info.attach(name + "." + format, {
         path,
         contentType: format === "md" ? "text/markdown" : "text/html"
@@ -113,7 +117,12 @@ test("compares dated Orion reports and traces an accepted Work field to its save
     "read"
   ]);
   expect(after.sources[3]?.failure_reason).toBe("HTTP_404");
-  expect(after.sources[1]?.content_digest).toBe(after.sources[0]?.content_digest);
+  expect(after.sources[1]).toMatchObject({
+    status: "duplicate",
+    content_digest: before.sources[0]?.content_digest,
+    duplicate_in_parent: { run_id: before.id, source_id: "S1" }
+  });
+  expect(after.answer?.disagreements[0]?.text).toContain("Текущая цена не установлена");
   expect(after.sources[0]?.content_digest).not.toBe(before.sources[0]?.content_digest);
   const quote = after.receipts![0]!;
   expect(quote.quote).toContain("65 рублей за штуку с 10 декабря");
@@ -146,6 +155,8 @@ test("compares dated Orion reports and traces an accepted Work field to its save
     `/research-workspace?run_id=${after.id}#research-${after.id}-S1-E1`
   );
   await expect(comparison.getByText("Вывод потерял опору", { exact: true })).toBeVisible();
+  await expect(comparison.getByText("Вывод остался спорным", { exact: true })).toBeVisible();
+  await expect(comparison.getByText("Добавлен вывод", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Покрытие исследования")).toContainText(
     "Строк выдачи: 12 · вне списка адресов: 7 · Источников с выдержками: 3 · зеркал: 1 · выдержек: 3 · проверено без выдержек: 1 · не проверено из списка: 0"
   );
@@ -184,11 +195,37 @@ test("compares dated Orion reports and traces an accepted Work field to its save
   };
   expect(evidence.attachment.content.endsWith(latestExport)).toBe(true);
   expect(sha256(evidence.attachment.content)).toBe(evidence.attachment_sha256);
-  expect(
-    await request.put(project + "/materials", {
-      data: { version: 0, instructions: "", attachments: [evidence.attachment] }
-    })
-  ).toBeOK();
+  await page.getByText("Снимок отчёта для Work", { exact: true }).click();
+  await page.getByRole("button", { name: "Подготовить снимок" }).click();
+  const workPreview = page.getByRole("region", { name: "Предпросмотр снимка Research" });
+  await expect(workPreview.locator("time")).toHaveAttribute("datetime", after.updated_at);
+  await expect(workPreview).toContainText(source.sha256);
+  await expect(workPreview).toContainText(evidence.attachment_sha256);
+  await expect(workPreview.getByRole("link", { name: "S1 · archive" })).toHaveAttribute(
+    "href",
+    `#research-${id}-S1-E1`
+  );
+  await workPreview.getByRole("button", { name: "Добавить в материалы проекта" }).click();
+  await expect(
+    page.getByText("Точная версия отчёта добавлена в материалы проекта для Work.")
+  ).toBeVisible();
+  const foreign = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    extraHTTPHeaders: { "x-kosmora-e2e-chat-owner": "b" }
+  });
+  try {
+    expect((await foreign.request.get(root + id)).status()).toBe(404);
+    expect((await foreign.request.get(root + id + "/export/md")).status()).toBe(404);
+    expect(
+      (
+        await foreign.request.post(project + "/materials/artifacts/preview", {
+          data: { source, selection: { kind: "full" } }
+        })
+      ).status()
+    ).toBe(404);
+  } finally {
+    await foreign.close();
+  }
 
   const itemId = "00123";
   const requirement = { itemId, label: "Крепёж", quantity: 10, unit: "шт" };
@@ -275,7 +312,52 @@ test("compares dated Orion reports and traces an accepted Work field to its save
   expect(reopened.result_accepted_at).toBeTruthy();
   expect(reopened.materials).toEqual(work.materials);
 
+  await page.goto(`/?project=${projectId}&view=plan&mode=work&work=${work.id}`);
+  await page.getByText("Снимки Research на момент запуска", { exact: true }).click();
+  const savedInput = page.getByRole("region", { name: evidence.attachment.name });
+  await expect(savedInput).toContainText(quote.quote);
+  await expect(savedInput).toContainText(source.sha256);
+
+  await page.goto(route(id));
+  const receipts = page
+    .locator("details")
+    .filter({ has: page.getByText("Квитанции источников", { exact: true }) });
+  await receipts.getByText("Квитанции источников", { exact: true }).click();
+  const independent = receipts
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { name: "register", exact: true }) });
+  await independent.getByRole("button", { name: "Исключить из новых исследований" }).click();
+  await expect(independent.getByRole("status")).toHaveText(
+    "Источник исключён из новых исследований."
+  );
+  const finalQuestion = "Закупка Orion: какая архивная цена указана с 10 декабря после исключения?";
+  await page.getByRole("button", { name: "Уточнить вопрос", exact: true }).click();
+  await page.getByRole("textbox", { name: "Вопрос", exact: true }).fill(finalQuestion);
+  await page.getByRole("checkbox", { name: /Синтезировать ответ моделью/ }).check();
+  await page.getByRole("button", { name: "Исследовать", exact: true }).click();
+  await expect(page.getByRole("heading", { name: finalQuestion, exact: true })).toBeVisible();
+  const excludedRun = await ready(new URL(page.url()).searchParams.get("run_id")!);
+  expect(excludedRun.sources.some(({ url }) => url.endsWith("/register"))).toBe(false);
+  expect(excludedRun.receipts?.some(({ quote }) => quote.includes("72 рубля"))).toBe(false);
+  expect(excludedRun.answer?.gaps).toContain(
+    "Без дополнительных свидетельств нельзя определить, какая цена действует."
+  );
+  await page.getByText("Сравнить источники", { exact: true }).click();
+  await comparison.getByLabel("Отчёт для сравнения").selectOption(id);
+  const excludedQuote = comparison.getByText(
+    "выдержка исключена из нового отчёта настройкой проекта",
+    { exact: false }
+  );
+  await expect(excludedQuote).toBeVisible();
+  expect((await read(id)).receipts).toEqual(after.receipts);
+
   const proof = {
+    activity: {
+      before: before.activity,
+      after: after.activity,
+      after_exclusion: excludedRun.activity
+    },
+    excluded_source_ids: excludedRun.excluded_source_ids,
     previous_dispute: before.receipts?.find(({ source_id }) => source_id === "S4"),
     reports: [
       { id: before.id, sha256: sha256(olderExport) },

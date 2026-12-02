@@ -7,6 +7,7 @@ import { ReportCanvas } from "../canvas-editor/report-canvas";
 import { ResearchComparison, type ResearchSourceSnapshot } from "./research-comparison";
 import { ResearchSourceRecheck, type SourceRecheckResult } from "./research-source-recheck";
 import { ResearchReceipts, ResearchSourceExclusion } from "./research-receipts";
+import { ResearchWorkSnapshot } from "./research-work-snapshot";
 import { ResearchSourceOriginControl } from "./research-source-origin";
 import type { ResearchRun, ResearchSource, ResearchSourceReceipt } from "@cosmora/core";
 
@@ -14,6 +15,7 @@ type Project = { id: string; title: string };
 type Source = ResearchSourceSnapshot & {
   checked_at: string;
   duplicate_of?: string;
+  duplicate_in_parent?: ResearchSource["duplicate_in_parent"];
   reused_from_run_id?: string;
   project_source_id?: string;
   origin?: ResearchSource["origin"];
@@ -28,6 +30,7 @@ type Run = {
   question: string;
   parent_run_id?: string;
   activity?: ResearchRun["activity"];
+  excluded_source_ids?: string[];
   status:
     | "queued"
     | "searching"
@@ -695,6 +698,9 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                   {current.activity.reused} · резервов модели: {current.activity.model_dispatches}
                 </p>
               )}
+              {current.status === "completed" && (
+                <ResearchWorkSnapshot key={`${current.id}:${current.updated_at}`} run={current} />
+              )}
               {current.error_code && <p className={styles.notice}>Причина: {current.error_code}</p>}
               {current.model && (
                 <p className={styles.muted}>
@@ -839,6 +845,17 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                     <small>
                       {sourceStatuses[source.status]}
                       {source.duplicate_of && ` · совпадает со снимком ${source.duplicate_of}`}
+                      {source.duplicate_in_parent && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          <Link
+                            href={`/research-workspace?run_id=${encodeURIComponent(source.duplicate_in_parent.run_id)}#research-${source.duplicate_in_parent.run_id}-${source.duplicate_in_parent.source_id}-E1`}
+                          >
+                            Копия {source.duplicate_in_parent.source_id} из прежнего отчёта
+                          </Link>
+                        </>
+                      )}
                       {" · "}
                       <time dateTime={source.checked_at}>
                         {new Date(source.checked_at).toLocaleString("ru")}

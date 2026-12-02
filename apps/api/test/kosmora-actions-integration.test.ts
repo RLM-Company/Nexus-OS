@@ -11,12 +11,14 @@ describe("Kosmora actions in the real chat dispatch", () => {
   let db: ReturnType<typeof openDatabase>;
   let app: ReturnType<typeof buildApp>;
   let requests: ModelRequest[];
+  let searches: Array<string | null>;
   let chatId: string;
   let enteredSearch: (() => void) | undefined;
   let searchSignal: AbortSignal | undefined;
   const fetchFixture: typeof fetch = async (input, init) => {
     await Promise.resolve();
     const query = new URL(input instanceof Request ? input.url : input).searchParams.get("q");
+    searches.push(query);
     if (query === "Отменить быстрый поиск") {
       const signal = init?.signal;
       if (!signal) throw Error("The quick search adapter has no abort signal");
@@ -52,6 +54,7 @@ describe("Kosmora actions in the real chat dispatch", () => {
     const config = loadServerConfig({ NODE_ENV: "test", MOCK_PROVIDER_MODE: "success" });
     const runtime = await buildModelRuntime(config);
     requests = [];
+    searches = [];
     const original = runtime.gateway.stream.bind(runtime.gateway);
     vi.spyOn(runtime.gateway, "stream").mockImplementation((r, s) => {
       requests.push(r);
@@ -105,6 +108,7 @@ describe("Kosmora actions in the real chat dispatch", () => {
     const body = await send({});
     expect(body).not.toContain("kosmora_web_search");
     expect(body).not.toContain("example.org");
+    expect(searches).toEqual([]);
   });
 
   it("dispatches writing guidance and preserves the selected text and requested format", async () => {
@@ -152,6 +156,8 @@ describe("Kosmora actions in the real chat dispatch", () => {
       web_search: true,
       text_action: { kind: "explain", selection: "19 700 ₽" }
     });
+    expect(searches).toEqual(["Сколько стоит?"]);
+    expect(requests).toHaveLength(1);
     expect(body).toContain("kosmora_web_search");
     expect(body).toContain("https://example.org/source");
     expect(body).toContain("19 700 ₽");
@@ -201,6 +207,7 @@ describe("Kosmora actions in the real chat dispatch", () => {
     const stream = await app.inject({ url: accepted.json<{ stream_url: string }>().stream_url });
     expect(stream.body).toContain("event: run.failed");
     expect(stream.body).toContain(code);
+    expect(searches).toEqual([content]);
     expect(requests).toEqual([]);
     expect(db.sqlite.prepare("SELECT COUNT(*) AS total FROM research_v1_runs").get()).toEqual({
       total: 0
@@ -231,6 +238,7 @@ describe("Kosmora actions in the real chat dispatch", () => {
     expect(cancelled.json()).toMatchObject({ status: "cancelled" });
     expect((await events).body).not.toContain("event: run.completed");
     expect(searchSignal?.aborted).toBe(true);
+    expect(searches).toEqual(["Отменить быстрый поиск"]);
     expect(requests).toEqual([]);
     expect(db.sqlite.prepare("SELECT COUNT(*) AS total FROM research_v1_runs").get()).toEqual({
       total: 0
