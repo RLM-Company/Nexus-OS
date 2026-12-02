@@ -10,6 +10,8 @@ import { registerProjectMemoryRoutes } from "./project-memory-routes.js";
 import { registerWorkRuntimeRoutes } from "./work-runtime-routes.js";
 import {
   CreateManagerWorkSchema,
+  DriveWorkSourceRefSchema,
+  type DriveWorkSourceRef,
   type CreateManagerWork,
   type IdentityContext
 } from "@cosmora/contracts";
@@ -114,6 +116,33 @@ export function registerManagerWorkRoutes(options: {
       } catch (error) {
         if (!(error instanceof DriveStorageError)) throw error;
         if (error.code === "DRIVE_AUTH_REQUIRED") return { items: [] };
+        const failure = driveFailure(error);
+        return reply.code(failure.status).send({ error: failure.error });
+      }
+    }
+  );
+  app.post<{ Params: Params; Body: DriveWorkSourceRef }>(
+    base + "/drive-materials/preview",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: DriveWorkSourceRefSchema }
+    },
+    async (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      const identity = identityFor(request);
+      if (!owned(request) || !driveOwner(identity))
+        return reply.code(404).send({ error: "PROJECT_NOT_FOUND" });
+      try {
+        if (!options.drive) throw new DriveStorageError("DRIVE_NOT_CONFIGURED");
+        const material = await options.drive.readForWork(identity.owner_id, request.body);
+        material.assertCurrent();
+        return {
+          source: material.source,
+          content: material.attachment.content,
+          bytes: Buffer.byteLength(material.attachment.content)
+        };
+      } catch (error) {
+        if (!(error instanceof DriveStorageError)) throw error;
         const failure = driveFailure(error);
         return reply.code(failure.status).send({ error: failure.error });
       }

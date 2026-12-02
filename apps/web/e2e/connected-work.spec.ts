@@ -15,24 +15,33 @@ test("reviews a connection action in Work and disables an obsolete confirmation 
     data: { base_level: "A2", overrides: [], expected_version: 1 }
   });
   expect(profile.status()).toBe(200);
-  const sourceId = crypto.randomUUID();
+  const sources = [
+    { id: crypto.randomUUID(), source_project: "Закупка A", source_version: 3 },
+    { id: crypto.randomUUID(), source_project: "Закупка A", source_version: 4 },
+    { id: crypto.randomUUID(), source_project: "Закупка B", source_version: 3 }
+  ].map((source, index) => ({
+    ...source,
+    name: "fixture.md",
+    sha256: String(index + 1).repeat(64),
+    snapshot_id: crypto.randomUUID(),
+    connection_id: crypto.randomUUID()
+  }));
+  let driveConnected = true;
   await page.route("**" + path + "/work/drive-materials", (route) =>
-    route.fulfill({
-      json: {
-        items: [
-          {
-            id: sourceId,
-            name: "fixture.md",
-            source_version: 3,
-            sha256: "a".repeat(64),
-            source_project: "fixture",
-            snapshot_id: crypto.randomUUID(),
-            connection_id: crypto.randomUUID()
-          }
-        ]
-      }
-    })
+    route.fulfill({ json: { items: driveConnected ? sources : [] } })
   );
+  await page.route("**" + path + "/work/drive-materials/preview", (route) => {
+    const source = sources[0]!;
+    expect(route.request().postDataJSON()).toEqual({
+      id: source.id,
+      connection_id: source.connection_id,
+      source_version: source.source_version,
+      sha256: source.sha256
+    });
+    return driveConnected
+      ? route.fulfill({ json: { source, content: "exact fixture bytes", bytes: 19 } })
+      : route.fulfill({ status: 409, json: { error: "DRIVE_AUTH_REQUIRED" } });
+  });
   await page.route("**" + path + "/integrations/services", (route) =>
     route.fulfill({
       json: { stopped: false, services: [{ id: "gmail", account: { write_enabled: true } }] }
@@ -79,13 +88,35 @@ test("reviews a connection action in Work and disables an obsolete confirmation 
   await page.goto("/?project=" + project.id + "&view=plan");
   const work = page.getByRole("region", { name: "Выполнение задачи Manager", exact: true });
   await work.getByText("Материал из Google Drive", { exact: true }).click();
-  await work.getByLabel("Версия файла").selectOption(sourceId);
-  await expect(work.getByText("a".repeat(64), { exact: true })).toBeVisible();
-  await work.getByLabel("Версия файла").selectOption("");
+  const versions = work.getByLabel("Версия файла");
+  await expect(
+    versions.getByRole("option", { name: "fixture.md · версия 3 · Закупка A" })
+  ).toHaveCount(1);
+  await expect(
+    versions.getByRole("option", { name: "fixture.md · версия 3 · Закупка B" })
+  ).toHaveCount(1);
   await work
     .getByRole("textbox", { name: "Задача для выполнения" })
     .fill("Сделай контрольный отчёт");
-  await work.getByRole("button", { name: "Создать файлы", exact: true }).click();
+  const create = work.getByRole("button", { name: "Создать файлы", exact: true });
+  await versions.selectOption(sources[0]!.id);
+  await expect(work.getByText(sources[0]!.sha256, { exact: true })).toBeVisible();
+  await expect(create).toBeDisabled();
+  const openSnapshot = work.getByRole("button", { name: "Проверить и открыть снимок Drive" });
+  await openSnapshot.click();
+  const snapshot = work.getByLabel("Содержимое снимка Drive");
+  await expect(snapshot).toHaveText("exact fixture bytes");
+  await expect(create).toBeEnabled();
+  await versions.selectOption(sources[1]!.id);
+  await expect(snapshot).toHaveCount(0);
+  await expect(create).toBeDisabled();
+  await versions.selectOption(sources[0]!.id);
+  driveConnected = false;
+  await openSnapshot.click();
+  await expect(work.getByRole("alert")).toContainText("Доступ к Google Drive отозван");
+  await expect(create).toBeDisabled();
+  await versions.selectOption("");
+  await create.click();
   await work.getByText("Gmail · Установить или снять звезду", { exact: true }).click();
   await work.getByLabel("Идентификатор письма").fill("fixture_message");
   await work.getByRole("button", { name: "Предпросмотр изменения" }).click();

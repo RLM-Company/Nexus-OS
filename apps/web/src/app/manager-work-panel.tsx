@@ -103,6 +103,9 @@ function workStatusLabel(work: Work): string {
     : (labels[work.status] ?? "Состояние неизвестно");
 }
 const errors: Record<string, string> = {
+  DRIVE_AUTH_REQUIRED: "Доступ к Google Drive отозван или не подключён.",
+  DRIVE_CONNECTION_CHANGED: "Подключение Google Drive сменилось. Выберите новый снимок.",
+  WORK_DRIVE_SOURCE_CHANGED: "Снимок Drive изменился. Выберите и проверьте версию снова.",
   INVALID_SUPPLIER_ANSWER: "Добавьте недостающие данные в JSON. Исходные позиции сохраняются.",
   INVALID_BUSINESS_INPUT: "Проверьте исходные данные выбранного отчёта и запустите задачу снова.",
   BUSINESS_REPORT_TOO_LARGE:
@@ -276,6 +279,13 @@ export function ManagerWorkPanel({
     projectId: string;
     items: DriveWorkSource[];
   }>();
+  const [drivePreview, setDrivePreview] = useState<{
+    projectId: string;
+    ref: DriveWorkSourceRef;
+    content: string;
+    bytes: number;
+  }>();
+  const [drivePreviewLoading, setDrivePreviewLoading] = useState(false);
   const [driveLoading, setDriveLoading] = useState(false);
   const [driveError, setDriveError] = useState("");
   const [goal, setGoal] = useState(initialGoal);
@@ -319,12 +329,53 @@ export function ManagerWorkPanel({
     try {
       const { items } = await json<{ items: DriveWorkSource[] }>(base + "/drive-materials");
       setDriveCatalog({ projectId, items });
+      if (
+        driveSource &&
+        !items.some(
+          (item) =>
+            item.id === driveSource.id &&
+            item.connection_id === driveSource.connection_id &&
+            item.source_version === driveSource.source_version &&
+            item.sha256 === driveSource.sha256
+        )
+      )
+        setDrivePreview(undefined);
     } catch (cause) {
       setDriveError(
         cause instanceof Error ? cause.message : "Не удалось получить материалы Drive."
       );
     } finally {
       setDriveLoading(false);
+    }
+  };
+  const previewedDrive =
+    drivePreview?.projectId === projectId && drivePreview.ref === driveSource
+      ? drivePreview
+      : undefined;
+  const previewDriveFile = async () => {
+    if (!driveSource) return;
+    setDrivePreviewLoading(true);
+    setDrivePreview(undefined);
+    setDriveError("");
+    try {
+      const snapshot = await json<{ content: string; bytes: number }>(
+        base + "/drive-materials/preview",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(driveSource)
+        }
+      );
+      setDrivePreview({
+        projectId,
+        ref: driveSource,
+        content: snapshot.content,
+        bytes: snapshot.bytes
+      });
+    } catch (cause) {
+      setDriveError(cause instanceof Error ? cause.message : "Не удалось прочитать снимок Drive.");
+    } finally {
+      setDrivePreviewLoading(false);
     }
   };
   const draft = pending.current;
@@ -344,6 +395,8 @@ export function ManagerWorkPanel({
     busy ||
     Boolean(pdfStatus) ||
     !goal.trim() ||
+    Boolean(driveSource && !previewedDrive && !pendingRequest) ||
+    drivePreviewLoading ||
     !runtime ||
     !historyLoaded ||
     executionGate !== "clear";
@@ -532,7 +585,7 @@ export function ManagerWorkPanel({
   const act = async (action?: keyof typeof MANAGER_WORK_CONTROL_EVENTS, plan = false) => {
     if ((!action || action === "resume" || action === "approve") && executionGate !== "clear")
       return;
-    if (lock.current || (action && !work)) return;
+    if (lock.current || (action && !work) || (!action && creationBlocked)) return;
     const controlled = action && work ? work : null;
     const epoch = ++mutationEpoch.current;
     lock.current = true;
@@ -913,9 +966,11 @@ export function ManagerWorkPanel({
           <label className="manager-work-field">
             Версия файла
             <select
-              disabled={busy || driveLoading}
+              disabled={busy || driveLoading || drivePreviewLoading}
               value={driveSource?.id ?? ""}
               onChange={(event) => {
+                setDrivePreview(undefined);
+                setDriveError("");
                 const file = driveFiles.find(({ id }) => id === event.target.value);
                 if (!file) return setDriveSelection(undefined);
                 const { id, connection_id, source_version, sha256 } = file;
@@ -931,17 +986,37 @@ export function ManagerWorkPanel({
                   Выбранная версия {driveSource.source_version}
                 </option>
               )}
-              {driveFiles.map(({ id, name, source_version }) => (
+              {driveFiles.map(({ id, name, source_version, source_project }) => (
                 <option key={id} value={id}>
-                  {name} · версия {source_version}
+                  {name} · версия {source_version} · {source_project}
                 </option>
               ))}
             </select>
           </label>
           {driveSource && (
-            <p>
-              SHA-256 <code>{driveSource.sha256}</code>
-            </p>
+            <>
+              <p>
+                Версия {driveSource.source_version} · SHA-256 <code>{driveSource.sha256}</code>
+              </p>
+              <button
+                type="button"
+                disabled={busy || driveLoading || drivePreviewLoading}
+                onClick={() => void previewDriveFile()}
+              >
+                {drivePreviewLoading ? "Читаем снимок Drive…" : "Проверить и открыть снимок Drive"}
+              </button>
+              {previewedDrive && (
+                <div>
+                  <p>Проверено в Drive · {previewedDrive.bytes} байт</p>
+                  <pre
+                    aria-label="Содержимое снимка Drive"
+                    className="whitespace-pre-wrap break-words"
+                  >
+                    {previewedDrive.content}
+                  </pre>
+                </div>
+              )}
+            </>
           )}
         </details>
       )}
