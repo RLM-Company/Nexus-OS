@@ -301,7 +301,7 @@ export function registerManagerWorkRoutes(options: {
       if (
         identity.actor_kind !== "owner" ||
         identity.actor_id !== identity.owner_id ||
-        !work.chat_source ||
+        work.request.output_contract ||
         work.status !== "awaiting_approval" ||
         !work.plan
       )
@@ -427,9 +427,9 @@ export function registerManagerWorkRoutes(options: {
       if (
         identity.actor_kind !== "owner" ||
         identity.actor_id !== identity.owner_id ||
-        !work.chat_source ||
         work.status !== "completed" ||
-        !work.draft ||
+        !work.draft?.files.length ||
+        work.request.output_contract ||
         work.materials?.drive_source
       )
         return reply.code(409).send({ error: "WORK_RESULT_NOT_REVISABLE" });
@@ -482,7 +482,7 @@ export function registerManagerWorkRoutes(options: {
           undefined,
           undefined,
           {
-            source: work.chat_source,
+            ...(work.chat_source ? { source: work.chat_source } : {}),
             revision: {
               work_id: work.id,
               version,

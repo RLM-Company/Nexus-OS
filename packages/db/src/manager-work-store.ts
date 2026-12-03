@@ -25,8 +25,8 @@ type VerifiedDriveMaterial = {
   attachment: ChatTextAttachment;
   assertCurrent: () => void;
 };
-type ChatWorkSnapshot = {
-  source: NonNullable<ManagerWork["chat_source"]>;
+type WorkInputSnapshot = {
+  source?: NonNullable<ManagerWork["chat_source"]>;
   attachments: ChatTextAttachment[];
   revision?: NonNullable<ManagerWork["revision_source"]>;
   priorMaterials?: ManagerWork["materials"];
@@ -275,7 +275,7 @@ export class ManagerWorkStore {
     dagBinding?: ManagerWork["dag_binding"],
     supplierHandoff?: ManagerWork["supplier_handoff"],
     driveMaterial?: VerifiedDriveMaterial,
-    chatSnapshot?: ChatWorkSnapshot
+    chatSnapshot?: WorkInputSnapshot
   ): ManagerWork | null {
     return this.transaction(() =>
       this.createAccepted(
@@ -301,7 +301,7 @@ export class ManagerWorkStore {
     dagBinding?: ManagerWork["dag_binding"],
     supplierHandoff?: ManagerWork["supplier_handoff"],
     driveMaterial?: VerifiedDriveMaterial,
-    chatSnapshot?: ChatWorkSnapshot
+    chatSnapshot?: WorkInputSnapshot
   ): ManagerWork | null {
     this.assertWritable(ownerId);
     const mode = this.dag.projectMode(projectId, ownerId);
@@ -399,7 +399,7 @@ export class ManagerWorkStore {
       ...(dagBinding ? { dag_binding: dagBinding } : {}),
       request,
       ...(supplierHandoff ? { supplier_handoff: supplierHandoff } : {}),
-      ...(chatSnapshot ? { chat_source: chatSnapshot.source } : {}),
+      ...(chatSnapshot?.source ? { chat_source: chatSnapshot.source } : {}),
       ...(chatSnapshot?.revision ? { revision_source: chatSnapshot.revision } : {}),
       ...(rules.length ? { correction_rules: rules } : {}),
       ...(driveMaterial || materials?.instructions || attachments.length
