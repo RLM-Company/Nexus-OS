@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { VoiceOrb } from "../ui/kosmora-controls";
 import { WorkspaceIcon } from "../workspace-icons";
 import {
@@ -64,6 +64,7 @@ export function VoiceAssistant({
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alive = useRef(true);
   const pending = useRef(false);
+  const sendGeneration = useRef(0);
   const previousReply = useRef(reply?.id);
   const approval = useRef<{ task: string; requestId: string } | null>(null);
   const voiceWork = useVoiceWork(projectId);
@@ -72,6 +73,7 @@ export function VoiceAssistant({
   const latest = useRef({ onSend, canSend, busy });
   latest.current = { onSend, canSend, busy };
   const [available, setAvailable] = useState(false);
+  const [call, setCall] = useState<"idle" | "active" | "muted">("idle");
   const [listening, setListening] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -97,6 +99,20 @@ export function VoiceAssistant({
     setSpeaking(false);
   }
 
+  function finishCall() {
+    pending.current = false;
+    sendGeneration.current++;
+    stop();
+    setWaiting(false);
+    setCall("idle");
+    setNotice("Звонок завершён.");
+  }
+
+  const closeOnHistoryChange = useEffectEvent(() => {
+    finishCall();
+    onClose();
+  });
+
   function speak(answer: string, unavailable = "Ответ доступен в чате.") {
     const current = playBrowserSpeech(
       answer.replace(/```[\s\S]*?```/g, " Код приведён в чате. ").slice(0, 12000),
@@ -109,27 +125,43 @@ export function VoiceAssistant({
           if (!alive.current) return;
           utterance.current = null;
           setSpeaking(false);
-          if (reason === "error") setNotice(`Не удалось озвучить. ${unavailable}`);
+          if (reason === "error") {
+            setCall((current) => (current === "active" ? "muted" : current));
+            setNotice(`Не удалось озвучить. ${unavailable}`);
+          }
         }
       }
     );
     utterance.current = current;
     setSpeaking(Boolean(current));
-    if (!current) setNotice(`Озвучивание в этой оболочке недоступно. ${unavailable}`);
+    if (!current) {
+      setCall((mode) => (mode === "active" ? "muted" : mode));
+      setNotice(`Озвучивание в этой оболочке недоступно. ${unavailable}`);
+    }
   }
+
+  const pauseForDeviceChange = useEffectEvent(() => {
+    if (call === "idle" && !recognition.current && !utterance.current) return;
+    stop();
+    setCall((current) => (current === "active" ? "muted" : current));
+    setNotice(
+      call === "idle"
+        ? "Аудиоустройства изменились. Нажмите «Говорить», чтобы начать заново."
+        : "Аудиоустройства изменились. Включите микрофон, чтобы продолжить."
+    );
+  });
 
   useEffect(() => {
     alive.current = true;
     setAvailable(Boolean(browserRecognition()));
     dialog.current?.showModal();
     const devices = navigator.mediaDevices;
-    const deviceChanged = () => {
-      if (!recognition.current && !utterance.current) return;
-      stop();
-      setNotice("Аудиоустройства изменились. Нажмите «Говорить», чтобы начать заново.");
-    };
+    const deviceChanged = () => pauseForDeviceChange();
     devices?.addEventListener?.("devicechange", deviceChanged);
+    const historyChanged = () => closeOnHistoryChange();
+    window.addEventListener("popstate", historyChanged);
     return () => {
+      window.removeEventListener("popstate", historyChanged);
       devices?.removeEventListener?.("devicechange", deviceChanged);
       alive.current = false;
       releaseRecording();
@@ -152,6 +184,7 @@ export function VoiceAssistant({
     if (!error || !pending.current) return;
     pending.current = false;
     setWaiting(false);
+    setCall((current) => (current === "active" ? "muted" : current));
   }, [error]);
 
   const acceptedRequestId = voiceWork.work?.request.client_request_id;
@@ -295,14 +328,15 @@ export function VoiceAssistant({
     }
     previousReply.current = reply?.id;
     pending.current = true;
+    const generation = ++sendGeneration.current;
     setTiming({ ...timestamps, sent: performance.now() });
     setWaiting(true);
     void latest.current.onSend(content).catch(() => {
+      if (!alive.current || sendGeneration.current !== generation) return;
       pending.current = false;
-      if (alive.current) {
-        setWaiting(false);
-        setNotice("Не удалось отправить фразу. Проверьте историю перед повтором.");
-      }
+      setWaiting(false);
+      setCall((current) => (current === "active" ? "muted" : current));
+      setNotice("Не удалось отправить фразу. Проверьте историю перед повтором.");
     });
   }
 
@@ -312,9 +346,16 @@ export function VoiceAssistant({
     if (!Constructor) return;
     stopVoicePlayback();
     setNotice("");
-    setListening(true);
-    const instance = new Constructor();
+    let instance: Recognition;
+    try {
+      instance = new Constructor();
+    } catch {
+      setCall((current) => (current === "active" ? "muted" : current));
+      setNotice("Распознавание не удалось запустить.");
+      return;
+    }
     recognition.current = instance;
+    setListening(true);
     instance.lang = recognitionLanguage();
     instance.continuous = false;
     instance.interimResults = false;
@@ -338,6 +379,7 @@ export function VoiceAssistant({
       if (recognition.current !== instance) return;
       releaseRecording();
       setListening(false);
+      setCall((current) => (current === "active" ? "muted" : current));
       setNotice(message);
     };
     instance.onerror = ({ error }) => failed(recognitionNotice(error));
@@ -357,6 +399,25 @@ export function VoiceAssistant({
       speaking ? 250 : 0
     );
   }
+
+  const listenNext = useEffectEvent(() => listen());
+  useEffect(() => {
+    if (
+      call !== "active" ||
+      !available ||
+      !canSend ||
+      listening ||
+      speaking ||
+      waiting ||
+      busy ||
+      confirming ||
+      taskConfirmation !== null
+    )
+      return;
+    // Keep the microphone closed through playback and its acoustic tail.
+    const rearm = setTimeout(() => listenNext(), 250);
+    return () => clearTimeout(rearm);
+  }, [call, available, canSend, listening, speaking, waiting, busy, confirming, taskConfirmation]);
 
   const elapsed = (start?: number, end?: number) =>
     start === undefined || end === undefined ? "—" : `${Math.max(0, Math.round(end - start))} мс`;
@@ -388,10 +449,57 @@ export function VoiceAssistant({
           }
         />
       </div>
-      <p>
-        Нажмите «Говорить». Команды интерфейса выполняются сразу. Остальные фразы переходят в
-        текущий чат.
-      </p>
+      <section aria-label="Звонок помощнику">
+        {call === "idle" ? (
+          <button
+            type="button"
+            disabled={
+              !available ||
+              !canSend ||
+              busy ||
+              waiting ||
+              listening ||
+              confirming ||
+              taskConfirmation !== null
+            }
+            onClick={() => {
+              setCall("active");
+              listen();
+            }}
+          >
+            Позвонить помощнику
+          </button>
+        ) : (
+          <>
+            <p role="status">{call === "muted" ? "Микрофон выключен" : "Звонок активен"}</p>
+            <div className={styles.actions}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (call === "muted") {
+                    setNotice("");
+                    setCall("active");
+                  } else {
+                    releaseRecording();
+                    setListening(false);
+                    setCall("muted");
+                  }
+                }}
+              >
+                {call === "muted" ? "Включить микрофон" : "Выключить микрофон"}
+              </button>
+              {speaking && (
+                <button type="button" onClick={stop}>
+                  Прервать ответ
+                </button>
+              )}
+              <button type="button" onClick={finishCall}>
+                Завершить звонок
+              </button>
+            </div>
+          </>
+        )}
+      </section>
       {!available && (
         <p role="status">
           В этой оболочке распознавание речи недоступно. Используйте текстовый чат.
@@ -496,6 +604,8 @@ export function VoiceAssistant({
         onPrepareTask={
           allowCreate && !activeWork
             ? (task) => {
+                releaseRecording();
+                setListening(false);
                 setTaskConfirmation(task);
                 setNotice("Проверьте поручение встречи перед запуском Koswork.");
               }
@@ -503,12 +613,12 @@ export function VoiceAssistant({
         }
       />
       <div className={styles.actions}>
-        {(listening || speaking) && (
+        {call === "idle" && (listening || speaking) && (
           <button type="button" onClick={stop}>
             Остановить
           </button>
         )}
-        {!listening && (
+        {call === "idle" && !listening && (
           <button
             type="button"
             disabled={!available || busy || waiting || confirming}

@@ -10,6 +10,7 @@ async function speechFixture(
       const browser = window as unknown as { voiceSpoken: string[]; voiceStarted: number };
       browser.voiceSpoken = [];
       browser.voiceStarted = 0;
+      Reflect.set(window, "voiceFinished", 0);
       class Recognition {
         lang = "";
         continuous = false;
@@ -65,7 +66,14 @@ async function speechFixture(
             browser.voiceSpoken.push(utterance.text);
             Reflect.set(window, "voicePlaybackChoice", utterance.voice?.voiceURI);
             utterance.onstart?.();
-            setTimeout(() => utterance.onend?.(), 900);
+            setTimeout(() => {
+              Reflect.set(
+                window,
+                "voiceFinished",
+                Number(Reflect.get(window, "voiceFinished")) + 1
+              );
+              utterance.onend?.();
+            }, 900);
           }
         }
       });
@@ -154,6 +162,81 @@ test("speech turn sends once, names the real chat and speaks only its new answer
   await expect(page).toHaveURL(/\?chat=/);
   await page.reload();
   await expect(page.locator(".topbar h1")).toHaveText("Помоги составить план на завтра");
+});
+
+test("in-app call takes turns, mutes the microphone and ends without a late chat write", async ({
+  page
+}) => {
+  await speechFixture(page, 80, [
+    "Помоги составить план на завтра",
+    "Уточни первый шаг в плане",
+    "Сформулируй итог"
+  ]);
+  let posts = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/api\/v1\/chats/.test(request.url())) posts++;
+  });
+  const count = (key: string) => page.evaluate((name) => Number(Reflect.get(window, name)), key);
+  const spoken = () => page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).length);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Голосовой помощник" });
+  await dialog.getByRole("button", { name: "Позвонить помощнику" }).click();
+  await expect.poll(spoken).toBe(1);
+  expect(await count("voiceStarted")).toBe(1);
+  await expect.poll(spoken).toBe(2);
+  expect(posts).toBe(2);
+  await dialog.getByRole("button", { name: "Выключить микрофон" }).click();
+  await expect.poll(() => count("voiceFinished")).toBe(2);
+  await expect(dialog.getByText("Микрофон выключен", { exact: true })).toBeVisible();
+  expect(await count("voiceStarted")).toBe(2);
+  await dialog.getByRole("button", { name: "Включить микрофон" }).click();
+  await expect.poll(spoken).toBe(3);
+  await dialog.getByRole("button", { name: "Завершить звонок" }).click();
+  await expect(dialog.getByText("Звонок завершён.", { exact: true })).toBeVisible();
+  await expect.poll(() => count("voiceFinished")).toBe(3);
+  expect(await count("voiceStarted")).toBe(3);
+  expect(posts).toBe(3);
+  await dialog.getByRole("button", { name: "Вернуться в чат" }).click();
+  await expect(page).toHaveURL(/\?chat=/);
+  await page.reload();
+  await expect(page.getByText("Сформулируй итог", { exact: true })).toBeVisible();
+});
+
+test("hanging up suppresses a late spoken answer and keeps the accepted chat turn", async ({
+  page
+}) => {
+  const prompt = "Подготовь план проверки звонка";
+  await speechFixture(page, 25, [prompt]);
+  let release!: () => void;
+  const delivery = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let posts = 0;
+  await page.route("**/api/v1/chats**", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posts++;
+    const response = await route.fetch();
+    await delivery;
+    await route.fulfill({ response });
+  });
+  try {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Голосовой помощник" });
+    await dialog.getByRole("button", { name: "Позвонить помощнику" }).click();
+    await expect.poll(() => posts).toBe(1);
+    await dialog.getByRole("button", { name: "Завершить звонок" }).click();
+    release();
+    await expect(page.locator(".topbar h1")).toHaveText(prompt);
+    await expect(dialog.getByRole("button", { name: "Повторить ответ" })).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).length))
+      .toBe(0);
+    expect(await page.evaluate(() => Reflect.get(window, "voiceStarted"))).toBe(1);
+  } finally {
+    release();
+  }
 });
 
 test("closing a recording suppresses late recognition and keeps an existing draft", async ({
