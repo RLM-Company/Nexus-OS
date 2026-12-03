@@ -39,6 +39,10 @@ it("queues long speech, shares the configured rate, and drops late callbacks aft
   expect(spoken).toHaveLength(2);
   expect(spoken[1]?.lang).toBe("ru-RU");
   expect(spoken[1]?.rate).toBe(1.25);
+  spoken[0]?.onend?.();
+  spoken[0]?.onerror?.();
+  expect(spoken).toHaveLength(2);
+  expect(firstFinish).not.toHaveBeenCalled();
   playBrowserSpeech("New reply", { onFinish: secondFinish });
   expect(firstFinish).toHaveBeenCalledExactlyOnceWith("stopped");
   stopBrowserSpeech(original ?? undefined);

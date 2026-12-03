@@ -15,7 +15,7 @@ import { stopBrowserSpeech } from "./browser-playback";
 type Session = {
   recognition: Recognition;
   started: boolean;
-  stopping: boolean;
+  finishMode?: "pause" | "stop";
   timer?: ReturnType<typeof setTimeout>;
 };
 
@@ -26,11 +26,14 @@ export function VoiceComposer({
   onInsert: (text: string) => void;
   disabled?: boolean;
 }) {
-  const [phase, setPhase] = useState<"permission" | "listening" | "stopping" | "idle">("idle");
+  const [phase, setPhase] = useState<"permission" | "listening" | "finishing" | "paused" | "idle">(
+    "idle"
+  );
+  const [interim, setInterim] = useState("");
   const [notice, setNotice] = useState("");
   const [failed, setFailed] = useState(false);
   const session = useRef<Session | null>(null);
-  const recording = phase !== "idle";
+  const recording = phase === "listening" || phase === "finishing";
 
   useEffect(() => {
     const devices = navigator.mediaDevices;
@@ -56,12 +59,19 @@ export function VoiceComposer({
     };
   }, []);
 
-  function finish(active: Session, message: string, retry = false, abort = false) {
+  function finish(
+    active: Session,
+    message: string,
+    retry = false,
+    abort = false,
+    nextPhase: "paused" | "idle" = "idle"
+  ) {
     if (session.current !== active) return;
     session.current = null;
     clearTimeout(active.timer);
     if (abort && active.started) abortRecognition(active.recognition);
-    setPhase("idle");
+    setInterim("");
+    setPhase(nextPhase);
     setFailed(retry);
     setNotice(message);
   }
@@ -69,6 +79,10 @@ export function VoiceComposer({
   function cancel() {
     if (session.current)
       finish(session.current, "Диктовка отменена. Добавленный текст сохранён.", false, true);
+    else if (phase === "paused") {
+      setPhase("idle");
+      setNotice("Диктовка завершена. Добавленный текст сохранён.");
+    }
   }
 
   async function start() {
@@ -79,8 +93,15 @@ export function VoiceComposer({
       setFailed(true);
       return;
     }
-    const recognition = new Constructor();
-    const active: Session = { recognition, started: false, stopping: false };
+    let recognition: Recognition;
+    try {
+      recognition = new Constructor();
+    } catch {
+      setNotice(recognitionNotice(""));
+      setFailed(true);
+      return;
+    }
+    const active: Session = { recognition, started: false };
     session.current = active;
     setPhase("permission");
     setFailed(false);
@@ -92,7 +113,7 @@ export function VoiceComposer({
       if (session.current !== active) return;
       recognition.lang = recognitionLanguage();
       recognition.continuous = true;
-      recognition.interimResults = false;
+      recognition.interimResults = true;
       const inserted = new Set<number>();
       recognition.onresult = ({ resultIndex, results }) => {
         if (session.current !== active) return;
@@ -105,18 +126,28 @@ export function VoiceComposer({
           fragments.push(text);
         }
         if (fragments.length) onInsert(fragments.join(" "));
+        const preview: string[] = [];
+        for (let index = 0; index < results.length; index++) {
+          const result = results[index];
+          const text = result?.[0]?.transcript?.trim();
+          if (text && result?.isFinal === false) preview.push(text);
+        }
+        setInterim(preview.join(" "));
       };
       recognition.onerror = ({ error }) => finish(active, recognitionNotice(error), true, true);
-      recognition.onend = () =>
-        finish(
-          active,
-          active.stopping
-            ? "Диктовка остановлена."
-            : inserted.size
-              ? "Текст добавлен в черновик."
-              : recognitionNotice("no-speech"),
-          !active.stopping && !inserted.size
-        );
+      recognition.onend = () => {
+        if (active.finishMode === "pause") {
+          finish(active, "Диктовка на паузе. Добавленный текст сохранён.", false, false, "paused");
+        } else if (active.finishMode === "stop") {
+          finish(active, "Диктовка остановлена.");
+        } else {
+          finish(
+            active,
+            inserted.size ? "Текст добавлен в черновик." : recognitionNotice("no-speech"),
+            !inserted.size
+          );
+        }
+      };
       active.started = true;
       setPhase("listening");
       setNotice("Слушаю…");
@@ -132,11 +163,16 @@ export function VoiceComposer({
     }
   }
 
-  function stop() {
+  function stop(mode: "pause" | "stop") {
+    if (phase === "paused") {
+      setPhase("idle");
+      setNotice("Диктовка остановлена.");
+      return;
+    }
     const active = session.current;
-    if (!active?.started || active.stopping) return;
-    active.stopping = true;
-    setPhase("stopping");
+    if (!active?.started || active.finishMode) return;
+    active.finishMode = mode;
+    setPhase("finishing");
     setNotice("Завершаю распознавание…");
     active.timer = setTimeout(
       () =>
@@ -158,7 +194,7 @@ export function VoiceComposer({
   return (
     <details
       className={styles.voiceMenu}
-      data-active={recording || undefined}
+      data-active={phase !== "idle" || undefined}
       onToggle={(event) => {
         if (!event.currentTarget.open) cancel();
       }}
@@ -176,21 +212,31 @@ export function VoiceComposer({
       <div className={styles.voice} data-voice-panel>
         <strong>Голосовой ввод</strong>
         <div className={styles.row}>
-          {(phase === "listening" || phase === "stopping") && (
-            <button type="button" disabled={phase === "stopping"} onClick={stop}>
+          {phase === "listening" && (
+            <button type="button" onClick={() => stop("pause")}>
+              Пауза диктовки
+            </button>
+          )}
+          {(recording || phase === "paused") && (
+            <button type="button" disabled={phase === "finishing"} onClick={() => stop("stop")}>
               Остановить диктовку
             </button>
           )}
-          {recording ? (
+          {phase !== "paused" && phase !== "idle" ? (
             <button type="button" onClick={cancel}>
               Отменить диктовку
             </button>
           ) : (
             <button type="button" disabled={disabled} onClick={() => void start()}>
-              {failed ? "Повторить диктовку" : "Диктовать в браузере"}
+              {phase === "paused"
+                ? "Продолжить диктовку"
+                : failed
+                  ? "Повторить диктовку"
+                  : "Диктовать в браузере"}
             </button>
           )}
         </div>
+        {interim && <small aria-label="Предварительный текст">{interim}</small>}
         {notice && <small role="status">{notice}</small>}
       </div>
     </details>

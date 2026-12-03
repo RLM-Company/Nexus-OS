@@ -88,7 +88,7 @@ export function VoiceAssistant({
     setSpeaking(false);
   }
 
-  function speak(answer: string) {
+  function speak(answer: string, unavailable = "Ответ доступен в чате.") {
     const current = playBrowserSpeech(
       answer.replace(/```[\s\S]*?```/g, " Код приведён в чате. ").slice(0, 12000),
       {
@@ -100,13 +100,13 @@ export function VoiceAssistant({
           if (!alive.current) return;
           utterance.current = null;
           setSpeaking(false);
-          if (reason === "error") setNotice("Не удалось озвучить ответ. Он сохранён в чате.");
+          if (reason === "error") setNotice(`Не удалось озвучить. ${unavailable}`);
         }
       }
     );
     utterance.current = current;
     setSpeaking(Boolean(current));
-    if (!current) setNotice("Ответ доступен в чате. Озвучивание в этой оболочке недоступно.");
+    if (!current) setNotice(`Озвучивание в этой оболочке недоступно. ${unavailable}`);
   }
 
   useEffect(() => {
@@ -195,6 +195,27 @@ export function VoiceAssistant({
       .finally(() => setConfirming(false));
   }
 
+  const completedFiles =
+    !voiceWork.unverified && voiceWork.work?.status === "completed"
+      ? voiceWork.work.draft?.files
+      : undefined;
+
+  function speakWorkResult() {
+    if (!completedFiles?.length) {
+      setNotice("Нет подтверждённого результата Koswork для озвучивания.");
+      return;
+    }
+    const document = completedFiles.find(({ name }) => /\.(?:md|txt)$/iu.test(name));
+    const opening = document
+      ? ` Начало файла ${document.name}: ${document.content.slice(0, 1200)}`
+      : "";
+    stop();
+    speak(
+      `Задача Koswork завершена. Готовые файлы: ${completedFiles.map(({ name }) => name).join(", ")}.${opening}`,
+      "Результат сохранён в Koswork."
+    );
+  }
+
   function handlePhrase(content: string, timestamps: Timing) {
     setText(content);
     setTiming(timestamps);
@@ -217,7 +238,8 @@ export function VoiceAssistant({
           setNotice("Для поиска по названию откройте поиск чатов.");
           return;
         case "speak_reply":
-          if (reply) speak(reply.text);
+          if (payload.target === "work") speakWorkResult();
+          else if (reply) speak(reply.text);
           else setNotice("В этом чате пока нет ответа для озвучивания.");
           return;
         case "stop_speaking":
@@ -428,6 +450,11 @@ export function VoiceAssistant({
                   ))}
                 </ul>
               )}
+              {Boolean(completedFiles?.length) && (
+                <button type="button" disabled={listening} onClick={speakWorkResult}>
+                  Озвучить результат Koswork
+                </button>
+              )}
               {voiceWork.work.status === "failed" && <p>Задача завершилась ошибкой.</p>}
               {voiceWork.work.status === "cancelled" && <p>Остановлено в Koswork.</p>}
             </>
@@ -473,6 +500,11 @@ export function VoiceAssistant({
           >
             <WorkspaceIcon name="microphone" />
             {speaking ? "Прервать и говорить" : "Говорить"}
+          </button>
+        )}
+        {reply && (
+          <button type="button" disabled={listening || waiting} onClick={() => speak(reply.text)}>
+            Повторить ответ
           </button>
         )}
         <button type="button" onClick={onClose}>
