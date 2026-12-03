@@ -33,6 +33,7 @@ function renderWorkspaceHtml(title) {
 function startGuiAcceptanceFixture({ onSpawnSecondInstance = null } = {}) {
   let offline = false;
   let failedLoginDocument = false;
+  let htmlHealth = false;
   let activeOwner = OWNER_A;
   let secondInstanceTriggered = false;
   let identityRedirect = false;
@@ -119,6 +120,7 @@ function startGuiAcceptanceFixture({ onSpawnSecondInstance = null } = {}) {
       const state = parsed.searchParams.get("state");
       offline = state === "offline";
       failedLoginDocument = state === "failed-login-document";
+      htmlHealth = state === "html-health";
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, offline }));
       return;
@@ -147,6 +149,11 @@ function startGuiAcceptanceFixture({ onSpawnSecondInstance = null } = {}) {
     }
 
     if (parsed.pathname === "/api/v1/health") {
+      if (htmlHealth) {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end("<form>Login proxy fixture</form>");
+        return;
+      }
       if (!hasValidSessionCookie(req)) {
         res.writeHead(401, { "content-type": "application/json" });
         res.end(JSON.stringify({ ok: false, error: "unauthorized" }));
