@@ -50,6 +50,8 @@ const errors = {
   COMPUTER_OUTPUT_INVALID: "Модель вернула неподдерживаемое действие. Оно не выполнено.",
   COMPUTER_OUTPUT_INCOMPLETE: "Ответ модели оборвался. Действие не выполнено.",
   COMPUTER_BUSY: "Уже выполняется другая задача. Дождитесь остановки.",
+  COMPUTER_NATIVE_BUSY:
+    "Предыдущий исполнитель ещё завершает работу. Повторите запуск после остановки.",
   COMPUTER_SESSION_RECOVERY_REQUIRED:
     "Сеанс прерван перезапуском сервера. Запустите новую задачу после проверки результата.",
   COMPUTER_SESSION_RECOVERY_UNAVAILABLE:
