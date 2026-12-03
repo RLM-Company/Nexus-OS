@@ -193,17 +193,17 @@ export function registerWorkDagRoutes(options: {
     (r, reply) =>
       safe(() => {
         const identity = identityFor(r);
+        const owner = projectDataOwner(r) ?? "";
+        // A replay of an admitted clone must still work when its source is gone.
+        // An existing Stars source, however, must never be copied by a member.
+        const source = coordinator.get(r.params.id, owner, r.params.projectId);
+        if (source && isStarsWorkDag(source) && owner !== identity.owner_id)
+          return reply.code(404).send({ error: "DAG_NOT_FOUND" });
         return reply
           .header("Cache-Control", "private, no-store")
           .code(201)
           .send(
-            coordinator.clone(
-              r.params.projectId,
-              r.params.id,
-              dataOwner(r) ?? "",
-              identity.actor_id,
-              r.body
-            )
+            coordinator.clone(r.params.projectId, r.params.id, owner, identity.actor_id, r.body)
           );
       }, reply)
   );

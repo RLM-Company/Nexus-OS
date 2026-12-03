@@ -308,6 +308,19 @@ test("shares a single Stars mission with project roles and fences revoked access
       ).status()
     ).toBe(404);
 
+    expect(
+      (
+        await participant.request.post(plan + "/clone", {
+          data: {
+            client_request_id: crypto.randomUUID(),
+            expected_version: ownerSnapshot.execution_status.version,
+            title: "Копия закрытого плана",
+            skills: "project"
+          }
+        })
+      ).status()
+    ).toBe(404);
+
     await shared.getByRole("button", { name: /^Менеджер ·/ }).click();
     await shared.getByLabel("Сообщение для шага").fill("Сверьте единицы измерения");
     await shared.route(
@@ -374,6 +387,11 @@ test("shares a single Stars mission with project roles and fences revoked access
     const zip = await participant.request.get(href);
     expect(zip.ok(), await zip.text()).toBe(true);
     expect((await zip.body()).subarray(0, 4)).toEqual(Buffer.from([80, 75, 3, 4]));
+    const accept = page.getByRole("button", { name: "Принять результат команды" });
+    await expect(accept).toBeVisible();
+    await expect(shared.getByRole("button", { name: "Принять результат команды" })).toHaveCount(0);
+    await accept.click();
+    await expect(shared.getByText(/Итог принят.+принял local-owner/u)).toBeVisible();
     await revoke();
     expect((await participant.request.get(href)).status()).toBe(404);
     const ownerZip = await request.get(plan + "/results.zip");

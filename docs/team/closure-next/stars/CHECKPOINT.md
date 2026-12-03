@@ -2,7 +2,7 @@
 
 - BASE_SHA: `2467f63ac711a63c021f00d8f58a02c3e74c0453`
 - Ветка: `closure-next/stars`
-- HEAD_SHA и CI: [PR ветки](https://github.com/RLM-Company/Nexus-OS/pulls?q=head%3Aclosure-next%2Fstars)
+- PR: [#788](https://github.com/RLM-Company/Nexus-OS/pull/788). HEAD_SHA и результаты CI обновляются в PR.
 - MERGED_SHA: ожидает обязательных проверок.
 
 ## Сценарий
@@ -23,6 +23,8 @@ pnpm check:secrets
 pnpm --filter @cosmora/web build
 KOSMORA_E2E_PRODUCTION=1 pnpm --filter @cosmora/web exec playwright test -c playwright.acceptance.config.ts stars-workspace.spec.ts stars-task-restore.spec.ts
 ```
+
+Полная локальная проверка выявила регрессию повтора клонирования обычного WorkDAG при удалённом исходнике. Ограничение сохранили для существующих планов Stars, а подтверждённое клонирование обычного плана по прежнему ключу снова открывает тот же результат. Регрессия отслеживается существующим `test/work-skills.test.ts`.
 
 Контрольные прогоны используют локальные HTTP, SQLite и WorkDAG. Синтетическая модель отделяет проверку разрешений и сохранённых байтов от живого провайдера. Регрессия отзыва проверяет отсутствие нового вызова перед допуском и остановку уже начатого этапа с сохранением SHA-256 ранее завершённого файла.
 
