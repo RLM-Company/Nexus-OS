@@ -63,6 +63,7 @@ for (const { status, total, expectedCheck } of [
     );
     assert.equal(admissions.length, 1);
     assert.equal(admissions[0].require_critic, true);
+    assert.equal(admissions[0].max_output_tokens, 24576);
     assert.equal(admissions[0].client_request_id, "fixture-admission");
     assert.deepEqual(admitted, [
       { project_id: project, work_id: work.id, client_request_id: admissions[0].client_request_id }
@@ -85,3 +86,60 @@ for (const { status, total, expectedCheck } of [
     }
   });
 }
+
+test("collects a previously admitted result without posting or invoking admission callback", async (t) => {
+  const calls = [];
+  const base = "/api/v1/projects/fixture-project/work/fixture-work";
+  const server = createServer((request, response) => {
+    calls.push([request.method, request.url]);
+    if (request.method !== "GET") return response.writeHead(405).end();
+    if (request.url === base)
+      return response.end(
+        JSON.stringify({
+          id: "fixture-work",
+          project_id: "fixture-project",
+          status: "completed",
+          model_requests: 3,
+          review: { verdict: "PASS" }
+        })
+      );
+    if (request.url === base + "/files/result.md") return response.end("Q1=200\nQ2=200\nTOTAL=400");
+    response.writeHead(404).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const result = await runOwnerScenario(
+    {
+      KOSMORA_WORK_LIVE_ORIGIN: `http://127.0.0.1:${server.address().port}`,
+      KOSMORA_WORK_LIVE_CONFIRM: "RUN_ONE_OWNER_SCENARIO",
+      KOSMORA_WORK_LIVE_PROJECT: "fixture-project",
+      KOSMORA_WORK_LIVE_WORK_ID: "fixture-work",
+      KOSMORA_WORK_LIVE_REQUEST_ID: "fixture-admission"
+    },
+    () => assert.fail("collect must not admit")
+  );
+  assert.equal(result.artifact_check, "passed");
+  assert.deepEqual(calls, [
+    ["GET", base],
+    ["GET", base + "/files/result.md"]
+  ]);
+});
+
+test("rejects invalid diagnostic budgets and observation windows before network access", async () => {
+  const env = {
+    KOSMORA_WORK_LIVE_CONFIRM: "RUN_ONE_OWNER_SCENARIO",
+    KOSMORA_WORK_LIVE_PROJECT: "fixture-project",
+    KOSMORA_WORK_LIVE_REQUEST_ID: "fixture-admission"
+  };
+  for (const value of ["NaN", "0", "300001", "1.5"])
+    await assert.rejects(
+      runOwnerScenario({ ...env, KOSMORA_WORK_LIVE_MAX_OUTPUT_TOKENS: value }),
+      /INVALID_OUTPUT_BUDGET/
+    );
+  for (const value of ["NaN", "0", "600001", "1.5"])
+    await assert.rejects(
+      runOwnerScenario({ ...env, KOSMORA_WORK_LIVE_OBSERVE_MS: value }),
+      /INVALID_OBSERVATION_WINDOW/
+    );
+});

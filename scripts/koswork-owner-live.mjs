@@ -8,6 +8,10 @@
 //   KOSMORA_WORK_LIVE_REQUEST_ID=<stable ID for this run>
 // The API can start model work immediately after accepting the task.
 // Optional KOSMORA_WORK_OWNER_BEARER authenticates the loopback API.
+// KOSMORA_WORK_LIVE_WORK_ID collects an existing task with GET only; it never
+// admits another task. An expired observation window is not task cancellation.
+// MAX_OUTPUT_TOKENS (default 24576) and OBSERVE_MS (default 300000) are scoped
+// to this operator scenario, not global product quotas or automatic retries.
 // The provider key stays with the server. The driver never prints a bearer or file contents.
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -37,6 +41,18 @@ export async function runOwnerScenario(env, onAdmitted = () => {}) {
   const origin = resolveOrigin(env.KOSMORA_WORK_LIVE_ORIGIN ?? "http://127.0.0.1:3100");
   const projectId = env.KOSMORA_WORK_LIVE_PROJECT?.trim();
   assert(projectId, "PROJECT_REQUIRED");
+  const collectId = env.KOSMORA_WORK_LIVE_WORK_ID?.trim();
+  assert(!collectId || /^[a-zA-Z0-9_-]{1,128}$/.test(collectId), "INVALID_WORK_ID");
+  const outputBudget = Number(env.KOSMORA_WORK_LIVE_MAX_OUTPUT_TOKENS ?? 24576);
+  const observeMs = Number(env.KOSMORA_WORK_LIVE_OBSERVE_MS ?? 300_000);
+  assert(
+    Number.isInteger(outputBudget) && outputBudget >= 768 && outputBudget <= 300_000,
+    "INVALID_OUTPUT_BUDGET"
+  );
+  assert(
+    Number.isInteger(observeMs) && observeMs >= 1000 && observeMs <= 600_000,
+    "INVALID_OBSERVATION_WINDOW"
+  );
   const clientRequestId = env.KOSMORA_WORK_LIVE_REQUEST_ID ?? "";
   assert(/^[a-zA-Z0-9_-]{1,128}$/.test(clientRequestId), "STABLE_REQUEST_ID_REQUIRED");
   const ownerBearer = env.KOSMORA_WORK_OWNER_BEARER?.trim();
@@ -71,37 +87,48 @@ export async function runOwnerScenario(env, onAdmitted = () => {}) {
   };
   const workPath = `/api/v1/projects/${encodeURIComponent(projectId)}/work`;
   const started = performance.now();
-  const create = await request(
-    workPath,
-    {
-      client_request_id: clientRequestId,
-      goal:
-        "Вычисли суммы по этим данным: Q1 — 120 и 80, Q2 — 110 и 90. " +
-        "Создай скачиваемый текстовый файл result.md внутри проекта Kosmora. " +
-        "В файле должны быть ровно три строки с вычисленными значениями в формате " +
-        "Q1=<сумма>, Q2=<сумма>, TOTAL=<общий итог>, по одной паре на строку. " +
-        "Используй только эти данные и встроенную публикацию текстового файла.",
-      worker_role: "analyst",
-      require_critic: true,
-      max_model_requests: 3,
-      max_input_tokens: 32000,
-      max_output_tokens: 6000
-    },
-    "WORK_ADMISSION_FAILED"
-  );
+  const create = collectId
+    ? await request(`${workPath}/${encodeURIComponent(collectId)}`, undefined, "WORK_READ_FAILED")
+    : await request(
+        workPath,
+        {
+          client_request_id: clientRequestId,
+          goal:
+            "Вычисли суммы по этим данным: Q1 — 120 и 80, Q2 — 110 и 90. " +
+            "Создай скачиваемый текстовый файл result.md внутри проекта Kosmora. " +
+            "В файле должны быть ровно три строки с вычисленными значениями в формате " +
+            "Q1=<сумма>, Q2=<сумма>, TOTAL=<общий итог>, по одной паре на строку. " +
+            "Используй только эти данные и встроенную публикацию текстового файла.",
+          worker_role: "analyst",
+          require_critic: true,
+          max_model_requests: 3,
+          max_input_tokens: 32000,
+          // Three hosted stages can reserve 8192 tokens each, even for short JSON.
+          max_output_tokens: outputBudget
+        },
+        "WORK_ADMISSION_FAILED"
+      );
   let work = await readWork(create);
   assert(typeof work.id === "string" && work.id && work.project_id === projectId, "INVALID_WORK");
   const workId = work.id;
-  onAdmitted({ project_id: projectId, work_id: workId, client_request_id: clientRequestId });
+  assert(!collectId || workId === collectId, "INVALID_WORK");
+  if (!collectId)
+    onAdmitted({ project_id: projectId, work_id: workId, client_request_id: clientRequestId });
   const detail = `${workPath}/${encodeURIComponent(workId)}`;
-  const deadline = started + 120_000;
+  const deadline = started + observeMs;
   while (["queued", "running"].includes(work.status) && performance.now() < deadline) {
     await delay(500);
     work = await readWork(await request(detail, undefined, "WORK_READ_FAILED"));
     assert(work.id === workId && work.project_id === projectId, "INVALID_WORK");
   }
   const result = {
+    project_id: projectId,
+    work_id: workId,
     status: work.status,
+    ...(typeof work.stage === "string" && /^[a-z_]{1,40}$/u.test(work.stage)
+      ? { stage: work.stage }
+      : {}),
+    ...(["queued", "running"].includes(work.status) ? { observation_expired: true } : {}),
     elapsed_ms: Math.round(performance.now() - started),
     model_requests: work.model_requests,
     ...(typeof work.error_code === "string" && /^[A-Z0-9_]{1,80}$/u.test(work.error_code)
