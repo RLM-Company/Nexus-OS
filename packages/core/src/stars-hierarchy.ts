@@ -11,7 +11,7 @@ export type StarsOrgNode = {
   manager_id: string | null;
   responsibility_zones: string[];
   project_ids: string[];
-  status: "active" | "removed";
+  status: "active" | "paused" | "removed";
   effective_from: string;
 };
 export type StarsOrgSnapshot = {
@@ -30,12 +30,13 @@ const digest = (nodes: StarsOrgNode[]): string =>
     .update(
       JSON.stringify(
         [...nodes]
-          .filter((node) => node.status === "active")
+          .filter((node) => node.status !== "removed")
           .sort((a, b) => a.id.localeCompare(b.id))
           .map((node) => ({
             id: node.id,
             role: node.role,
             manager_id: node.manager_id,
+            ...(node.status === "paused" ? { status: node.status } : {}),
             zones: [...node.responsibility_zones].sort(),
             projects: [...node.project_ids].sort(),
             effective_from: node.effective_from
@@ -47,12 +48,12 @@ const digest = (nodes: StarsOrgNode[]): string =>
 
 function validate(teamScope: string, nodes: StarsOrgNode[]): void {
   if (!teamScope || !nodes.length) throw new StarsOrgConflict("INVALID_ORG");
-  const active = nodes.filter((node) => node.status === "active");
-  const byId = new Map(active.map((node) => [node.id, node]));
-  if (byId.size !== active.length) throw new StarsOrgConflict("INVALID_ORG");
+  const members = nodes.filter((node) => node.status !== "removed");
+  const byId = new Map(members.map((node) => [node.id, node]));
+  if (byId.size !== members.length || !members.length) throw new StarsOrgConflict("INVALID_ORG");
   const owners = new Map<string, string>();
   const checked = new Set<string>();
-  for (const node of active) {
+  for (const node of members) {
     const chain = new Set([node.id]);
     let managerId = node.manager_id;
     while (managerId !== null) {
@@ -66,6 +67,7 @@ function validate(teamScope: string, nodes: StarsOrgNode[]): void {
       managerId = manager.manager_id;
     }
     for (const checkedId of chain) checked.add(checkedId);
+
     for (const project of node.project_ids) {
       // Oversight scope (owner/chief) is not direct ownership; only managers
       // assigned to a concrete project can be its single accountable owner.
@@ -99,6 +101,12 @@ export function changeStarsOrg(
       byId.set(change.node.id, { ...existing, status: "removed" });
       continue;
     }
+    const previous = byId.get(change.node.id);
+    if (
+      (change.op === "add" && previous) ||
+      (change.op === "update" && (!previous || previous.status === "removed"))
+    )
+      throw new StarsOrgConflict("INVALID_ORG");
     byId.set(change.node.id, change.node);
   }
   const nodes = [...byId.values()];

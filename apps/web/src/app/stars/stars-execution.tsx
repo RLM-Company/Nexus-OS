@@ -12,6 +12,7 @@ import type {
 
 export type MissionExecution = {
   execution?: { project_id: string; graph_id: string; manager_node_id: string };
+  execution_acceptance?: { graph_version: number; sha256: string; accepted_at: string };
   execution_status?: {
     graph_id: string;
     project_id: string;
@@ -73,8 +74,10 @@ export function StarsExecution<Mission extends MissionExecution>({
     try {
       const plan = await post<PlanAgentTeamResponse>(team + "/plan", {});
       setItems(plan.items);
-      if (plan.items.length !== 3)
-        setNotice("В Agent Studio нужны три действующих описания ролей для этого проекта.");
+      if (plan.items.length < 3)
+        setNotice(
+          "В Agent Studio нужны действующие описания менеджера и как минимум двух исполнителей."
+        );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Не удалось получить состав");
     } finally {
@@ -103,7 +106,10 @@ export function StarsExecution<Mission extends MissionExecution>({
     }
   };
 
-  const updateRun = async (operation: "control" | "replace", payload: unknown) => {
+  const updateRun = async (
+    operation: "control" | "cancel" | "replace" | "accept",
+    payload: unknown
+  ) => {
     if (pending) return;
     setPending(true);
     setNotice("");
@@ -283,11 +289,27 @@ export function StarsExecution<Mission extends MissionExecution>({
               Открыть план в Koswork
             </Link>
             {status === "completed" && (
-              <p>
-                <a href={`/api/v1/projects/${project}/work-dags/${graph}/results.zip`}>
-                  Скачать проверенные файлы ZIP
-                </a>
-              </p>
+              <>
+                <p>
+                  <a href={`/api/v1/projects/${project}/work-dags/${graph}/results.zip`}>
+                    Скачать проверенные файлы ZIP
+                  </a>
+                </p>
+                {mission.execution_acceptance ? (
+                  <p role="status">
+                    Итог принят · версия {mission.execution_acceptance.graph_version} · SHA-256{" "}
+                    {mission.execution_acceptance.sha256}
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() => void updateRun("accept", { expected_version: version })}
+                  >
+                    Принять результат команды
+                  </button>
+                )}
+              </>
             )}
           </>
         )}
@@ -309,7 +331,7 @@ export function StarsExecution<Mission extends MissionExecution>({
       <button type="button" onClick={() => void prepare()} disabled={pending}>
         Подготовить состав Agent Studio
       </button>
-      {items.length === 3 && (
+      {items.length >= 3 && (
         <>
           <label>
             Менеджер команды

@@ -19,6 +19,58 @@ const text = { type: "content_block_delta", delta: { type: "text_delta", text: "
 const end = (reason = "end_turn") => ({ type: "message_delta", delta: { stop_reason: reason } });
 const stop = { type: "message_stop" };
 
+it.each([
+  {
+    name: "same finish with usage",
+    tail: [{ ...openEnd(), usage: { prompt_tokens: 5, completion_tokens: 7 } }],
+    ok: true
+  },
+  { name: "finish without usage", tail: [openEnd()], ok: false },
+  {
+    name: "changed finish with usage",
+    tail: [{ ...openEnd("length"), usage: { prompt_tokens: 5 } }],
+    ok: false
+  },
+  {
+    name: "text after finish",
+    tail: [
+      {
+        choices: [{ delta: { content: "late" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 5 }
+      }
+    ],
+    ok: false
+  },
+  {
+    name: "multiple repeated finish frames",
+    tail: [
+      { ...openEnd(), usage: { prompt_tokens: 5 } },
+      { ...openEnd(), usage: { prompt_tokens: 5 } }
+    ],
+    ok: false
+  }
+])("accepts only one usage-only terminal repeat: $name", async ({ tail, ok }) => {
+  const adapter = new OpenAICompatibleAdapter({
+    id: "test",
+    baseUrl: "https://unused.invalid",
+    apiKey: "fixture",
+    model: "test",
+    fetchImplementation: () =>
+      Promise.resolve(new Response(sse(openText, openEnd(), ...tail, "[DONE]")))
+  });
+  const collect = async () => {
+    const events: ProviderStreamEvent[] = [];
+    for await (const e of adapter.stream(request, new AbortController().signal)) events.push(e);
+    return events;
+  };
+  if (ok)
+    expect((await collect()).at(-1)).toMatchObject({
+      type: "response.completed",
+      usage: { inputTokens: 5, outputTokens: 7 }
+    });
+  else await expect(collect()).rejects.toMatchObject({ code: "PROVIDER_ERROR", retryable: false });
+});
+
 describe.each([
   {
     name: "OpenAI",

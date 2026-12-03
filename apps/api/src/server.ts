@@ -541,6 +541,7 @@ try {
   generalChatBackgroundCoordinator.start();
   automationScheduler = new AutomationScheduler({
     store: automationStore,
+    scheduledStars: { schedules: scheduledDispatchStore, missions: starsMissionStore },
     runner: new AutomationRunner({
       store: automationStore,
       workflows: managerWorkStore,

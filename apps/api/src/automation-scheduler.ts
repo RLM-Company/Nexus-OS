@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
-import type { AutomationStore } from "@cosmora/db";
+import type { AutomationStore, ScheduledDispatchStore, StarsMissionStore } from "@cosmora/db";
+import { dispatchScheduledStars } from "./scheduled-stars-dispatch.js";
 import type { AutomationRunner } from "./automation-runner.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 
@@ -7,6 +8,7 @@ export interface AutomationSchedulerOptions {
   store: AutomationStore;
   runner: AutomationRunner;
   coordinator: ManagerWorkCoordinator;
+  scheduledStars?: { schedules: ScheduledDispatchStore; missions: StarsMissionStore };
   logger?: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
   /** Server tick cadence in ms. 0 disables the timer entirely. */
   intervalMs?: number;
@@ -40,6 +42,7 @@ const asMessage = (cause: unknown): string =>
  */
 export class AutomationScheduler {
   readonly #store: AutomationStore;
+  readonly #scheduledStars: AutomationSchedulerOptions["scheduledStars"];
   readonly #runner: AutomationRunner;
   readonly #coordinator: ManagerWorkCoordinator;
   readonly #logger: Pick<FastifyBaseLogger, "info" | "warn" | "error"> | undefined;
@@ -52,10 +55,11 @@ export class AutomationScheduler {
 
   constructor(options: AutomationSchedulerOptions) {
     this.#store = options.store;
+    this.#scheduledStars = options.scheduledStars;
     this.#runner = options.runner;
     this.#coordinator = options.coordinator;
     this.#logger = options.logger;
-    this.#intervalMs = positive(options.intervalMs, 15_000);
+    this.#intervalMs = options.intervalMs === 0 ? 0 : positive(options.intervalMs, 15_000);
     this.#leaseOwner = options.leaseOwner ?? `automation-loop-${process.pid}`;
     this.#now = options.now ?? (() => new Date().toISOString());
   }
@@ -136,6 +140,18 @@ export class AutomationScheduler {
         if (run) summary.collected += 1;
       } catch (cause) {
         record(cause, `collect ${trigger.owner_id}/${trigger.id}`);
+      }
+    }
+
+    if (this.#scheduledStars) {
+      const { schedules, missions } = this.#scheduledStars;
+      const now = this.#now();
+      for (const item of schedules.dueTeamTasks(now)) {
+        try {
+          if (dispatchScheduledStars(schedules, missions, item, now)) summary.collected++;
+        } catch (cause) {
+          record(cause, `scheduled Stars ${item.id}`);
+        }
       }
     }
 

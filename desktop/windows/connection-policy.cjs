@@ -2,6 +2,7 @@
 
 const path = require("node:path");
 
+const DEFAULT_SERVER_ORIGIN = "https://169.40.37.208";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const EXTERNAL_PROTOCOLS = new Set(["https:", "http:", "mailto:"]);
 
@@ -30,6 +31,14 @@ function normalizeServerOrigin(value) {
   }
 
   return parsed.origin;
+}
+
+function readConnectionOrigin(read) {
+  try {
+    return { origin: normalizeServerOrigin(JSON.parse(read()).origin), saved: true };
+  } catch {
+    return { origin: DEFAULT_SERVER_ORIGIN, saved: false };
+  }
 }
 
 function isAllowedRemoteNavigation(value, origin) {
@@ -146,10 +155,40 @@ function classifyConnectionError(cause, aborted = false) {
   return "NETWORK";
 }
 
+async function loadServerDocument(window, origin) {
+  let httpStatus;
+  const onDocument = (_event, url, status) => {
+    if (isAllowedRemoteNavigation(url, origin)) httpStatus = status;
+  };
+  window.webContents.on("did-navigate", onDocument);
+  try {
+    await window.loadURL(origin);
+    return { ok: httpStatus >= 200 && httpStatus < 300, httpStatus };
+  } finally {
+    window.webContents.removeListener("did-navigate", onDocument);
+  }
+}
+
+function transportMessage(code, subject) {
+  switch (code) {
+    case "TLS":
+      return subject + ": ошибка TLS. Проверьте адрес и сертификат.";
+    case "DNS":
+      return subject + ": ошибка DNS. Проверьте имя сервера и сеть.";
+    case "CONNECTION_REFUSED":
+      return subject + ": соединение отклонено. Проверьте доступность сервера.";
+    case "TIMEOUT":
+      return subject + " не ответил вовремя. Повторите попытку.";
+    default:
+      return subject + ": ошибка соединения. Проверьте сеть и повторите попытку.";
+  }
+}
+
 async function probeServer(browserSession, origin, { timeoutMs = 6000, observe } = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let stage = "health";
+  let subject = "Сервер Kosmora";
   try {
     const requestOptions = {
       method: "GET",
@@ -164,6 +203,7 @@ async function probeServer(browserSession, origin, { timeoutMs = 6000, observe }
     observe?.(stage, { httpStatus: response.status });
     if (response.status === 401) {
       stage = "login-probe";
+      subject = "Страница входа Kosmora";
       observe?.(stage);
       response = await browserSession.fetch(origin + "/login", requestOptions);
       observe?.(stage, { httpStatus: response.status });
@@ -179,25 +219,23 @@ async function probeServer(browserSession, origin, { timeoutMs = 6000, observe }
       observe?.(stage, { code: "HTTP_STATUS" });
       return {
         ok: false,
-        message: `Kosmora ответила ошибкой HTTP ${response.status}. Повторите попытку позже.`
+        message: `${subject}: ошибка HTTP ${response.status}. Повторите попытку позже.`
       };
     }
     return { ok: true };
   } catch (cause) {
-    observe?.(stage, { code: classifyConnectionError(cause, controller.signal.aborted) });
-    if (cause && cause.name === "AbortError") {
-      return { ok: false, message: "Сервер Kosmora не ответил за 6 секунд." };
-    }
-    return {
-      ok: false,
-      message: "Не удалось подключиться к Kosmora. Проверьте сеть и TLS-сертификат."
-    };
+    const code = classifyConnectionError(cause, controller.signal.aborted);
+    observe?.(stage, { code });
+    return { ok: false, message: transportMessage(code, subject) };
   } finally {
     clearTimeout(timeout);
   }
 }
 
 module.exports = {
+  DEFAULT_SERVER_ORIGIN,
+  readConnectionOrigin,
+  loadServerDocument,
   classifyConnectionError,
   probeServer,
   connectionViewState,

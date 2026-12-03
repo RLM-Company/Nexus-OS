@@ -782,6 +782,8 @@ export class WorkDagCoordinator {
     if (JSON.stringify(evidence).length > 24000)
       throw new WorkDagConflict("DEPENDENCY_CONTEXT_LIMIT");
     const attempt = node.attempts.length + 1;
+    // Confirmed Stars missions pass along only their brief and verified dependency evidence.
+    const taskOnly = /^stars:[a-f0-9]{64}$/.test(graph.client_request_id);
     const repairEnabled = automated && graph.execution?.auto_repair;
     const child = this.works.create(
       graph.project_id,
@@ -812,13 +814,20 @@ export class WorkDagCoordinator {
         ...(graph.workflow_context?.node_budget ?? {})
       },
       true,
-      { graph_id: graph.id, node_id: node.id, attempt, bound: false }
+      {
+        graph_id: graph.id,
+        node_id: node.id,
+        attempt,
+        bound: false,
+        ...(taskOnly ? { task_only: true } : {})
+      }
     );
     if (!child) throw new WorkDagConflict("PROJECT_INACTIVE");
     // Keep one version of project materials across the plan and its retries.
-    const materials =
-      graph.workflow_context?.materials ??
-      (graph.materials_snapshot ??= child.materials ?? { instructions: "", attachments: [] });
+    const materials = taskOnly
+      ? { instructions: "", attachments: [] }
+      : (graph.workflow_context?.materials ??
+        (graph.materials_snapshot ??= child.materials ?? { instructions: "", attachments: [] }));
     // Prepared children are dormant, so a crash before binding never spends.
     const prepared = this.works.save({
       ...child,

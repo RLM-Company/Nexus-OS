@@ -576,6 +576,27 @@ export class AutomationStore {
     return { id, run_id: runId, owner_id: owner, at, kind, reason: reason.slice(0, 500), actor };
   }
 
+  recordStarsConsumer(
+    owner: string,
+    runId: string,
+    missionId: string,
+    actor: string,
+    save: (recorded: boolean) => void
+  ): void {
+    automationTransaction(this.sql, () => {
+      const run = this.getRun(owner, runId);
+      if (!run || run.status !== "succeeded") throw new AutomationRunError("RUN_NOT_SUCCEEDED");
+      this.assertWritable(owner, run.project_id);
+      const event = this.sql
+        .prepare(
+          "SELECT 1 FROM automation_events WHERE owner_id=? AND run_id=? AND kind='stars_mission_consumer' AND reason=?"
+        )
+        .get(owner, runId, missionId);
+      save(Boolean(event));
+      if (!event) this.recordEvent(runId, owner, "stars_mission_consumer", missionId, actor);
+    });
+  }
+
   events(owner: string, runId: string): AutomationEvent[] {
     if (!this.getRun(owner, runId)) throw new AutomationRunError("RUN_NOT_FOUND");
     return (

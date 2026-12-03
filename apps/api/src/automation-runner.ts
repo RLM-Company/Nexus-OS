@@ -493,16 +493,29 @@ export class AutomationRunner {
     if (!this.stars) return null;
     const run = this.options.store.getRun(owner, runId);
     if (!run || run.status !== "succeeded") throw new AutomationRunError("RUN_NOT_SUCCEEDED");
+    if (run.project_id !== input.team_scope) throw new AutomationRunError("PROJECT_NOT_FOUND");
     const id = `mission-${input.client_request_id}`;
-    if (!this.stars.get(id, owner)) {
-      const mission = createStarsMission({
-        id,
-        team_scope: input.team_scope,
-        goal: input.goal.slice(0, 4000)
-      });
-      this.stars.save(mission, owner, 0);
-    }
-    this.options.store.recordEvent(runId, owner, "stars_mission_consumer", id, actor);
+    const stars = this.stars;
+    this.options.store.recordStarsConsumer(owner, runId, id, actor, (recorded) => {
+      const existing = stars.get(id, owner);
+      if (existing) {
+        const source = existing.automation_source as { run_id: string; goal: string } | undefined;
+        if (
+          existing.team_scope !== input.team_scope ||
+          (source
+            ? source.run_id !== runId || source.goal !== input.goal.trim()
+            : !recorded || existing.goal !== input.goal.trim())
+        )
+          throw new AutomationRunError("IDEMPOTENCY_CONFLICT");
+        return;
+      }
+      const mission = createStarsMission({ id, team_scope: input.team_scope, goal: input.goal });
+      stars.save(
+        { ...mission, automation_source: { run_id: runId, goal: mission.goal } },
+        owner,
+        0
+      );
+    });
     return id;
   }
 

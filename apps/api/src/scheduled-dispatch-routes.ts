@@ -8,9 +8,12 @@ import {
   type ScheduledDispatchStore,
   type GeneralChatStore,
   type ProjectStore,
+  type StarsMissionStore,
   type ManagerWorkStore
 } from "@cosmora/db";
 import { nextDispatchAt, tickScheduledDispatches } from "@cosmora/core";
+
+import { dispatchScheduledStars, scheduledStarsMissionId } from "./scheduled-stars-dispatch.js";
 
 const body = Type.Object(
   {
@@ -44,6 +47,7 @@ export function registerScheduledDispatchRoutes(options: {
   chats: GeneralChatStore;
   projects: ProjectStore;
   works?: ManagerWorkStore;
+  stars?: StarsMissionStore;
   identityFor(request: FastifyRequest): IdentityContext;
 }): void {
   const typed = options.app.withTypeProvider<TypeBoxTypeProvider>();
@@ -60,6 +64,10 @@ export function registerScheduledDispatchRoutes(options: {
     },
     (request, reply) => {
       const ownerId = owner(request);
+      if (request.body.kind === "team_task" && request.body.text.length > 4000)
+        return reply
+          .code(400)
+          .send(errorBody("INVALID_INPUT", "Цель Stars должна занимать до 4000 символов."));
       const chatId = request.body.chat_id ?? null;
       const projectId = request.body.project_id ?? null;
       if (chatId && !options.chats.getChat(chatId, ownerId))
@@ -93,7 +101,13 @@ export function registerScheduledDispatchRoutes(options: {
   );
 
   typed.get("/api/v1/scheduled-dispatches", (request) => ({
-    items: options.store.list(owner(request))
+    items: options.store.list(owner(request)).map((item) => {
+      if (item.kind !== "team_task" || item.status !== "dispatched") return item;
+      const missionId = scheduledStarsMissionId(item);
+      return options.stars?.get(missionId, item.owner_id)
+        ? { ...item, mission_id: missionId }
+        : item;
+    })
   }));
 
   typed.post(
@@ -125,6 +139,25 @@ export function registerScheduledDispatchRoutes(options: {
       const { owner_id: ownerId, actor_id: actorId } = options.identityFor(request);
       const item = options.store.get(request.params.id, ownerId);
       if (!item) return reply.code(404).send(errorBody("NOT_FOUND", "Запись не найдена."));
+      if (item.kind === "team_task") {
+        if (!options.stars)
+          return reply.code(503).send(errorBody("STARS_UNAVAILABLE", "Stars недоступен."));
+        try {
+          const missionId = dispatchScheduledStars(
+            options.store,
+            options.stars,
+            item,
+            new Date().toISOString()
+          );
+          return missionId
+            ? { dispatched: true, id: item.id, kind: item.kind, mission_id: missionId }
+            : reply.code(409).send(errorBody("NOT_READY", "Миссия недоступна для передачи."));
+        } catch (error) {
+          if (error instanceof ScheduledDispatchError)
+            return reply.code(409).send(errorBody(error.code, "Не удалось передать цель в Stars."));
+          throw error;
+        }
+      }
       if (item.status !== "ready")
         return reply.code(409).send(errorBody("NOT_READY", "Запись ещё не готова к отправке."));
       const occurrenceKey =
@@ -141,10 +174,7 @@ export function registerScheduledDispatchRoutes(options: {
       } else {
         if (!options.works)
           return reply.code(503).send(errorBody("WORK_UNAVAILABLE", "Koswork недоступен."));
-        const goal =
-          item.kind === "team_task"
-            ? `[team] ${item.payload.text}`.slice(0, 8000)
-            : item.payload.text.slice(0, 8000);
+        const goal = item.payload.text.slice(0, 8000);
         const request: CreateManagerWork = {
           client_request_id: occurrenceKey,
           goal,

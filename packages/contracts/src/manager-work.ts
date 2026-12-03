@@ -318,7 +318,13 @@ export interface ManagerWork {
   graph_context?: ProjectMemorySnapshot;
   task_graph?: WorkRuntimeProgress;
   result_sources?: { run_id: string; provider: string; model: string; stage: ManagerWorkStage }[];
-  dag_binding?: { graph_id: string; node_id: string; attempt: number; bound: boolean };
+  dag_binding?: {
+    graph_id: string;
+    node_id: string;
+    attempt: number;
+    bound: boolean;
+    task_only?: true;
+  };
   owner_budget_hold_id?: string | null;
   status: ManagerWorkStatus;
   stage: ManagerWorkStage;

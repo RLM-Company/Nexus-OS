@@ -32,6 +32,7 @@ function renderWorkspaceHtml(title) {
 
 function startGuiAcceptanceFixture({ onSpawnSecondInstance = null } = {}) {
   let offline = false;
+  let failedLoginDocument = false;
   let activeOwner = OWNER_A;
   let secondInstanceTriggered = false;
   let identityRedirect = false;
@@ -115,7 +116,9 @@ function startGuiAcceptanceFixture({ onSpawnSecondInstance = null } = {}) {
     }
 
     if (parsed.pathname === "/test-control/mode") {
-      offline = parsed.searchParams.get("state") === "offline";
+      const state = parsed.searchParams.get("state");
+      offline = state === "offline";
+      failedLoginDocument = state === "failed-login-document";
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, offline }));
       return;
@@ -185,6 +188,11 @@ function startGuiAcceptanceFixture({ onSpawnSecondInstance = null } = {}) {
     }
 
     if (parsed.pathname === "/login" && req.method === "GET") {
+      if (failedLoginDocument && parsed.searchParams.has("document")) {
+        res.writeHead(503, { "content-type": "text/html; charset=utf-8" });
+        res.end("<h1>Login document unavailable</h1>");
+        return;
+      }
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end(`<!doctype html>
 <html lang="ru">
@@ -256,7 +264,7 @@ function startGuiAcceptanceFixture({ onSpawnSecondInstance = null } = {}) {
       parsed.pathname === "/skills"
     ) {
       if (!hasValidSessionCookie(req)) {
-        res.writeHead(302, { Location: "/login" });
+        res.writeHead(302, { Location: failedLoginDocument ? "/login?document" : "/login" });
         res.end();
         return;
       }

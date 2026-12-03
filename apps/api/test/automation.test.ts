@@ -388,7 +388,7 @@ describe("Confirmation gate and Stars consumer", () => {
     run = f.store.transition(owner, run.id, run.version, { status: "succeeded", reason: "done" });
     const body = {
       client_request_id: "consumer-1",
-      team_scope: "team-1",
+      team_scope: f.projectId,
       goal: "Consumer goal"
     };
     const first = await f.call("POST", `/api/v1/automation/runs/${run.id}/stars-consumer`, body);
@@ -397,5 +397,21 @@ describe("Confirmation gate and Stars consumer", () => {
     const second = await f.call("POST", `/api/v1/automation/runs/${run.id}/stars-consumer`, body);
     expect(second.json<{ mission_id: string }>().mission_id).toBe("mission-consumer-1");
     expect(f.stars.list(owner)).toHaveLength(1);
+    expect(
+      f.store.events(owner, run.id).filter(({ kind }) => kind === "stars_mission_consumer")
+    ).toHaveLength(1);
+    const conflict = await f.call("POST", `/api/v1/automation/runs/${run.id}/stars-consumer`, {
+      ...body,
+      goal: "Different goal"
+    });
+    expect(conflict.statusCode).toBe(409);
+    expect(
+      (
+        await f.call("POST", `/api/v1/automation/runs/${run.id}/stars-consumer`, {
+          ...body,
+          team_scope: "another-project"
+        })
+      ).statusCode
+    ).toBe(400);
   });
 });

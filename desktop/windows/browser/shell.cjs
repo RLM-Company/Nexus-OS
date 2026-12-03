@@ -18,6 +18,7 @@ function createKosworkBrowser({
   profiles,
   workspace,
   history,
+  sessionRecovery = null,
   taskGate,
   createEngine = createBrowserEngine,
   executionMode = "browser",
@@ -38,7 +39,7 @@ function createKosworkBrowser({
     }
   }
   const page = pathToFileURL(path.join(__dirname, "browser.html")).toString();
-  const planner = createComputerApiClient({ identity, getSession });
+  const planner = createComputerApiClient({ identity, getSession, recovery: sessionRecovery });
   let window = null,
     engine = null,
     workDriver = null,

@@ -2,6 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { PrivacyAdapter, PrivacySection } from "./account-settings/privacy/coordinator.js";
 import { automationTransaction } from "@cosmora/db";
 
+const starsTables = ["scheduled_dispatches", "stars_missions", "stars_org_snapshots"] as const;
+
 export class ProjectAutomationPrivacy implements PrivacyAdapter {
   readonly id = "project-automation";
   constructor(private readonly sql: DatabaseSync) {}
@@ -24,18 +26,29 @@ export class ProjectAutomationPrivacy implements PrivacyAdapter {
         "SELECT * FROM kosmora_automation_records WHERE owner_id=? ORDER BY project_id,kind,created_at,id"
       )
       .all(owner);
-    return Promise.resolve({ records: { automation: records }, originals: [], complete: true });
+    const stars = Object.fromEntries(
+      starsTables.map((table) => [
+        table,
+        this.sql.prepare(`SELECT * FROM ${table} WHERE owner_id=? ORDER BY rowid`).all(owner)
+      ])
+    );
+    return Promise.resolve({
+      records: { automation: records, ...stars },
+      originals: [],
+      complete: true
+    });
   }
   delete(owner: string, epoch: number): Promise<{ deleted_records: number }> {
     return Promise.resolve(
       automationTransaction(this.sql, () => {
         this.fence(owner, "deleting", epoch);
-        return {
-          deleted_records: Number(
-            this.sql.prepare("DELETE FROM kosmora_automation_records WHERE owner_id=?").run(owner)
-              .changes
-          )
-        };
+        const count = (["kosmora_automation_records", ...starsTables] as const).reduce(
+          (sum, table) =>
+            sum +
+            Number(this.sql.prepare(`DELETE FROM ${table} WHERE owner_id=?`).run(owner).changes),
+          0
+        );
+        return { deleted_records: count };
       })
     );
   }

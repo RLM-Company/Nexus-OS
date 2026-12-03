@@ -121,6 +121,7 @@ export class OpenAICompatibleAdapter implements ModelProviderAdapter {
     let resolvedModel = this.#model;
     let finishReason: string | null = null;
     let ended = false;
+    let repeatedUsageFinish = false;
     let hasText = false;
     let usage = { inputTokens: null as number | null, outputTokens: null as number | null };
 
@@ -236,7 +237,16 @@ export class OpenAICompatibleAdapter implements ModelProviderAdapter {
         yield { type: "text.delta", delta };
       }
       if (choice?.finish_reason !== undefined && choice.finish_reason !== null) {
-        if (finishReason !== null || typeof choice.finish_reason !== "string") {
+        const usageOnlyRepeat =
+          finishReason === choice.finish_reason &&
+          chunk.usage != null &&
+          !delta &&
+          fragments === undefined &&
+          !repeatedUsageFinish;
+        if (
+          (finishReason !== null && !usageOnlyRepeat) ||
+          typeof choice.finish_reason !== "string"
+        ) {
           throw new GatewayRunError(
             "PROVIDER_ERROR",
             this.id,
@@ -244,6 +254,7 @@ export class OpenAICompatibleAdapter implements ModelProviderAdapter {
             false
           );
         }
+        if (finishReason !== null) repeatedUsageFinish = true;
         finishReason = choice.finish_reason;
       }
       if (chunk.usage) {

@@ -321,6 +321,13 @@ const alternateIdentity = {
 };
 Object.defineProperty(StaticIdentityResolver.prototype, "resolve", {
   value(this: StaticIdentityResolver, request: FastifyRequest) {
+    if (request.headers["x-kosmora-e2e-chat-owner"] === "stars")
+      return Promise.resolve({
+        ...LOCAL_DEVELOPMENT_IDENTITY,
+        owner_id: "e2e-stars-owner",
+        actor_id: "e2e-stars-owner",
+        session_id: "e2e-stars-owner-session"
+      });
     return request.headers["x-kosmora-e2e-chat-owner"] === "b"
       ? Promise.resolve(alternateIdentity)
       : defaultIdentity.call(this);

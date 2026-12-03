@@ -113,10 +113,12 @@ function createDeviceLease({ now = Date.now } = {}) {
   }
 
   /** Release a native lease. Only the holder (or a forced stop) may release it. */
-  function releaseNative(holder, owner) {
+  function releaseNative(holder, owner, leaseGeneration) {
     if (!native) return null;
     if (native.holder !== holder || native.owner !== owner)
       throw new DeviceLeaseError("DEVICE_LEASE_HELD_BY_OTHER");
+    if (leaseGeneration !== undefined && native.generation !== leaseGeneration)
+      throw new DeviceLeaseError("DEVICE_LEASE_LOST");
     const released = snapshot(native);
     native = null;
     emit();
@@ -130,6 +132,7 @@ function createDeviceLease({ now = Date.now } = {}) {
    * generation change and stop before any further input (no blind retries).
    */
   function takeOver({ holder = "local-user", owner, reason = "human takeover" } = {}) {
+    if (stopped) throw new DeviceLeaseError("DEVICE_STOPPED");
     const evicted = native ? snapshot(native) : null;
     native = null;
     for (const waiter of waiters.splice(0)) {
@@ -150,9 +153,14 @@ function createDeviceLease({ now = Date.now } = {}) {
   }
 
   /** Verify that a holder still owns the native slot before every native input. */
-  function assertNative(holder, owner) {
+  function assertNative(holder, owner, leaseGeneration) {
     if (stopped) throw new DeviceLeaseError("DEVICE_STOPPED");
-    if (!native || native.holder !== holder || native.owner !== owner)
+    if (
+      !native ||
+      native.holder !== holder ||
+      native.owner !== owner ||
+      (leaseGeneration !== undefined && native.generation !== leaseGeneration)
+    )
       throw new DeviceLeaseError("DEVICE_LEASE_LOST");
     return snapshot(native);
   }
