@@ -1,4 +1,5 @@
 import { crc32 } from "node:zlib";
+import { hasDecodablePngScanlines } from "./png-scanlines.js";
 import { isMp4Video } from "./mp4-video.js";
 import {
   imageDimensions,
@@ -145,22 +146,35 @@ export const isPngBytes = (bytes: Uint8Array): boolean =>
   bytes[14] === 68 &&
   bytes[15] === 82;
 
-/** Check the PNG envelope and checksums without decompressing untrusted pixels. */
+/** Check the PNG envelope, chunk checksums and bounded pixel stream. */
 function checkedPngGeometry(bytes: Buffer) {
   if (!isPngBytes(bytes) || bytes.readUInt32BE(8) !== 13) return null;
   const width = bytes.readUInt32BE(16);
   const height = bytes.readUInt32BE(20);
   if (!width || !height || width > 4096 || height > 4096) return null;
-  let pixels = false;
+  const pixels: Buffer[] = [];
+  let afterPixels = false;
+  let palette = false;
   for (let at = 8; at + 12 <= bytes.length;) {
     const size = bytes.readUInt32BE(at);
     const end = at + 8 + size;
     if (end + 4 > bytes.length || crc32(bytes.subarray(at + 4, end)) !== bytes.readUInt32BE(end))
       return null;
     const type = bytes.toString("ascii", at + 4, at + 8);
-    if (type === "IDAT" && size > 0) pixels = true;
+    if (type === "IHDR" && at !== 8) return null;
+    if (type === "PLTE") {
+      if (palette || pixels.length || size === 0 || size > 768 || size % 3) return null;
+      palette = true;
+    }
+    if (type === "IDAT") {
+      if (afterPixels || (bytes[25] === 3 && !palette)) return null;
+      if (size > 0) pixels.push(bytes.subarray(at + 8, end));
+    } else if (pixels.length) afterPixels = true;
     if (type === "IEND")
-      return pixels && size === 0 && end + 4 === bytes.length
+      return pixels.length > 0 &&
+        size === 0 &&
+        end + 4 === bytes.length &&
+        hasDecodablePngScanlines(bytes, width, height, pixels)
         ? { width, height, alpha: bytes[25] === 4 || bytes[25] === 6 }
         : null;
     at = end + 4;

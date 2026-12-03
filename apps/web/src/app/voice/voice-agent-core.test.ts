@@ -56,6 +56,10 @@ describe("local voice intents", () => {
       matched: true,
       intent: { kind: "navigate", requires_confirmation: false }
     });
+    expect(recognizeVoiceIntent("открой неизвестный раздел")).toMatchObject({
+      matched: true,
+      intent: { kind: "clarify", requires_confirmation: false }
+    });
     expect(recognizeVoiceIntent("надиктуй сравнение поставщиков")).toMatchObject({
       matched: true,
       intent: { kind: "dictate", payload: { text: "сравнение поставщиков" } }

@@ -206,6 +206,9 @@ export function VoiceAssistant({
           if (payload.target && onNavigate(payload.target)) onClose();
           else setNotice("Этот раздел пока нельзя открыть голосом.");
           return;
+        case "clarify":
+          setNotice("Эта команда навигации недоступна голосом. Откройте нужный раздел вручную.");
+          return;
         case "dictate":
           if (payload.text) onDictate(payload.text);
           setNotice("Текст добавлен в черновик.");
