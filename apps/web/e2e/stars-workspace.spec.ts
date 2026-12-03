@@ -67,16 +67,26 @@ test("reopens the selected participant and reconciles a committed message after 
   await expect(worker).toHaveAttribute("aria-pressed", "true");
   const input = page.getByRole("textbox", { name: "Сообщение участнику" });
   await input.fill("Проверь цену по сохранённой таблице");
+  let suppressReceiptRead = false;
+  await page.route("**" + mission.path, async (route) => {
+    if (suppressReceiptRead) await route.abort("connectionreset");
+    else await route.continue();
+  });
+
   await page.route(
     "**" + mission.path + "/events",
     async (route) => {
       const response = await route.fetch();
       expect(response.ok()).toBe(true);
+      suppressReceiptRead = true;
       await route.abort("connectionreset");
     },
     { times: 1 }
   );
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect(page.getByText("Подтверждение потеряно.", { exact: false })).toBeVisible();
+  await expect(input).toHaveValue("Проверь цену по сохранённой таблице");
+  suppressReceiptRead = false;
   await expect(input).toHaveValue("");
   await page.reload();
   const history = page.getByRole("list", { name: "История сообщений команды" });
@@ -181,6 +191,16 @@ test("shows the live WorkDAG map and downloads the verified selected step after 
     runtime: { version: number };
   };
   const graph = root + "/work-dags/" + linked.execution.graph_id;
+  const execution = page.getByRole("region", { name: "Исполнение миссии" });
+  page.once("dialog", (dialog) => void dialog.accept());
+  await execution.getByRole("button", { name: "Приостановить миссию" }).click();
+  await expect(execution.getByRole("status")).toHaveText("На паузе");
+  await page.reload();
+  await expect(manager).toHaveAttribute("aria-pressed", "true");
+  await expect(execution.getByRole("status")).toHaveText("На паузе");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await execution.getByRole("button", { name: "Продолжить миссию" }).click();
+  await expect(execution.getByRole("status")).toHaveText("Ожидает подтверждения запуска");
   await page.route(
     "**" + graph + "/control",
     async (route) => {
