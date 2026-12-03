@@ -173,9 +173,18 @@ test("the release probe separates protected health, HTTP failure, redirect and t
   const { probeServer } = require("../connection-policy.cjs");
   let mode = "protected";
   const server = createServer((request, response) => {
-    if (request.url === "/login") return response.writeHead(200).end();
+    if (request.url === "/login")
+      return response
+        .writeHead(200, { "content-type": mode === "bad-login" ? "application/json" : "text/html" })
+        .end();
     if (mode === "redirect") return response.writeHead(307, { location: "/login?hidden=1" }).end();
     if (mode === "unexpected") return response.writeHead(502).end();
+    if (mode === "login-instead-of-health")
+      return response.writeHead(200, { "content-type": "text/html" }).end("<form>Login</form>");
+    if (mode === "healthy")
+      return response
+        .writeHead(200, { "content-type": "application/json; charset=utf-8" })
+        .end("{}");
     response.writeHead(401).end();
   }).listen(0, "127.0.0.1");
   t.after(() => server.close());
@@ -185,6 +194,14 @@ test("the release probe separates protected health, HTTP failure, redirect and t
   const observe = (stage, detail) => {
     if (detail) results.push({ stage, ...detail });
   };
+  assert.equal((await probeServer({ fetch }, origin, { observe })).ok, true);
+  mode = "login-instead-of-health";
+  const misplacedLogin = await probeServer({ fetch }, origin, { observe });
+  assert.equal(misplacedLogin.ok, false);
+  assert.match(misplacedLogin.message, /страницу входа вместо API/);
+  mode = "bad-login";
+  assert.equal((await probeServer({ fetch }, origin, { observe })).ok, false);
+  mode = "healthy";
   assert.equal((await probeServer({ fetch }, origin, { observe })).ok, true);
   mode = "redirect";
   assert.equal((await probeServer({ fetch }, origin, { observe })).ok, false);
@@ -203,6 +220,12 @@ test("the release probe separates protected health, HTTP failure, redirect and t
   assert.deepEqual(results, [
     { stage: "health", httpStatus: 401 },
     { stage: "login-probe", httpStatus: 200 },
+    { stage: "health", httpStatus: 200 },
+    { stage: "health", code: "HTTP_LOGIN_INSTEAD_OF_API" },
+    { stage: "health", httpStatus: 401 },
+    { stage: "login-probe", httpStatus: 200 },
+    { stage: "login-probe", code: "HTTP_CONTENT_TYPE" },
+    { stage: "health", httpStatus: 200 },
     { stage: "health", httpStatus: 307 },
     { stage: "health", code: "HTTP_REDIRECT" },
     { stage: "health", httpStatus: 502 },

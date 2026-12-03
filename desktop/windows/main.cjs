@@ -899,7 +899,7 @@ function startConnectivityMonitor() {
               new URL(mainWindow.webContents.getURL()).search
           ) || preferences.get().lastPath;
         void showConnection(
-          "Соединение потеряно. Черновики остаются локально; отправка сообщений автоматически не повторится."
+          `${probe.message} Черновики остаются локально. Отправка сообщений автоматически не повторится.`
         );
       }
     }
