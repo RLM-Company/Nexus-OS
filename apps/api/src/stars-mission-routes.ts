@@ -25,6 +25,7 @@ import {
   StarsOrgStoreConflict,
   WorkDagConflict,
   ManagerWorkConflict,
+  type ProjectMembershipStore,
   type ProjectStore,
   type AgentTeamRunStore,
   type StarsMissionStore,
@@ -37,6 +38,13 @@ import { bindStarsTeam, starsTeamStatus } from "./stars-team-adapter.js";
 import { starsRuntimeStatus } from "./stars-runtime-status.js";
 import { checkDelegatedStarsEvidence } from "./stars-runtime-evidence.js";
 import type { WorkDagCoordinator } from "./work-dag-coordinator.js";
+import { projectAccess } from "./project-access.js";
+import {
+  starsNodeMessages,
+  starsProjectAccess,
+  starsSharing,
+  type StarsNodeMessage
+} from "./stars-project-access.js";
 
 type MissionRun = {
   project_id: string;
@@ -52,6 +60,7 @@ export function registerStarsMissionRoutes({
   projects,
   dag,
   orgStore,
+  membership,
   identityFor
 }: {
   app: FastifyInstance;
@@ -60,6 +69,7 @@ export function registerStarsMissionRoutes({
   projects?: ProjectStore;
   dag?: WorkDagCoordinator;
   orgStore?: StarsOrgStore;
+  membership?: ProjectMembershipStore;
   identityFor: (request: FastifyRequest) => IdentityContext;
 }): void {
   const base = "/api/v1/stars/missions";
@@ -401,7 +411,11 @@ export function registerStarsMissionRoutes({
         team_scope: request.body.team_scope,
         ...(request.body.goal !== undefined ? { goal: request.body.goal } : {})
       });
-      return store.save({ ...mission, admission_goal: mission.goal }, owner, 0);
+      return store.save(
+        { ...mission, admission_goal: mission.goal, author_id: identityFor(request).actor_id },
+        owner,
+        0
+      );
     }
   );
 
@@ -785,24 +799,364 @@ export function registerStarsMissionRoutes({
     }
   );
 
+  const ownerAccount = (identity: IdentityContext) =>
+    identity.actor_kind === "owner" && identity.actor_id === identity.owner_id;
+  const published = (identity: IdentityContext, id: string) => {
+    const matches = starsProjectAccess(store, membership, identity).filter(
+      (access) => access.mission.id === id
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const sharedView = (access: NonNullable<ReturnType<typeof published>>) => {
+    const { mission, ownerId, role } = access;
+    const run = mission.execution as MissionRun | undefined;
+    if (
+      !run ||
+      run.project_id !== access.projectId ||
+      starsSharing(mission)?.graph_id !== run.graph_id
+    )
+      return null;
+    const graph = dag?.get(run.graph_id, ownerId, run.project_id);
+    if (!graph) return null;
+    const parts =
+      teamRuns?.parts(
+        { owner_id: ownerId, actor_id: graph.actor_id },
+        run.project_id,
+        run.composition_id,
+        run.graph_id
+      ).parts ?? [];
+    const projected = starsRuntimeStatus(run, graph, null, {
+      manager_node_id: run.manager_node_id,
+      parts
+    });
+    return {
+      id: mission.id,
+      version: mission.version,
+      goal: mission.goal,
+      stage: mission.stage,
+      team_scope: run.project_id,
+      author_id: mission.author_id ?? ownerId,
+      project_role: role,
+      execution_status: {
+        ...projected,
+        nodes: projected.nodes.map((node) => ({
+          id: node.id,
+          title: node.title,
+          status: node.status,
+          reason: node.reason,
+          depends_on: node.depends_on,
+          assignee: node.assignee,
+          attempt: node.attempt,
+          review: node.review,
+          goal: graph.nodes.find(
+            (step) => step.id === node.id && dag?.starsInputsAllowed(graph, step)
+          )?.goal,
+          files: node.files.map(({ id, name, version, sha256, bytes }) => ({
+            id,
+            name,
+            version,
+            sha256,
+            bytes
+          }))
+        }))
+      },
+      execution_acceptance: mission.execution_acceptance,
+      node_messages: starsNodeMessages(mission)
+    };
+  };
+
+  app.post<{ Params: { id: string }; Body: { expected_version: number; enabled: boolean } }>(
+    base + "/:id/project-sharing",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          { expected_version: Type.Integer({ minimum: 1 }), enabled: Type.Boolean() },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const identity = identityFor(request);
+      const owner = identity.owner_id;
+      const mission = ownerAccount(identity) ? store.get(request.params.id, owner) : null;
+      const run = mission?.execution as MissionRun | undefined;
+      if (!mission || !run || mission.team_scope !== run.project_id)
+        return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
+      const graph = dag?.get(run.graph_id, owner, run.project_id);
+      if (!graph) return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
+      const sharing = starsSharing(mission);
+      if (
+        (!sharing && !request.body.enabled) ||
+        (sharing?.enabled === request.body.enabled && sharing.graph_id === run.graph_id)
+      )
+        return withExecution(mission, owner);
+      if (mission.version !== request.body.expected_version)
+        return reply.code(409).send({ error: "STALE_MISSION_VERSION" });
+      if (
+        request.body.enabled &&
+        sharing?.graph_id !== run.graph_id &&
+        (graph.execution || graph.nodes.some(({ attempts }) => attempts.length > 0))
+      )
+        return reply.code(409).send({ error: "STARS_SHARE_BEFORE_RUN" });
+      try {
+        return withExecution(
+          store.save(
+            {
+              ...mission,
+              version: mission.version + 1,
+              project_sharing: { enabled: request.body.enabled, graph_id: run.graph_id }
+            },
+            owner,
+            mission.version
+          ),
+          owner
+        );
+      } catch (error) {
+        if (error instanceof StarsMissionStoreConflict)
+          return reply.code(409).send({ error: error.message });
+        throw error;
+      }
+    }
+  );
+
   app.get(base, (request, reply) => {
     reply.header("cache-control", "private, no-store");
     const identity = identityFor(request);
+    const own = store.list(identity.owner_id);
+    const shared = starsProjectAccess(store, membership, identity);
+    const counts = new Map<string, number>();
+    for (const { id } of [...own, ...shared.map(({ mission }) => mission)])
+      counts.set(id, (counts.get(id) ?? 0) + 1);
     return {
-      items: store
-        .list(identity.owner_id)
-        .map((m) =>
+      items: [
+        ...own.map((m) =>
           withTeamBinding(withExecution(m, identity.owner_id), identity.owner_id, identity.actor_id)
-        )
+        ),
+        ...shared
+          .filter(({ mission }) => counts.get(mission.id) === 1)
+          .map(sharedView)
+          .filter((view) => view !== null)
+      ]
     };
   });
 
   app.get<{ Params: { id: string } }>(base + "/:id", { schema: { params } }, (request, reply) => {
     reply.header("cache-control", "private, no-store");
-    const mission = store.get(request.params.id, identityFor(request).owner_id);
-    if (!mission) return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
-    return withExecution(mission, identityFor(request).owner_id);
+    const identity = identityFor(request);
+    const mission = store.get(request.params.id, identity.owner_id);
+    if (mission) return withExecution(mission, identity.owner_id);
+    const access = published(identity, request.params.id);
+    const view = access && sharedView(access);
+    return view ?? reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
   });
+
+  app.get<{ Params: { id: string }; Querystring: { node_id?: string } }>(
+    base + "/:id/project-results.zip",
+    {
+      schema: {
+        params,
+        querystring: Type.Object(
+          { node_id: Type.Optional(EntityIdSchema) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const identity = identityFor(request);
+      const access = published(identity, request.params.id);
+      const view = access && sharedView(access);
+      if (!access || !view || !dag)
+        return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
+      const { node_id } = request.query;
+      if (node_id && !view.execution_status.nodes.some((node) => node.id === node_id))
+        return reply.code(404).send({ error: "STARS_STEP_NOT_FOUND" });
+      try {
+        const archive = dag.resultsArchive(
+          view.execution_status.graph_id,
+          access.ownerId,
+          node_id ? [node_id] : undefined
+        );
+        return reply
+          .header("content-disposition", 'attachment; filename="stars-results.zip"')
+          .header("x-content-type-options", "nosniff")
+          .type("application/zip")
+          .send(archive);
+      } catch (error) {
+        if (error instanceof WorkDagConflict || error instanceof ManagerWorkConflict)
+          return reply.code(409).send({ error: error.message });
+        throw error;
+      }
+    }
+  );
+
+  app.post<{
+    Params: { id: string };
+    Body: { node_id: string; graph_version: number; client_request_id: string; text: string };
+  }>(
+    base + "/:id/node-messages",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            node_id: EntityIdSchema,
+            graph_version: Type.Integer({ minimum: 1 }),
+            client_request_id: Type.String({ format: "uuid" }),
+            text: Type.String({ minLength: 1, maxLength: 4000, pattern: "\\S" })
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const identity = identityFor(request);
+      const own = ownerAccount(identity) ? store.get(request.params.id, identity.owner_id) : null;
+      const access = own ? undefined : published(identity, request.params.id);
+      const mission = own ?? access?.mission;
+      const owner = own ? identity.owner_id : access?.ownerId;
+      const run = mission?.execution as MissionRun | undefined;
+      if (!mission || !owner || !run)
+        return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
+      if (access?.role === "viewer")
+        return reply.code(403).send({ error: "STARS_EDITOR_REQUIRED" });
+      const graph = dag?.get(run.graph_id, owner, run.project_id);
+      if (!graph || (access && !sharedView(access)))
+        return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
+      const { client_request_id, node_id, graph_version } = request.body;
+      const text = request.body.text.trim();
+      const messages = starsNodeMessages(mission);
+      const previous = messages.find(
+        ({ id, author_id }) => id === client_request_id && author_id === identity.actor_id
+      );
+      if (previous)
+        return previous.node_id === node_id &&
+          previous.graph_version === graph_version &&
+          previous.text === text
+          ? previous
+          : reply.code(409).send({ error: "STARS_MESSAGE_REQUEST_CONFLICT" });
+      const node = graph.nodes.find(({ id }) => id === node_id);
+      if (!node) return reply.code(404).send({ error: "STARS_STEP_NOT_FOUND" });
+      if (graph.version !== graph_version) return reply.code(409).send({ error: "STALE_DAG" });
+      if (["completed", "cancelled", "failed"].includes(node.status))
+        return reply.code(409).send({ error: "STARS_STEP_CLOSED" });
+      if (messages.length >= 100) return reply.code(409).send({ error: "STARS_MESSAGE_LIMIT" });
+      const message: StarsNodeMessage = {
+        id: client_request_id,
+        node_id,
+        graph_version,
+        text,
+        author_id: identity.actor_id,
+        created_at: new Date().toISOString()
+      };
+      try {
+        store.save(
+          { ...mission, version: mission.version + 1, node_messages: [...messages, message] },
+          owner,
+          mission.version,
+          access?.accountId
+        );
+        return reply.code(201).send(message);
+      } catch (error) {
+        if (error instanceof StarsMissionStoreConflict)
+          return reply.code(409).send({ error: error.message });
+        throw error;
+      }
+    }
+  );
+
+  app.post<{
+    Params: { id: string };
+    Body: { expected_version: number; message_id: string; author_id: string };
+  }>(
+    base + "/:id/execution/apply-message",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            expected_version: Type.Integer({ minimum: 1 }),
+            message_id: Type.String({ format: "uuid" }),
+            author_id: EntityIdSchema
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const identity = identityFor(request);
+      const owner = identity.owner_id;
+      const mission = ownerAccount(identity) ? store.get(request.params.id, owner) : null;
+      const run = mission?.execution as MissionRun | undefined;
+      if (!mission || !run || !dag)
+        return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
+      const { author_id, message_id, expected_version } = request.body;
+      const message = starsNodeMessages(mission).find(
+        ({ author_id: author, id }) => author === author_id && id === message_id
+      );
+      const graph = dag.get(run.graph_id, owner, run.project_id);
+      const target = graph?.nodes.find(({ id }) => id === message?.node_id);
+      if (!message || !graph || !target)
+        return reply.code(404).send({ error: "STARS_MESSAGE_NOT_FOUND" });
+      const marker = `[Stars ${message.author_id}/${message.id}]`;
+      if (target.goal.includes(marker)) return withExecution(mission, owner);
+      const member =
+        message.author_id !== owner &&
+        starsSharing(mission)?.enabled &&
+        projectAccess(membership, run.project_id, message.author_id, "editor")?.ownerId === owner
+          ? membership
+              ?.members(run.project_id, owner)
+              .members.find(({ account_id }) => account_id === message.author_id)
+          : undefined;
+      if (message.author_id !== owner && !member?.accepted_at)
+        return reply.code(409).send({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
+      if (target.attempts.length || !["pending", "blocked"].includes(target.status))
+        return reply.code(409).send({ error: "STEP_ALREADY_STARTED" });
+      const goal = `${target.goal}\n\n${marker} Уточнение, подтверждённое владельцем:\n${message.text}`;
+      if (goal.length > 4000) return reply.code(409).send({ error: "STARS_STEP_BRIEF_LIMIT" });
+      try {
+        dag.edit(
+          graph.id,
+          owner,
+          expected_version,
+          graph.nodes.map(
+            ({ id, title, depends_on, requires_critic, priority, deadline, goal: oldGoal }) => ({
+              id,
+              title,
+              depends_on,
+              ...(requires_critic !== undefined ? { requires_critic } : {}),
+              ...(priority !== undefined ? { priority } : {}),
+              ...(deadline !== undefined ? { deadline } : {}),
+              goal: id === target.id ? goal : oldGoal
+            })
+          ),
+          member?.accepted_at
+            ? {
+                nodeId: target.id,
+                grant: {
+                  mission_id: mission.id,
+                  author_id: message.author_id,
+                  message_id: message.id,
+                  accepted_at: member.accepted_at
+                }
+              }
+            : undefined
+        );
+        return withExecution(mission, owner);
+      } catch (error) {
+        if (error instanceof WorkDagConflict || error instanceof ManagerWorkConflict)
+          return reply.code(409).send({ error: error.message });
+        throw error;
+      }
+    }
+  );
 
   app.post<{ Params: { id: string }; Body: StarsMissionEvent }>(
     base + "/:id/events",

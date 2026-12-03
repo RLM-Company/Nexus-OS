@@ -337,9 +337,18 @@ export class ManagerWorkCoordinator {
   private isStopped(work: ManagerWork): boolean {
     return Boolean(
       this.isOwnerFenced(work.owner_id) ||
+      !this.hasStarsInputs(work) ||
       this.dependencies.projects.getProject(work.project_id, work.owner_id)?.status !== "ACTIVE" ||
       this.dependencies.emergency.getProcessStop() ||
       this.dependencies.emergency.getProjectStop(work.project_id, work.owner_id)
+    );
+  }
+
+  private hasStarsInputs(work: ManagerWork): boolean {
+    return this.dependencies.store.starsInputsAllowed(
+      work.project_id,
+      work.owner_id,
+      work.dag_binding?.stars_input_grants
     );
   }
 
@@ -355,18 +364,20 @@ export class ManagerWorkCoordinator {
     recalledMemory?: ContextMemoryBundle
   ): ModelRequest {
     const stage = work.stage as keyof typeof prompts;
+    const taskOnly = work.dag_binding?.task_only;
     const account = this.dependencies.accountStore;
     const request = this.dependencies.manager.buildRequest({
       projectId: work.project_id,
       runId,
       messages: [],
-      ...(account ? { identityPrompt: ownerIdentityPrompt(account.get(work.owner_id)) } : {})
+      ...(account && !taskOnly
+        ? { identityPrompt: ownerIdentityPrompt(account.get(work.owner_id)) }
+        : {})
     });
     request.role =
       stage === "plan" ? "manager" : stage === "review" ? "critic" : work.request.worker_role;
     request.agent_id = "cosmora-work-" + request.role;
     request.task_type = "manager_work_" + stage;
-    const taskOnly = work.dag_binding?.task_only;
     const resolved = taskOnly
       ? undefined
       : (recalledMemory ??
@@ -379,11 +390,13 @@ export class ManagerWorkCoordinator {
     const personalSkills = taskOnly
       ? []
       : (this.dependencies.store.skills.forWork(work.id, work.owner_id)?.items ?? []);
-    const projectMemory = this.dependencies.store.memory.visibleSnapshot(
-      work.project_id,
-      work.owner_id,
-      taskOnly ? undefined : work.memory_snapshot
-    );
+    const projectMemory = taskOnly
+      ? { items: [], omitted: 0 }
+      : this.dependencies.store.memory.visibleSnapshot(
+          work.project_id,
+          work.owner_id,
+          work.memory_snapshot
+        );
     const render = (recalled: ContextMemoryBundle | undefined): ModelMessage[] => [
       {
         role: "system",
@@ -808,6 +821,7 @@ export class ManagerWorkCoordinator {
       throw error;
     }
     try {
+      if (!this.hasStarsInputs(work)) throw new Error("STARS_MESSAGE_ACCESS_REVOKED");
       if (work.stage === "plan") {
         // Older prepared projects may predate policy initialization. Use the
         // normal A0 default before spending; retain any existing owner policy.
@@ -869,6 +883,7 @@ export class ManagerWorkCoordinator {
           work = this.current(id, ownerId);
           if (work.status === "cancelled") return;
           if (result.status !== "EXECUTED") {
+            if (!this.hasStarsInputs(work)) throw new Error("STARS_MESSAGE_ACCESS_REVOKED");
             work.status = "blocked";
             work.error_code = result.status;
             work.confirmation_id =
@@ -1008,6 +1023,7 @@ export class ManagerWorkCoordinator {
       if (work.status === "cancelled") return;
       if (work.status === "failed" && work.error_code === "TASK_TIME_BUDGET") return;
       const known = [
+        "STARS_MESSAGE_ACCESS_REVOKED",
         "EMERGENCY_STOP",
         "EXECUTION_BUDGET_EXCEEDED",
         "WORK_CONTEXT_TOO_LARGE",
@@ -1026,8 +1042,9 @@ export class ManagerWorkCoordinator {
         "BUSINESS_REPORT_TOO_LARGE"
       ];
       work.status = "failed";
-      work.error_code =
-        error instanceof GatewayRunError || error instanceof ProjectUsageLimitExceededError
+      work.error_code = !this.hasStarsInputs(work)
+        ? "STARS_MESSAGE_ACCESS_REVOKED"
+        : error instanceof GatewayRunError || error instanceof ProjectUsageLimitExceededError
           ? error.code
           : error instanceof Error && "code" in error && error.code === "USAGE_LIMIT_EXCEEDED"
             ? "USAGE_LIMIT_EXCEEDED"
