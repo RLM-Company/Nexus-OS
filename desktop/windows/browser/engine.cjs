@@ -79,6 +79,7 @@ function createBrowserEngine({
     if (last?.tab === tab.id) last = null;
   }
   function takeControl() {
+    if (stopped) return;
     handover++;
     deviceLease.takeOver({ holder: "local-user", owner: context.owner, reason: "human input" });
     if (dispatch) {
@@ -748,16 +749,17 @@ function createBrowserEngine({
         throw Error("COMPUTER_SESSION_STOPPED");
       // Acquire the device lease inside the queue: a rejected acquisition
       // still lets the next queued action proceed.
+      let lease;
       try {
         const held = deviceLease.state().native;
         if (held && held.priority === "human") {
           try {
-            deviceLease.releaseNative(held.holder, held.owner);
+            deviceLease.releaseNative(held.holder, held.owner, held.generation);
           } catch {
             // Changed in the meantime; acquireNative will queue or fail.
           }
         }
-        await deviceLease.acquireNative({
+        lease = await deviceLease.acquireNative({
           holder,
           owner: context.owner,
           priority: "agent",
@@ -769,7 +771,7 @@ function createBrowserEngine({
       }
       if (signal.aborted || revision !== handover) {
         try {
-          deviceLease.releaseNative(holder, context.owner);
+          deviceLease.releaseNative(holder, context.owner, lease.generation);
         } catch {
           // Human takeover already evicted this lease.
         }
@@ -778,14 +780,14 @@ function createBrowserEngine({
       const controller = new AbortController();
       let claimed = false;
       try {
-        deviceLease.assertNative(holder, context.owner);
+        deviceLease.assertNative(holder, context.owner, lease.generation);
         expected(observation);
         // Validation may fail after a queued action changed the observation.
         // It still has to release the already acquired device lease.
         ownership.release(tabId, OWNERS.HUMAN, context.owner);
         ownership.claim(tabId, OWNERS.AGENT, signal);
         claimed = true;
-        dispatch = { tabId, signal, revision, controller, holder };
+        dispatch = { tabId, signal, revision, controller, lease };
         return await executeOwned(
           action,
           observation,
@@ -800,7 +802,7 @@ function createBrowserEngine({
             ownership.release(tabId, OWNERS.AGENT, signal);
         } finally {
           try {
-            deviceLease.releaseNative(holder, context.owner);
+            deviceLease.releaseNative(holder, context.owner, lease.generation);
           } catch {
             // Human takeover already evicted this lease; the generation guard
             // above prevented any further input.
@@ -840,7 +842,7 @@ function createBrowserEngine({
       if (!dispatch || dispatch.revision !== handover || revoked.has(dispatch.signal))
         throw Error("COMPUTER_SESSION_STOPPED");
       ownership.assertOwner(dispatch.tabId, OWNERS.AGENT, dispatch.signal);
-      deviceLease.assertNative(dispatch.holder, context.owner);
+      deviceLease.assertNative(dispatch.lease.holder, context.owner, dispatch.lease.generation);
       expected(observation);
     };
     let attemptedInput = false;

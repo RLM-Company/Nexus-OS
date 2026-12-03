@@ -1,7 +1,7 @@
 "use strict";
 const { randomUUID, randomBytes, createHash } = require("node:crypto");
 
-function createComputerApiClient({ identity, getSession }) {
+function createComputerApiClient({ identity, getSession, recovery = null }) {
   async function request(route, { method = "GET", body, token, signal, expected } = {}) {
     if (
       !route.startsWith("/api/v1/") ||
@@ -79,6 +79,7 @@ function createComputerApiClient({ identity, getSession }) {
     if (response.status >= 400) {
       const allowed = new Set([
         "COMPUTER_SESSION_STOPPED",
+        "COMPUTER_SESSION_NOT_FOUND",
         "COMPUTER_POLICY_BLOCKED",
         "COMPUTER_BUSY",
         "COMPUTER_OUTPUT_INVALID",
@@ -101,12 +102,45 @@ function createComputerApiClient({ identity, getSession }) {
     return result;
   }
   const root = (project) => `/api/v1/projects/${encodeURIComponent(project)}/computer-sessions`;
+  async function stopSession(session, project, { keepMissing = false } = {}) {
+    if (!session) return;
+    let receipt;
+    try {
+      receipt = await request(`${root(project)}/${encodeURIComponent(session.id)}`, {
+        method: "DELETE",
+        token: session.token,
+        expected: session,
+        signal: AbortSignal.timeout(5000)
+      });
+      if (receipt?.stopped !== true) throw Error("COMPUTER_RESPONSE_INVALID");
+    } catch (error) {
+      if (error.message !== "COMPUTER_SESSION_NOT_FOUND") throw error;
+      if (keepMissing) return;
+    }
+    recovery?.clear(session, session.id);
+    return receipt;
+  }
   return {
     request,
     async begin({ project, goal, maxSteps, context, signal, executionMode = "computer" }) {
+      signal?.throwIfAborted();
+      const previous = recovery?.read(context);
+      if (previous) {
+        try {
+          await stopSession(previous, previous.project);
+        } catch {
+          throw Error("COMPUTER_SESSION_RECOVERY_UNAVAILABLE");
+        }
+      }
+      signal?.throwIfAborted();
+      const verified = await identity();
+      signal?.throwIfAborted();
+      if (verified?.origin !== context.origin || verified?.owner !== context.owner)
+        throw Error("COMPUTER_IDENTITY_CHANGED");
       const token = randomBytes(32).toString("base64url"),
         id = randomUUID();
       const session = { id, token, origin: context.origin, owner: context.owner };
+      recovery?.save(session, project);
       try {
         const result = await request(root(project), {
           method: "POST",
@@ -146,12 +180,7 @@ function createComputerApiClient({ identity, getSession }) {
         return session;
       } catch (error) {
         // Cancellation is safe even when the create response was lost; never recreate or retry.
-        await request(`${root(project)}/${id}`, {
-          method: "DELETE",
-          token,
-          expected: session,
-          signal: AbortSignal.timeout(5000)
-        }).catch(() => {});
+        await stopSession(session, project, { keepMissing: true }).catch(() => {});
         throw error;
       }
     },
@@ -208,14 +237,7 @@ function createComputerApiClient({ identity, getSession }) {
       });
     },
     end({ session, project }) {
-      return session
-        ? request(`${root(project)}/${encodeURIComponent(session.id)}`, {
-            method: "DELETE",
-            token: session.token,
-            expected: session,
-            signal: AbortSignal.timeout(5000)
-          })
-        : Promise.resolve();
+      return stopSession(session, project);
     }
   };
 }

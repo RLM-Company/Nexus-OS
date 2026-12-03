@@ -34,6 +34,7 @@ const { registerDocumentScheme, createPdfReaderHost } = require("./document-read
 registerDocumentScheme(protocol);
 const pdfReader = createPdfReaderHost({ BrowserWindow, session });
 const { createComputerHistory } = require("./computer-history.cjs");
+const { createComputerSessionRecovery } = require("./computer-session-recovery.cjs");
 const { fetchElectronOwner } = require("./owner-session.cjs");
 const { createDraftSessionGate } = require("./draft-session-gate.cjs");
 const { createDownloadCenter } = require("./download-center.cjs");
@@ -52,6 +53,9 @@ const {
   runPackagedGuiAcceptance
 } = require("./gui-acceptance.cjs");
 const {
+  DEFAULT_SERVER_ORIGIN,
+  readConnectionOrigin,
+  loadServerDocument,
   connectionViewState,
   createLatestAttemptGate,
   isAllowedDownload,
@@ -63,7 +67,6 @@ const {
   classifyConnectionError
 } = require("./connection-policy.cjs");
 
-const DEFAULT_ORIGIN = "https://13.141.51.16";
 const SESSION_PARTITION = "persist:cosmora";
 const CONNECTION_FILE = "connection.json";
 let observeSmokeConnection;
@@ -114,6 +117,9 @@ const localTextCodec = {
 };
 const textDrafts = createDraftStore(profileDirectory, { codec: localTextCodec });
 const computerHistory = createComputerHistory(profileDirectory, { codec: localTextCodec });
+const computerSessionRecovery = createComputerSessionRecovery(profileDirectory, {
+  codec: localTextCodec
+});
 const workCycleHistory = createComputerHistory(profileDirectory, {
   codec: localTextCodec,
   namespace: "work"
@@ -226,6 +232,7 @@ const kosworkBrowser =
         globalShortcut,
         taskGate,
         history: computerHistory,
+        sessionRecovery: computerSessionRecovery,
         workspace: browserWorkspace,
         profiles: managedBrowserProfiles,
         identity: async () => {
@@ -282,6 +289,7 @@ const kosworkWorkCycle =
         taskGate,
         executionMode: "work",
         history: workCycleHistory,
+        sessionRecovery: computerSessionRecovery,
         workspace: workCycleWorkspace,
         profiles: managedBrowserProfiles,
         createComputer: () =>
@@ -304,6 +312,7 @@ const computerConsole =
         shell,
         globalShortcut,
         history: computerHistory,
+        sessionRecovery: computerSessionRecovery,
         workspace: computerWorkspace,
         taskGate,
         openBrowser: () => kosworkBrowser?.show(),
@@ -325,12 +334,7 @@ function connectionPath() {
 }
 
 function readSavedOrigin() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(connectionPath(), "utf8"));
-    return { origin: normalizeServerOrigin(parsed.origin), saved: true };
-  } catch {
-    return { origin: DEFAULT_ORIGIN, saved: false };
-  }
+  return readConnectionOrigin(() => fs.readFileSync(connectionPath(), "utf8"));
 }
 
 function saveOrigin(origin) {
@@ -577,6 +581,7 @@ async function openOrigin(origin, { persist = false } = {}) {
         textDrafts.clearAll();
         workCycleHistory.clearAll();
         computerHistory.clearAll();
+        computerSessionRecovery.clearAll();
         computerWorkspace.forget();
         await kosworkWorkCycle?.forget();
         await kosworkBrowser?.forget();
@@ -602,11 +607,19 @@ async function openOrigin(origin, { persist = false } = {}) {
     restoringInitialPage = true;
     try {
       observe?.("navigation-started");
-      await mainWindow.loadURL(origin);
-      observe?.("navigation-loaded");
+      const document = await loadServerDocument(mainWindow, origin);
       if (!connectionAttemptGate.isCurrent(generation)) {
         return { ok: false, stale: true, message: "Эта попытка подключения уже заменена новой." };
       }
+      if (!document.ok) {
+        const status = document.httpStatus;
+        const detail = Number.isInteger(status) && status > 0 ? `: HTTP ${status}` : "";
+        const message = `Страница Kosmora не открылась${detail}. Повторите попытку.`;
+        currentOrigin = previousOrigin;
+        await showConnection(message);
+        return { ok: false, message };
+      }
+      observe?.("navigation-loaded");
       if (persist) {
         saveOrigin(origin);
         if (previousOrigin !== origin) {
@@ -767,6 +780,7 @@ async function nativeLogout() {
     textDrafts.clearAll();
     workCycleHistory.clearAll();
     computerHistory.clearAll();
+    computerSessionRecovery.clearAll();
     computerWorkspace.forget();
     await kosworkWorkCycle?.forget();
     await kosworkBrowser?.forget();
@@ -842,7 +856,7 @@ async function showGettingStarted() {
     detail:
       "1. Установка: запустите проверенный Kosmora-Setup.exe и проверьте издателя Windows. Ярлыки создаются в «Пуск» и на рабочем столе.\n" +
       "2. Открыть: запустите «Kosmora» через ярлык или меню «Пуск»; окно открывается всегда, даже если сервер недоступен.\n" +
-      "3. Сервер: укажите HTTPS-адрес сервера Kosmora (например, https://13.141.51.16) и нажмите «Открыть Kosmora». Проверку можно отменить кнопкой «Отмена»; сохранённый адрес не меняется, пока новый не проверен.\n" +
+      `3. Сервер: укажите HTTPS-адрес сервера Kosmora (например, ${DEFAULT_SERVER_ORIGIN}) и нажмите «Открыть Kosmora». Проверку можно отменить кнопкой «Отмена»; сохранённый адрес не меняется, пока новый не проверен.\n` +
       "4. Вход: открывается обычная страница входа Kosmora в окне приложения. Вводите данные только там; оболочка Windows пароли не обрабатывает и не хранит.\n" +
       "5. Инструменты: локальное хранилище («Koswork → Локальное хранилище…»), браузер Koswork и управление компьютером включаются отдельным подтверждением для каждой задачи. Остановка задачи: Ctrl+Alt+Shift+K или «Koswork → Остановить управление».\n" +
       "Диагностика состояния профиля и хранилищ: «Kosmora → Состояние локального профиля…».",
@@ -921,6 +935,7 @@ function clearDraftsForHostedLogout(url, { alsoClearSession = false } = {}) {
     textDrafts.clearAll();
     workCycleHistory.clearAll();
     computerHistory.clearAll();
+    computerSessionRecovery.clearAll();
     computerWorkspace.forget();
     void kosworkWorkCycle?.forget().catch(() => {});
     void kosworkBrowser?.forget().catch(() => {});
@@ -1034,7 +1049,8 @@ function installNavigationGuards(window) {
   window.webContents.on(
     "did-fail-load",
     (_event, errorCode, _description, validatedURL, isMainFrame) => {
-      if (!isMainFrame || errorCode === -3 || !currentOrigin) return;
+      if (!isMainFrame || errorCode === -3 || !currentOrigin || connectionAttemptPhase === "load")
+        return;
       if (isAllowedRemoteNavigation(validatedURL, currentOrigin)) {
         try {
           const parsed = new URL(validatedURL);

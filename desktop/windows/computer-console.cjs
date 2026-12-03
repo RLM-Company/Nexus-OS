@@ -18,6 +18,7 @@ function createComputerConsole({
   identity,
   getSession,
   history,
+  sessionRecovery = null,
   workspace = null,
   taskGate = null,
   openBrowser = null,
@@ -47,7 +48,7 @@ function createComputerConsole({
     if (window && !window.isDestroyed()) window.webContents.send("koswork:computer-status", value);
   };
   const driver = createComputerDriver({ desktopCapturer, screen, shell });
-  const planner = createComputerApiClient({ identity, getSession });
+  const planner = createComputerApiClient({ identity, getSession, recovery: sessionRecovery });
   const runner = createRunner({
     driver,
     planner,

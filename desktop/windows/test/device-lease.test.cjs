@@ -126,3 +126,21 @@ test("re-entrant acquisition by the holder is a no-op; wrong owner cannot releas
   );
   lease.releaseNative("runner-a", "koswork");
 });
+
+test("late work from the same holder cannot release or use a newer generation", async () => {
+  const lease = createDeviceLease();
+  const old = await agent(lease, "same-runner");
+  lease.releaseNative(old.holder, old.owner, old.generation);
+  const fresh = await agent(lease, "same-runner");
+  assert.notEqual(fresh.generation, old.generation);
+  assert.throws(() => lease.assertNative(old.holder, old.owner, old.generation), {
+    code: "DEVICE_LEASE_LOST"
+  });
+  assert.throws(() => lease.releaseNative(old.holder, old.owner, old.generation), {
+    code: "DEVICE_LEASE_LOST"
+  });
+  assert.deepEqual(lease.state().native, fresh);
+  lease.stop();
+  assert.throws(() => lease.takeOver({ owner: "koswork" }), { code: "DEVICE_STOPPED" });
+  assert.equal(lease.state().native, null);
+});

@@ -194,3 +194,9 @@ test("refused cancel keeps the existing decision visible and stays busy", async 
   assert.equal(r.nodes.get("#error").textContent, refusal);
   assert.equal(r.nodes.get("#connect").disabled, true);
 });
+
+test("the recovery alert stays visible when the address form is hidden", () => {
+  const markup = fs.readFileSync(path.join(__dirname, "..", "connection.html"), "utf8");
+  assert.doesNotMatch(markup.match(/<form\b[\s\S]*?<\/form>/i)?.[0] ?? "", /id="error"/);
+  assert.match(markup, /id="error"[^>]*role="alert"/);
+});

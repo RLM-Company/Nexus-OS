@@ -27,6 +27,12 @@ async function runNativeBrowserAcceptance({ app, origin }) {
     show: true,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
   });
+  const createdViews = [];
+  function trackView(options) {
+    const view = new WebContentsView(options);
+    createdViews.push(view);
+    return view;
+  }
   let engine,
     stage = "setup",
     submitRequested = false,
@@ -35,7 +41,7 @@ async function runNativeBrowserAcceptance({ app, origin }) {
     await window.loadFile(path.join(__dirname, "browser.html"));
     engine = createBrowserEngine({
       BrowserWindow,
-      WebContentsView,
+      WebContentsView: trackView,
       window,
       browserSession,
       context,
@@ -505,52 +511,85 @@ async function runNativeBrowserAcceptance({ app, origin }) {
     await runNativeOfficeAcceptance({ root, origin, codec });
     for (const tab of engine.state().tabs) await engine.close(tab.id, true);
     assert.equal(engine.state().liveTabs, 0);
-    let handoverOpened = false;
-    const secondRunner = new ComputerSession({
-      executionMode: "browser",
-      driver: engine,
-      identity: async () => context,
-      confirm: async () => true,
-      notify() {},
-      planner: {
-        begin: async () => ({ id: "native-lease-handover" }),
-        authorize: async () => ({ authorized: true, valid_for_ms: 10000 }),
-        end: async () => {},
-        next: async ({ observation, previousResult }) => {
-          const doc = JSON.parse(observation.description);
-          const previous = previousResult ? JSON.parse(previousResult) : {};
-          let action;
-          if (!handoverOpened) {
-            handoverOpened = true;
-            action = { kind: "browser_open", url: origin + "/browser/page" };
-          } else if (previous.input_verified) {
-            action = { kind: "done", summary: "Second agent completed" };
-          } else {
-            const input = doc.nodes.find((n) => n.name === "Query");
-            action = input
-              ? { kind: "browser_fill", ref: input.ref, text: "Второй агент 🌙" }
-              : { kind: "wait", milliseconds: 150 };
-          }
-          return { action, message: "Lease handover fixture only", requires_confirmation: false };
-        }
-      }
-    });
-    // Device lease on the real Electron transport: one agent holds the native
-    // focus, a second agent queues, human takeover evicts and cancels it.
     stage = "device-lease";
-    await engine.open();
-    const leaseState = engine.state().deviceLease;
-    assert.ok(leaseState && typeof leaseState.generation === "number");
-    assert.equal(leaseState.native, null);
-    assert.equal(leaseState.stopped, false);
-    assert.equal(leaseState.dom.length, 0);
-    // The engine's takeControl() is the human-input entry point; call it while
-    // no agent holds the lease and confirm a human-owned native slot appears.
+    const { setImmediate: nextTurn } = require("node:timers/promises");
+    const { once } = require("node:events");
+    const tab = await engine.open(origin + "/browser/page");
+    const page = createdViews.at(-1).webContents;
+    if (page.isLoading()) await once(page, "did-finish-load");
+    const agent = new AbortController().signal;
+    const secondAgent = new AbortController().signal;
+    const observeInput = async (signal) => {
+      const observation = await engine.observe(signal);
+      const input = JSON.parse(observation.description).nodes.find((node) => node.name === "Query");
+      assert.ok(input?.ref);
+      return { observation, ref: input.ref };
+    };
+    const inputState = await observeInput(agent);
+    const hold = engine.execute({ kind: "wait", milliseconds: 300 }, inputState.observation, agent);
+    const second = engine.execute(
+      { kind: "browser_fill", ref: inputState.ref, text: "Второй агент 🌙" },
+      inputState.observation,
+      secondAgent
+    );
+    await nextTurn();
+    assert.equal(engine.state().deviceLease.native.reason, "wait");
+    assert.equal(await page.executeJavaScript('document.querySelector("[name=query]").value'), "");
+    await hold;
+    assert.equal((await second).input_verified, true);
+    assert.equal(
+      await page.executeJavaScript('document.querySelector("[name=query]").value'),
+      "Второй агент 🌙"
+    );
+    assert.equal(engine.state().deviceLease.native, null);
+
+    // Directly invoke the same takeover used by the renderer's input events.
+    // The queued input may never use the snapshot that preceded takeover.
+    const beforeTakeover = await observeInput(agent);
+    const active = engine.execute(
+      { kind: "wait", milliseconds: 500 },
+      beforeTakeover.observation,
+      agent
+    );
+    const rejectedActive = assert.rejects(active, /ABORT_ERR|aborted|COMPUTER_SESSION_STOPPED/i);
+    const queued = engine.execute(
+      { kind: "browser_fill", ref: beforeTakeover.ref, text: "Запрещенный поздний ввод" },
+      beforeTakeover.observation,
+      secondAgent
+    );
+    const rejectedQueued = assert.rejects(queued, /BROWSER_STALE|COMPUTER_SESSION_STOPPED/);
+    await nextTurn();
+    assert.equal(engine.state().deviceLease.native.reason, "wait");
     engine.takeControl();
-    const afterTakeover = engine.state().deviceLease.native;
-    assert.equal(afterTakeover.priority, "human");
-    assert.equal(afterTakeover.holder, "local-user");
-    assert.equal(engine.state().deviceLease.waiting.length, 0);
+    await Promise.all([rejectedActive, rejectedQueued]);
+    assert.equal(engine.state().deviceLease.native.priority, "human");
+    assert.equal(engine.isCurrent(beforeTakeover.observation), false);
+    assert.equal(
+      await page.executeJavaScript('document.querySelector("[name=query]").value'),
+      "Второй агент 🌙"
+    );
+
+    stage = "renderer-recovery";
+    const healthy = await engine.open();
+    await engine.search("native browser fixture");
+    const healthyPage = createdViews.at(-1).webContents;
+    assert.notEqual(page.getOSProcessId(), healthyPage.getOSProcessId());
+    const healthyObservation = await engine.observe(new AbortController().signal);
+    const previousWebContentsId = page.id;
+    const crashed = once(page, "render-process-gone");
+    page.forcefullyCrashRenderer();
+    await crashed;
+    assert.equal(engine.state().active, healthy.id);
+    assert.equal(engine.isCurrent(healthyObservation), true);
+    assert.equal(engine.state().tabs.find((item) => item.id === tab.id).loaded, false);
+
+    await engine.activate(tab.id);
+    const recovered = createdViews.at(-1).webContents;
+    if (recovered.isLoading()) await once(recovered, "did-finish-load");
+    assert.notEqual(recovered.id, previousWebContentsId);
+    assert.equal(engine.state().active, tab.id);
+    assert.equal((await observeInput(new AbortController().signal)).ref.length > 0, true);
+    assert.equal(engine.state().tabs.find((item) => item.id === healthy.id).loaded, true);
     return {
       transport: "packaged Electron WebContentsView + debugger",
       search: true,
@@ -576,7 +615,8 @@ async function runNativeBrowserAcceptance({ app, origin }) {
       computerTransport: "fixture only; no OS capture/input",
       separateEnvironmentGrants: true,
       deviceLease: true,
-      humanTakeover: true
+      humanTakeover: true,
+      rendererRecovery: true
     };
   } catch (error) {
     throw new Error(

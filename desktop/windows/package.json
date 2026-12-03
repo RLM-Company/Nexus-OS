@@ -32,6 +32,7 @@
     "files": [
       "checkpoint-text.cjs",
       "computer-api-client.cjs",
+      "computer-session-recovery.cjs",
       "computer-console.cjs",
       "computer-driver.cjs",
       "computer-session.cjs",
