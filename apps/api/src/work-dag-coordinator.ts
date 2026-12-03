@@ -4,6 +4,7 @@ import {
   parseWorkPlanPackage,
   pendingWorkDagRepair,
   scheduledReadyWorkNodes,
+  type StarsInputGrant,
   type WorkDag,
   type WorkDagControl,
   type WorkDagCreate,
@@ -21,6 +22,13 @@ import { buildWorkResultsArchive } from "./work-results-archive.js";
 
 // One process, one Manager executor. DAG transitions are synchronous CAS writes;
 // nodes use the existing policy-checked, bounded file-producing Manager pipeline.
+export function isStarsWorkDag(graph: Pick<WorkDag, "client_request_id">): boolean {
+  return (
+    /^stars:[a-f0-9]{64}$/.test(graph.client_request_id) ||
+    graph.client_request_id.startsWith("stars-delegation:")
+  );
+}
+
 export class WorkDagCoordinator {
   constructor(
     private readonly works: ManagerWorkStore,
@@ -76,6 +84,7 @@ export class WorkDagCoordinator {
     return this.works.dag.create(project, owner, actor, input);
   }
   clone(project: string, id: string, owner: string, actor: string, input: WorkDagClone): WorkDag {
+    this.assertPortableStarsPlan(this.works.dag.get(id, owner));
     return this.works.dag.clone(project, id, owner, actor, input);
   }
   import(project: string, owner: string, actor: string, input: WorkPlanImport): WorkDag {
@@ -89,7 +98,12 @@ export class WorkDagCoordinator {
   package(id: string, owner: string, project: string) {
     const graph = this.works.dag.get(id, owner);
     if (!graph || graph.project_id !== project) throw new WorkDagConflict("DAG_NOT_FOUND");
+    this.assertPortableStarsPlan(graph);
     return createWorkPlanPackage(graph);
+  }
+  private assertPortableStarsPlan(graph: WorkDag | null): void {
+    if (graph?.nodes.some(({ stars_input_grants }) => stars_input_grants?.length))
+      throw new WorkDagConflict("STARS_PROTECTED_INPUTS");
   }
   scope(id: string): { ownerId: string; projectId: string } | null {
     return this.works.dag.scope(id);
@@ -102,6 +116,10 @@ export class WorkDagCoordinator {
     if (!graph || (project !== undefined && graph.project_id !== project)) return null;
     return this.reconcile(graph);
   }
+  starsInputsAllowed(graph: WorkDag, node: WorkDagNode): boolean {
+    return this.works.starsInputsAllowed(graph.project_id, graph.owner_id, node.stars_input_grants);
+  }
+
   checkpoints(id: string, owner: string) {
     return this.works.dag.checkpoints(id, owner);
   }
@@ -437,7 +455,13 @@ export class WorkDagCoordinator {
     if (graph.archived_at && !allowArchived) throw new WorkDagConflict("PLAN_ARCHIVED");
     return this.reconcile(graph);
   }
-  edit(id: string, owner: string, version: number, nodes: WorkDagNodeInput[]): WorkDag {
+  edit(
+    id: string,
+    owner: string,
+    version: number,
+    nodes: WorkDagNodeInput[],
+    starsGrant?: { nodeId: string; grant: StarsInputGrant }
+  ): WorkDag {
     const graph = this.current(id, owner, version);
     if (graph.mode === "cancelled") throw new WorkDagConflict("PROJECT_CANCELLED");
     if (graph.execution && ["running", "waiting"].includes(graph.execution.status))
@@ -458,9 +482,19 @@ export class WorkDagCoordinator {
     }
     graph.nodes = nodes.map((n) => {
       const previous = graph.nodes.find((p) => p.id === n.id);
-      return previous?.attempts.length || previous?.status === "cancelled"
-        ? previous
-        : { ...n, status: "pending", blocked_reason: null, attempts: [], artifacts: [] };
+      if (previous?.attempts.length || previous?.status === "cancelled") return previous;
+      const grants = (previous?.stars_input_grants ?? []).filter(({ author_id, message_id }) =>
+        n.goal.includes(`[Stars ${author_id}/${message_id}]`)
+      );
+      if (starsGrant?.nodeId === n.id) grants.push(starsGrant.grant);
+      return {
+        ...n,
+        status: "pending",
+        blocked_reason: null,
+        attempts: [],
+        artifacts: [],
+        ...(grants.length ? { stars_input_grants: grants } : {})
+      };
     });
     if (graph.execution) {
       graph.execution.status = "stopped";
@@ -784,6 +818,8 @@ export class WorkDagCoordinator {
     const attempt = node.attempts.length + 1;
     // Confirmed Stars missions pass along only their brief and verified dependency evidence.
     const taskOnly = /^stars:[a-f0-9]{64}$/.test(graph.client_request_id);
+    if (!this.starsInputsAllowed(graph, node))
+      throw new WorkDagConflict("STARS_MESSAGE_ACCESS_REVOKED");
     const repairEnabled = automated && graph.execution?.auto_repair;
     const child = this.works.create(
       graph.project_id,
@@ -819,7 +855,8 @@ export class WorkDagCoordinator {
         node_id: node.id,
         attempt,
         bound: false,
-        ...(taskOnly ? { task_only: true } : {})
+        ...(taskOnly ? { task_only: true } : {}),
+        ...(node.stars_input_grants ? { stars_input_grants: node.stars_input_grants } : {})
       }
     );
     if (!child) throw new WorkDagConflict("PROJECT_INACTIVE");
@@ -863,7 +900,7 @@ export class WorkDagCoordinator {
     );
     const bound = this.works.save({
       ...prepared,
-      dag_binding: { graph_id: graph.id, node_id: node.id, attempt, bound: true }
+      dag_binding: { ...prepared.dag_binding!, bound: true }
     });
     this.manager.control(bound.id, owner, bound.version, "resume");
     return this.reconcile(graph);

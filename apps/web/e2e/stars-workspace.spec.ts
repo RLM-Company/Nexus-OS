@@ -130,8 +130,11 @@ test("reopens the selected participant and reconciles a committed message after 
   ).toBe(404);
 });
 
-async function prepareStudioMission(page: Page, request: APIRequestContext) {
-  const mission = await missionFixture(request, true);
+async function bindTeam(
+  page: Page,
+  request: APIRequestContext,
+  mission: Awaited<ReturnType<typeof missionFixture>>
+) {
   const root = "/api/v1/projects/" + mission.project;
   expect(
     (
@@ -178,14 +181,15 @@ async function prepareStudioMission(page: Page, request: APIRequestContext) {
   await page.getByRole("button", { name: "Подготовить состав Agent Studio" }).click();
   await page.getByLabel("Менеджер команды").selectOption({ label: "Подготовь итог" });
   await page.getByRole("button", { name: "Подтвердить состав и подготовить план" }).click();
-  return { mission, root };
 }
 
 test("shows the live WorkDAG map and downloads the verified selected step after reload", async ({
   page,
   request
 }) => {
-  const { mission, root } = await prepareStudioMission(page, request);
+  const mission = await missionFixture(request, true);
+  const root = "/api/v1/projects/" + mission.project;
+  await bindTeam(page, request, mission);
   const map = page.getByRole("region", { name: "Карта команды" });
   const manager = map.getByRole("button", { name: /^Менеджер ·/ });
   await manager.click();
@@ -239,6 +243,168 @@ test("shows the live WorkDAG map and downloads the verified selected step after 
     expect(createHash("sha256").update(file.content).digest("hex")).toBe(file.sha256);
 });
 
+test("shares a single Stars mission with project roles and fences revoked access", async ({
+  page,
+  browser,
+  request
+}) => {
+  const mission = await missionFixture(request, true);
+  await bindTeam(page, request, mission);
+  const scope = "/api/v1/projects/" + mission.project;
+  const members = scope + "/members";
+  const participant = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    extraHTTPHeaders: { "x-kosmora-e2e-chat-owner": "b" }
+  });
+  const teammate = "e2e-chat-owner-b";
+  const acceptRole = async (role: "viewer" | "editor") => {
+    const invitation = await request.post(members + "/invite", {
+      data: { account_id: teammate, role }
+    });
+    expect(invitation.ok(), await invitation.text()).toBe(true);
+    expect((await participant.request.post(members + "/accept")).ok()).toBe(true);
+  };
+  const revoke = async () => {
+    expect((await request.delete(members + "/" + teammate)).ok()).toBe(true);
+  };
+  try {
+    await acceptRole("editor");
+    const shared = await participant.newPage();
+    await shared.goto("/stars?mission=" + mission.id);
+    await expect(shared.getByText("Сохранённая миссия недоступна.")).toBeVisible();
+    const ownerSnapshot = (await (await request.get(mission.path)).json()) as {
+      version: number;
+      author_id: string;
+      execution: { graph_id: string; manager_node_id: string };
+      execution_status: { version: number };
+    };
+    const plan = scope + "/work-dags/" + ownerSnapshot.execution.graph_id;
+    expect((await participant.request.get(plan)).status()).toBe(404);
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "Открыть доступ проекту" }).click();
+    await expect(page.getByRole("button", { name: "Закрыть доступ проекту" })).toBeVisible();
+    await shared.reload();
+    await expect(shared.getByText("Доступ · Редактор")).toBeVisible();
+    expect((await participant.request.get(plan)).status()).toBe(404);
+    await expect(shared.getByLabel("Голосовая отмена", { exact: true })).toHaveCount(0);
+    const offScope = await post<{ id: string }>(request, "/api/v1/stars/missions", {
+      team_scope: mission.project,
+      client_request_id: crypto.randomUUID(),
+      goal: "Личный план владельца"
+    });
+    expect((await participant.request.get("/api/v1/stars/missions/" + offScope.id)).status()).toBe(
+      404
+    );
+    await expect(shared.getByRole("button", { name: "Запустить план команды" })).toHaveCount(0);
+    expect(
+      (
+        await participant.request.post(plan + "/control", {
+          data: {
+            version: ownerSnapshot.execution_status.version,
+            action: "run_plan",
+            acknowledge_cost: true,
+            max_model_requests: 9
+          }
+        })
+      ).status()
+    ).toBe(404);
+
+    expect(
+      (
+        await participant.request.post(plan + "/clone", {
+          data: {
+            client_request_id: crypto.randomUUID(),
+            expected_version: ownerSnapshot.execution_status.version,
+            title: "Копия закрытого плана",
+            skills: "project"
+          }
+        })
+      ).status()
+    ).toBe(404);
+
+    await shared.getByRole("button", { name: /^Менеджер ·/ }).click();
+    await shared.getByLabel("Сообщение для шага").fill("Сверьте единицы измерения");
+    await shared.route(
+      "**" + mission.path + "/node-messages",
+      async (route) => {
+        const committed = await route.fetch();
+        expect(committed.status()).toBe(201);
+        await route.abort("connectionreset");
+      },
+      { times: 1 }
+    );
+    await shared.getByRole("button", { name: "Записать сообщение" }).click();
+    await expect(
+      shared.getByRole("region", { name: "Сообщения шага" }).getByRole("listitem")
+    ).toHaveText(/e2e-chat-owner-b · план v\d+ · Сверьте единицы измерения/u);
+    await expect(shared.getByLabel("Сообщение для шага")).toHaveValue("");
+    const afterMessage = (await (await request.get(mission.path)).json()) as {
+      node_messages: { id: string; author_id: string }[];
+    };
+    expect(afterMessage.node_messages).toHaveLength(1);
+    await revoke();
+    const deniedAdoption = await request.post(mission.path + "/execution/apply-message", {
+      data: {
+        expected_version: ownerSnapshot.execution_status.version,
+        message_id: afterMessage.node_messages[0]!.id,
+        author_id: afterMessage.node_messages[0]!.author_id
+      }
+    });
+    expect(deniedAdoption.status()).toBe(409);
+    expect(await deniedAdoption.json()).toEqual({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
+    await expect(shared.getByText("Миссия недоступна.", { exact: true })).toBeVisible();
+    const message = {
+      node_id: ownerSnapshot.execution.manager_node_id,
+      graph_version: ownerSnapshot.execution_status.version,
+      client_request_id: crypto.randomUUID(),
+      text: "Запись после отзыва"
+    };
+    expect(
+      (await participant.request.post(mission.path + "/node-messages", { data: message })).status()
+    ).toBe(404);
+    await acceptRole("viewer");
+    await shared.reload();
+    await expect(shared.getByText("Доступ · Наблюдатель")).toBeVisible();
+    await expect(shared.getByLabel("Сообщение для шага")).toHaveCount(0);
+    expect(
+      (await participant.request.post(mission.path + "/node-messages", { data: message })).status()
+    ).toBe(403);
+
+    await page.getByRole("button", { name: /^Менеджер ·/ }).click();
+    await page.getByLabel("Сообщение для шага").fill("Сохраните итоговую таблицу");
+    await page.getByRole("button", { name: "Записать сообщение" }).click();
+    const ownerNote = page.getByRole("listitem").filter({ hasText: "Сохраните итоговую таблицу" });
+    await expect(ownerNote).toBeVisible();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await ownerNote.getByRole("button", { name: "Добавить в поручение" }).click();
+    const ownerStep = page.getByRole("region", { name: "Работа выбранного участника" });
+    await expect(ownerStep.getByText(/Уточнение, подтверждённое владельцем/u)).toBeVisible();
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "Запустить план команды" }).click();
+    const result = shared.getByRole("link", { name: "Скачать проверенные файлы ZIP" });
+    await expect(result).toBeVisible();
+    const href = (await result.getAttribute("href"))!;
+    const zip = await participant.request.get(href);
+    expect(zip.ok(), await zip.text()).toBe(true);
+    expect((await zip.body()).subarray(0, 4)).toEqual(Buffer.from([80, 75, 3, 4]));
+    const accept = page.getByRole("button", { name: "Принять результат команды" });
+    await expect(accept).toBeVisible();
+    await expect(shared.getByRole("button", { name: "Принять результат команды" })).toHaveCount(0);
+    await accept.click();
+    await expect(shared.getByRole("status").filter({ hasText: "Итог принят" })).toContainText(
+      "принял " + ownerSnapshot.author_id
+    );
+    await revoke();
+    expect((await participant.request.get(href)).status()).toBe(404);
+    const ownerZip = await request.get(plan + "/results.zip");
+    expect(ownerZip.ok()).toBe(true);
+  } finally {
+    await participant.close();
+  }
+});
+
 test("voice cancellation confirms the current Stars graph and stops it once", async ({
   page,
   request
@@ -261,7 +427,8 @@ test("voice cancellation confirms the current Stars graph and stops it once", as
       }
     );
   });
-  const { mission } = await prepareStudioMission(page, request);
+  const mission = await missionFixture(request, true);
+  await bindTeam(page, request, mission);
   const control = mission.path + "/execution/control";
   let cancellations = 0;
   page.on("request", (req) => {

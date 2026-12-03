@@ -20,7 +20,7 @@ import { ManagerWorkConflict, WorkDagConflict, type ProjectStore } from "@cosmor
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
-import type { WorkDagCoordinator } from "./work-dag-coordinator.js";
+import { isStarsWorkDag, type WorkDagCoordinator } from "./work-dag-coordinator.js";
 import { projectAccess } from "./project-access.js";
 import type { ProjectMembershipStore } from "@cosmora/db";
 
@@ -71,7 +71,12 @@ export function registerWorkDagRoutes(options: {
       actor,
       r.method === "GET" ? "any" : "editor"
     );
-    return access && access.ownerId === scope.ownerId ? scope.ownerId : null;
+    if (!access || access.ownerId !== scope.ownerId) return null;
+    if (access.role !== "owner") {
+      const graph = coordinator.get(r.params.id, scope.ownerId, scope.projectId);
+      if (!graph || isStarsWorkDag(graph)) return null;
+    }
+    return scope.ownerId;
   };
   const safe = (
     fn: () => unknown,
@@ -101,10 +106,14 @@ export function registerWorkDagRoutes(options: {
   };
   app.get<{ Params: Params }>(base, { schema: { params } }, (r, reply) => {
     if (!owned(r)) return reply.code(404).send({ error: "PROJECT_NOT_FOUND" });
-    return safe(
-      () => ({ items: coordinator.list(r.params.projectId, projectDataOwner(r) ?? "") }),
-      reply
-    );
+    return safe(() => {
+      const owner = projectDataOwner(r) ?? "";
+      const items = coordinator.list(r.params.projectId, owner);
+      return {
+        items:
+          owner === identityFor(r).owner_id ? items : items.filter((item) => !isStarsWorkDag(item))
+      };
+    }, reply);
   });
   app.post<{ Params: Params; Body: WorkDagCreate }>(
     base,
@@ -184,17 +193,17 @@ export function registerWorkDagRoutes(options: {
     (r, reply) =>
       safe(() => {
         const identity = identityFor(r);
+        const owner = projectDataOwner(r) ?? "";
+        // A replay of an admitted clone must still work when its source is gone.
+        // An existing Stars source, however, must never be copied by a member.
+        const source = coordinator.get(r.params.id, owner, r.params.projectId);
+        if (source && isStarsWorkDag(source) && owner !== identity.owner_id)
+          return reply.code(404).send({ error: "DAG_NOT_FOUND" });
         return reply
           .header("Cache-Control", "private, no-store")
           .code(201)
           .send(
-            coordinator.clone(
-              r.params.projectId,
-              r.params.id,
-              projectDataOwner(r) ?? "",
-              identity.actor_id,
-              r.body
-            )
+            coordinator.clone(r.params.projectId, r.params.id, owner, identity.actor_id, r.body)
           );
       }, reply)
   );

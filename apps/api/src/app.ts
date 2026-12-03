@@ -1644,6 +1644,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerStarsMissionRoutes({
       app,
       store: dependencies.starsMissionStore,
+      ...(projectMembershipStore ? { membership: projectMembershipStore } : {}),
       ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
       ...(dependencies.managerWorkCoordinator
         ? { dag: dependencies.managerWorkCoordinator.dag }
