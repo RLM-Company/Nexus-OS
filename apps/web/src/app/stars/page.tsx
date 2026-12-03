@@ -58,6 +58,29 @@ const POST = async <T,>(url: string, body: unknown): Promise<T> => {
 };
 
 const defaultGoal = "Сравнить предложения поставщиков";
+const lostMessageReceipt = "Подтверждение потеряно. Проверьте доставку перед следующей отправкой.";
+const unconfirmedMessageReceipt = "Доставка ещё не подтверждена. Проверьте историю миссии.";
+
+type UnconfirmedMessage = {
+  mission: string;
+  version: number;
+  from: string;
+  to: string;
+  text: string;
+};
+
+function hasMessage(mission: Mission | null, message: UnconfirmedMessage) {
+  return (
+    mission?.id === message.mission &&
+    mission.messages.some(
+      (entry) =>
+        entry.id === `m-${message.version + 1}` &&
+        entry.from === message.from &&
+        entry.to === message.to &&
+        entry.text === message.text
+    )
+  );
+}
 
 function acceptsMissionUpdate(current: Mission, incoming: Mission) {
   const observation = ({ id, version, execution_status }: Mission) => ({
@@ -80,13 +103,7 @@ export default function StarsPage() {
   const selected = selection?.mission === mission?.id ? (selection?.agent ?? null) : null;
   const [sending, setSending] = useState(false);
   const mutation = useRef(false);
-  const unknownMessage = useRef<{
-    mission: string;
-    version: number;
-    from: string;
-    to: string;
-    text: string;
-  } | null>(null);
+  const unknownMessage = useRef<UnconfirmedMessage | null>(null);
   const [address, setAddress] = useState("");
   const [replacement, setReplacement] = useState("");
   const [readIssue, setReadIssue] = useState("");
@@ -189,6 +206,17 @@ export default function StarsPage() {
     );
   }, [missionId]);
 
+  useEffect(() => {
+    const unconfirmed = unknownMessage.current;
+    if (!unconfirmed || !hasMessage(mission, unconfirmed)) return;
+    unknownMessage.current = null;
+    if (selected === unconfirmed.to)
+      setAddress((current) => (current.trim() === unconfirmed.text ? "" : current));
+    setError((current) =>
+      current === lostMessageReceipt || current === unconfirmedMessageReceipt ? "" : current
+    );
+  }, [mission, selected, sending]);
+
   const selectAgent = (id: string) => {
     if (!mission || (mutation.current && selected !== id)) return;
     setSelection({ mission: mission.id, agent: id });
@@ -290,18 +318,10 @@ export default function StarsPage() {
         (!(cause instanceof StarsRequestError) || cause.status >= 500)
       ) {
         const { from, to, text } = body as { from: string; to: string; text: string };
-        if (
-          fresh?.messages.some(
-            (entry) =>
-              entry.id === `m-${mission.version + 1}` &&
-              entry.from === from &&
-              entry.to === to &&
-              entry.text === text
-          )
-        )
-          return true;
-        unknownMessage.current = { mission: mission.id, version: mission.version, from, to, text };
-        setError("Подтверждение потеряно. Проверьте доставку перед следующей отправкой.");
+        const message = { mission: mission.id, version: mission.version, from, to, text };
+        if (hasMessage(fresh, message)) return true;
+        unknownMessage.current = message;
+        setError(lostMessageReceipt);
       } else {
         setError(
           cause instanceof StarsRequestError && cause.status === 409
@@ -328,15 +348,9 @@ export default function StarsPage() {
       setSending(true);
       try {
         const fresh = await readMission(mission.id).catch(() => null);
-        const delivered = fresh?.messages.some(
-          (entry) =>
-            entry.id === `m-${uncertain.version + 1}` &&
-            entry.from === uncertain.from &&
-            entry.to === uncertain.to &&
-            entry.text === uncertain.text
-        );
+        const delivered = hasMessage(fresh, uncertain);
         if (!fresh || (!delivered && fresh.version <= uncertain.version)) {
-          setError("Доставка ещё не подтверждена. Проверьте историю миссии.");
+          setError(unconfirmedMessageReceipt);
           return;
         }
         unknownMessage.current = null;

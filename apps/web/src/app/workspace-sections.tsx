@@ -16,6 +16,7 @@ import { ServiceIntegrations } from "./service-integrations";
 import { ADDITIONAL_INTEGRATIONS } from "./integration-directory";
 import integrationStyles from "./integration-tools.module.css";
 
+import type { GoogleDriveConnectionView } from "@cosmora/contracts";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 
 export type ToolSurface =
@@ -791,6 +792,22 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
       .catch(() => undefined);
     return () => controller.abort();
   }, []);
+  const [driveStatus, setDriveStatus] = useState<GoogleDriveConnectionView["state"] | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/v1/storage/drive", {
+      cache: "no-store",
+      signal: controller.signal
+    })
+      .then((response) =>
+        response.ok ? (response.json() as Promise<GoogleDriveConnectionView>) : null
+      )
+      .then((view) => {
+        if (!controller.signal.aborted) setDriveStatus(view?.state ?? null);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
   // `implemented` reflects code already shipped, not a hardcoded preview flag.
   // Google Drive really works through personal-settings, GitHub through /github;
   // Office is in the connector registry; Telegram is still planned.
@@ -848,6 +865,14 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
     ...ADDITIONAL_INTEGRATIONS
   ];
   const statusOf = (id: string): string => {
+    if (id === "google-drive") {
+      if (driveStatus === "connected") return "Подключён";
+      if (driveStatus === "disconnected") return "Ожидает подключения владельца";
+      if (driveStatus === "preparing") return "Подготавливается папка Drive";
+      if (driveStatus === "unavailable") return "Подключение Drive недоступно";
+      return "Статус подключения недоступен";
+    }
+
     if (ADDITIONAL_INTEGRATIONS.some((item) => item.id === id && item.implemented))
       return "Доступ настраивается для проекта ниже";
     const connector = connectors?.find((item) => item.id === id);

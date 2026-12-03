@@ -63,16 +63,26 @@ test("reopens the selected participant and reconciles a committed message after 
   await expect(worker).toHaveAttribute("aria-pressed", "true");
   const input = page.getByRole("textbox", { name: "Сообщение участнику" });
   await input.fill("Проверь цену по сохранённой таблице");
+  let suppressReceiptRead = false;
+  await page.route("**" + mission.path, async (route) => {
+    if (suppressReceiptRead) await route.abort("connectionreset");
+    else await route.continue();
+  });
+
   await page.route(
     "**" + mission.path + "/events",
     async (route) => {
       const response = await route.fetch();
       expect(response.ok()).toBe(true);
+      suppressReceiptRead = true;
       await route.abort("connectionreset");
     },
     { times: 1 }
   );
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect(page.getByText("Подтверждение потеряно.", { exact: false })).toBeVisible();
+  await expect(input).toHaveValue("Проверь цену по сохранённой таблице");
+  suppressReceiptRead = false;
   await expect(input).toHaveValue("");
   await page.reload();
   const history = page.getByRole("list", { name: "История сообщений команды" });

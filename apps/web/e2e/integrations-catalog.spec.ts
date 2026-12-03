@@ -41,6 +41,19 @@ test("catalog shows implemented integrations and honest connector state", async 
       }
     })
   );
+  let driveState: "connected" | "disconnected" | "unavailable" = "disconnected";
+  await page.route("**/api/v1/storage/drive", (route) =>
+    route.fulfill({
+      json: {
+        configured: driveState !== "unavailable",
+        state: driveState,
+        can_disconnect: driveState === "connected",
+        can_retry: false,
+        archive_count: 0,
+        pending_count: 0
+      }
+    })
+  );
   await page.goto("/?surface=apps");
   const panel = page.locator(".capability-workspace");
   await expect(panel.getByRole("heading", { name: "Интеграции" })).toBeVisible();
@@ -53,6 +66,12 @@ test("catalog shows implemented integrations and honest connector state", async 
     "/personal-settings#drive-storage"
   );
   await expect(drive).toContainText("Ожидает подключения владельца");
+  driveState = "connected";
+  await page.reload();
+  await expect(drive.getByText("Подключён", { exact: true })).toBeVisible();
+  driveState = "unavailable";
+  await page.reload();
+  await expect(drive.getByText("Подключение Drive недоступно", { exact: true })).toBeVisible();
   // Office is present from the connector registry.
   await expect(panel.locator("article").filter({ hasText: "Office" })).toContainText("Реализовано");
   // Telegram is still honestly marked as planned.
