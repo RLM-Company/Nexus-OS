@@ -20,6 +20,7 @@ async function speechFixture(
         onspeechend: (() => void) | null = null;
         start() {
           const phrase = phrases[browser.voiceStarted++] ?? phrases[0];
+          Reflect.set(window, "voiceRecognitionLanguage", this.lang);
           setTimeout(() => {
             this.onspeechend?.();
             // Deliberately deliver twice, even after stop, to verify deduplication/closing guards.
@@ -55,8 +56,14 @@ async function speechFixture(
         configurable: true,
         value: {
           cancel() {},
-          speak(utterance: { text: string; onstart?: () => void; onend?: () => void }) {
+          speak(utterance: {
+            text: string;
+            voice?: { voiceURI: string };
+            onstart?: () => void;
+            onend?: () => void;
+          }) {
             browser.voiceSpoken.push(utterance.text);
+            Reflect.set(window, "voicePlaybackChoice", utterance.voice?.voiceURI);
             utterance.onstart?.();
             setTimeout(() => utterance.onend?.(), 900);
           }
@@ -193,6 +200,13 @@ test("dictation requests microphone access and inserts a deduplicated draft", as
   await page.getByLabel("Голосовой ввод", { exact: true }).click();
   await page.getByRole("button", { name: "Диктовать в браузере" }).click();
   await expect(page.getByLabel("Сообщение Kosmora")).toHaveValue("Помоги составить план на завтра");
+  await page.getByLabel("Голосовой ввод", { exact: true }).press("Escape");
+  const corrected = "Уточни план на следующее утро";
+  await page.getByLabel("Сообщение Kosmora").fill(corrected);
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect(page).toHaveURL(/\?chat=/);
+  await page.reload();
+  await expect(page.locator(".topbar h1")).toHaveText(corrected);
 });
 
 test("project dictation recovers from microphone errors and stays in its project draft", async ({
@@ -538,12 +552,18 @@ test("confirms an edited voice Work task and stops the exact execution", async (
   const work = (await response.json()) as { id: string; request: { goal: string } };
   expect(work.request.goal).toBe(corrected);
   await expect(page.getByText(/Задача Koswork создана/)).toBeVisible();
-  const cancel = page.waitForResponse((response) =>
-    response.url().endsWith(path + "/" + work.id + "/control")
-  );
+  const controlPath = path + "/" + work.id + "/control";
+  const conflicts: string[] = [];
+  await page.route("**" + controlPath, async (route) => {
+    if (conflicts.length) return route.continue();
+    const body = route.request().postDataJSON();
+    const stale = await route.fetch({ postData: { ...body, version: body.version + 1000 } });
+    conflicts.push((await stale.json()).error);
+    await route.fulfill({ response: stale });
+  });
   await page.getByRole("button", { name: "Говорить", exact: true }).click();
-  expect((await cancel).status()).toBe(200);
   await expect(page.getByText("Задача Koswork остановлена.")).toBeVisible();
+  expect(conflicts).toEqual(["STALE_EXECUTION"]);
   expect(await (await request.get(path + "/" + work.id)).json()).toMatchObject({
     id: work.id,
     status: "cancelled",
@@ -609,4 +629,196 @@ test("records a synthetic meeting role, revocation and linked outcomes", async (
     team_scope: project.id
   });
   expect(missions).toBe(1);
+});
+
+test("recovers a voice Work response after disconnect and downloads the exact saved result", async ({
+  page,
+  request
+}) => {
+  const created = await request.post("/api/v1/projects/empty", {
+    data: { title: "Результат голосового Work", client_project_id: crypto.randomUUID() }
+  });
+  expect(created.status()).toBe(201);
+  const { project } = (await created.json()) as { project: { id: string } };
+  const path = "/api/v1/projects/" + project.id + "/work";
+  expect(
+    (
+      await request.put("/api/v1/projects/" + project.id + "/autonomy-profile", {
+        data: { base_level: "A2", overrides: [], expected_version: 1 }
+      })
+    ).status()
+  ).toBe(200);
+  await speechFixture(page, 25, ["поставь задачу подготовить тестовый отчёт"]);
+  const open = async () => {
+    await expect(page.getByRole("heading", { name: "Результат голосового Work" })).toBeVisible();
+    await page.getByLabel("Настройки чата", { exact: true }).click();
+    await page.getByRole("button", { name: "Голосовой помощник", exact: true }).click();
+  };
+  let writes = 0;
+  let committed: { id: string; request: { goal: string } } | undefined;
+  const destination = "**" + path;
+  await page.route(destination, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    writes++;
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    committed = (await response.json()) as typeof committed;
+    await route.abort("connectionreset");
+  });
+  await page.goto("/?project=" + project.id);
+  await open();
+  await page.getByRole("button", { name: "Говорить", exact: true }).click();
+  const task = page.getByRole("region", { name: "Подтверждение голосовой задачи" });
+  const corrected = "Создай полный документ с уточнённым планом сверки";
+  await task.getByLabel("Поручение Koswork").fill(corrected);
+  await task.getByRole("button", { name: "Поставить задачу" }).click();
+  await expect.poll(() => committed?.request.goal).toBe(corrected);
+  const id = committed!.id;
+  await page.reload();
+  await open();
+  const result = page.getByRole("region", { name: "Результат голосового поручения" });
+  await expect(result.getByRole("link", { name: "Открыть задачу Koswork" })).toHaveAttribute(
+    "href",
+    new RegExp(id)
+  );
+  const file = result.getByRole("link", { name: "result.md", exact: true });
+  await expect(file).toBeVisible();
+  const url = await file.getAttribute("href");
+  expect(url).toBe(path + "/" + id + "/files/result.md");
+  const download = await request.get(url!);
+  expect(download.status()).toBe(200);
+  expect(await download.text()).toContain("Живая модель не вызывалась");
+  const saved = await request.get(path + "/" + id);
+  expect(await saved.json()).toMatchObject({ status: "completed", request: { goal: corrected } });
+  expect(writes).toBe(1);
+});
+
+test("stops a disconnected audio session and resumes using the selected language and voice", async ({
+  page
+}) => {
+  await speechFixture(page, 600, ["Это прерванная запись", "Summarize a project plan"]);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: new EventTarget()
+    });
+  });
+  let posts = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/api\/v1\/chats/.test(request.url())) posts++;
+  });
+  await page.goto("/");
+  await page.evaluate(() => {
+    Object.defineProperty(window.speechSynthesis, "getVoices", {
+      value: () => [{ voiceURI: "local-en", name: "Fixture English", lang: "en-US" }]
+    });
+  });
+  await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Голосовой помощник" });
+  await dialog.getByText("Язык и голос", { exact: true }).click();
+  await dialog.getByLabel("Язык распознавания").selectOption("en-US");
+  await dialog.getByLabel("Голос браузера").selectOption("local-en");
+  await dialog.getByRole("button", { name: "Говорить", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "voiceStarted") as number))
+    .toBe(1);
+  await page.evaluate(() => navigator.mediaDevices.dispatchEvent(new Event("devicechange")));
+  await expect(dialog.getByText(/Аудиоустройства изменились/)).toBeVisible();
+  expect(posts).toBe(0);
+  await dialog.getByRole("button", { name: "Говорить", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "voicePlaybackChoice") as string))
+    .toBe("local-en");
+  expect(await page.evaluate(() => Reflect.get(window, "voiceRecognitionLanguage"))).toBe("en-US");
+  expect(posts).toBe(1);
+});
+
+test("imports an owner recording into a meeting once and hides import after revoke", async ({
+  page
+}) => {
+  await page.setExtraHTTPHeaders({ "x-kosmora-e2e-chat-owner": "b" });
+  await page.goto("/");
+  const open = async () => {
+    await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
+    return page.getByRole("region", { name: "Тестовый созвон с агентом" });
+  };
+  let meeting = await open();
+  await meeting.getByRole("button", { name: "Начать тестовую встречу" }).click();
+  const importRecording = async () => {
+    const select = meeting.getByLabel("Запись из Studio");
+    const option = select.getByRole("option", { name: /Фикстура записи/ });
+    await expect(option).toHaveCount(1);
+    await select.selectOption((await option.getAttribute("value")) ?? "");
+    await meeting.getByLabel("Добавление этой записи согласовано").check();
+    await meeting.getByRole("button", { name: "Добавить к встрече" }).click();
+    await expect(meeting.getByText("Расшифровка добавлена.")).toBeVisible();
+  };
+  await meeting.getByText("Добавить готовую расшифровку", { exact: true }).click();
+  await importRecording();
+  const transcript = meeting.getByRole("list", { name: "Транскрипт встречи" });
+  await expect(transcript.getByText(/говорящий не установлен/)).toHaveCount(1);
+  await expect(transcript).toContainText("Фикстура записи: согласовано сверить смету.");
+  await expect(transcript).toContainText(/SHA-256 [a-f0-9]{64}/);
+  await importRecording();
+  await expect(transcript.getByText(/говорящий не установлен/)).toHaveCount(1);
+  await page.reload();
+  meeting = await open();
+  await expect(meeting.getByRole("list", { name: "Транскрипт встречи" })).toContainText(
+    "Фикстура записи"
+  );
+  await meeting.getByLabel("Расшифровывать", { exact: true }).click();
+  await expect(meeting.getByLabel("Расшифровывать", { exact: true })).not.toBeChecked();
+  await expect(meeting.getByText("Добавить готовую расшифровку", { exact: true })).toHaveCount(0);
+});
+
+test("keeps an unsupported navigation command local", async ({ page }) => {
+  await speechFixture(page, 25, ["открой неизвестный раздел"]);
+  const posts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
+  await page.getByRole("button", { name: "Говорить", exact: true }).click();
+  await expect(
+    page.getByText("Эта команда навигации недоступна голосом.", { exact: false })
+  ).toBeVisible();
+  expect(posts.filter((url) => /\/api\/v1\/(chats|projects)/.test(url))).toEqual([]);
+});
+
+test("reuses the confirmed voice request after reload when the first POST never reached Work", async ({
+  page,
+  request
+}) => {
+  const response = await request.post("/api/v1/projects/empty", {
+    data: { title: "Повтор голосового Work", client_project_id: crypto.randomUUID() }
+  });
+  expect(response.status()).toBe(201);
+  const { project } = (await response.json()) as { project: { id: string } };
+  const path = "/api/v1/projects/" + project.id + "/work";
+  const inputs: string[] = [];
+  await page.route("**" + path, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = route.request().postDataJSON() as { client_request_id: string };
+    inputs.push(body.client_request_id);
+    if (inputs.length === 1) return route.abort("connectionreset");
+    await route.continue();
+  });
+  await speechFixture(page, 25, ["поставь задачу подготовить отчёт о проверке"]);
+  const confirm = async () => {
+    await expect(page.getByRole("heading", { name: "Повтор голосового Work" })).toBeVisible();
+    await page.getByLabel("Настройки чата", { exact: true }).click();
+    await page.getByRole("button", { name: "Голосовой помощник", exact: true }).click();
+    await page.getByRole("button", { name: "Говорить", exact: true }).click();
+    await page.getByRole("button", { name: "Поставить задачу", exact: true }).click();
+  };
+  await page.goto("/?project=" + project.id);
+  await confirm();
+  await expect.poll(() => inputs.length).toBe(1);
+  expect(await (await request.get(path)).json()).toEqual({ items: [] });
+  await page.reload();
+  await confirm();
+  await expect(page.getByRole("link", { name: "Открыть задачу Koswork" })).toBeVisible();
+  expect(inputs).toEqual([inputs[0], inputs[0]]);
+  expect(((await (await request.get(path)).json()) as { items: unknown[] }).items).toHaveLength(1);
 });

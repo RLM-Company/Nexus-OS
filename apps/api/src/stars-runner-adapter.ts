@@ -21,18 +21,31 @@ export type IsolatedRunnerResult = {
   cancelled: boolean;
 };
 export class IsolatedRunnerError extends Error {
-  constructor(readonly code: "CANCELLED" | "ALREADY_DONE" | "INVALID_TASK") {
+  constructor(readonly code: "CANCELLED" | "ALREADY_DONE" | "INVALID_TASK" | "INVALID_CHECKPOINT") {
     super(code);
   }
 }
+
+function workspaceFor(root: string, task: IsolatedRunnerTask): string {
+  if (!task.task_id || !task.holder || !task.steps.length)
+    throw new IsolatedRunnerError("INVALID_TASK");
+  return join(root, task.task_id.replace(/[^a-zA-Z0-9_-]/gu, "_"));
+}
+
 export function dispatchIsolatedRunner(
   root: string,
   task: IsolatedRunnerTask,
   onStep?: (index: number) => boolean | void
 ): IsolatedRunnerResult {
-  if (!task.task_id || !task.holder || !task.steps.length)
-    throw new IsolatedRunnerError("INVALID_TASK");
-  const workspace = join(root, task.task_id.replace(/[^a-zA-Z0-9_-]/gu, "_"));
+  return executeSteps(workspaceFor(root, task), task, [], onStep);
+}
+
+function executeSteps(
+  workspace: string,
+  task: IsolatedRunnerTask,
+  completed: string[],
+  onStep?: (index: number) => boolean | void
+): IsolatedRunnerResult {
   mkdirSync(workspace, { recursive: true });
   if (
     existsSync(join(workspace, "status.json")) &&
@@ -40,9 +53,15 @@ export function dispatchIsolatedRunner(
       .status === "completed"
   )
     throw new IsolatedRunnerError("ALREADY_DONE");
-  const completed: string[] = [];
-  let index = 0;
-  for (const step of task.steps) {
+  const checkpoint = join(workspace, "checkpoint.json");
+  const saveCheckpoint = () =>
+    writeFileSync(
+      checkpoint,
+      JSON.stringify({ task_id: task.task_id, holder: task.holder, completed }, null, 2)
+    );
+  saveCheckpoint();
+  for (let index = completed.length; index < task.steps.length; index++) {
+    const step = task.steps[index]!;
     if (onStep?.(index) === false) {
       writeFileSync(
         join(workspace, "status.json"),
@@ -51,11 +70,7 @@ export function dispatchIsolatedRunner(
       throw new IsolatedRunnerError("CANCELLED");
     }
     completed.push(step);
-    writeFileSync(
-      join(workspace, "checkpoint.json"),
-      JSON.stringify({ task_id: task.task_id, holder: task.holder, completed }, null, 2)
-    );
-    index++;
+    saveCheckpoint();
   }
   const reportPath = join(workspace, "report.txt");
   writeFileSync(reportPath, `${task.goal}\n${completed.join("\n")}\n`, "utf8");
@@ -67,25 +82,42 @@ export function dispatchIsolatedRunner(
   return {
     task_id: task.task_id,
     workspace,
-    checkpoint: join(workspace, "checkpoint.json"),
+    checkpoint,
     artifacts: [{ name: "report.txt", sha256: createHash("sha256").update(bytes).digest("hex") }],
     completed: true,
     cancelled: false
   };
 }
 
-/** Resume from the exact checkpoint without redoing completed steps. */
-export function resumeIsolatedRunner(root: string, task: IsolatedRunnerTask): IsolatedRunnerResult {
-  const workspace = join(root, task.task_id.replace(/[^a-zA-Z0-9_-]/gu, "_"));
-  let done: string[] = [];
-  try {
-    const checkpoint = JSON.parse(readFileSync(join(workspace, "checkpoint.json"), "utf8")) as {
-      completed: string[];
-    };
-    done = checkpoint.completed ?? [];
-  } catch {
-    // No checkpoint means a fresh run.
+/** Resume from a checkpoint in this workspace or import a handed-off checkpoint once. */
+export function resumeIsolatedRunner(
+  root: string,
+  task: IsolatedRunnerTask,
+  options?: {
+    transferred?: Record<string, unknown> | null;
+    onStep?: (index: number) => boolean | void;
   }
-  const remaining = task.steps.slice(done.length);
-  return dispatchIsolatedRunner(root, { ...task, steps: remaining });
+): IsolatedRunnerResult {
+  const workspace = workspaceFor(root, task);
+  const path = join(workspace, "checkpoint.json");
+  let checkpoint = options?.transferred;
+  if (existsSync(path)) {
+    try {
+      checkpoint = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> | null;
+    } catch {
+      throw new IsolatedRunnerError("INVALID_CHECKPOINT");
+    }
+    if (!checkpoint) throw new IsolatedRunnerError("INVALID_CHECKPOINT");
+  }
+  if (!checkpoint) throw new IsolatedRunnerError("INVALID_CHECKPOINT");
+  const { completed } = checkpoint;
+  if (
+    checkpoint.task_id !== task.task_id ||
+    !Array.isArray(completed) ||
+    completed.length > task.steps.length ||
+    completed.some((step, index) => step !== task.steps[index])
+  ) {
+    throw new IsolatedRunnerError("INVALID_CHECKPOINT");
+  }
+  return executeSteps(workspace, task, task.steps.slice(0, completed.length), options?.onStep);
 }

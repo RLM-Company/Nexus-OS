@@ -4022,6 +4022,7 @@ export default function Home() {
 
         {voiceAssistantOpen && (
           <VoiceAssistant
+            key={activeProject?.id ?? "general"}
             onClose={() => setVoiceAssistantOpen(false)}
             onSend={(text) => submit(undefined, text)}
             onNavigate={(target) => {
@@ -4069,35 +4070,8 @@ export default function Home() {
                   }
                 : undefined
             }
-            onCreateTask={
-              activeProject && chatMode !== "coscode" && executionGate === "clear"
-                ? async (task, requestId) => {
-                    const path = `/api/v1/projects/${encodeURIComponent(activeProject.id)}/work`;
-                    const work = await api<{ id: string }>(path, {
-                      method: "POST",
-                      body: JSON.stringify({
-                        client_request_id: requestId,
-                        goal: task,
-                        worker_role: "analyst"
-                      })
-                    });
-                    const item = path + "/" + encodeURIComponent(work.id);
-                    return {
-                      id: work.id,
-                      control: async (action) => {
-                        const current = await api<{ status: string; version: number }>(item);
-                        if (["cancelled", "completed", "failed"].includes(current.status))
-                          return current.status;
-                        const updated = await api<{ status: string }>(item + "/control", {
-                          method: "POST",
-                          body: JSON.stringify({ version: current.version, action })
-                        });
-                        return updated.status;
-                      }
-                    };
-                  }
-                : undefined
-            }
+            projectId={chatMode !== "coscode" ? activeProject?.id : undefined}
+            canCreateTask={executionGate === "clear"}
             busy={sending || loading}
             canSend={
               initialRouteReady &&

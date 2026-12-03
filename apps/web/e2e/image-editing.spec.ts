@@ -170,3 +170,56 @@ test("editing a chat image opens Studio with an owned source without generating 
   expect(checked).toBe(1);
   expect(posted).toBe(false);
 });
+
+test("Studio downloads the real HTTP job after losing admission and reloading", async ({
+  page
+}, info) => {
+  test.skip(
+    process.env.KOSMORA_STUDIO_HTTP_IMAGE_FIXTURE !== "1",
+    "Requires the isolated Studio provider transport"
+  );
+  const { readFile } = await import("node:fs/promises");
+  const { createHash } = await import("node:crypto");
+  const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+  let submissions = 0;
+  let id = "";
+  await page.route("**/api/v1/media/images", async (route) => {
+    submissions++;
+    const admitted = await route.fetch();
+    expect(admitted.status(), await admitted.text()).toBe(202);
+    id = ((await admitted.json()) as { id: string }).id;
+    await route.abort("failed");
+  });
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.goto("/?surface=images");
+  await page.getByLabel("Описание изображения", { exact: true }).fill("Синтетическая шкала Studio");
+  await page.getByRole("button", { name: "Сгенерировать изображение", exact: true }).click();
+  await expect(page.getByText("1024 × 1024 пикселей", { exact: true })).toBeVisible();
+  await page.reload();
+  const result = page.getByRole("img", { name: "Сгенерированное изображение" });
+  await expect(result).toHaveAttribute("src", `/api/v1/media/assets/${id}`);
+  await expect
+    .poll(() =>
+      result.evaluate((node: HTMLImageElement) => [node.naturalWidth, node.naturalHeight])
+    )
+    .toEqual([1024, 1024]);
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Скачать PNG" }).click();
+  const artifact = await download;
+  const path = info.outputPath("studio-image.png");
+  await artifact.saveAs(path);
+  const bytes = await readFile(path);
+  const job = await page.request.get(`/api/v1/media/jobs/${id}`);
+  expect(await job.json()).toMatchObject({
+    id,
+    status: "done",
+    asset: { mime: "image/png", width: 1024, height: 1024, sha256: digest(bytes) }
+  });
+  const jobs = await page.request.get("/api/v1/media/jobs");
+  expect(
+    ((await jobs.json()) as { items: { kind: string; id: string }[] }).items
+      .filter(({ kind }) => kind === "image")
+      .map(({ id: snapshot }) => snapshot)
+  ).toEqual([id]);
+  expect(submissions).toBe(1);
+});

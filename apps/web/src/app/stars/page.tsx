@@ -5,7 +5,7 @@ import { startVisibleReadPolling } from "../visible-read-poller";
 import { acceptsStarsProgress } from "../task-runtime-evidence";
 import styles from "./stars.module.css";
 import { StarsExecution, type MissionExecution } from "./stars-execution";
-import { StarsMap } from "./stars-map";
+import { StarsMap, starsStatus } from "./stars-map";
 import { StarsOrgPanel } from "./stars-org-panel";
 import { VoiceComposer } from "../voice/voice-composer";
 import { readMeetingStarsDraft, type MeetingStarsDraft } from "../voice/meeting-stars-handoff";
@@ -58,6 +58,16 @@ const POST = async <T,>(url: string, body: unknown): Promise<T> => {
 };
 
 const defaultGoal = "Сравнить предложения поставщиков";
+
+function acceptsMissionUpdate(current: Mission, incoming: Mission) {
+  const observation = ({ id, version, execution_status }: Mission) => ({
+    id,
+    version,
+    ...(execution_status ? { execution: { graph_id: execution_status.graph_id } } : {}),
+    runtime: execution_status?.version == null ? null : { version: execution_status.version }
+  });
+  return acceptsStarsProgress(observation(current), observation(incoming));
+}
 
 export default function StarsPage() {
   const [mission, setMission] = useState<Mission | null>(null);
@@ -167,7 +177,7 @@ export default function StarsPage() {
         if (signal.aborted) return;
         if (fresh.id !== missionId) throw new Error("MISSION_READ_MISMATCH");
         setMission((current) =>
-          current && acceptsStarsProgress(current, fresh) ? fresh : current
+          current && acceptsMissionUpdate(current, fresh) ? fresh : current
         );
         setReadIssue("");
       },
@@ -250,7 +260,7 @@ export default function StarsPage() {
     if (!response.ok) return null;
     const fresh = (await response.json()) as Mission;
     if (fresh.id !== id) return null;
-    setMission((current) => (current && acceptsStarsProgress(current, fresh) ? fresh : current));
+    setMission((current) => (current && acceptsMissionUpdate(current, fresh) ? fresh : current));
     return fresh;
   };
 
@@ -270,7 +280,7 @@ export default function StarsPage() {
       if (updated.id !== mission.id || updated.version <= mission.version)
         throw new StarsRequestError(409, "Не удалось подтвердить изменение.");
       setMission((current) =>
-        current && acceptsStarsProgress(current, updated) ? updated : current
+        current && acceptsMissionUpdate(current, updated) ? updated : current
       );
       return true;
     } catch (cause) {
@@ -398,10 +408,7 @@ export default function StarsPage() {
         <>
           <section className={styles.summary}>
             <strong>{mission.goal}</strong>
-            <span>
-              стадия:{" "}
-              {mission.execution ? (mission.runtime?.status ?? "недоступно") : mission.stage}
-            </span>
+            <span>стадия: {starsStatus(mission.execution_status?.status ?? mission.stage)}</span>
             <span>версия: {mission.version}</span>
           </section>
           <StarsOrgPanel scope={mission?.team_scope ?? scope} />
@@ -415,11 +422,11 @@ export default function StarsPage() {
             onSelect={selectAgent}
             onBound={(bound) => {
               setMission((current) =>
-                current && acceptsStarsProgress(current, bound) ? bound : current
+                current && acceptsMissionUpdate(current, bound) ? bound : current
               );
             }}
           />
-          {!mission.execution && (
+          {!mission.execution_status && (
             <>
               <StarsMap
                 key={mission.id}

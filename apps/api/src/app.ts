@@ -1656,6 +1656,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerMeetingRoutes({
       app,
       store: dependencies.meetingStore,
+      media: dependencies.mediaService,
       identityFor,
       ownerActive: (ownerId) =>
         (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active"

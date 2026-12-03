@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { MediaFileStore } from "../../src/media/media-store.js";
+import { pcmWav } from "./media.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +27,27 @@ const media = mkdtempSync(join(tmpdir(), "nexus-e2e-media-"));
 process.on("exit", () => rmSync(media, { recursive: true, force: true }));
 process.env.KOSMORA_MEDIA_DIR = media;
 process.env.KOSMORA_MEDIA_PAID_ENABLED = "false";
+if (process.env.KOSMORA_STUDIO_HTTP_IMAGE_FIXTURE === "1") {
+  const { installStudioImageTransport } = await import("./studio-image-transport.js");
+  installStudioImageTransport();
+  delete process.env.KOSMORA_MEDIA_BASE_URL;
+  process.env.KOSMORA_MEDIA_OPENAI_API_KEY = "local-image-transport-fixture";
+  process.env.KOSMORA_MEDIA_PAID_ENABLED = "true";
+}
 process.env.MODEL_PROVIDER = "mock";
 process.env.MODEL_PROVIDER_ID = "mock";
 process.env.MODEL_NAME = "manager";
+// A separate synthetic owner may import a completed recording through the real HTTP route.
+const fixtureOwner = "e2e-chat-owner-b";
+const recordings = new MediaFileStore(media);
+const recording = recordings.create(fixtureOwner, "transcription", {
+  parameters: { audio_sha256: createHash("sha256").update(pcmWav()).digest("hex") }
+});
+recordings.transition(recording.id, fixtureOwner, "running");
+recordings.completeTranscript(
+  recording.id,
+  fixtureOwner,
+  "Фикстура записи: согласовано сверить смету.",
+  "reconciled"
+);
 await import("./e2e-server.js");

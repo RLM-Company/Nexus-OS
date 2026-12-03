@@ -9,6 +9,7 @@ import {
   type Recognition
 } from "./browser-recognition";
 import styles from "./voice.module.css";
+import { recognitionLanguage } from "./voice-settings";
 import { stopBrowserSpeech } from "./browser-playback";
 
 type Session = {
@@ -31,17 +32,29 @@ export function VoiceComposer({
   const session = useRef<Session | null>(null);
   const recording = phase !== "idle";
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const devices = navigator.mediaDevices;
+    const deviceChanged = () => {
+      const active = session.current;
+      if (active)
+        finish(
+          active,
+          "Аудиоустройства изменились. Микрофон остановлен. Добавленный текст сохранён.",
+          true,
+          true
+        );
+    };
+    devices?.addEventListener?.("devicechange", deviceChanged);
+    return () => {
+      devices?.removeEventListener?.("devicechange", deviceChanged);
       const active = session.current;
       session.current = null;
       if (active) {
         clearTimeout(active.timer);
         if (active.started) abortRecognition(active.recognition);
       }
-    },
-    []
-  );
+    };
+  }, []);
 
   function finish(active: Session, message: string, retry = false, abort = false) {
     if (session.current !== active) return;
@@ -77,7 +90,7 @@ export function VoiceComposer({
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((track) => track.stop());
       if (session.current !== active) return;
-      recognition.lang = "ru-RU";
+      recognition.lang = recognitionLanguage();
       recognition.continuous = true;
       recognition.interimResults = false;
       const inserted = new Set<number>();

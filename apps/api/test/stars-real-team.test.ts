@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/require-await -- the local model adapter is deterministic. */
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Fastify inject() returns a loosely-typed response; assertions would be stripped by the same lint rule. */
 import { createHash } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { loadServerConfig } from "@cosmora/config";
 import type { IdentityContext, ModelRequest } from "@cosmora/contracts";
 import {
@@ -20,6 +22,7 @@ import { buildApp } from "../src/app.js";
 import { ManagerWorkCoordinator } from "../src/manager-work-coordinator.js";
 import { buildModelRuntime, loadModelRegistryDocument } from "../src/model-runtime.js";
 import { StaticIdentityResolver } from "../src/identity.js";
+import type { starsRuntimeStatus } from "../src/stars-runtime-status.js";
 import { createDeveloperIdentityResolver } from "../src/developer-api/developer-key-resolver.js";
 import { AccountStore as OwnerAccounts } from "../src/account-settings/account-store.js";
 
@@ -70,9 +73,17 @@ const orgNodes = (projA: string) => [
     effective_from: "2026-11-28T00:00:00.000Z"
   },
   {
+    id: "research-manager",
+    role: "submanager" as const,
+    manager_id: "sub-a",
+    responsibility_zones: ["research"],
+    project_ids: [],
+    effective_from: "2026-11-28T00:00:00.000Z"
+  },
+  {
     id: "ex-a",
     role: "executor" as const,
-    manager_id: "sub-a",
+    manager_id: "research-manager",
     responsibility_zones: ["research"],
     project_ids: [],
     effective_from: "2026-11-28T00:00:00.000Z"
@@ -111,11 +122,15 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const calls: ModelRequest[] = [];
     const csvName = "supplier-comparison.csv";
     let supplierCsv = "";
+    let rejectWorkerReview = false;
+    const revisionReason = "Добавьте контроль исходной суммы поставщика.";
     const adapter = {
       id: "mock",
       modelId: "manager-b0.1",
       async *stream(request: ModelRequest) {
         calls.push(request);
+        const rejectReview = request.task_type === "manager_work_review" && rejectWorkerReview;
+        if (rejectReview) rejectWorkerReview = false;
         const goal = (request as unknown as { instructions?: string }).instructions ?? "";
         const payload =
           request.task_type === "manager_work_plan"
@@ -127,7 +142,9 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
                 requires_external_actions: false
               }
             : request.task_type === "manager_work_review"
-              ? { verdict: "PASS", reason: "Материал соответствует критерию" }
+              ? rejectReview
+                ? { verdict: "FAIL", reason: revisionReason }
+                : { verdict: "PASS", reason: "Материал соответствует критерию" }
               : {
                   files: [
                     {
@@ -273,14 +290,79 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     });
     expect(delegated.statusCode, delegated.body).toBe(200);
     const graphId = delegated.json().delegation.graph_id;
+    const events = `/api/v1/stars/missions/${missionId}/events`;
+    const forged = await post(app, events, {
+      type: "result",
+      agent_id: "ex-a",
+      summary: "Claim without a published file",
+      artifact_ref: `work:${graphId}:missing`,
+      expected_version: delegated.json().mission_version
+    });
+    expect(forged.statusCode, forged.body).toBe(409);
+    expect(forged.json()).toEqual({ error: "STARS_RESULT_NOT_VERIFIED" });
+    const unboundChange = await post(app, events, {
+      type: "assign",
+      agent_id: "ex-a",
+      task: "Изменение в обход запущенного плана",
+      expected_version: delegated.json().mission_version
+    });
+    expect(unboundChange.statusCode, unboundChange.body).toBe(409);
+    expect(unboundChange.json()).toEqual({ error: "STARS_USE_WORK_PLAN" });
 
     // Arm the plan and run each ready node through the real coordinator with
     // the local mock model (no paid calls).
-    const armed = await post(app, `/api/v1/stars/missions/${missionId}/delegation/execute`, {
+    const executePath = `/api/v1/stars/missions/${missionId}/delegation/execute`;
+    rejectWorkerReview = true;
+    const start = {
       expected_version: delegated.json().mission_version,
-      max_model_requests: 24
-    });
+      max_model_requests: 24,
+      auto_repair: true
+    };
+    const [armed, duplicate] = await Promise.all([
+      post(app, executePath, start),
+      post(app, executePath, start)
+    ]);
     expect(armed.statusCode, armed.body).toBe(200);
+    expect(duplicate.statusCode, duplicate.body).toBe(200);
+    expect(duplicate.json().graph).toEqual(armed.json().graph);
+    expect((await post(app, executePath, { ...start, max_model_requests: 25 })).statusCode).toBe(
+      409
+    );
+
+    const admitted = coordinator.dag.get(graphId, owner, projA)!;
+    const initialAttempt = admitted.nodes[0]!.attempts[0]!.work_id;
+    expect(admitted.nodes[0]!.attempts).toHaveLength(1);
+    const sibling = coordinator.dag.create(projA, owner, owner, {
+      client_request_id: "unrelated-plan",
+      title: "Отдельный план",
+      nodes: [{ id: "unrelated", title: "Отдельный шаг", goal: "Сохранить план", depends_on: [] }]
+    });
+    const beforePause = calls.length;
+    const control = `/api/v1/stars/missions/${missionId}/execution/control`;
+    const paused = await post(app, control, {
+      action: "pause",
+      expected_version: admitted.version
+    });
+    expect(paused.statusCode, paused.body).toBe(200);
+    expect(paused.json()).toMatchObject({ execution_status: { status: "paused" } });
+    expect(coordinator.dag.get(sibling.id, owner)?.mode).toBe("active");
+    const repeatedStart = await post(app, executePath, start);
+    expect(repeatedStart.json().graph.mode).toBe("paused");
+    await coordinator.execute(initialAttempt, owner);
+    expect(calls).toHaveLength(beforePause);
+    const stale = await post(app, control, {
+      action: "resume",
+      expected_version: admitted.version
+    });
+    expect(stale.statusCode, stale.body).toBe(409);
+    const resume = await post(app, control, {
+      action: "resume",
+      expected_version: paused.json().execution_status.version
+    });
+    expect(resume.statusCode, resume.body).toBe(200);
+    expect(
+      coordinator.dag.get(graphId, owner)?.nodes[0]!.attempts.map((item) => item.work_id)
+    ).toEqual([initialAttempt]);
     for (let wave = 0; wave < 8; wave++) {
       coordinator.dag.advance();
       const graph = coordinator.dag.get(graphId, owner, projA)!;
@@ -299,10 +381,51 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     }
     const finished = coordinator.dag.get(graphId, owner, projA)!;
     expect(finished.nodes.map((node) => node.status)).toEqual(["completed", "completed"]);
+    expect(finished.nodes.map((node) => node.attempts.length)).toEqual([2, 1]);
+    expect(finished.nodes[0]!.attempts[1]?.repair).toEqual({
+      rejected_attempt: 1,
+      reason: revisionReason
+    });
+    expect(
+      calls.some((request) =>
+        request.messages.some((item) => item.content.includes(revisionReason))
+      )
+    ).toBe(true);
     // The dependent executor really received the first result as evidence.
     const firstArtifact = finished.nodes[0]!.artifacts[0]!;
     expect(finished.nodes[1]!.attempts[0]!.source_artifact_ids).toContain(firstArtifact.id);
     expect(calls.length).toBeGreaterThanOrEqual(4);
+
+    // Reopen from the mission URL, then follow the stored source and download.
+    const missionRead = await app.inject(`/api/v1/stars/missions/${missionId}`);
+    expect(missionRead.statusCode, missionRead.body).toBe(200);
+    const runtimeStatus = missionRead.json<{
+      execution_status: ReturnType<typeof starsRuntimeStatus>;
+    }>().execution_status;
+    expect(runtimeStatus).toMatchObject({
+      graph_id: graphId,
+      project_id: projA,
+      status: "completed",
+      next_action: "open_results",
+      composition_version: 1,
+      nodes: [
+        {
+          id: "ex-a",
+          assignee: { agent_id: "ex-a", role: "executor", manager_id: "research-manager" }
+        },
+        {
+          id: "ex-b",
+          depends_on: ["ex-a"],
+          attempt: { source_artifact_ids: expect.arrayContaining([firstArtifact.id]) }
+        }
+      ]
+    });
+    const persistedCsv = runtimeStatus.nodes[1]!.files.find((file) => file.name === csvName)!;
+    const recoveredDownload = await app.inject(persistedCsv.download_url);
+    expect(recoveredDownload.rawPayload).toEqual(businessDownload.rawPayload);
+    expect(persistedCsv.sha256).toBe(
+      createHash("sha256").update(recoveredDownload.rawPayload).digest("hex")
+    );
 
     // Executors report their verified artifacts back to the mission, the
     // senior verifies each result, then combines; PASS is not human acceptance.
@@ -317,6 +440,16 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       expect(response.statusCode, response.body).toBe(200);
       return response.json();
     };
+    const crossWorker = await post(app, events, {
+      type: "result",
+      agent_id: "ex-b",
+      summary: "A different worker's file",
+      artifact_ref: `work:${graphId}:${firstArtifact.id}`,
+      expected_version: missionRead.json().version
+    });
+    expect(crossWorker.statusCode, crossWorker.body).toBe(409);
+    expect(crossWorker.json()).toEqual({ error: "STARS_RESULT_NOT_VERIFIED" });
+
     for (const [index, agent] of ["ex-a", "ex-b"].entries()) {
       const artifact = finished.nodes[index]!.artifacts.find((file) => file.name === csvName)!;
       const download = await app.inject(`${projectUrl}/work-artifacts/${artifact.id}/download`);
@@ -346,10 +479,49 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       summary: "Общая смета двух поставщиков проверена старшим"
     });
     expect(combined.stage).toBe("completed");
+    const replaceBytes = db.sqlite.prepare(
+      "UPDATE work_artifact_versions SET content=? WHERE id=?"
+    );
+    replaceBytes.run("changed after review", persistedCsv.id);
+    const corrupt = await post(app, events, {
+      type: "accept",
+      actor: "owner",
+      expected_version: combined.version
+    });
+    expect(corrupt.statusCode, corrupt.body).toBe(409);
+    expect(corrupt.json()).toEqual({ error: "DEPENDENCY_ARTIFACT_MISSING" });
+    expect((await app.inject(persistedCsv.download_url)).statusCode).toBe(404);
+    replaceBytes.run(supplierCsv, persistedCsv.id);
     const accepted = await postEvent({ type: "accept", actor: "owner" });
     expect((accepted as unknown as { accepted_by_human: string | null }).accepted_by_human).toBe(
       "owner"
     );
+    const proofDir = process.env.STARS_RUNTIME_PROOF_DIR;
+    if (proofDir) {
+      await mkdir(proofDir, { recursive: true });
+      await writeFile(join(proofDir, csvName), recoveredDownload.rawPayload);
+      await writeFile(
+        join(proofDir, "stars-runtime-review.json"),
+        JSON.stringify(
+          {
+            fixture: "synthetic model, real Koswork and verified SQLite artifacts",
+            mission_id: missionId,
+            graph_id: graphId,
+            runtime_status: runtimeStatus,
+            published_file: persistedCsv,
+            accepted_by_human: accepted.accepted_by_human,
+            dispositions: {
+              forged: forged.statusCode,
+              cross_worker: crossWorker.statusCode,
+              corrupted_before_acceptance: corrupt.statusCode,
+              stale_resume: stale.statusCode
+            }
+          },
+          null,
+          2
+        ) + "\n"
+      );
+    }
 
     const key = keys.issue(owner, ["tasks.read", "tasks.write", "files.read"], 600_000);
     const headers = { authorization: `Bearer ${key.token}` };

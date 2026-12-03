@@ -177,6 +177,16 @@ test("shows the live WorkDAG map and downloads the verified selected step after 
     runtime: { version: number };
   };
   const graph = root + "/work-dags/" + linked.execution.graph_id;
+  const execution = page.getByRole("region", { name: "Исполнение миссии" });
+  page.once("dialog", (dialog) => void dialog.accept());
+  await execution.getByRole("button", { name: "Приостановить миссию" }).click();
+  await expect(execution.getByRole("status")).toHaveText("На паузе");
+  await page.reload();
+  await expect(manager).toHaveAttribute("aria-pressed", "true");
+  await expect(execution.getByRole("status")).toHaveText("На паузе");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await execution.getByRole("button", { name: "Продолжить миссию" }).click();
+  await expect(execution.getByRole("status")).toHaveText("Ожидает подтверждения запуска");
   await page.route(
     "**" + graph + "/control",
     async (route) => {

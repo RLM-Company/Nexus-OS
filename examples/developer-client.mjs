@@ -1,17 +1,23 @@
 #!/usr/bin/env node
-/* global Buffer, fetch, process, console, TextDecoder */
+/* global Buffer, fetch, process, console, TextDecoder, URL, AbortSignal */
 // External client example for Kosmora Developer API v1.
 // Usage: node examples/developer-client.mjs [origin]
 // Requires an owner session cookie in KOSMORA_OWNER_COOKIE to issue a key.
 // Against a local mock API this is a fixture run; against a real origin it is live.
-import { createHash, createHmac } from "node:crypto";
+import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { listenForTaskWebhooks } from "./developer-webhook-receiver.mjs";
 
-const origin = (process.argv[2] ?? "http://127.0.0.1:3100").replace(/\/$/, "");
-const base = origin + "/api/v1/developer/v1";
+const origin = new URL(process.argv[2] ?? "http://127.0.0.1:3100");
+assert(
+  origin.protocol === "https:" ||
+    (origin.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname)),
+  "Use HTTPS outside loopback."
+);
+const base = origin.origin + "/api/v1/developer/v1";
 const cookie = process.env.KOSMORA_OWNER_COOKIE ?? "";
 const projectId = process.env.KOSMORA_PROJECT_ID;
 const json = (value) => JSON.stringify(value);
@@ -21,10 +27,12 @@ async function call(path, { method = "GET", token, body, headers = {} } = {}) {
     method,
     headers: {
       ...(body ? { "content-type": "application/json" } : {}),
-      ...(cookie ? { cookie } : {}),
+      ...(!token && cookie ? { cookie } : {}),
       ...(token ? { authorization: `Bearer ${token}` } : {}),
       ...headers
     },
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
     body: body ? json(body) : undefined
   });
   const text = await response.text();
@@ -64,7 +72,22 @@ const main = async () => {
   const token = issued.payload.token;
   const keyId = issued.payload.key_id;
   console.log("key issued:", keyId, "(secret shown once)");
+  let receiver;
+  let webhookId;
   try {
+    const webhookUrl = process.env.KOSMORA_WEBHOOK_URL;
+    if (webhookUrl) {
+      receiver = await listenForTaskWebhooks(Number(process.env.KOSMORA_WEBHOOK_LOCAL_PORT ?? 0));
+      console.log("webhook receiver listening:", receiver.port);
+      const hook = await call("/webhooks", {
+        method: "POST",
+        token,
+        body: { url: webhookUrl, events: ["task.completed"] }
+      });
+      assert(hook.status === 201, `webhook subscription failed: ${hook.status}`);
+      webhookId = hook.payload.subscription.webhook_id;
+      receiver.configure(hook.payload.secret);
+    }
     const chat = await call("/chat/completions", {
       method: "POST",
       token,
@@ -75,6 +98,8 @@ const main = async () => {
 
     const stream = await fetch(base + "/chat/completions", {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
       body: json({ messages: [{ role: "user", content: "Посчитай 2+2" }], stream: true })
     });
@@ -82,13 +107,14 @@ const main = async () => {
     const reader = stream.body.getReader();
     const decoder = new TextDecoder();
     let sse = "";
-    while (sse.length < 64) {
+    while (!sse.includes("message.delta") && sse.length < 65536) {
       const { value, done } = await reader.read();
       if (done) break;
       sse += decoder.decode(value, { stream: true });
     }
     await reader.cancel(); // explicit client-side cancellation
-    console.log("stream events:", sse.includes("message.delta") ? "delta received" : "no delta");
+    assert(sse.includes("message.delta"), "chat stream had no text delta");
+    console.log("stream events: delta received");
 
     const taskBody = {
       project_id: projectId,
@@ -102,11 +128,12 @@ const main = async () => {
     console.log("task replay ok:", task.payload.task_id);
     let state = task.payload;
     const deadline = Date.now() + 180_000;
+    let requestedApproval = false;
     while (!["completed", "failed", "cancelled"].includes(state.status) && Date.now() < deadline) {
-      if (state.execution_status === "awaiting_approval")
-        throw new Error(
-          "Project requires approval: confirm the Work plan in the owner interface, then poll this task again. The client cannot approve it."
-        );
+      if (state.execution_status === "awaiting_approval" && !requestedApproval) {
+        console.log("owner approval required for Work:", state.work_id);
+        requestedApproval = true;
+      }
       await delay(500);
       const next = await call(`/tasks/${task.payload.task_id}`, { token });
       assert(next.status === 200, `task poll failed: ${next.status}`);
@@ -123,7 +150,8 @@ const main = async () => {
       base + `/tasks/${state.task_id}/files/${encodeURIComponent(file.name)}`,
       {
         headers: { authorization: `Bearer ${token}` },
-        redirect: "error"
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000)
       }
     );
     assert(download.status === 200, `download failed: ${download.status}`);
@@ -143,26 +171,33 @@ const main = async () => {
     );
     console.log("canonical task receipts:", usage.payload.usage.length);
 
-    const hook = await call("/webhooks", {
-      method: "POST",
-      token,
-      body: { url: "https://client.example/hooks", events: ["task.completed"] }
-    });
-    assert(hook.status === 201, `webhook failed: ${hook.status} ${hook.text}`);
-    const { subscription, secret } = hook.payload;
-    const payload = { event: "task.completed", attempt: 1 };
-    const key = Buffer.from(createHash("sha256").update(secret).digest("hex"), "hex");
-    const signature = createHmac("sha256", key).update(json(payload)).digest("hex");
-    const delivered = await call(`/webhooks/receive/${subscription.webhook_id}`, {
-      method: "POST",
-      body: payload,
-      headers: { "x-kosmora-signature": signature }
-    });
-    assert(delivered.status === 200, `webhook delivery failed: ${delivered.status}`);
-    console.log("inbound webhook signature fixture accepted (not an outbound delivery)");
+    if (receiver && webhookId) {
+      const deliveryDeadline = Date.now() + 30_000;
+      let delivered;
+      do {
+        const journal = await call(`/webhooks/${webhookId}/deliveries`, { token });
+        assert(journal.status === 200, `webhook journal failed: ${journal.status}`);
+        const entry = journal.payload.deliveries.find((row) => row.task_id === state.task_id);
+        assert(entry?.status !== "failed", `webhook failed: ${entry?.last_error}`);
+        if (entry?.status === "delivered" && receiver.received(entry.delivery_id, state.task_id))
+          delivered = entry;
+        else await delay(250);
+      } while (!delivered && Date.now() < deliveryDeadline);
+      assert(delivered, "No verified callback matched the completed task and delivery journal");
+      console.log(
+        "verified outbound webhook:",
+        delivered.delivery_id,
+        "attempts:",
+        delivered.attempt
+      );
+    }
   } finally {
-    const revoked = await call(`/keys/${keyId}`, { method: "DELETE" });
-    assert(revoked.status === 200, `revoke failed: ${revoked.status}`);
+    try {
+      const revoked = await call(`/keys/${keyId}`, { method: "DELETE" });
+      assert(revoked.status === 200, `revoke failed: ${revoked.status}`);
+    } finally {
+      await receiver?.close();
+    }
   }
   const denied = await call("/chat/completions", {
     method: "POST",

@@ -34,6 +34,8 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { bindStarsTeam, starsTeamStatus } from "./stars-team-adapter.js";
+import { starsRuntimeStatus } from "./stars-runtime-status.js";
+import { checkDelegatedStarsEvidence } from "./stars-runtime-evidence.js";
 import type { WorkDagCoordinator } from "./work-dag-coordinator.js";
 
 type MissionRun = {
@@ -167,6 +169,7 @@ export function registerStarsMissionRoutes({
         const owner = identityFor(request).owner_id;
         const mission = store.get(request.params.id, owner);
         if (!mission) return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
+        if (mission.execution) return reply.code(409).send({ error: "STARS_TEAM_ALREADY_BOUND" });
         const org = orgStore.current(mission.team_scope, owner);
         if (!org) return reply.code(404).send({ error: "STARS_ORG_NOT_FOUND" });
         if (!projects?.getProject(request.body.project_id, owner))
@@ -200,9 +203,11 @@ export function registerStarsMissionRoutes({
         if (existing && existing.plan_digest === planDigest)
           return {
             delegation: existing,
+            mission_version: mission.version,
             graph: dag.get(existing.graph_id, owner, request.body.project_id),
             plan
           };
+        if (existing) return reply.code(409).send({ error: "STARS_TEAM_ALREADY_BOUND" });
         try {
           const graph = dag.create(request.body.project_id, owner, owner, {
             client_request_id: `stars-delegation:${mission.id}:${plan.mission_version}:${plan.composition_version}`,
@@ -235,7 +240,7 @@ export function registerStarsMissionRoutes({
   if (dag) {
     app.post<{
       Params: { id: string };
-      Body: { expected_version: number; max_model_requests: number };
+      Body: { expected_version: number; max_model_requests: number; auto_repair?: true };
     }>(
       base + "/:id/delegation/execute",
       {
@@ -244,14 +249,18 @@ export function registerStarsMissionRoutes({
           body: Type.Object(
             {
               expected_version: Type.Integer({ minimum: 1 }),
-              max_model_requests: Type.Integer({ minimum: 3, maximum: 96 })
+              max_model_requests: Type.Integer({ minimum: 3, maximum: 96 }),
+              auto_repair: Type.Optional(Type.Literal(true))
             },
             { additionalProperties: false }
           )
         }
       },
       (request, reply) => {
-        const owner = identityFor(request).owner_id;
+        const identity = identityFor(request);
+        const owner = identity.owner_id;
+        if (identity.actor_kind !== "owner" || identity.actor_id !== owner)
+          return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
         const mission = store.get(request.params.id, owner);
         if (!mission) return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
         const delegation = mission.delegation as
@@ -260,13 +269,24 @@ export function registerStarsMissionRoutes({
         if (mission.version !== request.body.expected_version)
           return reply.code(409).send({ error: "STALE_MISSION_VERSION" });
         try {
+          const current = dag.get(delegation.graph_id, owner, delegation.project_id);
+          if (!current) return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
+          if (current.execution) {
+            if (
+              current.execution.max_model_requests !== request.body.max_model_requests ||
+              current.execution.auto_repair !== request.body.auto_repair
+            )
+              return reply.code(409).send({ error: "STARS_PLAN_ALREADY_STARTED" });
+            return { graph: current, armed_version: current.version };
+          }
           const armed = dag.control(delegation.graph_id, owner, {
-            version: dag.get(delegation.graph_id, owner, delegation.project_id)!.version,
+            version: current.version,
             action: "run_plan",
             acknowledge_cost: true,
-            max_model_requests: request.body.max_model_requests
+            max_model_requests: request.body.max_model_requests,
+            ...(request.body.auto_repair ? { auto_repair: true } : {})
           });
-          dag.advance();
+          dag.advance(delegation.graph_id);
           return {
             graph: dag.get(delegation.graph_id, owner, delegation.project_id),
             armed_version: armed.version
@@ -322,7 +342,19 @@ export function registerStarsMissionRoutes({
 
   const withExecution = (mission: StoredStarsMission, owner: string) => {
     const run = mission.execution as MissionRun | undefined;
-    if (!run) return mission;
+    if (!run) {
+      const delegation = mission.delegation as
+        { graph_id: string; project_id: string; composition_version: number } | undefined;
+      if (!delegation) return mission;
+      return {
+        ...mission,
+        execution_status: starsRuntimeStatus(
+          delegation,
+          dag?.get(delegation.graph_id, owner, delegation.project_id),
+          orgStore?.version(mission.team_scope, owner, delegation.composition_version) ?? null
+        )
+      };
+    }
     const graph = dag?.get(run.graph_id, owner, run.project_id);
     const parts =
       graph &&
@@ -338,6 +370,10 @@ export function registerStarsMissionRoutes({
       graph.nodes.every((node) => ["completed", "failed", "cancelled"].includes(node.status));
     return {
       ...mission,
+      execution_status: starsRuntimeStatus(run, graph, null, {
+        manager_node_id: run.manager_node_id,
+        parts: parts ?? []
+      }),
       runtime: graph
         ? {
             mode: graph.mode,
@@ -389,6 +425,7 @@ export function registerStarsMissionRoutes({
       if (!mission || !projects?.getProject(mission.team_scope, owner))
         return reply.code(404).send({ error: "STARS_PROJECT_NOT_FOUND" });
       if (!dag || !teamRuns) return reply.code(503).send({ error: "STARS_EXECUTION_UNAVAILABLE" });
+      if (mission.delegation) return reply.code(409).send({ error: "STARS_TEAM_ALREADY_BOUND" });
       const existing = mission.execution as
         (MissionRun & { manager_instance_id: string }) | undefined;
       const { expected_version, composition_id, manager_instance_id } = request.body;
@@ -541,6 +578,57 @@ export function registerStarsMissionRoutes({
     }
   );
 
+  app.post<{
+    Params: { id: string };
+    Body: { expected_version: number; action: "pause" | "resume" | "cancel" };
+  }>(
+    base + "/:id/execution/control",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            expected_version: Type.Integer({ minimum: 1 }),
+            action: Type.Union([
+              Type.Literal("pause"),
+              Type.Literal("resume"),
+              Type.Literal("cancel")
+            ])
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const identity = identityFor(request);
+      const owner = identity.owner_id;
+      const mission = store.get(request.params.id, owner);
+      const run = (mission?.execution ?? mission?.delegation) as
+        { graph_id: string; project_id: string } | undefined;
+      if (!mission || !run || !dag?.owns(run.graph_id, owner, run.project_id))
+        return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
+      if (identity.actor_kind !== "owner" || identity.actor_id !== owner)
+        return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
+      try {
+        dag.controlMissionMode(
+          run.graph_id,
+          owner,
+          run.project_id,
+          request.body.expected_version,
+          request.body.action
+        );
+        if (request.body.action === "resume") dag.advance(run.graph_id);
+        return withExecution(mission, owner);
+      } catch (error) {
+        if (error instanceof WorkDagConflict || error instanceof ManagerWorkConflict)
+          return reply.code(409).send({ error: error.message });
+        throw error;
+      }
+    }
+  );
+
   app.get(base, (request, reply) => {
     reply.header("cache-control", "private, no-store");
     const identity = identityFor(request);
@@ -568,7 +656,8 @@ export function registerStarsMissionRoutes({
     },
     (request, reply) => {
       reply.header("cache-control", "private, no-store");
-      const owner = identityFor(request).owner_id;
+      const identity = identityFor(request);
+      const owner = identity.owner_id;
       const current = store.get(request.params.id, owner);
       if (!current) return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
       if (current.execution) return reply.code(409).send({ error: "STARS_USE_WORK_PLAN" });
@@ -578,12 +667,21 @@ export function registerStarsMissionRoutes({
       void _checked;
       let next;
       try {
-        next = applyStarsMissionEvent(
-          current as Parameters<typeof applyStarsMissionEvent>[0],
-          event
-        );
+        const mission = current as Parameters<typeof applyStarsMissionEvent>[0];
+        if (current.delegation) {
+          if (identity.actor_kind !== "owner" || identity.actor_id !== owner)
+            return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
+          checkDelegatedStarsEvidence(
+            dag,
+            current.delegation as { graph_id: string; project_id: string },
+            owner,
+            mission,
+            event
+          );
+        }
+        next = applyStarsMissionEvent(mission, event);
       } catch (error) {
-        if (error instanceof StarsMissionConflict)
+        if (error instanceof StarsMissionConflict || error instanceof WorkDagConflict)
           return reply.code(409).send({ error: error.message });
         throw error;
       }
