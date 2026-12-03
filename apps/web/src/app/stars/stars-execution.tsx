@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { StarsStepDetails } from "./stars-step-details";
+import { StarsMap, starsStatus } from "./stars-map";
 import type {
   AgentInstance,
   PlanAgentTeamResponse,
@@ -43,16 +45,23 @@ async function post<T>(path: string, payload: unknown): Promise<T> {
 
 export function StarsExecution<Mission extends MissionExecution>({
   mission,
+  projectDraft,
+  selected,
+  onSelect,
   onBound
 }: {
   mission: Mission & { id: string; team_scope: string; version: number; stage: string };
+  projectDraft: boolean;
+  selected: string | null;
+  onSelect: (id: string) => void;
   onBound: (mission: Mission) => void;
 }) {
   const [items, setItems] = useState<AgentInstance[]>([]);
   const [manager, setManager] = useState("");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
-  const project = encodeURIComponent(mission.team_scope);
+  const projectId = mission.execution?.project_id ?? mission.team_scope;
+  const project = encodeURIComponent(projectId);
   const team = `/api/v1/projects/${project}/agent-studio/teams`;
 
   const prepare = async () => {
@@ -111,43 +120,96 @@ export function StarsExecution<Mission extends MissionExecution>({
     }
   };
 
+  const launch = async (version: number, graphId: string, count: number) => {
+    const max = count * 3;
+    if (
+      pending ||
+      !window.confirm(`Запустить план v${version} «${mission.id}»? До ${max} запросов модели.`)
+    )
+      return;
+    setPending(true);
+    setNotice("");
+    try {
+      await post(`/api/v1/projects/${project}/work-dags/${encodeURIComponent(graphId)}/control`, {
+        version,
+        action: "run_plan",
+        max_model_requests: max,
+        acknowledge_cost: true
+      });
+    } catch {
+      setNotice("Запуск не подтверждён. Сверьте состояние плана перед повтором.");
+    } finally {
+      try {
+        const response = await fetch(`/api/v1/stars/missions/${encodeURIComponent(mission.id)}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(8000)
+        });
+        if (response.ok) onBound((await response.json()) as Mission);
+      } catch {
+        // The mission polling channel will reconcile a lost read independently.
+      }
+      setPending(false);
+    }
+  };
+
   if (mission.execution) {
-    const graph = encodeURIComponent(mission.execution.graph_id);
+    const graphId = mission.execution.graph_id;
+    const graph = encodeURIComponent(graphId);
     const finished = mission.runtime?.status === "completed";
     const runtime = mission.runtime;
+    const node = runtime?.nodes.find((item) => item.id === selected);
     return (
       <section aria-label="Исполнение миссии">
         <h2>Исполнение в Koswork</h2>
         {runtime ? (
           <>
             <p role="status">
-              {runtime.status}
+              {starsStatus(runtime.status)}
               {runtime.reason ? ` · ${runtime.reason}` : ""}
             </p>
-            <ul>
-              {runtime.nodes.map((node) => (
-                <li key={node.id}>
-                  {node.title} · {node.status} · файлов {node.artifact_count} · попыток{" "}
-                  {node.attempts}
-                  {!!node.depends_on?.length && (
-                    <small>
-                      {" "}
-                      · После:{" "}
-                      {node.depends_on
-                        .map((id) => runtime.nodes.find((part) => part.id === id)?.title ?? id)
-                        .join(", ")}
-                    </small>
+            <StarsMap
+              agents={runtime.nodes.map((item) => ({
+                id: item.id,
+                title: item.title,
+                status: item.status,
+                role: item.id === mission.execution?.manager_node_id ? "manager" : "executor"
+              }))}
+              dependencies={Object.fromEntries(
+                runtime.nodes.map((item) => [item.id, item.depends_on ?? []])
+              )}
+              selected={selected}
+              onSelect={onSelect}
+            >
+              {node && (
+                <>
+                  <StarsStepDetails
+                    key={node.id}
+                    project={projectId}
+                    graph={graphId}
+                    nodeId={node.id}
+                    version={runtime.version}
+                  />
+                  <p>
+                    Попытки · {node.attempts} · Файлы · {node.artifact_count}
+                  </p>
+                  {node.instance_id && <p>Экземпляр · {node.instance_id}</p>}
+                  {node.artifact_count > 0 && (
+                    <a
+                      href={`/api/v1/projects/${project}/work-dags/${graph}/results.zip?node_id=${encodeURIComponent(node.id)}`}
+                    >
+                      Скачать файлы выбранного шага
+                    </a>
                   )}
                   {node.status === "failed" &&
                     node.instance_id &&
-                    node.id !== mission.execution?.manager_node_id && (
+                    node.id !== mission.execution.manager_node_id && (
                       <button
                         type="button"
                         disabled={pending}
                         onClick={() => {
                           if (
                             window.confirm(
-                              "Заменить исполнителя в той же роли? Повторный запуск подтверждается в Koswork."
+                              `Заменить исполнителя шага «${node.title}»? План v${runtime.version}. Повторный запуск подтверждается в Koswork.`
                             )
                           )
                             void updateRun("replace", {
@@ -159,9 +221,18 @@ export function StarsExecution<Mission extends MissionExecution>({
                         Заменить исполнителя
                       </button>
                     )}
-                </li>
-              ))}
-            </ul>
+                </>
+              )}
+            </StarsMap>
+            {runtime.status === "awaiting_owner_run" && runtime.nodes.length > 0 && (
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => void launch(runtime.version, graphId, runtime.nodes.length)}
+              >
+                Запустить план команды
+              </button>
+            )}
             <Link href={`/?project=${project}&view=plan&plan=${graph}`}>
               Открыть план в Koswork
             </Link>
@@ -172,7 +243,11 @@ export function StarsExecution<Mission extends MissionExecution>({
                 type="button"
                 disabled={pending}
                 onClick={() => {
-                  if (window.confirm("Отменить незавершённые шаги этой миссии?"))
+                  if (
+                    window.confirm(
+                      `Отменить незавершённые шаги «${mission.id}» в плане v${runtime.version}?`
+                    )
+                  )
                     void updateRun("cancel", { expected_version: runtime.version });
                 }}
               >
@@ -212,6 +287,13 @@ export function StarsExecution<Mission extends MissionExecution>({
   }
 
   if (mission.stage !== "working") return null;
+  if (projectDraft)
+    return (
+      <p role="status">
+        Работа команды доступна после активации проекта.{" "}
+        <Link href={`/?project=${project}`}>Открыть проект в Kosmora</Link>
+      </p>
+    );
   return (
     <section aria-label="Команда из Agent Studio">
       <button type="button" onClick={() => void prepare()} disabled={pending}>
