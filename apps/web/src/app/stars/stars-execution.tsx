@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { VoiceComposer } from "../voice/voice-composer";
 import { StarsStepDetails } from "./stars-step-details";
 import { StarsNodeMessages, type StarsNodeMessage } from "./stars-node-messages";
 import { StarsMap, starsStatus } from "./stars-map";
@@ -235,6 +236,11 @@ export function StarsExecution<Mission extends MissionExecution>({
         visible: pendingWork && status !== "cancelled"
       }
     ];
+    function control(action: string, label: string) {
+      if (version === null) return;
+      if (window.confirm(`${label} «${mission.id}»? План v${version}.`))
+        void updateRun("control", { action, expected_version: version });
+    }
     return (
       <section aria-label="Исполнение миссии">
         <h2>Исполнение в Koswork</h2>
@@ -392,14 +398,18 @@ export function StarsExecution<Mission extends MissionExecution>({
                     key={action}
                     type="button"
                     disabled={pending}
-                    onClick={() => {
-                      if (window.confirm(`${label} «${mission.id}»? План v${version}.`))
-                        void updateRun("control", { action, expected_version: version });
-                    }}
+                    onClick={() => control(action, label)}
                   >
                     {label}
                   </button>
                 ))}
+            {isOwner && pendingWork && status !== "cancelled" && (
+              <VoiceComposer
+                key={JSON.stringify([graph, version])}
+                disabled={pending}
+                onCancelWork={() => control("cancel", "Отменить выполнение миссии")}
+              />
+            )}
             {isOwner && (
               <Link href={`/?project=${project}&view=plan&plan=${graph}`}>
                 Открыть план в Koswork

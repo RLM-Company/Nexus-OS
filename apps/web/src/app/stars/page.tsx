@@ -436,7 +436,8 @@ export default function StarsPage() {
           />
         </label>
         <VoiceComposer
-          disabled={creating}
+          key={scope}
+          disabled={creating || !scope}
           onInsert={(text) => {
             handoff.current = null;
             setGoal((current) => (current ? `${current} ${text}` : text));

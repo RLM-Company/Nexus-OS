@@ -130,11 +130,8 @@ test("reopens the selected participant and reconciles a committed message after 
   ).toBe(404);
 });
 
-async function bindTeam(
-  page: Page,
-  request: APIRequestContext,
-  mission: Awaited<ReturnType<typeof missionFixture>>
-) {
+async function prepareStudioMission(page: Page, request: APIRequestContext) {
+  const mission = await missionFixture(request, true);
   const root = "/api/v1/projects/" + mission.project;
   expect(
     (
@@ -181,15 +178,14 @@ async function bindTeam(
   await page.getByRole("button", { name: "Подготовить состав Agent Studio" }).click();
   await page.getByLabel("Менеджер команды").selectOption({ label: "Подготовь итог" });
   await page.getByRole("button", { name: "Подтвердить состав и подготовить план" }).click();
+  return { mission, root };
 }
 
 test("shows the live WorkDAG map and downloads the verified selected step after reload", async ({
   page,
   request
 }) => {
-  const mission = await missionFixture(request, true);
-  const root = "/api/v1/projects/" + mission.project;
-  await bindTeam(page, request, mission);
+  const { mission, root } = await prepareStudioMission(page, request);
   const map = page.getByRole("region", { name: "Карта команды" });
   const manager = map.getByRole("button", { name: /^Менеджер ·/ });
   await manager.click();
@@ -248,9 +244,7 @@ test("shares a single Stars mission with project roles and fences revoked access
   browser,
   request
 }) => {
-  const mission = await missionFixture(request, true);
-  await bindTeam(page, request, mission);
-  const scope = "/api/v1/projects/" + mission.project;
+  const { mission, root: scope } = await prepareStudioMission(page, request);
   const members = scope + "/members";
   const participant = await browser.newContext({
     baseURL: new URL(page.url()).origin,
@@ -296,6 +290,7 @@ test("shares a single Stars mission with project roles and fences revoked access
       404
     );
     await expect(shared.getByRole("button", { name: "Запустить план команды" })).toHaveCount(0);
+    await expect(shared.getByLabel("Голосовая отмена", { exact: true })).toHaveCount(0);
     expect(
       (
         await participant.request.post(plan + "/control", {
@@ -402,4 +397,54 @@ test("shares a single Stars mission with project roles and fences revoked access
   } finally {
     await participant.close();
   }
+});
+
+test("voice cancellation confirms the current Stars graph and stops it once", async ({
+  page,
+  request
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => new MediaStream() }
+    });
+    Reflect.set(
+      window,
+      "SpeechRecognition",
+      class {
+        onresult?: (event: unknown) => void;
+        start() {
+          const event = { resultIndex: 0, results: [[{ transcript: "стоп" }]] };
+          this.onresult?.(event);
+          this.onresult?.(event);
+        }
+      }
+    );
+  });
+  const { mission } = await prepareStudioMission(page, request);
+  const control = mission.path + "/execution/control";
+  let cancellations = 0;
+  page.on("request", (req) => {
+    if (req.method() === "POST" && new URL(req.url()).pathname === control) {
+      expect(req.postDataJSON()).toMatchObject({
+        action: "cancel",
+        expected_version: expect.any(Number)
+      });
+      cancellations++;
+    }
+  });
+  const execution = page.getByRole("region", { name: "Исполнение миссии" });
+  await expect(execution.getByRole("status")).toHaveText("Ожидает подтверждения запуска");
+  await execution.getByLabel("Голосовая отмена", { exact: true }).click();
+  const listen = execution.getByRole("button", { name: "Распознать команду" });
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await listen.click();
+  await expect(execution.getByText("Команда «стоп» распознана.")).toBeVisible();
+  expect(cancellations).toBe(0);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await listen.click();
+  await expect(execution.getByRole("status").filter({ hasText: /^Отменено$/u })).toBeVisible();
+  const saved = await request.get(mission.path);
+  expect(await saved.json()).toMatchObject({ runtime: { status: "cancelled" } });
+  expect(cancellations).toBe(1);
 });
