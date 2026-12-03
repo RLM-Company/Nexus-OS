@@ -611,6 +611,58 @@ test("native transport uses data-only stdin, hidden process and refuses mismatch
   await assert.rejects(result, /INTERRUPTED/);
 });
 
+test("native transport waits for process exit and isolates delayed writes from its replacement", async () => {
+  const children = [];
+  const transport = createNativeTransport({
+    platform: "win32",
+    spawnProcess: () => {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.stdin = new PassThrough();
+      child.stdin.write = (line, callback) => {
+        child.command = JSON.parse(line);
+        child.writeDone = callback;
+      };
+      child.kills = 0;
+      child.kill = () => child.kills++;
+      children.push(child);
+      return child;
+    }
+  });
+  const work = Symbol("Work driver");
+  const computer = Symbol("Computer driver");
+  const run = (owner) => transport.request({ kind: "state" }, new AbortController().signal, owner);
+  const previous = assert.rejects(run(work), /COMPUTER_NATIVE_INTERRUPTED/);
+  const [old] = children;
+  transport.stop(computer);
+  assert.equal(old.kills, 0);
+  transport.stop(work);
+  await previous;
+
+  const waiting = new AbortController();
+  const attempted = transport
+    .request({ kind: "state" }, waiting.signal, computer)
+    .catch((e) => e.message);
+  const processesBeforeExit = children.length;
+  waiting.abort();
+  assert.equal(await attempted, "COMPUTER_NATIVE_BUSY");
+  assert.equal(processesBeforeExit, 1);
+  assert.equal(old.kills, 1);
+  old.emit("exit", 1);
+
+  const next = run(computer);
+  const [, current] = children;
+  old.writeDone(Error("late pipe close"));
+  old.emit("close", 1);
+  current.stdout.write(
+    JSON.stringify({ id: current.command.id, ok: true, result: "fresh" }) + "\n"
+  );
+  assert.equal(await next, "fresh");
+  assert.equal(current.kills, 0);
+  current.emit("exit", 0);
+});
+
 test("computer modules are packaged and the helper is extracted from ASAR", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
   for (const file of [

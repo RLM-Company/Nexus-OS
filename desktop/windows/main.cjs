@@ -26,6 +26,7 @@ const { createKosworkBrowser } = require("./browser/shell.cjs");
 const { createBrowserProfiles } = require("./browser/profiles.cjs");
 const { createTaskGate } = require("./browser/policy.cjs");
 const { createComputerConsole } = require("./computer-console.cjs");
+const { createComputerDriver, createNativeTransport } = require("./computer-driver.cjs");
 const { createPreferenceStore, deepLinkFromArgv, restoredBounds } = require("./desktop-state.cjs");
 const { createUpdateService } = require("./update-service.cjs");
 const { createDraftStore } = require("./draft-store.cjs");
@@ -207,6 +208,7 @@ function tryCreateVaultConsole() {
 const vaultConsole =
   gotSingleInstanceLock && !smokeMode && !guiAcceptanceMode ? tryCreateVaultConsole() : null;
 const taskGate = createTaskGate();
+const nativeTransport = createNativeTransport();
 const browserWorkspace = createComputerWorkspace({
   pdfReader,
   userDataPath: profileDirectory,
@@ -293,7 +295,7 @@ const kosworkWorkCycle =
         workspace: workCycleWorkspace,
         profiles: managedBrowserProfiles,
         createComputer: () =>
-          require("./computer-driver.cjs").createComputerDriver({ desktopCapturer, screen, shell }),
+          createComputerDriver({ desktopCapturer, screen, shell, transport: nativeTransport }),
         identity: async () => {
           const owner = await verifiedOwner();
           return owner && currentOrigin ? { owner, origin: currentOrigin } : null;
@@ -310,6 +312,7 @@ const computerConsole =
         desktopCapturer,
         screen,
         shell,
+        nativeTransport,
         globalShortcut,
         history: computerHistory,
         sessionRecovery: computerSessionRecovery,

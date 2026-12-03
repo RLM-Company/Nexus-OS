@@ -14,6 +14,7 @@ function createComputerConsole({
   desktopCapturer,
   screen,
   shell,
+  nativeTransport,
   globalShortcut,
   identity,
   getSession,
@@ -47,7 +48,12 @@ function createComputerConsole({
   const tell = (value) => {
     if (window && !window.isDestroyed()) window.webContents.send("koswork:computer-status", value);
   };
-  const driver = createComputerDriver({ desktopCapturer, screen, shell });
+  const driver = createComputerDriver({
+    desktopCapturer,
+    screen,
+    shell,
+    transport: nativeTransport
+  });
   const planner = createComputerApiClient({ identity, getSession, recovery: sessionRecovery });
   const runner = createRunner({
     driver,
