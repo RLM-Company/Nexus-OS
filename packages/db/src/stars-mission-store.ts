@@ -40,9 +40,29 @@ export class StarsMissionStore {
     return rows.map((row) => JSON.parse(row.state_json) as StoredStarsMission);
   }
 
+  listPublished(ownerId: string, projectId: string): StoredStarsMission[] {
+    const rows = this.db
+      .prepare(
+        `SELECT state_json FROM stars_missions
+       WHERE owner_id=? AND team_scope=? AND json_extract(state_json, '$.project_sharing.enabled')=1
+       ORDER BY updated_at DESC`
+      )
+      .all(ownerId, projectId) as { state_json: string }[];
+    return rows.map(({ state_json }) => JSON.parse(state_json) as StoredStarsMission);
+  }
+
   /** CAS by mission version. A stale write is rejected before any mutation. */
-  save(next: StoredStarsMission, ownerId: string, expectedVersion: number): StoredStarsMission {
-    if (expectedVersion < 0 || next.version !== expectedVersion + 1)
+  save(
+    next: StoredStarsMission,
+    ownerId: string,
+    expectedVersion: number,
+    editingAccount?: string
+  ): StoredStarsMission {
+    if (
+      expectedVersion < 0 ||
+      next.version !== expectedVersion + 1 ||
+      (expectedVersion === 0 && editingAccount)
+    )
       throw new StarsMissionConflict("STALE_MISSION_VERSION");
     const now = new Date().toISOString();
     const json = JSON.stringify(next);
@@ -57,9 +77,28 @@ export class StarsMissionStore {
         : this.db
             .prepare(
               "UPDATE stars_missions SET version=?,state_json=?,updated_at=? " +
-                "WHERE mission_id=? AND owner_id=? AND team_scope=? AND version=?"
+                `WHERE mission_id=? AND owner_id=? AND team_scope=? AND version=?
+                 AND (? IS NULL OR (
+                   json_extract(state_json, '$.project_sharing.enabled')=1
+                   AND EXISTS (SELECT 1 FROM project_members
+                     WHERE project_id=stars_missions.team_scope AND owner_id=stars_missions.owner_id
+                       AND account_id=? AND role='editor' AND status='active')
+                   AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle
+                     WHERE owner_id IN (stars_missions.owner_id, ?) AND state<>'active')
+                 ))`
             )
-            .run(next.version, json, now, next.id, ownerId, next.team_scope, expectedVersion);
+            .run(
+              next.version,
+              json,
+              now,
+              next.id,
+              ownerId,
+              next.team_scope,
+              expectedVersion,
+              editingAccount ?? null,
+              editingAccount ?? null,
+              editingAccount ?? null
+            );
     if (!result.changes) throw new StarsMissionConflict("STALE_MISSION_VERSION");
     return next;
   }

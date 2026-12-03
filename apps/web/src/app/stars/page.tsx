@@ -10,7 +10,12 @@ import { StarsOrgPanel } from "./stars-org-panel";
 import { VoiceComposer } from "../voice/voice-composer";
 import { readMeetingStarsDraft, type MeetingStarsDraft } from "../voice/meeting-stars-handoff";
 
-type Project = { id: string; title: string; status: string };
+type Project = {
+  id: string;
+  title: string;
+  status: string;
+  membership_role?: "editor" | "viewer" | "owner";
+};
 
 type MissionAgent = {
   id: string;
@@ -120,7 +125,11 @@ export default function StarsPage() {
         if (!response.ok) return;
         const data = (await response.json()) as { items?: Project[] };
         if (controller.signal.aborted) return;
-        setProjects(data.items ?? []);
+        setProjects(
+          (data.items ?? []).filter(
+            ({ membership_role }) => !membership_role || membership_role === "owner"
+          )
+        );
         if (!draft || !data.items?.some(({ id }) => id === draft.projectId)) return;
         const source = await fetch(`/api/v1/meetings/${encodeURIComponent(draft.meetingId)}`, {
           cache: "no-store",
@@ -363,8 +372,8 @@ export default function StarsPage() {
   };
 
   const sendAddress = async () => {
-    const agent = mission?.agents.find(({ id }) => id === selected);
-    const manager = mission?.agents.find(
+    const agent = mission?.agents?.find(({ id }) => id === selected);
+    const manager = mission?.agents?.find(
       ({ role, status }) => role === "manager" && status !== "replaced"
     );
     if (!mission || !agent || !manager || !address.trim() || mutation.current) return;
@@ -393,7 +402,7 @@ export default function StarsPage() {
       setAddress("");
   };
 
-  const selectedAgent = mission?.agents.find((agent) => agent.id === selected);
+  const selectedAgent = mission?.agents?.find((agent) => agent.id === selected);
 
   return (
     <main className={styles.page} aria-label="Stars — команда агентов">
@@ -468,16 +477,20 @@ export default function StarsPage() {
             <span>стадия: {starsStatus(mission.execution_status?.status ?? mission.stage)}</span>
             <span>версия: {mission.version}</span>
           </section>
-          {(mission.stage === "briefing" || mission.stage === "planning") && !mission.execution && (
-            <button
-              type="button"
-              disabled={creating || !mission.goal.trim()}
-              onClick={() => void start(mission)}
-            >
-              Подготовить план сохранённой миссии
-            </button>
+          {!mission.project_role &&
+            (mission.stage === "briefing" || mission.stage === "planning") &&
+            !mission.execution && (
+              <button
+                type="button"
+                disabled={creating || !mission.goal.trim()}
+                onClick={() => void start(mission)}
+              >
+                Подготовить план сохранённой миссии
+              </button>
+            )}
+          {!mission.project_role && (
+            <StarsOrgPanel key={mission.team_scope} scope={mission.team_scope} />
           )}
-          <StarsOrgPanel key={mission.team_scope} scope={mission.team_scope} />
           <StarsExecution
             key={mission.id}
             mission={mission}

@@ -576,18 +576,42 @@ export class ManagerWorkStore {
     });
   }
 
+  starsInputsAllowed(
+    project: string,
+    owner: string,
+    grants: NonNullable<ManagerWork["dag_binding"]>["stars_input_grants"]
+  ): boolean {
+    if (!grants?.length) return true;
+    const active = this.sqlite.prepare(
+      `SELECT 1 FROM project_members member
+        JOIN stars_missions mission ON mission.team_scope=member.project_id AND mission.owner_id=member.owner_id
+        WHERE mission.mission_id=? AND member.project_id=? AND member.owner_id=? AND member.account_id=?
+          AND member.role='editor' AND member.status='active' AND member.accepted_at=?
+          AND json_extract(mission.state_json, '$.project_sharing.enabled')=1
+          AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle
+             WHERE owner_id=member.account_id AND state<>'active')`
+    );
+    return grants.every((grant) =>
+      Boolean(active.get(grant.mission_id, project, owner, grant.author_id, grant.accepted_at))
+    );
+  }
+
   publish(id: string, ownerId: string, files: ManagerWorkFiles): string[] {
-    this.assertWritable(ownerId);
-    const state = this.get(id, ownerId);
-    if (
-      !state ||
-      state.stage !== "publish" ||
-      state.status !== "running" ||
-      JSON.stringify(state.draft) !== JSON.stringify(files)
-    )
-      throw new ManagerWorkConflict("EXECUTION_NOT_PUBLISHABLE");
     this.sqlite.exec("BEGIN IMMEDIATE");
     try {
+      this.assertWritable(ownerId);
+      const state = this.get(id, ownerId);
+      if (
+        !state ||
+        state.stage !== "publish" ||
+        state.status !== "running" ||
+        JSON.stringify(state.draft) !== JSON.stringify(files)
+      )
+        throw new ManagerWorkConflict("EXECUTION_NOT_PUBLISHABLE");
+      if (
+        !this.starsInputsAllowed(state.project_id, ownerId, state.dag_binding?.stars_input_grants)
+      )
+        throw new ManagerWorkConflict("STARS_MESSAGE_ACCESS_REVOKED");
       for (const file of files.files) {
         const previous = this.sqlite
           .prepare("SELECT content FROM manager_work_files WHERE execution_id = ? AND name = ?")

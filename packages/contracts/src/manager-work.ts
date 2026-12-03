@@ -297,6 +297,13 @@ export interface WorkResultRevisionSource {
   files: { name: string; material_name: string; sha256: string }[];
 }
 
+export interface StarsInputGrant {
+  mission_id: string;
+  author_id: string;
+  message_id: string;
+  accepted_at: string;
+}
+
 export interface ManagerWork {
   id: string;
   project_id: string;
@@ -324,6 +331,7 @@ export interface ManagerWork {
     attempt: number;
     bound: boolean;
     task_only?: true;
+    stars_input_grants?: StarsInputGrant[];
   };
   owner_budget_hold_id?: string | null;
   status: ManagerWorkStatus;
