@@ -4,8 +4,8 @@
 | ---------- | ------------------------------------------ |
 | BASE_SHA   | `f336edd77399734f5a85834005645722fe012582` |
 | Ветка      | `closure/voice-meetings`                   |
-| HEAD_SHA   | `4ca10816206a1fcf61ed32b6dced58dbd09631f1` |
-| MERGED_SHA | `8fcff62e977a8b42c4eab63bc4dbcf90f9926869` |
+| HEAD_SHA   | `20e9f1bf91c14323f70dc28790ac30718b981333` |
+| MERGED_SHA | `7cd2d5b45cf450bbecfba173a67940cac925458d` |
 
 `origin/main` получен через fetch. Поставка #757 включена в main через #759. #761 на момент проверки открыт, head `3a2861589ed5cd819055c387fa35eb263bf0deff`. Ветку #761 не переносили. Состояние нового VPS и успешный настоящий ответ текстового чата известны из постановки владельца. Эта ветка отдельно не выкладывалась.
 
@@ -54,5 +54,8 @@ UI записи проверен в Chromium на отдельном синте�
 - Совместный прогон показал 409 `STALE_EXECUTION` у «стоп», если Work сменил версию между GET и POST. Целевая регрессия воспроизводит отказ через настоящий API. После явного отказа повторно читается только задача из квитанции и запрашивается её остановка по актуальной версии. Неопределённый сетевой исход не инициирует повтор записи.
 - Production Chromium с исправлением · 23/23, повтор сценария остановки · 8/8. UI отдельно измеряет от конца речи до распознанного текста, от отправки до нового ответа и от ответа до начала TTS. В пяти прогонах с фикстурами ожидание чата составило 1094–1204 мс, а callbacks STT/TTS пришли в том же обороте (0 мс). Задержка живых STT/TTS остаётся без замера.
 - `node --test desktop/windows/test/browser.test.cjs desktop/windows/test/browser-shell.test.cjs desktop/windows/test/browser-tab-ownership.test.cjs desktop/windows/test/browser-recovery.test.cjs` · 65/65 на Linux. Проверена политика встроенного Windows-браузера. Контракт и положительный сценарий нативного захвата остаются у №3 и владельца Windows-стенда.
-- Первый CI #779 остановился на форматировании voice-work.ts. Prettier применён, релизный кандидат повторяет полный CI.
+- Первый CI #779 с исправлением гонки остановился на форматировании `voice-work.ts`. После применения Prettier [полный CI](https://github.com/RLM-Company/Nexus-OS/actions/runs/46976417278) и [API identity boundary](https://github.com/RLM-Company/Nexus-OS/actions/runs/46976417269) прошли на точном HEAD `20e9f1bf91c14323f70dc28790ac30718b981333`. [#779](https://github.com/RLM-Company/Nexus-OS/pull/779) вошёл в main как `7cd2d5b45cf450bbecfba173a67940cac925458d`.
+- `KOSMORA_E2E_PRODUCTION=1 CI=true pnpm test:e2e` на том же дереве · 670 + 3 + 5 + 5 = 683 пройдено, 1 пропущен, 0 нестабильных. Playwright сначала не находил Chromium по адресу из основного конфига. Повтор использовал локальный Chromium и ffmpeg через отдельный `PLAYWRIGHT_BROWSERS_PATH`. Настройки проекта и режим `failOnFlakyTests` сохранены.
+- После merge на `7cd2d5b45cf450bbecfba173a67940cac925458d` прошёл `pnpm --filter @cosmora/web build`. `KOSMORA_E2E_PRODUCTION=1 KOSMORA_E2E_CHROMIUM_EXECUTABLE=/tmp/chromium-closure-voice pnpm --filter @cosmora/web exec playwright test -c playwright.acceptance.config.ts composer-controls.spec.ts stars-task-restore.spec.ts` · 23/23 за 33,1 с. Реальные локальные API, SQLite и выдача файла Work проверены с синтетическими аудио, моделью и источником расшифровки.
+- После включения Studio #766 проверен `main` `070cb5dcea25280dd70f1f187bfb99e1d6e5a858`. Production build и тот же Chromium-набор прошли 23/23. Meeting/Media API прошёл 26/26, включая новую проверку Studio. При возобновлении пришлось восстановить локальный Chromium из сохранённого пакета после очистки `/tmp`.
 - Для живой проверки владелец назначает тестовый HTTPS-вход, доступный голосовой маршрут, тестовую встречу и права на аудио. Для маршрута записи открыть Studio → «Расшифровка аудио», загрузить согласованную запись, дождаться сохранённого задания, затем в панели встречи подтвердить импорт. Сверить SHA-256 загруженного файла с записью в расшифровке, перезагрузить панель и отозвать `transcribe` до повторного импорта. Этот маршрут проверяет импорт записи. Подключение агента к живому звонку требует маршрута и тестового ресурса от владельца сервиса.
