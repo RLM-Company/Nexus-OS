@@ -12,7 +12,7 @@ import { MediaWorkbench } from "./media-generation/media-workbench";
 import { SitesWorkbench } from "./sites/sites-workbench";
 import { GamesWorkbench } from "./games/games-workbench";
 import { McpIntegration } from "./mcp-integration";
-import { ServiceIntegrations } from "./service-integrations";
+import { ServiceIntegrations, type ProjectServiceStatus } from "./service-integrations";
 import { ADDITIONAL_INTEGRATIONS } from "./integration-directory";
 import integrationStyles from "./integration-tools.module.css";
 
@@ -778,6 +778,7 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
   }, [projects]);
   const selectedMcpProject =
     projects.find(({ id }) => id === (mcpProject || activeProjectId)) ?? projects[0];
+  const [projectServices, setProjectServices] = useState<ProjectServiceStatus | null>(null);
   const [connectors, setConnectors] = useState<ConnectorState[] | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -837,7 +838,7 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
       name: "Google Drive",
       icon: "projects",
       category: "Материалы",
-      text: "Документы и файлы для контекста проекта. Подключается в личных настройках.",
+      text: "Проверяемые копии чатов и результатов. Восстановленный текстовый файл можно выбрать в Work.",
       implemented: true,
       href: "/personal-settings#drive-storage",
       action: "Настроить Drive"
@@ -873,8 +874,18 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
       return "Статус подключения недоступен";
     }
 
-    if (ADDITIONAL_INTEGRATIONS.some((item) => item.id === id && item.implemented))
-      return "Доступ настраивается для проекта ниже";
+    if (ADDITIONAL_INTEGRATIONS.some((item) => item.id === id && item.implemented)) {
+      if (!selectedMcpProject) return "Выберите проект для проверки доступа";
+      if (projectServices?.project !== selectedMcpProject.id) return "Проверяем доступ проекта";
+      const status = projectServices.value;
+      const service = status?.services.find((entry) => entry.id === id);
+      if (!status || !service) return "Не удалось проверить доступ";
+      if (status.stopped) return "Действия остановлены для проекта";
+      if (service.account?.state === "reauth_required") return "Доступ истёк или отозван";
+      if (service.account?.state === "refreshing") return "Обновляется доступ";
+      if (service.configured) return "Подключён";
+      return service.account?.oauth_available ? "Отключён" : "OAuth требует настройки";
+    }
     const connector = connectors?.find((item) => item.id === id);
     if (!connector) return "Статус подключения недоступен";
     return connector.state === "connected"
@@ -966,7 +977,10 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
             Проект для интеграций
             <select
               value={selectedMcpProject.id}
-              onChange={(event) => setMcpProject(event.target.value)}
+              onChange={(event) => {
+                setProjectServices(null);
+                setMcpProject(event.target.value);
+              }}
             >
               {projects.map(({ id, title }) => (
                 <option value={id} key={id}>
@@ -984,6 +998,7 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
             key={`services:${selectedMcpProject.id}`}
             project={selectedMcpProject.id}
             onCompose={onCompose}
+            onStatus={setProjectServices}
           />
         </div>
       )}

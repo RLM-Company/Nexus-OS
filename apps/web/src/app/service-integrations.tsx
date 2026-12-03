@@ -15,6 +15,7 @@ type Service = {
   operations: { id: string; kind: "read" | "write" }[];
 };
 type Status = { stopped: boolean; services: Service[] };
+export type ProjectServiceStatus = { project: string; value: Status | null };
 const labels: Record<string, string> = {
   search: "Поиск",
   read: "Прочитать письмо",
@@ -23,10 +24,12 @@ const labels: Record<string, string> = {
 
 export function ServiceIntegrations({
   project,
-  onCompose
+  onCompose,
+  onStatus
 }: {
   project: string;
   onCompose?: (prompt: string, files?: ChatAttachment[]) => void;
+  onStatus: (status: ProjectServiceStatus) => void;
 }) {
   const [status, setStatus] = useState<Status | null>(null),
     [error, setError] = useState(false),
@@ -44,19 +47,26 @@ export function ServiceIntegrations({
         if (signal?.aborted || sequence !== loadSequence.current) return false;
         setStatus(value);
         setError(false);
+        onStatus({ project, value });
         return true;
       } catch {
-        if (!signal?.aborted && sequence === loadSequence.current) setError(true);
+        if (!signal?.aborted && sequence === loadSequence.current) {
+          setError(true);
+          onStatus({ project, value: null });
+        }
         return false;
       }
     },
-    [path]
+    [path, onStatus, project]
   );
   const onChange = useCallback(() => load(), [load]);
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      loadSequence.current++;
+    };
   }, [load]);
   const configured = status?.services.filter((item) => item.configured) ?? [];
   const service = configured.find((item) => item.id === selected) ?? configured[0];

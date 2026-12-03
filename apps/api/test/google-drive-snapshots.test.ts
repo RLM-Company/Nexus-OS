@@ -151,12 +151,17 @@ describe("complete Drive snapshots and restore", () => {
     runtime: ReturnType<typeof configuredGoogleDrive>,
     google: GoogleFixture;
   let app: ReturnType<typeof buildApp>, chatId: string;
-  const build = () =>
+  const build = (ownerId = owner) =>
     buildApp({
       config: loadServerConfig({ NODE_ENV: "test", WEB_ORIGIN: origin }),
       database: db,
       projectStore: new ProjectStore(db.sqlite),
-      googleDrive: runtime
+      googleDrive: runtime,
+      identityResolver: new StaticIdentityResolver({
+        ...LOCAL_DEVELOPMENT_IDENTITY,
+        owner_id: ownerId,
+        actor_id: ownerId
+      })
     });
   beforeEach(async () => {
     db = openDatabase(":memory:");
@@ -1194,6 +1199,31 @@ describe("complete Drive snapshots and restore", () => {
         expect(acceptedWork.result_accepted_at).toBeTruthy();
         expect(acceptedWork.materials?.drive_source).toMatchObject(source!);
 
+        const outputName = acceptedWork.draft!.files[0]!.name;
+        const output = await consumer.inject({
+          url: `${path}/work/${id}/files/${encodeURIComponent(outputName)}`
+        });
+        expect(output.statusCode, output.body).toBe(200);
+        const outputSource = (await loadSources()).files.find(
+          (file) => file.name === outputName && file.project === destination.title
+        );
+        expect(outputSource?.sha256).toBe(snapshotHash(output.rawPayload));
+        const outputArchive = await save({
+          chat_ids: [],
+          file_ids: [outputSource!.id],
+          include_results: false
+        });
+        const outputReview = await preview(outputArchive.id);
+        const outputRestore = await post(`/backups/${outputArchive.id}/restore`, {
+          token: outputReview.token,
+          operation_id: randomUUID()
+        });
+        expect(outputRestore.statusCode, outputRestore.body).toBe(200);
+        const [restoredOutput] = outputRestore.json<{ files: { id: string }[] }>().files;
+        const readback = await get(`/restored-files/${restoredOutput!.id}`);
+        expect(readback.rawPayload.equals(output.rawPayload)).toBe(true);
+        expect(snapshotHash(readback.rawPayload)).toBe(outputSource!.sha256);
+
         const gmail = "/integrations/accounts/gmail";
         const consent = (await send(gmail + "/connect", { access: "write" })).json<{
           state: string;
@@ -1504,6 +1534,19 @@ describe("complete Drive snapshots and restore", () => {
     const calls = google.urls.length;
     expect((await post(path, confirmation)).json()).toEqual(restored.json());
     expect(google.urls).toHaveLength(calls);
+
+    await post("/disconnect");
+    const afterDisconnect = google.urls.length;
+    const receipt = `/backups/${archive.id}/restores/${confirmation.operation_id}`;
+    expect((await get(receipt)).json()).toEqual(restored.json());
+    expect((await get(`/backups/${archive.id}/restores/${randomUUID()}`)).statusCode).toBe(404);
+    const other = build("other-owner");
+    try {
+      expect((await other.inject({ url: base + receipt })).statusCode).toBe(404);
+    } finally {
+      await other.close();
+    }
+    expect(google.urls).toHaveLength(afterDisconnect);
   });
 
   it("rolls back the entire restore if any new message cannot be inserted", async () => {

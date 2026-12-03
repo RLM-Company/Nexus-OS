@@ -308,6 +308,19 @@ export function registerGoogleDriveRoutes(
       (r) =>
         bundles().restore(identityFor(r).owner_id, r.params.id, r.body.token, r.body.operation_id)
     );
+    routes.get<{ Params: { id: string; operationId: string } }>(
+      DRIVE_ROUTE + "/backups/:id/restores/:operationId",
+      { schema: { params: Type.Object({ id: uuid, operationId: uuid }) } },
+      (r) => {
+        const receipt = runtime?.bundleStore.restoreReceipt(
+          identityFor(r).owner_id,
+          r.params.operationId
+        );
+        if (!receipt || receipt.snapshotId !== r.params.id)
+          throw new DriveStorageError("BACKUP_NOT_FOUND");
+        return receipt.result;
+      }
+    );
     routes.get<{ Querystring: { offset?: number } }>(
       DRIVE_ROUTE + "/restored-files",
       {

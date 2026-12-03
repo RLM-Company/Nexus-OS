@@ -97,6 +97,8 @@ const failure = (e: unknown) => {
     return "Авторизация Google Drive истекла или отозвана. Подключите Google Drive заново.";
   if (code === "DRIVE_ACCESS_DENIED")
     return "Google Drive не разрешает доступ к выбранному материалу. Проверьте доступ к нему.";
+  if (["DRIVE_ARCHIVE_CHANGED", "DRIVE_ARCHIVE_UNAVAILABLE"].includes(code))
+    return "Копия на Drive изменилась или недоступна. Проверьте исходную копию перед восстановлением.";
   if (code === "DRIVE_FOLDER_NOT_READY")
     return "Папка для копий недоступна. Проверьте подключение Google Drive.";
   return "Операция не завершена. Копия не считается проверенной; исходные данные не перезаписаны. Можно повторить загрузку или проверить доступ к Drive.";
@@ -380,18 +382,35 @@ export function GoogleDriveBackupControls({
                   Продолжить загрузку
                 </button>
               )}
-              {item.state !== "discarded" && (
+              {((connected && item.state !== "discarded") || readRestoreOperation(item.id)) && (
                 <button
-                  disabled={busy || !connected}
+                  disabled={busy}
                   type="button"
                   onClick={() =>
                     void run(async () => {
+                      const pending = readRestoreOperation(item.id);
+                      if (pending) {
+                        const receipt = await api<Restored>(
+                          `/backups/${item.id}/restores/${pending}`
+                        ).catch((e: unknown) => {
+                          if (e instanceof Error && e.message === "BACKUP_NOT_FOUND") return null;
+                          throw e;
+                        });
+                        if (receipt) {
+                          saveRestoreOperation(item.id, null);
+                          setRestored(receipt);
+                          setPreview(null);
+                          setNotice("Новые копии восстановлены.");
+                          return;
+                        }
+                        if (!connected || item.state === "discarded")
+                          throw Error("DRIVE_AUTH_REQUIRED");
+                      }
                       const p = await api<Summary & { token: string; expires_at: number }>(
                         `/backups/${item.id}/preview`,
                         {}
                       );
                       setRestored(null);
-                      const pending = readRestoreOperation(item.id);
                       setPreview({
                         ...p,
                         backup: item.id,
@@ -401,7 +420,9 @@ export function GoogleDriveBackupControls({
                     })
                   }
                 >
-                  Проверить и восстановить
+                  {!connected || item.state === "discarded"
+                    ? "Проверить результат восстановления"
+                    : "Проверить и восстановить"}
                 </button>
               )}
               {item.can_retry && (

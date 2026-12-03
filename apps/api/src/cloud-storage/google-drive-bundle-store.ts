@@ -288,16 +288,23 @@ export class GoogleDriveBundleStore {
       return { ...snapshotPreview(parsed), token, expires_at: this.now() + 600000 };
     });
   }
+  restoreReceipt(owner: string, operation: string) {
+    const row = this.db
+      .prepare(
+        `SELECT snapshot_id,result_json FROM drive_restores WHERE owner_id=? AND operation_id=?
+         AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle
+                         WHERE owner_id=drive_restores.owner_id AND state<>'active')`
+      )
+      .get(owner, operation) as { snapshot_id: string; result_json: string } | undefined;
+    if (row)
+      return { snapshotId: row.snapshot_id, result: JSON.parse(row.result_json) as RestoreResult };
+  }
   reviewedRestore(c: DriveContext, id: string, token: string, operation: string) {
     this.assertContext(c);
-    const previous = this.db
-      .prepare(
-        "SELECT snapshot_id,result_json FROM drive_restores WHERE owner_id=? AND operation_id=?"
-      )
-      .get(c.ownerId, operation) as { snapshot_id: string; result_json: string } | undefined;
+    const previous = this.restoreReceipt(c.ownerId, operation);
     if (previous) {
-      if (previous.snapshot_id !== id) throw new DriveStorageError("DRIVE_OPERATION_CONFLICT");
-      return { receipt: JSON.parse(previous.result_json) as RestoreResult };
+      if (previous.snapshotId !== id) throw new DriveStorageError("DRIVE_OPERATION_CONFLICT");
+      return { receipt: previous.result };
     }
     const row = this.get(c.ownerId, id);
     if (
