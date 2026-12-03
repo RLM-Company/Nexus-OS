@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "./voice-assistant.module.css";
 import { MeetingRecording } from "./meeting-recording";
 
@@ -31,6 +31,7 @@ const api = async <T,>(url: string, method: string, body?: unknown): Promise<T> 
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     headers: body === undefined ? {} : { "content-type": "application/json" },
     cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
     credentials: "same-origin"
   });
   if (!response.ok) {
@@ -69,34 +70,50 @@ export function MeetingPanel({
   const [source, setSource] = useState("");
   const [outcome, setOutcome] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [history, setHistory] = useState<Array<Pick<Meeting, "id" | "title">>>([]);
+  const creation = useRef<{ id: string; key: string } | null>(null);
 
   const reload = useCallback(async (id: string) => {
     try {
       setMeeting(await api<Meeting>(`/api/v1/meetings/${encodeURIComponent(id)}`, "GET"));
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "MEETING_UNAVAILABLE");
+      return false;
     }
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/v1/meetings", { cache: "no-store", signal: controller.signal })
-      .then((response) => response.json() as Promise<{ items?: Meeting[] }>)
-      .then((data) => {
+    fetch("/api/v1/meetings", {
+      cache: "no-store",
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])
+    })
+      .then(async (response) => {
+        if (!response.ok) throw Error(`HTTP ${response.status}`);
+        const { items } = (await response.json()) as { items: Meeting[] };
         if (controller.signal.aborted) return;
-        const latest = data.items?.find((item) => item.status === "active") ?? data.items?.[0];
-        if (latest) void reload(latest.id);
+        setHistory(items.map(({ id, title }) => ({ id, title })));
+        const latest = items.find((item) => item.status === "active") ?? items[0];
+        if (latest) await reload(latest.id);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!controller.signal.aborted) setError("Не удалось загрузить сохранённые встречи.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false);
+      });
     return () => controller.abort();
   }, [reload]);
 
   const create = async () => {
     setBusy(true);
     setError("");
+    const key = JSON.stringify([title, capabilities]);
+    if (creation.current?.key !== key) creation.current = { id: crypto.randomUUID(), key };
     try {
       const created = await api<Meeting>("/api/v1/meetings", "POST", {
-        client_request_id: crypto.randomUUID(),
+        client_request_id: creation.current.id,
         title,
         participants: [
           {
@@ -109,6 +126,8 @@ export function MeetingPanel({
         ]
       });
       setMeeting(created);
+      setHistory((items) => [{ id: created.id, title: created.title }, ...items]);
+      creation.current = null;
       setNotice("Тестовая встреча началась.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Не удалось создать встречу.");
@@ -131,9 +150,20 @@ export function MeetingPanel({
       return true;
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Действие отклонено.";
-      if (message === "STALE_MEETING_VERSION" || message === "CAPABILITY_REVOKED") {
-        await reload(meeting.id);
+      if (
+        cause instanceof TypeError ||
+        (cause instanceof DOMException && cause.name === "TimeoutError")
+      ) {
+        const recovered = await reload(meeting.id);
+        setError(
+          recovered
+            ? "Ответ на действие потерян. Состояние обновлено, проверьте итог встречи."
+            : "Исход действия неизвестен. Обновите встречу перед повтором."
+        );
+        return false;
       }
+      if (["STALE_MEETING_VERSION", "CAPABILITY_REVOKED", "MEETING_ENDED"].includes(message))
+        await reload(meeting.id);
       setError(
         message === "CAPABILITY_REVOKED"
           ? "Право отозвано: действие запрещено немедленно."
@@ -174,7 +204,7 @@ export function MeetingPanel({
     ) : null;
   }
 
-  async function saveOutcome(type: "decision" | "task") {
+  async function saveOutcome(type: "decision" | "question" | "task") {
     if (!selectedTurn || !outcome.trim()) return;
     if (
       await act({
@@ -187,18 +217,51 @@ export function MeetingPanel({
       setOutcome("");
   }
 
+  async function openMeeting(id: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    if (await reload(id)) {
+      setSource("");
+      setOutcome("");
+      setUtterance("");
+    }
+    setBusy(false);
+  }
+
   return (
     <section aria-label="Тестовый созвон с агентом" className={styles.meeting}>
       <h2>Тестовый созвон с агентом</h2>
       <p className={styles.meetingNote}>
         Синтетический созвон с ручным вводом реплик. Внешний сервис и захват аудио недоступны.
       </p>
+      {history.length > 0 && (
+        <label>
+          Сохранённые встречи
+          <select
+            value={meeting?.id ?? ""}
+            disabled={busy}
+            onChange={(event) => void openMeeting(event.target.value)}
+          >
+            <option value="" disabled>
+              Выберите встречу
+            </option>
+            {history.map(({ id, title }) => (
+              <option key={id} value={id}>
+                {title}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {!meeting && (
         <div className={styles.actions}>
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             aria-label="Название встречи"
+            placeholder="Название или цель встречи"
+            maxLength={200}
           />
           <fieldset>
             <legend>Разрешения агента перед началом</legend>
@@ -242,6 +305,9 @@ export function MeetingPanel({
       )}
       {meeting && (
         <>
+          <button type="button" disabled={busy} onClick={() => void openMeeting(meeting.id)}>
+            Обновить встречу
+          </button>
           <p>
             Версия {meeting.version} · статус {meeting.status}
           </p>
@@ -359,23 +425,38 @@ export function MeetingPanel({
               <button
                 type="button"
                 disabled={busy || !selectedTurn || !outcome.trim()}
+                onClick={() => void saveOutcome("question")}
+              >
+                Сохранить вопрос
+              </button>
+              <button
+                type="button"
+                disabled={busy || !selectedTurn || !outcome.trim()}
                 onClick={() => void saveOutcome("task")}
               >
                 Сохранить задачу встречи
               </button>
             </div>
           )}
-          {meeting.minutes.some(({ kind }) => kind === "decision") && (
-            <ul aria-label="Решения встречи">
-              {meeting.minutes
-                .filter(({ kind }) => kind === "decision")
-                .map((entry, index) => (
-                  <li key={index}>
-                    {entry.text} {sourceLink(entry.at)}
-                  </li>
-                ))}
-            </ul>
-          )}
+          {(
+            [
+              ["decision", "Решения встречи"],
+              ["question", "Вопросы встречи"]
+            ] as const
+          ).map(([kind, label]) => {
+            const entries = meeting.minutes.filter((entry) => entry.kind === kind);
+            return (
+              entries.length > 0 && (
+                <ul aria-label={label} key={kind}>
+                  {entries.map((entry, index) => (
+                    <li key={index}>
+                      {entry.text} {sourceLink(entry.at)}
+                    </li>
+                  ))}
+                </ul>
+              )
+            );
+          })}
           {meeting.tasks.length > 0 && (
             <ul aria-label="Задачи из встречи">
               {meeting.tasks.map((task, index) => (

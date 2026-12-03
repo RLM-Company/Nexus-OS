@@ -75,7 +75,7 @@ const MeetingEventSchema = Type.Union([
   ),
   Type.Object(
     {
-      type: Type.Literal("decision"),
+      type: Type.Union([Type.Literal("decision"), Type.Literal("question")]),
       text: Type.String({ minLength: 1, maxLength: 2000 }),
       at: Type.String({ minLength: 20, maxLength: 40 }),
       ...versioned

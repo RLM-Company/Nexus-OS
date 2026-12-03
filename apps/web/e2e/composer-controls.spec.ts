@@ -665,6 +665,29 @@ test("records a synthetic meeting role, revocation and linked outcomes", async (
   await expect(decisions).toContainText("Пятница — срок сверки цены");
   const anchor = (await decisions.getByRole("link", { name: "Фрагмент 1" }).getAttribute("href"))!;
   await expect(page.locator(anchor)).toContainText("Сверить цену до пятницы");
+  const meetingId = anchor.replace(/^#/, "").replace(/-fragment-1$/, "");
+  let savedQuestions = 0;
+  await page.route(`**/api/v1/meetings/${meetingId}/events`, async (route) => {
+    if (route.request().postDataJSON().type !== "question") return route.fallback();
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    savedQuestions++;
+    await route.abort("connectionreset");
+  });
+  await meeting.getByLabel("Текст итога").fill("Какая версия сметы актуальна?");
+  await meeting.getByRole("button", { name: "Сохранить вопрос" }).click();
+  await expect(meeting.getByRole("alert")).toContainText("Ответ на действие потерян");
+  const questions = meeting.getByRole("list", { name: "Вопросы встречи" });
+  await expect(questions.getByRole("listitem")).toHaveCount(1);
+  await expect(questions.getByRole("link", { name: "Фрагмент 1" })).toHaveAttribute("href", anchor);
+  await meeting.getByRole("button", { name: "Обновить встречу" }).click();
+  await expect(questions).toContainText("Какая версия сметы актуальна?");
+  const minutes = await request.get(`/api/v1/meetings/${meetingId}/minutes`);
+  expect(await minutes.json()).toMatchObject({
+    questions: [{ kind: "question", text: "Какая версия сметы актуальна?" }]
+  });
+  expect(savedQuestions).toBe(1);
+  await meeting.getByLabel("Фрагмент для итога").selectOption("0");
   await meeting.getByLabel("Текст итога").fill("Запросить новую смету");
   await meeting.getByRole("button", { name: "Сохранить задачу встречи" }).click();
   await expect(meeting.getByRole("list", { name: "Задачи из встречи" })).toContainText(
