@@ -37,3 +37,9 @@ PR #710 проверен на голове `6702139acd6451bd4b11ba402d2e3c0fa1e1
 - `pnpm --filter @cosmora/web exec vitest run src/app/voice` — 7 тестов. `pnpm --filter @cosmora/api exec vitest run test/meeting-api.test.ts test/media-acceptance-integration.test.ts` — 26 тестов.
 - `KOSMORA_E2E_CHROMIUM_EXECUTABLE=/tmp/chromium pnpm --filter @cosmora/web exec playwright test -c playwright.acceptance.config.ts code-agent.spec.ts composer-controls.spec.ts stars-workspace.spec.ts --grep 'dictates a (Koscode|Stars) goal|voice cancellation'` — 3 теста прошли. Koscode использует подмену HTTP ответов. Stars сохраняет миссию и отмену в существующих API и WorkDAG, повторное чтение вернуло `cancelled` и одна подтверждённая запись.
 - Типизация Web, API и Core, целевой ESLint, сканирование секретов и production build API/Web прошли на своих проверенных срезах. Отдельно проверяется точная голова PR в CI.
+
+## Назначение агента
+
+- Перед началом владелец выбирает расшифровку, протокол или протокол с поручениями и затем может отдельно настроить каждое полномочие. Ни одна роль по умолчанию не получает право говорить. Выбор сохраняется в хранилище встречи и доступен после перезагрузки и в экспорте.
+- Прогон Chromium с синтетическим источником проверил назначение «Протокол встречи», независимость права говорить, однократный импорт, SHA-256 и отзыв. Целевые тесты ядра встречи и API прошли.
+- Рабочая ветка обновлена от `main` на `3baaa72ab878958e2abfdcb691593a8f7c6d0265`. Изменённые файлы с поставками main не пересекались. Точный опубликованный SHA и состояние CI доступны в PR.

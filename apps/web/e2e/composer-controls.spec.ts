@@ -840,6 +840,9 @@ test("imports an owner recording into a meeting once and hides import after revo
     return page.getByRole("region", { name: "Тестовый созвон с агентом" });
   };
   let meeting = await open();
+  await meeting.getByLabel("Назначение агента").selectOption("minutes");
+  await expect(meeting.getByLabel("Делать заметки")).toBeChecked();
+  await expect(meeting.getByLabel("Участвовать голосом")).not.toBeChecked();
   await meeting.getByRole("button", { name: "Начать тестовую встречу" }).click();
   const importRecording = async () => {
     const select = meeting.getByLabel("Запись из Studio");
@@ -860,6 +863,7 @@ test("imports an owner recording into a meeting once and hides import after revo
   await expect(transcript.getByText(/говорящий не установлен/)).toHaveCount(1);
   await page.reload();
   meeting = await open();
+  await expect(meeting).toContainText("Назначение агента · Протокол встречи");
   await expect(meeting.getByRole("list", { name: "Транскрипт встречи" })).toContainText(
     "Фикстура записи"
   );
