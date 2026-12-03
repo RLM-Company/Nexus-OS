@@ -100,8 +100,11 @@ export const buildModelRuntime = async (
           model: config.modelName,
           ...(preferredProvider === "cheapvibecode" &&
           config.modelBaseUrl.replace(/\/+$/, "") === "https://ru.cheapvibecode.ru/v1" &&
-          config.modelName === "hy4"
-            ? { responseModelAliases: ["hy4-free"] }
+          ["hy4", "nemotron-3.5-super-vl"].includes(config.modelName)
+            ? {
+                responseModelAliases:
+                  config.modelName === "hy4" ? ["hy4-free"] : ["nvidia/nemotron-3.5-super-vl:free"]
+              }
             : {})
         })
       );
