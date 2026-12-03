@@ -1468,6 +1468,44 @@ describe("complete Drive snapshots and restore", () => {
     expect(runtime.bundleStore.get(owner, item.id).state).toBe("uncertain");
   });
 
+  it("rejects a reviewed restore if access is revoked at Google before confirmation", async () => {
+    const archive = await save();
+    const reviewed = await preview(archive.id);
+    google.inactive = true;
+
+    const result = await post(`/backups/${archive.id}/restore`, {
+      token: reviewed.token,
+      operation_id: randomUUID()
+    });
+
+    expect(result.json()).toEqual({ error: { code: "DRIVE_AUTH_REQUIRED" } });
+    expect((await get("")).json()).toMatchObject({ state: "disconnected" });
+    expect((await get("/restored-files")).json()).toMatchObject({ items: [] });
+  });
+
+  it("checks the reviewed bytes again before restoring and replays an accepted receipt locally", async () => {
+    const archive = await save();
+    const reviewed = await preview(archive.id);
+    const file = [...google.files.values()][0]!;
+    const original = file.bytes;
+    file.bytes = Buffer.from(original);
+    const last = file.bytes.length - 1;
+    file.bytes[last] = file.bytes[last]! ^ 1;
+    const path = `/backups/${archive.id}/restore`;
+    const confirmation = { token: reviewed.token, operation_id: randomUUID() };
+
+    expect((await post(path, confirmation)).json()).toEqual({
+      error: { code: "DRIVE_ARCHIVE_CHANGED" }
+    });
+    expect((await get("/restored-files")).json()).toMatchObject({ items: [] });
+    file.bytes = original;
+    const restored = await post(path, confirmation);
+    expect(restored.statusCode, restored.body).toBe(200);
+    const calls = google.urls.length;
+    expect((await post(path, confirmation)).json()).toEqual(restored.json());
+    expect(google.urls).toHaveLength(calls);
+  });
+
   it("rolls back the entire restore if any new message cannot be inserted", async () => {
     const item = await save(),
       p = await preview(item.id),

@@ -288,28 +288,33 @@ export class GoogleDriveBundleStore {
       return { ...snapshotPreview(parsed), token, expires_at: this.now() + 600000 };
     });
   }
+  reviewedRestore(c: DriveContext, id: string, token: string, operation: string) {
+    this.assertContext(c);
+    const previous = this.db
+      .prepare(
+        "SELECT snapshot_id,result_json FROM drive_restores WHERE owner_id=? AND operation_id=?"
+      )
+      .get(c.ownerId, operation) as { snapshot_id: string; result_json: string } | undefined;
+    if (previous) {
+      if (previous.snapshot_id !== id) throw new DriveStorageError("DRIVE_OPERATION_CONFLICT");
+      return { receipt: JSON.parse(previous.result_json) as RestoreResult };
+    }
+    const row = this.get(c.ownerId, id);
+    if (
+      !row.preview_token ||
+      !row.preview_until ||
+      row.preview_until <= this.now() ||
+      row.preview_epoch !== c.epoch ||
+      row.preview_connection !== c.connectionId ||
+      !timingSafeEqual(Buffer.from(row.preview_token, "hex"), Buffer.from(hash(token), "hex"))
+    )
+      throw new DriveStorageError("RESTORE_STALE");
+    return { row };
+  }
   restore(c: DriveContext, id: string, token: string, operation: string): RestoreResult {
     return this.transaction(() => {
-      this.assertContext(c);
-      const previous = this.db
-        .prepare(
-          "SELECT snapshot_id,result_json FROM drive_restores WHERE owner_id=? AND operation_id=?"
-        )
-        .get(c.ownerId, operation) as { snapshot_id: string; result_json: string } | undefined;
-      if (previous) {
-        if (previous.snapshot_id !== id) throw new DriveStorageError("DRIVE_OPERATION_CONFLICT");
-        return JSON.parse(previous.result_json) as RestoreResult;
-      }
-      const row = this.get(c.ownerId, id);
-      if (
-        !row.preview_token ||
-        !row.preview_until ||
-        row.preview_until <= this.now() ||
-        row.preview_epoch !== c.epoch ||
-        row.preview_connection !== c.connectionId ||
-        !timingSafeEqual(Buffer.from(row.preview_token, "hex"), Buffer.from(hash(token), "hex"))
-      )
-        throw new DriveStorageError("RESTORE_STALE");
+      const reviewed = this.reviewedRestore(c, id, token, operation);
+      if (reviewed.receipt) return reviewed.receipt;
       const snapshot = parseSnapshot(this.payload(c.ownerId, id)),
         at = new Date(this.now()).toISOString();
       const result: RestoreResult = { id: randomUUID(), chats: [], files: [] };
