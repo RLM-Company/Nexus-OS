@@ -209,6 +209,72 @@ test("dictation requests microphone access and inserts a deduplicated draft", as
   await expect(page.locator(".topbar h1")).toHaveText(corrected);
 });
 
+test("dictation previews interim speech and fences results across pause and resume", async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    class Recognition {
+      interimResults = false;
+      onresult: ((event: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        sessions.push(this);
+      }
+      stop() {
+        this.onend?.();
+      }
+      abort() {
+        this.onend?.();
+      }
+    }
+    const sessions: Recognition[] = [];
+    Reflect.set(window, "SpeechRecognition", Recognition);
+    Reflect.set(window, "dictationFixture", {
+      emit(session: number, transcript: string, isFinal: boolean) {
+        const recognition = sessions[session];
+        if (!recognition || (!isFinal && !recognition.interimResults)) return;
+        recognition.onresult?.({
+          resultIndex: 0,
+          results: [Object.assign([{ transcript }], { isFinal })]
+        });
+      }
+    });
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => new MediaStream() }
+    });
+  });
+  const emit = (session: number, text: string, final: boolean) =>
+    page.evaluate(
+      ([session, text, final]) =>
+        Reflect.get(window, "dictationFixture").emit(session, text, final),
+      [session, text, final] as const
+    );
+  await page.goto("/");
+  const editor = page.getByLabel("Сообщение Kosmora");
+  await editor.fill("Черновик.");
+  await page.getByLabel("Голосовой ввод", { exact: true }).click();
+  await page.getByRole("button", { name: "Диктовать в браузере" }).click();
+  await expect(page.getByRole("status")).toContainText("Слушаю");
+  await emit(0, "промежуточный текст", false);
+  await expect(page.getByLabel("Предварительный текст")).toHaveText("промежуточный текст");
+  await expect(editor).toHaveValue("Черновик.");
+  await emit(0, "Первое предложение.", true);
+  await expect(editor).toHaveValue("Черновик. Первое предложение.");
+  await expect(page.getByLabel("Предварительный текст")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Пауза диктовки" }).click();
+  await expect(page.getByRole("status")).toContainText("Диктовка на паузе");
+  await page.getByRole("button", { name: "Продолжить диктовку" }).click();
+  await expect(page.getByRole("status")).toContainText("Слушаю");
+  await emit(0, "Запоздалый результат.", true);
+  await emit(1, "Второе предложение.", true);
+  await emit(1, "Повтор результата.", true);
+  await expect(editor).toHaveValue("Черновик. Первое предложение. Второе предложение.");
+  await page.getByRole("button", { name: "Остановить диктовку" }).click();
+  await expect(page.getByRole("status")).toContainText("Диктовка остановлена");
+});
+
 test("project dictation recovers from microphone errors and stays in its project draft", async ({
   page,
   request
@@ -599,6 +665,29 @@ test("records a synthetic meeting role, revocation and linked outcomes", async (
   await expect(decisions).toContainText("Пятница — срок сверки цены");
   const anchor = (await decisions.getByRole("link", { name: "Фрагмент 1" }).getAttribute("href"))!;
   await expect(page.locator(anchor)).toContainText("Сверить цену до пятницы");
+  const meetingId = anchor.replace(/^#/, "").replace(/-fragment-1$/, "");
+  let savedQuestions = 0;
+  await page.route(`**/api/v1/meetings/${meetingId}/events`, async (route) => {
+    if (route.request().postDataJSON().type !== "question") return route.fallback();
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    savedQuestions++;
+    await route.abort("connectionreset");
+  });
+  await meeting.getByLabel("Текст итога").fill("Какая версия сметы актуальна?");
+  await meeting.getByRole("button", { name: "Сохранить вопрос" }).click();
+  await expect(meeting.getByRole("alert")).toContainText("Ответ на действие потерян");
+  const questions = meeting.getByRole("list", { name: "Вопросы встречи" });
+  await expect(questions.getByRole("listitem")).toHaveCount(1);
+  await expect(questions.getByRole("link", { name: "Фрагмент 1" })).toHaveAttribute("href", anchor);
+  await meeting.getByRole("button", { name: "Обновить встречу" }).click();
+  await expect(questions).toContainText("Какая версия сметы актуальна?");
+  const minutes = await request.get(`/api/v1/meetings/${meetingId}/minutes`);
+  expect(await minutes.json()).toMatchObject({
+    questions: [{ kind: "question", text: "Какая версия сметы актуальна?" }]
+  });
+  expect(savedQuestions).toBe(1);
+  await meeting.getByLabel("Фрагмент для итога").selectOption("0");
   await meeting.getByLabel("Текст итога").fill("Запросить новую смету");
   await meeting.getByRole("button", { name: "Сохранить задачу встречи" }).click();
   await expect(meeting.getByRole("list", { name: "Задачи из встречи" })).toContainText(
@@ -688,6 +777,14 @@ test("recovers a voice Work response after disconnect and downloads the exact sa
   const download = await request.get(url!);
   expect(download.status()).toBe(200);
   expect(await download.text()).toContain("Живая модель не вызывалась");
+  const playback = result.getByRole("button", { name: "Озвучить результат Koswork" });
+  await playback.click();
+  await expect
+    .poll(() => page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).join(" ")))
+    .toContain("result.md");
+  await expect
+    .poll(() => page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).join(" ")))
+    .toContain("Живая модель не вызывалась");
   const saved = await request.get(path + "/" + id);
   expect(await saved.json()).toMatchObject({ status: "completed", request: { goal: corrected } });
   expect(writes).toBe(1);
@@ -769,6 +866,47 @@ test("imports an owner recording into a meeting once and hides import after revo
   await meeting.getByLabel("Расшифровывать", { exact: true }).click();
   await expect(meeting.getByLabel("Расшифровывать", { exact: true })).not.toBeChecked();
   await expect(meeting.getByText("Добавить готовую расшифровку", { exact: true })).toHaveCount(0);
+});
+
+test("dictates a Stars goal and launches one mission after explicit confirmation", async ({
+  page,
+  request
+}) => {
+  const response = await request.post("/api/v1/projects/empty", {
+    data: { title: "Тест голосового поручения Stars", client_project_id: crypto.randomUUID() }
+  });
+  expect(response.status()).toBe(201);
+  const { project } = (await response.json()) as { project: { id: string } };
+  const draft = "Сверить список условий и сохранить вывод.";
+  await speechFixture(page, 25, [draft]);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => new MediaStream() }
+    });
+  });
+  let creates = 0;
+  page.on("request", (req) => {
+    if (req.method() === "POST" && new URL(req.url()).pathname === "/api/v1/stars/missions")
+      creates++;
+  });
+  await page.goto("/stars");
+  await page.getByLabel("Проект команды").selectOption(project.id);
+  const editor = page.getByLabel("Поручение", { exact: true });
+  await editor.fill("");
+  await page.getByLabel("Голосовой ввод", { exact: true }).click();
+  await page.getByRole("button", { name: "Диктовать в браузере" }).click();
+  await expect(editor).toHaveValue(draft);
+  expect(creates).toBe(0);
+  const accepted = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === "/api/v1/stars/missions" && res.request().method() === "POST"
+  );
+  await page.getByRole("button", { name: "Начать миссию" }).click();
+  const created = await accepted;
+  expect(created.ok()).toBe(true);
+  expect(await created.json()).toMatchObject({ goal: draft, team_scope: project.id });
+  expect(creates).toBe(1);
 });
 
 test("keeps an unsupported navigation command local", async ({ page }) => {

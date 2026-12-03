@@ -287,6 +287,7 @@ test("shares a single Stars mission with project roles and fences revoked access
     await shared.reload();
     await expect(shared.getByText("Доступ · Редактор")).toBeVisible();
     expect((await participant.request.get(plan)).status()).toBe(404);
+    await expect(shared.getByLabel("Голосовая отмена", { exact: true })).toHaveCount(0);
     const offScope = await post<{ id: string }>(request, "/api/v1/stars/missions", {
       team_scope: mission.project,
       client_request_id: crypto.randomUUID(),
@@ -402,4 +403,55 @@ test("shares a single Stars mission with project roles and fences revoked access
   } finally {
     await participant.close();
   }
+});
+
+test("voice cancellation confirms the current Stars graph and stops it once", async ({
+  page,
+  request
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => new MediaStream() }
+    });
+    Reflect.set(
+      window,
+      "SpeechRecognition",
+      class {
+        onresult?: (event: unknown) => void;
+        start() {
+          const event = { resultIndex: 0, results: [[{ transcript: "стоп" }]] };
+          this.onresult?.(event);
+          this.onresult?.(event);
+        }
+      }
+    );
+  });
+  const mission = await missionFixture(request, true);
+  await bindTeam(page, request, mission);
+  const control = mission.path + "/execution/control";
+  let cancellations = 0;
+  page.on("request", (req) => {
+    if (req.method() === "POST" && new URL(req.url()).pathname === control) {
+      expect(req.postDataJSON()).toMatchObject({
+        action: "cancel",
+        expected_version: expect.any(Number)
+      });
+      cancellations++;
+    }
+  });
+  const execution = page.getByRole("region", { name: "Исполнение миссии" });
+  await expect(execution.getByRole("status")).toHaveText("Ожидает подтверждения запуска");
+  await execution.getByLabel("Голосовая отмена", { exact: true }).click();
+  const listen = execution.getByRole("button", { name: "Распознать команду" });
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await listen.click();
+  await expect(execution.getByText("Команда «стоп» распознана.")).toBeVisible();
+  expect(cancellations).toBe(0);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await listen.click();
+  await expect(execution.getByRole("status").filter({ hasText: /^Отменено$/u })).toBeVisible();
+  const saved = await request.get(mission.path);
+  expect(await saved.json()).toMatchObject({ runtime: { status: "cancelled" } });
+  expect(cancellations).toBe(1);
 });

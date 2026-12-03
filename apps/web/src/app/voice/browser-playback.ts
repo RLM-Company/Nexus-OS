@@ -5,7 +5,11 @@ type PlaybackEvents = {
   onFinish: (reason: "ended" | "stopped" | "error") => void;
 };
 
-let active: { utterance: SpeechSynthesisUtterance; events: PlaybackEvents } | null = null;
+let active: {
+  utterance: SpeechSynthesisUtterance;
+  current: SpeechSynthesisUtterance;
+  events: PlaybackEvents;
+} | null = null;
 
 export function stopBrowserSpeech(only?: SpeechSynthesisUtterance) {
   const previous = active;
@@ -15,9 +19,29 @@ export function stopBrowserSpeech(only?: SpeechSynthesisUtterance) {
   previous?.events.onFinish("stopped");
 }
 
+let recording: HTMLAudioElement | null = null;
+
+export function playRecordedVoice(audio: HTMLAudioElement) {
+  const previous = recording;
+  recording = audio;
+  if (previous !== audio) previous?.pause();
+  stopBrowserSpeech();
+}
+
+export function releaseRecordedVoice(audio: HTMLAudioElement) {
+  if (recording === audio) recording = null;
+}
+
+export function stopVoicePlayback() {
+  const previous = recording;
+  recording = null;
+  previous?.pause();
+  stopBrowserSpeech();
+}
+
 export function playBrowserSpeech(text: string, events: PlaybackEvents) {
   if (!window.speechSynthesis || !window.SpeechSynthesisUtterance || !text.trim()) return null;
-  stopBrowserSpeech();
+  stopVoicePlayback();
   const parts = text.trim().match(/[\s\S]{1,1400}(?:\s|$)|[\s\S]{1,1400}/gu) ?? [];
   const first = new SpeechSynthesisUtterance(parts[0]);
   const voice = preferredBrowserVoice();
@@ -29,32 +53,37 @@ export function playBrowserSpeech(text: string, events: PlaybackEvents) {
   } catch {
     // Voice playback is also available when browser storage is disabled.
   }
-  active = { utterance: first, events };
+  const playback = { utterance: first, current: first, events };
+  active = playback;
+  const isCurrent = (utterance: SpeechSynthesisUtterance) =>
+    active === playback && playback.current === utterance;
   const finish = (reason: "ended" | "error") => {
-    if (active?.utterance !== first) return;
     active = null;
     events.onFinish(reason);
   };
   const enqueue = (index: number, utterance: SpeechSynthesisUtterance): boolean => {
+    playback.current = utterance;
     utterance.lang = lang;
     if (voice) utterance.voice = voice;
     utterance.rate = rate;
     if (index === 0)
       utterance.onstart = () => {
-        if (active?.utterance === first) events.onStart?.();
+        if (isCurrent(utterance)) events.onStart?.();
       };
     utterance.onend = () => {
-      if (active?.utterance !== first) return;
+      if (!isCurrent(utterance)) return;
       const next = parts[index + 1];
       if (next === undefined) finish("ended");
       else enqueue(index + 1, new SpeechSynthesisUtterance(next));
     };
-    utterance.onerror = () => finish("error");
+    utterance.onerror = () => {
+      if (isCurrent(utterance)) finish("error");
+    };
     try {
       window.speechSynthesis.speak(utterance);
       return true;
     } catch {
-      finish("error");
+      if (isCurrent(utterance)) finish("error");
       return false;
     }
   };

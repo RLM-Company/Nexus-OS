@@ -25,7 +25,7 @@ export type MeetingTask = {
 };
 export type MeetingMinutesEntry = {
   at: string;
-  kind: "decision" | "task" | "note";
+  kind: "decision" | "question" | "task" | "note";
   text: string;
 };
 export type Meeting = {
@@ -53,6 +53,7 @@ export type MeetingEvent =
   | { type: "revoke"; participant_id: string; capability: MeetingCapability }
   | { type: "task"; participant_id: string; text: string; at: string }
   | { type: "decision"; text: string; at: string }
+  | { type: "question"; text: string; at: string }
   | { type: "end"; at: string };
 
 export function createMeeting(input: {
@@ -125,10 +126,15 @@ export function applyMeetingEvent(meeting: Meeting, event: MeetingEvent): Meetin
       ]
     };
   }
-  if (event.type === "decision") {
+  if (event.type === "decision" || event.type === "question") {
+    if (
+      event.type === "question" &&
+      meeting.transcript.filter(({ at }) => at === event.at).length !== 1
+    )
+      throw new MeetingError("INVALID_MEETING");
     return {
       ...meeting,
-      minutes: [...meeting.minutes, { at: event.at, kind: "decision", text: event.text }]
+      minutes: [...meeting.minutes, { at: event.at, kind: event.type, text: event.text }]
     };
   }
   if (event.type === "end") {
@@ -155,6 +161,7 @@ export type MeetingMinutes = {
   title: string;
   participants: Array<{ id: string; role: string; capabilities: MeetingCapability[] }>;
   decisions: MeetingMinutesEntry[];
+  questions: MeetingMinutesEntry[];
   tasks: MeetingTask[];
   digest: string;
 };
@@ -171,6 +178,7 @@ export function meetingMinutes(meeting: Meeting): MeetingMinutes {
       capabilities: [...participant.capabilities]
     })),
     decisions: meeting.minutes.filter((entry) => entry.kind === "decision"),
+    questions: meeting.minutes.filter((entry) => entry.kind === "question"),
     tasks: meeting.tasks,
     digest: createHash("sha256")
       .update(
