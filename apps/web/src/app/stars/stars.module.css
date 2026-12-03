@@ -66,3 +66,27 @@
   flex: 1;
   min-width: 12rem;
 }
+
+.workspaceMap {
+  margin-block: 1rem;
+}
+.workspaceMap > label {
+  display: grid;
+  gap: 0.3rem;
+  max-width: 24rem;
+  margin-bottom: 0.75rem;
+}
+.workspaceMap .map {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+.agent[aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.mapPages {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-block: 0.75rem;
+  flex-wrap: wrap;
+}

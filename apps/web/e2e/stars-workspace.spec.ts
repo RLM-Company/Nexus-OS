@@ -1,0 +1,231 @@
+import { createHash } from "node:crypto";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+
+async function post<T>(request: APIRequestContext, path: string, data: unknown): Promise<T> {
+  const response = await request.post(path, {
+    data,
+    headers: { "idempotency-key": crypto.randomUUID() }
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  return response.json() as Promise<T>;
+}
+
+async function missionFixture(request: APIRequestContext, active = false) {
+  const { project } = await post<{ project: { id: string } }>(
+    request,
+    active ? "/api/v1/projects" : "/api/v1/projects/empty",
+    active
+      ? { client_message_id: crypto.randomUUID(), initial_message: "Stars workspace" }
+      : { client_project_id: crypto.randomUUID(), title: "Stars workspace" }
+  );
+  const goal = "Проверить синтетический отчёт " + crypto.randomUUID();
+  const created = await post<{ id: string; version: number }>(request, "/api/v1/stars/missions", {
+    team_scope: project.id,
+    goal,
+    client_request_id: crypto.randomUUID()
+  });
+  const path = "/api/v1/stars/missions/" + created.id;
+  const brief = await post<{ version: number }>(request, path + "/events", {
+    type: "brief",
+    goal,
+    expected_version: created.version
+  });
+  const prepared = await post<{ version: number }>(request, path + "/events", {
+    type: "plan",
+    expected_version: brief.version,
+    agents: [
+      { id: "lead", role: "manager", task: "Собрать итог", context_scopes: [project.id] },
+      { id: "worker", role: "executor", task: "Проверить цены", context_scopes: [project.id] },
+      { id: "review", role: "executor", task: "Сверить строки", context_scopes: [project.id] }
+    ],
+    dependencies: { lead: ["worker", "review"] }
+  });
+  return { id: created.id, project: project.id, path, version: prepared.version };
+}
+
+test("reopens the selected participant and reconciles a committed message after a lost response", async ({
+  page,
+  request
+}) => {
+  const mission = await missionFixture(request);
+  await page.goto("/stars?mission=" + mission.id);
+  const map = page.getByRole("region", { name: "Карта команды" });
+  await map.getByRole("textbox", { name: "Поиск по карте" }).fill("Проверить цены");
+  await expect(map.getByRole("button")).toHaveCount(1);
+  const worker = map.getByRole("button", { name: /^worker\b/ });
+  await worker.focus();
+  await worker.press("Enter");
+  await expect(page).toHaveURL(/agent=worker/);
+  await expect(map.getByRole("region", { name: "Работа выбранного участника" })).toContainText(
+    "Проверить цены"
+  );
+  await page.reload();
+  await expect(worker).toHaveAttribute("aria-pressed", "true");
+  const input = page.getByRole("textbox", { name: "Сообщение участнику" });
+  await input.fill("Проверь цену по сохранённой таблице");
+  let suppressReceiptRead = false;
+  await page.route("**" + mission.path, async (route) => {
+    if (suppressReceiptRead) await route.abort("connectionreset");
+    else await route.continue();
+  });
+
+  await page.route(
+    "**" + mission.path + "/events",
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      suppressReceiptRead = true;
+      await route.abort("connectionreset");
+    },
+    { times: 1 }
+  );
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect(page.getByText("Подтверждение потеряно.", { exact: false })).toBeVisible();
+  await expect(input).toHaveValue("Проверь цену по сохранённой таблице");
+  suppressReceiptRead = false;
+  await expect(input).toHaveValue("");
+  await page.reload();
+  const history = page.getByRole("list", { name: "История сообщений команды" });
+  await expect(history.getByRole("listitem")).toHaveText([
+    "lead → worker: Проверь цену по сохранённой таблице"
+  ]);
+  await input.fill("Черновик первого окна");
+  await page.route(
+    "**" + mission.path + "/events",
+    async (route) => {
+      const proposed = route.request().postDataJSON() as { expected_version: number };
+      await post(request, mission.path + "/events", {
+        type: "message",
+        from: "lead",
+        to: "review",
+        text: "Запись из второго окна",
+        expected_version: proposed.expected_version
+      });
+      const stale = await route.fetch();
+      expect(stale.status()).toBe(409);
+      await route.fulfill({ response: stale });
+    },
+    { times: 1 }
+  );
+  const send = page.getByRole("button", { name: "Отправить", exact: true });
+  await send.click();
+  await expect(page.getByText("Миссия изменилась или действие отклонено.")).toBeVisible();
+  await expect(input).toHaveValue("Черновик первого окна");
+  await expect(history.getByText("Запись из второго окна")).toBeVisible();
+  await send.click();
+  await expect(history.getByText("Черновик первого окна")).toBeVisible();
+  const foreign = { "x-kosmora-e2e-chat-owner": "b" };
+  expect((await request.get(mission.path, { headers: foreign })).status()).toBe(404);
+  expect(
+    (
+      await request.post(mission.path + "/events", {
+        headers: foreign,
+        data: { type: "pause", expected_version: mission.version + 1 }
+      })
+    ).status()
+  ).toBe(404);
+});
+
+test("shows the live WorkDAG map and downloads the verified selected step after reload", async ({
+  page,
+  request
+}) => {
+  const mission = await missionFixture(request, true);
+  const root = "/api/v1/projects/" + mission.project;
+  expect(
+    (
+      await request.put(root + "/autonomy-profile", {
+        data: { expected_version: 1, base_level: "A2", overrides: [] }
+      })
+    ).ok()
+  ).toBe(true);
+  const studio = root + "/agent-studio";
+  const role = await post<{ function_id: string }>(request, studio + "/functions", {
+    name: "Проверка",
+    description: "Проверка тестового отчёта",
+    result_contract: "Текстовый отчёт"
+  });
+  const pattern = await post<{ pattern_id: string }>(request, studio + "/patterns", {
+    name: "Сверка",
+    description: "Прозрачная сверка",
+    instructions: "Проверить тестовые данные",
+    allowed_function_ids: [role.function_id],
+    known_limitations: [],
+    test_status: "untested"
+  });
+  for (const task of ["Подготовь итог", "Проверь цены", "Сверь строки"]) {
+    await post(request, studio + "/blueprints", {
+      function_ref: { id: role.function_id, version: 1 },
+      behavior_pattern_ref: { id: pattern.pattern_id, version: 1 },
+      model_profile_ref: { id: "cosmora-mars", version: 1 },
+      grant: {
+        capability_ids: [],
+        tool_ids: [],
+        data_scope_ids: [],
+        object_ids: [],
+        budget: { currency: "USD", money_minor: 0, tokens: 10000, operations: 0 },
+        delegation_depth: 0,
+        valid_until: new Date(Date.now() + 600000).toISOString()
+      },
+      memory_scope: { read_mode: "task", source_ids: [], write_back: "result_only" },
+      task_contract: task,
+      start_condition: "После подтверждения",
+      close_conditions: ["Сохранён файл"]
+    });
+  }
+  await page.goto("/stars?mission=" + mission.id);
+  await page.getByRole("button", { name: "Подготовить состав Agent Studio" }).click();
+  await page.getByLabel("Менеджер команды").selectOption({ label: "Подготовь итог" });
+  await page.getByRole("button", { name: "Подтвердить состав и подготовить план" }).click();
+  const map = page.getByRole("region", { name: "Карта команды" });
+  const manager = map.getByRole("button", { name: /^Менеджер ·/ });
+  await manager.click();
+  const detail = map.getByRole("region", { name: "Работа выбранного участника" });
+  await expect(detail).toContainText("Зависимости");
+  const linked = (await (await request.get(mission.path)).json()) as {
+    execution: { graph_id: string; manager_node_id: string };
+    runtime: { version: number };
+  };
+  const graph = root + "/work-dags/" + linked.execution.graph_id;
+  const execution = page.getByRole("region", { name: "Исполнение миссии" });
+  page.once("dialog", (dialog) => void dialog.accept());
+  await execution.getByRole("button", { name: "Приостановить миссию" }).click();
+  await expect(execution.getByRole("status")).toHaveText("На паузе");
+  await page.reload();
+  await expect(manager).toHaveAttribute("aria-pressed", "true");
+  await expect(execution.getByRole("status")).toHaveText("На паузе");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await execution.getByRole("button", { name: "Продолжить миссию" }).click();
+  await expect(execution.getByRole("status")).toHaveText("Ожидает подтверждения запуска");
+  await page.route(
+    "**" + graph + "/control",
+    async (route) => {
+      const admitted = await route.fetch();
+      expect(admitted.ok()).toBe(true);
+      await route.abort("connectionreset");
+    },
+    { times: 1 }
+  );
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Запустить план команды" }).click();
+  const link = detail.getByRole("link", { name: "Скачать файлы выбранного шага" });
+  await expect(link).toBeVisible({ timeout: 18000 });
+  await page.reload();
+  await expect(manager).toHaveAttribute("aria-pressed", "true");
+  await expect(detail.getByRole("list", { name: "Версии файлов результата" })).toBeVisible();
+  const sources = detail.getByRole("list", { name: "Источники попытки" }).getByRole("listitem");
+  await expect(sources).toHaveCount(2);
+  for (const source of await sources.all()) {
+    await expect(source).toContainText(/версия \d+ · [0-9a-f]{64}/);
+  }
+  const download = await request.get((await link.getAttribute("href"))!);
+  expect(download.ok()).toBe(true);
+  expect((await download.body()).subarray(0, 4)).toEqual(Buffer.from([80, 75, 3, 4]));
+  const results = (await (await request.get(graph + "/results")).json()) as {
+    files: { node_id: string; content: string; sha256: string }[];
+  };
+  const files = results.files.filter(({ node_id }) => node_id === linked.execution.manager_node_id);
+  expect(files.length).toBeGreaterThan(0);
+  for (const file of files)
+    expect(createHash("sha256").update(file.content).digest("hex")).toBe(file.sha256);
+});

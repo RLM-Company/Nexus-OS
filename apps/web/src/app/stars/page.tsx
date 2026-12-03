@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { startVisibleReadPolling } from "../visible-read-poller";
 import { acceptsStarsProgress } from "../task-runtime-evidence";
 import styles from "./stars.module.css";
 import { StarsExecution, type MissionExecution } from "./stars-execution";
+import { StarsMap, starsStatus } from "./stars-map";
 import { StarsOrgPanel } from "./stars-org-panel";
 import { VoiceComposer } from "../voice/voice-composer";
 import { readMeetingStarsDraft, type MeetingStarsDraft } from "../voice/meeting-stars-handoff";
+
+type Project = { id: string; title: string; status: string };
 
 type MissionAgent = {
   id: string;
@@ -32,6 +35,15 @@ type Mission = MissionExecution & {
   question: string | null;
 };
 
+class StarsRequestError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
 const POST = async <T,>(url: string, body: unknown): Promise<T> => {
   const response = await fetch(url, {
     method: "POST",
@@ -40,21 +52,58 @@ const POST = async <T,>(url: string, body: unknown): Promise<T> => {
   });
   if (!response.ok) {
     const detail = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(detail?.error ?? "REQUEST_FAILED");
+    throw new StarsRequestError(response.status, detail?.error ?? "REQUEST_FAILED");
   }
   return response.json() as Promise<T>;
 };
 
 const defaultGoal = "Сравнить предложения поставщиков";
+const lostMessageReceipt = "Подтверждение потеряно. Проверьте доставку перед следующей отправкой.";
+const unconfirmedMessageReceipt = "Доставка ещё не подтверждена. Проверьте историю миссии.";
+
+type UnconfirmedMessage = {
+  mission: string;
+  version: number;
+  from: string;
+  to: string;
+  text: string;
+};
+
+function hasMessage(mission: Mission | null, message: UnconfirmedMessage) {
+  return (
+    mission?.id === message.mission &&
+    mission.messages.some(
+      (entry) =>
+        entry.id === `m-${message.version + 1}` &&
+        entry.from === message.from &&
+        entry.to === message.to &&
+        entry.text === message.text
+    )
+  );
+}
+
+function acceptsMissionUpdate(current: Mission, incoming: Mission) {
+  const observation = ({ id, version, execution_status }: Mission) => ({
+    id,
+    version,
+    ...(execution_status ? { execution: { graph_id: execution_status.graph_id } } : {}),
+    runtime: execution_status?.version == null ? null : { version: execution_status.version }
+  });
+  return acceptsStarsProgress(observation(current), observation(incoming));
+}
 
 export default function StarsPage() {
   const [mission, setMission] = useState<Mission | null>(null);
   const [scope, setScope] = useState("");
-  const [projects, setProjects] = useState<{ id: string; title: string }[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [creating, setCreating] = useState(false);
   const [goal, setGoal] = useState(defaultGoal);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ mission: string; agent: string } | null>(null);
+  const selected = selection?.mission === mission?.id ? (selection?.agent ?? null) : null;
+  const [sending, setSending] = useState(false);
+  const mutation = useRef(false);
+  const unknownMessage = useRef<UnconfirmedMessage | null>(null);
   const [address, setAddress] = useState("");
   const [replacement, setReplacement] = useState("");
   const [readIssue, setReadIssue] = useState("");
@@ -68,7 +117,7 @@ export default function StarsPage() {
     void fetch("/api/v1/projects", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) return;
-        const data = (await response.json()) as { items?: { id: string; title: string }[] };
+        const data = (await response.json()) as { items?: Project[] };
         if (controller.signal.aborted) return;
         setProjects(data.items ?? []);
         if (!draft || !data.items?.some(({ id }) => id === draft.projectId)) return;
@@ -96,7 +145,10 @@ export default function StarsPage() {
         if (draft && !controller.signal.aborted)
           setMeetingDraft("Сохранённое поручение встречи недоступно.");
       });
-    const chosen = new URLSearchParams(window.location.search).get("mission");
+    const params = new URLSearchParams(window.location.search);
+    const chosen = params.get("mission");
+    const agent = params.get("agent");
+    if (chosen && agent) setSelection({ mission: chosen, agent });
     const path = "/api/v1/stars/missions" + (chosen ? "/" + encodeURIComponent(chosen) : "");
     void fetch(path, { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
@@ -118,10 +170,11 @@ export default function StarsPage() {
     const url = new URL(window.location.href);
     if (url.searchParams.get("mission") === selectedId) return;
     url.searchParams.set("mission", selectedId);
+    url.searchParams.delete("agent");
     window.history.replaceState(window.history.state, "", url);
   }, [selectedId]);
 
-  const missionId = mission?.execution ? mission.id : null;
+  const missionId = mission?.id;
   useEffect(() => {
     if (!missionId) return;
     return startVisibleReadPolling(
@@ -141,7 +194,7 @@ export default function StarsPage() {
         if (signal.aborted) return;
         if (fresh.id !== missionId) throw new Error("MISSION_READ_MISMATCH");
         setMission((current) =>
-          current && acceptsStarsProgress(current, fresh) ? fresh : current
+          current && acceptsMissionUpdate(current, fresh) ? fresh : current
         );
         setReadIssue("");
       },
@@ -153,13 +206,29 @@ export default function StarsPage() {
     );
   }, [missionId]);
 
-  const edges = useMemo(
-    () =>
-      Object.entries(mission?.dependencies ?? {}).flatMap(([to, deps]) =>
-        deps.map((from) => ({ from, to }))
-      ),
-    [mission]
-  );
+  useEffect(() => {
+    const unconfirmed = unknownMessage.current;
+    if (!unconfirmed || !hasMessage(mission, unconfirmed)) return;
+    unknownMessage.current = null;
+    if (selected === unconfirmed.to)
+      setAddress((current) => (current.trim() === unconfirmed.text ? "" : current));
+    setError((current) =>
+      current === lostMessageReceipt || current === unconfirmedMessageReceipt ? "" : current
+    );
+  }, [mission, selected, sending]);
+
+  const selectAgent = (id: string) => {
+    if (!mission || (mutation.current && selected !== id)) return;
+    setSelection({ mission: mission.id, agent: id });
+    if (selected !== id) {
+      setAddress("");
+      setReplacement("");
+    }
+    const url = new URL(location.href);
+    url.searchParams.set("mission", mission.id);
+    url.searchParams.set("agent", id);
+    window.history.replaceState(window.history.state, "", url);
+  };
 
   const start = async () => {
     if (!scope || creating || !goal.trim()) return;
@@ -211,26 +280,94 @@ export default function StarsPage() {
     }
   };
 
+  const readMission = async (id: string) => {
+    const response = await fetch(`/api/v1/stars/missions/${encodeURIComponent(id)}`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) return null;
+    const fresh = (await response.json()) as Mission;
+    if (fresh.id !== id) return null;
+    setMission((current) => (current && acceptsMissionUpdate(current, fresh) ? fresh : current));
+    return fresh;
+  };
+
   const event = async (body: Record<string, unknown>) => {
-    if (!mission) return;
+    if (!mission || mutation.current) return false;
+    mutation.current = true;
+    setSending(true);
     setError("");
     try {
-      setMission(
-        await POST<Mission>(`/api/v1/stars/missions/${mission.id}/events`, {
+      const updated = await POST<Mission>(
+        `/api/v1/stars/missions/${encodeURIComponent(mission.id)}/events`,
+        {
           ...body,
           expected_version: mission.version
-        })
+        }
       );
+      if (updated.id !== mission.id || updated.version <= mission.version)
+        throw new StarsRequestError(409, "Не удалось подтвердить изменение.");
+      setMission((current) =>
+        current && acceptsMissionUpdate(current, updated) ? updated : current
+      );
+      return true;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Событие отклонено");
+      const fresh = await readMission(mission.id).catch(() => null);
+      if (
+        body.type === "message" &&
+        (!(cause instanceof StarsRequestError) || cause.status >= 500)
+      ) {
+        const { from, to, text } = body as { from: string; to: string; text: string };
+        const message = { mission: mission.id, version: mission.version, from, to, text };
+        if (hasMessage(fresh, message)) return true;
+        unknownMessage.current = message;
+        setError(lostMessageReceipt);
+      } else {
+        setError(
+          cause instanceof StarsRequestError && cause.status === 409
+            ? "Миссия изменилась или действие отклонено. Сверьте текущее состояние."
+            : "Не удалось сохранить изменение."
+        );
+      }
+      return false;
+    } finally {
+      mutation.current = false;
+      setSending(false);
     }
   };
 
   const sendAddress = async () => {
-    if (!selected || !address.trim()) return;
-    await event({ type: "message", from: "manager", to: selected, text: address.trim() });
-    setAddress("");
+    const agent = mission?.agents.find(({ id }) => id === selected);
+    const manager = mission?.agents.find(
+      ({ role, status }) => role === "manager" && status !== "replaced"
+    );
+    if (!mission || !agent || !manager || !address.trim() || mutation.current) return;
+    const uncertain = unknownMessage.current;
+    if (uncertain?.mission === mission.id) {
+      mutation.current = true;
+      setSending(true);
+      try {
+        const fresh = await readMission(mission.id).catch(() => null);
+        const delivered = hasMessage(fresh, uncertain);
+        if (!fresh || (!delivered && fresh.version <= uncertain.version)) {
+          setError(unconfirmedMessageReceipt);
+          return;
+        }
+        unknownMessage.current = null;
+        if (delivered && selected === uncertain.to && address.trim() === uncertain.text)
+          setAddress("");
+        setError(delivered ? "" : "Миссия обновилась. Проверьте черновик и повторите отправку.");
+      } finally {
+        mutation.current = false;
+        setSending(false);
+      }
+      return;
+    }
+    if (await event({ type: "message", from: manager.id, to: agent.id, text: address.trim() }))
+      setAddress("");
   };
+
+  const selectedAgent = mission?.agents.find((agent) => agent.id === selected);
 
   return (
     <main className={styles.page} aria-label="Stars — команда агентов">
@@ -285,46 +422,43 @@ export default function StarsPage() {
         <>
           <section className={styles.summary}>
             <strong>{mission.goal}</strong>
-            <span>
-              стадия:{" "}
-              {mission.execution ? (mission.runtime?.status ?? "недоступно") : mission.stage}
-            </span>
+            <span>стадия: {starsStatus(mission.execution_status?.status ?? mission.stage)}</span>
             <span>версия: {mission.version}</span>
           </section>
           <StarsOrgPanel scope={mission?.team_scope ?? scope} />
           <StarsExecution
             key={mission.id}
             mission={mission}
+            projectDraft={projects.some(
+              ({ id, status }) => id === mission.team_scope && status === "DRAFT"
+            )}
+            selected={selected}
+            onSelect={selectAgent}
             onBound={(bound) => {
               setMission((current) =>
-                current && acceptsStarsProgress(current, bound) ? bound : current
+                current && acceptsMissionUpdate(current, bound) ? bound : current
               );
             }}
           />
-          {!mission.execution && (
+          {!mission.execution_status && (
             <>
-              <section aria-label="Карта команды" className={styles.map}>
-                {mission.agents.map((agent) => (
-                  <button
-                    key={agent.id}
-                    type="button"
-                    className={styles.agent}
-                    data-role={agent.role}
-                    data-status={agent.status}
-                    onClick={() => setSelected(agent.id)}
-                  >
-                    <strong>{agent.id}</strong>
-                    <span>{agent.role}</span>
-                    <small>{agent.status}</small>
-                    <span>{agent.task}</span>
-                    {agent.replaced_by && <small>замена: {agent.replaced_by}</small>}
-                    {agent.handoff && <small>передано: {agent.handoff}</small>}
-                  </button>
-                ))}
-              </section>
-              <p className={styles.edges}>
-                Связи: {edges.length ? edges.map((e) => `${e.from} → ${e.to}`).join(", ") : "нет"}
-              </p>
+              <StarsMap
+                key={mission.id}
+                agents={mission.agents.map((agent) => ({
+                  ...agent,
+                  title: agent.id,
+                  detail: agent.task
+                }))}
+                dependencies={mission.dependencies}
+                selected={selected}
+                onSelect={selectAgent}
+              >
+                {selectedAgent?.context_scopes.length ? (
+                  <p>Области контекста в плане · {selectedAgent.context_scopes.join(", ")}</p>
+                ) : null}
+                {selectedAgent?.replaced_by && <p>Замена · {selectedAgent.replaced_by}</p>}
+                {selectedAgent?.handoff && <p>Переданное поручение · {selectedAgent.handoff}</p>}
+              </StarsMap>
               <section className={styles.work}>
                 <h2>Текущая работа</h2>
                 <ul>
@@ -346,15 +480,22 @@ export default function StarsPage() {
                   </ul>
                 )}
               </section>
-              {selected && (
+              {selectedAgent && (
                 <section className={styles.address}>
-                  <h2>Обращение к {selected}</h2>
+                  <h2>Обращение к {selectedAgent.id}</h2>
                   <input
+                    aria-label="Сообщение участнику"
+                    maxLength={4000}
+                    disabled={sending}
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
                     placeholder="Новое указание агенту"
                   />
-                  <button type="button" onClick={() => void sendAddress()}>
+                  <button
+                    type="button"
+                    disabled={sending || !address.trim() || selectedAgent.status === "replaced"}
+                    onClick={() => void sendAddress()}
+                  >
                     Отправить
                   </button>
                   <button type="button" onClick={() => void event({ type: "pause" })}>
