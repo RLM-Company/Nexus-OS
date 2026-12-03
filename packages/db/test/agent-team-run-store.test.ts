@@ -8,6 +8,7 @@ import {
   AgentTeamRunStore,
   AgentTeamRunValidationError,
   AgentTeamStore,
+  WorkDagStore,
   openDatabase,
   PatternLibraryStore,
   runMigrations,
@@ -154,6 +155,93 @@ const artifact = (workId: string, published: boolean): WorkArtifactVersion => ({
 });
 
 describe("AgentTeamRunStore", () => {
+  it("binds two missions with one confirmed roster to different Work graphs and instance sets", async () => {
+    const database = openDatabase(":memory:");
+    try {
+      await runMigrations(database);
+      const env = prepareEnvironment(database, 3);
+      const plan = env.teams.plan(env.owner, env.projectId);
+      const ids = plan.items.map(({ instance_id }) => instance_id);
+      const { composition_id: composition } = env.teams.confirm(env.owner, env.projectId, ids);
+      const dag = new WorkDagStore(database.sqlite);
+      const nodesOf = (id: string, owner: string) =>
+        (dag.get(id, owner)?.nodes ?? []).map(({ id: nodeId, status }) => ({
+          id: nodeId,
+          status,
+          workId: null
+        }));
+      const graph: AgentTeamRunGraphPort = {
+        createOrGet(input) {
+          const created = dag.create(input.projectId, input.ownerId, input.actorId, {
+            title: input.title ?? "Team",
+            client_request_id: input.runKey ?? "team:" + input.compositionId,
+            nodes: input.parts.map(({ nodeId, title, goal, dependsOn }) => ({
+              id: nodeId,
+              title,
+              goal,
+              depends_on: dependsOn ?? []
+            }))
+          });
+          return { graphId: created.id, nodes: nodesOf(created.id, input.ownerId) };
+        },
+        nodesOf
+      };
+      const runs = new AgentTeamRunStore(database.sqlite, {
+        now: () => START,
+        instances: env.instances,
+        graph
+      });
+      const input = { runKey: "stars:first", goal: "First mission", managerInstance: ids[0]! };
+      const first = runs.activate(env.owner, env.projectId, composition, input);
+      const second = runs.activate(env.owner, env.projectId, composition, {
+        ...input,
+        runKey: "stars:second",
+        goal: "Second mission"
+      });
+      expect(second.graph_id).not.toBe(first.graph_id);
+      expect(first.parts).toHaveLength(3);
+      expect(second.parts).toHaveLength(3);
+      expect(
+        second.parts.some((part) => first.parts.some((old) => old.instance_id === part.instance_id))
+      ).toBe(false);
+      expect(runs.activate(env.owner, env.projectId, composition, input)).toEqual(first);
+      const firstGraph = dag.get(first.graph_id, env.owner.owner_id)!;
+      expect(
+        firstGraph.nodes.find((node) => node.id === first.manager_node_id)?.depends_on
+      ).toHaveLength(2);
+      const worker = firstGraph.nodes.find((node) => !node.depends_on.length)!;
+      const firstWorker = first.parts.find((part) => part.node_id === worker.id)!;
+      worker.status = "failed";
+      dag.save(firstGraph, "Fixture worker failed");
+      const replacement = runs.replaceFailedPart(
+        env.owner,
+        env.projectId,
+        composition,
+        first.graph_id,
+        worker.id,
+        firstWorker.instance_id
+      );
+      expect(replacement.instance_id).not.toBe(firstWorker.instance_id);
+      expect(
+        runs.parts(env.owner, env.projectId, composition, first.graph_id).parts
+      ).toContainEqual(
+        expect.objectContaining({
+          instance_id: replacement.instance_id,
+          node_id: worker.id,
+          status: "failed"
+        })
+      );
+      expect(runs.parts(env.owner, env.projectId, composition, second.graph_id).parts).toEqual(
+        second.parts
+      );
+      expect(
+        runs.parts(identity("foreign-owner"), env.projectId, composition, first.graph_id).parts
+      ).toEqual([]);
+    } finally {
+      database.close();
+    }
+  });
+
   it("activates a confirmed composition into one part node per blueprint and is idempotent", async () => {
     const database = openDatabase(":memory:");
     try {

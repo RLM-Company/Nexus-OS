@@ -338,7 +338,16 @@ it("binds a Stars mission to a confirmed team and delivers the verified runtime 
     expect((await post<RunFixture>(url + "/execution", body)).execution).toEqual(bound.execution);
     expect(f.dag.list(pid, owner)).toHaveLength(1);
     const other = await newMission("other");
-    await post(other.url + "/execution", { ...body, expected_version: other.state.version }, 409);
+    const independent = await post<RunFixture>(other.url + "/execution", {
+      ...body,
+      expected_version: other.state.version
+    });
+    expect(independent.execution.graph_id).not.toBe(bound.execution.graph_id);
+    expect(
+      independent.runtime.nodes.some((node) =>
+        bound.runtime.nodes.some((original) => original.instance_id === node.instance_id)
+      )
+    ).toBe(false);
     await post(
       url + "/events",
       {
@@ -417,6 +426,7 @@ it("binds a Stars mission to a confirmed team and delivers the verified runtime 
       JSON.stringify(call).includes("published_bytes_readback")
     );
     expect(reads.length).toBeGreaterThan(0);
+    expect((await app.inject(other.url)).json<RunFixture>().runtime).toEqual(independent.runtime);
     const saved = (await app.inject(url)).json<RunFixture>();
     expect(saved.execution).toEqual(bound.execution);
     expect(

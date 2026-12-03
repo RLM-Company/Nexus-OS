@@ -11,7 +11,7 @@ export type StoredStarsOrg = {
     manager_id: string | null;
     responsibility_zones: string[];
     project_ids: string[];
-    status: "active" | "removed";
+    status: "active" | "paused" | "removed";
     effective_from: string;
   }>;
   checksum: string;

@@ -96,7 +96,7 @@ export class AgentTeamRunStore {
     projectId: string,
     compositionId: string,
     mission?: { runKey: string; goal: string; managerInstance: string }
-  ): ActivateAgentTeamResponse {
+  ): ActivateAgentTeamResponse & { manager_node_id?: string } {
     if (!/^[0-9a-f]{64}$/.test(compositionId)) {
       throw new AgentTeamRunValidationError("Invalid team composition id");
     }
@@ -122,26 +122,27 @@ export class AgentTeamRunStore {
     if (roster.length === 0 || roster.length > 32 || new Set(roster).size !== roster.length) {
       throw new AgentTeamRunValidationError("Recorded composition roster is invalid");
     }
-    // A repeat activation resolves entirely from the recorded lifecycle rows:
-    // the graph is never re-created and the same graph_id is returned. The
-    // graph port is idempotent too, but the store does not rely on that alone.
-    const existing = this.#sqlite
-      .prepare(
-        `SELECT graph_id FROM agent_team_parts
-         WHERE owner_id = ? AND project_id = ? AND composition_id = ? LIMIT 1`
-      )
-      .get(identity.owner_id, projectId, compositionId) as { graph_id: string } | undefined;
-    if (existing) {
-      const nodes = this.#graph.nodesOf(
-        existing.graph_id,
-        identity.owner_id,
-        projectId,
-        mission?.runKey
+    const managerInstance =
+      mission && this.#instances.getInstance(identity, projectId, mission.managerInstance);
+    if (
+      mission &&
+      (!managerInstance ||
+        managerInstance.parent_instance_id !== null ||
+        !roster.includes(rosterLine(managerInstance.blueprint)) ||
+        roster.length < 3)
+    )
+      throw new AgentTeamRunValidationError(
+        "Select one manager and at least two workers from this composition"
       );
+    const managerNodeId = managerInstance ? nodeIdFor(rosterLine(managerInstance.blueprint)) : null;
+    const existing = this.#existingGraph(identity, projectId, compositionId, mission?.runKey);
+    if (existing) {
+      const nodes = this.#graph.nodesOf(existing, identity.owner_id, projectId, mission?.runKey);
       return {
         composition_id: compositionId,
-        graph_id: existing.graph_id,
-        parts: this.#parts(identity, projectId, compositionId, nodes),
+        graph_id: existing,
+        ...(managerNodeId ? { manager_node_id: managerNodeId } : {}),
+        parts: this.#parts(identity, projectId, compositionId, existing, nodes),
         execution_status: "awaiting_owner_run"
       };
     }
@@ -175,22 +176,18 @@ export class AgentTeamRunStore {
       return { ...part, nodeId: nodeIdFor(line), line };
     });
 
-    const manager = mission && parts.find((part) => part.instanceId === mission.managerInstance);
-    if (mission && (!manager || parts.length !== 3)) {
-      throw new AgentTeamRunValidationError(
-        "Select one manager and two workers from this composition"
-      );
-    }
     const nodes = parts.map((part) => ({
       instanceId: part.instanceId,
       nodeId: part.nodeId,
       title: mission
-        ? (part === manager ? "Менеджер" : "Исполнитель") + " · " + part.line
+        ? (part.nodeId === managerNodeId ? "Менеджер" : "Исполнитель") + " · " + part.line
         : `Part ${part.line}`,
       goal: mission ? `${mission.goal}\n\nЗадача участника: ${part.goal}` : part.goal,
-      ...(part === manager
+      ...(part.nodeId === managerNodeId
         ? {
-            dependsOn: parts.filter((worker) => worker !== manager).map((worker) => worker.nodeId),
+            dependsOn: parts
+              .filter((worker) => worker.nodeId !== managerNodeId)
+              .map((worker) => worker.nodeId),
             requiresCritic: true as const
           }
         : {})
@@ -208,29 +205,57 @@ export class AgentTeamRunStore {
       ...(mission ? { runKey: mission.runKey, title: mission.goal.slice(0, 120) } : {}),
       parts: nodes
     });
-    for (const part of parts) {
-      this.#sqlite
-        .prepare(
-          `INSERT OR IGNORE INTO agent_team_parts
+    this.#sqlite.exec("SAVEPOINT activate_team_parts");
+    try {
+      // The DAG is committed by Work before this transaction. A crash in between
+      // is replayed with the same run key. The part roster commits as a unit.
+      const current = this.#parts(identity, projectId, compositionId, created.graphId, []);
+      if (!current.length) {
+        const insert = this.#sqlite.prepare(
+          `INSERT INTO agent_team_parts
             (owner_id, project_id, composition_id, graph_id, instance_id, node_id,
              status, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`
-        )
-        .run(
-          identity.owner_id,
-          projectId,
-          compositionId,
-          created.graphId,
-          part.instanceId,
-          part.nodeId,
-          timestamp,
-          timestamp
         );
+        for (const part of parts) {
+          const instance = this.#instances.getInstance(identity, projectId, part.instanceId)!;
+          const instanceId =
+            mission ||
+            this.#sqlite
+              .prepare(
+                "SELECT 1 FROM agent_team_parts WHERE owner_id=? AND project_id=? AND composition_id=? AND instance_id=?"
+              )
+              .get(identity.owner_id, projectId, compositionId, part.instanceId)
+              ? this.#instances.proposeRoot(identity, {
+                  project_id: projectId,
+                  blueprint_ref: {
+                    id: instance.blueprint.blueprint_id,
+                    version: instance.blueprint.version
+                  }
+                }).instance_id
+              : part.instanceId;
+          insert.run(
+            identity.owner_id,
+            projectId,
+            compositionId,
+            created.graphId,
+            instanceId,
+            part.nodeId,
+            timestamp,
+            timestamp
+          );
+        }
+      }
+      this.#sqlite.exec("RELEASE activate_team_parts");
+    } catch (error) {
+      this.#sqlite.exec("ROLLBACK TO activate_team_parts; RELEASE activate_team_parts");
+      throw error;
     }
     return {
       composition_id: compositionId,
       graph_id: created.graphId,
-      parts: this.#parts(identity, projectId, compositionId, created.nodes),
+      ...(managerNodeId ? { manager_node_id: managerNodeId } : {}),
+      parts: this.#parts(identity, projectId, compositionId, created.graphId, created.nodes),
       execution_status: "awaiting_owner_run"
     };
   }
@@ -286,21 +311,39 @@ export class AgentTeamRunStore {
     }
   }
 
+  #existingGraph(
+    identity: AgentInstanceIdentity,
+    projectId: string,
+    compositionId: string,
+    runKey?: string
+  ): string | undefined {
+    const row = this.#sqlite
+      .prepare(
+        `SELECT p.graph_id FROM agent_team_parts p
+       LEFT JOIN work_dags d ON d.id=p.graph_id AND d.owner_id=p.owner_id AND d.project_id=p.project_id
+       WHERE p.owner_id=? AND p.project_id=? AND p.composition_id=?
+         AND (d.client_request_id=? OR (d.id IS NULL AND ?=1))
+       LIMIT 1`
+      )
+      .get(
+        identity.owner_id,
+        projectId,
+        compositionId,
+        runKey ?? `team:${compositionId}`,
+        runKey ? 0 : 1
+      ) as { graph_id: string } | undefined;
+    return row?.graph_id;
+  }
+
   parts(
     identity: AgentInstanceIdentity,
     projectId: string,
-    compositionId: string
+    compositionId: string,
+    graphId = this.#existingGraph(identity, projectId, compositionId)
   ): AgentTeamPartsResponse {
-    const graphId = this.#sqlite
-      .prepare(
-        `SELECT graph_id FROM agent_team_parts
-         WHERE owner_id = ? AND project_id = ? AND composition_id = ? LIMIT 1`
-      )
-      .get(identity.owner_id, projectId, compositionId) as { graph_id: string } | undefined;
-    const nodes = graphId
-      ? this.#graph.nodesOf(graphId.graph_id, identity.owner_id, projectId)
-      : [];
-    return { parts: this.#parts(identity, projectId, compositionId, nodes) };
+    if (!graphId) return { parts: [] };
+    const nodes = this.#graph.nodesOf(graphId, identity.owner_id, projectId);
+    return { parts: this.#parts(identity, projectId, compositionId, graphId, nodes) };
   }
 
   // Status and artifact counts come from the DAG nodes' bound child Work and
@@ -310,14 +353,15 @@ export class AgentTeamRunStore {
     identity: AgentInstanceIdentity,
     projectId: string,
     compositionId: string,
+    graphId: string,
     nodes: TeamGraphNode[]
   ): AgentTeamPart[] {
     const rows = this.#sqlite
       .prepare(
         `SELECT instance_id, node_id, updated_at FROM agent_team_parts
-         WHERE owner_id = ? AND project_id = ? AND composition_id = ? ORDER BY node_id`
+         WHERE owner_id = ? AND project_id = ? AND composition_id = ? AND graph_id = ? ORDER BY node_id`
       )
-      .all(identity.owner_id, projectId, compositionId) as Array<{
+      .all(identity.owner_id, projectId, compositionId, graphId) as Array<{
       instance_id: string;
       node_id: string;
       updated_at: string;

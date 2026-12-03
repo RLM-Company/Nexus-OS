@@ -1069,6 +1069,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       chats: dependencies.generalChatStore,
       projects: dependencies.projectStore,
       ...(dependencies.managerWorkStore ? { works: dependencies.managerWorkStore } : {}),
+      ...(dependencies.starsMissionStore ? { stars: dependencies.starsMissionStore } : {}),
       identityFor
     });
   if (

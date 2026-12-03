@@ -110,6 +110,20 @@ describe("Stars org hierarchy", () => {
     expect(() => changeStarsOrg(second, 1, [])).toThrow("STALE_VERSION");
   });
 
+  it("excludes a paused executor and rejects a reporting cycle", () => {
+    const org = createStarsOrg("stars-team", roster());
+    const executor = org.nodes.find(({ id }) => id === "alice")!;
+    const paused = changeStarsOrg(org, 1, [
+      { op: "update", node: { ...executor, status: "paused" } }
+    ]);
+    expect(resolveAssignee(paused, "sub-a", "research")).toBeNull();
+    expect(resolveAssignee(org, "sub-a", "research")?.id).toBe("alice");
+    const chief = org.nodes.find(({ id }) => id === "chief")!;
+    expect(() =>
+      changeStarsOrg(org, 1, [{ op: "update", node: { ...chief, manager_id: "sub-a" } }])
+    ).toThrow("INVALID_ORG");
+  });
+
   it("delegates through the accountable manager into real WorkDAG node inputs", () => {
     const org = createStarsOrg("stars-team", roster());
     let mission = createStarsMission({ id: "m-delegate", team_scope: "stars-team" });

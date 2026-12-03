@@ -4,6 +4,7 @@ import {
   GeneralChatStore,
   ProjectStore,
   ScheduledDispatchStore,
+  StarsMissionStore,
   ManagerWorkStore
 } from "@cosmora/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -26,6 +27,7 @@ const fixture = async (owner = "a", withWorks = false) => {
   const chats = new GeneralChatStore(db.sqlite);
   const projects = new ProjectStore(db.sqlite);
   const store = new ScheduledDispatchStore(db.sqlite);
+  const stars = new StarsMissionStore(db.sqlite);
   const works = withWorks ? new ManagerWorkStore(db.sqlite, { maxConcurrentWork: 1 }) : undefined;
   const app = Fastify();
   apps.push(app);
@@ -39,10 +41,11 @@ const fixture = async (owner = "a", withWorks = false) => {
     store,
     chats,
     projects,
+    stars,
     ...(works ? { works } : {}),
     identityFor: () => identity
   });
-  return { db, chats, projects, store, works, app };
+  return { db, chats, projects, store, works, app, stars };
 };
 const call = (
   app: FastifyInstance,
@@ -264,8 +267,8 @@ describe("scheduled dispatch HTTP scenario", () => {
     expect(works!.list(project, "a")).toHaveLength(1);
   });
 
-  it("team_task is marked for the team but still uses the dormant Work admission", async () => {
-    const { app, projects, works } = await fixture("a", true);
+  it("routes an explicit team dispatch into the same owned Stars draft on replay", async () => {
+    const { app, projects, works, stars } = await fixture("a", true);
     const project = projects.createProject("Проект", "p2", "a").project.id;
     const created = await call(app, "POST", "/api/v1/scheduled-dispatches", {
       client_request_id: "team-admission-1",
@@ -273,17 +276,27 @@ describe("scheduled dispatch HTTP scenario", () => {
       mode: "once",
       due_at: new Date(Date.now() - 60_000).toISOString(),
       text: "Проверить состав команды",
-      title: "Команда",
       project_id: project
     });
+    expect(created.statusCode).toBe(201);
     const id = created.json<{ id: string }>().id;
-    await call(app, "POST", "/api/v1/scheduled-dispatches/tick", {});
-    expect(
-      (await call(app, "POST", `/api/v1/scheduled-dispatches/${id}/dispatch`, {})).statusCode
-    ).toBe(200);
-    const list = works!.list(project, "a");
-    expect(list).toHaveLength(1);
-    expect(list[0]!.request.goal).toBe("[team] Проверить состав команды");
-    expect(list[0]!.status).toBe("paused");
+    const path = `/api/v1/scheduled-dispatches/${id}/dispatch`;
+    const dispatched = await call(app, "POST", path, {});
+    expect(dispatched.statusCode).toBe(200);
+    const { mission_id: missionId } = dispatched.json<{ mission_id: string }>();
+    expect(stars.get(missionId, "a")).toMatchObject({
+      team_scope: project,
+      goal: "Проверить состав команды",
+      stage: "briefing",
+      version: 1
+    });
+    expect(stars.get(missionId, "b")).toBeNull();
+    expect((await call(app, "POST", path, {})).json()).toEqual(dispatched.json());
+    const schedules = await call(app, "GET", "/api/v1/scheduled-dispatches");
+    expect(schedules.json()).toMatchObject({
+      items: [{ id, mission_id: missionId, status: "dispatched" }]
+    });
+    expect(stars.list("a")).toHaveLength(1);
+    expect(works!.list(project, "a")).toHaveLength(0);
   });
 });

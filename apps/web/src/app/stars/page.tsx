@@ -49,6 +49,7 @@ const defaultGoal = "Сравнить предложения поставщик�
 
 export default function StarsPage() {
   const [mission, setMission] = useState<Mission | null>(null);
+  const [saved, setSaved] = useState<Mission[]>([]);
   const [scope, setScope] = useState("");
   const [projects, setProjects] = useState<{ id: string; title: string }[]>([]);
   const [creating, setCreating] = useState(false);
@@ -97,18 +98,31 @@ export default function StarsPage() {
           setMeetingDraft("Сохранённое поручение встречи недоступно.");
       });
     const chosen = new URLSearchParams(window.location.search).get("mission");
-    const path = "/api/v1/stars/missions" + (chosen ? "/" + encodeURIComponent(chosen) : "");
-    void fetch(path, { cache: "no-store", signal: controller.signal })
+    void fetch("/api/v1/stars/missions", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
-        if (!response.ok) throw new Error("MISSION_UNAVAILABLE");
-        const data = (await response.json()) as Mission & { items?: Mission[] };
-        if (chosen && data.id !== chosen) throw new Error("MISSION_MISMATCH");
-        if (!controller.signal.aborted)
-          setMission((current) => current ?? (chosen ? data : (data.items?.[0] ?? null)));
+        if (!response.ok) throw new Error("MISSION_LIST_UNAVAILABLE");
+        const { items } = (await response.json()) as { items: Mission[] };
+        if (!controller.signal.aborted) {
+          setSaved(items);
+          if (!chosen) setMission((current) => current ?? items[0] ?? null);
+        }
       })
-      .catch(() => {
-        if (!controller.signal.aborted && chosen) setReadIssue("Сохранённая миссия недоступна.");
-      });
+      .catch(() => undefined);
+    if (chosen) {
+      void fetch("/api/v1/stars/missions/" + encodeURIComponent(chosen), {
+        cache: "no-store",
+        signal: controller.signal
+      })
+        .then(async (response) => {
+          if (!response.ok) throw new Error("MISSION_UNAVAILABLE");
+          const data = (await response.json()) as Mission;
+          if (data.id !== chosen) throw new Error("MISSION_MISMATCH");
+          if (!controller.signal.aborted) setMission((current) => current ?? data);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setReadIssue("Сохранённая миссия недоступна.");
+        });
+    }
     return () => controller.abort();
   }, []);
 
@@ -161,22 +175,34 @@ export default function StarsPage() {
     [mission]
   );
 
-  const start = async () => {
-    if (!scope || creating || !goal.trim()) return;
+  const start = async (draft?: Mission) => {
+    const target = draft?.team_scope ?? scope;
+    const objective = draft?.goal ?? goal;
+    if (!target || creating || !objective.trim()) return;
     setCreating(true);
     setError("");
     setReadIssue("");
     try {
-      const created = await POST<Mission>("/api/v1/stars/missions", {
-        client_request_id: crypto.randomUUID(),
-        team_scope: scope,
-        goal
-      });
-      const planned = await POST<Mission>(`/api/v1/stars/missions/${created.id}/events`, {
-        type: "brief",
-        goal,
-        expected_version: created.version
-      });
+      const created =
+        draft ??
+        (await POST<Mission>("/api/v1/stars/missions", {
+          client_request_id: crypto.randomUUID(),
+          team_scope: target,
+          goal: objective
+        }));
+      setMission(created);
+      setSaved((items) =>
+        items.some(({ id }) => id === created.id) ? items : [created, ...items]
+      );
+      const planned =
+        created.stage === "briefing"
+          ? await POST<Mission>(`/api/v1/stars/missions/${created.id}/events`, {
+              type: "brief",
+              goal: objective,
+              expected_version: created.version
+            })
+          : created;
+      setMission(planned);
       setMission(
         await POST<Mission>(`/api/v1/stars/missions/${created.id}/events`, {
           type: "plan",
@@ -185,19 +211,19 @@ export default function StarsPage() {
               id: "manager",
               role: "manager",
               task: "Собрать итог и проверить результаты",
-              context_scopes: [scope]
+              context_scopes: [target]
             },
             {
               id: "extractor",
               role: "executor",
               task: "Извлечь предложения из разрешённых файлов",
-              context_scopes: [scope]
+              context_scopes: [target]
             },
             {
               id: "reviewer",
               role: "executor",
               task: "Сверить комплектность и расходы",
-              context_scopes: [scope]
+              context_scopes: [target]
             }
           ],
           dependencies: { manager: ["extractor", "reviewer"] },
@@ -279,6 +305,23 @@ export default function StarsPage() {
           Начать миссию
         </button>
       </section>
+      {saved.length > 0 && (
+        <label className={styles.setup}>
+          Сохранённые миссии
+          <select
+            value={mission?.id ?? ""}
+            onChange={(event) => {
+              if (event.target.value)
+                window.location.assign("/stars?mission=" + encodeURIComponent(event.target.value));
+            }}
+          >
+            <option value="">Выберите миссию</option>
+            {saved.map(({ id, goal }) => (
+              <option key={id} value={id} label={goal || id} />
+            ))}
+          </select>
+        </label>
+      )}
       {error && <p role="alert">{error}</p>}
       {readIssue && <p role="alert">{readIssue}</p>}
       {mission && (
@@ -291,7 +334,16 @@ export default function StarsPage() {
             </span>
             <span>версия: {mission.version}</span>
           </section>
-          <StarsOrgPanel scope={mission?.team_scope ?? scope} />
+          {(mission.stage === "briefing" || mission.stage === "planning") && !mission.execution && (
+            <button
+              type="button"
+              disabled={creating || !mission.goal.trim()}
+              onClick={() => void start(mission)}
+            >
+              Подготовить план сохранённой миссии
+            </button>
+          )}
+          <StarsOrgPanel key={mission.team_scope} scope={mission.team_scope} />
           <StarsExecution
             key={mission.id}
             mission={mission}

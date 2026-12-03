@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   AutomationStore,
+  GeneralChatStore,
+  ScheduledDispatchStore,
   EmergencyStopStore,
   ManagerWorkStore,
   openDatabase,
@@ -66,6 +68,7 @@ async function fixture(options: { procedure?: WorkflowDefinitionInput } = {}) {
   const emergency = new EmergencyStopStore(db.sqlite);
   const automationStore = new AutomationStore(db.sqlite);
   const stars = new StarsMissionStore(db.sqlite);
+  const schedules = new ScheduledDispatchStore(db.sqlite);
   const project = projects.createProject("Scheduler", "client-scheduler", owner).project;
   policy.ensureProfile(project.id);
   policy.updateProfile({
@@ -158,6 +161,7 @@ async function fixture(options: { procedure?: WorkflowDefinitionInput } = {}) {
     ...runnerDeps,
     runner,
     intervalMs: 50,
+    scheduledStars: { schedules, missions: stars },
     leaseOwner: "automation-test"
   });
   const app = buildApp({
@@ -168,6 +172,8 @@ async function fixture(options: { procedure?: WorkflowDefinitionInput } = {}) {
     managerWorkCoordinator: coordinator,
     automationStore,
     starsMissionStore: stars,
+    generalChatStore: new GeneralChatStore(db.sqlite),
+    scheduledDispatchStore: schedules,
     modelContextWindowTokens: 128000
   });
   cleanups.push(() => void app.close());
@@ -184,6 +190,7 @@ async function fixture(options: { procedure?: WorkflowDefinitionInput } = {}) {
     coordinator,
     automationStore,
     stars,
+    schedules,
     projects,
     project,
     definition,
@@ -213,6 +220,68 @@ const pastOnce = (minutesAgo = 1) => ({
 });
 
 describe("Server-driven automation scheduler", () => {
+  it("creates independent due Stars drafts, respects cancellation and skips missed repeats without model calls", async () => {
+    const f = await fixture();
+    const otherOwner = "other-stars-owner";
+    const other = f.projects.createProject("Other Stars", "other-stars", otherOwner).project.id;
+    const past = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    const add = (
+      name: string,
+      ownerId: string,
+      projectId: string,
+      mode: "once" | "daily" = "once"
+    ) =>
+      f.schedules.create({
+        ownerId,
+        projectId,
+        chatId: null,
+        clientRequestId: name,
+        kind: "team_task",
+        mode,
+        dueAt: past,
+        payload: { text: name }
+      });
+    const once = add("Отчёт команды A", owner, f.project.id);
+    const daily = add("Отчёт команды B", otherOwner, other, "daily");
+    const cancelled = add("Отменённая задача", owner, f.project.id);
+    expect(f.schedules.cancel(cancelled.id, owner)).toBe(true);
+    f.scheduler.start();
+    try {
+      await waitUntil(
+        () => f.stars.list(otherOwner).length === 1 && f.stars.list(owner).length === 1
+      );
+    } finally {
+      await f.scheduler.stop();
+    }
+    const a = f.stars.list(owner);
+    const b = f.stars.list(otherOwner);
+    expect(a).toMatchObject([
+      { team_scope: f.project.id, goal: "Отчёт команды A", stage: "briefing" }
+    ]);
+    expect(b).toMatchObject([{ team_scope: other, goal: "Отчёт команды B", stage: "briefing" }]);
+    expect((await f.app.inject("/api/v1/stars/missions/" + b[0]!.id)).statusCode).toBe(404);
+    expect(f.schedules.get(once.id, owner)?.status).toBe("dispatched");
+    const next = f.schedules.get(daily.id, otherOwner)!;
+    expect(next.status).toBe("scheduled");
+    expect(Date.parse(next.due_at)).toBeGreaterThan(Date.now());
+    const restarted = new AutomationScheduler({
+      store: f.automationStore,
+      coordinator: f.coordinator,
+      runner: f.runner,
+      scheduledStars: { schedules: f.schedules, missions: f.stars },
+      now: () => next.due_at,
+      intervalMs: 0
+    });
+    restarted.start();
+    expect(restarted.running).toBe(false);
+    expect(restarted.tick().collected).toBe(1);
+    expect(restarted.tick().collected).toBe(0);
+    expect(f.stars.list(otherOwner)).toHaveLength(2);
+    expect(f.stars.list(owner)).toEqual(a);
+    expect(f.store.list(f.project.id, owner)).toEqual([]);
+    expect(f.calls).toEqual([]);
+  });
+
   it("runs a due procedure end-to-end without any manual tick and produces a downloadable file", async () => {
     const f = await fixture();
     f.coordinator.start();
