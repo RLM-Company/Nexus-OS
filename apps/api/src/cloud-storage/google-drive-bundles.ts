@@ -130,6 +130,8 @@ export class GoogleDriveBundles {
     row: ReturnType<GoogleDriveBundleStore["get"]>,
     parts: (string | null)[]
   ) {
+    if (row.connection_id !== context.connectionId)
+      throw new DriveStorageError("DRIVE_CONNECTION_CHANGED");
     const { id } = row;
     const chunks: Buffer[] = [];
     for (let i = 0; i < row.part_count; i++) {
@@ -199,8 +201,13 @@ export class GoogleDriveBundles {
     });
   }
   restore(owner: string, id: string, token: string, operation: string) {
-    if (this.#blocked.has(owner) || this.#jobs.size) throw new DriveStorageError("BACKUP_BUSY");
-    return this.store.restore(this.drive.context(owner), id, token, operation);
+    return this.job(owner, async (context) => {
+      const reviewed = this.store.reviewedRestore(context, id, token, operation);
+      if (reviewed.receipt) return reviewed.receipt;
+      const parts = JSON.parse(reviewed.row.parts_json) as (string | null)[];
+      await this.readSnapshot(context, reviewed.row, parts);
+      return this.store.restore(context, id, token, operation);
+    });
   }
   cancelPreview(owner: string, id: string) {
     if (this.#blocked.has(owner)) throw new DriveStorageError("OWNER_DATA_FENCED");
