@@ -1,5 +1,20 @@
 # Product work rules
 
+## Current release scope — 2026-12-03
+
+Read [the release completion scope](docs/product/RELEASE_COMPLETION_SCOPE_2026-12-03_RU.md).
+The owner's target is a public release, not a beta. Complete and validate the
+previously agreed functionality. Our UI responsibility is a coherent, usable
+baseline with the full interaction logic; final visual design belongs to a
+separate executor appointed by the owner. Deferring visual design does not defer
+functional controls, errors, recovery, accessibility or real acceptance.
+Preserve the approved visual direction and existing layout boundaries while
+fixing functional defects. Do not add new product scope or lower release criteria
+to make the remaining work appear smaller. Historical stage-order/deferred-work
+notes below do not undo later owner-authorized implementation or live checks.
+
+## Historical stage-two rules
+
 The owner started the second product stage on 2026-10-28. Read
 [the stage-two workflow](docs/product/STAGE_TWO_WORKFLOW_RU.md) before planning or
 changing product functionality.
