@@ -32,15 +32,21 @@ const virtualKeys = {
 
 function createNativeTransport({ spawnProcess = spawn, platform = process.platform } = {}) {
   let child = null,
+    holder,
+    stopping = false,
     pending = null,
     buffer = "";
-  const stop = () => {
-    const old = child;
-    child = null;
+  function interruptRequest() {
     buffer = "";
     pending?.reject(Error("COMPUTER_NATIVE_INTERRUPTED"));
     pending = null;
-    old?.kill();
+  }
+  const stop = (owner = holder) => {
+    if (!child || stopping || owner !== holder) return;
+    stopping = true;
+    interruptRequest();
+    // kill() requests termination. Only an observed exit releases the device.
+    child.kill();
   };
   function start() {
     if (platform !== "win32") throw Error("COMPUTER_WINDOWS_REQUIRED");
@@ -68,7 +74,7 @@ function createNativeTransport({ spawnProcess = spawn, platform = process.platfo
     child = current;
     current.stdout.setEncoding("utf8");
     current.stdout.on("data", (chunk) => {
-      if (child !== current) return;
+      if (child !== current || stopping) return;
       buffer += chunk;
       if (buffer.length > 100000) return stop();
       let newline;
@@ -100,17 +106,27 @@ function createNativeTransport({ spawnProcess = spawn, platform = process.platfo
       }
     });
     current.stderr.on("data", () => {}); // Never log screen text or command payloads.
-    current.on("error", () => {
+    const stopCurrent = () => {
       if (child === current) stop();
-    });
-    current.on("exit", () => {
-      if (child === current) stop();
-    });
+    };
+    const releaseCurrent = () => {
+      if (child !== current) return;
+      interruptRequest();
+      child = null;
+      holder = undefined;
+      stopping = false;
+    };
+    current.stdin.on("error", stopCurrent);
+    current.on("error", stopCurrent);
+    current.once("exit", releaseCurrent);
+    current.once("close", releaseCurrent); // An unsuccessful spawn can close without exit.
   }
-  async function request(input, signal) {
+  async function request(input, signal, owner) {
     if (signal.aborted) throw Error("COMPUTER_SESSION_STOPPED");
-    if (pending) throw Error("COMPUTER_NATIVE_BUSY");
+    if (pending || stopping || (child && holder !== owner)) throw Error("COMPUTER_NATIVE_BUSY");
     start();
+    const current = child;
+    holder = owner;
     return new Promise((resolve, reject) => {
       const id = randomUUID();
       const timeout = setTimeout(stop, 12000);
@@ -122,8 +138,8 @@ function createNativeTransport({ spawnProcess = spawn, platform = process.platfo
       };
       pending = { id, resolve: finish(resolve), reject: finish(reject) };
       signal.addEventListener("abort", abort, { once: true });
-      child.stdin.write(JSON.stringify({ ...input, id }) + "\n", (error) => {
-        if (error) stop();
+      current.stdin.write(JSON.stringify({ ...input, id }) + "\n", (error) => {
+        if (error && child === current) stop();
       });
     });
   }
@@ -134,9 +150,14 @@ function createComputerDriver({
   desktopCapturer,
   screen,
   shell,
-  transport = createNativeTransport(),
+  transport: nativeTransport = createNativeTransport(),
   now = Date.now
 }) {
+  const owner = Symbol("native computer driver");
+  const transport = {
+    request: (input, signal) => nativeTransport.request(input, signal, owner),
+    stop: () => nativeTransport.stop(owner)
+  };
   let observed = null;
   async function observe(signal) {
     const state = await transport.request({ kind: "state" }, signal);

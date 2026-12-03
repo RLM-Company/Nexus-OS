@@ -313,7 +313,7 @@ test("recovers a Drive restore after a lost response and reload", async ({ page 
     files: []
   };
   const requests: { token: string; operation_id: string }[] = [];
-  const operations = new Set<string>();
+  const receiptLookups: string[] = [];
   let previews = 0;
   await page.route("**/api/v1/storage/drive**", async (route) => {
     const request = route.request();
@@ -321,12 +321,17 @@ test("recovers a Drive restore after a lost response and reload", async ({ page 
     if (path.endsWith("/restore")) {
       const body = request.postDataJSON() as { token: string; operation_id: string };
       requests.push(body);
-      operations.add(body.operation_id);
-      if (requests.length === 1) return route.abort("connectionclosed");
-      return route.fulfill({ json: restored });
+      return route.abort("connectionclosed");
+    }
+    if (path.includes("/restores/")) {
+      receiptLookups.push(path);
+      if (path === `${endpoint}/backups/${id}/restores/${requests[0]?.operation_id}`)
+        return route.fulfill({ json: restored });
+      return route.fulfill({ status: 404, json: { error: { code: "BACKUP_NOT_FOUND" } } });
     }
     if (path.endsWith("/preview")) {
-      const token = (++previews === 1 ? "a" : "b").repeat(43);
+      previews++;
+      const token = "a".repeat(43);
       return route.fulfill({ json: { ...summary, token, expires_at: Date.now() + 600000 } });
     }
     if (path.endsWith("/backups")) {
@@ -350,7 +355,7 @@ test("recovers a Drive restore after a lost response and reload", async ({ page 
     if (path.endsWith("/sources") || path.endsWith("/restored-files")) {
       return route.fulfill({ json: { items: [] } });
     }
-    return route.fulfill({ json: view(true) });
+    return route.fulfill({ json: view(requests.length === 0) });
   });
 
   await page.goto("/personal-settings#drive-storage");
@@ -362,21 +367,18 @@ test("recovers a Drive restore after a lost response and reload", async ({ page 
   await confirm.click();
   await expect(panel.getByRole("alert")).toBeVisible();
   await page.reload();
-  await open.click();
-  await expect(preview).toContainText("Предыдущая попытка не подтвердилась");
-  expect(requests).toHaveLength(1);
-  await confirm.click();
+  const recover = panel.getByRole("button", { name: "Проверить результат восстановления" });
+  await recover.click();
   await expect(panel.getByRole("link", { name: "Исходный чат · копия" })).toHaveAttribute(
     "href",
     `/?chat=${chat}`
   );
-  expect(requests).toEqual([
-    { token: "a".repeat(43), operation_id: expect.any(String) },
-    { token: "b".repeat(43), operation_id: requests[0]?.operation_id }
+  expect(requests).toEqual([{ token: "a".repeat(43), operation_id: expect.any(String) }]);
+  expect(previews).toBe(1);
+  expect(receiptLookups).toEqual([
+    `${endpoint}/backups/${id}/restores/${requests[0]?.operation_id}`
   ]);
-  expect(operations.size).toBe(1);
-  await open.click();
-  await expect(preview).not.toContainText("Предыдущая попытка не подтвердилась");
+  await expect(recover).toHaveCount(0);
 });
 
 test("retries an exact Drive selection after the source list changes", async ({

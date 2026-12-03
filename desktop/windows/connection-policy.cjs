@@ -144,6 +144,7 @@ function connectionViewState({ hasSavedOrigin, message = "", connecting = false 
 
 function classifyConnectionError(cause, aborted = false) {
   if (aborted || cause?.name === "AbortError") return "TIMEOUT";
+  if (cause?.message === "Redirect was cancelled") return "HTTP_REDIRECT";
   // Never publish arbitrary exception text. Electron puts Chromium codes in
   // Error.message while Node fixtures expose their native code on the cause.
   const reason = [cause?.code, cause?.cause?.code, cause?.message].join(" ");
@@ -171,6 +172,8 @@ async function loadServerDocument(window, origin) {
 
 function transportMessage(code, subject) {
   switch (code) {
+    case "HTTP_REDIRECT":
+      return "Сервер перенаправил проверку подключения. Проверьте адрес Kosmora.";
     case "TLS":
       return subject + ": ошибка TLS. Проверьте адрес и сертификат.";
     case "DNS":
@@ -201,25 +204,37 @@ async function probeServer(browserSession, origin, { timeoutMs = 6000, observe }
     // The owner gateway protects the health route before the first sign-in.
     // Confirm its public login page is reachable, then let ordinary login proceed.
     observe?.(stage, { httpStatus: response.status });
-    if (response.status === 401) {
+    if (response.status === 401 && !response.redirected) {
+      void response.body?.cancel().catch(() => {});
       stage = "login-probe";
       subject = "Страница входа Kosmora";
       observe?.(stage);
       response = await browserSession.fetch(origin + "/login", requestOptions);
       observe?.(stage, { httpStatus: response.status });
     }
-    if (response.status >= 300 && response.status < 400) {
+    void response.body?.cancel().catch(() => {});
+    if (response.redirected || (response.status >= 300 && response.status < 400)) {
       observe?.(stage, { code: "HTTP_REDIRECT" });
-      return {
-        ok: false,
-        message: "Сервер перенаправил проверку подключения. Проверьте адрес Kosmora."
-      };
+      return { ok: false, message: transportMessage("HTTP_REDIRECT", subject) };
     }
-    if (!response.ok) {
+    if (response.status !== 200) {
       observe?.(stage, { code: "HTTP_STATUS" });
       return {
         ok: false,
         message: `${subject}: ошибка HTTP ${response.status}. Повторите попытку позже.`
+      };
+    }
+    const type = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+    if (type !== (stage === "health" ? "application/json" : "text/html")) {
+      const loginInsteadOfApi = stage === "health" && type === "text/html";
+      observe?.(stage, {
+        code: loginInsteadOfApi ? "HTTP_LOGIN_INSTEAD_OF_API" : "HTTP_CONTENT_TYPE"
+      });
+      return {
+        ok: false,
+        message: loginInsteadOfApi
+          ? "Сервер вернул страницу входа вместо API. Проверьте адрес Kosmora и настройки доступа."
+          : `${subject}: неожиданный тип ответа. Проверьте адрес Kosmora.`
       };
     }
     return { ok: true };

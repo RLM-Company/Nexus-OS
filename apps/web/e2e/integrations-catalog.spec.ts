@@ -79,3 +79,50 @@ test("catalog shows implemented integrations and honest connector state", async 
     "Запланировано"
   );
 });
+
+test("catalog reflects account access for the selected project", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+  const projects = ["catalog-a", "catalog-b"].map((id) => ({ id, title: id, status: "ACTIVE" }));
+  await page.route("**/api/v1/projects", (route) => route.fulfill({ json: { items: projects } }));
+  let fail = false;
+  await page.route("**/api/v1/projects/*/integrations/services", (route) => {
+    if (fail) return route.fulfill({ status: 503 });
+    const connected = route.request().url().includes("/catalog-a/");
+    return route.fulfill({
+      json: {
+        stopped: false,
+        services: [
+          {
+            id: "gmail",
+            app: "Gmail",
+            configured: connected,
+            operations: [],
+            account: { oauth_available: true, state: connected ? "connected" : "reauth_required" }
+          },
+          {
+            id: "google-calendar",
+            app: "Google Calendar",
+            configured: false,
+            operations: [],
+            account: { oauth_available: false, state: "disconnected" }
+          }
+        ]
+      }
+    });
+  });
+  await page.goto("/?surface=apps");
+  const gmail = page
+    .locator("article")
+    .filter({ has: page.getByRole("heading", { name: "Gmail" }) });
+  const calendar = page.locator("article").filter({
+    has: page.getByRole("heading", { name: "Google Calendar" })
+  });
+  await expect(gmail.getByText("Подключён", { exact: true })).toBeVisible();
+  await expect(calendar).toContainText("OAuth требует настройки");
+  const project = page.getByLabel("Проект для интеграций");
+  await project.selectOption("catalog-b");
+  await expect(gmail).toContainText("Доступ истёк или отозван");
+  fail = true;
+  await project.selectOption("catalog-a");
+  await expect(gmail).toContainText("Не удалось проверить доступ");
+});
