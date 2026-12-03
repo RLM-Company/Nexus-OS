@@ -868,6 +868,47 @@ test("imports an owner recording into a meeting once and hides import after revo
   await expect(meeting.getByText("Добавить готовую расшифровку", { exact: true })).toHaveCount(0);
 });
 
+test("dictates a Stars goal and launches one mission after explicit confirmation", async ({
+  page,
+  request
+}) => {
+  const response = await request.post("/api/v1/projects/empty", {
+    data: { title: "Тест голосового поручения Stars", client_project_id: crypto.randomUUID() }
+  });
+  expect(response.status()).toBe(201);
+  const { project } = (await response.json()) as { project: { id: string } };
+  const draft = "Сверить список условий и сохранить вывод.";
+  await speechFixture(page, 25, [draft]);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => new MediaStream() }
+    });
+  });
+  let creates = 0;
+  page.on("request", (req) => {
+    if (req.method() === "POST" && new URL(req.url()).pathname === "/api/v1/stars/missions")
+      creates++;
+  });
+  await page.goto("/stars");
+  await page.getByLabel("Проект команды").selectOption(project.id);
+  const editor = page.getByLabel("Поручение", { exact: true });
+  await editor.fill("");
+  await page.getByLabel("Голосовой ввод", { exact: true }).click();
+  await page.getByRole("button", { name: "Диктовать в браузере" }).click();
+  await expect(editor).toHaveValue(draft);
+  expect(creates).toBe(0);
+  const accepted = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === "/api/v1/stars/missions" && res.request().method() === "POST"
+  );
+  await page.getByRole("button", { name: "Начать миссию" }).click();
+  const created = await accepted;
+  expect(created.ok()).toBe(true);
+  expect(await created.json()).toMatchObject({ goal: draft, team_scope: project.id });
+  expect(creates).toBe(1);
+});
+
 test("keeps an unsupported navigation command local", async ({ page }) => {
   await speechFixture(page, 25, ["открой неизвестный раздел"]);
   const posts: string[] = [];

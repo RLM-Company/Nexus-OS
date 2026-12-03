@@ -28,3 +28,12 @@ PR #710 проверен на голове `6702139acd6451bd4b11ba402d2e3c0fa1e1
 - `pnpm --filter @cosmora/api exec vitest run test/meeting-api.test.ts` — 3 теста прошли, включая права, рестарт и импорт согласованной записи с SHA-256.
 - `KOSMORA_E2E_CHROMIUM_EXECUTABLE=/tmp/chromium pnpm --filter @cosmora/web exec playwright test -c playwright.acceptance.config.ts composer-controls.spec.ts --grep 'meeting|audio session|stops the exact'` — 4 теста прошли. Проверены потеря подтверждения вопроса, один вопрос в сохранённом состоянии и экспорте, смена аудиоустройства, остановка Koswork, передача задачи в Stars, импорт Studio и отзыв права.
 - Живой шаг для владельца среды — назначить одну платформу, тестовый созвон или согласованную запись и разрешённые действия. Затем на настроенном транспорте провести короткий прогон с синтетическим аудио, проверить SHA-256 источника и отозвать право посреди обработки. При наличии звонкового транспорта отдельно подтвердить подключение, выход и отсутствие дальнейшего аудио после отзыва.
+
+## Рабочие режимы и общий аудиовыход
+
+- Koscode принимает диктовку в поле задачи выбранного проекта и ветки. Запуск сохраняет обычное подтверждение и ограничения проекта. Голосовая отмена привязана к показанной задаче и использует её штатный маршрут.
+- Stars принимает диктовку после выбора проекта. Для отмены выполнения используется штатное подтверждение версии WorkDAG. Отказ от подтверждения не вызывает запись. В обеих поверхностях повтор окончательной фразы не создаёт второе действие.
+- Браузерный синтез и проигрывание серверной озвучки по очереди занимают аудиовыход. Новый голосовой ввод прерывает оба. При смене устройства голосовые панели останавливают текущий звук.
+- `pnpm --filter @cosmora/web exec vitest run src/app/voice` — 7 тестов. `pnpm --filter @cosmora/api exec vitest run test/meeting-api.test.ts test/media-acceptance-integration.test.ts` — 26 тестов.
+- `KOSMORA_E2E_CHROMIUM_EXECUTABLE=/tmp/chromium pnpm --filter @cosmora/web exec playwright test -c playwright.acceptance.config.ts code-agent.spec.ts composer-controls.spec.ts stars-workspace.spec.ts --grep 'dictates a (Koscode|Stars) goal|voice cancellation'` — 3 теста прошли. Koscode использует подмену HTTP ответов. Stars сохраняет миссию и отмену в существующих API и WorkDAG, повторное чтение вернуло `cancelled` и одна подтверждённая запись.
+- Типизация Web, API и Core, целевой ESLint, сканирование секретов и production build API/Web прошли на своих проверенных срезах. Отдельно проверяется точная голова PR в CI.

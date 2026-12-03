@@ -1,5 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { playBrowserSpeech, stopBrowserSpeech } from "./browser-playback";
+import {
+  playBrowserSpeech,
+  playRecordedVoice,
+  releaseRecordedVoice,
+  stopBrowserSpeech,
+  stopVoicePlayback
+} from "./browser-playback";
 
 class UtteranceFixture {
   lang = "";
@@ -12,7 +18,7 @@ class UtteranceFixture {
 }
 
 afterEach(() => {
-  stopBrowserSpeech();
+  stopVoicePlayback();
   vi.unstubAllGlobals();
 });
 
@@ -50,4 +56,28 @@ it("queues long speech, shares the configured rate, and drops late callbacks aft
   expect(spoken).toHaveLength(3);
   spoken[2]?.onerror?.();
   expect(secondFinish).toHaveBeenCalledExactlyOnceWith("error");
+});
+
+it("lets recorded audio, browser speech, and microphone interruption share a single output", () => {
+  const finish = vi.fn();
+  vi.stubGlobal("window", {
+    SpeechSynthesisUtterance: UtteranceFixture,
+    speechSynthesis: { cancel() {}, speak() {} }
+  });
+  vi.stubGlobal("SpeechSynthesisUtterance", UtteranceFixture);
+  const pauseFirst = vi.fn();
+  const pauseSecond = vi.fn();
+  const first = { pause: pauseFirst } as unknown as HTMLAudioElement;
+  const second = { pause: pauseSecond } as unknown as HTMLAudioElement;
+  playBrowserSpeech("Answer", { onFinish: finish });
+  playRecordedVoice(first);
+  expect(finish).toHaveBeenCalledExactlyOnceWith("stopped");
+  playRecordedVoice(second);
+  expect(pauseFirst).toHaveBeenCalledOnce();
+  releaseRecordedVoice(first);
+  playBrowserSpeech("New answer", { onFinish: finish });
+  expect(pauseSecond).toHaveBeenCalledOnce();
+  playRecordedVoice(first);
+  stopVoicePlayback();
+  expect(pauseFirst).toHaveBeenCalledTimes(2);
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   mediaAssetUrl,
   useMediaCapabilities,
@@ -8,7 +8,12 @@ import {
   type MediaJob
 } from "../media-generation/media-panel";
 import styles from "./voice.module.css";
-import { playBrowserSpeech, stopBrowserSpeech } from "./browser-playback";
+import {
+  playBrowserSpeech,
+  playRecordedVoice,
+  releaseRecordedVoice,
+  stopBrowserSpeech
+} from "./browser-playback";
 import { WorkspaceIcon } from "../workspace-icons";
 import { mediaBudgetLabel, mediaBudgetNotice } from "../media-generation/media-budget-status";
 import { parseMediaJobListResponse } from "../media-generation/media-job-response";
@@ -26,8 +31,13 @@ export function CompactVoicePlayback({ text }: { text: string }) {
   const utterance = useRef<SpeechSynthesisUtterance | null>(null);
   useEffect(() => {
     setAvailable("speechSynthesis" in window && "SpeechSynthesisUtterance" in window);
-    return () => {
+    const stop = () => {
       if (utterance.current) stopBrowserSpeech(utterance.current);
+    };
+    navigator.mediaDevices?.addEventListener?.("devicechange", stop);
+    return () => {
+      navigator.mediaDevices?.removeEventListener?.("devicechange", stop);
+      stop();
     };
   }, []);
   const label = speaking ? "Остановить озвучивание" : "Озвучить ответ";
@@ -74,12 +84,28 @@ function ExpandedPlayback({
   const [speaking, setSpeaking] = useState(false);
   const [browserAvailable, setBrowserAvailable] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const setAudio = useCallback((audio: HTMLAudioElement | null) => {
+    if (audioRef.current && audioRef.current !== audio) {
+      releaseRecordedVoice(audioRef.current);
+      audioRef.current.pause();
+    }
+    audioRef.current = audio;
+  }, []);
   const browserUtterance = useRef<SpeechSynthesisUtterance | null>(null);
   useEffect(() => {
     setBrowserAvailable("speechSynthesis" in window && "SpeechSynthesisUtterance" in window);
-    return () => {
+    const stop = () => {
       if (browserUtterance.current) stopBrowserSpeech(browserUtterance.current);
-      audioRef.current?.pause();
+      const audio = audioRef.current;
+      if (audio) {
+        releaseRecordedVoice(audio);
+        audio.pause();
+      }
+    };
+    navigator.mediaDevices?.addEventListener?.("devicechange", stop);
+    return () => {
+      navigator.mediaDevices?.removeEventListener?.("devicechange", stop);
+      stop();
     };
   }, []);
   const play = () => {
@@ -240,7 +266,15 @@ function ExpandedPlayback({
       )}
       {job?.status === "done" && resultFormat && (
         <>
-          <audio ref={audioRef} controls preload="none" src={mediaAssetUrl(job.id)}>
+          <audio
+            ref={setAudio}
+            controls
+            preload="none"
+            src={mediaAssetUrl(job.id)}
+            onPlay={(event) => playRecordedVoice(event.currentTarget)}
+            onPause={(event) => releaseRecordedVoice(event.currentTarget)}
+            onEnded={(event) => releaseRecordedVoice(event.currentTarget)}
+          >
             Браузер не поддерживает аудио.
           </audio>
           <div className={styles.row}>

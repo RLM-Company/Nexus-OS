@@ -19,9 +19,29 @@ export function stopBrowserSpeech(only?: SpeechSynthesisUtterance) {
   previous?.events.onFinish("stopped");
 }
 
+let recording: HTMLAudioElement | null = null;
+
+export function playRecordedVoice(audio: HTMLAudioElement) {
+  const previous = recording;
+  recording = audio;
+  if (previous !== audio) previous?.pause();
+  stopBrowserSpeech();
+}
+
+export function releaseRecordedVoice(audio: HTMLAudioElement) {
+  if (recording === audio) recording = null;
+}
+
+export function stopVoicePlayback() {
+  const previous = recording;
+  recording = null;
+  previous?.pause();
+  stopBrowserSpeech();
+}
+
 export function playBrowserSpeech(text: string, events: PlaybackEvents) {
   if (!window.speechSynthesis || !window.SpeechSynthesisUtterance || !text.trim()) return null;
-  stopBrowserSpeech();
+  stopVoicePlayback();
   const parts = text.trim().match(/[\s\S]{1,1400}(?:\s|$)|[\s\S]{1,1400}/gu) ?? [];
   const first = new SpeechSynthesisUtterance(parts[0]);
   const voice = preferredBrowserVoice();

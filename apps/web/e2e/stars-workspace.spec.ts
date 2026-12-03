@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 // Concurrent owner-wide exports deliberately interrupt active Work. Keep this
 // team's owner separate, without weakening the production privacy fence.
@@ -130,10 +130,7 @@ test("reopens the selected participant and reconciles a committed message after 
   ).toBe(404);
 });
 
-test("shows the live WorkDAG map and downloads the verified selected step after reload", async ({
-  page,
-  request
-}) => {
+async function prepareStudioMission(page: Page, request: APIRequestContext) {
   const mission = await missionFixture(request, true);
   const root = "/api/v1/projects/" + mission.project;
   expect(
@@ -181,6 +178,14 @@ test("shows the live WorkDAG map and downloads the verified selected step after 
   await page.getByRole("button", { name: "Подготовить состав Agent Studio" }).click();
   await page.getByLabel("Менеджер команды").selectOption({ label: "Подготовь итог" });
   await page.getByRole("button", { name: "Подтвердить состав и подготовить план" }).click();
+  return { mission, root };
+}
+
+test("shows the live WorkDAG map and downloads the verified selected step after reload", async ({
+  page,
+  request
+}) => {
+  const { mission, root } = await prepareStudioMission(page, request);
   const map = page.getByRole("region", { name: "Карта команды" });
   const manager = map.getByRole("button", { name: /^Менеджер ·/ });
   await manager.click();
@@ -232,4 +237,54 @@ test("shows the live WorkDAG map and downloads the verified selected step after 
   expect(files.length).toBeGreaterThan(0);
   for (const file of files)
     expect(createHash("sha256").update(file.content).digest("hex")).toBe(file.sha256);
+});
+
+test("voice cancellation confirms the current Stars graph and stops it once", async ({
+  page,
+  request
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => new MediaStream() }
+    });
+    Reflect.set(
+      window,
+      "SpeechRecognition",
+      class {
+        onresult?: (event: unknown) => void;
+        start() {
+          const event = { resultIndex: 0, results: [[{ transcript: "стоп" }]] };
+          this.onresult?.(event);
+          this.onresult?.(event);
+        }
+      }
+    );
+  });
+  const { mission } = await prepareStudioMission(page, request);
+  const control = mission.path + "/execution/control";
+  let cancellations = 0;
+  page.on("request", (req) => {
+    if (req.method() === "POST" && new URL(req.url()).pathname === control) {
+      expect(req.postDataJSON()).toMatchObject({
+        action: "cancel",
+        expected_version: expect.any(Number)
+      });
+      cancellations++;
+    }
+  });
+  const execution = page.getByRole("region", { name: "Исполнение миссии" });
+  await expect(execution.getByRole("status")).toHaveText("Ожидает подтверждения запуска");
+  await execution.getByLabel("Голосовая отмена", { exact: true }).click();
+  const listen = execution.getByRole("button", { name: "Распознать команду" });
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await listen.click();
+  await expect(execution.getByText("Команда «стоп» распознана.")).toBeVisible();
+  expect(cancellations).toBe(0);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await listen.click();
+  await expect(execution.getByRole("status").filter({ hasText: /^Отменено$/u })).toBeVisible();
+  const saved = await request.get(mission.path);
+  expect(await saved.json()).toMatchObject({ runtime: { status: "cancelled" } });
+  expect(cancellations).toBe(1);
 });

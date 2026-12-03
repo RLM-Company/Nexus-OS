@@ -9,12 +9,21 @@ import {
   recognitionNotice,
   type Recognition
 } from "./browser-recognition";
-import { playBrowserSpeech, stopBrowserSpeech } from "./browser-playback";
+import { playBrowserSpeech, stopBrowserSpeech, stopVoicePlayback } from "./browser-playback";
 import { recognizeVoiceIntent } from "./voice-intents-core";
 import { MeetingPanel } from "./meeting-panel";
 import { terminalVoiceWork, useVoiceWork } from "./voice-work";
 import styles from "./voice-assistant.module.css";
 import { recognitionLanguage, VoiceSettings } from "./voice-settings";
+
+const workProgress = {
+  queued: "В очереди Koswork",
+  running: "Koswork выполняет задачу",
+  paused: "Задача Koswork на паузе",
+  awaiting_approval: "Koswork ждёт подтверждения в задаче",
+  blocked: "Задача Koswork заблокирована. Откройте её для проверки.",
+  completed: "Задача Koswork завершена."
+} as const;
 
 type Timing = {
   speechEnd?: number;
@@ -200,6 +209,12 @@ export function VoiceAssistant({
       ? voiceWork.work.draft?.files
       : undefined;
 
+  const workStatus = voiceWork.unverified ? undefined : voiceWork.work?.status;
+  const progress =
+    workStatus && workStatus !== "cancelled" && workStatus !== "failed"
+      ? workProgress[workStatus]
+      : null;
+
   function speakWorkResult() {
     if (!completedFiles?.length) {
       setNotice("Нет подтверждённого результата Koswork для озвучивания.");
@@ -295,7 +310,7 @@ export function VoiceAssistant({
     if (recognition.current || pending.current || latest.current.busy || confirming) return;
     const Constructor = browserRecognition();
     if (!Constructor) return;
-    stopBrowserSpeech();
+    stopVoicePlayback();
     setNotice("");
     setListening(true);
     const instance = new Constructor();
@@ -450,6 +465,7 @@ export function VoiceAssistant({
                   ))}
                 </ul>
               )}
+              {progress && <p>{progress}</p>}
               {Boolean(completedFiles?.length) && (
                 <button type="button" disabled={listening} onClick={speakWorkResult}>
                   Озвучить результат Koswork
