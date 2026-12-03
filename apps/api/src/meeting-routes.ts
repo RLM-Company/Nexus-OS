@@ -7,6 +7,7 @@ import {
   createMeeting,
   meetingMinutes,
   type MeetingCapability,
+  type MeetingPurpose,
   type MeetingEvent
 } from "@cosmora/core";
 import { MeetingStoreConflict, type MeetingStore, type StoredMeeting } from "@cosmora/db";
@@ -145,6 +146,7 @@ export function registerMeetingRoutes({
     Body: {
       client_request_id: string;
       title: string;
+      purpose?: MeetingPurpose;
       participants: Array<{
         id: string;
         role: "host" | "agent" | "human";
@@ -159,6 +161,13 @@ export function registerMeetingRoutes({
         body: Type.Object({
           client_request_id: Type.String({ minLength: 1, maxLength: 128 }),
           title: Type.String({ minLength: 1, maxLength: 200 }),
+          purpose: Type.Optional(
+            Type.Union([
+              Type.Literal("transcription"),
+              Type.Literal("minutes"),
+              Type.Literal("follow_up")
+            ])
+          ),
           participants: Type.Array(participant, { minItems: 1, maxItems: 16 })
         })
       }
@@ -177,6 +186,7 @@ export function registerMeetingRoutes({
         const meeting = createMeeting({
           id,
           title: request.body.title,
+          ...(request.body.purpose === undefined ? {} : { purpose: request.body.purpose }),
           participants: request.body.participants
         });
         return reply.code(201).send(store.create(toStored(meeting), owner));

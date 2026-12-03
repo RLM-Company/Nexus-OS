@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 
 export type MeetingCapability = "listen" | "write" | "transcribe" | "speak" | "create_task";
+export type MeetingPurpose = "transcription" | "minutes" | "follow_up";
 export type MeetingParticipant = {
   id: string;
   role: "host" | "agent" | "human";
@@ -31,6 +32,7 @@ export type MeetingMinutesEntry = {
 export type Meeting = {
   id: string;
   title: string;
+  purpose?: MeetingPurpose;
   participants: MeetingParticipant[];
   transcript: MeetingTurn[];
   tasks: MeetingTask[];
@@ -59,6 +61,7 @@ export type MeetingEvent =
 export function createMeeting(input: {
   id: string;
   title: string;
+  purpose?: MeetingPurpose;
   participants: MeetingParticipant[];
 }): Meeting {
   const ids = new Set(input.participants.map((participant) => participant.id));
@@ -67,6 +70,7 @@ export function createMeeting(input: {
   return {
     id: input.id,
     title: input.title,
+    ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
     participants: input.participants.map((participant) => ({
       ...participant,
       capabilities: [...participant.capabilities]
@@ -159,6 +163,7 @@ export type MeetingMinutes = {
   format: "kosmora.meeting-minutes.v1";
   meeting_id: string;
   title: string;
+  purpose?: MeetingPurpose;
   participants: Array<{ id: string; role: string; capabilities: MeetingCapability[] }>;
   decisions: MeetingMinutesEntry[];
   questions: MeetingMinutesEntry[];
@@ -172,6 +177,7 @@ export function meetingMinutes(meeting: Meeting): MeetingMinutes {
     format: "kosmora.meeting-minutes.v1",
     meeting_id: meeting.id,
     title: meeting.title,
+    ...(meeting.purpose === undefined ? {} : { purpose: meeting.purpose }),
     participants: meeting.participants.map((participant) => ({
       id: participant.id,
       role: participant.role,
@@ -184,6 +190,7 @@ export function meetingMinutes(meeting: Meeting): MeetingMinutes {
       .update(
         JSON.stringify({
           id: meeting.id,
+          ...(meeting.purpose === undefined ? {} : { purpose: meeting.purpose }),
           transcript: meeting.transcript,
           minutes: meeting.minutes,
           tasks: meeting.tasks

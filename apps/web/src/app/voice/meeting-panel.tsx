@@ -3,6 +3,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "./voice-assistant.module.css";
 import { MeetingRecording } from "./meeting-recording";
 
+const meetingPurposes = {
+  transcription: { label: "Расшифровка", capabilities: ["listen", "transcribe"] },
+  minutes: { label: "Протокол встречи", capabilities: ["listen", "transcribe", "write"] },
+  follow_up: {
+    label: "Протокол и поручения",
+    capabilities: ["listen", "transcribe", "write", "create_task"]
+  }
+};
+type Purpose = keyof typeof meetingPurposes;
+
 type MeetingParticipant = {
   id: string;
   role: "host" | "agent" | "human";
@@ -11,6 +21,7 @@ type MeetingParticipant = {
 type Meeting = {
   id: string;
   title: string;
+  purpose?: Purpose;
   status: "active" | "ended";
   version: number;
   participants: MeetingParticipant[];
@@ -64,7 +75,8 @@ export function MeetingPanel({
 }) {
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const [title, setTitle] = useState("Локальная тестовая встреча");
-  const [capabilities, setCapabilities] = useState<string[]>(["listen", "transcribe"]);
+  const [purpose, setPurpose] = useState<Purpose>("transcription");
+  const [capabilities, setCapabilities] = useState(meetingPurposes.transcription.capabilities);
   const [notice, setNotice] = useState("");
   const [utterance, setUtterance] = useState("");
   const [source, setSource] = useState("");
@@ -109,12 +121,13 @@ export function MeetingPanel({
   const create = async () => {
     setBusy(true);
     setError("");
-    const key = JSON.stringify([title, capabilities]);
+    const key = JSON.stringify([title, purpose, capabilities]);
     if (creation.current?.key !== key) creation.current = { id: crypto.randomUUID(), key };
     try {
       const created = await api<Meeting>("/api/v1/meetings", "POST", {
         client_request_id: creation.current.id,
         title,
+        purpose,
         participants: [
           {
             id: "owner",
@@ -263,7 +276,25 @@ export function MeetingPanel({
             placeholder="Название или цель встречи"
             maxLength={200}
           />
-          <fieldset>
+          <label>
+            Назначение агента
+            <select
+              value={purpose}
+              disabled={busy}
+              onChange={(event) => {
+                const next = event.target.value as Purpose;
+                setPurpose(next);
+                setCapabilities(meetingPurposes[next].capabilities);
+              }}
+            >
+              {Object.entries(meetingPurposes).map(([id, { label }]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <fieldset disabled={busy}>
             <legend>Разрешения агента перед началом</legend>
             {agentCapabilities.map(([capability, label]) => (
               <label key={capability}>
@@ -311,6 +342,7 @@ export function MeetingPanel({
           <p>
             Версия {meeting.version} · статус {meeting.status}
           </p>
+          {meeting.purpose && <p>Назначение агента · {meetingPurposes[meeting.purpose].label}</p>}
           <ul aria-label="Разрешения участников">
             {meeting.participants.map((participant) => (
               <li key={participant.id}>
