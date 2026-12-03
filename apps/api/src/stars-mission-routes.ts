@@ -635,7 +635,8 @@ export function registerStarsMissionRoutes({
       const owner = identityFor(request).owner_id;
       const mission = store.get(request.params.id, owner);
       const run = mission?.execution as MissionRun | undefined;
-      if (!mission || !run || !dag) return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
+      if (!mission || !run || !dag?.owns(run.graph_id, owner, run.project_id))
+        return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
       let graph = dag.get(run.graph_id, owner, run.project_id);
       if (!graph) return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
       const cancellable = graph.nodes.filter((node) =>
