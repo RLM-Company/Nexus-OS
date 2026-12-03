@@ -70,10 +70,18 @@ test("the server prepares a due team draft and the owner opens and plans the sam
   await page.locator(`a[href="/stars?mission=${mission}"]`).click();
   await expect(page.getByText(goal, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Подготовить план сохранённой миссии" }).click();
-  await expect(page.getByRole("button", { name: "Подготовить состав Agent Studio" })).toBeVisible();
+  // An empty project is still a draft: planning is allowed, execution is fenced.
+  await expect(page.getByText("Работа команды доступна после активации проекта.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Подготовить состав Agent Studio" })).toHaveCount(
+    0
+  );
   await page.reload();
   await expect(page.getByText(goal, { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Подготовить состав Agent Studio" })).toBeVisible();
+  await expect(page.getByText("Работа команды доступна после активации проекта.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Открыть проект в Kosmora" })).toHaveAttribute(
+    "href",
+    `/?project=${projectId}`
+  );
   const org = page.getByRole("region", { name: "Состав постоянной команды" });
   await org.getByRole("button", { name: "Создать состав" }).click();
   await org.getByLabel("Имя или ID агента").fill("chief");

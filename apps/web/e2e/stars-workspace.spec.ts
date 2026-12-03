@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
+// Concurrent owner-wide exports deliberately interrupt active Work. Keep this
+// team's owner separate, without weakening the production privacy fence.
+test.use({ extraHTTPHeaders: { "x-kosmora-e2e-chat-owner": "stars" } });
+
 async function post<T>(request: APIRequestContext, path: string, data: unknown): Promise<T> {
   const response = await request.post(path, {
     data,
