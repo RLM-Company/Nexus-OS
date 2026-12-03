@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 
 export type MeetingCapability = "listen" | "write" | "transcribe" | "speak" | "create_task";
+export type MeetingPurpose = "transcription" | "minutes" | "follow_up";
 export type MeetingParticipant = {
   id: string;
   role: "host" | "agent" | "human";
@@ -25,12 +26,13 @@ export type MeetingTask = {
 };
 export type MeetingMinutesEntry = {
   at: string;
-  kind: "decision" | "task" | "note";
+  kind: "decision" | "question" | "task" | "note";
   text: string;
 };
 export type Meeting = {
   id: string;
   title: string;
+  purpose?: MeetingPurpose;
   participants: MeetingParticipant[];
   transcript: MeetingTurn[];
   tasks: MeetingTask[];
@@ -53,11 +55,13 @@ export type MeetingEvent =
   | { type: "revoke"; participant_id: string; capability: MeetingCapability }
   | { type: "task"; participant_id: string; text: string; at: string }
   | { type: "decision"; text: string; at: string }
+  | { type: "question"; text: string; at: string }
   | { type: "end"; at: string };
 
 export function createMeeting(input: {
   id: string;
   title: string;
+  purpose?: MeetingPurpose;
   participants: MeetingParticipant[];
 }): Meeting {
   const ids = new Set(input.participants.map((participant) => participant.id));
@@ -66,6 +70,7 @@ export function createMeeting(input: {
   return {
     id: input.id,
     title: input.title,
+    ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
     participants: input.participants.map((participant) => ({
       ...participant,
       capabilities: [...participant.capabilities]
@@ -125,10 +130,15 @@ export function applyMeetingEvent(meeting: Meeting, event: MeetingEvent): Meetin
       ]
     };
   }
-  if (event.type === "decision") {
+  if (event.type === "decision" || event.type === "question") {
+    if (
+      event.type === "question" &&
+      meeting.transcript.filter(({ at }) => at === event.at).length !== 1
+    )
+      throw new MeetingError("INVALID_MEETING");
     return {
       ...meeting,
-      minutes: [...meeting.minutes, { at: event.at, kind: "decision", text: event.text }]
+      minutes: [...meeting.minutes, { at: event.at, kind: event.type, text: event.text }]
     };
   }
   if (event.type === "end") {
@@ -153,8 +163,10 @@ export type MeetingMinutes = {
   format: "kosmora.meeting-minutes.v1";
   meeting_id: string;
   title: string;
+  purpose?: MeetingPurpose;
   participants: Array<{ id: string; role: string; capabilities: MeetingCapability[] }>;
   decisions: MeetingMinutesEntry[];
+  questions: MeetingMinutesEntry[];
   tasks: MeetingTask[];
   digest: string;
 };
@@ -165,17 +177,20 @@ export function meetingMinutes(meeting: Meeting): MeetingMinutes {
     format: "kosmora.meeting-minutes.v1",
     meeting_id: meeting.id,
     title: meeting.title,
+    ...(meeting.purpose === undefined ? {} : { purpose: meeting.purpose }),
     participants: meeting.participants.map((participant) => ({
       id: participant.id,
       role: participant.role,
       capabilities: [...participant.capabilities]
     })),
     decisions: meeting.minutes.filter((entry) => entry.kind === "decision"),
+    questions: meeting.minutes.filter((entry) => entry.kind === "question"),
     tasks: meeting.tasks,
     digest: createHash("sha256")
       .update(
         JSON.stringify({
           id: meeting.id,
+          ...(meeting.purpose === undefined ? {} : { purpose: meeting.purpose }),
           transcript: meeting.transcript,
           minutes: meeting.minutes,
           tasks: meeting.tasks

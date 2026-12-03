@@ -322,6 +322,74 @@ async function scenario(
   };
 }
 
+test("dictates a Koscode goal, then cancels only the confirmed run by voice", async ({ page }) => {
+  const fixture = await scenario(page);
+  let snapshot = { ...fixture.snapshot(), id: "run-1", status: "running", version: 1 };
+  let cancels = 0;
+  await page.route("**/api/v1/projects/project-1/code-agent", (route) =>
+    route.request().method() === "POST" ? route.fulfill({ json: snapshot }) : route.fallback()
+  );
+  await page.route("**/api/v1/projects/project-1/code-agent/run-1", (route) =>
+    route.fulfill({ json: snapshot })
+  );
+  await page.route("**/api/v1/projects/project-1/code-agent/run-1/cancel", (route) => {
+    expect(route.request().method()).toBe("POST");
+    cancels++;
+    snapshot = { ...snapshot, status: "cancelled", version: 2 };
+    return route.fulfill({ json: snapshot });
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => new MediaStream() }
+    });
+    let turn = 0;
+    const phrases = ["Исправь неверный результат", "неизвестная команда", "стоп"];
+    Reflect.set(
+      window,
+      "SpeechRecognition",
+      class {
+        onresult?: (event: unknown) => void;
+        onend?: () => void;
+        start() {
+          const event = {
+            resultIndex: 0,
+            results: [[{ transcript: phrases[turn++] }]]
+          };
+          this.onresult?.(event);
+          this.onresult?.(event);
+          this.onend?.();
+        }
+      }
+    );
+  });
+  let creates = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/code-agent"))
+      creates++;
+  });
+  await page.goto("/code-agent?project=project-1");
+  await page.getByLabel("Голосовой ввод", { exact: true }).click();
+  await page.getByRole("button", { name: "Диктовать в браузере" }).click();
+  await expect(page.getByLabel("Задача", { exact: true })).toHaveValue(
+    "Исправь неверный результат"
+  );
+  expect(creates).toBe(0);
+  await page.getByRole("button", { name: "Предложить исправление" }).click();
+  await expect(
+    page.getByText("Чтение репозитория и подготовка изменений", { exact: true })
+  ).toBeVisible();
+  await page.getByLabel("Голосовая отмена", { exact: true }).click();
+  const listen = page.getByRole("button", { name: "Распознать команду" });
+  await listen.click();
+  await expect(page.getByText("Скажите «стоп», чтобы отменить текущую работу.")).toBeVisible();
+  expect(cancels).toBe(0);
+  await listen.click();
+  await expect(page.getByText("Отменено", { exact: true }).first()).toBeVisible();
+  expect(cancels).toBe(1);
+  expect(creates).toBe(1);
+});
+
 async function prepare(page: Page, navigate = true, editProposal = true) {
   if (navigate) await page.goto("/code-agent");
   await page.getByLabel("Задача", { exact: true }).fill("Исправь неверный результат");

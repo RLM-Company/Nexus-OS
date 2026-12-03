@@ -45,6 +45,12 @@ const RULES: IntentRule[] = [
     payload: () => ({})
   },
   {
+    kind: "speak_reply",
+    requires_confirmation: false,
+    test: /^(?:прочитай|озвучь)\s+результат(?:\s+(?:задачи|koswork))?[.!]?$/iu,
+    payload: () => ({ target: "work" })
+  },
+  {
     kind: "stop_speaking",
     requires_confirmation: false,
     test: /^(?:тихо|замолчи|останови\s+(?:озвучивание|чтение))\s*$/iu,

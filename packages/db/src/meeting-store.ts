@@ -6,6 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 export type StoredMeeting = {
   id: string;
   title: string;
+  purpose?: "transcription" | "minutes" | "follow_up";
   status: string;
   participants: Array<{
     id: string;

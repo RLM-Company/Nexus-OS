@@ -9,6 +9,7 @@ import { useCodeEditorNavigationGuard } from "./editor-navigation";
 import { CodeRepairControl } from "./repair-control";
 import { acceptsCodeSnapshot, type CodeSnapshotStamp } from "./snapshot-order";
 import { CodeCheckEvidence, hasVerifiedCodeCheck } from "./check-evidence";
+import { VoiceComposer } from "../voice/voice-composer";
 import { TaskRuntimeInterval } from "../task-runtime-interval";
 import { TerminalOutput } from "../ui/terminal-output";
 import { CodePatchEditor } from "./patch-editor";
@@ -607,6 +608,11 @@ export default function CodeAgentPage() {
     }
   }
 
+  function cancelRun(id: string) {
+    if (activeRun.current !== id) return;
+    void action(() => api<Run>(`${root}/${encodeURIComponent(id)}/cancel`, {}));
+  }
+
   useEffect(() => {
     if (!run || run.status !== "uncertain" || busy || requestBusy.current || editorConflict) return;
     const id = run.id;
@@ -1001,6 +1007,14 @@ export default function CodeAgentPage() {
                   placeholder="Исправь баг: опиши ожидаемое поведение и как воспроизвести ошибку"
                 />
               </label>
+              <VoiceComposer
+                key={JSON.stringify([project, branch, run?.id])}
+                disabled={busy || !project || !connection?.configured}
+                onInsert={(text) => {
+                  taskInputEdited.current = true;
+                  setTask((current) => `${current ? current + " " : ""}${text}`.slice(0, 8000));
+                }}
+              />
               {issueContext && (
                 <GithubIssueContextEditor
                   task={task}
@@ -1168,16 +1182,16 @@ export default function CodeAgentPage() {
                       Загрузить сохранённые правки
                     </button>
                     {["running", "checking"].includes(run.status) && (
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          void action(() =>
-                            api<Run>(`${root}/${encodeURIComponent(run.id)}/cancel`, {})
-                          )
-                        }
-                      >
-                        Отменить операцию
-                      </button>
+                      <>
+                        <button disabled={busy} onClick={() => cancelRun(run.id)}>
+                          Отменить операцию
+                        </button>
+                        <VoiceComposer
+                          key={JSON.stringify([project, run.id])}
+                          disabled={busy}
+                          onCancelWork={() => cancelRun(run.id)}
+                        />
+                      </>
                     )}
                     {["cancelled", "failed"].includes(run.status) &&
                       run.error !== "GITHUB_BASE_CHANGED" &&
