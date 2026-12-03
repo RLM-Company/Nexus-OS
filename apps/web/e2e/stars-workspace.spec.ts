@@ -274,6 +274,7 @@ test("shares a single Stars mission with project roles and fences revoked access
     await expect(shared.getByText("Сохранённая миссия недоступна.")).toBeVisible();
     const ownerSnapshot = (await (await request.get(mission.path)).json()) as {
       version: number;
+      author_id: string;
       execution: { graph_id: string; manager_node_id: string };
       execution_status: { version: number };
     };
@@ -391,7 +392,9 @@ test("shares a single Stars mission with project roles and fences revoked access
     await expect(accept).toBeVisible();
     await expect(shared.getByRole("button", { name: "Принять результат команды" })).toHaveCount(0);
     await accept.click();
-    await expect(shared.getByText(/Итог принят.+принял local-owner/u)).toBeVisible();
+    await expect(shared.getByRole("status").filter({ hasText: "Итог принят" })).toContainText(
+      "принял " + ownerSnapshot.author_id
+    );
     await revoke();
     expect((await participant.request.get(href)).status()).toBe(404);
     const ownerZip = await request.get(plan + "/results.zip");
