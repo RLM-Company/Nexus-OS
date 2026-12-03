@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { StarsStepDetails } from "./stars-step-details";
+import { StarsNodeMessages, type StarsNodeMessage } from "./stars-node-messages";
 import { StarsMap, starsStatus } from "./stars-map";
 import type {
   AgentInstance,
@@ -11,8 +12,17 @@ import type {
 } from "@cosmora/contracts";
 
 export type MissionExecution = {
+  author_id?: string;
+  project_role?: "viewer" | "editor";
+  project_sharing?: { enabled: boolean };
+  node_messages?: StarsNodeMessage[];
   execution?: { project_id: string; graph_id: string; manager_node_id: string };
-  execution_acceptance?: { graph_version: number; sha256: string; accepted_at: string };
+  execution_acceptance?: {
+    graph_version: number;
+    sha256: string;
+    accepted_at: string;
+    accepted_by?: string;
+  };
   execution_status?: {
     graph_id: string;
     project_id: string;
@@ -26,7 +36,10 @@ export type MissionExecution = {
       depends_on: string[];
       assignee: { role: string; agent_id: string | null; instance_id: string | null } | null;
       attempt: { number: number } | null;
-      files: { id: string; name: string; download_url: string }[];
+      files: { id: string; name: string; sha256: string; version: number }[];
+      goal?: string;
+      reason?: string | null;
+      review?: { verdict: string; reason: string } | null;
     }[];
   };
 };
@@ -63,6 +76,7 @@ export function StarsExecution<Mission extends MissionExecution>({
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const runtime = mission.execution_status;
+  const isOwner = !mission.project_role;
   const missionPath = `/api/v1/stars/missions/${encodeURIComponent(mission.id)}`;
   const projectId = runtime?.project_id ?? mission.team_scope;
   const project = encodeURIComponent(projectId);
@@ -107,7 +121,7 @@ export function StarsExecution<Mission extends MissionExecution>({
   };
 
   const updateRun = async (
-    operation: "control" | "cancel" | "replace" | "accept",
+    operation: "control" | "cancel" | "replace" | "accept" | "apply-message",
     payload: unknown
   ) => {
     if (pending) return;
@@ -120,7 +134,9 @@ export function StarsExecution<Mission extends MissionExecution>({
       setNotice(
         code === "STALE_DAG"
           ? "План обновился. Проверьте текущую версию и подтвердите действие снова."
-          : code || "Не удалось изменить план"
+          : code === "STARS_MESSAGE_ACCESS_REVOKED"
+            ? "Доступ автора сообщения отозван. Сообщение сохранено в истории."
+            : code || "Не удалось изменить план"
       );
     } finally {
       setPending(false);
@@ -165,9 +181,43 @@ export function StarsExecution<Mission extends MissionExecution>({
     }
   };
 
+  const share = async () => {
+    const enabled = !mission.project_sharing?.enabled;
+    if (
+      pending ||
+      !window.confirm(
+        enabled
+          ? "Открыть задачи этой миссии и её будущие файлы участникам проекта?"
+          : "Закрыть миссию и её файлы для участников проекта?"
+      )
+    )
+      return;
+    setPending(true);
+    setNotice("");
+    try {
+      onBound(
+        await post<Mission>(missionPath + "/project-sharing", {
+          expected_version: mission.version,
+          enabled
+        })
+      );
+    } catch (error) {
+      setNotice(
+        error instanceof Error && error.message === "STARS_SHARE_BEFORE_RUN"
+          ? "Откройте доступ до первого запуска команды."
+          : "Изменение доступа не подтверждено."
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+
   if (runtime) {
     const { graph_id: graphId, version, status } = runtime;
     const graph = encodeURIComponent(graphId);
+    const downloadPath = isOwner
+      ? `/api/v1/projects/${project}/work-dags/${graph}/results.zip`
+      : missionPath + "/project-results.zip";
     const node = runtime.nodes.find((item) => item.id === selected);
     const pendingWork = runtime.nodes.some(({ status }) =>
       ["blocked", "pending", "running"].includes(status)
@@ -188,6 +238,15 @@ export function StarsExecution<Mission extends MissionExecution>({
     return (
       <section aria-label="Исполнение миссии">
         <h2>Исполнение в Koswork</h2>
+        {mission.author_id && <p>Автор миссии · {mission.author_id}</p>}
+        {mission.project_role && (
+          <p>Доступ · {mission.project_role === "editor" ? "Редактор" : "Наблюдатель"}</p>
+        )}
+        {isOwner && mission.execution && (
+          <button type="button" disabled={pending} onClick={() => void share()}>
+            {mission.project_sharing?.enabled ? "Закрыть доступ проекту" : "Открыть доступ проекту"}
+          </button>
+        )}
         <p role="status">
           {starsStatus(status)}
           {runtime.reason &&
@@ -218,25 +277,80 @@ export function StarsExecution<Mission extends MissionExecution>({
             >
               {node && (
                 <>
-                  <StarsStepDetails
+                  {isOwner ? (
+                    <StarsStepDetails
+                      key={node.id}
+                      project={projectId}
+                      graph={graphId}
+                      nodeId={node.id}
+                      version={version}
+                    />
+                  ) : (
+                    <>
+                      <p>{node.goal}</p>
+                      {node.files.length > 0 && (
+                        <ul aria-label="Версии файлов результата">
+                          {node.files.map((file) => (
+                            <li key={file.id}>
+                              {file.name} · версия {file.version} · <code>{file.sha256}</code>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  )}
+                  <StarsNodeMessages
                     key={node.id}
-                    project={projectId}
-                    graph={graphId}
+                    path={missionPath}
                     nodeId={node.id}
                     version={version}
+                    {...(isOwner &&
+                    mission.execution &&
+                    !node.attempt &&
+                    ["pending", "blocked"].includes(node.status) &&
+                    ["paused", "awaiting_owner_run"].includes(status)
+                      ? {
+                          onApply: (message: StarsNodeMessage) => {
+                            if (
+                              window.confirm(
+                                `Добавить сообщение в поручение «${node.title}»? План v${version}.`
+                              )
+                            )
+                              void updateRun("apply-message", {
+                                expected_version: version,
+                                author_id: message.author_id,
+                                message_id: message.id
+                              });
+                          }
+                        }
+                      : {})}
+                    messages={(mission.node_messages ?? []).filter(
+                      ({ node_id }) => node_id === node.id
+                    )}
+                    writable={
+                      (isOwner || mission.project_role === "editor") &&
+                      !["completed", "failed", "cancelled"].includes(node.status)
+                    }
                   />
+                  {node.reason === "STARS_MESSAGE_ACCESS_REVOKED" && (
+                    <p role="status">Доступ к источнику шага отозван.</p>
+                  )}
+                  {!isOwner && node.review && (
+                    <p>
+                      Проверка · {node.review.verdict} · {node.review.reason}
+                    </p>
+                  )}
                   <p>
                     Попытки · {node.attempt?.number ?? 0} · Файлы · {node.files.length}
                   </p>
                   {node.assignee?.instance_id && <p>Экземпляр · {node.assignee.instance_id}</p>}
                   {node.files.length > 0 && (
-                    <a
-                      href={`/api/v1/projects/${project}/work-dags/${graph}/results.zip?node_id=${encodeURIComponent(node.id)}`}
-                    >
+                    <a href={downloadPath + "?node_id=" + encodeURIComponent(node.id)}>
                       Скачать файлы выбранного шага
                     </a>
                   )}
-                  {node.status === "failed" &&
+                  {isOwner &&
+                    node.status === "failed" &&
                     node.assignee?.instance_id &&
                     mission.execution &&
                     node.id !== mission.execution.manager_node_id && (
@@ -261,7 +375,7 @@ export function StarsExecution<Mission extends MissionExecution>({
                 </>
               )}
             </StarsMap>
-            {status === "awaiting_owner_run" && runtime.nodes.length > 0 && (
+            {isOwner && status === "awaiting_owner_run" && runtime.nodes.length > 0 && (
               <button
                 type="button"
                 disabled={pending}
@@ -270,44 +384,49 @@ export function StarsExecution<Mission extends MissionExecution>({
                 Запустить план команды
               </button>
             )}
-            {controls
-              .filter(({ visible }) => visible)
-              .map(({ action, label }) => (
-                <button
-                  key={action}
-                  type="button"
-                  disabled={pending}
-                  onClick={() => {
-                    if (window.confirm(`${label} «${mission.id}»? План v${version}.`))
-                      void updateRun("control", { action, expected_version: version });
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            <Link href={`/?project=${project}&view=plan&plan=${graph}`}>
-              Открыть план в Koswork
-            </Link>
+            {isOwner &&
+              controls
+                .filter(({ visible }) => visible)
+                .map(({ action, label }) => (
+                  <button
+                    key={action}
+                    type="button"
+                    disabled={pending}
+                    onClick={() => {
+                      if (window.confirm(`${label} «${mission.id}»? План v${version}.`))
+                        void updateRun("control", { action, expected_version: version });
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+            {isOwner && (
+              <Link href={`/?project=${project}&view=plan&plan=${graph}`}>
+                Открыть план в Koswork
+              </Link>
+            )}
             {status === "completed" && (
               <>
                 <p>
-                  <a href={`/api/v1/projects/${project}/work-dags/${graph}/results.zip`}>
-                    Скачать проверенные файлы ZIP
-                  </a>
+                  <a href={downloadPath}>Скачать проверенные файлы ZIP</a>
                 </p>
                 {mission.execution_acceptance ? (
                   <p role="status">
                     Итог принят · версия {mission.execution_acceptance.graph_version} · SHA-256{" "}
                     {mission.execution_acceptance.sha256}
+                    {mission.execution_acceptance.accepted_by &&
+                      ` · принял ${mission.execution_acceptance.accepted_by}`}
                   </p>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => void updateRun("accept", { expected_version: version })}
-                  >
-                    Принять результат команды
-                  </button>
+                  isOwner && (
+                    <button
+                      type="button"
+                      disabled={pending}
+                      onClick={() => void updateRun("accept", { expected_version: version })}
+                    >
+                      Принять результат команды
+                    </button>
+                  )
                 )}
               </>
             )}

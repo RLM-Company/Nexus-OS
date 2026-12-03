@@ -1,6 +1,6 @@
 import { Type, type Static } from "typebox";
 import type { WorkArtifactVersion } from "./work-runtime.js";
-import type { ManagerWork } from "./manager-work.js";
+import type { ManagerWork, StarsInputGrant } from "./manager-work.js";
 import { isWorkDeadline, isWorkPriority } from "@cosmora/contracts/work-schedule";
 export const WorkDagNodeInputSchema = Type.Object(
   {
@@ -100,6 +100,7 @@ export interface WorkDagAttempt {
   repair?: { rejected_attempt: number; reason: string };
 }
 export interface WorkDagNode extends WorkDagNodeInput {
+  stars_input_grants?: StarsInputGrant[];
   status: WorkDagStatus;
   blocked_reason: string | null;
   attempts: WorkDagAttempt[];

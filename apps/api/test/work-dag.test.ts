@@ -17,6 +17,7 @@ import {
   openDatabase,
   PolicyStore,
   ProjectStore,
+  ProjectMembershipStore,
   ProjectAutomationStore,
   runMigrations
 } from "@cosmora/db";
@@ -182,6 +183,98 @@ async function fixture(
     config
   };
 }
+
+it.each(["before admission", "during model execution"] as const)(
+  "rejects a revoked Stars input %s while retaining completed files",
+  async (timing) => {
+    let revoke: (() => void) | undefined;
+    const message = "Synthetic units from editor sources";
+    const f = await fixture({
+      onCall: (request) => {
+        if (
+          timing === "during model execution" &&
+          request.messages.some(({ content }) => content.includes(message))
+        )
+          revoke?.();
+        return Promise.resolve();
+      }
+    });
+    const project = f.project.id;
+    const editor = "another-owner";
+    const membership = new ProjectMembershipStore(f.db.sqlite);
+    membership.invite(project, owner, { account_id: editor, role: "editor" });
+    const accepted = membership
+      .accept(project, editor)
+      .members.find(({ account_id }) => account_id === editor)!;
+    revoke = () => {
+      membership.revoke(project, owner, editor);
+      revoke = undefined;
+    };
+    const mission = "source-fence";
+    const stored = new StarsMissionStore(f.db.sqlite);
+    let graph = f.dag.create(project, owner, owner, {
+      client_request_id: "stars:" + "a".repeat(64),
+      title: "Stars source fence",
+      nodes
+    });
+    stored.save(
+      {
+        id: mission,
+        team_scope: project,
+        version: 1,
+        project_sharing: { enabled: true, graph_id: graph.id }
+      },
+      owner,
+      0
+    );
+    graph = await f.execute(graph, "brief");
+    const id = "accepted-input";
+    graph = f.dag.edit(
+      graph.id,
+      owner,
+      graph.version,
+      nodes.map((node) =>
+        node.id === "document"
+          ? { ...node, goal: node.goal + ` [Stars ${editor}/${id}] ${message}` }
+          : node
+      ),
+      {
+        nodeId: "document",
+        grant: {
+          mission_id: mission,
+          author_id: editor,
+          accepted_at: accepted.accepted_at!,
+          message_id: id
+        }
+      }
+    );
+    const priorCalls = f.calls.length;
+    expect(() => f.dag.package(graph.id, owner, project)).toThrow("STARS_PROTECTED_INPUTS");
+    if (timing === "before admission") {
+      revoke();
+      expect(() =>
+        f.dag.control(graph.id, owner, {
+          version: graph.version,
+          action: "run",
+          node_id: "document"
+        })
+      ).toThrow("STARS_MESSAGE_ACCESS_REVOKED");
+      expect(f.calls).toHaveLength(priorCalls);
+    } else {
+      graph = await f.execute(graph, "document");
+      const work = f.store.get(
+        graph.nodes.find(({ id }) => id === "document")!.attempts[0]!.work_id,
+        owner
+      );
+      expect(work?.status).toBe("failed");
+      expect(work?.error_code).toBe("STARS_MESSAGE_ACCESS_REVOKED");
+      expect(f.calls).toHaveLength(priorCalls + 1);
+    }
+    const files = f.dag.results(graph.id, owner).files;
+    expect(files.map(({ node_id }) => node_id)).toEqual(["brief"]);
+    expect(createHash("sha256").update(files[0]!.content).digest("hex")).toBe(files[0]!.sha256);
+  }
+);
 
 it("binds a Stars mission to a confirmed team and delivers the verified runtime results", async () => {
   let rejectFirstWorkerOutput = true;
