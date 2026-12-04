@@ -1,0 +1,92 @@
+.panel {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border, #8884);
+  border-radius: 16px;
+  margin-block: 12px;
+  min-width: 0;
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.toolbar span {
+  opacity: 0.65;
+}
+.toolbar button,
+.toolbar a,
+.field select {
+  font: inherit;
+  color: inherit;
+  padding: 7px 10px;
+  border: 1px solid var(--border, #8884);
+  border-radius: 8px;
+  background: transparent;
+}
+.toolbar button {
+  cursor: pointer;
+}
+.toolbar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.field {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+.field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 110px;
+  max-height: 360px;
+  resize: vertical;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border, #8884);
+  border-radius: 8px;
+  padding: 10px;
+  font-family: monospace;
+}
+.panel details {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.viewer {
+  min-height: 280px;
+  height: 340px;
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  position: relative;
+  background: #18191b;
+}
+.viewer canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.viewer img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.viewer p {
+  position: absolute;
+  bottom: 8px;
+  left: 12px;
+  right: 12px;
+  color: white;
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  .panel {
+    padding: 10px;
+  }
+  .viewer {
+    height: 280px;
+  }
+}

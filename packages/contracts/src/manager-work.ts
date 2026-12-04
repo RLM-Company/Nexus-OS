@@ -100,7 +100,7 @@ export const ManagerWorkFilesSchema = Type.Object(
           name: Type.String({
             minLength: 1,
             maxLength: 100,
-            pattern: "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.(md|txt|json|html|css|js|ts|py|csv)$"
+            pattern: "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.(md|txt|json|html|css|js|ts|py|csv|forma)$"
           }),
           content: Type.String({ minLength: 1, maxLength: 64000 })
         },

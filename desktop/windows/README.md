@@ -34,6 +34,15 @@ These development fixtures inject their own deterministic planner directly into 
 
 ## Runtime and security model
 
+### Local 3D models (0.28.0)
+
+Games, Koswork and Koscode can build a `.forma` source on this PC. Use the
+model panel's explicit installation/build controls. Forma 0.4.5 is downloaded
+as a separate pinned GPL-3.0-or-later tool, with its LICENSE; no upstream engine
+is bundled in this installer. Models have a local preview, GLB/OBJ/PNG exports
+and DPAPI-protected version history. See
+[the scope and acceptance contract](../../docs/product/FORMA_LOCAL_MODELING_2026-12-04_RU.md).
+
 - First launch asks only for the Kosmora server origin. Remote servers must use HTTPS; plain HTTP is accepted only for loopback development.
 - The selected origin is stored in Electron `userData/connection.json`. A replacement origin is saved only after a successful health check, so a failed edit does not destroy the last working choice.
 - After the server is reachable, the shell loads the existing Kosmora web UI. Owner authentication happens in Kosmora's ordinary web login. The desktop shell does not collect, store or inject HTTP Basic credentials, passwords or tokens.

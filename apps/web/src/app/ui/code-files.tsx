@@ -3,8 +3,15 @@ import { useId, useRef, useState } from "react";
 import { WorkspaceIcon } from "../workspace-icons";
 import styles from "./code-files.module.css";
 import { CodeText } from "./code-text";
+import { FormaWorkbench } from "../forma/forma-workbench";
 
-export function CodeFiles({ files }: { files: { name: string; content: string }[] }) {
+export function CodeFiles({
+  files,
+  modelScope
+}: {
+  files: { name: string; content: string }[];
+  modelScope?: string;
+}) {
   const [selected, setSelected] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -84,6 +91,9 @@ export function CodeFiles({ files }: { files: { name: string; content: string }[
           <CodeText text={file.content} language={file.name.split(".").at(-1) ?? "txt"} />
         </code>
       </pre>
+      {/\.forma$/i.test(file.name) && modelScope && (
+        <FormaWorkbench initialSource={file.content} scope={modelScope + ":" + file.name} />
+      )}
     </section>
   );
 }

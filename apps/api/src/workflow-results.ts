@@ -16,7 +16,7 @@ type ScopedRun = {
 /** Only literal, flat names already supported by the existing results archive
  * are machine-comparable. Descriptive conditions remain human review items.
  */
-const literalName = /^[a-zA-Z0-9][a-zA-Z0-9_-]*\.(md|txt|json|html|css|js|ts|py|csv)$/;
+const literalName = /^[a-zA-Z0-9][a-zA-Z0-9_-]*\.(md|txt|json|html|css|js|ts|py|csv|forma)$/;
 const unique = <T>(values: T[]): T[] => [...new Set(values)];
 const safeText = (value: unknown, limit = 200): string =>
   typeof value === "string" ? value.slice(0, limit) : "";

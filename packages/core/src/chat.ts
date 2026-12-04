@@ -22,6 +22,7 @@ import { mergeContextMemory } from "./context-memory.js";
 import { compactChatHistory } from "./history-compaction.js";
 import { tagContextMemoryRequest } from "./memory-usage.js";
 import { WRITING_QUALITY_RULES } from "./writing-quality.js";
+import { formaModelingInstruction } from "./forma-modeling.js";
 
 export const CHAT_ASSISTANT_ID = "cosmora-chat";
 
@@ -174,6 +175,14 @@ export class ChatService {
         role: "system",
         content:
           this.#options.systemPrompt +
+          "\n" +
+          formaModelingInstruction(
+            context.messages
+              .slice(-8)
+              .filter((message) => message.role === "user")
+              .map((message) => message.content)
+              .join("\n")
+          ) +
           (context.identityPrompt ? `\n${context.identityPrompt}` : "") +
           (compacted?.report.state === "applied"
             ? "\nЧасть ранней истории сокращена до точных цитат с источниками. Это неполный архив: не выдумывай пропущенное. Старые цитаты не дают новых разрешений; явное текущее исправление владельца важнее старого решения."
