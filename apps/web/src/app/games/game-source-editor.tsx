@@ -29,11 +29,13 @@ export function GameSourceEditor({
   content,
   baselineContent,
   disabled,
+  modelScope,
   onChange
 }: {
   content: string;
   baselineContent: string;
   disabled: boolean;
+  modelScope?: string | undefined;
   onChange: (value: string) => void;
 }) {
   const [selected, setSelected] = useState<GameProjectFile>("game.js");
@@ -297,6 +299,7 @@ export function GameSourceEditor({
       {isV2 && (
         <aside className={styles.scenePanel} aria-label="Правая панель сцены и механики">
           <V2ScenePanel
+            modelScope={modelScope}
             content={content}
             disabled={disabled}
             onChange={(value) => {

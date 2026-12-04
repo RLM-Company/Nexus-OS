@@ -10,6 +10,7 @@ import { CodeRepairControl } from "./repair-control";
 import { acceptsCodeSnapshot, type CodeSnapshotStamp } from "./snapshot-order";
 import { CodeCheckEvidence, hasVerifiedCodeCheck } from "./check-evidence";
 import { VoiceComposer } from "../voice/voice-composer";
+import { FormaWorkbench } from "../forma/forma-workbench";
 import { TaskRuntimeInterval } from "../task-runtime-interval";
 import { TerminalOutput } from "../ui/terminal-output";
 import { CodePatchEditor } from "./patch-editor";
@@ -1468,6 +1469,16 @@ export default function CodeAgentPage() {
                             />
                           </label>
                         </div>
+                        {/\.forma$/i.test(file.path) && (
+                          <FormaWorkbench
+                            initialSource={file.content}
+                            scope={"koscode:" + run.id + ":" + file.path}
+                            readOnly={!editable || !file.selected}
+                            onSourceChange={(content) => {
+                              if (editable && file.selected) edit(index, { content });
+                            }}
+                          />
+                        )}
                       </article>
                     ))}
                     <details aria-label="Unified diff">

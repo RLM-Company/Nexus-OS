@@ -7,6 +7,7 @@ import { WorkspaceIcon } from "./workspace-icons";
 import { LoadingDots } from "./ui/feedback";
 import styles from "./chat-code.module.css";
 import { CodeText } from "./ui/code-text";
+import { FormaWorkbench } from "./forma/forma-workbench";
 
 export function downloadText(content: string, name: string, mimeType = "text/plain;charset=utf-8") {
   downloadBlob(new Blob([content], { type: mimeType }), name);
@@ -90,6 +91,8 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
   const removed = diff
     ? lines.filter((line) => line.startsWith("-") && !line.startsWith("---")).length
     : 0;
+  if (["forma", "formapipe"].includes(name.toLowerCase()))
+    return <FormaWorkbench initialSource={content} />;
   return (
     <div className={styles.panel}>
       <div className={styles.toolbar}>

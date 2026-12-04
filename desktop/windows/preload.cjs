@@ -23,6 +23,12 @@ if (window.location.protocol === "file:") {
 // consent window. No screen, keyboard, mouse, shell or filesystem RPC is exposed.
 if (window.location.protocol === "https:" || window.location.protocol === "http:") {
   contextBridge.exposeInMainWorld(
+    "kosmoraDesktopForma",
+    Object.freeze({
+      request: (input) => ipcRenderer.invoke("kosmora:forma", input)
+    })
+  );
+  contextBridge.exposeInMainWorld(
     "kosmoraDesktopVault",
     Object.freeze({
       open: () => ipcRenderer.invoke("kosmora:vault-open"),

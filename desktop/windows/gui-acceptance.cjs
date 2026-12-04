@@ -555,6 +555,26 @@ async function runPackagedGuiAcceptance({
       label: "persisted workspace lastPath"
     });
     checkpoint("authenticated-workspace");
+    const nativeForma = await win.webContents.executeJavaScript(`(async () => {
+      const api = window.kosmoraDesktopForma;
+      if (!api || !Object.isFrozen(api)) throw Error("Missing bounded Forma bridge");
+      const status = await api.request({ action: "status" });
+      if (!status.ok || !status.installed) throw Error("Pinned Forma runtime missing");
+      const scope = "ci:forma", source = 'body = box(2, 1, 1) | bevel("all", 0.1)';
+      const built = await api.request({ action: "build", scope, source, id: crypto.randomUUID() });
+      if (!built.ok || !built.record || built.record.engine !== "forma-3d@0.4.5")
+        throw Error("Native Forma build failed: " + built.message);
+      if (built.record.files.length !== 3) throw Error("Missing Forma exports");
+      const history = await api.request({ action: "history", scope });
+      if (!history.ok || history.records.length !== 1) throw Error("Forma history missing");
+      const failed = await api.request({ action: "build", scope, source: "invalid shape !!!", id: crypto.randomUUID() });
+      if (failed.ok) throw Error("Invalid Forma source accepted");
+      const retained = await api.request({ action: "history", scope });
+      if (retained.records[0].id !== built.record.id) throw Error("Failed edit lost model");
+      return { ok: true, engine: built.record.engine, source_sha256: built.record.source_sha256,
+        files: built.record.files.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256 })) };
+    })()`);
+    checkpoint("native-forma-fixture-completed");
     const nativeBrowser =
       await require("./browser/native-acceptance.cjs").runNativeBrowserAcceptance({
         app,
@@ -686,6 +706,7 @@ async function runPackagedGuiAcceptance({
         connectionTrace,
         nativeBrowser,
         nativePdf,
+        nativeForma,
         nativeIdentityRedirectDenied: true,
         downloadsCount: panelList.entries.length,
         foreignRedirectBlocked: true,

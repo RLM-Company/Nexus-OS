@@ -20,8 +20,16 @@ const {
   Tray,
   safeStorage,
   desktopCapturer,
-  globalShortcut
+  globalShortcut,
+  utilityProcess,
+  net
 } = require("electron");
+const {
+  verifyRuntime: verifyFormaRuntime,
+  installRuntime: installFormaRuntime,
+  executeModel: executeFormaModel,
+  createModelHistory
+} = require("./forma-local.cjs");
 const { createKosworkBrowser } = require("./browser/shell.cjs");
 const { createBrowserProfiles } = require("./browser/profiles.cjs");
 const { createTaskGate } = require("./browser/policy.cjs");
@@ -117,6 +125,20 @@ const localTextCodec = {
   }
 };
 const textDrafts = createDraftStore(profileDirectory, { codec: localTextCodec });
+const formaRuntimeRoot = path.join(
+  baseAppDataDirectory,
+  "Kosmora",
+  "tools",
+  "forma-0.4.5",
+  "node_modules",
+  "forma-3d"
+);
+const formaHistory = createModelHistory({
+  directory: path.join(profileDirectory, "forma-models"),
+  ...localTextCodec
+});
+const formaJobs = new Map();
+let formaInstallation = null;
 const computerHistory = createComputerHistory(profileDirectory, { codec: localTextCodec });
 const computerSessionRecovery = createComputerSessionRecovery(profileDirectory, {
   codec: localTextCodec
@@ -582,6 +604,7 @@ async function openOrigin(origin, { persist = false } = {}) {
       for (const item of activeDownloads.values()) item.cancel();
       try {
         textDrafts.clearAll();
+        formaHistory.clearAll();
         workCycleHistory.clearAll();
         computerHistory.clearAll();
         computerSessionRecovery.clearAll();
@@ -781,6 +804,7 @@ async function nativeLogout() {
   // The user explicitly authorized clearing drafts and locally remembered login.
   try {
     textDrafts.clearAll();
+    formaHistory.clearAll();
     workCycleHistory.clearAll();
     computerHistory.clearAll();
     computerSessionRecovery.clearAll();
@@ -936,6 +960,7 @@ function clearDraftsForHostedLogout(url, { alsoClearSession = false } = {}) {
   pendingDeepLink = null;
   try {
     textDrafts.clearAll();
+    formaHistory.clearAll();
     workCycleHistory.clearAll();
     computerHistory.clearAll();
     computerSessionRecovery.clearAll();
@@ -1397,6 +1422,87 @@ async function createMainWindow() {
 }
 
 const draftQueues = new Map();
+function isFormaSurface(event) {
+  // Pure local geometry, not a desktop-control grant. A restored chat can have
+  // only ?chat=id in its URL; query parameters are not an authorization boundary.
+  return isTrustedRemoteEvent(event);
+}
+ipcMain.handle("kosmora:forma", async (event, input) => {
+  if (!isFormaSurface(event) || !input || typeof input !== "object")
+    return { ok: false, message: "FORMA_ACCESS_DENIED" };
+  const { action, scope, source, id } = input;
+  if (
+    !["status", "install", "history", "build", "cancel"].includes(action) ||
+    Object.keys(input).some((k) => !["action", "scope", "source", "id"].includes(k))
+  )
+    return { ok: false, message: "FORMA_INPUT_REJECTED" };
+  const epoch = identityEpoch,
+    origin = currentOrigin,
+    documentVersion = draftSessionGate.documentVersion(),
+    frameUrl = event.senderFrame.url;
+  const owner = await verifiedOwner();
+  const current = () =>
+    isFormaSurface(event) &&
+    epoch === identityEpoch &&
+    origin === currentOrigin &&
+    documentVersion === draftSessionGate.documentVersion() &&
+    event.senderFrame.url === frameUrl;
+  if (!owner || !current()) return { ok: false, message: "FORMA_ACCESS_DENIED" };
+  if (action === "status")
+    return { ok: true, installed: verifyFormaRuntime(formaRuntimeRoot), version: "0.4.5" };
+  try {
+    if (action === "install") {
+      if (!formaInstallation)
+        formaInstallation = installFormaRuntime(formaRuntimeRoot, (url, options) =>
+          net.fetch(url, options)
+        ).finally(() => {
+          formaInstallation = null;
+        });
+      await formaInstallation;
+      return current()
+        ? { ok: true, installed: true, version: "0.4.5" }
+        : { ok: false, message: "FORMA_ACCESS_DENIED" };
+    }
+    if (typeof scope !== "string" || !scope || scope.length > 400)
+      throw Error("FORMA_INPUT_REJECTED");
+    const namespace = owner + "\0" + origin;
+    if (action === "history") return { ok: true, records: formaHistory.list(namespace, scope) };
+    if (typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id)) throw Error("FORMA_INPUT_REJECTED");
+    const key = namespace + "\0" + scope + "\0" + id;
+    if (action === "cancel") {
+      formaJobs.get(key)?.controller.abort();
+      return { ok: true };
+    }
+    const previous = formaHistory
+      .list(namespace, scope)
+      .findLast((record) => record.source === source);
+    if (previous) return { ok: true, record: previous };
+    if (formaJobs.size) throw Error("FORMA_BUSY");
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      if (!current()) controller.abort();
+    }, 200);
+    formaJobs.set(key, { controller });
+    try {
+      const result = await executeFormaModel({
+        root: formaRuntimeRoot,
+        source,
+        signal: controller.signal,
+        spawnWorker: (worker) =>
+          utilityProcess.fork(worker, [], { env: {}, serviceName: "Kosmora 3D", stdio: "ignore" })
+      });
+      if (!current() || (await verifiedOwner()) !== owner || !current())
+        throw Error("FORMA_CANCELLED");
+      const record = formaHistory.save(namespace, scope, source, result);
+      return { ok: true, record };
+    } finally {
+      clearInterval(timer);
+      formaJobs.delete(key);
+    }
+  } catch (error) {
+    return { ok: false, message: String(error.message || "FORMA_FAILED").slice(0, 1000) };
+  }
+});
 function queueDraft(scope, task) {
   if (typeof scope !== "string" || scope.length > 100) return Promise.resolve({ ok: false });
   const previous = draftQueues.get(scope) || Promise.resolve();

@@ -22,7 +22,7 @@ test("installer remains an explicit unsigned local build", () => {
   assert.match(packageJson.build.win.artifactName, /^Kosmora-Setup-/);
   // Acceptance runbooks must quote this exact candidate version. A silent bump
   // here previously left KOSWORK_LIVE_ACCEPTANCE_RUNBOOK_RU.md on 0.23.0.
-  assert.equal(packageJson.version, "0.27.0");
+  assert.equal(packageJson.version, "0.28.0");
   assert.equal(packageJson.build.win.artifactName, "Kosmora-Setup-${version}-${arch}.${ext}");
 });
 
@@ -62,4 +62,14 @@ test("the shipped bundle contains the profile and connection recovery modules", 
     assert.ok(packageJson.build.files.includes(file), `missing from build files: ${file}`);
   // Local control scripts never enter the packaged installer.
   assert.equal(packageJson.build.files.includes("check-computer-helper.ps1"), false);
+});
+
+test("the installer carries only the Forma adapter, not the GPL engine", () => {
+  for (const file of ["forma-local.cjs", "forma-worker.cjs", "forma-runtime.json"])
+    assert.ok(packageJson.build.files.includes(file));
+  assert.equal(packageJson.dependencies?.["forma-3d"], undefined);
+  assert.equal(
+    packageJson.build.files.some((file) => /forma\.wasm|edge\.mjs/.test(file)),
+    false
+  );
 });

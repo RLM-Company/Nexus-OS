@@ -1329,7 +1329,7 @@ export function ManagerWorkPanel({
               </p>
             </div>
           )}
-          {work.draft && <CodeFiles files={work.draft.files} />}
+          {work.draft && <CodeFiles files={work.draft.files} modelScope={"work:" + work.id} />}
           <ol
             className="manager-work-events"
             aria-label="Шаги выполнения"

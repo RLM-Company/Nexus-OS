@@ -5,7 +5,7 @@ const test = require("node:test"),
   path = require("node:path"),
   vm = require("node:vm"),
   { EventEmitter } = require("node:events");
-test("the packaged preload exposes only outcome values with removable listeners", () => {
+test("the packaged preload exposes only outcome values with removable listeners", async () => {
   for (const protocol of ["https:", "http:", "file:"]) {
     const exposed = {},
       ipc = new EventEmitter();
@@ -25,11 +25,19 @@ test("the packaged preload exposes only outcome values with removable listeners"
       }
     });
     if (protocol === "file:") {
+      assert.equal(exposed.kosmoraDesktopForma, undefined);
       assert.equal(exposed.kosmoraDesktopWork, undefined);
       continue;
     }
     const bridge = exposed.kosmoraDesktopWork,
       received = [];
+    assert.deepEqual(Object.keys(exposed.kosmoraDesktopForma), ["request"]);
+    assert.equal(Object.isFrozen(exposed.kosmoraDesktopForma), true);
+    const formaRequest = { action: "status" };
+    assert.deepEqual(await exposed.kosmoraDesktopForma.request(formaRequest), [
+      "kosmora:forma",
+      formaRequest
+    ]);
     assert.deepEqual(Object.keys(bridge).sort(), ["onResult", "open"]);
     bridge.onResult(null)();
     assert.equal(ipc.listenerCount("koswork:work-result"), 0);

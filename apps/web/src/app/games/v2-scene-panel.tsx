@@ -4,16 +4,19 @@ import { useMemo, useState } from "react";
 import { parseGameProjectV2 } from "@cosmora/contracts/game-project-v2";
 import { applyV2FieldEdit, readV2Editable } from "./game-project-v2-edits";
 import { importObjModel } from "./game-model-import";
+import { FormaWorkbench } from "../forma/forma-workbench";
 import styles from "./game-source.module.css";
 
 /** Compact settings form for the right workspace panel of a v2 game project. */
 export function V2ScenePanel({
   content,
   disabled,
+  modelScope,
   onChange
 }: {
   content: string;
   disabled: boolean;
+  modelScope?: string | undefined;
   onChange: (value: string) => void;
 }) {
   const editable = useMemo(() => readV2Editable(content), [content]);
@@ -38,6 +41,26 @@ export function V2ScenePanel({
   return (
     <section className={styles.editor} aria-label="Сцена и механика игры">
       <h3>Сцена и механика</h3>
+      {modelScope && (
+        <FormaWorkbench
+          scope={modelScope}
+          disabled={disabled}
+          onUseObj={(bytes) => {
+            try {
+              const model = importObjModel("model.obj", bytes);
+              const project = parseGameProjectV2(content);
+              const json = JSON.stringify({ ...project, model }, null, 2);
+              parseGameProjectV2(json);
+              onChange(json);
+              setModelError("");
+            } catch {
+              setModelError(
+                "Модель не добавлена: для этой сцены нужны OBJ до 128 КиБ и 4096 треугольников. Предыдущая сцена сохранена. GLB можно скачать для игрового движка."
+              );
+            }
+          }}
+        />
+      )}
       <label>
         Название проекта
         <input

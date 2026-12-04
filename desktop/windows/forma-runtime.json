@@ -1,0 +1,12 @@
+{
+  "package": "forma-3d",
+  "version": "0.4.5",
+  "license": "GPL-3.0-or-later",
+  "tarball": "https://registry.npmjs.org/forma-3d/-/forma-3d-0.4.5.tgz",
+  "integrity": "sha512-K4qMpTNS9VO/uPjDF1jLlk/D22ru4sFW1v0Jpt5Zx3dLZ8TxLXSEtuqwOz7OWpZ67fKGBkjBdXXNDKC2BlyjIw==",
+  "files": {
+    "lib/edge.mjs": "12f4df8ef1491ba4ab1266e005a61efcdb0c9f6cf5452b26370789303e9ea2c5",
+    "wasm/forma.wasm": "a07b19d11c4f038198c7e8f1292bda5ead1aad09ec716907d068362d560a18a9",
+    "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  }
+}
