@@ -1,0 +1,73 @@
+{
+  "reviewed_on": "2026-12-04",
+  "execution": "read_only_source_review; no installation or model training",
+  "sources": [
+    {
+      "repository": "https://github.com/luka0x12/Lyra",
+      "commit": "aeb08df670382afca3ba6c706b22e745bd165a28",
+      "code_license": "Apache-2.0",
+      "weights_license": "CC-BY-NC-4.0",
+      "reviewed_files": [
+        {
+          "file": "README.md",
+          "sha256": "60801a567c4251ae440bab13892d96711b5ab05f18b72052ccf43e75380792ed",
+          "bytes": 4299
+        },
+        {
+          "file": "LICENSE",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "bytes": 11357
+        },
+        {
+          "file": "model.py",
+          "sha256": "9c9d16939a6f9e856f2b15f7524bf5161a3b874c7114d2ea6262b700cb68265a",
+          "bytes": 7168
+        },
+        {
+          "file": "instruct.py",
+          "sha256": "ccb8a5ec80b1e958d31fa65cee0073aa457f048d073892eb0b57de75d1c3e0b8",
+          "bytes": 19758
+        },
+        {
+          "file": "data.py",
+          "sha256": "b4481a1d07a6348214e4ceafc309adb25180a1b627c1cab6cd0ad0b1ab630efa",
+          "bytes": 14095
+        }
+      ],
+      "status": "future_research"
+    },
+    {
+      "repository": "https://github.com/wrong-nebula/forma",
+      "commit": "91b530c3827dd2c85edc5704e29312062acdf361",
+      "code_license": "GPL-3.0-or-later",
+      "reviewed_files": [
+        {
+          "file": "README.md",
+          "sha256": "39e649e9cd7bc8c08c555b13b6b1aaf420132654933256dc1d877c7ddc2d0dff",
+          "bytes": 19399
+        },
+        {
+          "file": "LICENSE",
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+          "bytes": 35149
+        },
+        {
+          "file": "Cargo.toml",
+          "sha256": "8661df8246dadacb4a357a81cb33386f76020335f3c1c53930e778f500666d4c",
+          "bytes": 619
+        },
+        {
+          "file": "package.json",
+          "sha256": "18a92760ea66b4fd5d0f5aa7889757b4aec0dcc19b3f321b066f9af2889ca56c",
+          "bytes": 2410
+        },
+        {
+          "file": "ROADMAP.md",
+          "sha256": "619c69fefd2be987537091bf7dc96fa197fa17c8f75083dd1d4e511e0b263df1",
+          "bytes": 2890
+        }
+      ],
+      "status": "selected_direction_not_integrated"
+    }
+  ]
+}
