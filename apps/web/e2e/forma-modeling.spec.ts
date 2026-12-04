@@ -127,6 +127,8 @@ test("chat source builds only on request; exports and a failed revision preserve
     panel.getByText("Модель построена на этом устройстве и сохранена локально.")
   ).toBeVisible();
   await expect(panel.locator("canvas")).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await panel.screenshot({ path: "../../output/playwright/forma-chat-desktop.png" });
   const file = page.waitForEvent("download");
   await panel.getByRole("button", { name: "Скачать GLB", exact: true }).click();
   expect((await file).suggestedFilename()).toBe("model.glb");

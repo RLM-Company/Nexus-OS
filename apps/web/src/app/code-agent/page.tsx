@@ -1473,6 +1473,10 @@ export default function CodeAgentPage() {
                           <FormaWorkbench
                             initialSource={file.content}
                             scope={"koscode:" + run.id + ":" + file.path}
+                            readOnly={!editable || !file.selected}
+                            onSourceChange={(content) => {
+                              if (editable && file.selected) edit(index, { content });
+                            }}
                           />
                         )}
                       </article>

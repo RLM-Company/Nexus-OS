@@ -31,7 +31,8 @@ async function scenario(
     | "base-changed" = false,
   proof: CheckFixture | ((check: number) => CheckFixture) = {},
   expectedReview: (review: number) => string = () => "export const value = 3;",
-  repairCapability: boolean | number = false
+  repairCapability: boolean | number = false,
+  modelSource?: string
 ) {
   let publications = 0;
   let reconciliations = 0;
@@ -55,14 +56,16 @@ async function scenario(
     proposal_snapshot_digest: "s".repeat(64),
     proposal_diff:
       "--- a/src/value.js\n+++ b/src/value.js\n@@ -1 +1 @@\n-export const value = 1;\n+export const value = 2;\n",
-    proposal: [
-      {
-        path: "src/value.js",
-        before: "export const value = 1;",
-        content: "export const value = 2;"
-      },
-      { path: "src/unrelated.js", before: "// original", content: "// changed" }
-    ],
+    proposal: modelSource
+      ? [{ path: "model.forma", before: null, content: modelSource }]
+      : [
+          {
+            path: "src/value.js",
+            before: "export const value = 1;",
+            content: "export const value = 2;"
+          },
+          { path: "src/unrelated.js", before: "// original", content: "// changed" }
+        ],
     log: [{ at: "2026-10-08T00:00:00Z", event: "repository_read" }]
   };
   await page.route("**/api/v1/**", async (route) => {
@@ -421,6 +424,26 @@ async function prepare(page: Page, navigate = true, editProposal = true) {
   );
   await page.screenshot({ path: "../../qa/koswork-code-terminal.png", fullPage: true });
 }
+
+test("Forma source edits update the Koscode file and respect its selection", async ({ page }) => {
+  const original = "body = box(1, 1, 1)";
+  await scenario(page, false, {}, undefined, false, original);
+  await page.goto("/code-agent");
+  await page.getByLabel("Задача", { exact: true }).fill("Исправь неверный результат");
+  await page.getByRole("button", { name: "Предложить исправление" }).click();
+  const modelSource = page
+    .getByRole("region", { name: "3D-моделирование Forma" })
+    .getByRole("textbox", { name: "Исходник Forma-Pipe" });
+  const file = page.getByLabel("+ Итоговое содержимое: model.forma");
+  await expect(modelSource).toHaveValue(original);
+  await modelSource.fill("body = box(2, 1, 1)");
+  await expect(file).toHaveValue("body = box(2, 1, 1)");
+  await file.fill("body = box(3, 1, 1)");
+  await expect(modelSource).toHaveValue("body = box(3, 1, 1)");
+  await page.getByRole("checkbox", { name: "model.forma", exact: true }).uncheck();
+  await expect(modelSource).toBeDisabled();
+  await expect(file).toBeDisabled();
+});
 
 test("blocks publication when the selected check command changes", async ({ page }) => {
   const state = await scenario(page);

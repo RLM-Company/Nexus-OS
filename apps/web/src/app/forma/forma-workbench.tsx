@@ -49,11 +49,15 @@ export function FormaWorkbench({
   initialSource = FORMA_SAMPLE,
   scope: providedScope,
   onUseObj,
+  onSourceChange,
+  readOnly = false,
   disabled = false
 }: {
   initialSource?: string;
   scope?: string;
   onUseObj?: (bytes: Uint8Array) => void;
+  onSourceChange?: (source: string) => void;
+  readOnly?: boolean;
   disabled?: boolean;
 }) {
   const [bridge, setBridge] = useState<Bridge | null>(null);
@@ -170,8 +174,11 @@ export function FormaWorkbench({
           value={source}
           maxLength={32000}
           spellCheck={false}
-          onChange={(e) => setSource(e.target.value)}
-          disabled={busy || disabled}
+          onChange={(e) => {
+            setSource(e.target.value);
+            onSourceChange?.(e.target.value);
+          }}
+          disabled={busy || disabled || readOnly}
         />
       </label>
       <div className={styles.toolbar}>
@@ -248,8 +255,11 @@ export function FormaWorkbench({
           <div className={styles.toolbar}>
             <button
               type="button"
-              disabled={busy || disabled}
-              onClick={() => setSource(record.source)}
+              disabled={busy || disabled || readOnly}
+              onClick={() => {
+                setSource(record.source);
+                onSourceChange?.(record.source);
+              }}
             >
               Взять исходник версии
             </button>
