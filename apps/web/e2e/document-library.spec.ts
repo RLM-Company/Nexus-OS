@@ -3,6 +3,50 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { strFromU8, unzipSync, zipSync } from "fflate";
 
+test("an upload cannot cancel delayed analysis availability discovery", async ({
+  page,
+  request
+}) => {
+  test.setTimeout(60_000);
+  const project = await request.post("/api/v1/projects/empty", {
+    data: { title: "Сигнал готовности анализа", client_project_id: randomUUID() }
+  });
+  expect(project.status()).toBe(201);
+  const {
+    project: { id }
+  } = (await project.json()) as { project: { id: string } };
+  let release!: () => void;
+  let captured!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const received = new Promise<void>((resolve) => {
+    captured = resolve;
+  });
+  await page.route(`**/api/v1/projects/${id}/document-library/answers`, async (route) => {
+    captured();
+    await held;
+    await route.continue();
+  });
+  await page.goto(`/?project=${id}&surface=files`);
+  await received;
+  const library = page.getByRole("region", { name: "Библиотека проекта", exact: true });
+  try {
+    await library.locator('input[type="file"]').setInputFiles({
+      name: "условия.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Доставка включена.")
+    });
+    await library.getByRole("button", { name: "Выбрать видимые", exact: true }).click();
+    await library.getByLabel("Вопрос к документам").fill("Условия доставки?");
+  } finally {
+    release();
+  }
+  await expect(
+    library.getByRole("button", { name: "Подробный анализ", exact: true })
+  ).toBeEnabled();
+});
+
 test("persists original documents, searches cited evidence and exports an editable report", async ({
   page,
   request

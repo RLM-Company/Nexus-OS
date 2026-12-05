@@ -1,52 +1,31 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createHash } from "node:crypto";
+import { formaFixtureFiles as modelFixture } from "./fixtures/forma-model";
+import { formaFixtureRecord } from "./fixtures/forma-model";
+
+type NativeInput = {
+  action: string;
+  id?: string;
+  scope?: string;
+  goal?: string;
+  dimensions?: number[];
+  source?: string;
+};
+async function bridge(page: Page, request: (input: NativeInput) => unknown | Promise<unknown>) {
+  await page.exposeFunction("formaFixtureRequest", request);
+  await page.addInitScript(() =>
+    Object.assign(window, {
+      kosmoraDesktopForma: {
+        request: (input: unknown) =>
+          (
+            window as unknown as { formaFixtureRequest(input: unknown): Promise<unknown> }
+          ).formaFixtureRequest(input)
+      }
+    })
+  );
+}
 
 // Synthetic viewer fixture. Real WASM + Electron IPC are checked in the Windows job.
-function modelFixture() {
-  const binary = Buffer.alloc(36);
-  [0, 0, 0, 1, 0, 0, 0, 1, 0].forEach((value, index) => binary.writeFloatLE(value, index * 4));
-  const json = JSON.stringify({
-    asset: { version: "2.0" },
-    scene: 0,
-    scenes: [{ nodes: [0] }],
-    nodes: [{ mesh: 0 }],
-    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
-    buffers: [{ byteLength: binary.length }],
-    bufferViews: [{ buffer: 0, byteLength: binary.length }],
-    accessors: [
-      { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] }
-    ]
-  });
-  const text = Buffer.from(json.padEnd(Math.ceil(Buffer.byteLength(json) / 4) * 4, " "));
-  const glb = Buffer.alloc(12 + 8 + text.length + 8 + binary.length);
-  glb.writeUInt32LE(0x46546c67, 0);
-  glb.writeUInt32LE(2, 4);
-  glb.writeUInt32LE(glb.length, 8);
-  glb.writeUInt32LE(text.length, 12);
-  glb.writeUInt32LE(0x4e4f534a, 16);
-  text.copy(glb, 20);
-  glb.writeUInt32LE(binary.length, 20 + text.length);
-  glb.writeUInt32LE(0x004e4942, 24 + text.length);
-  binary.copy(glb, 28 + text.length);
-  return [
-    ["model.glb", glb],
-    ["model.obj", Buffer.from("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")],
-    [
-      "model.png",
-      Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-        "base64"
-      )
-    ]
-  ].map(([name, bytes]) => ({
-    name: name as string,
-    bytes: (bytes as Buffer).length,
-    data: (bytes as Buffer).toString("base64"),
-    sha256: createHash("sha256")
-      .update(bytes as Buffer)
-      .digest("hex")
-  }));
-}
+
 const source = 'body = box(2, 1, 1) | bevel("all", 0.1)';
 const chatId = "f04a0000-0000-4000-8000-000000000001";
 
@@ -106,8 +85,16 @@ test("chat source builds only on request; exports and a failed revision preserve
             const record = {
               id: "version-one",
               created_at: new Date().toISOString(),
-              source,
-              source_sha256: "a".repeat(64),
+              source: input.source ?? source,
+              source_sha256: Array.from(
+                new Uint8Array(
+                  await crypto.subtle.digest(
+                    "SHA-256",
+                    new TextEncoder().encode(input.source ?? source)
+                  )
+                ),
+                (n) => n.toString(16).padStart(2, "0")
+              ).join(""),
               engine: "forma-3d@0.4.5",
               files
             };
@@ -126,9 +113,11 @@ test("chat source builds only on request; exports and a failed revision preserve
   await expect(
     panel.getByText("Модель построена на этом устройстве и сохранена локально.")
   ).toBeVisible();
+  const viewer = panel.getByRole("img", { name: "Интерактивный просмотр 3D-модели" });
+  await viewer.scrollIntoViewIfNeeded();
   await expect(panel.locator("canvas")).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
-  await panel.screenshot({ path: "../../output/playwright/forma-chat-desktop.png" });
+  await viewer.screenshot({ path: "../../output/playwright/forma-chat-desktop.png" });
   const file = page.waitForEvent("download");
   await panel.getByRole("button", { name: "Скачать GLB", exact: true }).click();
   expect((await file).suggestedFilename()).toBe("model.glb");
@@ -150,4 +139,95 @@ test("plain web chat keeps the source downloadable and explains the missing loca
   await expect(panel.getByText(/Для построения откройте Games/)).toBeVisible();
   await expect(panel.getByRole("button", { name: "Построить модель", exact: true })).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "Скачать исходник", exact: true })).toBeVisible();
+});
+
+test("agent receives explicit dimensions, returns a model and exports a checked bundle", async ({
+  page
+}) => {
+  let record: ReturnType<typeof formaFixtureRecord> | null = null;
+  let starts = 0;
+  await bridge(page, async (input) => {
+    if (input.action === "status") return { ok: true, installed: true, agent_supported: true };
+    if (input.action === "history") return { ok: true, records: record ? [record] : [] };
+    if (input.action === "agent-status") return { ok: true, agent: null };
+    if (input.action === "agent") {
+      starts++;
+      expect(input.goal).toBe("Создай 3D-модель");
+      expect(input.dimensions).toEqual([1.5, 0.8, 0.6]);
+      record = formaFixtureRecord("body = box(1.5,0.6,0.8)");
+      return {
+        ok: true,
+        record,
+        agent: {
+          id: input.id,
+          status: "completed",
+          phase: "done",
+          message: "Готово",
+          calls: 2,
+          builds: 1,
+          can_resume: false,
+          preview_used: false
+        }
+      };
+    }
+    throw Error("Unexpected native action: " + input.action);
+  });
+  const panel = await savedChat(page);
+  await panel.getByRole("textbox", { name: "Задача для 3D-агента" }).fill("Создай 3D-модель");
+  await panel.getByRole("textbox", { name: /Проверять ширину/ }).fill("1,5 × 0,8 × 0,6");
+  await panel.getByRole("button", { name: "Запустить 3D-агента", exact: true }).click();
+  await expect(panel.getByRole("textbox", { name: "Исходник Forma-Pipe" })).toHaveValue(
+    "body = box(1.5,0.6,0.8)"
+  );
+  const download = page.waitForEvent("download");
+  await panel.getByRole("button", { name: "Скачать пакет модели", exact: true }).click();
+  expect((await download).suggestedFilename()).toBe("forma-model.zip");
+  expect(starts).toBe(1);
+});
+
+test("an interrupted agent resumes the saved task rather than starting a new one", async ({
+  page
+}) => {
+  const taskId = "12345678-0000-4000-8000-123456789012";
+  let resumes = 0;
+  const record = formaFixtureRecord("body = box(2,1,1)");
+  let state = {
+    id: taskId,
+    status: "paused",
+    phase: "review",
+    message: "Работа прервана",
+    calls: 1,
+    builds: 1,
+    can_resume: true,
+    preview_used: false,
+    goal: "Продолжи эту модель"
+  };
+  await bridge(page, async (input) => {
+    if (input.action === "status") return { ok: true, installed: true, agent_supported: true };
+    if (input.action === "history") return { ok: true, records: [record] };
+    if (input.action === "agent-status") return { ok: true, agent: state };
+    if (input.action === "resume") {
+      resumes++;
+      expect(input.id).toBe(taskId);
+      state = {
+        ...state,
+        status: "completed",
+        phase: "done",
+        can_resume: false,
+        message: "Готово"
+      };
+      return { ok: true, record, agent: state };
+    }
+    throw Error("A new model task must not be created during recovery");
+  });
+  const panel = await savedChat(page);
+  await expect(
+    panel.getByRole("button", { name: "Продолжить моделирование", exact: true })
+  ).toBeVisible();
+  await page.reload();
+  await panel.getByRole("button", { name: "Продолжить моделирование", exact: true }).click();
+  await expect(
+    panel.getByText("Агент завершил моделирование. Версия сохранена локально.", { exact: true })
+  ).toBeVisible();
+  expect(resumes).toBe(1);
 });

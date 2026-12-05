@@ -39,6 +39,9 @@ function startGuiAcceptanceFixture({ onSpawnSecondInstance = null } = {}) {
   let identityRedirect = false;
   let foreignRequests = 0;
   const browserReceipt = { submissions: 0, downloadRequests: 0, unicode: false, attachment: false };
+  const formaRequests = new Map(),
+    formaRuns = new Map();
+  let formaTurn = 0;
   const foreignServer = http.createServer((_req, res) => {
     foreignRequests += 1;
     res.writeHead(200, {
@@ -191,6 +194,89 @@ function startGuiAcceptanceFixture({ onSpawnSecondInstance = null } = {}) {
         "content-length": String(Buffer.byteLength(body))
       });
       res.end(body);
+      return;
+    }
+
+    if (parsed.pathname === "/api/v1/model-runtime") {
+      res.writeHead(hasValidSessionCookie(req) ? 200 : 401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ mode: "openai-compatible", supports_vision: false }));
+      return;
+    }
+    if (
+      parsed.pathname === "/api/v1/chats" ||
+      /^\/api\/v1\/chats\/[a-z0-9-]+\/messages$/.test(parsed.pathname)
+    ) {
+      if (!hasValidSessionCookie(req) || req.method !== "POST") {
+        res.writeHead(401);
+        res.end();
+        return;
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 200000) {
+          res.writeHead(413);
+          res.end();
+          return;
+        }
+        chunks.push(chunk);
+      }
+      const text = Buffer.concat(chunks).toString(),
+        input = JSON.parse(text),
+        key = activeOwner + ":" + input.client_message_id;
+      let accepted = formaRequests.get(key);
+      if (accepted && accepted.input !== text) {
+        res.writeHead(409);
+        res.end();
+        return;
+      }
+      if (!accepted) {
+        const responses = [
+          { action: "build", source: "body = box(1,1,1)", summary: "Первая версия" },
+          { action: "accept", summary: "Попытка принять неверный размер" },
+          { action: "build", source: "body = box(3,1,2)", summary: "Исправленный размер" },
+          { action: "accept", summary: "Оценено по исходнику и метрикам, без изображения." }
+        ];
+        const run = "forma-fixture-" + ++formaTurn;
+        const response = responses[Math.min(formaTurn - 1, responses.length - 1)];
+        formaRuns.set(run, { owner: activeOwner, response });
+        accepted = {
+          input: text,
+          chat: { id: "ffffffff-0000-4000-8000-000000000001" },
+          run_id: run,
+          stream_url: "/api/v1/chat-runs/" + run + "/events"
+        };
+        formaRequests.set(key, accepted);
+      }
+      res.writeHead(201, { "content-type": "application/json" });
+      const { input: _, ...publicAccepted } = accepted;
+      res.end(JSON.stringify(publicAccepted));
+      return;
+    }
+    const formaStream = /^\/api\/v1\/chat-runs\/(forma-fixture-[0-9]+)\/(events|cancel)$/.exec(
+      parsed.pathname
+    );
+    if (formaStream) {
+      const run = formaRuns.get(formaStream[1]);
+      if (!hasValidSessionCookie(req) || !run || run.owner !== activeOwner) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (formaStream[2] === "cancel") {
+        res.writeHead(409, { "content-type": "application/json" });
+        res.end("{}");
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(
+        "data: " +
+          JSON.stringify({ type: "message.delta", data: { delta: JSON.stringify(run.response) } }) +
+          "\n\ndata: " +
+          JSON.stringify({ type: "run.completed", data: { run_id: formaStream[1] } }) +
+          "\n\n"
+      );
       return;
     }
 

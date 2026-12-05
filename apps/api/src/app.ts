@@ -1593,6 +1593,28 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     "/api/v1/model-runtime",
     { schema: { response: { 200: ModelRuntimeStatusSchema } } },
     () => {
+      let supportsVision = false;
+      if (
+        dependencies.modelGateway &&
+        dependencies.chat &&
+        dependencies.config.modelProvider !== "mock"
+      ) {
+        try {
+          const probe = dependencies.chat.buildRequest({
+            chatId: randomUUID(),
+            runId: randomUUID(),
+            messages: []
+          });
+          probe.routing.required_features = [
+            ...new Set([...probe.routing.required_features, "vision" as const])
+          ];
+          probe.routing.fallback_allowed = false;
+          dependencies.modelGateway.assertRoute(probe);
+          supportsVision = true;
+        } catch {
+          /* A local routing probe, never a paid request or fallback. */
+        }
+      }
       const response: ModelRuntimeStatus = {
         mode: dependencies.config.modelProvider,
         provider: dependencies.config.modelProviderId,
@@ -1600,6 +1622,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         registry_version: dependencies.modelRegistryVersion ?? null,
         credential_configured:
           dependencies.config.modelProvider !== "mock" && dependencies.config.modelApiKeyConfigured,
+        ...(supportsVision ? { supports_vision: true } : {}),
         fallback_to_mock: dependencies.config.modelFallbackToMock,
         max_attempts_per_route: dependencies.config.modelMaxAttemptsPerRoute,
         ...(dependencies.modelContextWindowTokens

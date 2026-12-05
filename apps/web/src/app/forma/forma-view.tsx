@@ -11,7 +11,22 @@ export default function FormaView({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
+  const [visible, setVisible] = useState(false);
+  const [ready, setReady] = useState(false);
   useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setVisible(entry?.isIntersecting === true),
+      { rootMargin: "80px" }
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!visible) return;
+    setError(false);
+    setReady(false);
     let disposed = false;
     let cleanup = () => {};
     void (async () => {
@@ -39,9 +54,26 @@ export default function FormaView({
       if ([...(json.buffers ?? []), ...(json.images ?? [])].some((item) => item.uri !== undefined))
         throw Error("External asset rejected");
       const model = await new GLTFLoader().parseAsync(bytes.buffer, "");
+      const disposeModel = () =>
+        model.scene.traverse((object) => {
+          const mesh = object as Mesh;
+          mesh.geometry?.dispose();
+          if (mesh.material)
+            for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
+              material.dispose();
+        });
       const element = host.current;
-      if (disposed || !element) return;
+      if (disposed || !element) {
+        disposeModel();
+        return;
+      }
+      cleanup = disposeModel;
       const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      cleanup = () => {
+        disposeModel();
+        renderer.dispose();
+        renderer.domElement.remove();
+      };
       renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
       renderer.setClearColor(0x18191b);
       const scene = new THREE.Scene();
@@ -78,27 +110,23 @@ export default function FormaView({
       controls.addEventListener("change", render);
       element.appendChild(renderer.domElement);
       resize();
+      setReady(true);
       cleanup = () => {
         observer.disconnect();
         controls.dispose();
-        model.scene.traverse((object) => {
-          const mesh = object as Mesh;
-          mesh.geometry?.dispose();
-          if (mesh.material)
-            for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
-              material.dispose();
-        });
+        disposeModel();
         renderer.dispose();
         renderer.domElement.remove();
       };
     })().catch(() => {
+      cleanup();
       if (!disposed) setError(true);
     });
     return () => {
       disposed = true;
       cleanup();
     };
-  }, [data]);
+  }, [data, visible]);
   return (
     <div
       className={styles.viewer}
@@ -106,7 +134,7 @@ export default function FormaView({
       role="img"
       aria-label="Интерактивный просмотр 3D-модели"
     >
-      {error && fallback && (
+      {(error || !visible || !ready) && fallback && (
         <img src={"data:image/png;base64," + fallback} alt="Четыре вида построенной модели" />
       )}
       <p>

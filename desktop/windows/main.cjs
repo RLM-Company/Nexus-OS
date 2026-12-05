@@ -30,6 +30,9 @@ const {
   executeModel: executeFormaModel,
   createModelHistory
 } = require("./forma-local.cjs");
+const { createFormaJournal } = require("./forma-journal.cjs");
+const { createFormaChatClient } = require("./forma-chat-client.cjs");
+const { runFormaAgent, publicState: formaPublicState } = require("./forma-agent.cjs");
 const { createKosworkBrowser } = require("./browser/shell.cjs");
 const { createBrowserProfiles } = require("./browser/profiles.cjs");
 const { createTaskGate } = require("./browser/policy.cjs");
@@ -138,6 +141,10 @@ const formaHistory = createModelHistory({
   ...localTextCodec
 });
 const formaJobs = new Map();
+const formaJournal = createFormaJournal({
+  directory: path.join(profileDirectory, "forma-agent"),
+  ...localTextCodec
+});
 let formaInstallation = null;
 const computerHistory = createComputerHistory(profileDirectory, { codec: localTextCodec });
 const computerSessionRecovery = createComputerSessionRecovery(profileDirectory, {
@@ -605,6 +612,7 @@ async function openOrigin(origin, { persist = false } = {}) {
       try {
         textDrafts.clearAll();
         formaHistory.clearAll();
+        formaJournal.clearAll();
         workCycleHistory.clearAll();
         computerHistory.clearAll();
         computerSessionRecovery.clearAll();
@@ -805,6 +813,7 @@ async function nativeLogout() {
   try {
     textDrafts.clearAll();
     formaHistory.clearAll();
+    formaJournal.clearAll();
     workCycleHistory.clearAll();
     computerHistory.clearAll();
     computerSessionRecovery.clearAll();
@@ -961,6 +970,7 @@ function clearDraftsForHostedLogout(url, { alsoClearSession = false } = {}) {
   try {
     textDrafts.clearAll();
     formaHistory.clearAll();
+    formaJournal.clearAll();
     workCycleHistory.clearAll();
     computerHistory.clearAll();
     computerSessionRecovery.clearAll();
@@ -1430,10 +1440,23 @@ function isFormaSurface(event) {
 ipcMain.handle("kosmora:forma", async (event, input) => {
   if (!isFormaSurface(event) || !input || typeof input !== "object")
     return { ok: false, message: "FORMA_ACCESS_DENIED" };
-  const { action, scope, source, id } = input;
+  const { action, scope, source, id, goal, dimensions } = input;
   if (
-    !["status", "install", "history", "build", "cancel"].includes(action) ||
-    Object.keys(input).some((k) => !["action", "scope", "source", "id"].includes(k))
+    ![
+      "status",
+      "install",
+      "history",
+      "build",
+      "cancel",
+      "agent",
+      "resume",
+      "agent-status",
+      "discard",
+      "remove"
+    ].includes(action) ||
+    Object.keys(input).some(
+      (k) => !["action", "scope", "source", "id", "goal", "dimensions"].includes(k)
+    )
   )
     return { ok: false, message: "FORMA_INPUT_REJECTED" };
   const epoch = identityEpoch,
@@ -1449,7 +1472,12 @@ ipcMain.handle("kosmora:forma", async (event, input) => {
     event.senderFrame.url === frameUrl;
   if (!owner || !current()) return { ok: false, message: "FORMA_ACCESS_DENIED" };
   if (action === "status")
-    return { ok: true, installed: verifyFormaRuntime(formaRuntimeRoot), version: "0.4.5" };
+    return {
+      ok: true,
+      installed: verifyFormaRuntime(formaRuntimeRoot),
+      version: "0.4.5",
+      agent_supported: true
+    };
   try {
     if (action === "install") {
       if (!formaInstallation)
@@ -1467,16 +1495,115 @@ ipcMain.handle("kosmora:forma", async (event, input) => {
       throw Error("FORMA_INPUT_REJECTED");
     const namespace = owner + "\0" + origin;
     if (action === "history") return { ok: true, records: formaHistory.list(namespace, scope) };
+    if (action === "agent-status") {
+      const state = formaJournal.read(namespace, scope);
+      return {
+        ok: true,
+        agent: formaPublicState(
+          state,
+          !!state && formaJobs.has(namespace + "\0" + scope + "\0" + state.id)
+        )
+      };
+    }
     if (typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id)) throw Error("FORMA_INPUT_REJECTED");
     const key = namespace + "\0" + scope + "\0" + id;
     if (action === "cancel") {
-      formaJobs.get(key)?.controller.abort();
+      const job = formaJobs.get(key);
+      job?.controller.abort();
+      await job?.cancelRemote?.().catch(() => {});
       return { ok: true };
+    }
+    if (action === "discard") {
+      if (formaJobs.size) throw Error("FORMA_BUSY");
+      const state = formaJournal.read(namespace, scope);
+      if (state && state.id !== id) throw Error("FORMA_INPUT_REJECTED");
+      if (state) {
+        const client = createFormaChatClient({
+          expected: { owner, origin },
+          identity: async () => {
+            const verified = await verifiedOwner();
+            return verified ? { owner: verified, origin: currentOrigin } : null;
+          },
+          fetch: (url, options) => mainWindow.webContents.session.fetch(url, options)
+        });
+        if (state.pending?.run_id) await client.cancel(state.pending.run_id);
+        if (!current()) throw Error("FORMA_CANCELLED");
+        state.status = "cancelled";
+        formaJournal.write(namespace, scope, state);
+      }
+      return { ok: true };
+    }
+    if (action === "remove") {
+      if (formaJobs.size) throw Error("FORMA_BUSY");
+      return { ok: true, records: formaHistory.remove(namespace, scope, id) };
+    }
+    const build = async (value, signal) => {
+      const result = await executeFormaModel({
+        root: formaRuntimeRoot,
+        source: value,
+        signal,
+        spawnWorker: (worker) =>
+          utilityProcess.fork(worker, [], { env: {}, serviceName: "Kosmora 3D", stdio: "ignore" })
+      });
+      if (!current() || (await verifiedOwner()) !== owner || !current())
+        throw Error("FORMA_CANCELLED");
+      return {
+        ...formaHistory.save(namespace, scope, value, result),
+        analysis: result.analysis,
+        spec: result.spec
+      };
+    };
+    if (action === "agent" || action === "resume") {
+      if (!verifyFormaRuntime(formaRuntimeRoot)) throw Error("FORMA_NOT_INSTALLED");
+      if (formaJobs.size) throw Error("FORMA_BUSY");
+      const controller = new AbortController();
+      const client = createFormaChatClient({
+        expected: { owner, origin },
+        live: current,
+        identity: async () => {
+          const verified = await verifiedOwner();
+          return verified ? { owner: verified, origin: currentOrigin } : null;
+        },
+        fetch: (url, options) => mainWindow.webContents.session.fetch(url, options)
+      });
+      formaJobs.set(key, { controller, cancelRemote: () => client.cancelActive() });
+      const monitor = setInterval(() => {
+        if (!current()) controller.abort();
+      }, 200);
+      const deadline = setTimeout(() => controller.abort(), 30 * 60000);
+      try {
+        const result = await runFormaAgent({
+          id,
+          goal,
+          source,
+          dimensions,
+          resume: action === "resume",
+          client,
+          journal: formaJournal,
+          history: formaHistory,
+          namespace,
+          scope,
+          build,
+          signal: controller.signal,
+          current
+        });
+        if (!current() || (await verifiedOwner()) !== owner || !current())
+          throw Error("FORMA_CANCELLED");
+        return { ok: true, ...result };
+      } catch (error) {
+        if (controller.signal.aborted) throw Error("FORMA_CANCELLED");
+        throw error;
+      } finally {
+        clearInterval(monitor);
+        clearTimeout(deadline);
+        formaJobs.delete(key);
+      }
     }
     const previous = formaHistory
       .list(namespace, scope)
       .findLast((record) => record.source === source);
-    if (previous) return { ok: true, record: previous };
+    if (previous?.analysis?.coordinate_system === "Y_UP_METRES_V1")
+      return { ok: true, record: previous };
     if (formaJobs.size) throw Error("FORMA_BUSY");
     const controller = new AbortController();
     const timer = setInterval(() => {
@@ -1484,16 +1611,7 @@ ipcMain.handle("kosmora:forma", async (event, input) => {
     }, 200);
     formaJobs.set(key, { controller });
     try {
-      const result = await executeFormaModel({
-        root: formaRuntimeRoot,
-        source,
-        signal: controller.signal,
-        spawnWorker: (worker) =>
-          utilityProcess.fork(worker, [], { env: {}, serviceName: "Kosmora 3D", stdio: "ignore" })
-      });
-      if (!current() || (await verifiedOwner()) !== owner || !current())
-        throw Error("FORMA_CANCELLED");
-      const record = formaHistory.save(namespace, scope, source, result);
+      const record = await build(source, controller.signal);
       return { ok: true, record };
     } finally {
       clearInterval(timer);
