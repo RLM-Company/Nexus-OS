@@ -575,6 +575,18 @@ async function runPackagedGuiAcceptance({
         files: built.record.files.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256 })) };
     })()`);
     checkpoint("native-forma-fixture-completed");
+    const nativeFormaAgent = await win.webContents.executeJavaScript(`(async () => {
+      const result = await window.kosmoraDesktopForma.request({ action: "agent", scope: "ci:forma-agent", id: crypto.randomUUID(),
+        goal: "Ящик шириной 3, высотой 2, глубиной 1 метр", dimensions: [3,2,1], source: "body = box(2,1,1)" });
+      if (!result.ok || result.agent.status !== "completed") throw Error("Native Forma agent failed: " + result.message);
+      if (JSON.stringify(result.record.analysis.bounds.size) !== "[3,2,1]") throw Error("Wrong model dimensions accepted");
+      if (result.agent.calls !== 4 || result.agent.builds !== 2 || result.record.assessment.preview_used !== false)
+        throw Error("Agent did not reject and repair the wrong-size model");
+      return { ok: true, model: "deterministic CI fixture, no paid calls", engine: result.record.engine,
+        calls: result.agent.calls, builds: result.agent.builds, dimensions: result.record.analysis.bounds.size,
+        source_sha256: result.record.source_sha256, coordinates: result.record.analysis.coordinate_system };
+    })()`);
+    checkpoint("native-forma-agent-fixture-completed");
     const nativeBrowser =
       await require("./browser/native-acceptance.cjs").runNativeBrowserAcceptance({
         app,
@@ -707,6 +719,7 @@ async function runPackagedGuiAcceptance({
         nativeBrowser,
         nativePdf,
         nativeForma,
+        nativeFormaAgent,
         nativeIdentityRedirectDenied: true,
         downloadsCount: panelList.entries.length,
         foreignRedirectBlocked: true,

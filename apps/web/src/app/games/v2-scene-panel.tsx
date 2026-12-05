@@ -44,6 +44,7 @@ export function V2ScenePanel({
       {modelScope && (
         <FormaWorkbench
           scope={modelScope}
+          targetRevision={content}
           disabled={disabled}
           onUseObj={(bytes) => {
             try {
@@ -51,12 +52,16 @@ export function V2ScenePanel({
               const project = parseGameProjectV2(content);
               const json = JSON.stringify({ ...project, model }, null, 2);
               parseGameProjectV2(json);
+              if (new TextEncoder().encode(json).length > 512 * 1024)
+                throw Error("MODEL_PROJECT_TOO_LARGE");
               onChange(json);
               setModelError("");
+              return true;
             } catch {
               setModelError(
                 "Модель не добавлена: для этой сцены нужны OBJ до 128 КиБ и 4096 треугольников. Предыдущая сцена сохранена. GLB можно скачать для игрового движка."
               );
+              return false;
             }
           }}
         />

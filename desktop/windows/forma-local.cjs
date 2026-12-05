@@ -4,6 +4,7 @@ const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const { gunzipSync } = require("node:zlib");
 const manifest = require("./forma-runtime.json");
+const { verifyAnalysis } = require("./forma-geometry.cjs");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 function validateSource(source) {
   if (typeof source !== "string" || !source.trim() || Buffer.byteLength(source) > 32000)
@@ -145,11 +146,18 @@ function executeModel({ root, source, spawnWorker, signal, timeoutMs = 30000 }) 
     });
     child.on("message", (value) => {
       try {
-        if (!value?.ok) throw Error(value?.message || "FORMA_FAILED");
+        if (!value?.ok) {
+          const error = Error(value?.message || "FORMA_FAILED");
+          error.spec = typeof value?.spec === "string" ? value.spec.slice(0, 16000) : "";
+          throw error;
+        }
+        const files = verifyFiles(value.files);
         finish(null, {
           source_sha256: hash(source),
           engine: "forma-3d@" + manifest.version,
-          files: verifyFiles(value.files)
+          files,
+          analysis: verifyAnalysis(value.analysis, files),
+          spec: typeof value.spec === "string" ? value.spec.slice(0, 16000) : ""
         });
       } catch (error) {
         finish(error);
@@ -163,6 +171,15 @@ function executeModel({ root, source, spawnWorker, signal, timeoutMs = 30000 }) 
 function createModelHistory({ directory, seal, open }) {
   const target = (namespace, scope) =>
     path.join(directory, hash(namespace + "\0" + scope) + ".sealed");
+  const persist = (namespace, scope, records) => {
+    const text = JSON.stringify(records);
+    if (Buffer.byteLength(text) > 25000000) throw Error("FORMA_HISTORY_FULL");
+    fs.mkdirSync(directory, { recursive: true });
+    const file = target(namespace, scope),
+      temp = file + "." + randomUUID() + ".tmp";
+    fs.writeFileSync(temp, seal(text), { mode: 0o600 });
+    fs.renameSync(temp, file);
+  };
   return {
     clearAll() {
       if (!fs.existsSync(directory)) return;
@@ -187,27 +204,48 @@ function createModelHistory({ directory, seal, open }) {
       validateSource(source);
       if (result.source_sha256 !== hash(source)) throw Error("FORMA_HISTORY_INVALID");
       verifyFiles(result.files);
+      const analysis = verifyAnalysis(result.analysis, result.files);
       const records = this.list(namespace, scope);
       const previous = records.at(-1);
-      if (previous?.source_sha256 === hash(source)) return previous;
+      if (
+        previous?.source_sha256 === hash(source) &&
+        result.files.every((file, i) => file.sha256 === previous.files[i]?.sha256)
+      ) {
+        try {
+          verifyAnalysis(previous.analysis, previous.files);
+        } catch {
+          previous.analysis = analysis;
+          persist(namespace, scope, records);
+        }
+        return previous;
+      }
       const record = {
         id: randomUUID(),
         created_at: new Date().toISOString(),
         source,
         source_sha256: result.source_sha256,
         engine: "forma-3d@" + manifest.version,
-        files: result.files
+        files: result.files,
+        analysis
       };
       if (records.length >= 64) throw Error("FORMA_HISTORY_FULL");
       const next = [...records, record];
-      const text = JSON.stringify(next);
-      if (Buffer.byteLength(text) > 25_000_000) throw Error("FORMA_HISTORY_FULL");
-      fs.mkdirSync(directory, { recursive: true });
-      const file = target(namespace, scope),
-        temp = file + "." + randomUUID() + ".tmp";
-      fs.writeFileSync(temp, seal(text), { mode: 0o600 });
-      fs.renameSync(temp, file);
+      persist(namespace, scope, next);
       return record;
+    },
+    annotate(namespace, scope, id, assessment) {
+      const records = this.list(namespace, scope),
+        record = records.find((item) => item.id === id);
+      if (!record) throw Error("FORMA_MODEL_NOT_FOUND");
+      record.assessment = assessment;
+      verifyAnalysis(record.analysis, record.files);
+      persist(namespace, scope, records);
+      return record;
+    },
+    remove(namespace, scope, id) {
+      const records = this.list(namespace, scope).filter((record) => record.id !== id);
+      persist(namespace, scope, records);
+      return records;
     }
   };
 }

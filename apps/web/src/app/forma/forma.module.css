@@ -55,6 +55,33 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.field input {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #8884);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.import {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+}
+.import input {
+  max-width: 100%;
+}
+.panel summary {
+  cursor: pointer;
+}
+.panel details > * + * {
+  margin-top: 10px;
+}
 .viewer {
   min-height: 280px;
   height: 340px;

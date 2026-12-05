@@ -56,7 +56,8 @@ export const CHAT_TEXT_EXTENSIONS = [
   "swift",
   "kt",
   "log",
-  "ini"
+  "ini",
+  "forma"
 ] as const;
 
 const hasDisallowedControls = (value: string, allowTextWhitespace = false): boolean => {

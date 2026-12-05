@@ -3,8 +3,75 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { unzipSync, strFromU8 } from "fflate";
 import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
+import { formaFixtureRecord } from "./fixtures/forma-model";
 
 test.setTimeout(60000);
+
+for (const concurrentEdit of [false, true]) {
+  test(`Forma agent ${concurrentEdit ? "preserves the edited" : "applies a model to the"} Games scene`, async ({
+    page,
+    request
+  }) => {
+    let finish: (() => void) | undefined;
+    const record = formaFixtureRecord("body = box(2,1,1)");
+    await page.exposeFunction("formaRequest", async (input: { action: string }) => {
+      if (input.action === "status") return { ok: true, installed: true, agent_supported: true };
+      if (input.action === "history") return { ok: true, records: [] };
+      if (input.action === "agent-status") return { ok: true, agent: null };
+      if (input.action === "agent") {
+        if (concurrentEdit)
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+        return { ok: true, record, agent: null };
+      }
+      throw Error("Unexpected native action");
+    });
+    await page.addInitScript(() =>
+      Object.assign(window, {
+        kosmoraDesktopForma: {
+          request: (input: unknown) =>
+            (window as unknown as { formaRequest(value: unknown): Promise<unknown> }).formaRequest(
+              input
+            )
+        }
+      })
+    );
+    const { canvas } = await open(page, request);
+    await canvas.getByRole("button", { name: "Пакет JSON" }).click();
+    const source = canvas.getByRole("textbox", { name: "Исходный пакет игры" });
+    const initial = {
+      format: "kosmora.game-project.v2",
+      title: "Исходная сцена",
+      files: { scene_html: "<h2>Площадка</h2>", styles_css: "", game_js: "" },
+      launch: { runtime: "web3d_sandbox", auto_start: false },
+      assets: [],
+      scenes: [{ id: "main", title: "Сцена", html: "<p>Площадка</p>" }],
+      model: { name: "old.obj", format: "obj-lite", data: "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3" }
+    };
+    await source.fill(JSON.stringify(initial));
+    const panel = canvas.getByRole("region", { name: "3D-моделирование Forma" });
+    await panel
+      .getByRole("textbox", { name: "Задача для 3D-агента" })
+      .fill("Создай объект для сцены");
+    await panel.getByRole("button", { name: "Запустить 3D-агента", exact: true }).click();
+    if (concurrentEdit) {
+      await expect.poll(() => !!finish).toBe(true);
+      await canvas
+        .getByRole("textbox", { name: "Название проекта", exact: true })
+        .fill("Моя новая сцена");
+      finish!();
+      await expect(panel.getByText(/Файл или сцена изменились во время работы/)).toBeVisible();
+    } else
+      await expect(
+        panel.getByText("Модель готова и добавлена в черновик сцены.", { exact: true })
+      ).toBeVisible();
+    await canvas.getByRole("button", { name: "Пакет JSON" }).click();
+    const result = JSON.parse(await source.inputValue());
+    expect(result.model.name).toBe(concurrentEdit ? "old.obj" : "model.obj");
+    expect(result.title).toBe(concurrentEdit ? "Моя новая сцена" : initial.title);
+  });
+}
 async function open(page: Page, request: APIRequestContext) {
   const created = await request.post("/api/v1/projects", {
     data: { initial_message: "Game development acceptance", client_message_id: randomUUID() }

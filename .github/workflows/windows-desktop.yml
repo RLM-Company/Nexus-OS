@@ -85,7 +85,7 @@ jobs:
           node scripts/install-forma-local.cjs --install
           if ($LASTEXITCODE -ne 0) { throw "Standalone Forma installation failed." }
           $env:KOSMORA_FORMA_RUNTIME_ROOT = Join-Path $env:APPDATA "Kosmora/tools/forma-0.4.5/node_modules/forma-3d"
-          node --test desktop/windows/test/forma-local.test.cjs
+          node --test desktop/windows/test/forma-local.test.cjs desktop/windows/test/forma-agent.test.cjs desktop/windows/test/forma-chat-client.test.cjs
           if ($LASTEXITCODE -ne 0) { throw "Real Forma engine acceptance failed." }
 
       - name: Build unsigned Windows installer

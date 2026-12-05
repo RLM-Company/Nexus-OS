@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { isWorkspaceWrite } from "./fixtures/navigation-writes";
+import { formaFixtureRecord } from "./fixtures/forma-model";
 
 // First-run profile onboarding has its own spec; its modal would intercept
 // clicks here. Mark it done locally without changing product behaviour.
@@ -444,6 +445,58 @@ test("Forma source edits update the Koscode file and respect its selection", asy
   await expect(modelSource).toBeDisabled();
   await expect(file).toBeDisabled();
 });
+
+for (const concurrentEdit of [false, true]) {
+  test(`Forma agent ${concurrentEdit ? "preserves a concurrently edited" : "updates the selected"} Koscode file`, async ({
+    page
+  }) => {
+    const original = "body = box(1,1,1)";
+    const generated = "body = box(2,1,1)";
+    const result = formaFixtureRecord(generated);
+    let finish: (() => void) | undefined;
+    let completed = false;
+    await page.exposeFunction("formaRequest", async (input: { action: string }) => {
+      if (input.action === "status") return { ok: true, installed: true, agent_supported: true };
+      if (input.action === "history") return { ok: true, records: completed ? [result] : [] };
+      if (input.action === "agent-status") return { ok: true, agent: null };
+      if (input.action === "agent") {
+        if (concurrentEdit)
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+        completed = true;
+        return { ok: true, record: result, agent: null };
+      }
+      throw Error("Unexpected native action");
+    });
+    await page.addInitScript(() =>
+      Object.assign(window, {
+        kosmoraDesktopForma: {
+          request: (input: unknown) =>
+            (window as unknown as { formaRequest(value: unknown): Promise<unknown> }).formaRequest(
+              input
+            )
+        }
+      })
+    );
+    await scenario(page, false, {}, undefined, false, original);
+    await page.goto("/code-agent");
+    await page.getByLabel("Задача", { exact: true }).fill("Исправь неверный результат");
+    await page.getByRole("button", { name: "Предложить исправление" }).click();
+    const panel = page.getByRole("region", { name: "3D-моделирование Forma" });
+    await panel.getByRole("textbox", { name: "Задача для 3D-агента" }).fill("Измени ящик");
+    await panel.getByRole("button", { name: "Запустить 3D-агента", exact: true }).click();
+    const file = page.getByLabel("+ Итоговое содержимое: model.forma");
+    if (concurrentEdit) {
+      await expect.poll(() => !!finish).toBe(true);
+      await file.fill("body = box(4,1,1)");
+      finish!();
+      await expect(panel.getByText(/Файл или сцена изменились во время работы/)).toBeVisible();
+      await expect(file).toHaveValue("body = box(4,1,1)");
+    } else await expect(file).toHaveValue(generated);
+    await expect(panel.getByRole("button", { name: "Скачать GLB", exact: true })).toBeVisible();
+  });
+}
 
 test("blocks publication when the selected check command changes", async ({ page }) => {
   const state = await scenario(page);
