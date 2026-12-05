@@ -101,6 +101,10 @@ export function StudioDocumentLibrary({ projectId, onCompose, onProjectCreated }
 
   useEffect(() => {
     const controller = new AbortController();
+    // Uploads cancel the initial file list to avoid stale rows. Capability and
+    // saved-run discovery must survive that cancellation, or analysis stays
+    // disabled forever when a file is added before this request completes.
+    const answersController = new AbortController();
     abort.current = controller;
     setFiles([]);
     setChosen([]);
@@ -114,10 +118,10 @@ export function StudioDocumentLibrary({ projectId, onCompose, onProjectCreated }
     setAnswerAvailable(false);
     if (base)
       void libraryFetch<{ answers: AnswerReport[]; available: boolean }>(`${base}/answers`, {
-        signal: controller.signal
+        signal: answersController.signal
       })
         .then((data) => {
-          if (!controller.signal.aborted) {
+          if (!answersController.signal.aborted) {
             setAnswers(data.answers);
             setAnswerAvailable(data.available);
             // A marker from a lost response survives reload: show the explicit
@@ -146,6 +150,7 @@ export function StudioDocumentLibrary({ projectId, onCompose, onProjectCreated }
         });
     return () => {
       controller.abort();
+      answersController.abort();
       abort.current?.abort();
     };
   }, [base]);

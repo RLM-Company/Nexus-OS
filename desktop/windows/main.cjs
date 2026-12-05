@@ -1587,7 +1587,8 @@ ipcMain.handle("kosmora:forma", async (event, input) => {
           signal: controller.signal,
           current
         });
-        if (!current()) throw Error("FORMA_CANCELLED");
+        if (!current() || (await verifiedOwner()) !== owner || !current())
+          throw Error("FORMA_CANCELLED");
         return { ok: true, ...result };
       } catch (error) {
         if (controller.signal.aborted) throw Error("FORMA_CANCELLED");
