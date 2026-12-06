@@ -110,6 +110,15 @@ test("a failed preview is explicit and can recover after a read-only refresh", a
   await page.route("**/api/v1/media/assets/**", (route) => route.fulfill({ status: 404 }));
   const gallery = await openGallery(page);
   await expect(gallery.getByText("Превью недоступно", { exact: true })).toBeVisible();
+  // Selecting the broken item must not offer a dead download or a broken reference.
+  await gallery
+    .getByRole("button", { name: /Открыть изображение/ })
+    .first()
+    .click();
+  const viewer = gallery.getByRole("dialog");
+  await expect(viewer.getByText("Файл результата отсутствует")).toBeVisible();
+  await expect(viewer.locator("a[aria-disabled='true']")).toContainText("Скачать");
+  await viewer.getByRole("button", { name: "Закрыть просмотр изображения" }).click();
   await page.unroute("**/api/v1/media/assets/**");
   await page.route("**/api/v1/media/assets/**", (route) =>
     route.fulfill({ body: png, contentType: "image/png" })
