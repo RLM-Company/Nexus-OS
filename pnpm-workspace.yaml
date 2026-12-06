@@ -9,3 +9,5 @@ allowBuilds:
   # The distributed JS is ready; this script only checks version conventions.
   protobufjs: false
   tesseract.js: false
+
+storeDir: D:\pnpm-store
