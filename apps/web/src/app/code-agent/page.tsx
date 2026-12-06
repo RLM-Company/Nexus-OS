@@ -22,6 +22,7 @@ import { CodeRepositoryContext } from "./repository-context";
 import { GithubIssuesPicker } from "./github-issues-picker";
 import { GithubIssueContextEditor } from "./github-issue-context-editor";
 import { issueInputSize, type IssueContext } from "./github-issues-client";
+import { readSessionDrafts, writeSessionDrafts, type LocalCodeDraft } from "./session-drafts";
 
 type FileChange = { path: string; before: string | null; content: string };
 type CheckAttempt = {
@@ -119,13 +120,6 @@ type Run = {
   log: Array<{ at: string; event: string }>;
 };
 type Edit = FileChange & { selected: boolean };
-type LocalCodeDraft = {
-  identity: string;
-  reviewHash: string | null;
-  edits: Edit[];
-  diff: string | null;
-  filesDirty: boolean;
-};
 const labels: Record<string, string> = {
   running: "Чтение репозитория и подготовка изменений",
   proposed: "Изменения предложены",
@@ -300,7 +294,9 @@ export default function CodeAgentPage() {
   const [proofDirty, updateProofDirty] = useState(false);
   const [patchTextDirty, updatePatchTextDirty] = useState(false);
   const editorDirty = useRef({ files: false, patch: false });
-  const sessionDrafts = useRef(new Map<string, LocalCodeDraft>());
+  const sessionDrafts = useRef<Map<string, LocalCodeDraft>>(new Map());
+  if (typeof window !== "undefined" && sessionDrafts.current.size === 0)
+    sessionDrafts.current = readSessionDrafts();
   const draftBasis = useRef<Pick<LocalCodeDraft, "identity" | "reviewHash"> | null>(null);
   const [restoredDiff, setRestoredDiff] = useState<string>();
   const patchDraft = useRef<string | null>(null);
@@ -344,7 +340,10 @@ export default function CodeAgentPage() {
     if (!activeRun.current) return;
     const key = project + ":" + activeRun.current;
     sessionDrafts.current.delete(key);
-    if (!editorDirty.current.files && !editorDirty.current.patch) return;
+    if (!editorDirty.current.files && !editorDirty.current.patch) {
+      writeSessionDrafts(sessionDrafts.current);
+      return;
+    }
     sessionDrafts.current.set(key, {
       identity: draftBasis.current?.identity ?? proposalIdentity.current,
       reviewHash: draftBasis.current ? draftBasis.current.reviewHash : editorReviewHash.current,
@@ -352,6 +351,7 @@ export default function CodeAgentPage() {
       diff: patchDraft.current,
       filesDirty: editorDirty.current.files
     });
+    writeSessionDrafts(sessionDrafts.current);
   }
 
   function accept(
@@ -592,6 +592,7 @@ export default function CodeAgentPage() {
       }
       if (replacesEditor) {
         sessionDrafts.current.delete(project + ":" + value.id);
+        writeSessionDrafts(sessionDrafts.current);
         rememberRun(project, value.id);
       }
       if (reconcile && !["uncertain", "publishing"].includes(value.status)) {
