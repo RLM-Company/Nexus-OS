@@ -1,9 +1,9 @@
 {
   "id": "OC1",
   "branch": "team/oc1-core-work-20261206",
-  "head_sha": "b0544558",
-  "pr": null,
-  "ci_url": null,
+  "head_sha": "56a8496097fe56469bd1aef3343967fe2d05656e",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/804",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/47618687077",
   "status": "ready_for_integration",
   "scenarios_passed": 11,
   "scenarios_total": 11,
@@ -37,6 +37,7 @@
   },
   "commits": [
     "492e795a fix(oc1): recover profile settings from a version conflict on save",
-    "b0544558 fix(oc1): recover chat→work handoff after a lost response"
+    "b0544558 fix(oc1): recover chat→work handoff after a lost response",
+    "56a84960 docs(oc1): add delivery matrix and scenario results"
   ]
 }
