@@ -1,9 +1,9 @@
 {
   "id": "OC4",
   "branch": "team/oc4-games-forma-20261206",
-  "head_sha": "PENDING_FINAL",
+  "head_sha": "2c3de43bb2fda02d6e1cf132643a70883f2740ed",
   "pr": "https://github.com/RLM-Company/Nexus-OS/pull/803",
-  "ci_url": "PENDING",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/47616101791",
   "status": "partial",
   "scenarios_passed": 6,
   "scenarios_total": 8,
