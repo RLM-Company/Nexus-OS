@@ -59,5 +59,39 @@
 ## Решение первого среза
 
 Единая модель происхождения и валидности сохранённого ответа:
-`AnswerSource` + version/sha; `store.validity()`; GET-роуты с `stale/sources_changed`;
-не трогать planner, автоизвлечение, бюджет, оболочку чата.
+`AnswerSource` + version/sha; `store.validity()`; GET-роуты с `validity`;
+UI честно помечает устаревший ответ как историю; не трогать planner,
+автоизвлечение, бюджет, оболочку чата.
+
+## Сделанные срезы (12.12)
+
+1. `fe5f5f80` / `5eeb60ad` — валидность сохранённых ответов:
+   `AnswerSource.file_version/file_sha256`, `DocumentAnswerStore.validity()`,
+   GET `/answers` и `/answers/:id` отдают `validity`. 5 новых тестов
+   (`packages/db/test/document-answer-validity.test.ts`): valid / changed /
+   deleted / excluded / owner-isolated.
+2. `446dbb1c` — именованные пропуски архивов: `skipped_members` с breadcrumb
+   и причиной, UI показывает каждый пропуск. Новый тест в
+   `library-archive-import.test.ts`; 14 архивных/очередных тестов проходят.
+3. `03902ad6` — UI показывает stale-ответ как историю с категориями
+   changed/deleted/excluded. `AnswerReport.validity`, тест отчёта 4/4.
+
+Проверки среза: eslint/prettier/zero tsc (db/api/web), vitest:
+`document-answer-http + service + validity` 10/10,
+`library-archive-import + queue` 14/14, `studio-files-report` 4/4.
+
+## Оставшиеся реальные пункты (не закрыты в этой петле)
+
+- S3 частичный отчёт: `INCOMPLETE_COVERAGE` остаётся fail-closed; частичный
+  coverage уже сохраняется и показан в UI (`document-answer-http.test.ts:180–196`).
+  Отдельного backend-теста на настоящий разрыв нет — добавлен был хрупкий мок
+  и удалён; ответственность: владелец решения об изменении fail-closed политики.
+- S4/S5 память и отзыв: `source_chat_ids`, `forget`, `changed/unavailable`,
+  excludeMessageIds уже реализованы и покрыты `memory-*.test.ts`; новый срез
+  не менял эти пути.
+- S6/S7 дедупликация/приоритет/кросс-чат: уже в `context-evidence-selection.ts`,
+  `project-chat-context.ts`, покрыты `context-evidence-selection.test.ts` и
+  `context-memory.spec.ts`.
+- Research planner/`verifyResearchClaim` не вызван из основного пути — крупный
+  отдельный срез, не закрыт; требуется отдельная петля.
+- Живая приёмка (настоящие ключи/провайдер/пользователь) не проводилась.
