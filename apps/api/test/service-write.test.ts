@@ -527,55 +527,59 @@ it.each(["gmail", "google-calendar"] as const)(
   }
 );
 
-it("recovers a real interrupted dispatch from SQLite without a second provider mutation", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "service-write-interrupt-"));
-  const path = join(directory, "journal.sqlite");
-  const f = await fixture("gmail", path);
-  cleanups.push(() => Promise.resolve(rmSync(directory, { recursive: true, force: true })));
-  await f.connect();
-  const reviewed = (await f.preview()).json<WriteReceipt>();
-  const worker = fork(
-    fileURLToPath(new URL("./fixtures/service-write-interrupted.ts", import.meta.url)),
-    [path, owner, f.project, reviewed.operation_id, String(reviewed.argument_version)],
-    {
-      execArgv: ["--import", "tsx", "--conditions=development"],
-      stdio: ["ignore", "ignore", "inherit", "ipc"]
-    }
-  );
-  const exit = once(worker, "exit");
-  await expect(
-    Promise.race([
-      // Cold tsx imports on Windows exceed six seconds before dispatch starts.
-      // Keep the Linux gate unchanged; this bounds fixture startup, not retries.
-      once(worker, "message", {
-        signal: AbortSignal.timeout(process.platform === "win32" ? 30_000 : 6000)
-      }).then(([message]) => message as unknown),
-      exit.then(() => {
-        throw Error("Dispatch process exited before the provider recorded the call");
-      })
-    ]).finally(() => worker.kill("SIGKILL"))
-  ).resolves.toEqual({ value: true, writes: 1 });
-  expect(await exit).toEqual([null, "SIGKILL"]);
-  f.recordProviderValue(true);
-  await f.restart();
-  expect((await f.journal()).json()).toMatchObject({
-    operations: [{ operation_id: reviewed.operation_id, status: "running" }]
-  });
-  const now = Date.now();
-  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
-  try {
-    expect((await f.action(reviewed, "reconcile")).json()).toMatchObject({
-      operation_id: reviewed.operation_id,
-      status: "observed",
-      provider_acknowledged: false,
-      readback: { value: true }
+it(
+  "recovers a real interrupted dispatch from SQLite without a second provider mutation",
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), "service-write-interrupt-"));
+    const path = join(directory, "journal.sqlite");
+    const f = await fixture("gmail", path);
+    cleanups.push(() => Promise.resolve(rmSync(directory, { recursive: true, force: true })));
+    await f.connect();
+    const reviewed = (await f.preview()).json<WriteReceipt>();
+    const worker = fork(
+      fileURLToPath(new URL("./fixtures/service-write-interrupted.ts", import.meta.url)),
+      [path, owner, f.project, reviewed.operation_id, String(reviewed.argument_version)],
+      {
+        execArgv: ["--import", "tsx", "--conditions=development"],
+        stdio: ["ignore", "ignore", "inherit", "ipc"]
+      }
+    );
+    const exit = once(worker, "exit");
+    await expect(
+      Promise.race([
+        // Cold tsx imports on Windows exceed six seconds before dispatch starts.
+        // Keep the Linux gate unchanged; this bounds fixture startup, not retries.
+        once(worker, "message", {
+          signal: AbortSignal.timeout(process.platform === "win32" ? 30_000 : 6000)
+        }).then(([message]) => message as unknown),
+        exit.then(() => {
+          throw Error("Dispatch process exited before the provider recorded the call");
+        })
+      ]).finally(() => worker.kill("SIGKILL"))
+    ).resolves.toEqual({ value: true, writes: 1 });
+    expect(await exit).toEqual([null, "SIGKILL"]);
+    f.recordProviderValue(true);
+    await f.restart();
+    expect((await f.journal()).json()).toMatchObject({
+      operations: [{ operation_id: reviewed.operation_id, status: "running" }]
     });
-    expect((await f.action(reviewed)).json()).toMatchObject({ status: "observed" });
-  } finally {
-    clock.mockRestore();
-  }
-  expect(f.counts()).toMatchObject({ writes: 0, reads: 2 });
-}, 10_000);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+    try {
+      expect((await f.action(reviewed, "reconcile")).json()).toMatchObject({
+        operation_id: reviewed.operation_id,
+        status: "observed",
+        provider_acknowledged: false,
+        readback: { value: true }
+      });
+      expect((await f.action(reviewed)).json()).toMatchObject({ status: "observed" });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(f.counts()).toMatchObject({ writes: 0, reads: 2 });
+  },
+  process.platform === "win32" ? 45_000 : 10_000
+);
 
 it.each(["before", "after"] as const)(
   "recovers the exact request after the client disconnects %s server confirmation",
