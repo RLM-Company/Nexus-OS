@@ -1,0 +1,16 @@
+{
+  "id": "OC4",
+  "branch": "team/oc4-games-forma-20261206",
+  "head_sha": "PENDING",
+  "pr": "PENDING",
+  "ci_url": "PENDING",
+  "status": "partial",
+  "scenarios_passed": 6,
+  "scenarios_total": 8,
+  "live_acceptance": "Real locally installed Forma 0.4.5 WASM used for build, geometry inspection, GLB/OBJ/PNG export, OBJ import into game project, version preservation and cancellation. No VPS/GUI/pr provider acceptance in this environment.",
+  "blockers": [
+    "OC2 must confirm the minimal receipt contract and wire check-mode forma or CODE_AGENT_EXECUTOR_URL to scripts/forma-executor-server.cjs before a .forma-only repository can publish a Draft PR",
+    "Browser Forma E2E uses a synthetic GLB/fixture bridge; a real GUI acceptance on the owner's Windows device is still needed",
+    "Geometry history remains local-only; no server sync of binary models"
+  ]
+}
