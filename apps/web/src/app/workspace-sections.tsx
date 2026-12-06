@@ -865,6 +865,33 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
     },
     ...ADDITIONAL_INTEGRATIONS
   ];
+  // A catalog card only advertises a possible connection. Keep four explicit
+  // states so a planned or limited adapter is never mistaken for a working one.
+  const availabilityOf = (id: string): "connected" | "configurable" | "limited" | "unsupported" => {
+    if (!applications.some((app) => app.id === id && app.implemented)) return "unsupported";
+    if (id === "google-drive") {
+      if (driveStatus === "connected") return "connected";
+      if (driveStatus === "preparing") return "limited";
+      return "configurable";
+    }
+    if (ADDITIONAL_INTEGRATIONS.some((item) => item.id === id && item.implemented)) {
+      const status = projectServices?.value;
+      const service = status?.services.find((entry) => entry.id === id);
+      if (status?.stopped || service?.account?.state === "reauth_required") return "limited";
+      if (service?.configured) return "connected";
+      return "configurable";
+    }
+    const connector = connectors?.find((item) => item.id === id);
+    if (connector?.state === "connected") return "connected";
+    if (connector?.transport_wired) return "limited";
+    return "configurable";
+  };
+  const availabilityLabel: Record<ReturnType<typeof availabilityOf>, string> = {
+    connected: "Подключённое",
+    configurable: "Доступно к настройке",
+    limited: "Ограниченное",
+    unsupported: "Неподдерживаемое"
+  };
   const statusOf = (id: string): string => {
     if (id === "google-drive") {
       if (driveStatus === "connected") return "Подключён";
@@ -937,12 +964,8 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
               <p>{app.text}</p>
             </div>
             <div className={styles.appStatus}>
-              <span className={styles.badge}>
-                {app.implemented
-                  ? ADDITIONAL_INTEGRATIONS.some((item) => item.id === app.id && item.implemented)
-                    ? "API чтения"
-                    : "Реализовано"
-                  : "Запланировано"}
+              <span className={styles.badge} data-availability={availabilityOf(app.id)}>
+                {availabilityLabel[availabilityOf(app.id)]}
               </span>
               {app.implemented ? (
                 <>

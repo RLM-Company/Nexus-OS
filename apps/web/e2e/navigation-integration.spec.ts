@@ -411,7 +411,7 @@ test("planned directory entries never pretend to be connected or expose a launch
   const card = page
     .getByRole("article")
     .filter({ has: page.getByRole("heading", { name: "Figma", exact: true }) });
-  await expect(card).toContainText("Запланировано");
+  await expect(card).toContainText("Неподдерживаемое");
   await expect(card.getByRole("button")).toHaveCount(0);
   await expect(card.getByRole("link")).toHaveCount(0);
   await page.getByRole("button", { name: "Доступные", exact: true }).click();
