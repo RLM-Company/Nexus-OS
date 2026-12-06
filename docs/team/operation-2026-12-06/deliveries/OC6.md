@@ -17,7 +17,19 @@ HEAD: `ae5d91605c7882bb5c8bdfe833273010cf5c50d4`. Claim: `claims/OC6.md`.
 ассета проверяется недоступность действий, после read-only обновления действия
 возвращаются.
 
+## Законченный сценарий 2 — презентации
+
+Revision diff табличных визуалов был lossy: ячейки склеивались через `|` и
+переводы строк, поэтому правка `["a","b|c"]` → `["a|b","c"]` выглядела как
+"без изменений". Теперь описание табличного visual — lossless JSON; адресная
+правка ячейки всегда видна в сравнении версий. Тест в `revision-diff.test.ts`.
+Unit: presentations 26 passed.
+
 ## Изменённые файлы
+
+- `apps/web/src/app/presentations/revision-diff.ts`
+- `apps/web/src/app/presentations/revision-diff.test.ts`
+- gallery files (см. выше)
 
 - `apps/web/src/app/media-generation/image-gallery.tsx`
 - `apps/web/src/app/media-generation/image-gallery.module.css`
