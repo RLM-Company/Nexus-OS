@@ -1,0 +1,15 @@
+{
+  "id": "OC3",
+  "branch": "team/oc3-stars-20261206",
+  "head_sha": "PENDING_FINAL_COMMIT",
+  "pr": null,
+  "ci_url": null,
+  "status": "ready_for_integration",
+  "scenarios_passed": 6,
+  "scenarios_total": 8,
+  "live_acceptance": "fixture_only; no live model/service calls in new scenarios",
+  "blockers": [
+    "Browser acceptance of team map/dialog panels not run (no UI change in this loop)",
+    "Live external OAuth/service effects belong to DS3/owner scenarios"
+  ]
+}

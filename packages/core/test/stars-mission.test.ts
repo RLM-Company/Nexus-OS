@@ -29,6 +29,73 @@ const plan = (state: ReturnType<typeof brief>) =>
   });
 
 describe("Stars team mission", () => {
+  it("keeps completed executors untouched when the manager fails and is replaced", () => {
+    let state = plan(brief("Сравнить предложения"));
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a1",
+      summary: "извлечено"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2",
+      summary: "сверено"
+    });
+    const versionBefore = state.version;
+    const a1Result = state.results.find((r) => r.agent_id === "a1")!;
+    // A late timeout/failure for the finished executor changes nothing.
+    expect(
+      applyStarsMissionEvent(state, {
+        type: "fail",
+        agent_id: "a1",
+        reason: "TIMEOUT"
+      })
+    ).toBe(state);
+    // The manager crashes; its role is the only failed one.
+    state = applyStarsMissionEvent(state, {
+      type: "fail",
+      agent_id: "manager",
+      reason: "MANAGER_TIMEOUT"
+    });
+    expect(state.agents.find((a) => a.id === "manager")?.status).toBe("failed");
+    expect(state.results.find((r) => r.agent_id === "a1")).toEqual(a1Result);
+    state = applyStarsMissionEvent(state, {
+      type: "replace",
+      failed_agent_id: "manager",
+      replacement_id: "manager-2"
+    });
+    expect(state.agents.find((a) => a.id === "manager-2")?.role).toBe("manager");
+    expect(state.agents.find((a) => a.id === "manager-2")?.status).toBe("assigned");
+    expect(state.results.find((r) => r.agent_id === "a1")).toEqual(a1Result);
+    expect(state.results.find((r) => r.agent_id === "a2")?.summary).toBe("сверено");
+    expect(state.version).toBeGreaterThan(versionBefore);
+  });
+
+  it("gates a dependent result until the prerequisite executor has finished", () => {
+    let state = plan(brief("Сравнить предложения"));
+    // The dependent executor reports early: the gate refuses and version is stable.
+    const early = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2",
+      summary: "ранний результат"
+    });
+    expect(early).toBe(state);
+    expect(early.results).toHaveLength(0);
+    // The prerequisite finishes; now the dependent result is accepted.
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a1",
+      summary: "извлечено"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2",
+      summary: "сверено"
+    });
+    expect(state.results.map((r) => r.agent_id)).toEqual(["a1", "a2"]);
+    expect(state.agents.find((a) => a.id === "a2")?.status).toBe("completed");
+  });
+
   it("assigns a manager and two executors with dependencies", () => {
     const state = plan(brief("Сравнить предложения"));
     expect(state.stage).toBe("working");
