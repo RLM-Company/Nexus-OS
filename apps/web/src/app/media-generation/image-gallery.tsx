@@ -73,7 +73,7 @@ export function ImageGallery({
   const [order, setOrder] = useState("newest");
   const [limit, setLimit] = useState(24);
   const [selectedId, setSelectedId] = useState<string>();
-  const [selectedAvailable, setSelectedAvailable] = useState(true);
+  const [availability, setAvailability] = useState<{ id: string; ok: boolean }>();
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const displayed = useMemo(
@@ -89,8 +89,9 @@ export function ImageGallery({
   );
   const selectedIndex = displayed.findIndex((image) => image.id === selectedId);
   const selected = displayed[selectedIndex];
-  const actionsAvailable = selected ? galleryActionsAvailable(selected, selectedAvailable) : false;
-  useEffect(() => setSelectedAvailable(true), [selectedId]);
+  const actionsAvailable = selected
+    ? galleryActionsAvailable(selected, availability?.id === selected.id && availability.ok)
+    : false;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -289,7 +290,7 @@ export function ImageGallery({
                 key={selected.id}
                 image={selected}
                 large
-                onAvailability={setSelectedAvailable}
+                onAvailability={(ok) => setAvailability({ id: selected.id, ok })}
               />
             </div>
             <div className={styles.viewerActions}>

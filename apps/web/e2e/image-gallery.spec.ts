@@ -129,6 +129,31 @@ test("a failed preview is explicit and can recover after a read-only refresh", a
   await expect(gallery.getByText("Превью недоступно", { exact: true })).toHaveCount(0);
 });
 
+test("gallery actions wait for a successful preview load", async ({ page }) => {
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/media/gallery", (route) =>
+    route.fulfill({ json: { items: images.slice(0, 1) } })
+  );
+  await page.route("**/api/v1/media/assets/**", async (route) => {
+    await ready;
+    await route.fulfill({ body: png, contentType: "image/png" });
+  });
+  try {
+    const gallery = await openGallery(page);
+    await gallery.getByRole("button", { name: "Открыть изображение 00000001" }).click();
+    const viewer = gallery.getByRole("dialog");
+    await expect(viewer.locator("a[aria-disabled='true']")).toContainText("Скачать");
+    release();
+    await expect(viewer.getByRole("link", { name: "Скачать PNG", exact: true })).toHaveAttribute(
+      "aria-disabled",
+      "false"
+    );
+  } finally {
+    release();
+  }
+});
+
 test("using a saved image as a reference preserves the draft and does not dispatch editing", async ({
   page
 }) => {
