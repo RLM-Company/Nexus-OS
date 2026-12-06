@@ -35,7 +35,7 @@ function GalleryPreview({
   return failed ? (
     <span className={styles.missing} role="status">
       <WorkspaceIcon name="images" />
-      Превью недоступно
+      <span>Превью недоступно</span>
       <span className={styles.missingDetail}>
         Файл результата отсутствует: скачивание и референс отключены. Удалите запись или создайте
         изображение заново.
