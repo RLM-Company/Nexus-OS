@@ -115,11 +115,13 @@ test("a failed preview is explicit and can recover after a read-only refresh", a
     .getByRole("button", { name: /Открыть изображение/ })
     .first()
     .click();
-  await expect(gallery.getByText("Файл результата отсутствует")).toBeVisible();
-  await expect(gallery.getByRole("link", { name: /Скачать/ })).toHaveAttribute(
+  const viewer = gallery.getByRole("dialog");
+  await expect(viewer.getByText("Файл результата отсутствует")).toBeVisible();
+  await expect(viewer.getByRole("link", { name: /Скачать/ })).toHaveAttribute(
     "aria-disabled",
     "true"
   );
+  await viewer.getByRole("button", { name: "Закрыть просмотр изображения" }).click();
   await page.unroute("**/api/v1/media/assets/**");
   await page.route("**/api/v1/media/assets/**", (route) =>
     route.fulfill({ body: png, contentType: "image/png" })
