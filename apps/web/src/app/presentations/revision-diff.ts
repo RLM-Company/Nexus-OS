@@ -10,9 +10,12 @@ const fields: { key: keyof Omit<Slide, "id" | "visual">; label: string }[] = [
 ];
 function visualDescription(visual: Slide["visual"]): string {
   if (!visual) return "";
+  // Keep tables lossless: joining cells with '|' and rows with newlines makes
+  // distinct cell contents collide (e.g. ["a","b|c"] vs ["a|b","c"]), so an
+  // applied addressable edit could disappear from a revision comparison.
   return visual.kind === "image"
     ? `Изображение · ${visual.alt}`
-    : visual.rows.map((row) => row.join(" | ")).join("\n");
+    : JSON.stringify({ rows: visual.rows });
 }
 
 function slideDescription(slide: Slide): string {
