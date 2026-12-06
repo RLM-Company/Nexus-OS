@@ -1,5 +1,16 @@
 # Product work rules
 
+## Requested scope and completion — 2026-12-06
+
+Finish the scope the owner actually requested. If asked to complete a task fully,
+do not submit a plan, prototype or completed substep as the finished task.
+Continue authorized independent work through applicable verification without
+asking whether to continue after every step. A brief requested answer can be
+complete; do not expand scope merely to appear thorough. Delegates finish their
+assigned scope, not unrelated work. Cancellation, missing access/input, errors
+and enforced limits must be reported honestly with what remains; they never
+justify a false success, bypassing permissions or an infinite retry loop.
+
 ## Current release scope — 2026-12-03
 
 Read [the release completion scope](docs/product/RELEASE_COMPLETION_SCOPE_2026-12-03_RU.md).
