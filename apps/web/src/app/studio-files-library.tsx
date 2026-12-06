@@ -1022,6 +1022,18 @@ export function StudioDocumentLibrary({ projectId, onCompose, onProjectCreated }
                             : "Запрос отменён"
                           : `Ошибка: ${saved.error_code ?? "неизвестно"}`}
                 </p>
+                {saved.validity?.stale && (
+                  <p role="status">
+                    Источники ответа изменились:
+                    {saved.validity.changed_file_ids.length > 0 &&
+                      " изменены файлы (" + saved.validity.changed_file_ids.length + ")"}
+                    {saved.validity.deleted_file_ids.length > 0 &&
+                      " удалены файлы (" + saved.validity.deleted_file_ids.length + ")"}
+                    {saved.validity.excluded_file_ids.length > 0 &&
+                      " отозваны источники (" + saved.validity.excluded_file_ids.length + ")"}
+                    . Текст сохранён как история и не является текущим доказательством.
+                  </p>
+                )}
                 {saved.coverage && saved.status !== "done" && (
                   <div aria-label="Покрытие анализа">
                     {answerCoverageLines(saved.coverage).map((line, index) => (
