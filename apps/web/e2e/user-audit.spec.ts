@@ -108,16 +108,13 @@ test("reaches every primary workspace from the phone navigation", async ({ page 
     .click();
   await expect(page.locator(".topbar h1")).toHaveText("Audit Project");
 
-  for (const label of [
-    "Skills",
-    "Koscode",
-    "Koswork",
-    "Изображения",
-    "Видео",
-    "Sound",
-    "Multi-Agent"
-  ]) {
+  for (const label of ["Skills", "Koscode", "Koswork", "Изображения", "Видео", "Multi-Agent"]) {
     await mobileNav.getByRole("button", { name: "Все разделы" }).click();
+    await expect(
+      page
+        .getByRole("dialog", { name: "Ваше пространство" })
+        .getByRole("button", { name: /^(Sound|Music)$/ })
+    ).toHaveCount(0);
     await page
       .getByRole("dialog", { name: "Ваше пространство" })
       .getByRole("button", { name: new RegExp(`^${label}(?:\\s|$)`) })
