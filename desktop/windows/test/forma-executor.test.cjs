@@ -92,6 +92,22 @@ test("HTTP Forma executor returns a real geometry-backed result", { skip: !root 
       files: [{ path: "model.forma", content: "body = box(3, 1, 1)" }]
     });
     assert.equal(stale.status, 409);
+
+    // A cancelled job cannot publish a late receipt, and a new job id is
+    // required for the same source (no silent reuse of the cancelled result).
+    const cancelId = "22222222-2222-4222-8222-222222222222";
+    const started = await request(server.base + "/" + cancelId, "PUT", {
+      check: "forma",
+      expectedDigest,
+      files
+    });
+    assert.equal(started.status, 202);
+    const cancelled = await request(server.base + "/" + cancelId, "DELETE");
+    assert.equal(cancelled.status, 200);
+    assert.notEqual(cancelled.body.status, "passed");
+    await new Promise((r) => setTimeout(r, 500));
+    const afterCancel = await request(server.base + "/" + cancelId, "GET");
+    assert.notEqual(afterCancel.body.status, "passed");
   } finally {
     server.child.kill("SIGTERM");
     await once(server.child, "exit");
