@@ -1,9 +1,9 @@
 {
   "id": "OC2",
   "branch": "team/oc2-koscode-20261206",
-  "head_sha": "d569ca16",
-  "pr": null,
-  "ci_url": null,
+  "head_sha": "08f882b0b824216465269dfa5cd252b33d855005",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/810",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/47673856847",
   "status": "partial",
   "scenarios_passed": 2,
   "scenarios_total": 3,
