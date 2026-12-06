@@ -36,7 +36,9 @@ describe("Koscode session drafts across reload", () => {
         { key: "project-1:run-2", draft: draft() },
         {
           key: "project-1:run-3",
-          draft: draft({ edits: [{ path: "../secret", before: null, content: "x", selected: true }] })
+          draft: draft({
+            edits: [{ path: "../secret", before: null, content: "x", selected: true }]
+          })
         }
       ]
     });
