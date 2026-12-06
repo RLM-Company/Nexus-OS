@@ -76,9 +76,7 @@ export function QuickSwitcher({
       run: () => window.location.assign("/search")
     },
     { key: "work", label: "Work", group: "Разделы", run: () => onNavigate("work") },
-    { key: "code", label: "Code", group: "Разделы", run: () => onNavigate("code") },
-    { key: "sound", label: "Sound", group: "Разделы", run: () => onNavigate("sound") },
-    { key: "music", label: "Music", group: "Разделы", run: () => onNavigate("music") }
+    { key: "code", label: "Code", group: "Разделы", run: () => onNavigate("code") }
   ];
   const options: Result[] = [
     ...actions,

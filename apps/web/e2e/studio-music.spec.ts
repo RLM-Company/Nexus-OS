@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-/** Stage-three: separate Music section and removal of the Studio overview. */
-test("Music is a separate section and honestly reports an unconnected provider", async ({
+/** Product focus, December 4: no standalone audio entry; old saved-work links remain compatible. */
+test("legacy Music link remains readable and honestly reports an unconnected provider", async ({
   page
 }) => {
   await page.addInitScript(() => {
@@ -27,6 +27,33 @@ test("Music is a separate section and honestly reports an unconnected provider",
   expect(paid).toEqual([]);
 });
 
+test("desktop quick switcher and mobile tools omit standalone audio while chat voice remains available", async ({
+  page
+}) => {
+  await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+  await page.goto("/");
+  await expect(page.getByLabel("Сообщение Kosmora", { exact: true })).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Открыть голосового помощника", exact: true })
+  ).toBeVisible();
+  await page.keyboard.press("Control+k");
+  const quick = page.getByRole("dialog", { name: "Быстрый переход", exact: true });
+  await expect(quick).toBeVisible();
+  await expect(quick.getByRole("button", { name: /^(Sound|Music)/ })).toHaveCount(0);
+  await quick.press("Escape");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page
+    .getByRole("navigation", { name: "Мобильная навигация" })
+    .getByRole("button", { name: "Режимы", exact: true })
+    .click();
+  const mobile = page.getByRole("dialog", { name: "Ваше пространство", exact: true });
+  await expect(mobile).toBeVisible();
+  await expect(mobile.getByRole("button", { name: /^(Sound|Music)/ })).toHaveCount(0);
+  for (const name of ["Изображения", "Видео", "Сайты", "Games"])
+    await expect(mobile.getByRole("button", { name, exact: true })).toBeVisible();
+  await page.screenshot({ path: "../../qa/product-focus-mobile.png" });
+});
+
 test("the Studio overview catalog is no longer reachable", async ({ page }) => {
   await page.addInitScript(() => {
     try {
@@ -39,8 +66,10 @@ test("the Studio overview catalog is no longer reachable", async ({ page }) => {
   await page.goto("/?surface=studio");
   await expect(page).toHaveURL(/surface=files/);
   await expect(page.getByRole("heading", { name: "Kosmora Studio", level: 2 })).toHaveCount(0);
-  // Sidebar still exposes the real tools, including Music.
+  // Removed standalone audio entries; saved jobs and voice internals are retained.
   const studio = page.locator(".studio-section");
-  await expect(studio.getByRole("button", { name: "Music", exact: true })).toBeVisible();
-  await expect(studio.getByRole("button", { name: "Sound", exact: true })).toBeVisible();
+  await expect(studio.getByRole("button", { name: "Music", exact: true })).toHaveCount(0);
+  await expect(studio.getByRole("button", { name: "Sound", exact: true })).toHaveCount(0);
+  for (const name of ["Изображения", "Видео", "Сайты", "Games"])
+    await expect(studio.getByRole("button", { name, exact: true })).toBeVisible();
 });
