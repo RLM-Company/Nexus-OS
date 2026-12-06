@@ -4,7 +4,14 @@
 инвентарю кандидата #809, а не утверждение готовности всех областей.
 
 - #806: post-merge CI 47621483232 SUCCESS.
-- #809: объединены #805 Stars и #802 Studio; полный CI точного head идёт.
+- #809: объединены #805 Stars и #802 Studio; слит в main
+  `0e27476f3c22b540531a7efbc52fb21f6ab39aa7`. Source
+  `a2912357cf1ddf7fd095b12d612c765254195e4c`, деревья совпали:
+  `07497bc6b60ae0c54b196340df5ceec48bc9dd8f`. Полный CI 47670599508 SUCCESS:
+  713 browser PASS, 2 skip, все 3 jobs; identity 47670599558 SUCCESS,
+  release rehearsal/rollback 47670599429 SUCCESS. Post-merge 47672733769 запущен,
+  отдельный результат ещё не подтверждён. #802/#805 закрылись как MERGED.
+  На VPS этот новый продуктовый срез пока не выложен.
 - #804: не принят; воспроизведения несовместимого Work-теста и stale profile
   overwrite опубликованы в shared-requests кандидата #809.
 - #807 DS2, head `118c97f415cf2233c5def8660d191dc508883de2`:
