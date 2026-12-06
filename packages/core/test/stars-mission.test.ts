@@ -29,6 +29,31 @@ const plan = (state: ReturnType<typeof brief>) =>
   });
 
 describe("Stars team mission", () => {
+  it("gates a dependent result until the prerequisite executor has finished", () => {
+    let state = plan(brief("Сравнить предложения"));
+    // The dependent executor reports early: the gate refuses and version is stable.
+    const early = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2",
+      summary: "ранний результат"
+    });
+    expect(early).toBe(state);
+    expect(early.results).toHaveLength(0);
+    // The prerequisite finishes; now the dependent result is accepted.
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a1",
+      summary: "извлечено"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2",
+      summary: "сверено"
+    });
+    expect(state.results.map((r) => r.agent_id)).toEqual(["a1", "a2"]);
+    expect(state.agents.find((a) => a.id === "a2")?.status).toBe("completed");
+  });
+
   it("assigns a manager and two executors with dependencies", () => {
     const state = plan(brief("Сравнить предложения"));
     expect(state.stage).toBe("working");
