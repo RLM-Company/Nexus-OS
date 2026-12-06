@@ -115,7 +115,15 @@ export function computeCodeAgentSnapshotDigest(files: readonly CodeAgentWorkspac
 
 // This program belongs to the operator, not the model. Neither npm lifecycle scripts nor
 // command strings from repository files are executed. Tests themselves execute only inside OCI.
-const CHECK_PROGRAM = String.raw`
+const SYNTAX_FILE_RE = /\.(?:[cm]?js|ts)$/u;
+const NODE_TEST_FILE_RE = /(?:^|\/)(?:[^/]+\.(?:test|spec)|test[^/]*)\.(?:[cm]?js|ts)$/u;
+
+/** Operator-owned check selection: only JS/TS sources, never `.forma`. */
+export function supportsCodeAgentCheckFile(path: string, mode: "syntax" | "node-test"): boolean {
+  return (mode === "syntax" ? SYNTAX_FILE_RE : NODE_TEST_FILE_RE).test(path);
+}
+
+export const CODE_AGENT_CHECK_PROGRAM = String.raw`
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -289,7 +297,7 @@ export function createCodeAgentWorkspaceRunner(
         image,
         "--max-old-space-size=128",
         "-e",
-        CHECK_PROGRAM.replaceAll("/workspace", "/snapshot/workspace"),
+        CODE_AGENT_CHECK_PROGRAM.replaceAll("/workspace", "/snapshot/workspace"),
         input.check
       ];
       log("started", `${input.check}:oci:no-network:non-root:read-only`);
