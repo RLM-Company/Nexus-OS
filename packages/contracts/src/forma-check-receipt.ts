@@ -70,7 +70,7 @@ export function parseFormaCheckReceipt(value: unknown): FormaCheckReceipt {
     !SHA256.test(r.tool.wasm_sha256)
   )
     throw Error("INVALID_FORMA_RECEIPT");
-  const g = r.geometry as FormaCheckReceipt["geometry"] | undefined;
+  const g = r.geometry;
   if (
     !g ||
     g.format !== FORMA_GEOMETRY_FORMAT ||
@@ -93,8 +93,8 @@ export function parseFormaCheckReceipt(value: unknown): FormaCheckReceipt {
   for (const key of ["min", "max", "size"])
     if (
       !Array.isArray(g.bounds?.[key as "min" | "max" | "size"]) ||
-      (g.bounds[key as "min" | "max" | "size"] as number[]).length !== 3 ||
-      (g.bounds[key as "min" | "max" | "size"] as number[]).some(
+      g.bounds[key as "min" | "max" | "size"].length !== 3 ||
+      g.bounds[key as "min" | "max" | "size"].some(
         (n) => typeof n !== "number" || !Number.isFinite(n)
       )
     )
