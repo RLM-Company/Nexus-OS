@@ -321,6 +321,10 @@ export function applyStarsMissionEvent(
     case "fail": {
       const member = agent(state, event.agent_id);
       if (!member) return state;
+      // A completed executor keeps its accepted result. A manager failure
+      // never re-arms work that already succeeded: only the failed role itself
+      // is transferable through `replace`.
+      if (["completed", "replaced", "cancelled"].includes(member.status)) return state;
       return bump(
         {
           ...state,
