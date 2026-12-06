@@ -15,11 +15,13 @@ import { SpeechStudio } from "../voice/voice-playback";
 import { CreativeMediaPanel } from "./creative-media-panel";
 import { TranscriptionPanel } from "./transcription-panel";
 import { VideoStoryboard } from "./video-storyboard";
+import { ImageGallery } from "./image-gallery";
 import styles from "./media-workbench.module.css";
 
 type Reference = ChatImageAttachment & { id: string; url: string };
 export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sound" | "music" }) {
   const video = surface === "video";
+  const [gallery, setGallery] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [ratio, setRatio] = useState("1:1");
   const [quality, setQuality] = useState("low");
@@ -291,317 +293,338 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
             : "Создавайте изображения по описанию, сохраняйте результат и возвращайтесь к нему в галерее."}
         </p>
       </header>
-      <div className={styles.layout}>
-        <section className={styles.controls} aria-label="Параметры генерации">
-          <label className={styles.field}>
-            {video ? "Описание сцены" : "Описание изображения"}
-            <textarea
-              aria-label={video ? "Описание сцены" : "Описание изображения"}
-              rows={7}
-              maxLength={1800}
-              disabled={!hydrated}
-              value={prompt}
-              placeholder={
-                video
-                  ? "Что происходит в кадре, как движется камера…"
-                  : "Что изобразить: объект, окружение, свет, настроение…"
-              }
-              onChange={(event) => setPrompt(event.target.value)}
-            />
-          </label>
-          {!video && (
-            <div className={styles.presets} aria-label="Идеи для изображения">
-              {[
-                [
-                  "Постер",
-                  "Минималистичный чёрно-белый постер: космонавт среди архитектурных форм, выразительный свет, без текста"
-                ],
-                [
-                  "Предметная съёмка",
-                  "Студийная предметная фотография чёрных наушников на белом фоне, мягкий боковой свет, реалистичные материалы"
-                ],
-                [
-                  "Иллюстрация",
-                  "Лаконичная изометрическая иллюстрация рабочего пространства будущего, монохромная палитра, чистые линии"
-                ]
-              ].map(([name, value]) => (
-                <button
-                  type="button"
-                  key={name}
-                  disabled={!hydrated}
-                  onClick={() => setPrompt(value!)}
-                >
-                  {name}
-                </button>
-              ))}
-            </div>
-          )}
-          {!video && (
-            <div className={styles.references}>
-              <div className={styles.sectionTitle}>
-                <h3>Референсы</h3>
-                <span>{references.length + Number(Boolean(sourceId))} / 2</span>
-              </div>
-              <input
-                ref={input}
-                type="file"
-                accept="image/png,image/jpeg"
-                multiple
-                hidden
-                aria-label="Файлы референсов"
-                onChange={(event) => {
-                  void read(Array.from(event.target.files ?? []));
-                  event.target.value = "";
-                }}
-              />
-              <button
-                className={styles.upload}
-                type="button"
-                disabled={
-                  reading ||
-                  references.length + Number(Boolean(sourceId)) >= 2 ||
-                  capabilities?.image_editing?.ready !== true
+      {!video && (
+        <div className={styles.views} role="group" aria-label="Раздел изображений">
+          <button type="button" aria-pressed={!gallery} onClick={() => setGallery(false)}>
+            <WorkspaceIcon name="plus" /> Создать
+          </button>
+          <button type="button" aria-pressed={gallery} onClick={() => setGallery(true)}>
+            <WorkspaceIcon name="images" /> Галерея
+          </button>
+        </div>
+      )}
+      {gallery && !video ? (
+        <ImageGallery
+          editingReady={capabilities?.image_editing?.ready === true}
+          onCreate={() => setGallery(false)}
+          onUseImage={(job) => {
+            selectSource(job);
+            setGallery(false);
+          }}
+        />
+      ) : (
+        <div className={styles.layout}>
+          <section className={styles.controls} aria-label="Параметры генерации">
+            <label className={styles.field}>
+              {video ? "Описание сцены" : "Описание изображения"}
+              <textarea
+                aria-label={video ? "Описание сцены" : "Описание изображения"}
+                rows={7}
+                maxLength={1800}
+                disabled={!hydrated}
+                value={prompt}
+                placeholder={
+                  video
+                    ? "Что происходит в кадре, как движется камера…"
+                    : "Что изобразить: объект, окружение, свет, настроение…"
                 }
-                onClick={() => input.current?.click()}
-              >
-                <WorkspaceIcon name="paperclip" />
-                {reading ? "Проверяем…" : "Добавить референсы"}
-                <small>PNG, JPEG · до 20 МБ</small>
-              </button>
-              {capabilities?.image_region_editing?.ready && (
-                <>
-                  <input
-                    ref={maskInput}
-                    type="file"
-                    accept="image/png"
-                    hidden
-                    aria-label="PNG-маска"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      if (file) void readMask(file);
-                      event.target.value = "";
-                    }}
-                  />
+                onChange={(event) => setPrompt(event.target.value)}
+              />
+            </label>
+            {!video && (
+              <div className={styles.presets} aria-label="Идеи для изображения">
+                {[
+                  [
+                    "Постер",
+                    "Минималистичный чёрно-белый постер: космонавт среди архитектурных форм, выразительный свет, без текста"
+                  ],
+                  [
+                    "Предметная съёмка",
+                    "Студийная предметная фотография чёрных наушников на белом фоне, мягкий боковой свет, реалистичные материалы"
+                  ],
+                  [
+                    "Иллюстрация",
+                    "Лаконичная изометрическая иллюстрация рабочего пространства будущего, монохромная палитра, чистые линии"
+                  ]
+                ].map(([name, value]) => (
                   <button
-                    className={styles.upload}
                     type="button"
-                    disabled={reading || maskSourceMime !== "image/png"}
-                    onClick={() => maskInput.current?.click()}
+                    key={name}
+                    disabled={!hydrated}
+                    onClick={() => setPrompt(value!)}
                   >
-                    <WorkspaceIcon name="images" />
-                    {activeMask ? "Заменить маску" : "Добавить маску"}
-                    <small>PNG с альфа-каналом · размер как у первого PNG-референса</small>
+                    {name}
                   </button>
-                  {activeMask && (
-                    <button type="button" onClick={() => setMask(undefined)}>
-                      Убрать маску {activeMask.name}
+                ))}
+              </div>
+            )}
+            {!video && (
+              <div className={styles.references}>
+                <div className={styles.sectionTitle}>
+                  <h3>Референсы</h3>
+                  <span>{references.length + Number(Boolean(sourceId))} / 2</span>
+                </div>
+                <input
+                  ref={input}
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  multiple
+                  hidden
+                  aria-label="Файлы референсов"
+                  onChange={(event) => {
+                    void read(Array.from(event.target.files ?? []));
+                    event.target.value = "";
+                  }}
+                />
+                <button
+                  className={styles.upload}
+                  type="button"
+                  disabled={
+                    reading ||
+                    references.length + Number(Boolean(sourceId)) >= 2 ||
+                    capabilities?.image_editing?.ready !== true
+                  }
+                  onClick={() => input.current?.click()}
+                >
+                  <WorkspaceIcon name="paperclip" />
+                  {reading ? "Проверяем…" : "Добавить референсы"}
+                  <small>PNG, JPEG · до 20 МБ</small>
+                </button>
+                {capabilities?.image_region_editing?.ready && (
+                  <>
+                    <input
+                      ref={maskInput}
+                      type="file"
+                      accept="image/png"
+                      hidden
+                      aria-label="PNG-маска"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (file) void readMask(file);
+                        event.target.value = "";
+                      }}
+                    />
+                    <button
+                      className={styles.upload}
+                      type="button"
+                      disabled={reading || maskSourceMime !== "image/png"}
+                      onClick={() => maskInput.current?.click()}
+                    >
+                      <WorkspaceIcon name="images" />
+                      {activeMask ? "Заменить маску" : "Добавить маску"}
+                      <small>PNG с альфа-каналом · размер как у первого PNG-референса</small>
                     </button>
-                  )}
-                </>
-              )}
-              {source && (
-                <div>
-                  <img src={mediaAssetUrl(source.id)} alt="Исходник для правки" width={96} />
-                  <button
-                    type="button"
-                    aria-label={`Убрать референс ${source.name}`}
-                    onClick={() => {
-                      epoch.current++;
-                      setMask(undefined);
-                      setReading(false);
-                      setSource(undefined);
-                    }}
-                  >
-                    Убрать исходник
-                  </button>
-                </div>
-              )}
-              {references.length > 0 && (
-                <div className={styles.thumbnails}>
-                  {references.map((file) => (
-                    <figure key={file.id}>
-                      {/* References leave the browser only after an explicit generation click. */}
-                      <img src={file.url} alt={file.name} />
-                      <figcaption title={file.name}>{file.name}</figcaption>
-                      <button
-                        type="button"
-                        aria-label={`Убрать референс ${file.name}`}
-                        onClick={() => {
-                          if (file.id === refs.current[0]?.id) {
-                            epoch.current++;
-                            setReading(false);
-                            setMask(undefined);
-                          }
-                          URL.revokeObjectURL(file.url);
-                          refs.current = refs.current.filter((item) => item.id !== file.id);
-                          setReferences(refs.current);
-                        }}
-                      >
-                        <WorkspaceIcon name="close" />
+                    {activeMask && (
+                      <button type="button" onClick={() => setMask(undefined)}>
+                        Убрать маску {activeMask.name}
                       </button>
-                    </figure>
-                  ))}
-                </div>
-              )}
-              <p className={styles.hint}>
-                {capabilities?.image_editing?.ready === true
-                  ? "Референсы передаются только после явного запуска редактирования; исходные файлы остаются у вас."
-                  : "Редактирование по референсам пока не объявлено сервером и отключено."}
-              </p>
-              {error && <p role="alert">{error}</p>}
-            </div>
-          )}
-          {!video && imageOptions && imageConstraints && (
-            <>
-              <fieldset className={styles.ratios}>
-                <legend>Соотношение сторон</legend>
-                <div>
-                  {imageConstraints.aspectRatios.map((value) => (
+                    )}
+                  </>
+                )}
+                {source && (
+                  <div>
+                    <img src={mediaAssetUrl(source.id)} alt="Исходник для правки" width={96} />
                     <button
                       type="button"
-                      key={value}
-                      aria-pressed={imageOptions.aspect_ratio === value}
-                      onClick={() => setRatio(value)}
+                      aria-label={`Убрать референс ${source.name}`}
+                      onClick={() => {
+                        epoch.current++;
+                        setMask(undefined);
+                        setReading(false);
+                        setSource(undefined);
+                      }}
                     >
-                      {value} · {IMAGE_SIZE_FOR_RATIO[value].replace("x", " × ")}
+                      Убрать исходник
                     </button>
-                  ))}
-                </div>
-              </fieldset>
+                  </div>
+                )}
+                {references.length > 0 && (
+                  <div className={styles.thumbnails}>
+                    {references.map((file) => (
+                      <figure key={file.id}>
+                        {/* References leave the browser only after an explicit generation click. */}
+                        <img src={file.url} alt={file.name} />
+                        <figcaption title={file.name}>{file.name}</figcaption>
+                        <button
+                          type="button"
+                          aria-label={`Убрать референс ${file.name}`}
+                          onClick={() => {
+                            if (file.id === refs.current[0]?.id) {
+                              epoch.current++;
+                              setReading(false);
+                              setMask(undefined);
+                            }
+                            URL.revokeObjectURL(file.url);
+                            refs.current = refs.current.filter((item) => item.id !== file.id);
+                            setReferences(refs.current);
+                          }}
+                        >
+                          <WorkspaceIcon name="close" />
+                        </button>
+                      </figure>
+                    ))}
+                  </div>
+                )}
+                <p className={styles.hint}>
+                  {capabilities?.image_editing?.ready === true
+                    ? "Референсы передаются только после явного запуска редактирования; исходные файлы остаются у вас."
+                    : "Редактирование по референсам пока не объявлено сервером и отключено."}
+                </p>
+                {error && <p role="alert">{error}</p>}
+              </div>
+            )}
+            {!video && imageOptions && imageConstraints && (
+              <>
+                <fieldset className={styles.ratios}>
+                  <legend>Соотношение сторон</legend>
+                  <div>
+                    {imageConstraints.aspectRatios.map((value) => (
+                      <button
+                        type="button"
+                        key={value}
+                        aria-pressed={imageOptions.aspect_ratio === value}
+                        onClick={() => setRatio(value)}
+                      >
+                        {value} · {IMAGE_SIZE_FOR_RATIO[value].replace("x", " × ")}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+                <label className={styles.field}>
+                  Качество
+                  <select
+                    aria-label="Качество изображения"
+                    value={imageOptions.quality}
+                    onChange={(event) => setQuality(event.target.value)}
+                  >
+                    {imageConstraints.qualities.map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className={styles.field}>
+                  Формат результата
+                  <select
+                    aria-label="Формат результата"
+                    value={imageOptions.format}
+                    onChange={(event) => setFormat(event.target.value)}
+                  >
+                    {imageConstraints.formats.map((value) => (
+                      <option key={value} value={value}>
+                        {value.toUpperCase()}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
+            {!video && (
               <label className={styles.field}>
-                Качество
+                Стиль
                 <select
-                  aria-label="Качество изображения"
-                  value={imageOptions.quality}
-                  onChange={(event) => setQuality(event.target.value)}
+                  aria-label="Стиль"
+                  value={style}
+                  onChange={(event) => setStyle(event.target.value)}
                 >
-                  {imageConstraints.qualities.map((value) => (
-                    <option key={value} value={value}>
-                      {value}
-                    </option>
+                  {["Авто", "Фотореализм", "Иллюстрация", "Кино", "Минимализм"].map((value) => (
+                    <option key={value}>{value}</option>
                   ))}
                 </select>
               </label>
+            )}
+            {video && (
               <label className={styles.field}>
-                Формат результата
+                Длительность
                 <select
-                  aria-label="Формат результата"
-                  value={imageOptions.format}
-                  onChange={(event) => setFormat(event.target.value)}
+                  aria-label="Длительность"
+                  value={duration}
+                  onChange={(event) => setDuration(event.target.value)}
                 >
-                  {imageConstraints.formats.map((value) => (
-                    <option key={value} value={value}>
-                      {value.toUpperCase()}
-                    </option>
-                  ))}
+                  <option value="5">5 секунд</option>
+                  <option value="10">10 секунд</option>
+                  <option value="15">15 секунд</option>
                 </select>
               </label>
-            </>
-          )}
-          {!video && (
-            <label className={styles.field}>
-              Стиль
-              <select
-                aria-label="Стиль"
-                value={style}
-                onChange={(event) => setStyle(event.target.value)}
-              >
-                {["Авто", "Фотореализм", "Иллюстрация", "Кино", "Минимализм"].map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
-            </label>
-          )}
-          {video && (
-            <label className={styles.field}>
-              Длительность
-              <select
-                aria-label="Длительность"
-                value={duration}
-                onChange={(event) => setDuration(event.target.value)}
-              >
-                <option value="5">5 секунд</option>
-                <option value="10">10 секунд</option>
-                <option value="15">15 секунд</option>
-              </select>
-            </label>
-          )}
-          <p className={styles.hint}>
-            {video
-              ? capabilities?.video_generation?.ready
-                ? "Создайте клип из текста черновика или сохранённой сцены. Подключённый маршрут принимает текст."
-                : "Видеогенерация не подключена. Черновик не запускает провайдера."
-              : imageOptions
-                ? `Маршрут: ${imageOptions.format.toUpperCase()} · ${IMAGE_SIZE_FOR_RATIO[imageOptions.aspect_ratio].replace("x", " × ")}. Стиль передаётся в описании.`
-                : "Параметры появятся только после подтверждения от API."}
-          </p>
-        </section>
-        <section className={styles.result} aria-label="Результат генерации">
-          {video ? (
-            <>
-              <VideoStoryboard
-                description={prompt}
-                duration={duration}
-                assembly={capabilities?.video_assembly}
-                onSelect={(next, seconds) => {
-                  setPrompt(next);
-                  setDuration(seconds);
-                  setClipScene(undefined);
-                }}
-                {...(capabilities?.video_generation?.ready
-                  ? {
-                      onSelectClip: (
-                        scene: { id: string; version: number },
-                        next: string,
-                        seconds: number
-                      ) => setClipScene({ ...scene, prompt: next, seconds })
-                    }
-                  : {})}
-              />
-              {clipScene && (
-                <button type="button" onClick={() => setClipScene(undefined)}>
-                  Использовать текущий черновик для клипа
-                </button>
-              )}
-              <CreativeMediaPanel
-                kind="video"
-                capability={capabilities?.video_generation}
-                clip={
-                  clipScene
+            )}
+            <p className={styles.hint}>
+              {video
+                ? capabilities?.video_generation?.ready
+                  ? "Создайте клип из текста черновика или сохранённой сцены. Подключённый маршрут принимает текст."
+                  : "Видеогенерация не подключена. Черновик не запускает провайдера."
+                : imageOptions
+                  ? `Маршрут: ${imageOptions.format.toUpperCase()} · ${IMAGE_SIZE_FOR_RATIO[imageOptions.aspect_ratio].replace("x", " × ")}. Стиль передаётся в описании.`
+                  : "Параметры появятся только после подтверждения от API."}
+            </p>
+          </section>
+          <section className={styles.result} aria-label="Результат генерации">
+            {video ? (
+              <>
+                <VideoStoryboard
+                  description={prompt}
+                  duration={duration}
+                  assembly={capabilities?.video_assembly}
+                  onSelect={(next, seconds) => {
+                    setPrompt(next);
+                    setDuration(seconds);
+                    setClipScene(undefined);
+                  }}
+                  {...(capabilities?.video_generation?.ready
                     ? {
-                        prompt: clipScene.prompt,
-                        seconds: clipScene.seconds,
-                        scene: { id: clipScene.id, version: clipScene.version }
+                        onSelectClip: (
+                          scene: { id: string; version: number },
+                          next: string,
+                          seconds: number
+                        ) => setClipScene({ ...scene, prompt: next, seconds })
                       }
-                    : { prompt, seconds: Number(duration) }
-                }
+                    : {})}
+                />
+                {clipScene && (
+                  <button type="button" onClick={() => setClipScene(undefined)}>
+                    Использовать текущий черновик для клипа
+                  </button>
+                )}
+                <CreativeMediaPanel
+                  kind="video"
+                  capability={capabilities?.video_generation}
+                  clip={
+                    clipScene
+                      ? {
+                          prompt: clipScene.prompt,
+                          seconds: clipScene.seconds,
+                          scene: { id: clipScene.id, version: clipScene.version }
+                        }
+                      : { prompt, seconds: Number(duration) }
+                  }
+                />
+              </>
+            ) : (
+              <MediaGenerationPanel
+                prompt={description}
+                blockedReason={blocked}
+                references={references.map(({ kind, name, media_type, data_base64 }) => ({
+                  kind,
+                  name,
+                  media_type,
+                  data_base64
+                }))}
+                onUseResult={selectSource}
+                sourceId={sourceId}
+                maskBase64={activeMask?.base64}
+                maskSourceHash={activeMask?.sourceHash}
+                onRestoreParameters={(saved) => {
+                  setRatio(saved.aspect_ratio);
+                  setQuality(saved.quality);
+                  setFormat(saved.format);
+                }}
+                capabilities={capabilities}
+                options={imageOptions}
               />
-            </>
-          ) : (
-            <MediaGenerationPanel
-              prompt={description}
-              blockedReason={blocked}
-              references={references.map(({ kind, name, media_type, data_base64 }) => ({
-                kind,
-                name,
-                media_type,
-                data_base64
-              }))}
-              onUseResult={selectSource}
-              sourceId={sourceId}
-              maskBase64={activeMask?.base64}
-              maskSourceHash={activeMask?.sourceHash}
-              onRestoreParameters={(saved) => {
-                setRatio(saved.aspect_ratio);
-                setQuality(saved.quality);
-                setFormat(saved.format);
-              }}
-              capabilities={capabilities}
-              options={imageOptions}
-            />
-          )}
-        </section>
-      </div>
+            )}
+          </section>
+        </div>
+      )}
     </section>
   );
 }

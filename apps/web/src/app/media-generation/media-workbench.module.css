@@ -10,6 +10,37 @@
   gap: 7px;
   margin-top: -10px;
 }
+.views {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 28px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+.views button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  min-height: 40px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+}
+.views button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--bg);
+  border-color: var(--line);
+}
+.views button svg {
+  width: 18px;
+  height: 18px;
+}
 .presets button {
   background: var(--bg);
   border: 1px solid var(--line);
