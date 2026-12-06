@@ -167,6 +167,11 @@ directory. Start only an API container against that copy on an unpublished netwo
 health, saved records and owner identity. The source backup must stay unchanged. Never point the
 rehearsal at the active `cosmora_data` volume or expose its routes.
 
+For an automated **SQLite-backed results** rehearsal with an explicitly selected mock provider,
+see [RESTORE_REHEARSAL_RU.md](RESTORE_REHEARSAL_RU.md). It checks real API reads, owner isolation,
+interrupted work and SIGKILL/graceful restarts on a separate copy. External files, keys and actual
+production cutover require their own recovery procedure; passing this drill does not restore them.
+
 Actual recovery requires a maintenance window: stop edge, API and Next, preserve the current
 volume, restore into a new volume, and explicitly select it. Start the API with the environment
 emergency stop still enabled. Issue a **new** owner session for the restored database and recreate
