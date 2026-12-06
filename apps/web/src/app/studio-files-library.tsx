@@ -1,6 +1,6 @@
 "use client";
 
-import { prepareLibraryUpload } from "./library-archive-import";
+import { prepareLibraryUpload, type SkippedArchiveMember } from "./library-archive-import";
 import { clearAnswerRetry, readAnswerRetry, saveAnswerRetry } from "./answer-retry";
 import { useDeferredValue, useEffect, useRef, useState } from "react";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
@@ -63,6 +63,7 @@ export function StudioDocumentLibrary({ projectId, onCompose, onProjectCreated }
   const hiddenChosen = chosen.filter((id) => !visibleFiles.some((file) => file.id === id)).length;
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [skippedMembers, setSkippedMembers] = useState<SkippedArchiveMember[]>([]);
   const [error, setError] = useState("");
   const [question, setQuestion] = useState("");
   const [evidenceQuestion, setEvidenceQuestion] = useState("");
@@ -290,15 +291,17 @@ export function StudioDocumentLibrary({ projectId, onCompose, onProjectCreated }
     setUploadActive(true);
     setUploadQueue([]);
     setError("");
+    setSkippedMembers([]);
     try {
       setStatus("");
-      const { files: documents, skipped } = await prepareLibraryUpload(
-        selectedFiles,
-        controller.signal,
-        (name) => {
-          if (alive.current) setStatus("Распаковываем: " + name);
-        }
-      );
+      const {
+        files: documents,
+        skipped,
+        skipped_members
+      } = await prepareLibraryUpload(selectedFiles, controller.signal, (name) => {
+        if (alive.current) setStatus("Распаковываем: " + name);
+      });
+      if (alive.current) setSkippedMembers(skipped_members);
       const result = await runLibraryUploadQueue(
         documents,
         uploadAdapter(),
@@ -743,6 +746,27 @@ export function StudioDocumentLibrary({ projectId, onCompose, onProjectCreated }
             <small>PDF, DOCX, TXT, CSV до 20 МБ · ZIP с документами до 24 МБ</small>
           </div>
           {status && <p role="status">{busy ? <ShiningText>{status}</ShiningText> : status}</p>}
+          {skippedMembers.length > 0 && (
+            <section aria-label="Пропущенные элементы архива">
+              <strong>Пропущено из архивов:</strong>
+              <ul>
+                {skippedMembers.map((member, index) => (
+                  <li key={index}>
+                    {member.label} —{" "}
+                    {
+                      {
+                        service_material: "служебный файл",
+                        depth_limit: "превышена глубина вложенности",
+                        archive_limit: "превышен лимит архивов",
+                        unsupported_format: "неподдерживаемый формат",
+                        unreadable: "не удалось прочитать"
+                      }[member.reason]
+                    }
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {error && <SystemMessage>{error}</SystemMessage>}
           {uploadQueue.length > 0 && (
             <section className={styles.queue} aria-label="Результаты загрузки">

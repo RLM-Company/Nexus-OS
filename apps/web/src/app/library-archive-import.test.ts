@@ -113,6 +113,27 @@ it("reports nested archives beyond the depth limit as skipped, not silently drop
   // level2 expands, mid.txt is imported; level3 exceeds MAX_ARCHIVE_DEPTH and is skipped.
   expect(result.files.map((file) => file.name)).toEqual(["level2.zip › mid.txt"]);
   expect(result.skipped).toBe(1);
+  expect(result.skipped_members).toEqual([
+    { label: "level2.zip › level3.zip", reason: "depth_limit" }
+  ]);
+});
+
+it("names a service member and an unsupported format instead of only counting them", async () => {
+  const bytes = zipSync({
+    "__MACOSX/._hidden": strToU8("service"),
+    "readme.pdf": strToU8("%PDF-1.4 fixture"),
+    "image.png": strToU8("not supported")
+  });
+  const result = await prepareLibraryUpload(
+    [new File([new Uint8Array(bytes)], "package.zip")],
+    new AbortController().signal,
+    vi.fn()
+  );
+  expect(result.files.map((file) => file.name)).toEqual(["readme.pdf"]);
+  expect(result.skipped_members).toEqual([
+    { label: "__MACOSX › ._hidden", reason: "service_material" },
+    { label: "image.png", reason: "unsupported_format" }
+  ]);
 });
 
 it("defers a bad CRC to its file, before the upload adapter is called", async () => {
