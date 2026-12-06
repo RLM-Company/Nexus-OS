@@ -5,6 +5,7 @@ import { CHAT_ATTACHMENT_LIMITS } from "@cosmora/contracts";
 import { WorkspaceIcon } from "../workspace-icons";
 import { mediaAssetUrl, type MediaJob } from "./media-panel";
 import { parseImageGallery, type GalleryImage } from "./image-gallery-response";
+import { galleryActionsAvailable } from "./gallery-actions";
 import styles from "./image-gallery.module.css";
 
 const dateLabel = (value: string) =>
@@ -17,12 +18,28 @@ const dateLabel = (value: string) =>
   });
 const imageLabel = (image: GalleryImage) => `Изображение ${image.id.slice(0, 8)}`;
 
-function GalleryPreview({ image, large = false }: { image: GalleryImage; large?: boolean }) {
+function GalleryPreview({
+  image,
+  large = false,
+  onAvailability
+}: {
+  image: GalleryImage;
+  large?: boolean;
+  onAvailability?: (ok: boolean) => void;
+}) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    // A new selection resets availability; the <img> reports the real state.
+    setFailed(false);
+  }, [image.id]);
   return failed ? (
     <span className={styles.missing} role="status">
       <WorkspaceIcon name="images" />
       Превью недоступно
+      <span className={styles.missingDetail}>
+        Файл результата отсутствует: скачивание и референс отключены. Удалите запись или создайте
+        изображение заново.
+      </span>
     </span>
   ) : (
     <img
@@ -30,7 +47,11 @@ function GalleryPreview({ image, large = false }: { image: GalleryImage; large?:
       alt={large ? imageLabel(image) : ""}
       loading={large ? "eager" : "lazy"}
       decoding="async"
-      onError={() => setFailed(true)}
+      onError={() => {
+        setFailed(true);
+        onAvailability?.(false);
+      }}
+      onLoad={() => onAvailability?.(true)}
     />
   );
 }
@@ -52,6 +73,7 @@ export function ImageGallery({
   const [order, setOrder] = useState("newest");
   const [limit, setLimit] = useState(24);
   const [selectedId, setSelectedId] = useState<string>();
+  const [selectedAvailable, setSelectedAvailable] = useState(true);
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const displayed = useMemo(
@@ -67,6 +89,8 @@ export function ImageGallery({
   );
   const selectedIndex = displayed.findIndex((image) => image.id === selectedId);
   const selected = displayed[selectedIndex];
+  const actionsAvailable = selected ? galleryActionsAvailable(selected, selectedAvailable) : false;
+  useEffect(() => setSelectedAvailable(true), [selectedId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -261,7 +285,12 @@ export function ImageGallery({
               </button>
             </header>
             <div className={styles.largePreview}>
-              <GalleryPreview key={selected.id} image={selected} large />
+              <GalleryPreview
+                key={selected.id}
+                image={selected}
+                large
+                onAvailability={setSelectedAvailable}
+              />
             </div>
             <div className={styles.viewerActions}>
               <button
@@ -283,12 +312,19 @@ export function ImageGallery({
               >
                 <WorkspaceIcon name="arrow" />
               </button>
-              <a href={`${mediaAssetUrl(selected.id)}?download=1`}>
+              <a
+                href={actionsAvailable ? `${mediaAssetUrl(selected.id)}?download=1` : undefined}
+                aria-disabled={!actionsAvailable}
+                onClick={(event) => {
+                  if (!actionsAvailable) event.preventDefault();
+                }}
+              >
                 <WorkspaceIcon name="download" /> Скачать {selected.asset.extension.toUpperCase()}
               </a>
               {canEdit && (
                 <button
                   type="button"
+                  disabled={!actionsAvailable}
                   onClick={() => {
                     dialog.current?.close();
                     onUseImage(selected);
