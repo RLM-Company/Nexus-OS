@@ -176,6 +176,11 @@
   color: var(--muted);
   font-size: 13px;
 }
+.missingDetail {
+  max-width: 42ch;
+  text-align: center;
+  line-height: 1.5;
+}
 .gallery .more {
   display: flex;
   margin: 28px auto 0;

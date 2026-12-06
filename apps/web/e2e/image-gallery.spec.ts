@@ -110,6 +110,15 @@ test("a failed preview is explicit and can recover after a read-only refresh", a
   await page.route("**/api/v1/media/assets/**", (route) => route.fulfill({ status: 404 }));
   const gallery = await openGallery(page);
   await expect(gallery.getByText("Превью недоступно", { exact: true })).toBeVisible();
+  // Selecting the broken item must not offer a dead download or a broken reference.
+  await gallery
+    .getByRole("button", { name: /Открыть изображение/ })
+    .first()
+    .click();
+  const viewer = gallery.getByRole("dialog");
+  await expect(viewer.getByText("Файл результата отсутствует")).toBeVisible();
+  await expect(viewer.locator("a[aria-disabled='true']")).toContainText("Скачать");
+  await viewer.getByRole("button", { name: "Закрыть просмотр изображения" }).click();
   await page.unroute("**/api/v1/media/assets/**");
   await page.route("**/api/v1/media/assets/**", (route) =>
     route.fulfill({ body: png, contentType: "image/png" })
@@ -118,6 +127,31 @@ test("a failed preview is explicit and can recover after a read-only refresh", a
   await expect(gallery.getByRole("img")).toHaveCount(0); // card thumbnails are decorative
   await expect(gallery.locator("img")).toHaveCount(1);
   await expect(gallery.getByText("Превью недоступно", { exact: true })).toHaveCount(0);
+});
+
+test("gallery actions wait for a successful preview load", async ({ page }) => {
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/media/gallery", (route) =>
+    route.fulfill({ json: { items: images.slice(0, 1) } })
+  );
+  await page.route("**/api/v1/media/assets/**", async (route) => {
+    await ready;
+    await route.fulfill({ body: png, contentType: "image/png" });
+  });
+  try {
+    const gallery = await openGallery(page);
+    await gallery.getByRole("button", { name: "Открыть изображение 00000001" }).click();
+    const viewer = gallery.getByRole("dialog");
+    await expect(viewer.locator("a[aria-disabled='true']")).toContainText("Скачать");
+    release();
+    await expect(viewer.getByRole("link", { name: "Скачать PNG", exact: true })).toHaveAttribute(
+      "aria-disabled",
+      "false"
+    );
+  } finally {
+    release();
+  }
 });
 
 test("using a saved image as a reference preserves the draft and does not dispatch editing", async ({

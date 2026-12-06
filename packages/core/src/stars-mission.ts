@@ -274,6 +274,14 @@ export function applyStarsMissionEvent(
       if (terminal(state)) return state;
       const member = agent(state, event.agent_id);
       if (!member || member.status === "failed" || member.status === "replaced") return state;
+      // A dependent executor may report only after every prerequisite has
+      // actually finished. A failed/replaced prerequisite stays open via its
+      // handoff, so a late result cannot bypass the dependency gate.
+      const blockers = (state.dependencies[member.id] ?? []).filter((dep) => {
+        const upstream = agent(state, dep);
+        return !upstream || upstream.status !== "completed";
+      });
+      if (blockers.length) return state;
       return bump(
         {
           ...state,
@@ -313,6 +321,10 @@ export function applyStarsMissionEvent(
     case "fail": {
       const member = agent(state, event.agent_id);
       if (!member) return state;
+      // A completed executor keeps its accepted result. A manager failure
+      // never re-arms work that already succeeded: only the failed role itself
+      // is transferable through `replace`.
+      if (["completed", "replaced", "cancelled"].includes(member.status)) return state;
       return bump(
         {
           ...state,
