@@ -179,6 +179,31 @@ export function registerMediaRoutes(
     items: service.list(identityFor(request).owner_id)
   }));
 
+  // Both chat and Studio generation use this owner-scoped durable store.
+  // Reading the gallery never dispatches work or requires an enabled provider.
+  app.get("/api/v1/media/gallery", (request, reply) => {
+    if (!service.storageReady()) return bad(reply, 503, "MEDIA_STORAGE_UNAVAILABLE");
+    return {
+      items: service
+        .list(identityFor(request).owner_id)
+        .filter((job) => job.kind === "image" && job.status === "done" && job.asset)
+        .map(({ id, kind, status, created_at, asset }) => ({
+          id,
+          kind,
+          status,
+          error_code: null,
+          created_at,
+          asset: asset && {
+            mime: asset.mime,
+            extension: asset.extension,
+            bytes: asset.bytes,
+            ...(asset.width ? { width: asset.width } : {}),
+            ...(asset.height ? { height: asset.height } : {})
+          }
+        }))
+    };
+  });
+
   app.post<{
     Body: {
       kind: "sfx" | "music";
