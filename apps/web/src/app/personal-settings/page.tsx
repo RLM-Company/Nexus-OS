@@ -14,6 +14,7 @@ import { GoogleDriveSettings } from "./google-drive-settings";
 import {
   classifyProfileSaveFailure,
   retryProfilePayload,
+  SettingsHttpError,
   shouldRetryProfileSave
 } from "./profile-save-conflict";
 
@@ -56,15 +57,6 @@ type Usage = {
     created_at: string;
   }>;
 };
-export class SettingsHttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string
-  ) {
-    super(message);
-    this.name = "SettingsHttpError";
-  }
-}
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`/api/v1/personal-settings${path}`, {
     credentials: "same-origin",

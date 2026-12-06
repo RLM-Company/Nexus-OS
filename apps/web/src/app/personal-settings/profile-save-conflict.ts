@@ -1,3 +1,14 @@
+/** HTTP error from the settings endpoint, carrying the status for conflict recovery. */
+export class SettingsHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = "SettingsHttpError";
+  }
+}
+
 /**
  * Result of a profile-settings save attempt. Pure decisions so the UI can be
  * tested without network, storage or React.
