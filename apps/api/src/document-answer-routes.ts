@@ -41,8 +41,12 @@ export function registerDocumentAnswerRoutes(
   };
   app.get<{ Params: { projectId: string } }>(base, { schema: { params: scope } }, (req, reply) => {
     try {
+      const owner = identityFor(req).owner_id;
+      const excluded = excludedFileIds(req.params.projectId, owner);
       return {
-        answers: service.store.list(req.params.projectId, identityFor(req).owner_id),
+        answers: service.store
+          .list(req.params.projectId, owner)
+          .map((answer) => ({ ...answer, validity: service.store.validity(answer, excluded) })),
         available: service.isAvailable()
       };
     } catch (cause) {
@@ -108,12 +112,13 @@ export function registerDocumentAnswerRoutes(
     `${base}/:id`,
     { schema: { params: item } },
     (req, reply) => {
-      const answer = service.store.get(
-        req.params.projectId,
-        identityFor(req).owner_id,
-        req.params.id
-      );
-      return answer ?? reply.code(404).send({ error: { code: "NOT_FOUND" } });
+      const owner = identityFor(req).owner_id;
+      const answer = service.store.get(req.params.projectId, owner, req.params.id);
+      if (!answer) return reply.code(404).send({ error: { code: "NOT_FOUND" } });
+      return {
+        ...answer,
+        validity: service.store.validity(answer, excludedFileIds(req.params.projectId, owner))
+      };
     }
   );
   app.post<{

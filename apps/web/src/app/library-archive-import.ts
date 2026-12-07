@@ -16,11 +16,25 @@ const MAX_NESTED_ARCHIVES = 8;
  * nested level of archives; deeper or broken nested archives are counted as
  * skipped (never silently dropped) so the owner sees honest coverage.
  */
+/** A member that was intentionally not imported, with an honest reason. */
+export type SkippedArchiveMember = {
+  /** Owner-visible path breadcrumb, e.g. "outer.zip › inner.zip". */
+  label: string;
+  reason:
+    "service_material" | "depth_limit" | "archive_limit" | "unsupported_format" | "unreadable";
+};
+
 export async function prepareLibraryUpload(
   selected: readonly File[],
   signal: AbortSignal,
   onArchive: (name: string) => void
-): Promise<{ files: (File | DeferredLibraryFile)[]; skipped: number }> {
+): Promise<{
+  files: (File | DeferredLibraryFile)[];
+  /** Count kept for existing callers and tests. */
+  skipped: number;
+  /** Named, explained omissions — never silently dropped. */
+  skipped_members: SkippedArchiveMember[];
+}> {
   if (selected.length > 100 || selected.reduce((sum, file) => sum + file.size, 0) > 100_000_000)
     throw new Error("В одном пакете может быть до 100 файлов общим размером до 100 МБ.");
   if (selected.some((file) => /\.zip$/i.test(file.name) && file.size > ARCHIVE_LIMITS.zipBytes))
@@ -28,6 +42,11 @@ export async function prepareLibraryUpload(
   const files: (File | DeferredLibraryFile)[] = [];
   let bytes = 0;
   let skipped = 0;
+  const skipped_members: SkippedArchiveMember[] = [];
+  const skip = (label: string, reason: SkippedArchiveMember["reason"]) => {
+    skipped++;
+    skipped_members.push({ label, reason });
+  };
   let nestedArchives = 0;
   const add = (file: File | DeferredLibraryFile) => {
     if (files.length >= 100 || bytes + file.size > 100_000_000)
@@ -53,7 +72,7 @@ export async function prepareLibraryUpload(
       signal.throwIfAborted();
       if (path.endsWith("/")) continue;
       if (path.startsWith("__MACOSX/")) {
-        skipped++;
+        skip(`${prefix}${path.replaceAll("/", " › ")}`, "service_material");
         continue;
       }
       const label = `${prefix}${path.replaceAll("/", " › ")}`;
@@ -61,7 +80,7 @@ export async function prepareLibraryUpload(
         if (/\.zip$/i.test(path)) {
           if (depth >= MAX_ARCHIVE_DEPTH || nestedArchives >= MAX_NESTED_ARCHIVES) {
             // Honest skip: a deeper archive cannot be expanded within the limits.
-            skipped++;
+            skip(label, depth >= MAX_ARCHIVE_DEPTH ? "depth_limit" : "archive_limit");
             continue;
           }
           nestedArchives++;
@@ -72,11 +91,11 @@ export async function prepareLibraryUpload(
             supported++;
           } catch {
             // A corrupt/unsupported nested archive is reported, not silently lost.
-            skipped++;
+            skip(label, "unreadable");
           }
           continue;
         }
-        skipped++;
+        skip(label, "unsupported_format");
         continue;
       }
       // The library stores a label rather than a filesystem path.
@@ -111,5 +130,5 @@ export async function prepareLibraryUpload(
     await expandArchive(data, "", file.lastModified, 1);
   }
   signal.throwIfAborted();
-  return { files, skipped };
+  return { files, skipped, skipped_members };
 }

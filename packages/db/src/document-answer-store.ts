@@ -5,7 +5,24 @@ import type { LibraryHitRow } from "./document-library-store.js";
 export type AnswerSource = Pick<
   LibraryHitRow,
   "chunk_id" | "file_id" | "name" | "page" | "line_start" | "line_end" | "content"
-> & { ref: string };
+> & {
+  ref: string;
+  /** Version/sha256 of the source file captured when the answer was produced.
+   *  Optional for legacy runs. Used to detect stale evidence on read. */
+  file_version?: string;
+  file_sha256?: string;
+};
+
+/** Honest validity of a saved answer's evidence at read time. `stale` means at
+ *  least one source changed/disappeared/was excluded since the answer was made;
+ *  the answer text is kept as history, never silently presented as current. */
+export type AnswerValidity = {
+  valid: boolean;
+  stale: boolean;
+  changed_file_ids: string[];
+  deleted_file_ids: string[];
+  excluded_file_ids: string[];
+};
 export type DocumentAnalysisCoverage = {
   sources_sha256?: string;
   total_chunks: number;
@@ -106,6 +123,71 @@ export class DocumentAnswerStore {
         .get(projectId, ownerId)
     )
       throw new DocumentAnswerError("NOT_FOUND");
+  }
+  /** Honest read-time check of an answer's evidence. Answers are kept as
+   *  history; this only reports which sources no longer match the saved run.
+   *  `excludedFileIds` comes from the route from current project exclusions so
+   *  revoked material is never presented as current evidence. */
+  validity(answer: DocumentAnswer, excludedFileIds: readonly string[] = []): AnswerValidity {
+    const excluded = new Set(excludedFileIds);
+    const recorded = new Map<string, { version?: string; sha256?: string }>();
+    for (const source of answer.sources)
+      if (source.file_id)
+        recorded.set(source.file_id, {
+          ...recorded.get(source.file_id),
+          ...(source.file_version ? { version: source.file_version } : {}),
+          ...(source.file_sha256 ? { sha256: source.file_sha256 } : {})
+        });
+    for (const file of answer.coverage?.files ?? [])
+      if (file.file_id)
+        recorded.set(file.file_id, {
+          ...recorded.get(file.file_id),
+          ...(file.version ? { version: file.version } : {}),
+          ...(file.sha256 ? { sha256: file.sha256 } : {})
+        });
+    for (const id of answer.selected_file_ids) if (!recorded.has(id)) recorded.set(id, {});
+
+    const changed_file_ids: string[] = [];
+    const deleted_file_ids: string[] = [];
+    const excluded_file_ids: string[] = [];
+    const lookup = this.sqlite.prepare(
+      "SELECT updated_at FROM document_library_files WHERE id=? AND project_id=? AND owner_id=?"
+    );
+    const original = this.sqlite.prepare(
+      "SELECT original FROM document_library_files WHERE id=? AND project_id=? AND owner_id=?"
+    );
+    for (const [id, expected] of recorded) {
+      if (excluded.has(id)) {
+        excluded_file_ids.push(id);
+        continue;
+      }
+      const current = lookup.get(id, answer.project_id, answer.owner_id) as
+        { updated_at: string } | undefined;
+      if (!current) {
+        deleted_file_ids.push(id);
+        continue;
+      }
+      const changedVersion = Boolean(expected.version && current.updated_at !== expected.version);
+      let changedSha = false;
+      if (expected.sha256) {
+        const bytes = original.get(id, answer.project_id, answer.owner_id) as
+          { original: Uint8Array } | undefined;
+        changedSha =
+          !bytes ||
+          createHash("sha256").update(Buffer.from(bytes.original)).digest("hex") !==
+            expected.sha256;
+      }
+      if (changedVersion || changedSha) changed_file_ids.push(id);
+    }
+    const stale =
+      changed_file_ids.length > 0 || deleted_file_ids.length > 0 || excluded_file_ids.length > 0;
+    return {
+      valid: !stale,
+      stale,
+      changed_file_ids: [...new Set(changed_file_ids)],
+      deleted_file_ids: [...new Set(deleted_file_ids)],
+      excluded_file_ids: [...new Set(excluded_file_ids)]
+    };
   }
   create(
     projectId: string,
