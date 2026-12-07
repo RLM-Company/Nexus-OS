@@ -52,6 +52,25 @@ const source = (
 });
 
 describe("saved answer validity at read time", () => {
+  it("does not certify a legacy answer without source versions or hashes", async () => {
+    const f = await fixture();
+    try {
+      const { file_version, file_sha256, ...legacy } = source(
+        f.staged.id,
+        f.hit.chunk_id,
+        f.meta.updated_at,
+        f.chunk.content,
+        sha(f.initial)
+      );
+      void file_version;
+      void file_sha256;
+      const answer = f.answers.create(f.projectId, "owner-a", "бюджет?", [f.staged.id], [legacy]);
+      expect(f.answers.validity(answer)).toMatchObject({ valid: false, stale: false });
+    } finally {
+      f.database.close();
+    }
+  });
+
   it("is valid while the source file and its bytes are unchanged", async () => {
     const f = await fixture();
     try {

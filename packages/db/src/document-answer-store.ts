@@ -181,8 +181,11 @@ export class DocumentAnswerStore {
     }
     const stale =
       changed_file_ids.length > 0 || deleted_file_ids.length > 0 || excluded_file_ids.length > 0;
+    const verifiable =
+      recorded.size > 0 &&
+      [...recorded.values()].every((expected) => Boolean(expected.version || expected.sha256));
     return {
-      valid: !stale,
+      valid: !stale && verifiable,
       stale,
       changed_file_ids: [...new Set(changed_file_ids)],
       deleted_file_ids: [...new Set(deleted_file_ids)],

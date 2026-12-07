@@ -1022,6 +1022,12 @@ export function StudioDocumentLibrary({ projectId, onCompose, onProjectCreated }
                             : "Запрос отменён"
                           : `Ошибка: ${saved.error_code ?? "неизвестно"}`}
                 </p>
+                {saved.validity && !saved.validity.valid && !saved.validity.stale && (
+                  <p role="status">
+                    Версии источников старого ответа не зафиксированы. Актуальность не подтверждена;
+                    запустите анализ заново для проверки текущих материалов.
+                  </p>
+                )}
                 {saved.validity?.stale && (
                   <p role="status">
                     Источники ответа изменились:
