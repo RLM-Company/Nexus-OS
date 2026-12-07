@@ -100,6 +100,8 @@ import { CodeAgentStore } from "./code-agent/store.js";
 import { configuredCodeAgentExecutor } from "./code-agent/executor.js";
 import { RegistrationStore } from "./registration-store.js";
 import { GoogleIdentity } from "./google-identity.js";
+import { MicrosoftIdentity } from "./microsoft-identity.js";
+import { TelegramIdentity } from "./telegram-identity.js";
 import { googleDrivePrivacyAdapter } from "./cloud-storage/google-drive-privacy.js";
 import { configuredGoogleDrive } from "./cloud-storage/google-drive-runtime.js";
 import { sendWithLocalMta } from "./registration-routes.js";
@@ -428,6 +430,24 @@ try {
                     process.env.KOSMORA_GOOGLE_CLIENT_SECRET,
                     `${config.webOrigin}/auth/google/callback`
                   )
+                }
+              : {}),
+            ...(process.env.KOSMORA_MICROSOFT_CLIENT_ID &&
+            process.env.KOSMORA_MICROSOFT_CLIENT_SECRET
+              ? {
+                  microsoft: new MicrosoftIdentity(
+                    process.env.KOSMORA_MICROSOFT_CLIENT_ID,
+                    process.env.KOSMORA_MICROSOFT_CLIENT_SECRET,
+                    `${config.webOrigin}/auth/microsoft/callback`
+                  )
+                }
+              : {}),
+            ...(process.env.KOSMORA_TELEGRAM_BOT_TOKEN
+              ? {
+                  telegram: new TelegramIdentity(process.env.KOSMORA_TELEGRAM_BOT_TOKEN),
+                  ...(process.env.KOSMORA_TELEGRAM_BOT_USERNAME
+                    ? { telegramBotUsername: process.env.KOSMORA_TELEGRAM_BOT_USERNAME }
+                    : {})
                 }
               : {}),
             ...(process.env.KOSMORA_SENDMAIL_PATH && process.env.KOSMORA_EMAIL_FROM
