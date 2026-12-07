@@ -343,6 +343,8 @@ test("shares a single Stars mission with project roles and fences revoked access
       node_messages: { id: string; author_id: string }[];
     };
     expect(afterMessage.node_messages).toHaveLength(1);
+    const savedOption = shared.locator(`option[value="${mission.id}"]`);
+    await expect(savedOption).toHaveCount(1);
     await revoke();
     const deniedAdoption = await request.post(mission.path + "/execution/apply-message", {
       data: {
@@ -354,6 +356,8 @@ test("shares a single Stars mission with project roles and fences revoked access
     expect(deniedAdoption.status()).toBe(409);
     expect(await deniedAdoption.json()).toEqual({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
     await expect(shared.getByText("Миссия недоступна.", { exact: true })).toBeVisible();
+    await expect(savedOption).toHaveCount(0);
+    await expect(shared.getByRole("region", { name: "Сообщения шага" })).toHaveCount(0);
     const message = {
       node_id: ownerSnapshot.execution.manager_node_id,
       graph_version: ownerSnapshot.execution_status.version,

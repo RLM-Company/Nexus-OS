@@ -97,9 +97,14 @@ function acceptsMissionUpdate(current: Mission, incoming: Mission) {
   return acceptsStarsProgress(observation(current), observation(incoming));
 }
 
+function missionUnavailable(status: number) {
+  return [401, 403, 404, 410].includes(status);
+}
+
 export default function StarsPage() {
   const [mission, setMission] = useState<Mission | null>(null);
   const [saved, setSaved] = useState<Mission[]>([]);
+  const [unavailableMissions, setUnavailableMissions] = useState(() => new Set<string>());
   const [scope, setScope] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
   const [creating, setCreating] = useState(false);
@@ -175,6 +180,10 @@ export default function StarsPage() {
         signal: controller.signal
       })
         .then(async (response) => {
+          if (controller.signal.aborted) return;
+          if (missionUnavailable(response.status)) {
+            setUnavailableMissions((current) => new Set(current).add(chosen));
+          }
           if (!response.ok) throw new Error("MISSION_UNAVAILABLE");
           const data = (await response.json()) as Mission;
           if (data.id !== chosen) throw new Error("MISSION_MISMATCH");
@@ -207,8 +216,9 @@ export default function StarsPage() {
           signal: AbortSignal.any([signal, AbortSignal.timeout(8000)])
         });
         if (signal.aborted) return;
-        if ([401, 403, 404, 410].includes(response.status)) {
+        if (missionUnavailable(response.status)) {
           setMission((current) => (current?.id === missionId ? null : current));
+          setUnavailableMissions((current) => new Set(current).add(missionId));
           setReadIssue("Миссия недоступна.");
           return;
         }
@@ -403,6 +413,8 @@ export default function StarsPage() {
   };
 
   const selectedAgent = mission?.agents?.find((agent) => agent.id === selected);
+  // The initial list request can resolve after a direct read has denied access.
+  const availableMissions = saved.filter(({ id }) => !unavailableMissions.has(id));
 
   return (
     <main className={styles.page} aria-label="Stars — команда агентов">
@@ -452,7 +464,7 @@ export default function StarsPage() {
           Начать миссию
         </button>
       </section>
-      {saved.length > 0 && (
+      {availableMissions.length > 0 && (
         <label className={styles.setup}>
           Сохранённые миссии
           <select
@@ -463,7 +475,7 @@ export default function StarsPage() {
             }}
           >
             <option value="">Выберите миссию</option>
-            {saved.map(({ id, goal }) => (
+            {availableMissions.map(({ id, goal }) => (
               <option key={id} value={id} label={goal || id} />
             ))}
           </select>
