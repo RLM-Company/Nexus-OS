@@ -402,7 +402,7 @@ describe("Apple sign-in account binding", () => {
     try {
       const owner = registration.authenticateApple("apple-owner@example.com", "apple-sub-001");
       expect(owner).toBeTruthy();
-      expect(registration.methods(owner!)?.apple).toBe(true);
+      expect(registration.hasAppleMethod(owner!)).toBe(true);
       // Repeat sign-in carries no email; the stable subject still resolves.
       expect(registration.authenticateApple(null, "apple-sub-001")).toBe(owner);
       // Existing email with a different subject cannot be silently linked.
@@ -429,7 +429,8 @@ describe("Apple sign-in account binding", () => {
     const owner = registration.confirmEmail(token);
     expect(owner).toBeTruthy();
     expect(registration.linkApple(owner!, "apple-linked-sub")).toBe(true);
-    expect(registration.methods(owner!)).toMatchObject({ email: true, apple: true });
+    expect(registration.methods(owner!)).toMatchObject({ email: true });
+    expect(registration.hasAppleMethod(owner!)).toBe(true);
     expect(registration.authenticateApple(null, "apple-linked-sub")).toBe(owner);
     expect(registration.linkApple(owner!, "apple-other-sub")).toBe(false);
     db.close();
