@@ -11,6 +11,12 @@ import {
 } from "./browser-recognition";
 import { playBrowserSpeech, stopBrowserSpeech, stopVoicePlayback } from "./browser-playback";
 import { recognizeVoiceIntent } from "./voice-intents-core";
+import {
+  applyVoiceAgentEvent,
+  createVoiceAgent,
+  type VoiceAgentEvent,
+  type VoiceAgentSnapshot
+} from "./voice-agent-core";
 import { MeetingPanel } from "./meeting-panel";
 import { terminalVoiceWork, useVoiceWork } from "./voice-work";
 import styles from "./voice-assistant.module.css";
@@ -36,6 +42,7 @@ type Timing = {
 export function VoiceAssistant({
   onClose,
   onSend,
+  onReconnect,
   onNavigate,
   onDictate,
   projectId,
@@ -48,6 +55,7 @@ export function VoiceAssistant({
 }: {
   onClose: () => void;
   onSend: (text: string) => Promise<void>;
+  onReconnect: (signal: AbortSignal) => Promise<void>;
   onNavigate: (target: string) => boolean;
   onDictate: (text: string) => void;
   projectId?: string | undefined;
@@ -65,6 +73,7 @@ export function VoiceAssistant({
   const alive = useRef(true);
   const pending = useRef(false);
   const sendGeneration = useRef(0);
+  const reconnecting = useRef<AbortController | null>(null);
   const previousReply = useRef(reply?.id);
   const approval = useRef<{ task: string; requestId: string } | null>(null);
   const voiceWork = useVoiceWork(projectId);
@@ -82,6 +91,16 @@ export function VoiceAssistant({
   const [text, setText] = useState("");
   const [notice, setNotice] = useState("");
   const [timing, setTiming] = useState<Timing>();
+  const [checkingLink, setCheckingLink] = useState(false);
+  // Pure machine tracks link health; the UI's own generation guard already
+  // drops late send callbacks. A link loss blocks new input until restored.
+  const [machine, setMachine] = useState<VoiceAgentSnapshot>(createVoiceAgent);
+  const machineRef = useRef(machine);
+  const linkLost = machine.state === "link_lost";
+  function transition(event: VoiceAgentEvent) {
+    machineRef.current = applyVoiceAgentEvent(machineRef.current, event);
+    setMachine(machineRef.current);
+  }
 
   function releaseRecording() {
     const current = recognition.current;
@@ -92,6 +111,7 @@ export function VoiceAssistant({
   }
 
   function stop() {
+    transition({ type: "stop" });
     releaseRecording();
     if (utterance.current) stopBrowserSpeech(utterance.current);
     utterance.current = null;
@@ -100,6 +120,9 @@ export function VoiceAssistant({
   }
 
   function finishCall() {
+    reconnecting.current?.abort();
+    reconnecting.current = null;
+    setCheckingLink(false);
     pending.current = false;
     sendGeneration.current++;
     stop();
@@ -114,6 +137,10 @@ export function VoiceAssistant({
   });
 
   function speak(answer: string, unavailable = "Ответ доступен в чате.") {
+    if (machineRef.current.state === "link_lost") return;
+    if (machineRef.current.state !== "idle" && machineRef.current.state !== "executing") stop();
+    transition({ type: "speak_started" });
+    const generation = sendGeneration.current;
     const current = playBrowserSpeech(
       answer.replace(/```[\s\S]*?```/g, " Код приведён в чате. ").slice(0, 12000),
       {
@@ -122,7 +149,8 @@ export function VoiceAssistant({
             setTiming((item) => (item?.reply ? { ...item, spoken: performance.now() } : item));
         },
         onFinish: (reason) => {
-          if (!alive.current) return;
+          if (!alive.current || generation !== sendGeneration.current) return;
+          transition({ type: "speak_finished" });
           utterance.current = null;
           setSpeaking(false);
           if (reason === "error") {
@@ -135,6 +163,7 @@ export function VoiceAssistant({
     utterance.current = current;
     setSpeaking(Boolean(current));
     if (!current) {
+      transition({ type: "speak_finished" });
       setCall((mode) => (mode === "active" ? "muted" : mode));
       setNotice(`Озвучивание в этой оболочке недоступно. ${unavailable}`);
     }
@@ -164,6 +193,8 @@ export function VoiceAssistant({
       window.removeEventListener("popstate", historyChanged);
       devices?.removeEventListener?.("devicechange", deviceChanged);
       alive.current = false;
+      sendGeneration.current++;
+      reconnecting.current?.abort();
       releaseRecording();
       if (utterance.current) stopBrowserSpeech(utterance.current);
     };
@@ -176,16 +207,60 @@ export function VoiceAssistant({
     releaseRecording();
     setListening(false);
     setWaiting(false);
+    if (machineRef.current.state === "executing") transition({ type: "task_finished" });
     setTiming((item) => (item ? { ...item, reply: performance.now() } : item));
     speak(reply.text);
   }, [reply]);
 
   useEffect(() => {
     if (!error || !pending.current) return;
+    loseConnection("SEND_FAILED");
+  }, [error]);
+
+  function loseConnection(reason: string) {
+    transition({ type: "link_lost", reason });
+    sendGeneration.current++;
     pending.current = false;
+    releaseRecording();
+    if (utterance.current) stopBrowserSpeech(utterance.current);
+    utterance.current = null;
+    setListening(false);
+    setSpeaking(false);
     setWaiting(false);
     setCall((current) => (current === "active" ? "muted" : current));
-  }, [error]);
+    setNotice("Связь потеряна. Повтор не выполняется; проверьте состояние чата.");
+  }
+  const offline = useEffectEvent(() => loseConnection("BROWSER_OFFLINE"));
+  useEffect(() => {
+    const lost = () => offline();
+    window.addEventListener("offline", lost);
+    return () => window.removeEventListener("offline", lost);
+  }, []);
+
+  async function recoverLink() {
+    if (reconnecting.current || !linkLost) return;
+    const controller = new AbortController();
+    reconnecting.current = controller;
+    setCheckingLink(true);
+    const generation = sendGeneration.current;
+    try {
+      await onReconnect(AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]));
+      if (!alive.current || controller.signal.aborted || generation !== sendGeneration.current)
+        return;
+      transition({ type: "link_reconciled" });
+      setNotice(
+        "Соединение проверено, состояние чата обновлено. Прошлая фраза не отправляется повторно. Включите микрофон для новой фразы."
+      );
+    } catch {
+      if (alive.current && !controller.signal.aborted && generation === sendGeneration.current)
+        setNotice("Соединение не подтверждено. Восстановите доступ и повторите проверку.");
+    } finally {
+      if (reconnecting.current === controller) {
+        reconnecting.current = null;
+        if (alive.current) setCheckingLink(false);
+      }
+    }
+  }
 
   const acceptedRequestId = voiceWork.work?.request.client_request_id;
   useEffect(() => {
@@ -267,8 +342,13 @@ export function VoiceAssistant({
   function handlePhrase(content: string, timestamps: Timing) {
     setText(content);
     setTiming(timestamps);
+    if (machineRef.current.state === "link_lost") {
+      setNotice("Связь потеряна. Фраза не отправлена. Дождитесь восстановления.");
+      return;
+    }
     const recognized = recognizeVoiceIntent(content);
     if (recognized.matched) {
+      transition({ type: "local_handled" });
       const { kind, payload } = recognized.intent;
       switch (kind) {
         case "navigate":
@@ -318,38 +398,43 @@ export function VoiceAssistant({
       }
     }
     if (taskConfirmation) {
+      transition({ type: "local_handled" });
       setTaskConfirmation(content);
       setNotice("Проверьте изменённое поручение и подтвердите его.");
       return;
     }
     if (!latest.current.canSend || latest.current.busy || pending.current) {
+      transition({ type: "local_handled" });
       setNotice("Фраза сохранена в диалоге. Освободите поле ввода или дождитесь ответа.");
       return;
     }
     previousReply.current = reply?.id;
     pending.current = true;
+    transition({ type: "task_started" });
     const generation = ++sendGeneration.current;
     setTiming({ ...timestamps, sent: performance.now() });
     setWaiting(true);
     void latest.current.onSend(content).catch(() => {
       if (!alive.current || sendGeneration.current !== generation) return;
-      pending.current = false;
-      setWaiting(false);
-      setCall((current) => (current === "active" ? "muted" : current));
-      setNotice("Не удалось отправить фразу. Проверьте историю перед повтором.");
+      loseConnection("SEND_FAILED");
     });
   }
 
   function listen() {
+    if (machineRef.current.state === "link_lost") return;
     if (recognition.current || pending.current || latest.current.busy || confirming) return;
     const Constructor = browserRecognition();
     if (!Constructor) return;
     stopVoicePlayback();
+    stop();
+    transition({ type: "mic_granted" });
+    transition({ type: "speech_started" });
     setNotice("");
     let instance: Recognition;
     try {
       instance = new Constructor();
     } catch {
+      transition({ type: "mic_error", code: "RECOGNITION_UNAVAILABLE" });
       setCall((current) => (current === "active" ? "muted" : current));
       setNotice("Распознавание не удалось запустить.");
       return;
@@ -370,6 +455,7 @@ export function VoiceAssistant({
       if (!content || result?.isFinal === false) return;
       releaseRecording();
       setListening(false);
+      transition({ type: "speech_ended", transcript: content });
       handlePhrase(content, {
         ...(speechEnd === undefined ? {} : { speechEnd }),
         recognized: performance.now()
@@ -380,6 +466,7 @@ export function VoiceAssistant({
       releaseRecording();
       setListening(false);
       setCall((current) => (current === "active" ? "muted" : current));
+      transition({ type: "mic_error", code: "RECOGNITION_FAILED" });
       setNotice(message);
     };
     instance.onerror = ({ error }) => failed(recognitionNotice(error));
@@ -404,6 +491,7 @@ export function VoiceAssistant({
   useEffect(() => {
     if (
       call !== "active" ||
+      linkLost ||
       !available ||
       !canSend ||
       listening ||
@@ -417,7 +505,18 @@ export function VoiceAssistant({
     // Keep the microphone closed through playback and its acoustic tail.
     const rearm = setTimeout(() => listenNext(), 250);
     return () => clearTimeout(rearm);
-  }, [call, available, canSend, listening, speaking, waiting, busy, confirming, taskConfirmation]);
+  }, [
+    call,
+    linkLost,
+    available,
+    canSend,
+    listening,
+    speaking,
+    waiting,
+    busy,
+    confirming,
+    taskConfirmation
+  ]);
 
   const elapsed = (start?: number, end?: number) =>
     start === undefined || end === undefined ? "—" : `${Math.max(0, Math.round(end - start))} мс`;
@@ -455,6 +554,7 @@ export function VoiceAssistant({
             type="button"
             disabled={
               !available ||
+              linkLost ||
               !canSend ||
               busy ||
               waiting ||
@@ -475,6 +575,7 @@ export function VoiceAssistant({
             <div className={styles.actions}>
               <button
                 type="button"
+                disabled={linkLost}
                 onClick={() => {
                   if (call === "muted") {
                     setNotice("");
@@ -618,7 +719,12 @@ export function VoiceAssistant({
             Остановить
           </button>
         )}
-        {call === "idle" && !listening && (
+        {linkLost && (
+          <button type="button" disabled={checkingLink} onClick={() => void recoverLink()}>
+            {checkingLink ? "Проверяем соединение…" : "Проверить и восстановить связь"}
+          </button>
+        )}
+        {call === "idle" && !listening && !linkLost && (
           <button
             type="button"
             disabled={!available || busy || waiting || confirming}
@@ -629,7 +735,11 @@ export function VoiceAssistant({
           </button>
         )}
         {reply && (
-          <button type="button" disabled={listening || waiting} onClick={() => speak(reply.text)}>
+          <button
+            type="button"
+            disabled={linkLost || listening || waiting}
+            onClick={() => speak(reply.text)}
+          >
             Повторить ответ
           </button>
         )}

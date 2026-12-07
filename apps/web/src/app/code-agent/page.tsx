@@ -30,7 +30,7 @@ type CheckAttempt = {
   base_sha: string;
   proposal_hash: string;
   review_hash?: string;
-  check_type: "syntax" | "node-test";
+  check_type: "syntax" | "node-test" | "forma";
   diff: string;
   diff_sha256: string;
   status: string;
@@ -101,7 +101,7 @@ type Run = {
   check?: {
     status: string;
     review_hash: string;
-    check_type?: "syntax" | "node-test";
+    check_type?: "syntax" | "node-test" | "forma";
     exitCode?: number | null;
     cleanupVerified?: boolean;
     stdout?: string;
@@ -159,6 +159,10 @@ const errors: Record<string, string> = {
     "Исполнитель не подтвердил код завершения или вернул противоречивый результат. Повторите разрешённую проверку.",
   CODE_AGENT_EXECUTOR_UNAVAILABLE:
     "Изолированный исполнитель недоступен на сервере. Проверка не запускалась.",
+  FORMA_EXECUTOR_UNAVAILABLE:
+    "Исполнитель геометрии Forma не подключён. Выбранные файлы ещё не проверены.",
+  FORMA_CHECK_REQUIRED:
+    "Перед публикацией .forma выполните проверку «Геометрия Forma» для текущего diff.",
   REOPEN_DRAFT_EXISTS:
     "Задача уже имеет сохранённый просмотр публикации. Повторное открытие не создаёт второй путь публикации.",
   REOPEN_LIMIT: "Достигнут лимит повторных запусков подготовки правок (3). Создайте новую задачу.",
@@ -1092,6 +1096,7 @@ export default function CodeAgentPage() {
                   >
                     <option value="syntax">Синтаксис Node.js</option>
                     <option value="node-test">Тесты Node.js</option>
+                    <option value="forma">Геометрия Forma (локально)</option>
                   </select>
                 </label>
               )}
@@ -1366,6 +1371,7 @@ export default function CodeAgentPage() {
                         >
                           <option value="syntax">Синтаксис Node.js</option>
                           <option value="node-test">Тесты Node.js</option>
+                          <option value="forma">Геометрия Forma (локально)</option>
                         </select>
                       </label>
                       <label className={styles.checkbox}>
@@ -1614,6 +1620,7 @@ export default function CodeAgentPage() {
                       >
                         <option value="syntax">Синтаксис JavaScript (node --check)</option>
                         <option value="node-test">Тесты Node.js (node --test)</option>
+                        <option value="forma">Геометрия Forma (локально)</option>
                       </select>
                     </label>
                     <p className={styles.muted}>

@@ -26,6 +26,7 @@ import {
   computeCodeAgentSnapshotDigest,
   validateCodeAgentCheckResult,
   isVerifiedCodeAgentCheck,
+  assertFormaCheckResult,
   type CodeAgentCheckResult,
   type CodeAgentWorkspaceRunner
 } from "@cosmora/tool-runtime";
@@ -56,8 +57,8 @@ import {
 } from "./store.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const isSupportedCheckCommand = (value: unknown): value is "syntax" | "node-test" =>
-  value === "syntax" || value === "node-test";
+const isSupportedCheckCommand = (value: unknown): value is "syntax" | "node-test" | "forma" =>
+  value === "syntax" || value === "node-test" || value === "forma";
 type CodeOperationScope = Pick<
   CodeAgentRun,
   "id" | "project_id" | "owner_id" | "actor_id" | "repository" | "status" | "reopen_count"
@@ -65,7 +66,7 @@ type CodeOperationScope = Pick<
 type PublishApproval = {
   review_hash: string;
   publication_token: string;
-  check?: "node-test" | "syntax";
+  check?: "node-test" | "syntax" | "forma";
   approve: true;
 };
 function appendCheckAttempt(
@@ -675,7 +676,7 @@ export class CodeAgentService {
       base_branch: string;
       expected_base_sha?: string;
       files?: string[];
-      auto_check?: { check: "syntax" | "node-test"; approve: true };
+      auto_check?: { check: "syntax" | "node-test" | "forma"; approve: true };
     }
   ) {
     const digest = hash([
@@ -720,7 +721,7 @@ export class CodeAgentService {
       base_branch: string;
       base_sha: string;
       diff: string;
-      auto_check?: { check: "syntax" | "node-test"; approve: true };
+      auto_check?: { check: "syntax" | "node-test" | "forma"; approve: true };
     }
   ) {
     if (!/^[a-f0-9]{40}$/u.test(input.base_sha)) throw new CodeAgentError("PATCH_BASE");
@@ -743,7 +744,7 @@ export class CodeAgentService {
       base_branch: string;
       expected_base_sha?: string;
       files?: string[];
-      auto_check?: { check: "syntax" | "node-test"; approve: true };
+      auto_check?: { check: "syntax" | "node-test" | "forma"; approve: true };
     },
     request: { client_request_id?: string; request_digest?: string } = {}
   ): CodeAgentRun {
@@ -1481,6 +1482,14 @@ export class CodeAgentService {
       isVerifiedCodeAgentCheck(automatic, computeCodeAgentSnapshotDigest([...merged.values()])) &&
       automatic.proposal_hash === latest.proposal_hash &&
       automatic.snapshotDigest === computeCodeAgentSnapshotDigest([...merged.values()]);
+    if (reuse && input.files.some((f) => /\.forma$/i.test(f.path))) {
+      if (automatic.check_type !== "forma") throw new CodeAgentError("FORMA_CHECK_REQUIRED");
+      try {
+        assertFormaCheckResult(automatic, [...merged.values()]);
+      } catch {
+        throw new CodeAgentError("CHECK_RESULT_INVALID");
+      }
+    }
     const { check, publication_token, ...rest } = latest;
     void check;
     void publication_token;
@@ -1575,7 +1584,7 @@ export class CodeAgentService {
   retryProposalCheck(
     id: string,
     owner: string,
-    input: { proposal_hash: string; check: "syntax" | "node-test"; approve: true }
+    input: { proposal_hash: string; check: "syntax" | "node-test" | "forma"; approve: true }
   ) {
     const run = this.current(id, owner);
     this.live(run);
@@ -1632,6 +1641,7 @@ export class CodeAgentService {
       throw new CodeAgentError("CHECK_SNAPSHOT_MISMATCH");
     try {
       result = validateCodeAgentCheckResult(result, digest);
+      if (run.auto_check_requested === "forma") assertFormaCheckResult(result, snapshot);
     } catch {
       throw new CodeAgentError("CHECK_RESULT_INVALID");
     }
@@ -1702,13 +1712,15 @@ export class CodeAgentService {
   check(
     id: string,
     owner: string,
-    input: { review_hash: string; check: "node-test" | "syntax"; approve: true }
+    input: { review_hash: string; check: "node-test" | "syntax" | "forma"; approve: true }
   ) {
     const run = this.current(id, owner);
     if (run.error === "GITHUB_BASE_CHANGED") throw new CodeAgentError(run.error);
     if (!["review", "checked", "failed"].includes(run.status))
       throw new CodeAgentError("STALE_REVIEW");
-    this.reviewed(run, input.review_hash);
+    const selected = this.reviewed(run, input.review_hash);
+    if (selected.plan.files.some((f) => /\.forma$/i.test(f.path)) && input.check !== "forma")
+      throw new CodeAgentError("FORMA_CHECK_REQUIRED");
     this.live(run);
     if (this.active.size + this.external.size >= 2 || this.active.has(id) || this.external.has(id))
       throw new CodeAgentError("WORKSPACE_BUSY");
@@ -1754,6 +1766,7 @@ export class CodeAgentService {
         throw new CodeAgentError("CHECK_SNAPSHOT_MISMATCH");
       try {
         check = validateCodeAgentCheckResult(check, digest);
+        if (input.check === "forma") assertFormaCheckResult(check, snapshot);
       } catch {
         throw new CodeAgentError("CHECK_RESULT_INVALID");
       }
@@ -2030,6 +2043,10 @@ export class CodeAgentService {
       throw new CodeAgentError("CHECK_COMMAND_CHANGED");
     const snapshot = new Map(run.snapshot.map((f) => [f.path, f]));
     for (const f of draft.plan.files) snapshot.set(f.path, { path: f.path, content: f.content });
+    if (draft.plan.files.some((f) => /\.forma$/i.test(f.path))) {
+      if (run.check.check_type !== "forma") throw new CodeAgentError("FORMA_CHECK_REQUIRED");
+      assertFormaCheckResult(run.check, [...snapshot.values()]);
+    }
     if (
       run.check.snapshotDigest !== computeCodeAgentSnapshotDigest([...snapshot.values()]) ||
       !isVerifiedCodeAgentCheck(run.check, computeCodeAgentSnapshotDigest([...snapshot.values()]))
@@ -2168,6 +2185,10 @@ export class CodeAgentService {
       throw new CodeAgentError("CHECK_PROPOSAL_CHANGED");
     const files = new Map(run.snapshot.map((file) => [file.path, file]));
     for (const file of draft.plan.files) files.set(file.path, file);
+    if (draft.plan.files.some((f) => /\.forma$/i.test(f.path))) {
+      if (run.check?.check_type !== "forma") throw new CodeAgentError("FORMA_CHECK_REQUIRED");
+      assertFormaCheckResult(run.check, [...files.values()]);
+    }
     if (
       run.check?.review_hash !== draft.plan.review_hash ||
       !isSupportedCheckCommand(run.check.check_type) ||

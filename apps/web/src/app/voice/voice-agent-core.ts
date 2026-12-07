@@ -7,7 +7,16 @@
  */
 
 export type VoiceAgentState =
-  "idle" | "listening" | "processing" | "executing" | "speaking" | "mic_denied" | "mic_error";
+  | "idle"
+  | "listening"
+  | "processing"
+  | "executing"
+  | "speaking"
+  | "mic_denied"
+  | "mic_error"
+  /** A transport/reconnect gap. Voice input and TTS are blocked until it is
+   * explicitly restored; a late callback from the broken link is dropped. */
+  | "link_lost";
 
 export type VoiceAgentEvent =
   | { type: "mic_granted" }
@@ -23,6 +32,15 @@ export type VoiceAgentEvent =
   | { type: "task_finished" }
   | { type: "speak_started" }
   | { type: "speak_finished" }
+  /** Server/device link dropped. Do not send, dictate, speak or replay;
+   * increment the turn so callbacks from the broken link are provably stale. */
+  | { type: "link_lost"; reason: string }
+  /** Explicit continuation after reconnect. Only idle/listening can resume
+   * automatically; an unfinished task needs its own terminal/owner decision. */
+  | { type: "link_restored" }
+  /** Authenticated observation plus an explicit decision to discard the old
+   * voice turn. Never replays an action or resumes remote work. */
+  | { type: "link_reconciled" }
   | { type: "stop" };
 
 export type VoiceAgentSnapshot = {
@@ -31,7 +49,9 @@ export type VoiceAgentSnapshot = {
   transcript: string;
   /** Set when the microphone is unusable; cleared by mic_granted. */
   mic_error: string | null;
-  /** Turn counter: every stop increments it, so a late callback is dropped. */
+  /** State interrupted by a link loss; only a safe state may auto-resume. */
+  link_lost_from: VoiceAgentState | null;
+  /** Turn counter: every stop/link loss increments it, so a late callback is dropped. */
   turn: number;
 };
 
@@ -66,10 +86,11 @@ export class VoiceAgentError extends Error {
 }
 
 export function createVoiceAgent(): VoiceAgentSnapshot {
-  return { state: "idle", transcript: "", mic_error: null, turn: 0 };
+  return { state: "idle", transcript: "", mic_error: null, link_lost_from: null, turn: 0 };
 }
 
 const MIC_STATES: VoiceAgentState[] = ["idle", "listening", "mic_denied", "mic_error"];
+const RECOVERABLE_LINK_STATES: VoiceAgentState[] = ["idle", "listening", "processing", "speaking"];
 
 /** One pure transition per event. A `stop` always increments the turn so any
  * late TTS/task callback from the previous turn is provably dropped. */
@@ -77,21 +98,22 @@ export function applyVoiceAgentEvent(
   state: VoiceAgentSnapshot,
   event: VoiceAgentEvent
 ): VoiceAgentSnapshot {
-  const turn =
-    event.type === "stop" || event.type === "speak_finished"
-      ? state.turn + (event.type === "stop" ? 1 : 0)
-      : state.turn;
+  const turn = event.type === "stop" || event.type === "link_lost" ? state.turn + 1 : state.turn;
   switch (event.type) {
     case "mic_granted": {
       if (!MIC_STATES.includes(state.state)) throw new VoiceAgentError("INVALID_TRANSITION");
-      return { ...state, state: "idle", mic_error: null, turn };
+      return { ...state, state: "idle", mic_error: null, link_lost_from: null, turn };
     }
     case "mic_denied":
       return { ...state, state: "mic_denied", mic_error: "MIC_PERMISSION_DENIED", turn };
     case "mic_error":
       return { ...state, state: "mic_error", mic_error: event.code, turn };
     case "speech_started": {
-      if (state.state === "mic_denied" || state.state === "mic_error")
+      if (
+        state.state === "mic_denied" ||
+        state.state === "mic_error" ||
+        state.state === "link_lost"
+      )
         throw new VoiceAgentError("MIC_UNAVAILABLE");
       if (state.state !== "idle" && state.state !== "listening")
         throw new VoiceAgentError("INVALID_TRANSITION");
@@ -133,10 +155,37 @@ export function applyVoiceAgentEvent(
       if (state.state !== "speaking") return state;
       return { ...state, state: "idle", turn };
     }
+    case "link_lost": {
+      if (state.state === "link_lost") return state;
+      return {
+        ...state,
+        state: "link_lost",
+        // Keep the transcript for provenance only; no new action may use it.
+        mic_error: event.reason,
+        link_lost_from: state.state,
+        turn
+      };
+    }
+    case "link_restored": {
+      if (state.state !== "link_lost") return state;
+      // Unfinished work must end through its own terminal event or an explicit
+      // owner decision; reconnect alone is never a continuation permission.
+      const from = state.link_lost_from;
+      if (!from || !RECOVERABLE_LINK_STATES.includes(from))
+        return { ...state, mic_error: null, link_lost_from: null };
+      return { ...state, state: "idle", mic_error: null, link_lost_from: null, turn };
+    }
+    case "link_reconciled":
+      return state.state === "link_lost"
+        ? { ...state, state: "idle", mic_error: null, link_lost_from: null, turn }
+        : state;
     case "stop":
       return {
         ...state,
-        state: state.state === "speaking" || state.state === "executing" ? "idle" : state.state,
+        // Stopping local audio cannot prove server/device availability.
+        // Keep the link fence until an authenticated observation succeeds.
+        state: state.state === "link_lost" ? "link_lost" : "idle",
+        link_lost_from: state.state === "link_lost" ? state.link_lost_from : null,
         turn: state.turn + 1
       };
   }

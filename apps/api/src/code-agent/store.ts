@@ -25,7 +25,7 @@ export type CodeAgentCheckAttempt = CodeAgentCheckResult & {
   base_sha: string;
   proposal_hash: string;
   review_hash?: string;
-  check_type: "syntax" | "node-test";
+  check_type: "syntax" | "node-test" | "forma";
   diff: string;
   diff_sha256: string;
 };
@@ -59,9 +59,12 @@ export interface CodeAgentRun {
   /** Owner-only recovery draft. Never validated, executed or published as a proposal. */
   rejected_proposal_text?: string;
   output_checkpoint?: ModelOutputCheckpoint;
-  auto_check_requested?: "syntax" | "node-test";
+  auto_check_requested?: "syntax" | "node-test" | "forma";
   proposal_check?:
-    | (CodeAgentCheckResult & { proposal_hash: string; check_type?: "syntax" | "node-test" })
+    | (CodeAgentCheckResult & {
+        proposal_hash: string;
+        check_type?: "syntax" | "node-test" | "forma";
+      })
     | undefined;
   draft_id?: string;
   draft?: GithubDraft;
@@ -72,7 +75,7 @@ export interface CodeAgentRun {
     | (CodeAgentCheckResult & {
         review_hash: string;
         proposal_hash?: string;
-        check_type?: "syntax" | "node-test";
+        check_type?: "syntax" | "node-test" | "forma";
       })
     | undefined;
   /** A single explicitly authorized paid repair. Retained after failure/restart; never replayed. */
@@ -82,7 +85,7 @@ export interface CodeAgentRun {
     source_snapshot_digest: string;
     source_draft_id: string;
     source_run_version?: number;
-    check_type: "syntax" | "node-test";
+    check_type: "syntax" | "node-test" | "forma";
     source_check: CodeAgentCheckResult;
     state: "started" | "proposed";
   };

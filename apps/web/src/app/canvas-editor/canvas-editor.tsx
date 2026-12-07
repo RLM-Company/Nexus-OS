@@ -20,6 +20,7 @@ import { createDocxReport, createPdfReport, downloadReport } from "../studio-fil
 import { MarkdownToolbar } from "./markdown-toolbar";
 import { CanvasSearch } from "./canvas-search";
 import { SitePreview } from "../sites/site-preview";
+import { siteHtmlForPreview } from "../sites/site-preview-source";
 import { SiteImageImport } from "../sites/site-image-import";
 import { GamePreview } from "../games/game-preview";
 import { GameSourceEditor } from "../games/game-source-editor";
@@ -816,6 +817,10 @@ function ScopedCanvasEditor({
   };
   const preview = revisionPreview?.content ?? draft.content;
   const previewFormat = revisionPreview?.format ?? draft.format;
+  const siteDocumentPreview =
+    sitePreview && (previewFormat === "html" || previewFormat === "code")
+      ? siteHtmlForPreview(preview)
+      : null;
   const readHistory = async (version?: number) => {
     if (working || !selected) return;
     setWorking(true);
@@ -1203,12 +1208,18 @@ function ScopedCanvasEditor({
               />
             ) : gamePreview && previewFormat === "code" ? (
               <GamePreview content={preview} />
-            ) : sitePreview && previewFormat === "html" ? (
-              <SitePreview content={preview} />
+            ) : siteDocumentPreview !== null ? (
+              <SitePreview content={siteDocumentPreview} />
             ) : (
               <CanvasPreview content={preview} format={previewFormat} />
             )}
           </div>
+          {sitePreview && previewFormat === "code" && siteDocumentPreview === null && (
+            <p role="status">
+              Не удалось показать сайт: адресный проект повреждён или имеет неподдерживаемый формат.
+              Исходный текст сохранён.
+            </p>
+          )}
           {previewFormat === "html" && !sitePreview && (
             <p className={styles.count}>
               HTML показан только как текст: скрипты и внешние ресурсы не выполняются.

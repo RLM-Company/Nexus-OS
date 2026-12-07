@@ -1,4 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { readFileSync } from "node:fs";
@@ -43,6 +45,135 @@ import { buildApp } from "../src/app.js";
 import { AccountStore } from "../src/account-settings/account-store.js";
 import { SharedOwnerBudget } from "../src/account-settings/shared-owner-budget.js";
 import { CodeIntegratedPrivacyAdapter } from "../src/account-settings/privacy/integrated-adapters.js";
+import { configuredCodeAgentExecutor } from "../src/code-agent/executor.js";
+
+it("does not fall back to the Node executor when Forma is not configured", async () => {
+  const executor = configuredCodeAgentExecutor({});
+  const value = await executor.run({
+    files: [{ path: "body.forma", content: "body = box(1,1,1)" }],
+    check: "forma"
+  });
+  expect(value).toMatchObject({
+    status: "unavailable",
+    stderr: "FORMA_EXECUTOR_UNAVAILABLE",
+    cleanupVerified: false
+  });
+});
+
+it.skipIf(!process.env.KOSMORA_FORMA_RUNTIME_ROOT)(
+  "Forma real WASM proof gates one confirmed fixture Draft PR and invalidates on edit",
+  async () => {
+    // Only geometry and HTTP transport are real here. Model/GitHub remain deterministic fixtures.
+    const token = "forma-real-http-acceptance-1234567890";
+    const child = spawn(
+      process.execPath,
+      [fileURLToPath(new URL("../../../scripts/forma-executor-server.cjs", import.meta.url)), "0"],
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, FORMA_EXECUTOR_TOKEN: token }
+      }
+    );
+    let diagnostics = "";
+    child.stderr.on("data", (value: Buffer) => {
+      diagnostics += value.toString();
+    });
+    try {
+      const port = await new Promise<number>((resolve, reject) => {
+        let output = "";
+        child.once("error", reject);
+        child.once("exit", () => reject(Error("Forma executor failed: " + diagnostics)));
+        child.stdout.on("data", (value: Buffer) => {
+          output += value.toString();
+          if (output.includes("\n")) resolve((JSON.parse(output.trim()) as { port: number }).port);
+        });
+      });
+      const path = "models/body.forma";
+      const proposed = [{ path, content: "body = box(2, 1, 1)" }];
+      const runner = createCodeAgentHttpExecutor({
+        url: "http://127.0.0.1:" + port,
+        token,
+        pollMs: 20
+      });
+      const f = await fixture({
+        sourceFiles: { [path]: "body = box(1, 1, 1)" },
+        blobShas: {
+          "src/add.js": "1".repeat(40),
+          "src/add.test.js": "2".repeat(40),
+          [path]: "3".repeat(40)
+        },
+        responses: [
+          toolResponse(
+            "propose_patch",
+            { summary: "Resize checked geometry", files: proposed },
+            "patch"
+          )
+        ],
+        runner,
+        waitTimeoutMs: 15000,
+        operationTimeoutMs: 15000
+      });
+      const id = f.service.create(f.project, LOCAL_DEVELOPMENT_IDENTITY, {
+        task: "Resize model",
+        base_branch: "main",
+        files: [path]
+      }).id;
+      const reviewed = await f.review(id, proposed);
+      const reviewHash = reviewed.draft!.plan.review_hash;
+      expect(() =>
+        f.service.check(id, owner, { check: "syntax", review_hash: reviewHash, approve: true })
+      ).toThrow("FORMA_CHECK_REQUIRED");
+      const response = await f.app.inject({
+        method: "POST",
+        url: f.base + "/" + id + "/check",
+        payload: { check: "forma", review_hash: reviewHash, approve: true }
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const checked = await f.wait(id, "checked");
+      expect(checked.check, diagnostics).toMatchObject({
+        status: "passed",
+        check_type: "forma",
+        cleanupVerified: true
+      });
+      expect(checked.publication_token).toBeTruthy();
+      const receipt = JSON.parse(checked.check!.stdout.trim()) as {
+        geometry: { triangles: number };
+        source: { path: string };
+      };
+      expect(receipt.geometry.triangles).toBeGreaterThan(0);
+      expect(receipt.source.path).toBe(path);
+      expect(f.githubCalls.every((c) => c.method === "GET")).toBe(true);
+      const staleApproval = {
+        review_hash: reviewHash,
+        publication_token: checked.publication_token!,
+        approve: true as const
+      };
+      const updated = await f.review(id, [{ path, content: "body = box(3, 1, 1)" }]);
+      expect(updated.publication_token).toBeUndefined();
+      await expect(f.service.publish(id, owner, staleApproval)).rejects.toThrow("STALE_REVIEW");
+      const nextHash = updated.draft!.plan.review_hash;
+      f.service.check(id, owner, { check: "forma", review_hash: nextHash, approve: true });
+      const rechecked = await f.wait(id, "checked");
+      expect(rechecked.check!.status).toBe("passed");
+      expect(rechecked.check!.snapshotDigest).not.toBe(checked.check!.snapshotDigest);
+      const approval = {
+        review_hash: nextHash,
+        publication_token: rechecked.publication_token!,
+        approve: true as const
+      };
+      expect((await f.service.publish(id, owner, approval)).status).toBe("published");
+      await f.service.publish(id, owner, approval);
+      expect(f.githubCalls.filter((c) => c.path === "/pulls" && c.method === "POST")).toHaveLength(
+        1
+      );
+    } finally {
+      if (child.exitCode === null) {
+        child.kill("SIGTERM");
+        await once(child, "exit");
+      }
+    }
+  },
+  30000
+);
 
 const owner = "local-owner",
   head = "a".repeat(40),

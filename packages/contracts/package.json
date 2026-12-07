@@ -34,6 +34,11 @@
       "types": "./src/site-project.ts",
       "default": "./dist/site-project.js"
     },
+    "./forma-check-receipt": {
+      "development": "./src/forma-check-receipt.ts",
+      "types": "./src/forma-check-receipt.ts",
+      "default": "./dist/forma-check-receipt.js"
+    },
     "./game-package": {
       "development": "./src/game-package.ts",
       "types": "./src/game-package.ts",

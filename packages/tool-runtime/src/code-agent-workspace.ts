@@ -10,7 +10,7 @@ export interface CodeAgentWorkspaceFile {
   content: string;
 }
 
-export type CodeAgentCheck = "node-test" | "syntax";
+export type CodeAgentCheck = "node-test" | "syntax" | "forma";
 export interface CodeAgentWorkspaceJournalEntry {
   at: string;
   event:
@@ -119,7 +119,11 @@ const SYNTAX_FILE_RE = /\.(?:[cm]?js|ts)$/u;
 const NODE_TEST_FILE_RE = /(?:^|\/)(?:[^/]+\.(?:test|spec)|test[^/]*)\.(?:[cm]?js|ts)$/u;
 
 /** Operator-owned check selection: only JS/TS sources, never `.forma`. */
-export function supportsCodeAgentCheckFile(path: string, mode: "syntax" | "node-test"): boolean {
+export function supportsCodeAgentCheckFile(
+  path: string,
+  mode: "syntax" | "node-test" | "forma"
+): boolean {
+  if (mode === "forma") return false; // Geometry never masquerades as Node syntax/tests.
   return (mode === "syntax" ? SYNTAX_FILE_RE : NODE_TEST_FILE_RE).test(path);
 }
 

@@ -14,7 +14,7 @@ export function CodeRepairControl({
   disabled: boolean;
   reviewHash: string;
   expectedVersion: number;
-  checkType: "syntax" | "node-test";
+  checkType: "syntax" | "node-test" | "forma";
   repair: (request: {
     review_hash: string;
     expected_run_version: number;
@@ -29,7 +29,14 @@ export function CodeRepairControl({
       <p>
         Одна модельная попытка исправления с повтором той же проверки. Затем требуется новый
         просмотр diff. Проверка:{" "}
-        <code>{checkType === "syntax" ? "node --check" : "node --test"}</code>.
+        <code>
+          {checkType === "forma"
+            ? "Геометрия Forma"
+            : checkType === "syntax"
+              ? "node --check"
+              : "node --test"}
+        </code>
+        .
       </p>
       <label className={styles.checkbox}>
         <input
