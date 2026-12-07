@@ -1,0 +1,15 @@
+{
+  "id": "OC2",
+  "branch": "team/oc2-koscode-20261206",
+  "head_sha": "08f882b0b824216465269dfa5cd252b33d855005",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/810",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/47673856847",
+  "status": "partial",
+  "scenarios_passed": 2,
+  "scenarios_total": 3,
+  "live_acceptance": "local real Git/Node acceptance passes (6/7 workbench scenarios; one pre-existing 5s-timeout test). Live GitHub Draft PR blocked by API rate limit; no token copied into product.",
+  "blockers": [
+    "GitHub CLI: API rate limit already exceeded for user ID 256389746",
+    "code-agent-workbench.acceptance.test.ts: 'browses allowed text' exceeds its 5000ms limit under disk pressure"
+  ]
+}
