@@ -1259,25 +1259,27 @@ export default function Home() {
     return () => cancelAnimationFrame(frame);
   }, [activeProject, activeLocalChatId, localChatMessages, messages, projectView, surface]);
 
-  const loadProjectView = useCallback(async (projectId: string) => {
+  const loadProjectView = useCallback(async (projectId: string, signal?: AbortSignal) => {
     const epoch = viewEpochRef.current;
     const requestId = ++viewRequestRef.current;
     const encodedProjectId = encodeURIComponent(projectId);
     const [detail, profileResponse, confirmationsResponse, recoveryResponse, demosResponse] =
       await Promise.all([
-        api<ProjectDetail>(`/api/v1/projects/${encodedProjectId}`),
-        api<{ profile: AutonomyProfile }>(
-          `/api/v1/projects/${encodedProjectId}/autonomy-profile`
-        ).catch(() => null),
+        api<ProjectDetail>(`/api/v1/projects/${encodedProjectId}`, { signal: signal ?? null }),
+        api<{ profile: AutonomyProfile }>(`/api/v1/projects/${encodedProjectId}/autonomy-profile`, {
+          signal: signal ?? null
+        }).catch(() => null),
         api<{ items: PendingConfirmation[] }>(
-          `/api/v1/projects/${encodedProjectId}/confirmations?status=PENDING`
+          `/api/v1/projects/${encodedProjectId}/confirmations?status=PENDING`,
+          { signal: signal ?? null }
         ).catch(() => null),
         api<{ items: RecoveryRequiredOperation[] }>(
-          `/api/v1/projects/${encodedProjectId}/recovery-required?limit=50`
+          `/api/v1/projects/${encodedProjectId}/recovery-required?limit=50`,
+          { signal: signal ?? null }
         ).catch(() => null),
-        api<{ items: DemoManagerRun[] }>(
-          `/api/v1/projects/${encodedProjectId}/manager-demo-runs`
-        ).catch(() => null)
+        api<{ items: DemoManagerRun[] }>(`/api/v1/projects/${encodedProjectId}/manager-demo-runs`, {
+          signal: signal ?? null
+        }).catch(() => null)
       ]);
     if (
       epoch !== viewEpochRef.current ||
@@ -1314,11 +1316,12 @@ export default function Home() {
     setDemoRuns(demosResponse?.items ?? []);
   }, []);
 
-  const loadGeneralChatView = useCallback(async (generalChatId: string) => {
+  const loadGeneralChatView = useCallback(async (generalChatId: string, signal?: AbortSignal) => {
     const epoch = viewEpochRef.current;
     const requestId = ++viewRequestRef.current;
     const detail = await api<GeneralChatDetail>(
-      `/api/v1/chats/${encodeURIComponent(generalChatId)}`
+      `/api/v1/chats/${encodeURIComponent(generalChatId)}`,
+      { signal: signal ?? null }
     );
     if (epoch !== viewEpochRef.current || requestId !== viewRequestRef.current) return;
     setChatMode(detail.chat.mode ?? "kosmora");
@@ -4026,6 +4029,16 @@ export default function Home() {
             key={activeProject?.id ?? "general"}
             onClose={() => setVoiceAssistantOpen(false)}
             onSend={(text) => submit(undefined, text)}
+            onReconnect={async (signal) => {
+              const epoch = viewEpochRef.current;
+              await api<unknown>("/api/v1/personal-settings", { signal, cache: "no-store" });
+              if (signal.aborted) throw Error("VOICE_RECONNECT_CANCELLED");
+              if (activeProject) await loadProjectView(activeProject.id, signal);
+              else if (activeLocalChatId) await loadGeneralChatView(activeLocalChatId, signal);
+              if (signal.aborted || epoch !== viewEpochRef.current)
+                throw Error("VOICE_CONTEXT_CHANGED");
+              setError(null);
+            }}
             onNavigate={(target) => {
               if (target === "new_chat") {
                 if (draft.trim() || chatAttachments.files.length) return false;

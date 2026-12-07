@@ -89,6 +89,8 @@ describe("voice agent state machine", () => {
     expect(state.state).toBe("link_lost");
     expect(state.mic_error).toBeNull();
     state = applyVoiceAgentEvent(state, { type: "stop" });
+    expect(state.state).toBe("link_lost");
+    state = applyVoiceAgentEvent(state, { type: "link_reconciled" });
     expect(state.state).toBe("idle");
     expect(state.turn).toBeGreaterThan(turnBeforeLoss + 1);
   });

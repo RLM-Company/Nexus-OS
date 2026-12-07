@@ -82,6 +82,70 @@ async function speechFixture(
   );
 }
 
+test("voice recovery is visible in an active call, verifies access and never replays a lost phrase", async ({
+  page
+}) => {
+  await speechFixture(page, 700, ["Не отправлять потерянную фразу", "открой настройки"]);
+  let posts = 0;
+  let checks = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/api\/v1\/chats/.test(request.url())) posts++;
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Голосовой помощник" });
+  await dialog.getByRole("button", { name: "Позвонить помощнику" }).click();
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "voiceStarted") as number))
+    .toBe(1);
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  const recover = dialog.getByRole("button", { name: "Проверить и восстановить связь" });
+  await expect(recover).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Включить микрофон" })).toBeDisabled();
+  await page.route("**/api/v1/personal-settings", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    checks++;
+    if (checks === 1) return route.fulfill({ status: 401, json: { error: "UNAUTHENTICATED" } });
+    return route.continue();
+  });
+  await recover.click();
+  await expect(dialog.getByText(/Соединение не подтверждено/)).toBeVisible();
+  await expect(recover).toBeVisible();
+  await recover.click();
+  await expect(dialog.getByText(/Соединение проверено, состояние чата обновлено/)).toBeVisible();
+  await expect(recover).toHaveCount(0);
+  // The stale recognition callback deliberately arrives after the successful check.
+  await page.waitForTimeout(800);
+  expect(posts).toBe(0);
+  expect(checks).toBe(2);
+  expect(await page.evaluate(() => Reflect.get(window, "voiceStarted"))).toBe(1);
+  await expect(dialog.getByRole("button", { name: "Включить микрофон" })).toBeEnabled();
+});
+
+test("voice send failure requires an authenticated check, including when submit handles the rejection", async ({
+  page
+}) => {
+  await speechFixture(page, 25);
+  let posts = 0;
+  await page.route("**/api/v1/chats", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts++;
+    return route.fulfill({ status: 503, json: { error: "UNAVAILABLE" } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Голосовой помощник" });
+  await dialog.getByRole("button", { name: "Говорить", exact: true }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Проверить и восстановить связь" })
+  ).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Говорить", exact: true })).toHaveCount(0);
+  expect(posts).toBe(1);
+  await dialog.getByRole("button", { name: "Проверить и восстановить связь" }).click();
+  await expect(dialog.getByText(/Соединение проверено/)).toBeVisible();
+  expect(posts).toBe(1);
+});
+
 test("composer order, hidden Relay/search, top-right settings and mobile fit", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByLabel("Сообщение Kosmora")).toBeEnabled();

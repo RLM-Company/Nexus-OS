@@ -18,6 +18,57 @@ async function project(request: APIRequestContext) {
   return id;
 }
 
+test("addressable website history previews exact saved HTML and restores without overwriting the current draft", async ({
+  page,
+  request
+}) => {
+  const id = await project(request);
+  await page.goto(`/?surface=sites&project=${id}`);
+  await page.getByRole("combobox", { name: "Проект сайта", exact: true }).selectOption(id);
+  const canvas = page.getByRole("region", { name: "Редактор Canvas", exact: true });
+  await canvas.getByRole("combobox", { name: "Формат", exact: true }).selectOption("code");
+  const html = "<!doctype html><html><body><main><h1>Сайт первой версии</h1></main></body></html>";
+  const original = JSON.stringify({
+    format: "kosmora.site-project.v1",
+    title: "Сайт с историей",
+    blocks: [],
+    resources: [],
+    html
+  });
+  const current = original.replace("первой", "второй");
+  const source = canvas.getByLabel("Содержимое", { exact: true });
+  const preview = page.frameLocator('iframe[title="Статический предпросмотр сайта"]');
+  await source.fill(original);
+  await expect(preview.getByRole("heading", { name: "Сайт первой версии" })).toBeVisible();
+  await canvas.getByRole("button", { name: "Сохранить версию", exact: true }).click();
+  await expect(canvas.getByRole("status").filter({ hasText: "Артефакт создан" })).toBeVisible();
+  await source.fill(current);
+  await canvas.getByRole("button", { name: "Сохранить версию", exact: true }).click();
+  await expect(
+    canvas.getByRole("status").filter({ hasText: "Сохранена новая версия" })
+  ).toBeVisible();
+  await expect(preview.getByRole("heading", { name: "Сайт второй версии" })).toBeVisible();
+  const first = canvas.locator("ol > li").filter({ hasText: /^v1 ·/u });
+  await first.getByRole("button", { name: "Посмотреть", exact: true }).click();
+  await expect(canvas.getByRole("heading", { name: "Просмотр версии 1" })).toBeVisible();
+  await expect(preview.getByRole("heading", { name: "Сайт первой версии" })).toBeVisible();
+  await expect(source).toHaveValue(current);
+  await canvas.getByRole("button", { name: "К текущему тексту", exact: true }).click();
+  await expect(preview.getByRole("heading", { name: "Сайт второй версии" })).toBeVisible();
+  await first.getByRole("button", { name: "Восстановить новой версией", exact: true }).click();
+  await canvas.getByRole("button", { name: "Подтвердить восстановление v1", exact: true }).click();
+  await expect(source).toHaveValue(original);
+  await expect(preview.getByRole("heading", { name: "Сайт первой версии" })).toBeVisible();
+  await page.reload();
+  await page.getByRole("combobox", { name: "Проект сайта", exact: true }).selectOption(id);
+  await canvas
+    .getByRole("navigation", { name: "Артефакты проекта" })
+    .getByRole("button", { name: /v3/ })
+    .click();
+  await expect(source).toHaveValue(original);
+  await expect(preview.getByRole("heading", { name: "Сайт первой версии" })).toBeVisible();
+});
+
 test("creates, previews, edits, downloads and restores a website without changing the main chat", async ({
   page,
   request

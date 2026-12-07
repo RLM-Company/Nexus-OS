@@ -38,6 +38,9 @@ export type VoiceAgentEvent =
   /** Explicit continuation after reconnect. Only idle/listening can resume
    * automatically; an unfinished task needs its own terminal/owner decision. */
   | { type: "link_restored" }
+  /** Authenticated observation plus an explicit decision to discard the old
+   * voice turn. Never replays an action or resumes remote work. */
+  | { type: "link_reconciled" }
   | { type: "stop" };
 
 export type VoiceAgentSnapshot = {
@@ -172,16 +175,17 @@ export function applyVoiceAgentEvent(
         return { ...state, mic_error: null, link_lost_from: null };
       return { ...state, state: "idle", mic_error: null, link_lost_from: null, turn };
     }
+    case "link_reconciled":
+      return state.state === "link_lost"
+        ? { ...state, state: "idle", mic_error: null, link_lost_from: null, turn }
+        : state;
     case "stop":
       return {
         ...state,
-        // An explicit stop during a broken link is itself the continuation
-        // decision: no work is waiting, so reconnect can return to idle.
-        state:
-          state.state === "speaking" || state.state === "executing" || state.state === "link_lost"
-            ? "idle"
-            : state.state,
-        link_lost_from: null,
+        // Stopping local audio cannot prove server/device availability.
+        // Keep the link fence until an authenticated observation succeeds.
+        state: state.state === "link_lost" ? "link_lost" : "idle",
+        link_lost_from: state.state === "link_lost" ? state.link_lost_from : null,
         turn: state.turn + 1
       };
   }
