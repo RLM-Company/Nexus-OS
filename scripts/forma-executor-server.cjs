@@ -5,7 +5,7 @@
  *
  * Wire-compatible with the existing createCodeAgentHttpExecutor contract
  * (PUT /v1/jobs/:id, GET /v1/jobs/:id, DELETE /v1/jobs/:id). OC2 can point the
- * operator-configured CODE_AGENT_EXECUTOR_URL at this listener without editing
+ * operator-configured CODE_AGENT_FORMA_EXECUTOR_URL at this listener without editing
  * the Koscode runner: this is a separate local process, never repository code.
  *
  * Every successful result is backed by a real locally installed Forma 0.4.5
@@ -19,10 +19,11 @@
  *   node scripts/forma-executor-server.cjs [port]
  */
 const { createServer } = require("node:http");
-const { timingSafeEqual, randomUUID } = require("node:crypto");
+const { timingSafeEqual } = require("node:crypto");
 const { createHash } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { join } = require("node:path");
+const { manifest } = require("../desktop/windows/forma-local.cjs");
 
 const token = process.env.FORMA_EXECUTOR_TOKEN || "";
 if (!/^[A-Za-z0-9_-]{32,256}$/.test(token)) {
@@ -45,7 +46,9 @@ function start(port) {
   let closing = false;
   const digest = (files) => {
     const hash = createHash("sha256").update("kosmora-code-agent-snapshot-v1\0");
-    for (const file of files) {
+    for (const file of [...files].sort((a, b) =>
+      a.path < b.path ? -1 : a.path > b.path ? 1 : 0
+    )) {
       const p = Buffer.from(file.path, "utf8");
       const c = Buffer.from(file.content, "utf8");
       hash.update(`${p.length}:`).update(p).update(`${c.length}:`).update(c);
@@ -77,19 +80,30 @@ function start(port) {
     void (async () => {
       if (request.method === "PUT") {
         if (closing) return send(503, { error: "UNAVAILABLE" });
-        let body = "";
+        const chunks = [];
+        let length = 0;
         for await (const chunk of request) {
-          body += chunk.toString("utf8");
-          if (body.length > 3_200_000) throw Error("BODY_LIMIT");
+          const bytes = Buffer.from(chunk);
+          length += bytes.length;
+          if (length > 3_200_000) throw Error("BODY_LIMIT");
+          chunks.push(bytes);
         }
-        const input = JSON.parse(body);
+        const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (
           !input ||
           Object.keys(input).sort().join(",") !== "check,expectedDigest,files" ||
           input.check !== "forma" ||
           typeof input.expectedDigest !== "string" ||
           !Array.isArray(input.files) ||
-          input.files.some((f) => !f || Object.keys(f).sort().join(",") !== "content,path")
+          input.files.length < 1 ||
+          input.files.length > 16 ||
+          input.files.some(
+            (f) =>
+              !f ||
+              Object.keys(f).sort().join(",") !== "content,path" ||
+              typeof f.path !== "string" ||
+              typeof f.content !== "string"
+          )
         )
           throw Error("INVALID_JOB");
         const actual = digest(input.files);
@@ -104,28 +118,69 @@ function start(port) {
         if (jobs.size >= 16 || [...jobs.values()].filter((j) => !j.result).length >= 1)
           return send(429, { error: "BUSY" });
         const controller = new AbortController();
+        let closed;
         const job = {
           digest: actual,
           check: input.check,
           controller,
           result: undefined,
-          at: Date.now()
+          at: Date.now(),
+          closed: new Promise((resolve) => {
+            closed = resolve;
+          })
         };
         jobs.set(id, job);
         const child = spawn(process.execPath, [checker], {
-          stdio: ["pipe", "pipe", "pipe"],
-          env: { ...process.env, NODE_OPTIONS: "" }
+          stdio: ["pipe", "pipe", "pipe", "ipc"],
+          env: {
+            ...Object.fromEntries(
+              ["PATH", "SystemRoot", "WINDIR", "TMP", "TEMP", "TMPDIR"].flatMap((key) =>
+                process.env[key] ? [[key, process.env[key]]] : []
+              )
+            ),
+            NODE_OPTIONS: "--max-old-space-size=256",
+            KOSMORA_FORMA_RUNTIME_ROOT: process.env.KOSMORA_FORMA_RUNTIME_ROOT || ""
+          }
         });
-        let stderr = "";
-        let stdout = "";
-        child.stderr.on("data", (chunk) => {
-          stderr += chunk.toString("utf8").slice(0, 8000);
-        });
-        child.stdout.on("data", (chunk) => {
-          stdout += chunk.toString("utf8").slice(0, 20000);
-        });
+        if (process.connected) process.send({ event: "forma-checker-started", pid: child.pid });
+        const output = { stdout: [], stderr: [], stdoutBytes: 0, stderrBytes: 0 };
+        let truncated = false,
+          timedOut = false,
+          spawnError = false;
+        for (const [channel, limit] of [
+          ["stdout", 128000],
+          ["stderr", 8000]
+        ]) {
+          child[channel].on("data", (chunk) => {
+            const bytes = Buffer.from(chunk),
+              key = channel + "Bytes";
+            const remaining = limit - output[key];
+            if (remaining > 0) {
+              const kept = bytes.subarray(0, remaining);
+              output[channel].push(kept);
+              output[key] += kept.length;
+            }
+            if (bytes.length > remaining) {
+              truncated = true;
+              controller.abort();
+            }
+          });
+        }
         controller.signal.addEventListener("abort", () => child.kill("SIGKILL"), { once: true });
+        const deadline = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, 120000);
+        child.once("error", () => {
+          spawnError = true;
+        });
+        child.stdin.on("error", () => {
+          /* Close determines the terminal result; never replay. */
+        });
         child.once("close", (code) => {
+          clearTimeout(deadline);
+          const stdout = Buffer.concat(output.stdout).toString("utf8");
+          const stderr = Buffer.concat(output.stderr).toString("utf8");
           const receipts = stdout
             .trim()
             .split("\n")
@@ -139,38 +194,67 @@ function start(port) {
             });
           const valid =
             code === 0 &&
+            !controller.signal.aborted &&
+            !truncated &&
             receipts.length > 0 &&
+            receipts.length === input.files.filter((file) => /\.forma$/i.test(file.path)).length &&
+            new Set(receipts.map((r) => r?.source?.path)).size === receipts.length &&
             receipts.every(
               (r) =>
                 r &&
                 r.format === "kosmora.forma.check-receipt.v1" &&
                 r.result === "pass" &&
-                r.source?.sha256 &&
-                r.tool?.version === "0.4.5"
+                input.files.some(
+                  (file) =>
+                    file.path === r.source?.path &&
+                    createHash("sha256").update(file.content).digest("hex") === r.source.sha256 &&
+                    Buffer.byteLength(file.content) === r.source.bytes
+                ) &&
+                r.commit_binding === actual &&
+                r.tool?.version === manifest.version &&
+                r.tool.integrity === manifest.integrity &&
+                r.tool.wasm_sha256 === manifest.files["wasm/forma.wasm"]
             );
           job.result = {
-            status: controller.signal.aborted
-              ? "cancelled"
-              : valid
-                ? "passed"
-                : code === 125 || code === 126 || code === 127
-                  ? "unavailable"
-                  : "failed",
+            status: spawnError
+              ? "unavailable"
+              : truncated
+                ? "failed"
+                : timedOut
+                  ? "timed_out"
+                  : controller.signal.aborted
+                    ? "cancelled"
+                    : valid
+                      ? "passed"
+                      : code === 125 || code === 126 || code === 127
+                        ? "unavailable"
+                        : "failed",
             snapshotDigest: actual,
             exitCode: code,
-            stdout: stdout.slice(0, 16000),
-            stderr: stderr.slice(0, 4000),
-            truncated: stdout.length > 20000 || stderr.length > 8000,
+            stdout,
+            stderr,
+            truncated,
             journal: [
               {
                 at: new Date().toISOString(),
-                event: valid ? "finished" : "unavailable",
+                event: truncated
+                  ? "output_limit"
+                  : timedOut
+                    ? "timeout"
+                    : controller.signal.aborted
+                      ? "cancelled"
+                      : spawnError
+                        ? "unavailable"
+                        : "finished",
                 detail: `forma:${input.check}:local-wasm`
               }
             ],
-            cleanupVerified: child.killed || code !== null
+            // Checker uses worker threads. Its close event proves they ended;
+            // the return value of kill() alone does not.
+            cleanupVerified: !spawnError
           };
           job.at = Date.now();
+          closed();
         });
         child.stdin.end(JSON.stringify({ files: input.files, commit_binding: actual }));
         send(202, { accepted: true });
@@ -179,8 +263,9 @@ function start(port) {
       const job = jobs.get(id);
       if (!job) return send(404, { error: "NOT_FOUND" });
       if (request.method === "DELETE") {
-        job.controller.abort();
-        send(200, job.result || { status: "cancelled", snapshotDigest: job.digest });
+        if (!job.result) job.controller.abort();
+        await job.closed;
+        send(200, job.result);
         return;
       }
       if (request.method === "GET") {
@@ -188,13 +273,12 @@ function start(port) {
         return;
       }
       send(405, { error: "METHOD_NOT_ALLOWED" });
-    })().catch((error) => {
-      process.stderr.write(
-        "EXECUTOR_ERROR: " + (error && error.message ? error.message : String(error)) + "\n"
-      );
+    })().catch(() => {
       send(400, { error: "BAD_REQUEST" });
     });
   });
+  server.requestTimeout = 10000;
+  server.headersTimeout = 8000;
   server.listen(port, "127.0.0.1", () => {
     process.stdout.write(
       JSON.stringify({
@@ -209,6 +293,7 @@ function start(port) {
     closing = true;
     for (const job of jobs.values()) job.controller.abort();
     server.close();
+    server.closeIdleConnections();
   };
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);

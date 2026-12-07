@@ -35,6 +35,25 @@ const receipt = {
 };
 
 describe("Forma check receipt contract", () => {
+  it("accepts nested Unicode paths but rejects host paths and traversal", () => {
+    expect(
+      parseFormaCheckReceipt({
+        ...receipt,
+        source: { ...receipt.source, path: "модели/корпус.forma" }
+      }).source.path
+    ).toBe("модели/корпус.forma");
+    for (const path of [
+      "/model.forma",
+      "C:model.forma",
+      "a//b.forma",
+      "a/../b.forma",
+      "a\\b.forma",
+      "a/\u0000.forma"
+    ])
+      expect(() =>
+        parseFormaCheckReceipt({ ...receipt, source: { ...receipt.source, path } })
+      ).toThrow("INVALID_FORMA_RECEIPT");
+  });
   it("accepts a structurally valid receipt", () => {
     expect(parseFormaCheckReceipt(receipt)).toEqual(receipt);
   });

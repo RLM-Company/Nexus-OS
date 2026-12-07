@@ -7,7 +7,8 @@ const { pathToFileURL } = require("node:url");
 const { createHash } = require("node:crypto");
 const manifest = require("./forma-runtime.json");
 const { inspectGeometry } = require("./forma-geometry.cjs");
-const port = process.parentPort;
+const threadPort = require("node:worker_threads").parentPort;
+const port = threadPort || process.parentPort;
 const send = (value) => (port ? port.postMessage(value) : process.send(value));
 const receive = async (input) => {
   let spec = "";
@@ -75,5 +76,6 @@ const receive = async (input) => {
     if (!port) process.disconnect();
   }
 };
-if (port) port.once("message", ({ data }) => void receive(data));
+if (threadPort) threadPort.once("message", (data) => void receive(data));
+else if (port) port.once("message", ({ data }) => void receive(data));
 else process.once("message", (data) => void receive(data));

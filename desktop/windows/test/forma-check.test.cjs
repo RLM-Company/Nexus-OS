@@ -18,7 +18,10 @@ const run = (input, env = {}) =>
 test("check adapter refuses a snapshot without .forma sources", () => {
   const result = run({ files: [{ path: "index.js", content: "console.log(1)" }] });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /NO_FORMASOURCE_CHECK_FILES|FORMA_CHECK_UNSAFE_PATH/);
+  assert.match(
+    result.stderr,
+    /NO_FORMASOURCE_CHECK_FILES|FORMA_CHECK_UNSAFE_PATH|FORMA_CHECK_MIXED_EXECUTABLES/
+  );
 });
 
 test("check adapter rejects unsafe paths and duplicate sources before any build", () => {

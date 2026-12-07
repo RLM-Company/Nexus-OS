@@ -24,7 +24,7 @@ export function registerCodeAgentRoutes(
   const hash = Type.String({ pattern: "^[a-f0-9]{64}$" });
   const autoCheck = Type.Object(
     {
-      check: Type.Union([Type.Literal("syntax"), Type.Literal("node-test")]),
+      check: Type.Union([Type.Literal("syntax"), Type.Literal("node-test"), Type.Literal("forma")]),
       approve: Type.Literal(true)
     },
     { additionalProperties: false }
@@ -231,7 +231,7 @@ export function registerCodeAgentRoutes(
       base_branch: string;
       expected_base_sha?: string;
       files?: string[];
-      auto_check?: { check: "syntax" | "node-test"; approve: true };
+      auto_check?: { check: "syntax" | "node-test" | "forma"; approve: true };
     };
   }>(
     base,
@@ -272,7 +272,7 @@ export function registerCodeAgentRoutes(
       base_branch: string;
       base_sha: string;
       diff: string;
-      auto_check?: { check: "syntax" | "node-test"; approve: true };
+      auto_check?: { check: "syntax" | "node-test" | "forma"; approve: true };
     };
   }>(
     base + "/import-diff",
@@ -324,7 +324,7 @@ export function registerCodeAgentRoutes(
   );
   app.post<{
     Params: Params;
-    Body: { proposal_hash: string; check: "syntax" | "node-test"; approve: true };
+    Body: { proposal_hash: string; check: "syntax" | "node-test" | "forma"; approve: true };
   }>(
     base + "/:id/proposal-check",
     {
@@ -333,7 +333,11 @@ export function registerCodeAgentRoutes(
         body: Type.Object(
           {
             proposal_hash: hash,
-            check: Type.Union([Type.Literal("syntax"), Type.Literal("node-test")]),
+            check: Type.Union([
+              Type.Literal("syntax"),
+              Type.Literal("node-test"),
+              Type.Literal("forma")
+            ]),
             approve: Type.Literal(true)
           },
           { additionalProperties: false }
@@ -416,7 +420,7 @@ export function registerCodeAgentRoutes(
   );
   app.post<{
     Params: Params;
-    Body: { review_hash: string; check: "node-test" | "syntax"; approve: true };
+    Body: { review_hash: string; check: "node-test" | "syntax" | "forma"; approve: true };
   }>(
     base + "/:id/check",
     {
@@ -425,7 +429,11 @@ export function registerCodeAgentRoutes(
         body: Type.Object(
           {
             review_hash: hash,
-            check: Type.Union([Type.Literal("node-test"), Type.Literal("syntax")]),
+            check: Type.Union([
+              Type.Literal("node-test"),
+              Type.Literal("forma"),
+              Type.Literal("syntax")
+            ]),
             approve: Type.Literal(true)
           },
           { additionalProperties: false }
@@ -467,7 +475,7 @@ export function registerCodeAgentRoutes(
     Body: {
       review_hash: string;
       publication_token: string;
-      check?: "syntax" | "node-test";
+      check?: "syntax" | "node-test" | "forma";
       approve: true;
     };
   }>(

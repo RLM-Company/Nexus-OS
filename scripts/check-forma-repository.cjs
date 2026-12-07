@@ -27,7 +27,7 @@
  * Input JSON: { "files": [{ "path": "model.forma", "content": "..." }],
  *               "commit_binding"?: "..." }
  */
-const { spawn } = require("node:child_process");
+const { Worker } = require("node:worker_threads");
 const { createHash } = require("node:crypto");
 const { join } = require("node:path");
 const {
@@ -44,6 +44,9 @@ const RECEIPT_FORMAT = "kosmora.forma.check-receipt.v1";
 const MAX_SOURCE_BYTES = 32_000;
 const MAX_SOURCES = 16;
 const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+const parentController = new AbortController();
+if (process.connected) process.once("disconnect", () => parentController.abort());
+process.channel?.unref();
 
 function readInput() {
   const chunks = [];
@@ -75,9 +78,9 @@ function readInput() {
       typeof file.path !== "string" ||
       typeof file.content !== "string" ||
       file.path.length > 240 ||
-      !/\.forma$/i.test(file.path) ||
       file.path.startsWith("/") ||
       file.path.includes("\\") ||
+      file.path.includes(":") ||
       [...file.path].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) ||
       file.path.split("/").some((part) => !part || part === "." || part === "..")
     )
@@ -85,6 +88,14 @@ function readInput() {
     const key = file.path.toLowerCase();
     if (seen.has(key)) throw Error("FORMA_CHECK_DUPLICATE_PATH");
     seen.add(key);
+    if (!/\.forma$/i.test(file.path)) {
+      if (
+        !/\.(?:md|txt)$/i.test(file.path) &&
+        !/(?:^|\/)(?:LICENSE|\.gitignore|\.gitattributes)$/i.test(file.path)
+      )
+        throw Error("FORMA_CHECK_MIXED_EXECUTABLES");
+      continue; // Metadata is digest-bound but is never evaluated as model source.
+    }
     const bytes = Buffer.byteLength(file.content, "utf8");
     if (!bytes || bytes > MAX_SOURCE_BYTES) throw Error("FORMA_SOURCE_REJECTED");
     validateSource(file.content);
@@ -94,16 +105,22 @@ function readInput() {
   return { sources, commit_binding: value.commit_binding };
 }
 
-/** Independent spawn worker: trusted local utility process, no repository code. */
-const spawnWorker = (script) =>
-  spawn(process.execPath, [script], {
-    stdio: ["ignore", "pipe", "inherit", "ipc"],
+/** Pinned trusted worker in the checker process: killing the checker also ends
+ * its WASM thread. No independently surviving descendant process is created. */
+const spawnWorker = (script) => {
+  const worker = new Worker(script, {
+    resourceLimits: { maxOldGenerationSizeMb: 128 },
     env: {
       PATH: process.env.PATH || "",
       NODE_OPTIONS: "",
       KOSMORA_FORMA_RUNTIME_ROOT: process.env.KOSMORA_FORMA_RUNTIME_ROOT || ""
     }
   });
+  worker.kill = () => {
+    void worker.terminate();
+  };
+  return worker;
+};
 
 function buildReceipt(receipt, source, tool) {
   return {
@@ -126,7 +143,7 @@ async function main() {
     integrity: manifest.integrity,
     wasm_sha256: manifest.files["wasm/forma.wasm"]
   };
-  const controller = new AbortController();
+  const controller = parentController;
   const onSignal = () => controller.abort();
   process.once("SIGTERM", onSignal);
   process.once("SIGINT", onSignal);
@@ -149,7 +166,11 @@ async function main() {
   for (const receipt of receipts) process.stdout.write(JSON.stringify(receipt) + "\n");
 }
 
-main().catch((error) => {
-  process.stderr.write((error && error.message ? error.message : "FORMA_CHECK_FAILED") + "\n");
-  process.exitCode = 1;
-});
+main()
+  .catch((error) => {
+    process.stderr.write((error && error.message ? error.message : "FORMA_CHECK_FAILED") + "\n");
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    if (process.connected) process.disconnect();
+  });

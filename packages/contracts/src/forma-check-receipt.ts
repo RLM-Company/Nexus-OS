@@ -12,10 +12,21 @@
 export const FORMA_CHECK_RECEIPT_FORMAT = "kosmora.forma.check-receipt.v1" as const;
 export const FORMA_GEOMETRY_FORMAT = "kosmora.forma.geometry.v1" as const;
 export const FORMA_ENGINE_VERSION = "0.4.5" as const;
+export const FORMA_ENGINE_INTEGRITY =
+  "sha512-K4qMpTNS9VO/uPjDF1jLlk/D22ru4sFW1v0Jpt5Zx3dLZ8TxLXSEtuqwOz7OWpZ67fKGBkjBdXXNDKC2BlyjIw==" as const;
+export const FORMA_ENGINE_WASM_SHA256 =
+  "a07b19d11c4f038198c7e8f1292bda5ead1aad09ec716907d068362d560a18a9" as const;
 export const FORMA_GEOMETRY_COORDINATE_SYSTEM = "Y_UP_METRES_V1" as const;
 
 const SHA256 = /^[a-f0-9]{64}$/u;
-const SOURCE_PATH = /^[A-Za-z0-9._-]{1,240}\.forma$/iu;
+const validPath = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.length <= 240 &&
+  /\.forma$/iu.test(value) &&
+  !value.includes("\\") &&
+  !value.includes(":") &&
+  ![...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) &&
+  !value.split("/").some((part) => !part || part === "." || part === "..");
 
 export type FormaCheckReceipt = {
   format: typeof FORMA_CHECK_RECEIPT_FORMAT;
@@ -59,7 +70,7 @@ export function parseFormaCheckReceipt(value: unknown): FormaCheckReceipt {
     r.format !== FORMA_CHECK_RECEIPT_FORMAT ||
     r.result !== "pass" ||
     !r.source ||
-    !SOURCE_PATH.test(r.source.path) ||
+    !validPath(r.source.path) ||
     !SHA256.test(r.source.sha256) ||
     !Number.isSafeInteger(r.source.bytes) ||
     r.source.bytes <= 0 ||
