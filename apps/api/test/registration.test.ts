@@ -304,4 +304,68 @@ describe("registration and owner identity", () => {
       db.close();
     }
   });
+
+  it("offers Google sign-up only outside Russia and never issues a session for a denied region", async () => {
+    const db = openDatabase(":memory:");
+    await runMigrations(db);
+    const identity = new IdentityStore(db.sqlite);
+    const google = new GoogleIdentity(
+      "client.apps.googleusercontent.com",
+      "fixture-secret",
+      `${origin}/auth/google/callback`,
+      () => Promise.reject(Error("provider must not be called for denied region"))
+    );
+    const app = buildApp({
+      config: loadServerConfig({ NODE_ENV: "test" }),
+      database: db,
+      identityStore: identity,
+      identityResolver: new BearerSessionIdentityResolver(identity),
+      registration: {
+        origin,
+        store: new RegistrationStore(db.sqlite),
+        identity,
+        google,
+        googleRegion: { header: "cf-ipcountry", denied: ["RU"] }
+      }
+    });
+    try {
+      const ruRegister = await app.inject({
+        method: "GET",
+        url: "/register",
+        headers: { "cf-ipcountry": "RU" }
+      });
+      expect(ruRegister.statusCode).toBe(200);
+      expect(ruRegister.body).not.toContain("/auth/google");
+
+      const ruStart = await app.inject({
+        method: "GET",
+        url: "/auth/google",
+        headers: { "cf-ipcountry": "RU" }
+      });
+      expect(ruStart.statusCode).toBe(404);
+
+      const ruCallback = await app.inject({
+        method: "GET",
+        url: "/auth/google/callback?code=fixture&state=anything",
+        headers: { "cf-ipcountry": "RU" }
+      });
+      expect(ruCallback.statusCode).toBe(303);
+      expect(ruCallback.headers.location).toBe("/login?error=region");
+      expect(ruCallback.headers["set-cookie"]).not.toContain("__Host-kosmora-session=");
+
+      const nonRuStart = await app.inject({
+        method: "GET",
+        url: "/auth/google",
+        headers: { "cf-ipcountry": "DE" }
+      });
+      expect(nonRuStart.statusCode).toBe(303);
+      expect(nonRuStart.headers.location).toContain("accounts.google.com");
+
+      const unknownStart = await app.inject({ method: "GET", url: "/auth/google" });
+      expect(unknownStart.statusCode).toBe(404);
+    } finally {
+      await app.close();
+      db.close();
+    }
+  });
 });
