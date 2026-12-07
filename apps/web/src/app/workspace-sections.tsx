@@ -860,11 +860,15 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
     if (id === "google-drive") {
       if (driveStatus === "connected") return "connected";
       if (driveStatus === "preparing") return "limited";
+      if (driveStatus !== "disconnected") return "limited";
       return "configurable";
     }
     if (ADDITIONAL_INTEGRATIONS.some((item) => item.id === id && item.implemented)) {
+      if (!selectedMcpProject || projectServices?.project !== selectedMcpProject.id)
+        return "limited";
       const status = projectServices?.value;
       const service = status?.services.find((entry) => entry.id === id);
+      if (!status || !service || service.account?.state === "refreshing") return "limited";
       if (status?.stopped || service?.account?.state === "reauth_required") return "limited";
       if (service?.configured) return "connected";
       return "configurable";
