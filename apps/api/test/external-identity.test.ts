@@ -146,17 +146,14 @@ describe("external identity registration", () => {
           email: "ms@example.com"
         })
       ).toBeNull();
-      expect(store.methods(msOwner!)).toMatchObject({
-        microsoft: true,
-        telegram: false,
-        google: false
-      });
+      expect(store.methods(msOwner!)).toEqual({ email: false, google: false });
+      expect(store.externalMethods(msOwner!)).toEqual({ microsoft: true, telegram: false });
       // A verified owner can explicitly link Telegram afterwards.
       expect(store.linkExternal(msOwner!, "telegram", "987654321")).toBe(true);
       expect(store.authenticateExternal({ provider: "telegram", subject: "987654321" })).toBe(
         msOwner
       );
-      expect(store.methods(msOwner!)).toMatchObject({ microsoft: true, telegram: true });
+      expect(store.externalMethods(msOwner!)).toEqual({ microsoft: true, telegram: true });
     } finally {
       db.close();
     }

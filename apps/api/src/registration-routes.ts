@@ -592,12 +592,16 @@ export function registerRegistrationRoutes(
     if (!current || current.actor_kind !== "owner") return redirect(reply, "/login");
     const methods = options.store.methods(current.owner_id);
     if (!methods) return reply.code(403).send();
+    const externalMethods = options.store.externalMethods(current.owner_id) ?? {
+      microsoft: false,
+      telegram: false
+    };
     return reply.headers(publicHeaders).type("text/html")
       .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Аккаунт Kosmora</title>
       <main><h1>Аккаунт Kosmora</h1><p>Ваши данные доступны только в этой учётной записи.</p>
       ${options.google && !methods.google ? '<a href="/auth/google/link">Привязать Google</a>' : ""}
-      ${options.microsoft && !methods.microsoft ? '<a href="/auth/microsoft/link">Привязать Microsoft</a>' : ""}
-      ${options.telegram && !methods.telegram ? "<p>Привязка Telegram доступна через кнопку входа Telegram.</p>" : ""}
+      ${options.microsoft && !externalMethods.microsoft ? '<a href="/auth/microsoft/link">Привязать Microsoft</a>' : ""}
+      ${options.telegram && !externalMethods.telegram ? "<p>Привязка Telegram доступна через кнопку входа Telegram.</p>" : ""}
       ${!methods.email ? '<form action="/auth/account/email" method="post"><label for="new-password">Добавить вход по email</label><input id="new-password" name="password" type="password" minlength="12" maxlength="512" required><button type="submit">Сохранить пароль</button></form>' : ""}
       ${methods.email ? '<form action="/auth/account/password" method="post"><h2>Сменить пароль</h2><label for="current-password">Текущий пароль</label><input id="current-password" name="current" type="password" autocomplete="current-password" required><label for="changed-password">Новый пароль</label><input id="changed-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><button type="submit">Сменить пароль и завершить старые сеансы</button></form>' : ""}
       ${methods.email && options.sendEmailChange ? '<form action="/auth/account/email-change/request" method="post"><h2>Сменить email</h2><label for="new-email">Новый email</label><input id="new-email" name="email" type="email" autocomplete="email" maxlength="254" required><label for="email-change-password">Текущий пароль</label><input id="email-change-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отправить подтверждение</button></form>' : ""}

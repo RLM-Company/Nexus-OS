@@ -130,24 +130,21 @@ export class RegistrationStore {
     return null;
   }
 
-  methods(ownerId: string): {
-    email: boolean;
-    google: boolean;
-    microsoft: boolean;
-    telegram: boolean;
-  } | null {
+  /** Legacy shape kept for existing account UI/tests; external methods are
+   * exposed separately so old consumers see the exact two-field object. */
+  methods(ownerId: string): { email: boolean; google: boolean } | null {
     const row = this.db
-      .prepare(
-        "SELECT password_hash,google_sub,microsoft_sub,telegram_id FROM auth_accounts WHERE owner_id=?"
-      )
+      .prepare("SELECT password_hash,google_sub FROM auth_accounts WHERE owner_id=?")
+      .get(ownerId) as Row | undefined;
+    return row ? { email: Boolean(row.password_hash), google: Boolean(row.google_sub) } : null;
+  }
+
+  externalMethods(ownerId: string): { microsoft: boolean; telegram: boolean } | null {
+    const row = this.db
+      .prepare("SELECT microsoft_sub,telegram_id FROM auth_accounts WHERE owner_id=?")
       .get(ownerId) as Row | undefined;
     return row
-      ? {
-          email: Boolean(row.password_hash),
-          google: Boolean(row.google_sub),
-          microsoft: Boolean(row.microsoft_sub),
-          telegram: Boolean(row.telegram_id)
-        }
+      ? { microsoft: Boolean(row.microsoft_sub), telegram: Boolean(row.telegram_id) }
       : null;
   }
 
