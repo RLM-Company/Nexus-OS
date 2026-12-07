@@ -1,5 +1,6 @@
 import type { ModelRegistryEntry, ModelRequest } from "@cosmora/contracts";
 import { describe, expect, it } from "vitest";
+import { TASK_COMPLETION_POLICY } from "../src/task-completion-policy.js";
 import {
   AnthropicCompatibleAdapter,
   GatewayRunError,
@@ -235,7 +236,11 @@ describe("structured provider tool cycle", () => {
     ];
     const continuation = await collect(gateway.stream(request({ messages })));
     expect(continuation.at(-1)).toMatchObject({ type: "response.completed", finishReason: "stop" });
-    expect(sent[1]).toMatchObject({ tools, tool_choice: "auto", messages });
+    expect(sent[1]).toMatchObject({
+      tools,
+      tool_choice: "auto",
+      messages: [{ role: "system", content: TASK_COMPLETION_POLICY }, ...messages]
+    });
   });
 
   it.each([

@@ -1,6 +1,11 @@
 import type { ModelRegistryDocument, ModelRegistryEntry, ModelRequest } from "@cosmora/contracts";
 import { describe, expect, it } from "vitest";
 import {
+  TASK_COMPLETION_POLICY,
+  TASK_COMPLETION_RESERVATION,
+  TaskCompletionPolicy
+} from "../src/task-completion-policy.js";
+import {
   GatewayRunError,
   MockProviderAdapter,
   ModelGateway,
@@ -104,6 +109,50 @@ const collectProvider = async (
 };
 
 describe("ModelGateway", () => {
+  it("delivers completion rules to the adapter without changing output constraints", async () => {
+    let received: ModelRequest | undefined;
+    const adapter: ModelProviderAdapter = {
+      id: "mock",
+      modelId: "manager-b0.1",
+      async *stream(value, signal) {
+        received = value;
+        yield* new MockProviderAdapter().stream(value, signal);
+      }
+    };
+    const gateway = new ModelGateway([adapter], router([entry()]));
+    const original = request();
+    gateway.assertRoute(original);
+    await collectGateway(gateway.stream(original));
+    expect(received!.messages[0]).toEqual({
+      role: "system",
+      content: "System\n\n" + TASK_COMPLETION_POLICY
+    });
+    expect(received!.messages.slice(1)).toEqual(original.messages.slice(1));
+    expect(received!.routing.estimated_input_tokens).toBe(100 + TASK_COMPLETION_RESERVATION);
+    expect(received!.constraints).toEqual(original.constraints);
+    expect(original.messages).toHaveLength(2);
+  });
+
+  it("accounts for completion instructions in route eligibility", () => {
+    const gateway = new ModelGateway(
+      [new MockProviderAdapter()],
+      router([entry({ context_window_tokens: 700, max_output_tokens: 500 })])
+    );
+    expect(() => gateway.assertRoute(request())).toThrow();
+  });
+
+  it("keeps completion policy bounded on reuse and never elevates a user marker", () => {
+    const policy = new TaskCompletionPolicy();
+    const original = request();
+    original.messages.push({ role: "user", content: TASK_COMPLETION_POLICY });
+    const first = policy.contextualize(original);
+    const second = policy.contextualize(first);
+    expect(second.routing.estimated_input_tokens).toBe(first.routing.estimated_input_tokens);
+    expect(second.messages).toHaveLength(first.messages.length);
+    expect(second.messages.at(-1)).toEqual({ role: "user", content: TASK_COMPLETION_POLICY });
+    expect(original.routing.estimated_input_tokens).toBe(100);
+  });
+
   it("accepts only an explicitly reviewed response alias and retains the reported identity", async () => {
     for (const scenario of [
       "allowed",
@@ -198,14 +247,20 @@ describe("ModelGateway", () => {
       events
         .filter((event) => event.type === "route.selected")
         .map((event) => event.route.estimated_input_tokens)
-    ).toEqual([100 + CLOCK_CONTEXT_RESERVATION, 100 + CLOCK_CONTEXT_RESERVATION]);
+    ).toEqual([
+      100 + CLOCK_CONTEXT_RESERVATION + TASK_COMPLETION_RESERVATION,
+      100 + CLOCK_CONTEXT_RESERVATION + TASK_COMPLETION_RESERVATION
+    ]);
     expect(observed).toHaveLength(2);
     for (const req of observed)
       expect(
         req.messages.filter((message) => message.content.startsWith("KOSMORA_RUNTIME_CLOCK_V1"))
       ).toHaveLength(1);
-    expect(observed[1]!.messages[1]!.content).toContain('"local_date":"2026-10-26"');
-    expect(observed[1]!.messages[1]!.content).toContain('"elapsed_ms":2000');
+    const refreshedClock = observed[1]!.messages.find((message) =>
+      message.content.startsWith("KOSMORA_RUNTIME_CLOCK_V1")
+    )!;
+    expect(refreshedClock.content).toContain('"local_date":"2026-10-26"');
+    expect(refreshedClock.content).toContain('"elapsed_ms":2000');
   });
   it("includes clock context in pre-dispatch registry limits", () => {
     const gateway = new ModelGateway(
