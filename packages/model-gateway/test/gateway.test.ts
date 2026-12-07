@@ -211,57 +211,68 @@ describe("ModelGateway", () => {
         })
     ).toThrow("Invalid response model aliases");
   });
-  it("refreshes the clock on a permitted retry without duplicating context or reservation", async () => {
-    let wall = Date.parse("2026-10-25T20:59:59Z"),
-      monotonic = 0;
-    const clock = new RuntimeClock({ wallNow: () => wall, monotonicNow: () => monotonic });
-    const observed: ModelRequest[] = [];
-    const adapter: ModelProviderAdapter = {
-      id: "mock",
-      modelId: "manager-b0.1",
-      stream: async function* (req, signal) {
-        observed.push(req);
-        if (observed.length === 1) {
-          await Promise.resolve();
-          throw new GatewayRunError("PROVIDER_ERROR", "mock", "Unavailable", true);
+  it.each([true, false])(
+    "refreshes clock and policy on retry with existing system=%s",
+    async (withSystem) => {
+      let wall = Date.parse("2026-10-25T20:59:59Z"),
+        monotonic = 0;
+      const clock = new RuntimeClock({ wallNow: () => wall, monotonicNow: () => monotonic });
+      const observed: ModelRequest[] = [];
+      const adapter: ModelProviderAdapter = {
+        id: "mock",
+        modelId: "manager-b0.1",
+        stream: async function* (req, signal) {
+          observed.push(req);
+          if (observed.length === 1) {
+            await Promise.resolve();
+            throw new GatewayRunError("PROVIDER_ERROR", "mock", "Unavailable", true);
+          }
+          yield* new MockProviderAdapter().stream(req, signal);
         }
-        yield* new MockProviderAdapter().stream(req, signal);
-      }
-    };
-    const gateway = new ModelGateway(
-      [adapter],
-      router([entry()]),
-      [],
-      {
-        maxAttemptsPerRoute: 2,
-        sleep: () => {
-          wall += 2000;
-          monotonic += 2000;
-          return Promise.resolve();
-        }
-      },
-      clock
-    );
-    const events = await collectGateway(gateway.stream(request()));
-    expect(
-      events
-        .filter((event) => event.type === "route.selected")
-        .map((event) => event.route.estimated_input_tokens)
-    ).toEqual([
-      100 + CLOCK_CONTEXT_RESERVATION + TASK_COMPLETION_RESERVATION,
-      100 + CLOCK_CONTEXT_RESERVATION + TASK_COMPLETION_RESERVATION
-    ]);
-    expect(observed).toHaveLength(2);
-    for (const req of observed)
+      };
+      const gateway = new ModelGateway(
+        [adapter],
+        router([entry()]),
+        [],
+        {
+          maxAttemptsPerRoute: 2,
+          sleep: () => {
+            wall += 2000;
+            monotonic += 2000;
+            return Promise.resolve();
+          }
+        },
+        clock
+      );
+      const events = await collectGateway(
+        gateway.stream(
+          request({
+            messages: request().messages.filter(
+              (message) => withSystem || message.role !== "system"
+            )
+          })
+        )
+      );
       expect(
-        req.messages.filter((message) => message.content.startsWith("KOSMORA_RUNTIME_CLOCK_V1"))
-      ).toHaveLength(1);
-    const refreshedClock = observed[1]!.messages.find((message) =>
-      message.content.startsWith("KOSMORA_RUNTIME_CLOCK_V1")
-    )!;
-    expect(refreshedClock.content).toContain('"local_date":"2026-10-26"');
-    expect(refreshedClock.content).toContain('"elapsed_ms":2000');
-  });
+        events
+          .filter((event) => event.type === "route.selected")
+          .map((event) => event.route.estimated_input_tokens)
+      ).toEqual([
+        100 + CLOCK_CONTEXT_RESERVATION + TASK_COMPLETION_RESERVATION,
+        100 + CLOCK_CONTEXT_RESERVATION + TASK_COMPLETION_RESERVATION
+      ]);
+      expect(observed).toHaveLength(2);
+      for (const req of observed)
+        expect(
+          req.messages.filter((message) => message.content.startsWith("KOSMORA_RUNTIME_CLOCK_V1"))
+        ).toHaveLength(1);
+      const refreshedClock = observed[1]!.messages.find((message) =>
+        message.content.startsWith("KOSMORA_RUNTIME_CLOCK_V1")
+      )!;
+      expect(refreshedClock.content).toContain('"local_date":"2026-10-26"');
+      expect(refreshedClock.content).toContain('"elapsed_ms":2000');
+    }
+  );
   it("includes clock context in pre-dispatch registry limits", () => {
     const gateway = new ModelGateway(
       [new MockProviderAdapter()],

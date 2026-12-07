@@ -19,7 +19,10 @@ export class TaskCompletionPolicy {
     });
     // Keep tool and multimodal transcript positions stable when a system turn
     // already exists. The original turn is retained by identity for reuse.
-    const index = messages.findIndex((message) => message.role === "system");
+    const index = messages.findIndex(
+      (message) =>
+        message.role === "system" && !message.content.startsWith("KOSMORA_RUNTIME_CLOCK_V1\n")
+    );
     const original = index < 0 ? null : messages[index]!;
     const instruction: ModelMessage = original
       ? { ...original, content: original.content + "\n\n" + TASK_COMPLETION_POLICY }
