@@ -15,6 +15,15 @@ export class SettingsHttpError extends Error {
  */
 export type ProfileSettingsShape = { version: number } & Record<string, unknown>;
 
+/** Only changed fields express this save's intent; unrelated stale fields do not. */
+export function profileSaveIntent<T extends ProfileSettingsShape>(before: T, after: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(after).filter(
+      ([key, value]) => key !== "version" && !Object.is(before[key], value)
+    )
+  ) as Partial<T>;
+}
+
 export type ProfileSaveFailure = { retryWithFreshVersion: boolean; notice: string };
 
 /**

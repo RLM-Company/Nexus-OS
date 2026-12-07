@@ -13,6 +13,7 @@ import { LocalVaultSettings } from "./local-vault-settings";
 import { GoogleDriveSettings } from "./google-drive-settings";
 import {
   classifyProfileSaveFailure,
+  profileSaveIntent,
   retryProfilePayload,
   SettingsHttpError,
   shouldRetryProfileSave
@@ -110,12 +111,15 @@ export default function PersonalSettings() {
       user_gender: next.user_gender,
       assistant_gender: next.assistant_gender
     };
+    const intended = profileSaveIntent(prefs ?? next, { ...payload, version: next.version });
     try {
-      const commit = async (candidate: Preferences) =>
-        api<{ settings: Preferences }>("", {
+      const commit = async (candidate: Preferences) => {
+        const { version, ...writable } = candidate;
+        return api<{ settings: Preferences }>("", {
           method: "PUT",
-          body: JSON.stringify({ expected_version: candidate.version, ...payload })
+          body: JSON.stringify({ expected_version: version, ...writable })
         });
+      };
       try {
         const r = await commit(next);
         setPrefs(r.settings);
@@ -128,9 +132,9 @@ export default function PersonalSettings() {
         const fresh = await api<{ settings: Preferences }>("");
         const authoritative = fresh.settings;
         setPrefs(authoritative);
-        const retry = retryProfilePayload(authoritative, payload);
+        const retry = retryProfilePayload(authoritative, intended);
         const decision = classifyProfileSaveFailure(cause.status, cause.message);
-        if (!shouldRetryProfileSave(0, authoritative, payload)) {
+        if (!shouldRetryProfileSave(0, authoritative, intended)) {
           setProfileName(authoritative.display_name ?? "");
           setNotice(decision.notice);
           return;

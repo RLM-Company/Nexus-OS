@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyProfileSaveFailure,
+  profileSaveIntent,
   retryProfilePayload,
   shouldRetryProfileSave,
   type ProfileSettingsShape
@@ -20,6 +21,12 @@ const server: Prefs = {
 };
 
 describe("profile save conflict recovery", () => {
+  it("replays a name change without reverting another session's gender change", () => {
+    const intent = profileSaveIntent(local, { ...local, display_name: "Новое имя" });
+    expect(intent).toEqual({ display_name: "Новое имя" });
+    const saved = retryProfilePayload(server, intent);
+    expect(saved).toEqual({ ...server, display_name: "Новое имя" });
+  });
   it("treats 409 as a version conflict with one fresh-version retry", () => {
     const decision = classifyProfileSaveFailure(409, "Settings were updated elsewhere");
     expect(decision.retryWithFreshVersion).toBe(true);
