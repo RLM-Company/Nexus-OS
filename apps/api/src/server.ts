@@ -103,6 +103,7 @@ import { GoogleIdentity } from "./google-identity.js";
 import { googleDrivePrivacyAdapter } from "./cloud-storage/google-drive-privacy.js";
 import { configuredGoogleDrive } from "./cloud-storage/google-drive-runtime.js";
 import { sendWithLocalMta } from "./registration-routes.js";
+import { googleRegionGateFromEnv } from "./google-region.js";
 import { PresentationPrivacyAdapter } from "./presentation-privacy.js";
 import { NotificationPrivacyAdapter } from "./notification-privacy.js";
 import { OwnerSkillPrivacyAdapter } from "./owner-skill-privacy.js";
@@ -427,7 +428,8 @@ try {
                     process.env.KOSMORA_GOOGLE_CLIENT_ID,
                     process.env.KOSMORA_GOOGLE_CLIENT_SECRET,
                     `${config.webOrigin}/auth/google/callback`
-                  )
+                  ),
+                  ...(googleRegionGateFromEnv() ? { googleRegion: googleRegionGateFromEnv()! } : {})
                 }
               : {}),
             ...(process.env.KOSMORA_SENDMAIL_PATH && process.env.KOSMORA_EMAIL_FROM

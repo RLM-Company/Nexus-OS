@@ -7,6 +7,7 @@ import {
   type OAuthTransaction
 } from "./google-identity.js";
 import { normalizedEmail, type RegistrationStore } from "./registration-store.js";
+import { googleButtonVisible, type GoogleRegionGate } from "./google-region.js";
 
 const SESSION_COOKIE = "__Host-kosmora-session";
 const OAUTH_COOKIE = "__Host-kosmora-oauth";
@@ -61,6 +62,8 @@ export interface RegistrationOptions {
   store: RegistrationStore;
   identity: IdentityStore;
   google?: GoogleIdentity;
+  /** When set, Google sign-up/link is refused for denied regions. */
+  googleRegion?: GoogleRegionGate;
   sendVerification?: (email: string, link: string) => Promise<void>;
   sendPasswordReset?: (email: string, link: string) => Promise<void>;
   sendEmailChange?: (email: string, link: string) => Promise<void>;
@@ -139,6 +142,9 @@ export function registerRegistrationRoutes(
     });
     return cookie(SESSION_COOKIE, issued.token, ttl / 1000);
   };
+  const googleAvailable = (request: FastifyRequest) =>
+    Boolean(options.google) &&
+    (!options.googleRegion || googleButtonVisible(options.googleRegion, request));
   const publicHeaders = {
     ...noStore,
     "content-security-policy":
@@ -168,16 +174,16 @@ export function registerRegistrationRoutes(
           request.query.error === "google"
             ? "Не удалось войти через Google. Попробуйте ещё раз."
             : "",
-          Boolean(options.google),
+          googleAvailable(request),
           Boolean(options.sendVerification)
         )
       )
   );
-  app.get("/register", async (_request, reply) =>
+  app.get("/register", async (request, reply) =>
     reply
       .headers(publicHeaders)
       .type("text/html")
-      .send(formPage("register", "", Boolean(options.google), Boolean(options.sendVerification)))
+      .send(formPage("register", "", googleAvailable(request), Boolean(options.sendVerification)))
   );
   app.get("/resend-verification", async (_request, reply) => {
     if (!options.sendVerification) return reply.code(404).send();

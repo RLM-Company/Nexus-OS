@@ -304,4 +304,64 @@ describe("registration and owner identity", () => {
       db.close();
     }
   });
+
+  it("hides the Google button only for Russia; VPN and other regions still see it", async () => {
+    const db = openDatabase(":memory:");
+    await runMigrations(db);
+    const identity = new IdentityStore(db.sqlite);
+    const google = new GoogleIdentity(
+      "client.apps.googleusercontent.com",
+      "fixture-secret",
+      `${origin}/auth/google/callback`
+    );
+    const app = buildApp({
+      config: loadServerConfig({ NODE_ENV: "test" }),
+      database: db,
+      identityStore: identity,
+      identityResolver: new BearerSessionIdentityResolver(identity),
+      registration: {
+        origin,
+        store: new RegistrationStore(db.sqlite),
+        identity,
+        google,
+        googleRegion: { header: "cf-ipcountry", denied: ["RU"] }
+      }
+    });
+    try {
+      const ru = await app.inject({
+        method: "GET",
+        url: "/register",
+        headers: { "cf-ipcountry": "RU" }
+      });
+      expect(ru.statusCode).toBe(200);
+      expect(ru.body).not.toContain("/auth/google");
+
+      for (const country of ["DE", "US", "NL"]) {
+        const other = await app.inject({
+          method: "GET",
+          url: "/register",
+          headers: { "cf-ipcountry": country }
+        });
+        expect(other.statusCode, country).toBe(200);
+        expect(other.body, country).toContain("/auth/google");
+      }
+
+      // VPN / no country header: button stays visible.
+      const unknown = await app.inject({ method: "GET", url: "/register" });
+      expect(unknown.body).toContain("/auth/google");
+
+      // Presentation gate does not block the actual OAuth flow, including
+      // for a user whose edge still reports Russia (already linked account).
+      const ruStart = await app.inject({
+        method: "GET",
+        url: "/auth/google",
+        headers: { "cf-ipcountry": "RU" }
+      });
+      expect(ruStart.statusCode).toBe(303);
+      expect(ruStart.headers.location).toContain("accounts.google.com");
+    } finally {
+      await app.close();
+      db.close();
+    }
+  });
 });
