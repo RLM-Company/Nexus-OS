@@ -114,10 +114,12 @@ export default function PersonalSettings() {
     const intended = profileSaveIntent(prefs ?? next, { ...payload, version: next.version });
     try {
       const commit = async (candidate: Preferences) => {
-        const { version, ...writable } = candidate;
+        const writable = Object.fromEntries(
+          Object.keys(payload).map((key) => [key, candidate[key as keyof Preferences]])
+        );
         return api<{ settings: Preferences }>("", {
           method: "PUT",
-          body: JSON.stringify({ expected_version: version, ...writable })
+          body: JSON.stringify({ expected_version: candidate.version, ...writable })
         });
       };
       try {
