@@ -429,10 +429,7 @@ try {
                     process.env.KOSMORA_GOOGLE_CLIENT_SECRET,
                     `${config.webOrigin}/auth/google/callback`
                   ),
-                  googleRegion: googleRegionGateFromEnv() ?? {
-                    header: "cf-ipcountry",
-                    denied: ["RU"]
-                  }
+                  ...(googleRegionGateFromEnv() ? { googleRegion: googleRegionGateFromEnv()! } : {})
                 }
               : {}),
             ...(process.env.KOSMORA_SENDMAIL_PATH && process.env.KOSMORA_EMAIL_FROM

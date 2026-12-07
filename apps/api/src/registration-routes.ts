@@ -7,7 +7,7 @@ import {
   type OAuthTransaction
 } from "./google-identity.js";
 import { normalizedEmail, type RegistrationStore } from "./registration-store.js";
-import { googleRegistrationAllowed, type GoogleRegionGate } from "./google-region.js";
+import { googleButtonVisible, type GoogleRegionGate } from "./google-region.js";
 
 const SESSION_COOKIE = "__Host-kosmora-session";
 const OAUTH_COOKIE = "__Host-kosmora-oauth";
@@ -144,7 +144,7 @@ export function registerRegistrationRoutes(
   };
   const googleAvailable = (request: FastifyRequest) =>
     Boolean(options.google) &&
-    (!options.googleRegion || googleRegistrationAllowed(options.googleRegion, request));
+    (!options.googleRegion || googleButtonVisible(options.googleRegion, request));
   const publicHeaders = {
     ...noStore,
     "content-security-policy":
@@ -171,11 +171,9 @@ export function registerRegistrationRoutes(
       .send(
         formPage(
           "login",
-          request.query.error === "region"
-            ? "Регистрация через Google недоступна для вашего региона. Используйте email."
-            : request.query.error === "google"
-              ? "Не удалось войти через Google. Попробуйте ещё раз."
-              : "",
+          request.query.error === "google"
+            ? "Не удалось войти через Google. Попробуйте ещё раз."
+            : "",
           googleAvailable(request),
           Boolean(options.sendVerification)
         )
@@ -418,8 +416,8 @@ export function registerRegistrationRoutes(
         );
     return redirect(reply, "/", session(ownerId, form.get("remember") === "on"));
   });
-  app.get("/auth/google", async (request, reply) => {
-    if (!options.google || !googleAvailable(request)) return reply.code(404).send();
+  app.get("/auth/google", async (_request, reply) => {
+    if (!options.google) return reply.code(404).send();
     const transaction = newOAuthTransaction();
     return redirect(
       reply,
@@ -428,7 +426,7 @@ export function registerRegistrationRoutes(
     );
   });
   app.get("/auth/google/link", async (request, reply) => {
-    if (!options.google || !googleAvailable(request)) return reply.code(404).send();
+    if (!options.google) return reply.code(404).send();
     const token = readCookie(request, SESSION_COOKIE);
     const current = token ? options.identity.resolveSession(token) : null;
     if (!current || current.actor_kind !== "owner") return redirect(reply, "/login");
@@ -442,10 +440,6 @@ export function registerRegistrationRoutes(
   app.get<{ Querystring: { code?: string; state?: string } }>(
     "/auth/google/callback",
     async (request, reply) => {
-      if (!googleAvailable(request)) {
-        reply.header("set-cookie", cookie(OAUTH_COOKIE, "", 0));
-        return redirect(reply, "/login?error=region", cookie(OAUTH_COOKIE, "", 0));
-      }
       if (!allowed(request)) return reply.code(429).header("retry-after", "900").send();
       reply.header("set-cookie", cookie(OAUTH_COOKIE, "", 0));
       try {
