@@ -11,6 +11,12 @@ import { ScheduledDispatches } from "./scheduled-dispatches";
 import { AutomationSettings } from "./automation-settings";
 import { LocalVaultSettings } from "./local-vault-settings";
 import { GoogleDriveSettings } from "./google-drive-settings";
+import {
+  classifyProfileSaveFailure,
+  retryProfilePayload,
+  SettingsHttpError,
+  shouldRetryProfileSave
+} from "./profile-save-conflict";
 
 type Gender = "masculine" | "feminine" | "neutral";
 type Preferences = {
@@ -58,7 +64,16 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
     ...options,
     headers: { "content-type": "application/json", ...options?.headers }
   });
-  if (!res.ok) throw new Error(`Ошибка HTTP ${res.status}`);
+  if (!res.ok) {
+    let message = `Ошибка HTTP ${res.status}`;
+    try {
+      const detail = (await res.json()) as { error?: string };
+      if (typeof detail.error === "string" && detail.error.trim()) message = detail.error;
+    } catch {
+      /* Non-JSON error still carries the HTTP status. */
+    }
+    throw new SettingsHttpError(res.status, message);
+  }
   return res.json() as Promise<T>;
 }
 export default function PersonalSettings() {
@@ -82,29 +97,64 @@ export default function PersonalSettings() {
   const save = async (next: Preferences) => {
     setBusy(true);
     setNotice("");
+    const payload = {
+      relay_enabled: next.relay_enabled,
+      response_language: next.response_language,
+      optimize_for: next.optimize_for,
+      preferred_provider: next.preferred_provider,
+      preferred_model: next.preferred_model,
+      chat_style: next.chat_style,
+      task_decomposition: next.task_decomposition,
+      max_total_tokens: next.max_total_tokens,
+      display_name: next.display_name,
+      user_gender: next.user_gender,
+      assistant_gender: next.assistant_gender
+    };
     try {
-      const r = await api<{ settings: Preferences }>("", {
-        method: "PUT",
-        body: JSON.stringify({
-          expected_version: next.version,
-          relay_enabled: next.relay_enabled,
-          response_language: next.response_language,
-          optimize_for: next.optimize_for,
-          preferred_provider: next.preferred_provider,
-          preferred_model: next.preferred_model,
-          chat_style: next.chat_style,
-          task_decomposition: next.task_decomposition,
-          max_total_tokens: next.max_total_tokens,
-          display_name: next.display_name,
-          user_gender: next.user_gender,
-          assistant_gender: next.assistant_gender
-        })
-      });
-      setPrefs(r.settings);
-      await reload();
-      setNotice("Настройки сохранены на сервере.");
-    } catch {
-      setNotice("Не удалось сохранить: обновите страницу и повторите.");
+      const commit = async (candidate: Preferences) =>
+        api<{ settings: Preferences }>("", {
+          method: "PUT",
+          body: JSON.stringify({ expected_version: candidate.version, ...payload })
+        });
+      try {
+        const r = await commit(next);
+        setPrefs(r.settings);
+        setProfileName(r.settings.display_name ?? "");
+        setNotice("Настройки сохранены на сервере.");
+      } catch (cause) {
+        if (!(cause instanceof SettingsHttpError) || cause.status !== 409) throw cause;
+        // Version moved elsewhere: reload authoritative state, then replay the
+        // same user intent exactly once against the fresh version.
+        const fresh = await api<{ settings: Preferences }>("");
+        const authoritative = fresh.settings;
+        setPrefs(authoritative);
+        const retry = retryProfilePayload(authoritative, payload);
+        const decision = classifyProfileSaveFailure(cause.status, cause.message);
+        if (!shouldRetryProfileSave(0, authoritative, payload)) {
+          setProfileName(authoritative.display_name ?? "");
+          setNotice(decision.notice);
+          return;
+        }
+        try {
+          const saved = await commit(retry);
+          setPrefs(saved.settings);
+          setProfileName(saved.settings.display_name ?? "");
+          setNotice("Настройки сохранены на сервере после обновления версии.");
+        } catch (retryCause) {
+          const info =
+            retryCause instanceof SettingsHttpError
+              ? classifyProfileSaveFailure(retryCause.status, retryCause.message)
+              : classifyProfileSaveFailure(0, "Не удалось сохранить после обновления версии.");
+          setProfileName(authoritative.display_name ?? "");
+          setNotice(info.notice);
+        }
+      }
+    } catch (cause) {
+      const info =
+        cause instanceof SettingsHttpError
+          ? classifyProfileSaveFailure(cause.status, cause.message)
+          : classifyProfileSaveFailure(0, "Не удалось сохранить: обновите страницу и повторите.");
+      setNotice(info.notice);
     } finally {
       setBusy(false);
     }
