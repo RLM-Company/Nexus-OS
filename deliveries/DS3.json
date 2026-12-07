@@ -1,16 +1,16 @@
-{
+﻿{
   "id": "DS3",
   "branch": "team/ds3-integrations-api-20261206",
   "base_sha": "90adb284a11a3930f2e5b9e7cef58971d04a36ba",
   "head_sha": "19b1a786657f03cc65da440ade3d25b927d6d060",
   "pr": "https://github.com/RLM-Company/Nexus-OS/pull/808",
-  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/47671349956/job/146151067308",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/47674400099/job/146468407603",
   "status": "partial",
   "scenarios_passed": 224,
   "scenarios_total": 224,
   "live_acceptance": false,
   "blockers": [
-    "No real Google Workspace account, Drive grant or OAuth client: grant → read → save → replay → revoke → denied access verified only with synthetic fixtures. Owner must provide a test account and explicit Drive material selection.",
+    "No real Google Workspace account, Drive grant or OAuth client: grant в†’ read в†’ save в†’ replay в†’ revoke в†’ denied access verified only with synthetic fixtures. Owner must provide a test account and explicit Drive material selection.",
     "No third-party MCP/HTTP service with a real protocol handshake: capabilities, timeout and error handling verified with local fixtures. Integrator must provide a test HTTPS service address and credentials.",
     "No external developer API client: two isolated clients, streaming, async result, cancel and revoked key verified with local tests. Owner must provide an external consumer and two scoped keys for live HTTP acceptance.",
     "CI for the exact head is green: Verify monorepo, Browser acceptance, Code sandbox isolation and identity-tests all success."
