@@ -61,7 +61,17 @@ export type AnswerReport = {
     line_start: number;
     line_end: number;
     content: string;
+    file_version?: string;
+    file_sha256?: string;
   }>;
+  /** Read-time check that the saved evidence still matches current sources. */
+  validity?: {
+    valid: boolean;
+    stale: boolean;
+    changed_file_ids: string[];
+    deleted_file_ids: string[];
+    excluded_file_ids: string[];
+  };
 };
 export function formatUnindexedPages(ranges: readonly [number, number][] | undefined) {
   return (

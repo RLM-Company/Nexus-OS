@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   RuntimeClock,
   MockProviderAdapter,
-  CLOCK_CONTEXT_RESERVATION
+  CLOCK_CONTEXT_RESERVATION,
+  TASK_COMPLETION_RESERVATION
 } from "@cosmora/model-gateway";
 import { loadServerConfig } from "@cosmora/config";
 import { IdentityStore, openDatabase, runMigrations } from "@cosmora/db";
@@ -86,7 +87,9 @@ it("refreshes trusted clock context on every dispatch and reserves its cost with
   for await (const event of runtime.gateway.stream(request)) {
     if (event.type === "route.selected")
       expect(event.route.estimated_input_tokens).toBe(
-        original.routing.estimated_input_tokens + CLOCK_CONTEXT_RESERVATION
+        original.routing.estimated_input_tokens +
+          CLOCK_CONTEXT_RESERVATION +
+          TASK_COMPLETION_RESERVATION
       );
   }
   wall += 5000;

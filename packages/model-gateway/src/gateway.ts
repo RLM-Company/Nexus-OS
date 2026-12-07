@@ -7,6 +7,7 @@ import {
 } from "./tool-transcript.js";
 import { ModelRouteError, type ModelRoute, type ModelRouter } from "./router.js";
 import type { RuntimeClock } from "./runtime-clock.js";
+import { TaskCompletionPolicy } from "./task-completion-policy.js";
 import {
   GatewayRunError,
   type ModelGatewayStreamEvent,
@@ -73,6 +74,7 @@ export class ModelGateway {
   readonly #now: () => number;
   readonly #sleep: (delayMs: number, signal?: AbortSignal) => Promise<void>;
   readonly #circuits = new Map<string, CircuitState>();
+  readonly #completionPolicy = new TaskCompletionPolicy();
 
   constructor(
     adapters: ModelProviderAdapter[],
@@ -108,9 +110,16 @@ export class ModelGateway {
     return this.#adapters.has(providerId);
   }
 
+  private prepare(request: ModelRequest): ModelRequest {
+    const clocked = this.runtimeClock?.contextualize(request) ?? request;
+    const prepared = this.#completionPolicy.contextualize(clocked);
+    this.runtimeClock?.inheritScope(clocked, prepared);
+    return prepared;
+  }
+
   /** Validate the primary registry route without dispatching or touching circuits. */
   assertRoute(request: ModelRequest): void {
-    request = this.runtimeClock?.contextualize(request) ?? request;
+    request = this.prepare(request);
     assertToolTranscript(request, request.routing.preferred_provider);
     const resolved = this.#resolveAttempt(request, request.routing.preferred_provider, 0, true);
     if (resolved instanceof GatewayRunError) throw resolved;
@@ -120,7 +129,7 @@ export class ModelGateway {
     request: ModelRequest,
     externalSignal?: AbortSignal
   ): AsyncGenerator<ModelGatewayStreamEvent> {
-    request = this.runtimeClock?.contextualize(request) ?? request;
+    request = this.prepare(request);
     const toolNames = assertToolTranscript(request, request.routing.preferred_provider);
     const previousToolIds = new Set(
       request.messages.flatMap((message) => message.tool_calls?.map((call) => call.id) ?? [])
@@ -147,7 +156,7 @@ export class ModelGateway {
         routeAttempt++
       ) {
         const route: ModelRouteAttempt = { ...resolved.route, attempt: attempt++ };
-        request = this.runtimeClock?.contextualize(request) ?? request;
+        request = this.prepare(request);
         yield { type: "route.selected", route };
 
         const circuitAccess = this.#acquireCircuit(circuitKey);

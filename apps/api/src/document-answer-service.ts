@@ -212,16 +212,21 @@ export class DocumentAnswerService {
     const rows = this.library
       .search(projectId, ownerId, libraryTerms(question), distinct)
       .filter((hit) => !excluded.has(hit.file_id));
-    const sources: AnswerSource[] = rankLibraryChunks(rows, question).map((hit, i) => ({
-      ref: `S${i + 1}`,
-      chunk_id: hit.chunk_id,
-      file_id: hit.file_id,
-      name: hit.name,
-      page: hit.page,
-      line_start: hit.line_start,
-      line_end: hit.line_end,
-      content: hit.content
-    }));
+    const fileMeta = new Map(existing.map((file) => [file.id, file]));
+    const sources: AnswerSource[] = rankLibraryChunks(rows, question).map((hit, i) => {
+      const meta = fileMeta.get(hit.file_id);
+      return {
+        ref: `S${i + 1}`,
+        chunk_id: hit.chunk_id,
+        file_id: hit.file_id,
+        name: hit.name,
+        page: hit.page,
+        line_start: hit.line_start,
+        line_end: hit.line_end,
+        content: hit.content,
+        ...(meta ? { file_version: meta.updated_at } : {})
+      };
+    });
     if (!sources.length) throw new DocumentAnswerError("INVALID_SOURCES");
     const run = this.store.create(projectId, ownerId, question.trim(), distinct, sources);
     void this.execute(run, currentExclusions); // Durable status; client polls; no re-dispatch on reload.

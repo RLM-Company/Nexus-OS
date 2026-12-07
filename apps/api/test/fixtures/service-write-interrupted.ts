@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { openDatabase } from "@cosmora/db";
 import type { Scope } from "../../src/integrations/oauth-store.js";
 import { ServiceAccountStore, ServiceGrantCipher } from "../../src/integrations/oauth-store.js";
@@ -7,6 +9,20 @@ import { ServiceWriteOperations } from "../../src/integrations/service-write-ope
 const [path, ownerId, projectId, id, version] = process.argv.slice(2);
 if (!path || !ownerId || !projectId || !id || !version) throw Error("Missing test arguments");
 const db = openDatabase(path);
+// The forked process opens the same journal without the API bootstrap. The
+// parent has already migrated it; only ensure the operation table exists when
+// this fixture is run against a bare file, without paying for a full migration
+// import inside the cold tsx startup budget.
+const operationsTable = db.sqlite
+  .prepare("SELECT 1 FROM sqlite_schema WHERE name='kosmora_service_write_operations'")
+  .get();
+if (!operationsTable) {
+  const migration = readFileSync(
+    join(process.cwd(), "../../packages/db/migrations/0088_service_write_operations.sql"),
+    "utf8"
+  );
+  db.sqlite.exec(migration);
+}
 const store = new ServiceAccountStore(
   db.sqlite,
   new ServiceGrantCipher(new Uint8Array(32).fill(9))

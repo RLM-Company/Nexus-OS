@@ -1,0 +1,43 @@
+{
+  "id": "OC1",
+  "branch": "team/oc1-core-work-20261206",
+  "head_sha": "56a8496097fe56469bd1aef3343967fe2d05656e",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/804",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/47618687077",
+  "status": "ready_for_integration",
+  "scenarios_passed": 11,
+  "scenarios_total": 11,
+  "live_acceptance": false,
+  "blockers": [
+    "Playwright/E2E full path (model + browser) not run: no live environment in this session",
+    "VPS activation deferred by owner protocol; production not deployed",
+    "account-settings.test.ts 'keeps the decomposition setting across reload' flakes only when run together with other heavy API tests; separate run 1/1 PASS, full file 11/11 PASS"
+  ],
+  "checks": {
+    "web_unit": {
+      "command": "pnpm --filter @cosmora/web exec vitest run src/app/personal-settings src/app/chat-work-handoff-retry.test.ts src/app/chat-task-plan.test.ts src/app/clarification-card-state.test.ts src/app/profile-onboarding-core.test.ts src/app/work-timeline-card.test.tsx src/app/task-runtime-evidence.test.ts",
+      "result": "8 files, 39 tests, all PASS"
+    },
+    "web_typecheck": {
+      "command": "pnpm --filter @cosmora/web exec tsc --noEmit",
+      "result": "PASS"
+    },
+    "api_manager_work": {
+      "command": "pnpm --filter @cosmora/api exec vitest run test/manager-work.test.ts",
+      "result": "97 tests PASS"
+    },
+    "api_account_settings": {
+      "command": "pnpm --filter @cosmora/api exec vitest run test/account-settings.test.ts",
+      "result": "11 tests PASS"
+    },
+    "api_isolated_failure": {
+      "command": "pnpm --filter @cosmora/api exec vitest run test/account-settings.test.ts -t 'keeps the decomposition setting'",
+      "result": "1 test PASS"
+    }
+  },
+  "commits": [
+    "492e795a fix(oc1): recover profile settings from a version conflict on save",
+    "b0544558 fix(oc1): recover chat→work handoff after a lost response",
+    "56a84960 docs(oc1): add delivery matrix and scenario results"
+  ]
+}

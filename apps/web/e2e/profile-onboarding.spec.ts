@@ -28,6 +28,39 @@ const fresh = (): Settings => ({
   assistant_gender: "neutral"
 });
 
+test("profile conflict preserves another session's unrelated setting", async ({ page }) => {
+  let current = { ...fresh(), display_name: "Первое имя" };
+  const writes: Array<Record<string, unknown>> = [];
+  await page.route("**/api/v1/personal-settings", async (route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      writes.push(body);
+      if (writes.length === 1) {
+        current = { ...current, version: 1, user_gender: "feminine" };
+        await route.fulfill({ status: 409, json: { error: "VERSION_CONFLICT" } });
+        return;
+      }
+      current = { ...current, display_name: String(body.display_name), version: 2 };
+    }
+    await route.fulfill({ json: { settings: current, available_models: [] } });
+  });
+  await page.goto("/personal-settings");
+  const name = page.getByLabel("Ваше имя", { exact: true });
+  await expect(name).toHaveValue("Первое имя");
+  await name.fill("Новое имя");
+  await name.press("Tab");
+  await expect(
+    page.getByText("Настройки сохранены на сервере после обновления версии.", { exact: true })
+  ).toBeVisible();
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toMatchObject({
+    expected_version: 1,
+    display_name: "Новое имя",
+    user_gender: "feminine"
+  });
+  expect(current.user_gender).toBe("feminine");
+});
+
 /** Изолируем настройки в браузере, чтобы тест не зависел от общей БД фикстурного сервера. */
 async function settingsFixture(page: Page) {
   let current = fresh();
