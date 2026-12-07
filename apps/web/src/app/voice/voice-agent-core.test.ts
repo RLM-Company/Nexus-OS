@@ -48,6 +48,50 @@ describe("voice agent state machine", () => {
     // Late speak_finished from the cancelled turn leaves the machine unchanged.
     expect(applyVoiceAgentEvent(stopped, { type: "speak_finished" })).toBe(stopped);
   });
+
+  it("blocks input on link loss, resumes only safe states and drops late callbacks", () => {
+    let state = applyVoiceAgentEvent(createVoiceAgent(), { type: "mic_granted" });
+    state = applyVoiceAgentEvent(state, { type: "speech_started" });
+    const before = state.turn;
+    state = applyVoiceAgentEvent(state, { type: "link_lost", reason: "SERVER_UNREACHABLE" });
+    expect(state.state).toBe("link_lost");
+    expect(state.mic_error).toBe("SERVER_UNREACHABLE");
+    expect(state.turn).toBe(before + 1);
+    expect(state.link_lost_from).toBe("listening");
+    // A late transcript from the broken link cannot move the machine forward.
+    expect(() =>
+      applyVoiceAgentEvent(state, { type: "speech_ended", transcript: "поставь задачу" })
+    ).toThrow(VoiceAgentError);
+    expect(() => applyVoiceAgentEvent(state, { type: "speech_started" })).toThrow(VoiceAgentError);
+
+    // Reconnect restores a safe state, clears the error and keeps the turn.
+    state = applyVoiceAgentEvent(state, { type: "link_restored" });
+    expect(state).toMatchObject({ state: "idle", mic_error: null, link_lost_from: null });
+    expect(state.turn).toBe(before + 1);
+    state = applyVoiceAgentEvent(state, { type: "speech_started" });
+    expect(state.state).toBe("listening");
+  });
+
+  it("does not auto-resume unfinished work after reconnect", () => {
+    let state = applyVoiceAgentEvent(createVoiceAgent(), { type: "mic_granted" });
+    state = applyVoiceAgentEvent(state, { type: "speech_started" });
+    state = applyVoiceAgentEvent(state, {
+      type: "speech_ended",
+      transcript: "поставь задачу сверить доставку"
+    });
+    state = applyVoiceAgentEvent(state, { type: "task_started" });
+    expect(state.state).toBe("executing");
+    const turnBeforeLoss = state.turn;
+    state = applyVoiceAgentEvent(state, { type: "link_lost", reason: "DEVICE_DISCONNECTED" });
+    expect(state.link_lost_from).toBe("executing");
+    state = applyVoiceAgentEvent(state, { type: "link_restored" });
+    // Still link_lost: reconnect is not a continuation permission for a paid task.
+    expect(state.state).toBe("link_lost");
+    expect(state.mic_error).toBeNull();
+    state = applyVoiceAgentEvent(state, { type: "stop" });
+    expect(state.state).toBe("idle");
+    expect(state.turn).toBeGreaterThan(turnBeforeLoss + 1);
+  });
 });
 
 describe("local voice intents", () => {

@@ -11,6 +11,11 @@ import {
 } from "./browser-recognition";
 import { playBrowserSpeech, stopBrowserSpeech, stopVoicePlayback } from "./browser-playback";
 import { recognizeVoiceIntent } from "./voice-intents-core";
+import {
+  applyVoiceAgentEvent,
+  createVoiceAgent,
+  type VoiceAgentSnapshot
+} from "./voice-agent-core";
 import { MeetingPanel } from "./meeting-panel";
 import { terminalVoiceWork, useVoiceWork } from "./voice-work";
 import styles from "./voice-assistant.module.css";
@@ -82,6 +87,10 @@ export function VoiceAssistant({
   const [text, setText] = useState("");
   const [notice, setNotice] = useState("");
   const [timing, setTiming] = useState<Timing>();
+  // Pure machine tracks link health; the UI's own generation guard already
+  // drops late send callbacks. A link loss blocks new input until restored.
+  const [machine, setMachine] = useState<VoiceAgentSnapshot>(createVoiceAgent);
+  const linkLost = machine.state === "link_lost";
 
   function releaseRecording() {
     const current = recognition.current;
@@ -267,6 +276,10 @@ export function VoiceAssistant({
   function handlePhrase(content: string, timestamps: Timing) {
     setText(content);
     setTiming(timestamps);
+    if (linkLost) {
+      setNotice("Связь потеряна. Фраза не отправлена. Дождитесь восстановления.");
+      return;
+    }
     const recognized = recognizeVoiceIntent(content);
     if (recognized.matched) {
       const { kind, payload } = recognized.intent;
@@ -336,7 +349,11 @@ export function VoiceAssistant({
       pending.current = false;
       setWaiting(false);
       setCall((current) => (current === "active" ? "muted" : current));
-      setNotice("Не удалось отправить фразу. Проверьте историю перед повтором.");
+      // A failed send is a link loss: no replay, new observation required.
+      setMachine((current) =>
+        applyVoiceAgentEvent(current, { type: "link_lost", reason: "SEND_FAILED" })
+      );
+      setNotice("Не удалось отправить фразу. Связь потеряна; повтор не выполняется.");
     });
   }
 
@@ -618,7 +635,18 @@ export function VoiceAssistant({
             Остановить
           </button>
         )}
-        {call === "idle" && !listening && (
+        {call === "idle" && linkLost && (
+          <button
+            type="button"
+            onClick={() => {
+              setMachine((current) => applyVoiceAgentEvent(current, { type: "link_restored" }));
+              setNotice("Связь восстановлена. Проверьте результат в чате перед повтором.");
+            }}
+          >
+            Восстановить связь
+          </button>
+        )}
+        {call === "idle" && !listening && !linkLost && (
           <button
             type="button"
             disabled={!available || busy || waiting || confirming}
