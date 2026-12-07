@@ -35,6 +35,7 @@ function validDraft(value: unknown): value is LocalCodeDraft {
       !SAFE_PATH.test(item.path) ||
       item.path.split("/").some((part) => part === ".." || part === "." || part === "") ||
       typeof item.content !== "string" ||
+      (item.before !== null && typeof item.before !== "string") ||
       typeof item.selected !== "boolean"
     )
       return false;
@@ -45,15 +46,13 @@ function validDraft(value: unknown): value is LocalCodeDraft {
 }
 
 /** Read all persisted drafts defensively: one bad entry never blocks the rest. */
-export function readSessionDrafts(
-  storage: Pick<Storage, "getItem"> = localStorage
-): Map<string, LocalCodeDraft> {
+export function readSessionDrafts(storage?: Pick<Storage, "getItem">): Map<string, LocalCodeDraft> {
   const result = new Map<string, LocalCodeDraft>();
   try {
-    const raw = storage.getItem(KEY);
+    const raw = (storage ?? globalThis.localStorage).getItem(KEY);
     if (!raw) return result;
     const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed)) return result;
+    if (!isRecord(parsed) || parsed.version !== 1) return result;
     const entries = parsed.entries;
     if (!Array.isArray(entries) || entries.length > MAX_DRAFTS) return result;
     for (const entry of entries) {
@@ -69,17 +68,18 @@ export function readSessionDrafts(
 /** Persist a bounded snapshot. Never throws: an editor draft is helpful, not required. */
 export function writeSessionDrafts(
   drafts: Map<string, LocalCodeDraft>,
-  storage: Pick<Storage, "setItem" | "removeItem"> = localStorage
+  storage?: Pick<Storage, "setItem" | "removeItem">
 ): void {
   try {
+    const target = storage ?? globalThis.localStorage;
     const entries = [...drafts.entries()]
       .slice(0, MAX_DRAFTS)
       .map(([key, draft]) => ({ key, draft }));
     if (!entries.length) {
-      storage.removeItem(KEY);
+      target.removeItem(KEY);
       return;
     }
-    storage.setItem(KEY, JSON.stringify({ version: 1, entries }));
+    target.setItem(KEY, JSON.stringify({ version: 1, entries }));
   } catch {
     /* Quota-exceeded or disabled storage: in-memory drafts remain active. */
   }

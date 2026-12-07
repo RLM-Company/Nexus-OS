@@ -41,6 +41,12 @@ export class RuntimeClock {
     this.scopes.set(request, scope);
     return request;
   }
+  /** Preserve a trusted stopwatch when another gateway policy copies a request. */
+  inheritScope(source: ModelRequest, target: ModelRequest): void {
+    const scope = this.scopes.get(source);
+    if (!scope) throw Error("CLOCK_FOREIGN_STOPWATCH");
+    this.scopes.set(target, scope);
+  }
   snapshot(scope?: RuntimeStopwatch, timeZone = this.timeZone) {
     const zone = validTimeZone(timeZone),
       epoch = this.wallNow();

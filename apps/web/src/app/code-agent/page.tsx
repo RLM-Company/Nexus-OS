@@ -295,8 +295,11 @@ export default function CodeAgentPage() {
   const [patchTextDirty, updatePatchTextDirty] = useState(false);
   const editorDirty = useRef({ files: false, patch: false });
   const sessionDrafts = useRef<Map<string, LocalCodeDraft>>(new Map());
-  if (typeof window !== "undefined" && sessionDrafts.current.size === 0)
+  const draftsLoaded = useRef(false);
+  if (typeof window !== "undefined" && !draftsLoaded.current) {
     sessionDrafts.current = readSessionDrafts();
+    draftsLoaded.current = true;
+  }
   const draftBasis = useRef<Pick<LocalCodeDraft, "identity" | "reviewHash"> | null>(null);
   const [restoredDiff, setRestoredDiff] = useState<string>();
   const patchDraft = useRef<string | null>(null);

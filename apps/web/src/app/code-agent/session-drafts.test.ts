@@ -20,6 +20,23 @@ const draft = (overrides: Partial<LocalCodeDraft> = {}): LocalCodeDraft => ({
 });
 
 describe("Koscode session drafts across reload", () => {
+  it("survives a browser security error while acquiring localStorage itself", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("SecurityError");
+      }
+    });
+    try {
+      expect(readSessionDrafts().size).toBe(0);
+      expect(() => writeSessionDrafts(new Map([["p:r", draft()]]))).not.toThrow();
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
+      else Reflect.deleteProperty(globalThis, "localStorage");
+    }
+  });
+
   it("round-trips a bound draft", () => {
     const storage = memory();
     const drafts = new Map([["project-1:run-1", draft()]]);
