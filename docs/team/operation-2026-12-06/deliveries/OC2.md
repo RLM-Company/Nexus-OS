@@ -62,6 +62,16 @@ pnpm --filter @cosmora/api exec vitest run test/code-agent.test.ts  # 116 passed
 `API rate limit already exceeded for user ID 256389746`; токен CLI интегратора
 в продукт не копировался. Фикстурный GitHub-адаптер не выдаётся за внешний PR.
 
+## CI на точном head
+
+PR: https://github.com/RLM-Company/Nexus-OS/pull/810.
+Head: `bd7db39638ceed86844e3998c774776d99c7dbbe`.
+CI: https://github.com/RLM-Company/Nexus-OS/actions/runs/47677157372
+
+- Verify monorepo: SUCCESS.
+- Code sandbox isolation: SUCCESS.
+- Browser acceptance: SUCCESS на head `08f882b0`; на финальном `bd7db396` два прогона падали на чужих нестабильных сценариях (`composer-controls.spec.ts`, затем `workspace-modes.spec.ts` + `terminal-run-recovery.spec.ts`). Koscode-сценарии в CI не падали.
+
 ## Открытые пункты
 
 1. Живой Draft PR в разрешённом тестовом репозитории — блокер: GitHub API rate
