@@ -130,11 +130,22 @@ export class RegistrationStore {
     return null;
   }
 
+  /** Legacy shape kept for existing account UI/tests; external methods are
+   * exposed separately so old consumers see the exact two-field object. */
   methods(ownerId: string): { email: boolean; google: boolean } | null {
     const row = this.db
       .prepare("SELECT password_hash,google_sub FROM auth_accounts WHERE owner_id=?")
       .get(ownerId) as Row | undefined;
     return row ? { email: Boolean(row.password_hash), google: Boolean(row.google_sub) } : null;
+  }
+
+  externalMethods(ownerId: string): { microsoft: boolean; telegram: boolean } | null {
+    const row = this.db
+      .prepare("SELECT microsoft_sub,telegram_id FROM auth_accounts WHERE owner_id=?")
+      .get(ownerId) as Row | undefined;
+    return row
+      ? { microsoft: Boolean(row.microsoft_sub), telegram: Boolean(row.telegram_id) }
+      : null;
   }
 
   requestEmailChange(
@@ -274,6 +285,65 @@ export class RegistrationStore {
       const result = this.db
         .prepare(
           "UPDATE auth_accounts SET google_sub=?,updated_at=? WHERE owner_id=? AND verified_at IS NOT NULL AND google_sub IS NULL"
+        )
+        .run(subject, new Date(this.now()).toISOString(), ownerId);
+      return result.changes === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  /** External identity providers (Microsoft/Telegram) follow the same rules as
+   * Google: a provider subject is authoritative, an email match never links
+   * silently, and registration requires a verified external identity. */
+  authenticateExternal(input: {
+    provider: "microsoft" | "telegram";
+    subject: string;
+    email?: string | null;
+  }): string | null {
+    const column = input.provider === "microsoft" ? "microsoft_sub" : "telegram_id";
+    // Telegram IDs are numeric; Microsoft `sub` is opaque. Bound both.
+    const subjectPattern =
+      input.provider === "telegram" ? /^[0-9]{1,20}$/u : /^[A-Za-z0-9_-]{1,255}$/u;
+    if (!subjectPattern.test(input.subject)) return null;
+    const normalized = input.email ? normalizedEmail(input.email) : null;
+    if (input.provider === "microsoft" && !normalized) return null;
+    const bySubject = this.db
+      .prepare(`SELECT owner_id FROM auth_accounts WHERE ${column}=?`)
+      .get(input.subject) as Row | undefined;
+    if (bySubject) return String(bySubject.owner_id);
+    if (normalized && this.db.prepare("SELECT 1 FROM auth_accounts WHERE email=?").get(normalized))
+      return null;
+    const ownerId = randomUUID();
+    const at = new Date(this.now()).toISOString();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO auth_accounts (owner_id,email,password_hash,${column},verified_at,created_at,updated_at) VALUES (?,?,NULL,?,?,?,?)`
+        )
+        .run(ownerId, normalized ?? `telegram:${input.subject}`, input.subject, at, at, at);
+      this.db
+        .prepare(
+          "INSERT INTO identity_actors (actor_id,owner_id,kind,status,created_at,updated_at) VALUES (?,?,'owner','active',?,?)"
+        )
+        .run(ownerId, ownerId, at, at);
+      this.db.exec("COMMIT");
+      return ownerId;
+    } catch (cause) {
+      this.db.exec("ROLLBACK");
+      throw cause;
+    }
+  }
+
+  linkExternal(ownerId: string, provider: "microsoft" | "telegram", subject: string): boolean {
+    const column = provider === "microsoft" ? "microsoft_sub" : "telegram_id";
+    const subjectPattern = provider === "telegram" ? /^[0-9]{1,20}$/u : /^[A-Za-z0-9_-]{1,255}$/u;
+    if (!subjectPattern.test(subject)) return false;
+    try {
+      const result = this.db
+        .prepare(
+          `UPDATE auth_accounts SET ${column}=?,updated_at=? WHERE owner_id=? AND verified_at IS NOT NULL AND ${column} IS NULL`
         )
         .run(subject, new Date(this.now()).toISOString(), ownerId);
       return result.changes === 1;

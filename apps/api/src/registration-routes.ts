@@ -6,10 +6,17 @@ import {
   type GoogleIdentity,
   type OAuthTransaction
 } from "./google-identity.js";
+import {
+  newMicrosoftTransaction,
+  type MicrosoftIdentity,
+  type MicrosoftTransaction
+} from "./microsoft-identity.js";
+import type { TelegramIdentity } from "./telegram-identity.js";
 import { normalizedEmail, type RegistrationStore } from "./registration-store.js";
 
 const SESSION_COOKIE = "__Host-kosmora-session";
 const OAUTH_COOKIE = "__Host-kosmora-oauth";
+const MS_OAUTH_COOKIE = "__Host-kosmora-ms-oauth";
 const SESSION_TTL = 8 * 60 * 60 * 1000;
 const REMEMBER_TTL = 30 * 24 * 60 * 60 * 1000;
 const COOKIE_OPTIONS = "Path=/; Secure; HttpOnly; SameSite=Lax";
@@ -20,7 +27,14 @@ const noStore = {
 };
 type Form = URLSearchParams;
 
-const formPage = (kind: "login" | "register", message = "", google = false, email = false) => {
+const formPage = (
+  kind: "login" | "register",
+  message = "",
+  google = false,
+  email = false,
+  microsoft = false,
+  telegram = false
+) => {
   const register = kind === "register";
   const heading = register ? "Регистрация в Kosmora" : "Вход в Kosmora";
   const action = register ? "/auth/register" : "/auth/login";
@@ -41,6 +55,8 @@ const formPage = (kind: "login" | "register", message = "", google = false, emai
       : "<p>Вход по email пока не настроен.</p>"
   }
   ${google ? '<a class="button" href="/auth/google">Продолжить с Google</a>' : ""}
+  ${microsoft ? '<a class="button" href="/auth/microsoft">Продолжить с Microsoft</a>' : ""}
+  ${telegram ? '<div id="telegram-login-widget"><p>Вход через Telegram доступен после настройки провайдера.</p></div>' : ""}
   <p class="hint">${register ? '<a href="/login">Уже есть аккаунт? Войти</a>' : '<a href="/register">Создать аккаунт</a>'}</p>
   ${register && email ? '<p><a href="/resend-verification">Не пришло письмо подтверждения?</a></p>' : ""}
   ${!register && email ? '<p><a href="/forgot-password">Забыли пароль?</a></p>' : ""}
@@ -61,6 +77,9 @@ export interface RegistrationOptions {
   store: RegistrationStore;
   identity: IdentityStore;
   google?: GoogleIdentity;
+  microsoft?: MicrosoftIdentity;
+  telegram?: TelegramIdentity;
+  telegramBotUsername?: string;
   sendVerification?: (email: string, link: string) => Promise<void>;
   sendPasswordReset?: (email: string, link: string) => Promise<void>;
   sendEmailChange?: (email: string, link: string) => Promise<void>;
@@ -169,7 +188,9 @@ export function registerRegistrationRoutes(
             ? "Не удалось войти через Google. Попробуйте ещё раз."
             : "",
           Boolean(options.google),
-          Boolean(options.sendVerification)
+          Boolean(options.sendVerification),
+          Boolean(options.microsoft),
+          Boolean(options.telegram)
         )
       )
   );
@@ -177,7 +198,16 @@ export function registerRegistrationRoutes(
     reply
       .headers(publicHeaders)
       .type("text/html")
-      .send(formPage("register", "", Boolean(options.google), Boolean(options.sendVerification)))
+      .send(
+        formPage(
+          "register",
+          "",
+          Boolean(options.google),
+          Boolean(options.sendVerification),
+          Boolean(options.microsoft),
+          Boolean(options.telegram)
+        )
+      )
   );
   app.get("/resend-verification", async (_request, reply) => {
     if (!options.sendVerification) return reply.code(404).send();
@@ -295,7 +325,9 @@ export function registerRegistrationRoutes(
             "login",
             "Если адрес доступен для регистрации, мы отправили ссылку подтверждения.",
             Boolean(options.google),
-            true
+            true,
+            Boolean(options.microsoft),
+            Boolean(options.telegram)
           )
         );
     } catch (cause) {
@@ -339,7 +371,9 @@ export function registerRegistrationRoutes(
           "login",
           "Если адрес ожидает подтверждения и пароль верен, мы отправили новую ссылку.",
           Boolean(options.google),
-          true
+          true,
+          Boolean(options.microsoft),
+          Boolean(options.telegram)
         )
       );
   });
@@ -373,7 +407,9 @@ export function registerRegistrationRoutes(
             "register",
             "Ссылка недействительна или срок её действия истёк.",
             Boolean(options.google),
-            Boolean(options.sendVerification)
+            Boolean(options.sendVerification),
+            Boolean(options.microsoft),
+            Boolean(options.telegram)
           )
         );
     return redirect(reply, "/", session(ownerId));
@@ -405,7 +441,9 @@ export function registerRegistrationRoutes(
             "login",
             "Не удалось войти. Проверьте данные и подтверждение адреса.",
             Boolean(options.google),
-            Boolean(options.sendVerification)
+            Boolean(options.sendVerification),
+            Boolean(options.microsoft),
+            Boolean(options.telegram)
           )
         );
     return redirect(reply, "/", session(ownerId, form.get("remember") === "on"));
@@ -429,6 +467,18 @@ export function registerRegistrationRoutes(
       reply,
       options.google.authorizationUrl(transaction),
       cookie(OAUTH_COOKIE, Buffer.from(JSON.stringify(transaction)).toString("base64url"), 600)
+    );
+  });
+  app.get("/auth/microsoft/link", async (request, reply) => {
+    if (!options.microsoft) return reply.code(404).send();
+    const token = readCookie(request, SESSION_COOKIE);
+    const current = token ? options.identity.resolveSession(token) : null;
+    if (!current || current.actor_kind !== "owner") return redirect(reply, "/login");
+    const transaction = { ...newMicrosoftTransaction(), ownerId: current.owner_id };
+    return redirect(
+      reply,
+      options.microsoft.authorizationUrl(transaction),
+      cookie(MS_OAUTH_COOKIE, Buffer.from(JSON.stringify(transaction)).toString("base64url"), 600)
     );
   });
   app.get<{ Querystring: { code?: string; state?: string } }>(
@@ -469,16 +519,89 @@ export function registerRegistrationRoutes(
       }
     }
   );
+  // Microsoft Entra ID: same PKCE/state/nonce contract as Google, with a
+  // separate cookie so the two transactions cannot be swapped.
+  app.get("/auth/microsoft", async (_request, reply) => {
+    if (!options.microsoft) return reply.code(404).send();
+    const transaction = newMicrosoftTransaction();
+    return redirect(
+      reply,
+      options.microsoft.authorizationUrl(transaction),
+      cookie(MS_OAUTH_COOKIE, Buffer.from(JSON.stringify(transaction)).toString("base64url"), 600)
+    );
+  });
+  app.get<{ Querystring: { code?: string; state?: string } }>(
+    "/auth/microsoft/callback",
+    async (request, reply) => {
+      if (!allowed(request)) return reply.code(429).header("retry-after", "900").send();
+      reply.header("set-cookie", cookie(MS_OAUTH_COOKIE, "", 0));
+      try {
+        const raw = readCookie(request, MS_OAUTH_COOKIE);
+        if (!raw || raw.length > 1000 || !options.microsoft) throw Error("OAUTH_STATE");
+        const transaction = JSON.parse(
+          Buffer.from(raw, "base64url").toString("utf8")
+        ) as MicrosoftTransaction & { ownerId?: string };
+        if (
+          !transaction.state ||
+          request.query.state !== transaction.state ||
+          !Number.isFinite(transaction.at) ||
+          Date.now() - transaction.at > 600_000
+        )
+          throw Error("OAUTH_STATE");
+        const profile = await options.microsoft.exchange(request.query.code ?? "", transaction);
+        if (transaction.ownerId) {
+          const token = readCookie(request, SESSION_COOKIE);
+          const current = token ? options.identity.resolveSession(token) : null;
+          if (
+            !current ||
+            current.owner_id !== transaction.ownerId ||
+            !options.store.linkExternal(current.owner_id, "microsoft", profile.subject)
+          )
+            throw Error("ACCOUNT_LINK_FAILED");
+          return redirect(reply, "/auth/account?linked=1", cookie(MS_OAUTH_COOKIE, "", 0));
+        }
+        const ownerId = options.store.authenticateExternal({
+          provider: "microsoft",
+          subject: profile.subject,
+          email: profile.email
+        });
+        if (!ownerId) throw Error("ACCOUNT_CONFLICT");
+        return redirect(reply, "/", [cookie(MS_OAUTH_COOKIE, "", 0), session(ownerId)]);
+      } catch {
+        return redirect(reply, "/login?error=microsoft", cookie(MS_OAUTH_COOKIE, "", 0));
+      }
+    }
+  );
+  // Telegram Login Widget: the signed payload arrives via POST from the
+  // widget's JS callback; no bot API call, no token in the browser.
+  app.post("/auth/telegram", async (request, reply) => {
+    if (!options.telegram) return reply.code(404).send();
+    if (!ownOrigin(request)) return reply.code(403).send();
+    if (!allowed(request)) return reply.code(429).header("retry-after", "900").send();
+    const body = request.body as Record<string, string>;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return reply.code(400).send();
+    const subject = options.telegram.verify(body);
+    if (!subject) return reply.code(401).send({ error: "TELEGRAM_VERIFICATION_FAILED" });
+    const ownerId = options.store.authenticateExternal({ provider: "telegram", subject });
+    if (!ownerId) return reply.code(409).send({ error: "ACCOUNT_CONFLICT" });
+    return reply.header("set-cookie", session(ownerId)).send({ ok: true });
+  });
   app.get("/auth/account", async (request, reply) => {
     const token = readCookie(request, SESSION_COOKIE);
     const current = token ? options.identity.resolveSession(token) : null;
     if (!current || current.actor_kind !== "owner") return redirect(reply, "/login");
     const methods = options.store.methods(current.owner_id);
     if (!methods) return reply.code(403).send();
+    const externalMethods = options.store.externalMethods(current.owner_id) ?? {
+      microsoft: false,
+      telegram: false
+    };
     return reply.headers(publicHeaders).type("text/html")
       .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Аккаунт Kosmora</title>
       <main><h1>Аккаунт Kosmora</h1><p>Ваши данные доступны только в этой учётной записи.</p>
       ${options.google && !methods.google ? '<a href="/auth/google/link">Привязать Google</a>' : ""}
+      ${options.microsoft && !externalMethods.microsoft ? '<a href="/auth/microsoft/link">Привязать Microsoft</a>' : ""}
+      ${options.telegram && !externalMethods.telegram ? "<p>Привязка Telegram доступна через кнопку входа Telegram.</p>" : ""}
       ${!methods.email ? '<form action="/auth/account/email" method="post"><label for="new-password">Добавить вход по email</label><input id="new-password" name="password" type="password" minlength="12" maxlength="512" required><button type="submit">Сохранить пароль</button></form>' : ""}
       ${methods.email ? '<form action="/auth/account/password" method="post"><h2>Сменить пароль</h2><label for="current-password">Текущий пароль</label><input id="current-password" name="current" type="password" autocomplete="current-password" required><label for="changed-password">Новый пароль</label><input id="changed-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><button type="submit">Сменить пароль и завершить старые сеансы</button></form>' : ""}
       ${methods.email && options.sendEmailChange ? '<form action="/auth/account/email-change/request" method="post"><h2>Сменить email</h2><label for="new-email">Новый email</label><input id="new-email" name="email" type="email" autocomplete="email" maxlength="254" required><label for="email-change-password">Текущий пароль</label><input id="email-change-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отправить подтверждение</button></form>' : ""}
