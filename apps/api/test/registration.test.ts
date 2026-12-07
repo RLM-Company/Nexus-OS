@@ -1,11 +1,12 @@
 import { loadServerConfig } from "@cosmora/config";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { IdentityStore, openDatabase, runMigrations } from "@cosmora/db";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { BearerSessionIdentityResolver } from "../src/identity.js";
 import { RegistrationStore } from "../src/registration-store.js";
 import { GoogleIdentity } from "../src/google-identity.js";
+import { AppleIdentity } from "../src/apple-identity.js";
 
 const origin = "https://kosmora.example";
 const form = (values: Record<string, string>) => new URLSearchParams(values).toString();
@@ -303,5 +304,134 @@ describe("registration and owner identity", () => {
       await app.close();
       db.close();
     }
+  });
+
+  it("completes the Apple form_post callback only with matching state and issues a session", async () => {
+    const db = openDatabase(":memory:");
+    await runMigrations(db);
+    const identity = new IdentityStore(db.sqlite);
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const key = { ...publicKey.export({ format: "jwk" }), kid: "apple-http-kid", use: "sig" };
+    const apple = new AppleIdentity("com.kosmora.app", `${origin}/auth/apple/callback`, (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/auth/keys")) return Promise.resolve(Response.json({ keys: [key] }));
+      throw Error("Unexpected remote endpoint");
+    });
+    const app = buildApp({
+      config: loadServerConfig({ NODE_ENV: "test" }),
+      database: db,
+      identityStore: identity,
+      identityResolver: new BearerSessionIdentityResolver(identity),
+      registration: { origin, store: new RegistrationStore(db.sqlite), identity, apple }
+    });
+    try {
+      const start = await app.inject({ method: "GET", url: "/auth/apple" });
+      expect(start.statusCode).toBe(303);
+      const destination = new URL(start.headers.location as string);
+      expect(destination.searchParams.get("response_mode")).toBe("form_post");
+      const oauthCookie = start.headers["set-cookie"] as string;
+      const encoded = oauthCookie.split(";", 1)[0]!.split("=")[1]!;
+      const nonce = (
+        JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as { nonce: string }
+      ).nonce;
+      const state = destination.searchParams.get("state")!;
+
+      const wrongState = await app.inject({
+        method: "POST",
+        url: "/auth/apple/callback",
+        headers: { cookie: oauthCookie, "content-type": "application/x-www-form-urlencoded" },
+        payload: form({ state: "wrong", id_token: "fixture" })
+      });
+      expect(wrongState.headers.location).toBe("/login?error=apple");
+
+      // Build a valid id_token from the transaction nonce captured above.
+      const header = Buffer.from(JSON.stringify({ alg: "RS256", kid: key.kid })).toString(
+        "base64url"
+      );
+      const payload = Buffer.from(
+        JSON.stringify({
+          iss: "https://appleid.apple.com",
+          aud: "com.kosmora.app",
+          sub: "apple-http-sub-001",
+          email: "apple-http@example.com",
+          email_verified: "true",
+          nonce: createHash("sha256").update(nonce).digest("base64url"),
+          iat: Math.floor(Date.now() / 1000),
+          exp: Math.floor(Date.now() / 1000) + 600
+        })
+      ).toString("base64url");
+      const signature = sign(
+        "RSA-SHA256",
+        Buffer.from(`${header}.${payload}`),
+        privateKey
+      ).toString("base64url");
+      const accepted = await app.inject({
+        method: "POST",
+        url: "/auth/apple/callback",
+        headers: { cookie: oauthCookie, "content-type": "application/x-www-form-urlencoded" },
+        payload: form({
+          state,
+          id_token: `${header}.${payload}.${signature}`,
+          user: JSON.stringify({ email: "apple-http@example.com" })
+        })
+      });
+      expect(accepted.statusCode).toBe(303);
+      expect(accepted.headers.location).toBe("/");
+      const sessionCookie = (accepted.headers["set-cookie"] as string[]).find((item) =>
+        item.startsWith("__Host-kosmora-session=")
+      );
+      expect(sessionCookie).toBeTruthy();
+      const verify = await app.inject({
+        method: "GET",
+        url: "/auth/verify",
+        headers: { cookie: sessionCookie! }
+      });
+      expect(verify.statusCode).toBe(204);
+    } finally {
+      await app.close();
+      db.close();
+    }
+  });
+});
+
+describe("Apple sign-in account binding", () => {
+  it("registers from a first Apple profile, reuses the subject on repeat sign-in, and never implicitly links an existing email", async () => {
+    const db = openDatabase(":memory:");
+    await runMigrations(db);
+    const registration = new RegistrationStore(db.sqlite);
+    try {
+      const owner = registration.authenticateApple("apple-owner@example.com", "apple-sub-001");
+      expect(owner).toBeTruthy();
+      expect(registration.methods(owner!)?.apple).toBe(true);
+      // Repeat sign-in carries no email; the stable subject still resolves.
+      expect(registration.authenticateApple(null, "apple-sub-001")).toBe(owner);
+      // Existing email with a different subject cannot be silently linked.
+      expect(registration.authenticateApple("apple-owner@example.com", "apple-sub-002")).toBeNull();
+      // Unknown subject without email cannot register.
+      expect(registration.authenticateApple(null, "apple-sub-003")).toBeNull();
+      // A password account cannot be taken over by an Apple profile with the same email.
+      const emailOwner = registration.requestEmailVerification(
+        "password@example.com",
+        "long-password-123"
+      );
+      expect(emailOwner).toBeTruthy();
+      expect(registration.authenticateApple("password@example.com", "apple-sub-004")).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("links Apple to an existing verified account and exposes both methods", async () => {
+    const db = openDatabase(":memory:");
+    await runMigrations(db);
+    const registration = new RegistrationStore(db.sqlite);
+    const token = registration.requestEmailVerification("link@example.com", "long-password-123")!;
+    const owner = registration.confirmEmail(token);
+    expect(owner).toBeTruthy();
+    expect(registration.linkApple(owner!, "apple-linked-sub")).toBe(true);
+    expect(registration.methods(owner!)).toMatchObject({ email: true, apple: true });
+    expect(registration.authenticateApple(null, "apple-linked-sub")).toBe(owner);
+    expect(registration.linkApple(owner!, "apple-other-sub")).toBe(false);
+    db.close();
   });
 });
