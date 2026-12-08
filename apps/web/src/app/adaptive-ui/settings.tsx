@@ -29,6 +29,7 @@ function ProfileEditor({initial}:{initial:AdaptiveProfile}){
       <label>Акцент<select value={draft.accent} onChange={event=>setDraft(p=>({...p,accent:event.target.value as AdaptiveProfile["accent"]}))}>{Object.entries(choices.accent).map(([v,label])=><option value={v} key={v}>{label}</option>)}</select></label>
       <label>Шрифт<select value={draft.font} onChange={event=>setDraft(p=>({...p,font:event.target.value as AdaptiveProfile["font"]}))}>{Object.entries(choices.font).map(([v,label])=><option value={v} key={v}>{label}</option>)}</select></label>
       <label>Плотность<select value={draft.density} onChange={event=>setDraft(p=>({...p,density:event.target.value as AdaptiveProfile["density"]}))}>{Object.entries(choices.density).map(([v,label])=><option value={v} key={v}>{label}</option>)}</select></label>
+      <label>Боковая панель<select value={draft.sidebar} onChange={event=>setDraft(p=>({...p,sidebar:event.target.value as AdaptiveProfile["sidebar"]}))}><option value="left">Слева</option><option value="right">Справа</option></select></label>
       <label>Скругление<select value={draft.radius} onChange={event=>setDraft(p=>({...p,radius:Number(event.target.value) as AdaptiveProfile["radius"]}))}>{[0,10,20].map(v=><option value={v} key={v}>{v} px</option>)}</select></label>
       <label><input type="checkbox" checked={draft.reducedMotion} onChange={event=>setDraft(p=>({...p,reducedMotion:event.target.checked}))}/>Уменьшить движение</label>
     </div>

@@ -21,17 +21,19 @@ export function AdaptiveUIProvider({children}:{children:ReactNode}){
   const [settings,setSettings]=useState<AdaptiveSettings|null>(null);
   const [error,setError]=useState<string|null>(null);
   const sequence=useRef(0);
+  const ownerScope=useRef<string|null>(null);
   const pathname=usePathname();
   const reload=useCallback(async()=>{
     const generation=++sequence.current;
     try{
       const response=await fetch("/api/v1/adaptive-ui",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(10000)});
       if(!response.ok)throw Error("Настройки интерфейса недоступны.");
-      const next=parseAdaptiveSettings(await response.json() as unknown);
-      if(!next)throw Error("Некорректная конфигурация интерфейса.");
-      if(sequence.current===generation){setSettings(next);setError(null);}
+      const envelope=await response.json() as {owner_scope?:unknown;settings?:unknown};
+      const next=parseAdaptiveSettings(envelope.settings);
+      if(!next||typeof envelope.owner_scope!=="string")throw Error("Некорректная конфигурация интерфейса.");
+      if(sequence.current===generation){ownerScope.current=envelope.owner_scope;setSettings(next);setError(null);}
     }catch(cause){
-      if(sequence.current===generation){setSettings(null);setError(cause instanceof Error?cause.message:"Ошибка загрузки.");}
+      if(sequence.current===generation){ownerScope.current=null;setSettings(null);setError(cause instanceof Error?cause.message:"Ошибка загрузки.");}
     }
   },[]);
   useEffect(()=>{
@@ -49,26 +51,28 @@ export function AdaptiveUIProvider({children}:{children:ReactNode}){
     root.dataset.adaptiveFont=profile.font;
     root.dataset.adaptiveDensity=profile.density;
     root.dataset.adaptiveRadius=String(profile.radius);
+    root.dataset.adaptiveSidebar=profile.sidebar;
     if(profile.reducedMotion)root.dataset.adaptiveMotion="reduced";
     else delete root.dataset.adaptiveMotion;
     return ()=>{
       delete root.dataset.adaptiveTheme;delete root.dataset.adaptiveAccent;delete root.dataset.adaptiveFont;
-      delete root.dataset.adaptiveDensity;delete root.dataset.adaptiveRadius;delete root.dataset.adaptiveMotion;
+      delete root.dataset.adaptiveDensity;delete root.dataset.adaptiveRadius;delete root.dataset.adaptiveSidebar;delete root.dataset.adaptiveMotion;
     };
   },[profile]);
   const save=useCallback(async(next:AdaptiveSettings,undo=false)=>{
-    if(!parseAdaptiveSettings(next))throw Error("Некорректная конфигурация.");
+    if(!ownerScope.current||!parseAdaptiveSettings(next))throw Error("Некорректная конфигурация.");
     const generation=++sequence.current;
     const response=await fetch("/api/v1/adaptive-ui"+(undo?"/undo":""),{
       method:undo?"POST":"PUT",headers:{"content-type":"application/json"},credentials:"same-origin",
-      body:JSON.stringify(next),signal:AbortSignal.timeout(15000)
+      body:JSON.stringify({owner_scope:ownerScope.current,settings:next}),signal:AbortSignal.timeout(15000)
     });
     if(!response.ok){
       if(response.status===409){await reload();throw Error("Версия изменилась или нет истории. Проверьте настройки и повторите.");}
       throw Error("Сервер не сохранил настройки.");
     }
-    const saved=parseAdaptiveSettings(await response.json() as unknown);
-    if(!saved)throw Error("Некорректный ответ сервера.");
+    const envelope=await response.json() as {owner_scope?:unknown;settings?:unknown};
+    const saved=parseAdaptiveSettings(envelope.settings);
+    if(!saved||envelope.owner_scope!==ownerScope.current)throw Error("Некорректный ответ сервера.");
     if(sequence.current===generation){setSettings(saved);setError(null);}
     else void reload();
     return saved;

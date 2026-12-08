@@ -88,7 +88,7 @@ export function SidebarResize({
         e.preventDefault();
       }}
       onPointerMove={(e) => {
-        if (start.current) onChange(start.current.width + e.clientX - start.current.x);
+        if (start.current) onChange(start.current.width + (e.clientX - start.current.x) * (document.documentElement.dataset.adaptiveSidebar === "right" && window.innerWidth > 860 ? -1 : 1));
       }}
       onPointerUp={(e) => {
         start.current = null;
@@ -112,7 +112,7 @@ export function SidebarResize({
             ? MIN
             : e.key === "End"
               ? MAX
-              : width + (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 32 : 8)
+              : width + (e.key === "ArrowRight" ? 1 : -1) * (document.documentElement.dataset.adaptiveSidebar === "right" && window.innerWidth > 860 ? -1 : 1) * (e.shiftKey ? 32 : 8)
         );
       }}
     />

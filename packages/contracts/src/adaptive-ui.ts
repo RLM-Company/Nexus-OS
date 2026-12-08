@@ -1,7 +1,7 @@
 /** Shared, data-only UI contract. No markup, CSS strings, executable code or URLs. */
 export type AdaptiveWidget = {
   id: string;
-  kind: "clock" | "calendar" | "notes" | "pong" | "counter" | "calculator" | "custom";
+  kind: "clock" | "calendar" | "notes" | "pong" | "counter" | "calculator" | "custom" | "tasks" | "github" | "usage";
   title: string;
   width: 1 | 2;
   text?: string;
@@ -9,6 +9,8 @@ export type AdaptiveWidget = {
   value?: number;
   fields?: { label: string; value: number }[];
   operation?: "sum" | "product" | "difference" | "ratio";
+  items?: { label: string; done: boolean }[];
+  display?: "bar";
 };
 export type AdaptiveProfile = {
   name: string;
@@ -17,22 +19,23 @@ export type AdaptiveProfile = {
   font: "system" | "serif" | "mono";
   density: "standard" | "compact" | "comfortable";
   radius: 0 | 10 | 20;
+  sidebar: "left" | "right";
   reducedMotion: boolean;
   widgets: AdaptiveWidget[];
 };
 export const defaultAdaptiveProfile = (): AdaptiveProfile => ({
   name: "Orbit", theme: "orbit", accent: "neutral", font: "system",
-  density: "standard", radius: 10, reducedMotion: false, widgets: []
+  density: "standard", radius: 10, sidebar: "left", reducedMotion: false, widgets: []
 });
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const keys = (v: Record<string,unknown>, allowed: string[]) => Object.keys(v).every(k => allowed.includes(k));
-const string = (v:unknown, max:number): v is string => typeof v === "string" && v.length <= max && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(v);
+const string = (v:unknown, max:number): v is string => typeof v === "string" && v.length <= max && !Array.from(v).some(ch=>{const code=ch.charCodeAt(0);return code<32&&![9,10,13].includes(code);});
 const number = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1_000_000;
 const member = <T extends string>(v: unknown, values: readonly T[]): v is T => typeof v === "string" && values.includes(v as T);
 export function parseAdaptiveWidget(v: unknown): AdaptiveWidget | null {
-  if (!object(v) || !keys(v,["id","kind","title","width","text","zone","value","fields","operation"]) ||
+  if (!object(v) || !keys(v,["id","kind","title","width","text","zone","value","fields","operation","items","display"]) ||
     !string(v.id,64) || !/^[a-zA-Z0-9_-]+$/.test(v.id) || !string(v.title,80) || !v.title.trim() ||
-    !member(v.kind,["clock","calendar","notes","pong","counter","calculator","custom"] as const) ||
+    !member(v.kind,["clock","calendar","notes","pong","counter","calculator","custom","tasks","github","usage"] as const) ||
     (v.width !== 1 && v.width !== 2)) return null;
   const w: AdaptiveWidget = {id:v.id,kind:v.kind,title:v.title,width:v.width};
   if (v.text !== undefined) {
@@ -62,21 +65,34 @@ export function parseAdaptiveWidget(v: unknown): AdaptiveWidget | null {
     if (["difference","ratio"].includes(v.operation) && w.fields.length !== 2) return null;
     w.operation=v.operation;
   }
+  if(v.items!==undefined){
+    if(v.kind!=="custom"||!Array.isArray(v.items)||v.items.length>20)return null;
+    const items:NonNullable<AdaptiveWidget["items"]>=[];
+    for(const item of v.items as unknown[]){
+      if(!object(item)||!keys(item,["label","done"])||!string(item.label,120)||!item.label.trim()||typeof item.done!=="boolean")return null;
+      items.push({label:item.label,done:item.done});
+    }
+    w.items=items;
+  }
+  if(v.display!==undefined){
+    if(v.kind!=="custom"||v.display!=="bar"||!w.fields||w.fields.some(f=>f.value<0))return null;
+    w.display=v.display;
+  }
   if (v.kind==="calculator" && (!w.fields || !w.operation)) return null;
   return w;
 }
 export function parseAdaptiveProfile(v:unknown): AdaptiveProfile | null {
-  if (!object(v) || !keys(v,["name","theme","accent","font","density","radius","reducedMotion","widgets"]) ||
+  if (!object(v) || !keys(v,["name","theme","accent","font","density","radius","sidebar","reducedMotion","widgets"]) ||
     !string(v.name,60) || !v.name.trim() ||
     !member(v.theme,["orbit","dark","warm"] as const) ||
     !member(v.accent,["neutral","blue","green","violet","orange"] as const) ||
     !member(v.font,["system","serif","mono"] as const) ||
     !member(v.density,["standard","compact","comfortable"] as const) ||
-    (v.radius!==0 && v.radius!==10 && v.radius!==20) || typeof v.reducedMotion!=="boolean" ||
+    (v.radius!==0 && v.radius!==10 && v.radius!==20) || !member(v.sidebar,["left","right"] as const) || typeof v.reducedMotion!=="boolean" ||
     !Array.isArray(v.widgets) || v.widgets.length>12) return null;
   const widgets: AdaptiveWidget[]=[];
   for(const raw of v.widgets as unknown[]) {const w=parseAdaptiveWidget(raw); if(!w || widgets.some(x=>x.id===w.id))return null;widgets.push(w);}
-  return {name:v.name,theme:v.theme,accent:v.accent,font:v.font,density:v.density,radius:v.radius,reducedMotion:v.reducedMotion,widgets};
+  return {name:v.name,theme:v.theme,accent:v.accent,font:v.font,density:v.density,radius:v.radius,sidebar:v.sidebar,reducedMotion:v.reducedMotion,widgets};
 }
 export type AdaptiveSettings = {version:number; active:string; profiles:AdaptiveProfile[]};
 export const defaultAdaptiveSettings = ():AdaptiveSettings => ({version:0,active:"Orbit",profiles:[defaultAdaptiveProfile()]});
@@ -88,7 +104,7 @@ export function parseAdaptiveSettings(v:unknown):AdaptiveSettings|null {
 }
 export type AdaptivePatch = Partial<Omit<AdaptiveProfile,"name"|"widgets">> & { add?: AdaptiveWidget[]; remove?: string[] };
 export function applyAdaptivePatch(profile:AdaptiveProfile, raw:unknown):AdaptiveProfile|null {
-  if(!object(raw)||!keys(raw,["theme","accent","font","density","radius","reducedMotion","add","remove"]))return null;
+  if(!object(raw)||!keys(raw,["theme","accent","font","density","radius","sidebar","reducedMotion","add","remove"]))return null;
   const {add,remove,...appearance}=raw;
   if(remove!==undefined&&(!Array.isArray(remove)||remove.length>12||!remove.every(x=>typeof x==="string"&&x.length<=64)))return null;
   if(add!==undefined&&(!Array.isArray(add)||add.length>12))return null;

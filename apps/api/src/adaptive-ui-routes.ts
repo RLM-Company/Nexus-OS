@@ -7,6 +7,7 @@ export class AdaptiveUIStore {
     return !this.sql.prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'").get(owner);
   }
   read(owner:string):AdaptiveSettings {
+    if(!this.writable(owner))throw Error("OWNER_DATA_FENCED");
     const row=this.sql.prepare("SELECT settings_json FROM adaptive_ui_profiles WHERE owner_id=?").get(owner) as {settings_json:string}|undefined;
     if(!row)return defaultAdaptiveSettings();
     const settings=parseAdaptiveSettings(JSON.parse(row.settings_json) as unknown);
@@ -35,12 +36,15 @@ export class AdaptiveUIStore {
 }
 export function registerAdaptiveUIRoutes(app:FastifyInstance,store:AdaptiveUIStore,identityFor:(request:FastifyRequest)=>IdentityContext):void{
   const path="/api/v1/adaptive-ui";
-  app.get(path,(request,reply)=>{reply.header("Cache-Control","private, no-store");return store.read(identityFor(request).owner_id);});
+  app.get(path,(request,reply)=>{reply.header("Cache-Control","private, no-store");const owner=identityFor(request).owner_id;try{return {owner_scope:owner,settings:store.read(owner)};}catch(error){if(error instanceof Error&&error.message==="OWNER_DATA_FENCED")return reply.code(423).send({error:error.message});throw error;}});
   const save=(undo:boolean)=> (request:FastifyRequest,reply:import("fastify").FastifyReply)=>{
     reply.header("Cache-Control","private, no-store");
     try{
-      const result=store.save(identityFor(request).owner_id,request.body,undo);
-      return result??reply.code(400).send({error:"INVALID_ADAPTIVE_UI"});
+      const owner=identityFor(request).owner_id;
+      const body=request.body as {owner_scope?:unknown;settings?:unknown}|null;
+      if(!body||body.owner_scope!==owner)return reply.code(409).send({error:"ADAPTIVE_UI_OWNER_CHANGED"});
+      const result=store.save(owner,body.settings,undo);
+      return result?{owner_scope:owner,settings:result}:reply.code(400).send({error:"INVALID_ADAPTIVE_UI"});
     }catch(error){
       if(error instanceof Error&&["ADAPTIVE_UI_CONFLICT","ADAPTIVE_UI_NO_HISTORY","OWNER_DATA_FENCED"].includes(error.message))
         return reply.code(error.message==="OWNER_DATA_FENCED"?423:409).send({error:error.message});

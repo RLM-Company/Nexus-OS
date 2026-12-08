@@ -15,8 +15,8 @@ export function AdaptiveProposal({raw}:{raw:string}){
   if(!ready)return <p>Предложение оформления будет доступно после завершения ответа.</p>;
   if(!candidate)return <p>Не удалось проверить предложение оформления. Текущий интерфейс не изменён.</p>;
   const next=candidate;
-  const changes=(["theme","accent","font","density","radius","reducedMotion"] as const).filter(key=>profile[key]!==next[key]);
-  const labels={theme:"Тема",accent:"Акцент",font:"Шрифт",density:"Плотность",radius:"Скругление",reducedMotion:"Уменьшение движения"};
+  const changes=(["theme","accent","font","density","radius","sidebar","reducedMotion"] as const).filter(key=>profile[key]!==next[key]);
+  const labels={theme:"Тема",accent:"Акцент",font:"Шрифт",density:"Плотность",radius:"Скругление",sidebar:"Боковая панель",reducedMotion:"Уменьшение движения"};
   const submit=async()=>{
     if(!settings||applied||busy)return;
     setBusy(true);setNotice("");
