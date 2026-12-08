@@ -1,0 +1,22 @@
+{
+  "id": "01",
+  "branch": "stars/01-organization-20261208",
+  "head_sha": "79ef319c92896146699bbe93824149ef6d95f75b",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/829",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/48052841887",
+  "status": "ready_for_integration",
+  "scenarios_passed": 5,
+  "scenarios_total": 5,
+  "live_acceptance": "integration-fixture only: Stars org snapshot API tests; no live PC/browser/Code owner run",
+  "blockers": [
+    "Live acceptance with real PC/browser/Code tools and an owner needs an assigned environment; personal memory transfer on agent replacement remains an owner decision"
+  ],
+  "evidence_levels": {
+    "local_unit": "core/db Stars hierarchy and org store tests",
+    "integration_fixture": "stars-org-config and stars-org-api tests (versioned snapshots, CAS changes, authorized manager, two isolated businesses)",
+    "real_tool": "not performed",
+    "live_provider": "not performed",
+    "owner_device": "not performed"
+  },
+  "notes": "JSON reconstructed from the executor's 01.md and merged code after integration PR #829; original JSON in the executor branch was empty/invalid."
+}

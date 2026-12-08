@@ -1,0 +1,22 @@
+{
+  "id": "09",
+  "branch": "stars/09-communications-20261208 (+ followup)",
+  "head_sha": "f83a6431f9106e2b7312ad2772ed475166acd133",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/823, https://github.com/RLM-Company/Nexus-OS/pull/828",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/48067362867",
+  "status": "ready_for_integration",
+  "scenarios_passed": 19,
+  "scenarios_total": 19,
+  "live_acceptance": "integration-fixture only: no real conference room, microphone or external messaging account",
+  "blockers": [
+    "Real audio conference, STT/TTS and external message delivery need owner-provided devices/accounts"
+  ],
+  "evidence_levels": {
+    "local_unit": "16 core tests (deliberation, delivery, routing, meeting-task safety)",
+    "integration_fixture": "3 API tests (persisted deliberation, reasoned change, idempotent follow-up)",
+    "real_tool": "not performed",
+    "live_provider": "not performed",
+    "owner_device": "not performed"
+  },
+  "notes": "Delivery reconstructed from merged code and tests after executor branches were squashed into main; no new code in this report."
+}
