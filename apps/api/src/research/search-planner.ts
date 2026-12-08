@@ -30,7 +30,7 @@ function terms(text: string): string[] {
   ];
 }
 
-function boundedQuery(text: string): string {
+export function normalizeSearchQuery(text: string): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= 240) return clean;
   const cut = clean.slice(0, 240);
@@ -42,11 +42,11 @@ function boundedQuery(text: string): string {
  * pages are untrusted and may influence coverage scores, never inject query terms.
  * Coverage is lexical, not a proof of factual completeness.
  */
-export function nextResearchQuery(run: Pick<ResearchRun, "question" | "search_queries" | "sources">):
-  | string
-  | undefined {
+export function nextResearchQuery(
+  run: Pick<ResearchRun, "question" | "search_queries" | "sources">
+): string | undefined {
   const attempted = new Set((run.search_queries ?? []).map((query) => query.toLowerCase()));
-  const first = boundedQuery(run.question);
+  const first = normalizeSearchQuery(run.question);
   if (!attempted.has(first.toLowerCase())) return first || undefined;
 
   const words = terms(run.question).slice(0, 30);
@@ -55,16 +55,16 @@ export function nextResearchQuery(run: Pick<ResearchRun, "question" | "search_qu
     .flatMap((source) => source.passages)
     .join(" ")
     .toLowerCase();
-  const missing = words.filter((word) => !evidence.includes(word));
+  const missing = words.filter((word) => word !== words[0] && !evidence.includes(word));
   const anchor = words[0] ?? "";
   const variants = [
     ...missing.map((word) => [anchor, word].filter(Boolean).join(" ")),
-    ...run.question.split(/[?!;,\n]+/u).map(boundedQuery),
+    ...run.question.split(/[?!;,\n]+/u).map(normalizeSearchQuery),
     ...words.slice(1).map((word) => [anchor, word].join(" ")),
     words.join(" ")
   ];
   for (const variant of variants) {
-    const query = boundedQuery(variant);
+    const query = normalizeSearchQuery(variant);
     if (query.length >= 3 && !attempted.has(query.toLowerCase())) return query;
   }
 }
