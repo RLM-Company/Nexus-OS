@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import "./globals.css";
 import "./targeted-chat.css";
 import "./ui/interface-system.css";
+import "./adaptive-ui/adaptive.css";
+import { AdaptiveUIProvider } from "./adaptive-ui/provider";
 
 export const metadata: Metadata = {
   title: "Kosmora OS",
@@ -31,7 +33,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="ru" data-design="orbit" data-scroll-behavior="smooth">
-      <body>{children}</body>
+      <body><AdaptiveUIProvider>{children}</AdaptiveUIProvider></body>
     </html>
   );
 }
