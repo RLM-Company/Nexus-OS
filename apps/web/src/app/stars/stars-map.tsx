@@ -96,10 +96,16 @@ export function StarsMap({
           </button>
         ))}
       </div>
-      {agents.length > 0 && !matches.length && <p>По этому запросу участников нет.</p>}
+      {agents.length > 0 && !matches.length && (
+        <p>По этому запросу участников нет.</p>
+      )}
       {matches.length > STARS_MAP_PAGE_SIZE && (
         <nav aria-label="Страницы карты" className={styles.mapPages}>
-          <button type="button" disabled={page === 0} onClick={() => setOffset(page - 1)}>
+          <button
+            type="button"
+            disabled={page === 0}
+            onClick={() => setOffset(page - 1)}
+          >
             Назад
           </button>
           <span>
@@ -121,9 +127,9 @@ export function StarsMap({
           {!!dependencies[current.id]?.length && (
             <p>
               Зависимости ·{" "}
-              {dependencies[current.id]!.map(
-                (id) => agents.find((agent) => agent.id === id)?.title ?? id
-              ).join(", ")}
+              {dependencies[current.id]!
+                .map((id) => agents.find((agent) => agent.id === id)?.title ?? id)
+                .join(", ")}
             </p>
           )}
           {children}

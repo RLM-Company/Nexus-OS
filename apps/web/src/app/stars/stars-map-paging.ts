@@ -23,7 +23,13 @@ export function starsMapPage({
     selectedIndex < 0
       ? 0
       : Math.min(Math.floor(selectedIndex / STARS_MAP_PAGE_SIZE), pages - 1);
-  const page = offset === null ? selectedPage : Math.min(Math.max(offset, 0), pages - 1);
+  const page =
+    offset === null ? selectedPage : Math.min(Math.max(offset, 0), pages - 1);
   const first = page * STARS_MAP_PAGE_SIZE;
-  return { first, last: Math.min(first + STARS_MAP_PAGE_SIZE, count), page, pages };
+  return {
+    first,
+    last: Math.min(first + STARS_MAP_PAGE_SIZE, count),
+    page,
+    pages
+  };
 }
