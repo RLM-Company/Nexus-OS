@@ -17,6 +17,7 @@ import { assessTaskComplexity, chooseGreeting, type TaskComplexity } from "./cha
 import { SidebarResize, useSidebarWidth, useSidebarCollapse } from "./sidebar-resize";
 import { InstallApp } from "./install-app";
 import { ChatResponse } from "./chat-response";
+import { ChatWorkHandoff } from "./chat-work-handoff";
 import { VoiceComposer } from "./voice/voice-composer";
 import { CompactVoicePlayback } from "./voice/voice-playback";
 import { VoiceAssistant } from "./voice/voice-assistant";
@@ -69,7 +70,6 @@ import { ProjectContextPanel } from "./project-context-panel";
 import { ProjectContextPreview } from "./project-context-preview";
 import { ManagerWorkPanel } from "./manager-work-panel";
 import { ChatWorkProgress } from "./chat-work-progress";
-import { ChatWorkHandoff } from "./chat-work-handoff";
 import { canStartSupplierWork, SupplierWorkHandoff } from "./supplier-work-handoff";
 import { purgeLegacySupplierHandoffs } from "./supplier-office-draft";
 import { useExecutionGate } from "./use-execution-gate";
@@ -3605,6 +3605,28 @@ export default function Home() {
                       streaming={message.status === "streaming"}
                       actions={
                         <>
+                          {chatMode === "work" &&
+                            activeLocalChatId &&
+                            !activeLocalChat?.confidential &&
+                            message.role === "user" &&
+                            message.status === "completed" && (
+                              <details className="user-message-menu">
+                                <summary
+                                  aria-label="Дополнительные действия с сообщением"
+                                  title="Дополнительные действия"
+                                >
+                                  <WorkspaceIcon name="more" />
+                                </summary>
+                                <div className="user-message-menu-panel">
+                                  <ChatWorkHandoff
+                                    key={`${draftOwnerScope}:${message.id}`}
+                                    chatId={activeLocalChatId}
+                                    messageId={message.id}
+                                    disabled={loading || executionGate !== "clear"}
+                                  />
+                                </div>
+                              </details>
+                            )}
                           {message.role === "assistant" && message.status === "completed" && (
                             <CompactVoicePlayback text={message.content} />
                           )}
@@ -3663,6 +3685,7 @@ export default function Home() {
                         </details>
                       )}
                     {chatMode === "kosmora" &&
+                      message.role === "assistant" &&
                       message.status === "completed" &&
                       message.content.trim() && (
                         <button
@@ -3675,18 +3698,6 @@ export default function Home() {
                         </button>
                       )}
                     <ChatMessageAttachments files={message.attachments ?? []} />
-                    {chatMode === "work" &&
-                      activeLocalChatId &&
-                      !activeLocalChat?.confidential &&
-                      message.role === "user" &&
-                      message.status === "completed" && (
-                        <ChatWorkHandoff
-                          key={`${draftOwnerScope}:${message.id}`}
-                          chatId={activeLocalChatId}
-                          messageId={message.id}
-                          disabled={loading || executionGate !== "clear"}
-                        />
-                      )}
                     {chatMode === "kosmora" &&
                       activeLocalChatId &&
                       message.role === "user" &&
