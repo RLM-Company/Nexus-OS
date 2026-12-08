@@ -85,3 +85,12 @@ describe("declarative visual replies", () => {
     ).toBeNull();
   });
 });
+
+it("bounds map coordinates and composed interactive dashboards", () => {
+  const map = {type: "map", title: "Map", points: [{label: "A", latitude: 50, longitude: 10}]};
+  expect(parse(map)).toEqual(map);
+  expect(parse({...map, points: [{label: "A", latitude: 91, longitude: 10}]})).toBeNull();
+  const dashboard = {type: "dashboard", title: "Dashboard", blocks: [map, {type: "simulation", title: "Wave", preset: "wave"}]};
+  expect(parse(dashboard)).toEqual(dashboard);
+  expect(parse({...dashboard, blocks: [dashboard]})).toBeNull();
+});

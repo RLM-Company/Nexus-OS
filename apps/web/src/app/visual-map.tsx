@@ -46,7 +46,7 @@ export function LiveVisualMap({ view }: { view: View }) {
   const showAll = () => setCenter(fitMap(route ? [...view.points, ...route.points.filter((_, i) => i % Math.max(1, Math.ceil(route.points.length / 80)) === 0)] : view.points));
 
   function pointerDown(event: PointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || (event.target as Element).closest("button")) return;
+    if (event.button !== 0 || (event.target as Element).closest("button, a")) return;
     drag.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
