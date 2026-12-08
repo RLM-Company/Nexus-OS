@@ -694,9 +694,10 @@ export default function Home() {
     pins.projects
   );
   const localChatMessages = activeLocalChat?.messages ?? EMPTY_LOCAL_CHAT_MESSAGES;
-  const queuedChatMessages = localChatMessages.filter(
+  const queueMessages = activeProject ? messages : localChatMessages;
+  const queuedChatMessages = queueMessages.filter(
     message => message.role === "user" && message.run_id && message.run_id !== activeRunId &&
-      !localChatMessages.some(candidate => candidate.run_id === message.run_id && candidate.role === "assistant")
+      !queueMessages.some(candidate => candidate.run_id === message.run_id && candidate.role === "assistant")
   );
   const projectProposal = activeLocalChat?.projectProposal ?? null;
   const composerDraftKey = pendingProjectId
@@ -2082,7 +2083,7 @@ export default function Home() {
     event?.preventDefault();
     const recoverableDraft = searchMessage ?? voiceContent ?? latestDraftRef.current.text;
     const content = recoverableDraft.trim();
-    const queueing = sending && Boolean(activeLocalChatId) && !activeProject && searchMessage === undefined && voiceContent === undefined;
+    const queueing = sending && Boolean(activeLocalChatId || activeProject) && searchMessage === undefined && voiceContent === undefined;
     if (
       !content ||
       (searchMessage !== undefined && (activeProject || !activeLocalChatId)) ||
@@ -2282,15 +2283,17 @@ export default function Home() {
 
       const epoch = viewEpochRef.current;
 
-      setSending(true);
-      selectProjectView("chat");
-      setRunPhase("queued");
+      if (!queueing) {
+        setSending(true);
+        selectProjectView("chat");
+        setRunPhase("queued");
+        setLastCompletedRoute(null);
+      }
       setError(null);
-      setLastCompletedRoute(null);
       try {
         const accepted = await postChatMessage<AcceptedResponse>(
           `/api/v1/projects/${encodeURIComponent(activeProject.id)}/messages`,
-          { content, attachments: submitted.files }
+          { content, attachments: submitted.files, ...(queueing ? { enqueue: true } : {}) }
         );
 
         const clearedDraft = acknowledgeDraft();
@@ -2323,7 +2326,8 @@ export default function Home() {
           .catch(() => {
             if (epoch === viewEpochRef.current) setAutonomyProfile(null);
           });
-        followStream(accepted);
+        if (queueing) void refreshProject(accepted.project.id).catch(() => undefined);
+        else followStream(accepted);
         void loadProjects().catch(() => {
           if (epoch === viewEpochRef.current)
             setError("Запуск принят. Не удалось обновить список проектов.");
@@ -2331,8 +2335,10 @@ export default function Home() {
       } catch (cause) {
         if (epoch !== viewEpochRef.current) return;
         restoreRejectedDraft();
-        setSending(false);
-        setRunPhase("failed");
+        if (!queueing) {
+          setSending(false);
+          setRunPhase("failed");
+        }
         setError(
           `${cause instanceof Error ? cause.message : "Не удалось подтвердить отправку"} ` +
             "Если соединение прервалось и результат запроса неизвестен, повторите отправку здесь с тем же текстом и вложениями."
@@ -3487,7 +3493,7 @@ export default function Home() {
                     area.scrollHeight - area.scrollTop - area.clientHeight < 64;
                 }}
               >
-                {messages.map((message) => (
+                {messages.filter((message) => !queuedChatMessages.some((queued) => queued.id === message.id)).map((message) => (
                   <article
                     key={message.id}
                     id={`chat-message-${message.id}`}
@@ -3857,7 +3863,7 @@ export default function Home() {
           />
         )}
 
-        {!activeProject && queuedChatMessages.length > 0 && (
+        {queuedChatMessages.length > 0 && (
           <section aria-label="Очередь сообщений" className={chatCodeStyles.queuedMessages}>
             <small>В очереди · {queuedChatMessages.length}</small>
             {queuedChatMessages.map(message => (
@@ -3866,9 +3872,11 @@ export default function Home() {
                 <button type="button" className="message-action" aria-label="Отменить сообщение в очереди" onClick={() => {
                   const epoch = viewEpochRef.current;
                   const chatId = activeLocalChatId;
-                  if (!chatId || !message.run_id) return;
-                  void api<CancelledRun>(`/api/v1/chat-runs/${encodeURIComponent(message.run_id)}/cancel`, { method: "POST" })
-                    .then(() => { if (epoch === viewEpochRef.current) return refreshGeneralChat(chatId); })
+                  const projectId = activeProject?.id;
+                  if ((!chatId && !projectId) || !message.run_id) return;
+                  const path = projectId ? "/api/v1/runs/" : "/api/v1/chat-runs/";
+                  void api<CancelledRun>(path + encodeURIComponent(message.run_id) + "/cancel", { method: "POST" })
+                    .then(() => { if (epoch === viewEpochRef.current) return projectId ? refreshProject(projectId) : refreshGeneralChat(chatId!); })
                     .catch(cause => { if (epoch === viewEpochRef.current) setError(cause instanceof Error ? cause.message : "Не удалось отменить сообщение"); });
                 }}><WorkspaceIcon name="close" /></button>
               </div>
@@ -3937,7 +3945,7 @@ export default function Home() {
               }
             }}
             disabled={
-              (sending && (!activeLocalChatId || Boolean(activeProject))) || loading || !initialRouteReady || draftStorageReadyKey !== attachmentScope
+              (sending && !activeLocalChatId && !activeProject) || loading || !initialRouteReady || draftStorageReadyKey !== attachmentScope
             }
             placeholder={
               codeSpace
@@ -3993,7 +4001,7 @@ export default function Home() {
               ) : (
                 <span />
               )}
-              {sending && activeLocalChatId && !activeProject && draft.trim() && (
+              {sending && (activeLocalChatId || activeProject) && draft.trim() && (
                 <button type="submit" className={chatCodeStyles.queuedSend} disabled={loading || !initialRouteReady || executionGate !== "clear" || chatAttachments.reading} aria-label="Отправить в очередь" title="Отправить в очередь">
                   <SendIcon />
                 </button>

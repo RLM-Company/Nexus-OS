@@ -57,6 +57,9 @@ export class IdempotencyConflictError extends Error {
     this.name = "IdempotencyConflictError";
   }
 }
+export class ProjectChatQueueFullError extends Error {
+  constructor() { super("PROJECT_CHAT_QUEUE_FULL"); }
+}
 export class ProjectMaterialsFencedError extends Error {
   constructor() {
     super("PROJECT_MATERIALS_OWNER_FENCED");
@@ -376,7 +379,8 @@ export class ProjectStore {
          FROM messages m
          JOIN projects p ON p.id = m.project_id
          WHERE m.project_id = ? AND p.owner_id = ?
-         ORDER BY m.created_at ASC, m.rowid ASC`
+         ORDER BY COALESCE((SELECT u.created_at FROM messages u WHERE u.run_id=m.run_id AND u.role='user' LIMIT 1),m.created_at),
+           COALESCE((SELECT u.rowid FROM messages u WHERE u.run_id=m.run_id AND u.role='user' LIMIT 1),m.rowid),m.rowid ASC`
       )
       .all(projectId, ownerId)
       .map(asMessage);
@@ -473,7 +477,8 @@ export class ProjectStore {
     content: string,
     clientMessageId: string,
     ownerId = LOCAL_OWNER_ID,
-    attachments: ChatAttachment[] = []
+    attachments: ChatAttachment[] = [],
+    queueLimit?: number
   ): AcceptedMessage | null {
     const project = this.getProject(projectId, ownerId);
     if (!project) return null;
@@ -495,6 +500,10 @@ export class ProjectStore {
 
     this.#sqlite.exec("BEGIN IMMEDIATE;");
     try {
+      if (queueLimit !== undefined) {
+        const active = this.#sqlite.prepare("SELECT COUNT(*) AS count FROM runs WHERE project_id=? AND status IN ('queued','running')").get(projectId) as { count: number };
+        if (active.count >= queueLimit) throw new ProjectChatQueueFullError();
+      }
       // Accepting the first task activates a prepared project in the same commit
       // as its message/run. A rejected insert must leave the draft untouched.
       this.#sqlite
@@ -873,12 +882,13 @@ export class ProjectStore {
           reply_to_message_id, run_id, error_code, created_at, updated_at
          FROM messages
          WHERE project_id = ?
-           AND rowid <= (
+           AND (role<>'assistant' OR run_id IS NULL OR run_id<>?)
+           AND COALESCE((SELECT u.rowid FROM messages u WHERE u.run_id=messages.run_id AND u.role='user' LIMIT 1),rowid) <= (
              SELECT rowid FROM messages WHERE run_id = ? AND role = 'user' LIMIT 1
            )
-         ORDER BY rowid ASC`
+         ORDER BY COALESCE((SELECT u.rowid FROM messages u WHERE u.run_id=messages.run_id AND u.role='user' LIMIT 1),rowid),rowid ASC`
       )
-      .all(run.project_id, runId)
+      .all(run.project_id, runId, runId)
       .map(asMessage);
   }
 
@@ -1094,6 +1104,13 @@ export class ProjectStore {
     const timestamp = now();
     this.#sqlite.exec("BEGIN IMMEDIATE;");
     try {
+      this.#sqlite.prepare(`INSERT INTO messages
+        (id,project_id,chat_id,role,content_type,content,status,run_id,error_code,created_at,updated_at)
+        SELECT lower(hex(randomblob(16))),r.project_id,r.chat_id,'assistant','text','','failed',r.id,?,?,?
+        FROM runs r WHERE r.status='running'
+        AND EXISTS(SELECT 1 FROM messages u WHERE u.run_id=r.id AND u.role='user')
+        AND NOT EXISTS(SELECT 1 FROM messages a WHERE a.run_id=r.id AND a.role='assistant')`)
+        .run(errorCode,timestamp,timestamp);
       this.#sqlite
         .prepare(
           `UPDATE messages SET status = 'failed', error_code = ?, updated_at = ?
