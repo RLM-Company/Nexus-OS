@@ -42,16 +42,20 @@ describe("adaptive reasoning request",()=>{
     const privateRequest={...r,routing:{...r.routing,confidential:true}};
     expect(adaptReasoningRequest(privateRequest,opts).routing.preferred_provider).toBe("configured");
     expect(adaptReasoningRequest(r,{...opts,allowAutoRoute:false}).routing.preferred_provider).toBe("configured");
+    expect(adaptReasoningRequest(r,{...opts,manualEffort:"high"}).routing.preferred_provider).toBe("configured");
+    expect(adaptReasoningRequest({...r,routing:{...r.routing,optimize_for:"cost"}},opts).routing.preferred_provider).toBe("configured");
     expect(adaptReasoningRequest(r,{...opts,routes:{...opts.routes,large:"mock:gpt-6"}}).routing.preferred_provider).toBe("configured");
-    const rejecting={...opts,gateway:{assertRoute:vi.fn(()=>{throw new GatewayRunError("BUDGET_EXCEEDED","configured","fixture",false);})}};
+    const rejecting={...opts,gateway:{assertRoute:vi.fn(()=>{throw new GatewayRunError("ROUTE_UNAVAILABLE","configured","fixture",false);})}};
     const unchanged=adaptReasoningRequest(r,rejecting);
     expect(unchanged.routing.preferred_provider).toBe("configured");
     expect(unchanged.messages).toEqual(r.messages);
   });
   it("skips non-chat/tool transcripts and does not invent unsupported native effort",()=>{
     const r=request(),opts=config("Проанализируй данные");
-    const work={...r,task_type:"project_chat"};
+    const work={...r,task_type:"manager_plan"};
     expect(adaptReasoningRequest(work,opts)).toBe(work);
+    const project={...r,task_type:"project_chat"};
+    expect(adaptReasoningRequest(project,{...opts,allowAutoRoute:true,routes:{large:"other:gpt-6"}}).routing.preferred_provider).toBe("configured");
     const unsupported={...r,routing:{...r.routing,preferred_model_alias:"other-model"}};
     expect(adaptReasoningRequest(unsupported,opts).constraints.reasoning_effort).toBeUndefined();
   });

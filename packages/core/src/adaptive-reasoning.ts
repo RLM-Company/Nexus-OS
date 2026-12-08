@@ -16,7 +16,7 @@ export interface ReasoningPlan {
 
 export function estimateReasoningPlan(subject: {
   content: string;
-  attachments?: readonly unknown[];
+  attachments?: readonly unknown[] | undefined;
 }): ReasoningPlan {
   // Bound inspection of unusually long inputs; the original request is never shortened.
   const text = subject.content.length > 24000

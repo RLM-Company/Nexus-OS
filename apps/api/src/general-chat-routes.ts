@@ -916,9 +916,8 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
               run.id,
               modelRequest,
               controller.signal,
+              conversation.findLast((message) => message.role === "user"),
               mode === "kosmora"
-                ? conversation.findLast((message) => message.role === "user")
-                : undefined
             )
           : { request: modelRequest, relay: false };
         modelRequest = prepared.request;

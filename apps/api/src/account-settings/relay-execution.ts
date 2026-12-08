@@ -140,7 +140,8 @@ export class RelayExecution {
     runId: string,
     request: ModelRequest,
     signal: AbortSignal,
-    subject?: Pick<GeneralChatMessage, "content" | "attachments">
+    subject?: Pick<GeneralChatMessage, "content" | "attachments">,
+    decompositionAllowed = true
   ): Promise<{ request: ModelRequest; relay: boolean }> {
     const preference = this.store.get(owner);
     const execution = this.store.getExecution(owner);
@@ -210,10 +211,10 @@ export class RelayExecution {
     adjusted.routing.estimated_input_tokens = estimateInputTokensUpperBound(adjusted.messages);
     if (!relay) {
       const manualEffort = this.store.getReasoning(owner) ?? request.constraints.reasoning_effort ?? null;
-      const allowAutoRoute = preference.task_decomposition && !manualEffort &&
+      const allowAutoRoute = decompositionAllowed && preference.task_decomposition && !manualEffort &&
         !preference.preferred_provider && !preference.preferred_model &&
         preference.optimize_for === "balanced" && !request.routing.confidential;
-      const decomposed = preference.task_decomposition && subject
+      const decomposed = decompositionAllowed && preference.task_decomposition && subject
         ? decomposeChatTask(adjusted, {
             subject,
             turbo: execution.turbo || execution.model_profile === "mercurius",
