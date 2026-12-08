@@ -552,7 +552,9 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 <ol>
                   <li>Искать по вопросу «{question.trim()}» в SearxNG.</li>
                   {searchMode !== "search" && profile && (
-                    <li>Уточнять запросы по пробелам в выдержках: до {profile.maxQueries} запросов.</li>
+                    <li>
+                      Уточнять запросы по пробелам в выдержках: до {profile.maxQueries} запросов.
+                    </li>
                   )}
                   {refinement && reuseParentEvidence && (
                     <li>Сопоставить результаты с подходящими сохранёнными выдержками.</li>
@@ -597,9 +599,8 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               <p>Создайте проект в главном чате, чтобы использовать его настройки веб-доступа.</p>
             )}
             <small>
-              До {maxSources} прочитанных страниц; до {maxRunMilliseconds / 1000} секунд за
-              попытку. Для
-              проекта требуется разрешение на веб-чтение.
+              До {maxSources} прочитанных страниц; до {maxRunMilliseconds / 1000} секунд за попытку.
+              Для проекта требуется разрешение на веб-чтение.
             </small>
           </form>
           <div className={styles.history}>
@@ -649,7 +650,9 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 <details>
                   <summary>Выполненные запросы ({current.search_queries?.length})</summary>
                   <ol>
-                    {current.search_queries?.map((query) => <li key={query}>{query}</li>)}
+                    {current.search_queries?.map((query) => (
+                      <li key={query}>{query}</li>
+                    ))}
                   </ol>
                 </details>
               )}

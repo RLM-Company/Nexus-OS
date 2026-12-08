@@ -61,7 +61,13 @@ it("uses optional search filters without removing the hard upper bound", async (
   });
   expect((await search.search("Alpha")).items).toHaveLength(5);
   expect(
-    (await search.search("Alpha", undefined, undefined, { limit: 8, language: "ru", timeRange: "year" })).items
+    (
+      await search.search("Alpha", undefined, undefined, {
+        limit: 8,
+        language: "ru",
+        timeRange: "year"
+      })
+    ).items
   ).toHaveLength(8);
   expect(urls[1]?.searchParams.get("language")).toBe("ru");
   expect(urls[1]?.searchParams.get("time_range")).toBe("year");

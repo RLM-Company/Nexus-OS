@@ -23,9 +23,7 @@ const ignored = new Set([
 function terms(text: string): string[] {
   return [
     ...new Set(
-      (text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter(
-        (word) => !ignored.has(word)
-      )
+      (text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !ignored.has(word))
     )
   ];
 }
@@ -94,9 +92,7 @@ export function rankResearchCandidates(
   while (remaining.length) {
     remaining.sort(
       (a, b) =>
-        b.relevance -
-          (hosts.get(b.host) ?? 0) * 2 -
-          (a.relevance - (hosts.get(a.host) ?? 0) * 2) ||
+        b.relevance - (hosts.get(b.host) ?? 0) * 2 - (a.relevance - (hosts.get(a.host) ?? 0) * 2) ||
         a.index - b.index
     );
     const chosen = remaining.shift()!;

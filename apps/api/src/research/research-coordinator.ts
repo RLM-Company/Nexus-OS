@@ -267,7 +267,7 @@ export class ResearchCoordinator {
               const known = new Set(state.candidates.map((candidate) => candidate.url));
               const fresh = deduplicateCandidates(result.items, profile.maxCandidates).filter(
                 ({ url }) =>
-                !known.has(url) && !excluded.has(createHash("sha256").update(url).digest("hex"))
+                  !known.has(url) && !excluded.has(createHash("sha256").update(url).digest("hex"))
               );
               if (deep) {
                 state.candidates.push(
@@ -280,7 +280,7 @@ export class ResearchCoordinator {
                 state.candidates = fresh;
               }
               if (state.search_mode)
-              state.search_queries = [...(state.search_queries ?? []), query];
+                state.search_queries = [...(state.search_queries ?? []), query];
               state.status = "reading";
               state.stage = `Найдено ${state.candidates.length} адресов`;
             });

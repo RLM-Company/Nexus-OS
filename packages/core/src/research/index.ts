@@ -171,7 +171,11 @@ export function deduplicateCandidates(
   items: readonly ResearchCandidate[],
   limit: number = RESEARCH_LIMITS.maxCandidates
 ): ResearchCandidate[] {
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > RESEARCH_PROFILES.deep_research.maxCandidates)
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > RESEARCH_PROFILES.deep_research.maxCandidates
+  )
     throw Error("INVALID_CANDIDATE_LIMIT");
   const seen = new Set<string>();
   const output: ResearchCandidate[] = [];
@@ -621,7 +625,11 @@ export function researchMarkdown(run: ResearchRun): string {
     `Статус: ${run.status}. Создано: ${run.created_at}. Обновлено: ${run.updated_at}.`,
     ...(run.search_mode ? [`Режим: ${run.search_mode}.`] : []),
     ...(run.search_queries?.length
-      ? ["", "## Выполненные запросы", ...run.search_queries.map((query) => `- ${safeMarkdown(query)}`)]
+      ? [
+          "",
+          "## Выполненные запросы",
+          ...run.search_queries.map((query) => `- ${safeMarkdown(query)}`)
+        ]
       : []),
     "",
     "## Ответ по проверенным выдержкам",

@@ -159,8 +159,7 @@ export class ResearchSynthesis {
         excerpt
       }))
     });
-    if (content.length > profile.maxSynthesisInputChars)
-      throw Error("SYNTHESIS_INPUT_TOO_LONG");
+    if (content.length > profile.maxSynthesisInputChars) throw Error("SYNTHESIS_INPUT_TOO_LONG");
     const request: ModelRequest = this.manager.buildRequest({
       projectId: run.project_id,
       runId: modelRunId,

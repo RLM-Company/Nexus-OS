@@ -160,7 +160,10 @@ export function registerResearchRoutes(options: {
       if (!projects.getProject(project_id, owner_id))
         return reply.code(404).send({ error: { code: "PROJECT_NOT_FOUND" } });
       const question = request.body.question.trim();
-      if (question.length < 8 || ((!search_mode || search_mode === "search") && question.length > 240))
+      if (
+        question.length < 8 ||
+        ((!search_mode || search_mode === "search") && question.length > 240)
+      )
         return reply.code(400).send({ error: { code: "VALIDATION_ERROR" } });
       const id = client_request_id
         ? researchRequestId(owner_id, actor_id, project_id, client_request_id)
@@ -326,7 +329,10 @@ export function registerResearchRoutes(options: {
         params: idParams,
         body: Type.Object(
           {
-            source_index: Type.Integer({ minimum: 0, maximum: RESEARCH_PROFILES.deep_research.maxCandidates - 1 })
+            source_index: Type.Integer({
+              minimum: 0,
+              maximum: RESEARCH_PROFILES.deep_research.maxCandidates - 1
+            })
           },
           { additionalProperties: false }
         )
@@ -362,7 +368,10 @@ export function registerResearchRoutes(options: {
         params: idParams,
         body: Type.Object(
           {
-            source_index: Type.Integer({ minimum: 0, maximum: RESEARCH_PROFILES.deep_research.maxCandidates - 1 }),
+            source_index: Type.Integer({
+              minimum: 0,
+              maximum: RESEARCH_PROFILES.deep_research.maxCandidates - 1
+            }),
             role: Type.Union([Type.Literal("primary"), Type.Literal("independent"), Type.Null()]),
             note: Type.String({ maxLength: 500 })
           },
