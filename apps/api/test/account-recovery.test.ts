@@ -49,7 +49,11 @@ describe("account recovery", () => {
       }
     });
     try {
-      await post(app, "/auth/register", { email, password: "initial-password-123" });
+      await post(app, "/auth/register", {
+        email,
+        password: "initial-password-123",
+        name: "Владелец"
+      });
       const confirmation = new URL(verifications[0]!).searchParams.get("token")!;
       const initial = await post(app, "/auth/confirm", { token: confirmation });
       const cookie = initial.headers["set-cookie"] as string;

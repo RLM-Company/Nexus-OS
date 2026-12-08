@@ -21,9 +21,9 @@ const base: AccountPreferences = {
 describe("ownerIdentityPrompt", () => {
   it("introduces Kosmora by name and never guesses the base model", () => {
     const text = ownerIdentityPrompt(base);
-    expect(text).toContain("Ты — Kosmora");
-    expect(text).toContain("не называй себя именем базовой модели");
-    expect(text).toContain("Не делай выводов о производителе");
+    expect(text).toContain("Ты — Kosmora AI");
+    expect(text).toContain("не называй себя именем базовой модели вендора");
+    expect(text).toContain("Mercurius");
   });
 
   it("defaults to masculine address and neutral assistant", () => {
