@@ -214,7 +214,7 @@ export function ChatResponse({
   if (!content) return <LoadingDots label="Формирую ответ" />;
   if (!assistant)
     return (
-      <div>
+      <div className="user-message-content">
         <p>{content}</p>
         {complete && (
           <div className={styles.userActions}>
