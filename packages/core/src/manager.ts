@@ -9,6 +9,7 @@ import type {
 import { assertEntityId, normalizeCommonModelServiceOptions } from "./model-service-options.js";
 
 import { messageWithMaterials } from "./message-materials.js";
+import { latestUserMessageTime, withMessageTime, MESSAGE_TIME_RULE } from "./message-time-context.js";
 import { WRITING_QUALITY_RULES } from "./writing-quality.js";
 import { CRITICAL_HONESTY_RULES } from "./critical-honesty.js";
 import {
@@ -55,6 +56,7 @@ export interface ManagerRunContext {
   projectId: string;
   runId: string;
   messages: Message[];
+  includeMessageTimes?: boolean;
   /** Сохранённые настройки владельца: имя, род обращения, род ассистента. */
   identityPrompt?: string;
   materials?: {
@@ -113,9 +115,10 @@ export class ManagerService {
     assertEntityId(context.projectId, "projectId");
     assertEntityId(context.runId, "runId");
 
+    const latestUserTime = latestUserMessageTime(context.messages);
     const conversation = context.messages.flatMap((message) => {
       const mapped = toModelMessage(message);
-      return mapped ? [mapped] : [];
+      return mapped ? [context.includeMessageTimes ? withMessageTime(mapped, message, latestUserTime) : mapped] : [];
     });
 
     const messages = conversationWindow(
@@ -124,7 +127,8 @@ export class ManagerService {
           role: "system",
           content:
             this.#options.systemPrompt +
-            (context.identityPrompt ? `\n${context.identityPrompt}` : "")
+            (context.identityPrompt ? `\n${context.identityPrompt}` : "") +
+            (context.includeMessageTimes ? MESSAGE_TIME_RULE : "")
         },
         ...(context.materials &&
         (context.materials.instructions || context.materials.attachments.length)

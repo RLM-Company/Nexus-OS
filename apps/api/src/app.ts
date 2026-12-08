@@ -3895,6 +3895,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         const accountHolds = new Map<number, string>();
         try {
           const modelRequest = manager.buildRequest({
+            includeMessageTimes: true,
             projectId: run.project_id,
             runId: run.id,
             materials: store.getMaterialsForRun(run.id, ownerId),
