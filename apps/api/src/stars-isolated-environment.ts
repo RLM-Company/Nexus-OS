@@ -162,7 +162,7 @@ export function executeIsolated(
     return value;
   };
   saveCheckpoint();
-  let observation = observe("running");
+  observe("running");
   for (let index = 0; index < task.steps.length; index += 1) {
     if (options.onStep?.(index) === false) {
       writeFileSync(
@@ -170,7 +170,7 @@ export function executeIsolated(
         JSON.stringify({ status: "cancelled", completed, cancelled: true }, null, 2),
         "utf8"
       );
-      observation = observe("cancelled");
+      observe("cancelled");
       throw new StarsIsolatedError("CANCELLED");
     }
     completed.push(task.steps[index]!);
@@ -185,12 +185,12 @@ export function executeIsolated(
     JSON.stringify({ status: "completed", completed, cancelled: false }, null, 2),
     "utf8"
   );
-  observation = observe("completed");
+  const finalObservation = observe("completed");
   return {
     task_id: task.task_id,
     workspace,
     checkpoint: checkpointPath,
-    observation,
+    observation: finalObservation,
     artifacts: artifactList(workspace),
     completed: true,
     cancelled: false

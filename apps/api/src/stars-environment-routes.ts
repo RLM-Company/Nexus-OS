@@ -55,8 +55,7 @@ export function registerStarsEnvironmentRoutes(options: {
         })
       }
     },
-    (request, reply) => {
-      identityFor(request);
+    (request) => {
       const taskId = request.params.taskId;
       const workspace = environmentWorkspace(localRoot, "local", taskId);
       const observation = observeIsolated(localRoot, {
@@ -83,7 +82,6 @@ export function registerStarsEnvironmentRoutes(options: {
       }
     },
     (request, reply) => {
-      const identity = identityFor(request);
       const { task_id: taskId, handoff } = request.body as {
         task_id: string;
         handoff: StarsEnvironmentHandoff;

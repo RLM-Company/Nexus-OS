@@ -56,7 +56,7 @@ describe("isolated local Stars environment", () => {
 
   it("refuses limits and never re-runs a completed task", () => {
     expect(() =>
-      executeIsolated(root, { ...task("limits"), steps: new Array(65).fill("x") })
+      executeIsolated(root, { ...task("limits"), steps: Array<string>(65).fill("x") })
     ).toThrow("LIMIT_EXCEEDED");
     executeIsolated(root, task("once"));
     expect(() => executeIsolated(root, task("once"))).toThrow("ALREADY_DONE");
