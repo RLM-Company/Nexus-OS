@@ -1250,6 +1250,14 @@ export function registerStarsMissionRoutes({
       const target = graph?.nodes.find(({ id }) => id === message?.node_id);
       if (!message || !graph || !target)
         return reply.code(404).send({ error: "STARS_MESSAGE_NOT_FOUND" });
+      // Integration from executor 09: a supplied author_id is data, not
+      // authority. Only the message author or the mission owner may apply it.
+      // A delegated editor applying another author's message is cross-delivery.
+      if (
+        identity.actor_id !== message.author_id &&
+        !(ownerAccount(identity) && identity.owner_id === owner)
+      )
+        return reply.code(403).send({ error: "STARS_CROSS_DELIVERY" });
       const marker = `[Stars ${message.author_id}/${message.id}]`;
       if (target.goal.includes(marker)) return withExecution(mission, owner);
       const member =
