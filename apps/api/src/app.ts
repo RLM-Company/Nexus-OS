@@ -797,6 +797,9 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         path === "/auth/google" ||
         path === "/auth/google/link" ||
         path === "/auth/google/callback" ||
+        path === "/auth/apple" ||
+        path === "/auth/apple/link" ||
+        path === "/auth/apple/callback" ||
         path === "/auth/account" ||
         path === "/auth/account/email" ||
         path === "/auth/account/password" ||

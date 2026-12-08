@@ -102,6 +102,7 @@ import { RegistrationStore } from "./registration-store.js";
 import { GoogleIdentity } from "./google-identity.js";
 import { MicrosoftIdentity } from "./microsoft-identity.js";
 import { TelegramIdentity } from "./telegram-identity.js";
+import { AppleIdentity } from "./apple-identity.js";
 import { googleDrivePrivacyAdapter } from "./cloud-storage/google-drive-privacy.js";
 import { configuredGoogleDrive } from "./cloud-storage/google-drive-runtime.js";
 import { sendWithLocalMta } from "./registration-routes.js";
@@ -448,6 +449,14 @@ try {
                   ...(process.env.KOSMORA_TELEGRAM_BOT_USERNAME
                     ? { telegramBotUsername: process.env.KOSMORA_TELEGRAM_BOT_USERNAME }
                     : {})
+                }
+              : {}),
+            ...(process.env.KOSMORA_APPLE_CLIENT_ID && process.env.KOSMORA_APPLE_REDIRECT_URI
+              ? {
+                  apple: new AppleIdentity(
+                    process.env.KOSMORA_APPLE_CLIENT_ID,
+                    process.env.KOSMORA_APPLE_REDIRECT_URI
+                  )
                 }
               : {}),
             ...(process.env.KOSMORA_SENDMAIL_PATH && process.env.KOSMORA_EMAIL_FROM

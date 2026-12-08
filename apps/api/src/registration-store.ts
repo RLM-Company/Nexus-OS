@@ -139,6 +139,14 @@ export class RegistrationStore {
     return row ? { email: Boolean(row.password_hash), google: Boolean(row.google_sub) } : null;
   }
 
+  /** Apple is reported separately to keep the pre-existing methods() shape. */
+  hasAppleMethod(ownerId: string): boolean {
+    const row = this.db
+      .prepare("SELECT apple_sub FROM auth_accounts WHERE owner_id=?")
+      .get(ownerId) as Row | undefined;
+    return Boolean(row?.apple_sub);
+  }
+
   externalMethods(ownerId: string): { microsoft: boolean; telegram: boolean } | null {
     const row = this.db
       .prepare("SELECT microsoft_sub,telegram_id FROM auth_accounts WHERE owner_id=?")
@@ -285,6 +293,55 @@ export class RegistrationStore {
       const result = this.db
         .prepare(
           "UPDATE auth_accounts SET google_sub=?,updated_at=? WHERE owner_id=? AND verified_at IS NOT NULL AND google_sub IS NULL"
+        )
+        .run(subject, new Date(this.now()).toISOString(), ownerId);
+      return result.changes === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Apple email is only present on first authorization; subsequent sign-ins
+   *  carry just the stable subject. A non-null email must be unique and not
+   *  implicitly link to an existing account. */
+  authenticateApple(email: string | null, subject: string): string | null {
+    const normalized = email ? normalizedEmail(email) : null;
+    if ((email !== null && !normalized) || !/^[A-Za-z0-9_-]{1,255}$/u.test(subject)) return null;
+    const bySubject = this.db
+      .prepare("SELECT owner_id FROM auth_accounts WHERE apple_sub=?")
+      .get(subject) as Row | undefined;
+    if (bySubject) return String(bySubject.owner_id);
+    // No email on a repeat sign-in with an unknown subject: cannot register safely.
+    if (!normalized) return null;
+    if (this.db.prepare("SELECT 1 FROM auth_accounts WHERE email=?").get(normalized)) return null;
+    const ownerId = randomUUID();
+    const at = new Date(this.now()).toISOString();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare(
+          "INSERT INTO auth_accounts (owner_id,email,password_hash,google_sub,apple_sub,verified_at,created_at,updated_at) VALUES (?,?,NULL,NULL,?,?,?,?)"
+        )
+        .run(ownerId, normalized, subject, at, at, at);
+      this.db
+        .prepare(
+          "INSERT INTO identity_actors (actor_id,owner_id,kind,status,created_at,updated_at) VALUES (?,?,'owner','active',?,?)"
+        )
+        .run(ownerId, ownerId, at, at);
+      this.db.exec("COMMIT");
+      return ownerId;
+    } catch (cause) {
+      this.db.exec("ROLLBACK");
+      throw cause;
+    }
+  }
+
+  linkApple(ownerId: string, subject: string): boolean {
+    if (!/^[A-Za-z0-9_-]{1,255}$/u.test(subject)) return false;
+    try {
+      const result = this.db
+        .prepare(
+          "UPDATE auth_accounts SET apple_sub=?,updated_at=? WHERE owner_id=? AND verified_at IS NOT NULL AND apple_sub IS NULL"
         )
         .run(subject, new Date(this.now()).toISOString(), ownerId);
       return result.changes === 1;
