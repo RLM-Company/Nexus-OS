@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CHAT_SYSTEM_PROMPT } from "./chat";
-import { WRITING_QUALITY_RULES } from "./writing-quality";
+import { DEFAULT_CHAT_SYSTEM_PROMPT } from "./chat.js";
+import { WRITING_QUALITY_RULES } from "./writing-quality.js";
 
 describe("Kosmora AI system prompt", () => {
   it("declares Kosmora AI and product-level model self knowledge", () => {
