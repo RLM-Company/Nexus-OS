@@ -1,15 +1,23 @@
 {
   "id": "09",
-  "branch": "stars/09-communications-20261208",
+  "branch": "stars/09-communications-followup-20261208",
+  "base_sha": "d101c6fd39207e0a2a913b92216df036efa35eb6",
   "head_sha": "PENDING_FINAL_COMMIT",
   "pr": null,
   "ci_url": null,
   "status": "ready_for_integration",
-  "scenarios_passed": 4,
-  "scenarios_total": 5,
-  "live_acceptance": "fixture_only; voice/meeting paths use synthetic adapter, no real room or people",
+  "scenarios_passed": 11,
+  "scenarios_total": 11,
+  "live_acceptance": "fixture_only; voice/meeting paths use synthetic adapter, no real room or people invited",
   "blockers": [
     "app.ts wiring for optional stars dependency belongs to executor 01 (request 09-stars-dispatch-wiring.md)",
-    "public core export line belongs to executor 01 (request 09-deliberation-export.md)"
+    "public core export line belongs to executor 01 (request 09-deliberation-export.md); followup exports were added additively in packages/core/src/index.ts",
+    "route guard wiring request filed for Stars mission routes owner (requests/09-message-delivery-guard.md)"
+  ],
+  "added_scenarios": [
+    "meeting revoke of unknown participant refused",
+    "repeated task from same author does not duplicate follow-up",
+    "message apply from another author refused with STARS_CROSS_DELIVERY",
+    "dialogue routing refuses cross-project, cross-team, unknown and paused recipients"
   ]
 }

@@ -107,20 +107,33 @@ export function applyMeetingEvent(meeting: Meeting, event: MeetingEvent): Meetin
     };
   }
   if (event.type === "revoke") {
+    // A trusted participant may revoke mid-meeting, but the target must exist.
+    // Silently accepting a revoke for an unknown id would hide a typo or a
+    // stale client and make an actually-active capability look removed.
+    const participant = meeting.participants.find((entry) => entry.id === event.participant_id);
+    if (!participant) throw new MeetingError("UNKNOWN_PARTICIPANT");
+    if (!participant.capabilities.includes(event.capability)) return meeting;
     return {
       ...meeting,
-      participants: meeting.participants.map((participant) =>
-        participant.id === event.participant_id
+      participants: meeting.participants.map((entry) =>
+        entry.id === event.participant_id
           ? {
-              ...participant,
-              capabilities: participant.capabilities.filter((cap) => cap !== event.capability)
+              ...entry,
+              capabilities: entry.capabilities.filter((cap) => cap !== event.capability)
             }
-          : participant
+          : entry
       )
     };
   }
   if (event.type === "task") {
     can(meeting, event.participant_id, "create_task");
+    // Idempotent by (author, task text): a repeated deliver/reconnect event
+    // must not create a second assignment. The same text from a different
+    // author is a different instruction and is kept.
+    if (
+      meeting.tasks.some((task) => task.from === event.participant_id && task.text === event.text)
+    )
+      return meeting;
     return {
       ...meeting,
       tasks: [...meeting.tasks, { from: event.participant_id, text: event.text, at: event.at }],
