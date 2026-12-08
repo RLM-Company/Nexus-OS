@@ -1,6 +1,7 @@
 import {
   deduplicateCandidates,
   RESEARCH_LIMITS,
+  researchProfile,
   researchPassages,
   researchSourceReceipts,
   type ResearchRun,
@@ -11,6 +12,7 @@ import type { WebSearch } from "../web-search.js";
 import { ResearchNetworkError, ResearchPageReader } from "./page-reader.js";
 import type { ResearchStore } from "./research-store.js";
 import type { ResearchSynthesis } from "./research-synthesis.js";
+import { nextResearchQuery, rankResearchCandidates } from "./search-planner.js";
 import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 
@@ -221,8 +223,12 @@ export class ResearchCoordinator {
     return { ...saved, passages, reused_from_run_id: parent.id };
   }
   private async work(id: string, owner: string, outer: AbortSignal): Promise<void> {
-    const deadline = this.clock() + RESEARCH_LIMITS.maxRunMilliseconds;
-    const timed = AbortSignal.any([outer, AbortSignal.timeout(RESEARCH_LIMITS.maxRunMilliseconds)]);
+    const initial = this.store.get(id, owner);
+    if (!initial) return;
+    const profile = researchProfile(initial.search_mode);
+    const deep = profile.maxQueries > 1;
+    const deadline = this.clock() + profile.maxRunMilliseconds;
+    const timed = AbortSignal.any([outer, AbortSignal.timeout(profile.maxRunMilliseconds)]);
     let run = this.activeUpdate(id, owner, ["queued", "paused"], (state) => {
       state.attempts++;
       state.error_code = null;
@@ -231,42 +237,209 @@ export class ResearchCoordinator {
         state.status === "reading" ? "Продолжаем проверку источников" : "Поиск через SearxNG";
     });
     if (!run || run.status === "paused") return;
-    if (!run.candidates.length) {
-      try {
-        const searching = this.activeUpdate(id, owner, ["searching"], (state) => {
-          if (state.activity) state.activity.searches++;
-        });
-        if (searching?.status !== "searching") return;
-        const result = await this.search.search(run.question, timed);
-        if (timed.aborted || this.clock() >= deadline) throw new Error("TIME_BUDGET");
-        const excluded = this.excludedSourceIds(run);
-        run = this.activeUpdate(id, owner, ["searching"], (state) => {
-          state.discovery_count = result.result_count ?? result.items.length;
-          if (excluded.size) state.excluded_source_ids = [...excluded].sort();
-          state.candidates = deduplicateCandidates(result.items).filter(
-            ({ url }) => !excluded.has(createHash("sha256").update(url).digest("hex"))
-          );
-          state.status = "reading";
-          state.stage = `Найдено ${state.candidates.length} адресов`;
-        });
-      } catch {
-        if (!outer.aborted)
-          this.activeUpdate(id, owner, ["searching"], (state) => {
-            const attemptsRemaining = state.attempts < RESEARCH_LIMITS.maxAttempts;
-            state.status = attemptsRemaining ? "paused" : "failed";
-            state.error_code = "SEARCH_UNAVAILABLE";
-            state.stage = attemptsRemaining
-              ? "Поисковая служба недоступна. Можно повторить попытку"
-              : "Поисковая служба недоступна. Попытки этого исследования исчерпаны";
+    for (;;) {
+      if (run.status === "searching") {
+        const query = deep ? nextResearchQuery(run) : run.question;
+        if (!query) {
+          run = this.activeUpdate(id, owner, ["searching"], (state) => {
+            state.status = "reading";
           });
-        return;
+        } else {
+          try {
+            const searching = this.activeUpdate(id, owner, ["searching"], (state) => {
+              if (state.activity) state.activity.searches++;
+              state.stage = `Поиск: ${query}`;
+            });
+            if (searching?.status !== "searching") return;
+            const result = deep
+              ? await this.search.search(query, timed, undefined, { limit: 6 })
+              : await this.search.search(query, timed);
+            if (timed.aborted || this.clock() >= deadline) throw new Error("TIME_BUDGET");
+            const excluded = this.excludedSourceIds(searching);
+            run = this.activeUpdate(id, owner, ["searching"], (state) => {
+              const count = result.result_count ?? result.items.length;
+              state.discovery_count = deep ? (state.discovery_count ?? 0) + count : count;
+              if (excluded.size) state.excluded_source_ids = [...excluded].sort();
+              const known = new Set(state.candidates.map((candidate) => candidate.url));
+              const fresh = deduplicateCandidates(result.items, profile.maxCandidates).filter(
+                ({ url }) => !known.has(url) && !excluded.has(createHash("sha256").update(url).digest("hex"))
+              );
+              if (deep) {
+                state.candidates.push(
+                  ...rankResearchCandidates(fresh, query, state.candidates).slice(
+                    0,
+                    profile.maxCandidates - state.candidates.length
+                  )
+                );
+              } else {
+                state.candidates = fresh;
+              }
+              if (state.search_mode)
+                state.search_queries = [...(state.search_queries ?? []), query];
+              state.status = "reading";
+              state.stage = `Найдено ${state.candidates.length} адресов`;
+            });
+          } catch {
+            if (!outer.aborted)
+              this.activeUpdate(id, owner, ["searching"], (state) => {
+                const attemptsRemaining = state.attempts < RESEARCH_LIMITS.maxAttempts;
+                state.status = attemptsRemaining ? "paused" : "failed";
+                state.error_code = "SEARCH_UNAVAILABLE";
+                state.stage = attemptsRemaining
+                  ? "Поисковая служба недоступна. Можно повторить попытку"
+                  : "Поисковая служба недоступна. Попытки этого исследования исчерпаны";
+              });
+            return;
+          }
+        }
       }
-    }
-    if (!run || run.status !== "reading") return;
-    while (
-      run.next_index < run.candidates.length &&
-      run.sources.filter((s) => s.status === "read").length < RESEARCH_LIMITS.maxSources
-    ) {
+      if (!run || run.status !== "reading") return;
+      while (
+        run.next_index < run.candidates.length &&
+        run.sources.filter((s) => s.status === "read").length < profile.maxSources
+      ) {
+        if (timed.aborted || this.clock() >= deadline) {
+          this.activeUpdate(id, owner, ["reading"], (state) => {
+            state.status = "paused";
+            state.stage = "Лимит времени. Можно продолжить";
+          });
+          return;
+        }
+        if (!this.allowed(run)) {
+          this.pause(id, owner);
+          return;
+        }
+        const candidate = run.candidates[run.next_index]!;
+        const sourceId = createHash("sha256").update(candidate.url).digest("hex");
+        if (this.excludedSourceIds(run).has(sourceId)) {
+          run = this.activeUpdate(id, owner, ["reading"], (state) => {
+            state.excluded_source_ids = [
+              ...new Set([...(state.excluded_source_ids ?? []), sourceId])
+            ];
+            state.next_index++;
+          });
+          if (run?.status !== "reading") return;
+          continue;
+        }
+        const reused = this.reusableSource(run, candidate.url);
+        if (reused) {
+          const duplicateIndex = run.sources.findIndex(
+            (source) => source.status === "read" && source.content_digest === reused.content_digest
+          );
+          run = this.activeUpdate(id, owner, ["reading"], (state) => {
+            state.sources.push(
+              duplicateIndex >= 0
+                ? {
+                    ...reused,
+                    status: "duplicate",
+                    passages: [],
+                    duplicate_of: `S${duplicateIndex + 1}`
+                  }
+                : reused
+            );
+            state.next_index++;
+            if (state.activity) state.activity.reused++;
+          });
+          if (run?.status !== "reading") return;
+          continue;
+        }
+        const started = this.activeUpdate(id, owner, ["reading"], (state) => {
+          state.stage = `Чтение ${state.next_index + 1} из ${state.candidates.length}`;
+          if (state.activity) state.activity.read_attempts++;
+        });
+        if (!started || started.status !== "reading") return;
+        let status: ResearchSource["status"] = "unavailable";
+        let passages: string[] = [];
+        let contentDigest: string | undefined;
+        let duplicateOf: string | undefined;
+        let duplicateInParent: ResearchSource["duplicate_in_parent"];
+        let failureReason: ResearchSource["failure_reason"];
+        try {
+          const text = await this.reader.read(candidate.url, timed);
+          if (timed.aborted) throw new Error("ABORTED");
+          // Compare the exact bounded text returned by the reader, not the selected excerpts.
+          const digest = createHash("sha256").update(text).digest("hex");
+          const originalIndex = run.sources.findIndex(
+            (source) => source.status === "read" && source.content_digest === digest
+          );
+          const parent = this.parentReport(run);
+          const historical = parent?.sources.find(
+            (source) =>
+              source.url === candidate.url &&
+              source.status === "duplicate" &&
+              source.content_digest === digest
+          );
+          if (originalIndex >= 0) {
+            status = "duplicate";
+            contentDigest = digest;
+            duplicateOf = `S${originalIndex + 1}`;
+          } else if (parent && (historical?.duplicate_of || historical?.duplicate_in_parent)) {
+            status = "duplicate";
+            contentDigest = digest;
+            duplicateInParent = historical.duplicate_in_parent ?? {
+              run_id: parent.id,
+              source_id: historical.duplicate_of!
+            };
+          } else {
+            passages = researchPassages(text, run.question);
+            if (passages.length) {
+              status = "read";
+            } else {
+              failureReason = "NO_RELEVANT_EXCERPTS";
+            }
+            if (text.trim()) contentDigest = digest;
+          }
+        } catch (error) {
+          if (timed.aborted) {
+            if (!outer.aborted)
+              this.activeUpdate(id, owner, ["reading"], (state) => {
+                state.status = "paused";
+                state.stage = "Лимит времени. Можно продолжить";
+              });
+            return;
+          }
+          failureReason = error instanceof ResearchNetworkError ? error.code : "SOURCE_UNREACHABLE";
+          if (error instanceof ResearchNetworkError) {
+            if (error.code === "SOURCE_TEMPORARY" && run.attempts < RESEARCH_LIMITS.maxAttempts) {
+              this.activeUpdate(id, owner, ["reading"], (state) => {
+                state.status = "paused";
+                state.error_code = "SOURCE_TEMPORARY";
+                state.stage = `Источник ${state.next_index + 1} временно недоступен. Можно продолжить с него.`;
+              });
+              return;
+            }
+            status =
+              error.code === "ROBOTS_DENIED"
+                ? "robots_denied"
+                : error.code === "NETWORK_DENIED"
+                  ? "network_denied"
+                  : "unavailable";
+          }
+        }
+        run = this.activeUpdate(id, owner, ["reading"], (state) => {
+          state.sources.push({
+            ...candidate,
+            project_source_id: sourceId,
+            status,
+            passages,
+            checked_at: new Date().toISOString(),
+            ...(contentDigest ? { content_digest: contentDigest } : {}),
+            ...(failureReason ? { failure_reason: failureReason } : {}),
+            ...(duplicateOf ? { duplicate_of: duplicateOf } : {}),
+            ...(duplicateInParent ? { duplicate_in_parent: duplicateInParent } : {})
+          });
+          state.next_index++;
+        });
+        if (!run || run.status !== "reading") return;
+      }
+      if (
+        !deep ||
+        run.sources.filter((source) => source.status === "read").length >= profile.maxSources ||
+        run.candidates.length >= profile.maxCandidates ||
+        (run.search_queries?.length ?? 0) >= profile.maxQueries ||
+        !nextResearchQuery(run)
+      )
+        break;
       if (timed.aborted || this.clock() >= deadline) {
         this.activeUpdate(id, owner, ["reading"], (state) => {
           state.status = "paused";
@@ -274,132 +447,11 @@ export class ResearchCoordinator {
         });
         return;
       }
-      if (!this.allowed(run)) {
-        this.pause(id, owner);
-        return;
-      }
-      const candidate = run.candidates[run.next_index]!;
-      const sourceId = createHash("sha256").update(candidate.url).digest("hex");
-      if (this.excludedSourceIds(run).has(sourceId)) {
-        run = this.activeUpdate(id, owner, ["reading"], (state) => {
-          state.excluded_source_ids = [
-            ...new Set([...(state.excluded_source_ids ?? []), sourceId])
-          ];
-          state.next_index++;
-        });
-        if (run?.status !== "reading") return;
-        continue;
-      }
-      const reused = this.reusableSource(run, candidate.url);
-      if (reused) {
-        const duplicateIndex = run.sources.findIndex(
-          (source) => source.status === "read" && source.content_digest === reused.content_digest
-        );
-        run = this.activeUpdate(id, owner, ["reading"], (state) => {
-          state.sources.push(
-            duplicateIndex >= 0
-              ? {
-                  ...reused,
-                  status: "duplicate",
-                  passages: [],
-                  duplicate_of: `S${duplicateIndex + 1}`
-                }
-              : reused
-          );
-          state.next_index++;
-          if (state.activity) state.activity.reused++;
-        });
-        if (run?.status !== "reading") return;
-        continue;
-      }
-      const started = this.activeUpdate(id, owner, ["reading"], (state) => {
-        state.stage = `Чтение ${state.next_index + 1} из ${state.candidates.length}`;
-        if (state.activity) state.activity.read_attempts++;
-      });
-      if (!started || started.status !== "reading") return;
-      let status: ResearchSource["status"] = "unavailable";
-      let passages: string[] = [];
-      let contentDigest: string | undefined;
-      let duplicateOf: string | undefined;
-      let duplicateInParent: ResearchSource["duplicate_in_parent"];
-      let failureReason: ResearchSource["failure_reason"];
-      try {
-        const text = await this.reader.read(candidate.url, timed);
-        if (timed.aborted) throw new Error("ABORTED");
-        // Compare the exact bounded text returned by the reader, not the selected excerpts.
-        const digest = createHash("sha256").update(text).digest("hex");
-        const originalIndex = run.sources.findIndex(
-          (source) => source.status === "read" && source.content_digest === digest
-        );
-        const parent = this.parentReport(run);
-        const historical = parent?.sources.find(
-          (source) =>
-            source.url === candidate.url &&
-            source.status === "duplicate" &&
-            source.content_digest === digest
-        );
-        if (originalIndex >= 0) {
-          status = "duplicate";
-          contentDigest = digest;
-          duplicateOf = `S${originalIndex + 1}`;
-        } else if (parent && (historical?.duplicate_of || historical?.duplicate_in_parent)) {
-          status = "duplicate";
-          contentDigest = digest;
-          duplicateInParent = historical.duplicate_in_parent ?? {
-            run_id: parent.id,
-            source_id: historical.duplicate_of!
-          };
-        } else {
-          passages = researchPassages(text, run.question);
-          if (passages.length) {
-            status = "read";
-          } else {
-            failureReason = "NO_RELEVANT_EXCERPTS";
-          }
-          if (text.trim()) contentDigest = digest;
-        }
-      } catch (error) {
-        if (timed.aborted) {
-          if (!outer.aborted)
-            this.activeUpdate(id, owner, ["reading"], (state) => {
-              state.status = "paused";
-              state.stage = "Лимит времени. Можно продолжить";
-            });
-          return;
-        }
-        failureReason = error instanceof ResearchNetworkError ? error.code : "SOURCE_UNREACHABLE";
-        if (error instanceof ResearchNetworkError) {
-          if (error.code === "SOURCE_TEMPORARY" && run.attempts < RESEARCH_LIMITS.maxAttempts) {
-            this.activeUpdate(id, owner, ["reading"], (state) => {
-              state.status = "paused";
-              state.error_code = "SOURCE_TEMPORARY";
-              state.stage = `Источник ${state.next_index + 1} временно недоступен. Можно продолжить с него.`;
-            });
-            return;
-          }
-          status =
-            error.code === "ROBOTS_DENIED"
-              ? "robots_denied"
-              : error.code === "NETWORK_DENIED"
-                ? "network_denied"
-                : "unavailable";
-        }
-      }
       run = this.activeUpdate(id, owner, ["reading"], (state) => {
-        state.sources.push({
-          ...candidate,
-          project_source_id: sourceId,
-          status,
-          passages,
-          checked_at: new Date().toISOString(),
-          ...(contentDigest ? { content_digest: contentDigest } : {}),
-          ...(failureReason ? { failure_reason: failureReason } : {}),
-          ...(duplicateOf ? { duplicate_of: duplicateOf } : {}),
-          ...(duplicateInParent ? { duplicate_in_parent: duplicateInParent } : {})
-        });
-        state.next_index++;
+        state.status = "searching";
+        state.stage = "Дополнительный поиск по оставшимся аспектам вопроса";
       });
-      if (!run || run.status !== "reading") return;
+      if (!run || run.status !== "searching") return;
     }
     run = this.activeUpdate(id, owner, ["reading"], (state) => {
       if (!state.sources.some((source) => source.status === "read")) {
