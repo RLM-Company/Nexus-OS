@@ -88,8 +88,11 @@ export class AutomationRunner {
   /** Resolve the next server-side due instant for a schedule. */
   nextDue(trigger: AutomationTrigger): string | null {
     if (!trigger.schedule || !isScheduleSpecValid(trigger.schedule)) return null;
-    if (trigger.schedule.mode === "once") return trigger.schedule.due_at;
-    return nextAutomationDueAt(trigger.schedule, this.now());
+    if (!trigger.schedule.enabled) return null;
+    const now = this.now();
+    if (trigger.schedule.until_at && Date.parse(now) > Date.parse(trigger.schedule.until_at)) return null;
+    if (Date.parse(trigger.schedule.due_at) > Date.parse(now) || trigger.schedule.mode === "once") return trigger.schedule.due_at;
+    return nextAutomationDueAt(trigger.schedule, now);
   }
 
   /** Advance a due schedule: enqueue one occurrence, move to next due. The
@@ -103,20 +106,26 @@ export class AutomationRunner {
       !trigger.schedule
     )
       return null;
+    if (!trigger.schedule.enabled || !isScheduleSpecValid(trigger.schedule)) return null;
+    const now = this.now();
     const due = trigger.schedule.due_at;
-    if (Date.parse(due) > Date.parse(this.now())) return null;
+    if (Date.parse(due) > Date.parse(now)) return null;
+    if (trigger.schedule.until_at && Date.parse(now) > Date.parse(trigger.schedule.until_at)) {
+      this.options.store.controlTrigger(owner, trigger.project_id, trigger.id, trigger.version, "cancelled");
+      return null;
+    }
     const resolved = this.resolveVersion(owner, trigger);
     this.definitionFor(resolved);
     const run = this.options.store.enqueue(owner, trigger.project_id, resolved, actor, {
       dueAt: due
     });
-    const next = nextAutomationDueAt(trigger.schedule, this.now());
+    const next = nextAutomationDueAt(trigger.schedule, now);
     if (next !== null) {
       const updated = this.options.store.controlTrigger(
         owner,
         trigger.project_id,
         triggerId,
-        trigger.version,
+        resolved.version,
         "enabled"
       );
       // Persist the next due date via a minimal direct statement: this is a
@@ -127,7 +136,7 @@ export class AutomationRunner {
         owner,
         trigger.project_id,
         triggerId,
-        trigger.version,
+        resolved.version,
         "cancelled"
       );
     }
