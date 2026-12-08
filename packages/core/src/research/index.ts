@@ -16,6 +16,37 @@ export const RESEARCH_LIMITS = {
   maxSynthesisOutputTokens: 900
 } as const;
 
+export type ResearchSearchMode = "search" | "deep_search" | "deep_research";
+
+/** Server-side limits, not targets or promises. Legacy callers keep the v1 profile. */
+export const RESEARCH_PROFILES = {
+  search: { ...RESEARCH_LIMITS, maxQueries: 1 },
+  deep_search: {
+    ...RESEARCH_LIMITS,
+    maxQueries: 5,
+    maxCandidates: 16,
+    maxSources: 8,
+    maxRunMilliseconds: 90_000,
+    maxSynthesisInputChars: 24_000,
+    maxSynthesisOutputChars: 24_000,
+    maxSynthesisOutputTokens: 1800
+  },
+  deep_research: {
+    ...RESEARCH_LIMITS,
+    maxQueries: 10,
+    maxCandidates: 30,
+    maxSources: 12,
+    maxRunMilliseconds: 180_000,
+    maxSynthesisInputChars: 40_000,
+    maxSynthesisOutputChars: 40_000,
+    maxSynthesisOutputTokens: 3000
+  }
+} as const;
+
+export function researchProfile(mode?: ResearchSearchMode) {
+  return RESEARCH_PROFILES[mode ?? "search"];
+}
+
 export type ResearchStatus =
   | "queued"
   | "searching"
@@ -89,6 +120,9 @@ export interface ResearchRun {
   actor_id: string;
   project_id: string;
   question: string;
+  search_mode?: ResearchSearchMode;
+  /** Successful queries are checkpointed alongside their candidates. */
+  search_queries?: string[];
   parent_run_id?: string;
   reuse_parent_evidence?: boolean;
   excluded_source_ids?: string[];
@@ -133,7 +167,12 @@ export function canonicalResearchUrl(raw: string): string | null {
   }
 }
 
-export function deduplicateCandidates(items: readonly ResearchCandidate[]): ResearchCandidate[] {
+export function deduplicateCandidates(
+  items: readonly ResearchCandidate[],
+  limit: number = RESEARCH_LIMITS.maxCandidates
+): ResearchCandidate[] {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > RESEARCH_PROFILES.deep_research.maxCandidates)
+    throw Error("INVALID_CANDIDATE_LIMIT");
   const seen = new Set<string>();
   const output: ResearchCandidate[] = [];
   for (const item of items) {
@@ -141,7 +180,7 @@ export function deduplicateCandidates(items: readonly ResearchCandidate[]): Rese
     if (!url || seen.has(url)) continue;
     seen.add(url);
     output.push({ title: item.title.slice(0, 180), url, snippet: item.snippet.slice(0, 700) });
-    if (output.length >= RESEARCH_LIMITS.maxCandidates) break;
+    if (output.length >= limit) break;
   }
   return output;
 }
@@ -308,7 +347,8 @@ export function reviseResearchQuestion(
 
 /** Validate the model's *references* against real excerpts; semantic truth still needs human review. */
 export function parseResearchAnswer(raw: string, run: ResearchRun): ResearchAnswer {
-  if (raw.length > RESEARCH_LIMITS.maxSynthesisOutputChars) throw Error("SYNTHESIS_TOO_LONG");
+  if (raw.length > researchProfile(run.search_mode).maxSynthesisOutputChars)
+    throw Error("SYNTHESIS_TOO_LONG");
   let data: unknown;
   try {
     data = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, "").trim());
