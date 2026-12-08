@@ -2,13 +2,8 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
 import type { IdentityContext, ProjectMemberRoleChange } from "@cosmora/contracts";
-import type {
-  StarsCollaborationStore} from "@cosmora/db";
-import {
-  MembershipError,
-  CollaborationError,
-  type ProjectMembershipStore
-} from "@cosmora/db";
+import type { StarsCollaborationStore } from "@cosmora/db";
+import { MembershipError, CollaborationError, type ProjectMembershipStore } from "@cosmora/db";
 import { ProjectMemberRoleChangeSchema } from "@cosmora/contracts";
 
 const scope = Type.Object({ projectId: Type.String({ minLength: 1, maxLength: 128 }) });
