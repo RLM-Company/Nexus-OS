@@ -124,13 +124,12 @@ export function selectContextScope<T extends Evidence>(
   // never erase one another. Real saved records carry scope and stable identity.
   // Legacy imported/benchmark records without scope retain their old title rule.
   const identity = (item: T) =>
-    item.kind === "history"
-      ? origin(item) + "\u0000" + item.text
-      : item.memory_scope !== undefined
-        ? JSON.stringify([item.reference, item.memory_kind])
-        : JSON.stringify([fold(item.title), item.memory_kind ?? item.kind]);
+    item.memory_scope !== undefined
+      ? JSON.stringify([item.reference, item.memory_kind])
+      : JSON.stringify([fold(item.title), item.memory_kind ?? item.kind]);
   const newest = new Map<string, T>();
   for (const item of eligible) {
+    if (item.kind === "history") continue;
     const key = identity(item);
     const current = newest.get(key);
     const version = item.version ?? 1;
@@ -142,7 +141,7 @@ export function selectContextScope<T extends Evidence>(
     )
       newest.set(key, item);
   }
-  const survivors = eligible.filter((item) => newest.get(identity(item)) === item);
+  const survivors = eligible.filter((item) => item.kind === "history" || newest.get(identity(item)) === item);
   const answered = options.query
     ? survivors.filter((item) =>
         item.matched || item.priority || item.memory_kind === "constraint" ||
