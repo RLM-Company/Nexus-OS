@@ -210,18 +210,25 @@ export class RelayExecution {
       ];
     adjusted.routing.estimated_input_tokens = estimateInputTokensUpperBound(adjusted.messages);
     if (!relay) {
-      const manualEffort = this.store.getReasoning(owner) ?? request.constraints.reasoning_effort ?? null;
-      const allowAutoRoute = decompositionAllowed && preference.task_decomposition && !manualEffort &&
-        !preference.preferred_provider && !preference.preferred_model &&
-        preference.optimize_for === "balanced" && !request.routing.confidential;
-      const decomposed = decompositionAllowed && preference.task_decomposition && subject
-        ? decomposeChatTask(adjusted, {
-            subject,
-            turbo: execution.turbo || execution.model_profile === "mercurius",
-            routes: allowAutoRoute ? this.taskSplitRoutes : undefined,
-            gateway: this.gateway
-          })
-        : adjusted;
+      const manualEffort =
+        this.store.getReasoning(owner) ?? request.constraints.reasoning_effort ?? null;
+      const allowAutoRoute =
+        decompositionAllowed &&
+        preference.task_decomposition &&
+        !manualEffort &&
+        !preference.preferred_provider &&
+        !preference.preferred_model &&
+        preference.optimize_for === "balanced" &&
+        !request.routing.confidential;
+      const decomposed =
+        decompositionAllowed && preference.task_decomposition && subject
+          ? decomposeChatTask(adjusted, {
+              subject,
+              turbo: execution.turbo || execution.model_profile === "mercurius",
+              routes: allowAutoRoute ? this.taskSplitRoutes : undefined,
+              gateway: this.gateway
+            })
+          : adjusted;
       return {
         request: subject
           ? adaptReasoningRequest(decomposed, {

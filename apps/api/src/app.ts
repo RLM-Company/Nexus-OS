@@ -3901,8 +3901,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
             materials: store.getMaterialsForRun(run.id, ownerId),
             messages: conversation
           });
-          const modelRequest = adaptProjectReasoningRequest(baseRequest,
-            conversation.findLast(message => message.role === "user"),ownerId,dependencies.accountStore,modelGateway);
+          const modelRequest = adaptProjectReasoningRequest(
+            baseRequest,
+            conversation.findLast((message) => message.role === "user"),
+            ownerId,
+            dependencies.accountStore,
+            modelGateway
+          );
           for await (const event of streamWithServices(
             modelGateway,
             modelRequest,

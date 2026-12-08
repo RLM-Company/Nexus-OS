@@ -19,9 +19,10 @@ export function estimateReasoningPlan(subject: {
   attachments?: readonly unknown[] | undefined;
 }): ReasoningPlan {
   // Bound inspection of unusually long inputs; the original request is never shortened.
-  const text = subject.content.length > 24000
-    ? subject.content.slice(0,12000) + "\n" + subject.content.slice(-12000)
-    : subject.content;
+  const text =
+    subject.content.length > 24000
+      ? subject.content.slice(0, 12000) + "\n" + subject.content.slice(-12000)
+      : subject.content;
   const normalized = text.normalize("NFKC").toLowerCase().trim();
   const signals: ReasoningSignal[] = [];
   let score = 0;
@@ -29,23 +30,39 @@ export function estimateReasoningPlan(subject: {
     signals.push(signal);
     score += weight;
   };
-  if (subject.content.length >= 1000) mark("long_brief",2);
+  if (subject.content.length >= 1000) mark("long_brief", 2);
   if (subject.content.length >= 4000) score += 1;
   const steps = [...text.matchAll(/^\s*(?:\d{1,2}[.)]|[-*])\s+\S/gmu)].length;
-  if (steps >= 3) mark("multiple_steps",3);
-  else if (steps === 2) mark("multiple_steps",1);
-  if (/сравн|проанализ|исслед|обосну|докаж|выведи|теорем|архитектур|рефактор|\b(?:analy[sz]e|compare|prove|derive|research|architecture|refactor)\b/iu.test(normalized))
-    mark("analysis",3);
-  if (/проверь|перепроверь|верифиц|найди (?:ошиб|противореч)|провер(?:ка|ить) (?:факт|расч[её]т)|\b(?:verify|validate|audit|fact.check|find errors|debug)\b/iu.test(normalized))
-    mark("verification",3);
-  if (/\x60{3}|~{3}|\b(?:stack trace|typescript|python|sql|exception)\b|исходный код|репозитор/iu.test(text))
-    mark("code",1);
-  if (subject.attachments?.length) mark("attachments",2);
-  const clearlySimple = !signals.length && normalized.length <= 160 &&
-    /^(?:(?:привет|здравствуй(?:те)?|спасибо|благодарю|hi|hello|thanks|thank you)[!. ]*|(?:переведи|translate)\s+[^\n]+|(?:сколько будет|what is)\s+\d+\s*[+−*-]\s*\d+[? .]*)$/iu.test(normalized);
-  if (clearlySimple) mark("short_request",0);
+  if (steps >= 3) mark("multiple_steps", 3);
+  else if (steps === 2) mark("multiple_steps", 1);
+  if (
+    /сравн|проанализ|исслед|обосну|докаж|выведи|теорем|архитектур|рефактор|\b(?:analy[sz]e|compare|prove|derive|research|architecture|refactor)\b/iu.test(
+      normalized
+    )
+  )
+    mark("analysis", 3);
+  if (
+    /проверь|перепроверь|верифиц|найди (?:ошиб|противореч)|провер(?:ка|ить) (?:факт|расч[её]т)|\b(?:verify|validate|audit|fact.check|find errors|debug)\b/iu.test(
+      normalized
+    )
+  )
+    mark("verification", 3);
+  if (
+    /\x60{3}|~{3}|\b(?:stack trace|typescript|python|sql|exception)\b|исходный код|репозитор/iu.test(
+      text
+    )
+  )
+    mark("code", 1);
+  if (subject.attachments?.length) mark("attachments", 2);
+  const clearlySimple =
+    !signals.length &&
+    normalized.length <= 160 &&
+    /^(?:(?:привет|здравствуй(?:те)?|спасибо|благодарю|hi|hello|thanks|thank you)[!. ]*|(?:переведи|translate)\s+[^\n]+|(?:сколько будет|what is)\s+\d+\s*[+−*-]\s*\d+[? .]*)$/iu.test(
+      normalized
+    );
+  if (clearlySimple) mark("short_request", 0);
   const effort: ReasoningEffort = score >= 3 ? "high" : clearlySimple ? "low" : "medium";
-  return {effort,signals,selfCheck:score>=3};
+  return { effort, signals, selfCheck: score >= 3 };
 }
 
 /** This is an instruction for the same inference, not an independent reviewer. */

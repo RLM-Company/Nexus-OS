@@ -195,8 +195,13 @@ export class ManagerBackgroundRunCoordinator {
         materials: this.#store.getMaterialsForRun(queued.run_id, queued.owner_id),
         messages: conversation
       });
-      const modelRequest = adaptProjectReasoningRequest(baseRequest,
-        conversation.findLast(message => message.role === "user"),queued.owner_id,this.#accountStore,this.#modelGateway);
+      const modelRequest = adaptProjectReasoningRequest(
+        baseRequest,
+        conversation.findLast((message) => message.role === "user"),
+        queued.owner_id,
+        this.#accountStore,
+        this.#modelGateway
+      );
       let completed: Extract<ModelGatewayStreamEvent, { type: "response.completed" }> | undefined;
 
       for await (const event of this.#modelGateway.stream(modelRequest, controller.signal)) {
