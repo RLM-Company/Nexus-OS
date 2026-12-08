@@ -200,6 +200,7 @@ import { registerArtifactContextRoutes } from "./artifact-context-routes.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { registerManagerWorkRoutes } from "./manager-work-routes.js";
 import { registerStarsMissionRoutes } from "./stars-mission-routes.js";
+import { registerStarsAgentContextRoutes } from "./stars-agent-context-routes.js";
 import { registerStarsTriggerRoutes } from "./stars-trigger-routes.js";
 import { registerMeetingRoutes } from "./meeting-routes.js";
 import { registerIntelligenceGraphWorkspaceRoutes } from "./intelligence-graph-workspace-routes.js";
@@ -1691,6 +1692,66 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         ? { collaboration: dependencies.starsCollaborationStore }
         : {}),
       identityFor
+    });
+  if (dependencies.starsMissionStore && dependencies.generalChatStore)
+    registerStarsAgentContextRoutes({
+      app,
+      identityFor,
+      resolveMission: (ownerId, missionId) => {
+        const stored = dependencies.starsMissionStore!.get(missionId, ownerId);
+        if (!stored) return null;
+        const state = stored as unknown as {
+          id: string;
+          team_scope: string;
+          agents?: Array<{ id: string }>;
+        };
+        return {
+          agent_id: state.agents?.[0]?.id ?? "mission-manager",
+          business_id: state.team_scope,
+          project_id: state.team_scope
+        };
+      },
+      knowledge: (ownerId, businessId, projectId) =>
+        dependencies
+          .generalChatStore!.contextMemory.list(ownerId)
+          .items.filter(
+            (item) =>
+              item.scope !== "project" || item.scope_id === null || item.scope_id === projectId
+          )
+          .map((item) => ({
+            id: item.id,
+            scope:
+              item.scope === "personal"
+                ? "personal"
+                : item.scope === "project"
+                  ? "project"
+                  : "team",
+            kind:
+              item.kind === "decision" || item.kind === "constraint"
+                ? item.kind
+                : item.kind === "fact" || item.kind === "hypothesis"
+                  ? "fact"
+                  : "skill",
+            title: item.title,
+            text: item.content,
+            origin: {
+              owner_id: ownerId,
+              business_id: businessId,
+              ...(item.scope_id ? { project_id: item.scope_id } : {}),
+              ...(item.source
+                ? {
+                    source_id: item.source.message_id,
+                    sha256: item.source.sha256
+                  }
+                : {})
+            },
+            version: item.version,
+            updated_at: item.updated_at,
+            ...(item.pinned ? { priority: true } : {}),
+            expires_at: item.expires_at,
+            revocable: item.source_status === "current" || item.source_status === "manual",
+            revoked: item.source_status === "unavailable" || item.source_status === "changed"
+          }))
     });
 
   if (dependencies.meetingStore)
