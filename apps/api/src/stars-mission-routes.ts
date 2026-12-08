@@ -76,6 +76,66 @@ export function registerStarsMissionRoutes({
   const params = Type.Object({ id: EntityIdSchema });
   const orgParams = Type.Object({ teamScope: Type.String({ minLength: 1, maxLength: 120 }) });
 
+  /** A manager may only change its own direct reports inside its declared
+   *  responsibility zones and projects. Owner authority is unconditional. */
+  const canChangeOrg = (
+    identity: IdentityContext,
+    snapshot: {
+      nodes: Array<{
+        id: string;
+        role: string;
+        manager_id: string | null;
+        responsibility_zones: string[];
+        project_ids: string[];
+        status: string;
+      }>;
+    },
+    changes: Array<{
+      op: "add" | "update" | "remove";
+      node: {
+        id: string;
+        manager_id: string | null;
+        responsibility_zones: string[];
+        project_ids: string[];
+      };
+    }>
+  ): boolean => {
+    const owner = identity.owner_id;
+    if (identity.actor_kind === "owner" && identity.actor_id === owner) return true;
+    const manager = snapshot.nodes.find(
+      (node) =>
+        node.id === identity.actor_id &&
+        node.status === "active" &&
+        ["chief", "submanager"].includes(node.role)
+    );
+    if (!manager) return false;
+    const managerZones = manager.responsibility_zones;
+    const managerProjects = manager.project_ids;
+    const inScope = (node: {
+      manager_id: string | null;
+      responsibility_zones: string[];
+      project_ids: string[];
+    }) => {
+      const zonesOk = node.responsibility_zones.every(
+        (zone) => managerZones.includes("*") || managerZones.includes(zone)
+      );
+      const projectsOk =
+        managerProjects.length === 0 ||
+        node.project_ids.every((id) => managerProjects.includes(id));
+      return zonesOk && projectsOk;
+    };
+    const byId = new Map(snapshot.nodes.map((node) => [node.id, node]));
+    for (const change of changes) {
+      if (change.op === "remove") {
+        const existing = byId.get(change.node.id);
+        if (!existing || existing.manager_id !== manager.id) return false;
+        continue;
+      }
+      if (change.node.manager_id !== manager.id || !inScope(change.node)) return false;
+    }
+    return true;
+  };
+
   const orgNode = Type.Object(
     {
       id: EntityIdSchema,
@@ -95,7 +155,40 @@ export function registerStarsMissionRoutes({
       status: Type.Optional(
         Type.Union([Type.Literal("active"), Type.Literal("paused"), Type.Literal("removed")])
       ),
-      effective_from: Type.String({ format: "date-time" })
+      effective_from: Type.String({ format: "date-time" }),
+      agent_config: Type.Optional(
+        Type.Object(
+          {
+            name: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+            instructions: Type.Optional(Type.String({ maxLength: 8000 })),
+            allowed_models: Type.Optional(
+              Type.Array(Type.String({ pattern: "^[A-Za-z0-9._:-]{1,160}$" }), {
+                maxItems: 32,
+                uniqueItems: true
+              })
+            ),
+            tools: Type.Optional(
+              Type.Array(Type.String({ pattern: "^[A-Za-z0-9._:-]{1,160}$" }), {
+                maxItems: 32,
+                uniqueItems: true
+              })
+            ),
+            skills: Type.Optional(
+              Type.Array(Type.String({ pattern: "^[A-Za-z0-9._:-]{1,160}$" }), {
+                maxItems: 32,
+                uniqueItems: true
+              })
+            ),
+            sources: Type.Optional(
+              Type.Array(Type.String({ pattern: "^[A-Za-z0-9._:-]{1,160}$" }), {
+                maxItems: 32,
+                uniqueItems: true
+              })
+            )
+          },
+          { additionalProperties: false }
+        )
+      )
     },
     { additionalProperties: false }
   );
@@ -206,8 +299,10 @@ export function registerStarsMissionRoutes({
       (request, reply) => {
         const identity = identityFor(request);
         const owner = identity.owner_id;
-        if (identity.actor_kind !== "owner" || identity.actor_id !== owner)
-          return reply.code(403).send({ error: { code: "STARS_OWNER_REQUIRED" } });
+        const current = orgStore.current(request.params.teamScope, owner);
+        if (!current) return reply.code(404).send({ error: { code: "ORG_NOT_FOUND" } });
+        if (!canChangeOrg(identity, current, request.body.changes))
+          return reply.code(403).send({ error: { code: "STARS_ORG_CHANGE_DENIED" } });
         if (
           projects &&
           request.body.changes.some(
@@ -216,8 +311,6 @@ export function registerStarsMissionRoutes({
           )
         )
           return reply.code(404).send({ error: { code: "STARS_PROJECT_NOT_FOUND" } });
-        const current = orgStore.current(request.params.teamScope, owner);
-        if (!current) return reply.code(404).send({ error: { code: "ORG_NOT_FOUND" } });
         try {
           const next = changeStarsOrg(
             current as never,
