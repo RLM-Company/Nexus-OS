@@ -1,8 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
-import type { IdentityContext } from "@cosmora/contracts";
-import { MembershipError, type ProjectMembershipStore } from "@cosmora/db";
+import type { IdentityContext, ProjectMemberRoleChange } from "@cosmora/contracts";
+import type { StarsCollaborationStore } from "@cosmora/db";
+import { MembershipError, CollaborationError, type ProjectMembershipStore } from "@cosmora/db";
+import { ProjectMemberRoleChangeSchema } from "@cosmora/contracts";
 
 const scope = Type.Object({ projectId: Type.String({ minLength: 1, maxLength: 128 }) });
 const member = Type.Object({ account_id: Type.String({ minLength: 1, maxLength: 128 }) });
@@ -10,7 +12,8 @@ const member = Type.Object({ account_id: Type.String({ minLength: 1, maxLength: 
 export function registerProjectMembershipRoutes(
   app: FastifyInstance,
   store: ProjectMembershipStore,
-  identityFor: (request: FastifyRequest) => IdentityContext
+  identityFor: (request: FastifyRequest) => IdentityContext,
+  collaboration?: StarsCollaborationStore
 ) {
   app.register((routes) => {
     routes.setValidatorCompiler(TypeBoxValidatorCompiler);
@@ -71,6 +74,42 @@ export function registerProjectMembershipRoutes(
         throw error;
       }
     });
+
+    routes.post(
+      `${base}/:account_id/role`,
+      {
+        schema: {
+          params: Type.Intersect([scope, member]),
+          body: ProjectMemberRoleChangeSchema
+        }
+      },
+      (req, reply) => {
+        if (!collaboration) return reply.code(404).send({ error: { code: "NOT_FOUND" } });
+        const params = req.params as { projectId: string; account_id: string };
+        const identity = identityFor(req);
+        try {
+          const next = collaboration.changeRole(
+            params.projectId,
+            identity.owner_id,
+            params.account_id,
+            req.body as ProjectMemberRoleChange,
+            identity.actor_id
+          );
+          return {
+            account_id: next.account_id,
+            role: next.role,
+            status: next.status,
+            accepted_at: next.accepted_at
+          };
+        } catch (error) {
+          if (error instanceof CollaborationError)
+            return reply
+              .code(error.code === "NOT_FOUND" ? 404 : 409)
+              .send({ error: { code: error.code } });
+          throw error;
+        }
+      }
+    );
 
     routes.delete(
       `${base}/:account_id`,

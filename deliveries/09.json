@@ -1,0 +1,15 @@
+{
+  "id": "09",
+  "branch": "stars/09-communications-20261208",
+  "head_sha": "PENDING_FINAL_COMMIT",
+  "pr": null,
+  "ci_url": null,
+  "status": "ready_for_integration",
+  "scenarios_passed": 4,
+  "scenarios_total": 5,
+  "live_acceptance": "fixture_only; voice/meeting paths use synthetic adapter, no real room or people",
+  "blockers": [
+    "app.ts wiring for optional stars dependency belongs to executor 01 (request 09-stars-dispatch-wiring.md)",
+    "public core export line belongs to executor 01 (request 09-deliberation-export.md)"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "id": "05",
+  "branch": "stars/05-cloud-runtime-20261208",
+  "base_sha": "79ef319c92896146699bbe93824149ef6d95f75b",
+  "head_sha": "7f305b87",
+  "pr": null,
+  "ci_url": null,
+  "status": "partial",
+  "scenarios_passed": 9,
+  "scenarios_total": 9,
+  "live_acceptance": false,
+  "layer": "local-unit + integration-fixture with real file artifacts; not live-provider, not owner-device, not cloud-node",
+  "blockers": [
+    "No remote/cloud node configured or contacted: remote environment honestly reported unavailable",
+    "No cloud desktop/apps/browser: isolated adapter is a local structured-step sandbox, not a graphical computer",
+    "Route registration and public export requested from executor 01; leaf modules implemented and tested"
+  ],
+  "commands": [
+    "pnpm --filter @cosmora/core exec vitest run test/stars-environment-handoff.test.ts",
+    "pnpm --filter @cosmora/api exec vitest run test/stars-isolated-environment.test.ts test/stars-environment-handoff-store.test.ts test/stars-environment-routes.test.ts test/stars05-transfer-loop.test.ts",
+    "pnpm --filter @cosmora/api exec vitest run test/stars-runner-adapter.test.ts test/stars-runner-handoff.test.ts",
+    "pnpm --filter @cosmora/api exec tsc --noEmit"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "id": "03",
+  "branch": "stars/03-orchestration-20261208",
+  "base_sha": "79ef319c92896146699bbe93824149ef6d95f75b",
+  "head_sha": "d2d2dbeec07a34e4e483879f99b480457ef5c57e",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/820",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/48024240041/job/147332735335",
+  "status": "ready_for_integration",
+  "scenarios_passed": 10,
+  "scenarios_total": 10,
+  "live_acceptance": false,
+  "blockers": [
+    "Live provider and real third-party PC/browser/Code tools were unavailable; model/tool execution verified with a deterministic local adapter only. Owner must provide a real provider and tool account for live acceptance.",
+    "Integration into the shared stars-complete-20261208 candidate is owned by team 01 and is not performed here."
+  ]
+}

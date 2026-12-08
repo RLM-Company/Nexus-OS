@@ -2,7 +2,11 @@ import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; 
 import { registerDocumentWorkspaceRoutes } from "./document-workspace-routes.js";
 import { registerGithubIssueRoutes } from "./github-issue-routes.js";
 import type { ContextMemoryRanker } from "@cosmora/contracts";
-import type { IndexedMemoryRecall, ProjectMembershipStore } from "@cosmora/db";
+import type {
+  IndexedMemoryRecall,
+  ProjectMembershipStore,
+  StarsCollaborationStore
+} from "@cosmora/db";
 import { registerRuntimeClockRoutes } from "./runtime-clock-routes.js";
 import { registerContextMemoryRoutes } from "./context-memory-routes.js";
 import { registerProjectSourceRoutes } from "./project-source-routes.js";
@@ -196,6 +200,7 @@ import { registerArtifactContextRoutes } from "./artifact-context-routes.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { registerManagerWorkRoutes } from "./manager-work-routes.js";
 import { registerStarsMissionRoutes } from "./stars-mission-routes.js";
+import { registerStarsTriggerRoutes } from "./stars-trigger-routes.js";
 import { registerMeetingRoutes } from "./meeting-routes.js";
 import { registerIntelligenceGraphWorkspaceRoutes } from "./intelligence-graph-workspace-routes.js";
 import type { IntelligenceGraphWorkspaceService } from "@cosmora/core";
@@ -204,6 +209,7 @@ import {
   projectUsageLimitStepUpChallenge
 } from "./step-up-challenge.js";
 import { registerDeveloperApiRoutes } from "./developer-api/routes.js";
+import { registerDeveloperStarsRoutes } from "./developer-api/stars-routes.js";
 import { DeveloperTaskRuntime } from "./developer-api/task-runtime.js";
 import {
   DeveloperWebhookRuntime,
@@ -300,6 +306,7 @@ export interface AppDependencies {
   projectStore?: ProjectStore;
   projectSourceStore?: ProjectSourceStore;
   projectMembershipStore?: ProjectMembershipStore;
+  starsCollaborationStore?: StarsCollaborationStore;
   demoManagerStore?: DemoManagerStore;
   demoManagerCoordinator?: DemoManagerCoordinator;
   managerWorkStore?: ManagerWorkStore;
@@ -1664,6 +1671,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   }
 
   if (dependencies.starsMissionStore)
+    registerStarsTriggerRoutes({
+      app,
+      missions: dependencies.starsMissionStore,
+      identityFor
+    });
+  if (dependencies.starsMissionStore)
     registerStarsMissionRoutes({
       app,
       store: dependencies.starsMissionStore,
@@ -1674,6 +1687,9 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         : {}),
       ...(dependencies.agentTeamRunStore ? { teamRuns: dependencies.agentTeamRunStore } : {}),
       ...(dependencies.starsOrgStore ? { orgStore: dependencies.starsOrgStore } : {}),
+      ...(dependencies.starsCollaborationStore
+        ? { collaboration: dependencies.starsCollaborationStore }
+        : {}),
       identityFor
     });
 
@@ -1734,7 +1750,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   if (projectSourceStore)
     registerProjectSourceRoutes(app, projectSourceStore, identityFor, projectMembershipStore);
   if (projectMembershipStore)
-    registerProjectMembershipRoutes(app, projectMembershipStore, identityFor);
+    registerProjectMembershipRoutes(
+      app,
+      projectMembershipStore,
+      identityFor,
+      dependencies.starsCollaborationStore ? dependencies.starsCollaborationStore : undefined
+    );
   if (dependencies.developerApiStore && dependencies.modelGateway && dependencies.chat) {
     const tasks =
       dependencies.managerWorkStore &&
@@ -1776,6 +1797,14 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       chat: dependencies.chat,
       ...(tasks ? { tasks } : {})
     });
+    if (dependencies.starsMissionStore)
+      registerDeveloperStarsRoutes({
+        app,
+        store: dependencies.developerApiStore,
+        missions: dependencies.starsMissionStore,
+        projects: dependencies.projectStore!,
+        identityFor
+      });
   }
   if (dependencies.generalChatStore && dependencies.modelGateway && dependencies.chat) {
     registerHistoryCompactionRoutes(

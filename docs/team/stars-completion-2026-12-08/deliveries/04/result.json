@@ -1,0 +1,44 @@
+{
+  "passed": true,
+  "suite": "kosmora-stars-local-acceptance",
+  "at": "2026-12-08T09:31:44.025Z",
+  "branch": "stars/04-local-runtime-20261208",
+  "base": "79ef319c92896146699bbe93824149ef6d95f75b",
+  "checks": [
+    {
+      "name": "01 real device lease grants one Stars holder and queues another",
+      "status": "pass",
+      "detail": "exclusive native lease + FIFO queue + handoff"
+    },
+    {
+      "name": "02 per-tab ownership serializes Stars actions with a generation",
+      "status": "pass",
+      "detail": "per-tab owner + generation handoff"
+    },
+    {
+      "name": "03 real DOM-diff evidence observes browser change without claiming goal",
+      "status": "pass",
+      "detail": "change_observed, goal_verified=false"
+    },
+    {
+      "name": "04 Stars mission binds action to server-owned node digest",
+      "status": "pass",
+      "detail": "mission/node/agent digest bound"
+    },
+    {
+      "name": "05 Stars runtime executes through real bridge evidence, then revoke",
+      "status": "pass",
+      "detail": "executed + verified + revoked, no secrets"
+    },
+    {
+      "name": "06 Koscode task preserves Stars provenance and stable id",
+      "status": "pass",
+      "detail": "deterministic Koscode task"
+    }
+  ],
+  "levels": {
+    "real_desktop_primitives": "device-lease, tab-ownership, action-evidence (14/14 node:test)",
+    "local_unit": "Stars adapter/runtime unit tests (12/12 vitest)",
+    "real_tool": "no packaged Kosmora.exe, approved HTTPS origin or assigned Windows device; not claimed"
+  }
+}

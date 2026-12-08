@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import styles from "./stars.module.css";
+import { STARS_MAP_PAGE_SIZE, starsMapPage } from "./stars-map-paging";
 
 export type MapAgent = {
   id: string;
@@ -44,6 +45,9 @@ export function StarsMap({
 }) {
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState<number | null>(null);
+  // A new selection follows the agent even if the user had paged elsewhere;
+  // the explicit page then becomes the stable anchor until the next selection.
+  useEffect(() => setOffset(null), [selected]);
   const label = query.trim().toLocaleLowerCase();
   const matches = agents.filter((agent) =>
     [agent.id, agent.title, roles[agent.role], agent.detail].some((value) =>
@@ -51,18 +55,12 @@ export function StarsMap({
     )
   );
   const current = agents.find((agent) => agent.id === selected);
-  const pageSize = 12;
-  const selectedOffset =
-    Math.floor(
-      Math.max(
-        0,
-        matches.findIndex((agent) => agent.id === selected)
-      ) / pageSize
-    ) * pageSize;
-  const first = Math.min(
-    offset ?? selectedOffset,
-    Math.floor(Math.max(0, matches.length - 1) / pageSize) * pageSize
-  );
+  const selectedIndex = matches.findIndex((agent) => agent.id === selected);
+  const { first, last, page, pages } = starsMapPage({
+    count: matches.length,
+    selectedIndex,
+    offset
+  });
 
   return (
     <section aria-label="Карта команды" className={styles.workspaceMap}>
@@ -82,7 +80,7 @@ export function StarsMap({
         <p>В этой миссии пока нет назначенных участников.</p>
       )}
       <div className={styles.map}>
-        {matches.slice(first, first + pageSize).map((agent) => (
+        {matches.slice(first, last).map((agent) => (
           <button
             key={agent.id}
             type="button"
@@ -99,19 +97,15 @@ export function StarsMap({
         ))}
       </div>
       {agents.length > 0 && !matches.length && <p>По этому запросу участников нет.</p>}
-      {matches.length > pageSize && (
+      {matches.length > STARS_MAP_PAGE_SIZE && (
         <nav aria-label="Страницы карты" className={styles.mapPages}>
-          <button type="button" disabled={first === 0} onClick={() => setOffset(first - pageSize)}>
+          <button type="button" disabled={page === 0} onClick={() => setOffset(page - 1)}>
             Назад
           </button>
           <span>
-            {first + 1}–{Math.min(first + pageSize, matches.length)} из {matches.length}
+            {first + 1}–{last} из {matches.length} · {page + 1}/{pages}
           </span>
-          <button
-            type="button"
-            disabled={first + pageSize >= matches.length}
-            onClick={() => setOffset(first + pageSize)}
-          >
+          <button type="button" disabled={page + 1 >= pages} onClick={() => setOffset(page + 1)}>
             Далее
           </button>
         </nav>

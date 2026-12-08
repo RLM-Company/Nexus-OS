@@ -5,6 +5,19 @@
 import { createHash } from "node:crypto";
 
 export type StarsOrgRole = "owner" | "chief" | "submanager" | "executor" | "senior";
+
+/** Permanent per-agent configuration. All fields are optional for backward
+ *  compatibility with existing snapshots; a role never widens permissions.
+ *  Model/tool/skill/source ids must refer to existing catalogs at apply time. */
+export type StarsAgentConfig = {
+  name?: string;
+  instructions?: string;
+  allowed_models?: string[];
+  tools?: string[];
+  skills?: string[];
+  sources?: string[];
+};
+
 export type StarsOrgNode = {
   id: string;
   role: StarsOrgRole;
@@ -13,6 +26,8 @@ export type StarsOrgNode = {
   project_ids: string[];
   status: "active" | "paused" | "removed";
   effective_from: string;
+  /** Optional permanent configuration; persisted in the versioned snapshot. */
+  agent_config?: StarsAgentConfig;
 };
 export type StarsOrgSnapshot = {
   team_scope: string;
@@ -39,7 +54,29 @@ const digest = (nodes: StarsOrgNode[]): string =>
             ...(node.status === "paused" ? { status: node.status } : {}),
             zones: [...node.responsibility_zones].sort(),
             projects: [...node.project_ids].sort(),
-            effective_from: node.effective_from
+            effective_from: node.effective_from,
+            ...(node.agent_config
+              ? {
+                  config: {
+                    ...(node.agent_config.name ? { name: node.agent_config.name } : {}),
+                    ...(node.agent_config.instructions
+                      ? { instructions: node.agent_config.instructions }
+                      : {}),
+                    ...(node.agent_config.allowed_models
+                      ? { allowed_models: [...node.agent_config.allowed_models].sort() }
+                      : {}),
+                    ...(node.agent_config.tools
+                      ? { tools: [...node.agent_config.tools].sort() }
+                      : {}),
+                    ...(node.agent_config.skills
+                      ? { skills: [...node.agent_config.skills].sort() }
+                      : {}),
+                    ...(node.agent_config.sources
+                      ? { sources: [...node.agent_config.sources].sort() }
+                      : {})
+                  }
+                }
+              : {})
           }))
       ),
       "utf8"
@@ -79,8 +116,55 @@ function validate(teamScope: string, nodes: StarsOrgNode[]): void {
   }
 }
 
+const CONFIG_LIMITS = {
+  name: 120,
+  instructions: 8000,
+  list: 32,
+  item: 160
+} as const;
+const SAFE_ID = /^[A-Za-z0-9._:-]{1,160}$/u;
+
+/** Agent configuration is inert data. Control characters, tool markup and
+ *  oversized fields are rejected; a role or a document here never grants
+ *  permissions. Unknown ids are checked by the API against real catalogs. */
+export function validateStarsAgentConfig(
+  config: StarsAgentConfig | undefined
+): StarsAgentConfig | undefined {
+  if (!config) return undefined;
+  if (
+    config.name !== undefined &&
+    (typeof config.name !== "string" ||
+      !config.name.trim() ||
+      config.name.length > CONFIG_LIMITS.name)
+  )
+    throw new StarsOrgConflict("INVALID_ORG");
+  if (
+    config.instructions !== undefined &&
+    (typeof config.instructions !== "string" ||
+      config.instructions.length > CONFIG_LIMITS.instructions ||
+      // eslint-disable-next-line no-control-regex -- reject control characters in agent instructions
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(config.instructions))
+  )
+    throw new StarsOrgConflict("INVALID_ORG");
+  for (const key of ["allowed_models", "tools", "skills", "sources"] as const) {
+    const list = config[key];
+    if (list === undefined) continue;
+    if (
+      !Array.isArray(list) ||
+      list.length > CONFIG_LIMITS.list ||
+      new Set(list).size !== list.length
+    )
+      throw new StarsOrgConflict("INVALID_ORG");
+    for (const item of list)
+      if (typeof item !== "string" || !SAFE_ID.test(item) || item.length > CONFIG_LIMITS.item)
+        throw new StarsOrgConflict("INVALID_ORG");
+  }
+  return config;
+}
+
 /** Build the first immutable snapshot. Manager ids must exist when referenced. */
 export function createStarsOrg(teamScope: string, nodes: StarsOrgNode[]): StarsOrgSnapshot {
+  for (const node of nodes) validateStarsAgentConfig(node.agent_config);
   validate(teamScope, nodes);
   return { team_scope: teamScope, version: 1, nodes, checksum: digest(nodes) };
 }
@@ -93,6 +177,8 @@ export function changeStarsOrg(
   changes: Array<{ op: "add" | "update" | "remove"; node: StarsOrgNode }>
 ): StarsOrgSnapshot {
   if (current.version !== expectedVersion) throw new StarsOrgConflict("STALE_VERSION");
+  for (const change of changes)
+    if (change.op !== "remove") validateStarsAgentConfig(change.node.agent_config);
   const byId = new Map(current.nodes.map((node) => [node.id, node]));
   for (const change of changes) {
     if (change.op === "remove") {

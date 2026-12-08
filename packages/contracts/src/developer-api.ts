@@ -9,7 +9,9 @@ const scope = Type.Union([
   Type.Literal("tasks.write"),
   Type.Literal("files.read"),
   Type.Literal("files.write"),
-  Type.Literal("webhooks.write")
+  Type.Literal("webhooks.write"),
+  Type.Literal("stars.read"),
+  Type.Literal("stars.write")
 ]);
 export type DeveloperScope = Static<typeof scope>;
 export const DEVELOPER_SCOPES: readonly DeveloperScope[] = [
@@ -19,7 +21,9 @@ export const DEVELOPER_SCOPES: readonly DeveloperScope[] = [
   "tasks.write",
   "files.read",
   "files.write",
-  "webhooks.write"
+  "webhooks.write",
+  "stars.read",
+  "stars.write"
 ] as const;
 
 /** What the client sees once, at issuance. Only the hash is stored. */

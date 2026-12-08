@@ -1,0 +1,15 @@
+{
+  "id": "07",
+  "branch": "stars/07-collaboration-20261208",
+  "head_sha": "eeeb055ace779d078125d23c5071865306322f92",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/826",
+  "ci_url": "pending",
+  "status": "ready_for_integration",
+  "scenarios_passed": 5,
+  "scenarios_total": 5,
+  "live_acceptance": "not_performed: no external accounts/gateway environment",
+  "blockers": [
+    "Live acceptance with two real owner accounts and public gateway requires external environment not available in this session",
+    "Shared requests for common Stars contracts/routes filed in docs/team/stars-completion-2026-12-08/requests/07-role-change-and-conflict.md for developer 01 integration"
+  ]
+}

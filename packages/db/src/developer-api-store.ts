@@ -32,7 +32,11 @@ export class DeveloperApiError extends Error {
       | "PROJECT_REQUIRED"
       | "PROJECT_NOT_FOUND"
       | "FILES_UNSUPPORTED"
-      | "FILE_NOT_FOUND",
+      | "FILE_NOT_FOUND"
+      | "PROJECT_SCOPE_DENIED"
+      | "MISSION_NOT_FOUND"
+      | "OWNER_SESSION_REQUIRED"
+      | "MISSION_VERSION_CONFLICT",
     message = code
   ) {
     super(message);

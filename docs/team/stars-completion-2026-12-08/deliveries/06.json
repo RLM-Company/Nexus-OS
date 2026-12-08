@@ -1,0 +1,17 @@
+{
+  "id": "06",
+  "branch": "stars/06-automation-20261208",
+  "head_sha": "ffe5807aeba0955dec3c42b0ada14ae2b1bffd85",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/824",
+  "ci_url": "PENDING",
+  "status": "partial",
+  "scenarios_passed": 7,
+  "scenarios_total": 11,
+  "live_acceptance": "local-unit/integration-fixture only: in-memory SQLite, authoritative StarsMissionStore, no model calls, no external actions; no live-provider or owner-device acceptance in this environment",
+  "blockers": [
+    "#1: wire tickStarsAutomation into the existing AutomationScheduler tick via an adapter and add durable trigger/initiative settings; request at docs/team/stars-completion-2026-12-08/requests/06-automation-integration.md",
+    "#8: management UI (list, pause/resume/cancel, priority, history, initiative off switch); endpoints are ready",
+    "#9: deliver allowed initiative proposals into notifications/dialog; external actions remain behind real permissions",
+    "No live Stars mission execution with real provider/device in this environment"
+  ]
+}

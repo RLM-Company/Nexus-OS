@@ -6,11 +6,25 @@ import {
   applyMeetingEvent,
   createMeeting,
   meetingMinutes,
+  createDeliberation,
+  addClaim,
+  addObjection,
+  decide,
+  conclude,
+  followUpTasks,
+  DeliberationError,
+  type DeliberationClaimKind,
+  type Deliberation,
   type MeetingCapability,
   type MeetingPurpose,
   type MeetingEvent
 } from "@cosmora/core";
-import { MeetingStoreConflict, type MeetingStore, type StoredMeeting } from "@cosmora/db";
+import {
+  MeetingStoreConflict,
+  type MeetingStore,
+  type StarsMissionStore,
+  type StoredMeeting
+} from "@cosmora/db";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import type { MediaService } from "./media/media-service.js";
@@ -95,12 +109,14 @@ export function registerMeetingRoutes({
   app,
   store,
   media,
+  stars,
   identityFor,
   ownerActive = () => true
 }: {
   app: FastifyInstance;
   store: MeetingStore;
   media?: Pick<MediaService, "get"> | undefined;
+  stars?: Pick<StarsMissionStore, "get" | "save">;
   identityFor: (request: FastifyRequest) => IdentityContext;
   ownerActive?: (ownerId: string) => boolean;
 }): void {
@@ -301,6 +317,303 @@ export function registerMeetingRoutes({
       const meeting = store.get(request.params.id, identityFor(request).owner_id);
       if (!meeting) return reply.code(404).send({ error: "MEETING_NOT_FOUND" });
       return meetingMinutes(meeting as never);
+    }
+  );
+
+  // Stars conference deliberation: a structured, persisted discussion with a
+  // fixed moderator, recorded objections and idempotent follow-up keys.
+  const deliberationOf = (meeting: StoredMeeting): Deliberation | null =>
+    (meeting as StoredMeeting & { deliberation?: Deliberation }).deliberation ?? null;
+  const saveDeliberation = (
+    meeting: StoredMeeting,
+    owner: string,
+    next: Deliberation
+  ): StoredMeeting =>
+    store.save(
+      { ...meeting, deliberation: next } as StoredMeeting & { deliberation: Deliberation },
+      owner,
+      meeting.version
+    );
+  const deliberationError = (
+    reply: {
+      code(status: number): { send(value: unknown): unknown };
+    },
+    cause: unknown
+  ) => {
+    if (cause instanceof DeliberationError)
+      return reply
+        .code(
+          cause.code === "NOT_MODERATOR" || cause.code === "UNKNOWN_PARTICIPANT"
+            ? 403
+            : cause.code === "CLOSED"
+              ? 409
+              : cause.code === "DUPLICATE"
+                ? 409
+                : 400
+        )
+        .send({ error: { code: cause.code } });
+    return replyError(reply, cause);
+  };
+  const deliberationBody = Type.Object(
+    {
+      expected_version: Type.Integer({ minimum: 1 }),
+      action: Type.Union([
+        Type.Literal("create"),
+        Type.Literal("claim"),
+        Type.Literal("object"),
+        Type.Literal("decide"),
+        Type.Literal("conclude")
+      ]),
+      topic: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
+      moderator_id: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+      participant_id: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+      kind: Type.Optional(
+        Type.Union([
+          Type.Literal("fact"),
+          Type.Literal("hypothesis"),
+          Type.Literal("argument_for"),
+          Type.Literal("argument_against")
+        ])
+      ),
+      target_claim_id: Type.Optional(Type.String({ maxLength: 120 })),
+      weak_point: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
+      proposal: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
+      text: Type.Optional(Type.String({ minLength: 1, maxLength: 4000 })),
+      basis: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
+      changed_from: Type.Optional(Type.String({ maxLength: 120 })),
+      at: Type.Optional(Type.String({ format: "date-time" }))
+    },
+    { additionalProperties: false }
+  );
+
+  app.post<{
+    Params: { id: string };
+    Body: { expected_version: number; action: string };
+  }>(
+    base + "/:id/deliberation",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: deliberationBody }
+    },
+    (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const identity = identityFor(request);
+      if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+        return reply.code(403).send({ error: "OWNER_REQUIRED" });
+      const owner = identity.owner_id;
+      const current = store.get(request.params.id, owner);
+      if (!current) return reply.code(404).send({ error: "MEETING_NOT_FOUND" });
+      if (request.body.expected_version !== current.version)
+        return reply.code(409).send({ error: "STALE_MEETING_VERSION" });
+      const body = request.body as unknown as Parameters<typeof createDeliberation>[0] & {
+        action: string;
+        participant_id?: string;
+        kind?: DeliberationClaimKind;
+        target_claim_id?: string;
+        weak_point?: string;
+        proposal?: string;
+        text?: string;
+        basis?: string;
+        changed_from?: string | null;
+        at?: string;
+      };
+      const at = body.at ?? new Date().toISOString();
+      try {
+        const existing = deliberationOf(current);
+        if (body.action === "create") {
+          if (existing) return reply.code(409).send({ error: "DELIBERATION_EXISTS" });
+          const moderatorId = body.moderator_id;
+          const moderator = current.participants.find((p) => p.id === moderatorId);
+          if (!moderator || moderator.role !== "host")
+            return reply.code(403).send({ error: "MODERATOR_REQUIRED" });
+          const next = createDeliberation({
+            meeting_id: current.id,
+            topic: body.topic,
+            moderator_id: moderatorId,
+            participants: current.participants.map((p) => ({
+              id: p.id,
+              role: p.role === "host" ? "moderator" : "agent",
+              ...(p.role === "agent" ? { agent_id: p.id } : {})
+            }))
+          });
+          return reply.code(201).send(deliberationOf(saveDeliberation(current, owner, next)));
+        }
+        if (!existing) return reply.code(404).send({ error: "DELIBERATION_NOT_FOUND" });
+        let next: Deliberation;
+        if (body.action === "claim") {
+          next = addClaim(existing, {
+            participant_id: body.participant_id!,
+            kind: body.kind!,
+            text: body.text!,
+            at
+          });
+        } else if (body.action === "object") {
+          next = addObjection(existing, {
+            participant_id: body.participant_id!,
+            target_claim_id: body.target_claim_id!,
+            weak_point: body.weak_point!,
+            proposal: body.proposal!,
+            at
+          });
+        } else if (body.action === "decide") {
+          next = decide(existing, {
+            moderator_id: body.moderator_id,
+            text: body.text!,
+            basis: body.basis!,
+            ...(body.changed_from ? { changed_from: body.changed_from } : {}),
+            at
+          });
+        } else {
+          next = conclude(existing, body.moderator_id);
+        }
+        return deliberationOf(saveDeliberation(current, owner, next));
+      } catch (cause) {
+        return deliberationError(reply, cause);
+      }
+    }
+  );
+
+  app.get<{ Params: { id: string } }>(
+    base + "/:id/deliberation",
+    { schema: { params } },
+    (request, reply) => {
+      const meeting = store.get(request.params.id, identityFor(request).owner_id);
+      if (!meeting) return reply.code(404).send({ error: "MEETING_NOT_FOUND" });
+      return deliberationOf(meeting) ?? reply.code(404).send({ error: "DELIBERATION_NOT_FOUND" });
+    }
+  );
+
+  app.post<{
+    Params: { id: string };
+    Body: {
+      expected_version: number;
+      decision_id: string;
+      target_agent: string;
+      task: string;
+      mission_id?: string;
+      node_id?: string;
+    };
+  }>(
+    base + "/:id/deliberation/follow-up",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            ...versioned,
+            decision_id: Type.String({ minLength: 1, maxLength: 120 }),
+            target_agent: Type.String({ minLength: 1, maxLength: 120 }),
+            task: Type.String({ minLength: 1, maxLength: 4000 }),
+            mission_id: Type.Optional(Type.String({ maxLength: 160 })),
+            node_id: Type.Optional(Type.String({ maxLength: 160 }))
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const identity = identityFor(request);
+      if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+        return reply.code(403).send({ error: "OWNER_REQUIRED" });
+      const owner = identity.owner_id;
+      const current = store.get(request.params.id, owner);
+      if (!current) return reply.code(404).send({ error: "MEETING_NOT_FOUND" });
+      if (request.body.expected_version !== current.version)
+        return reply.code(409).send({ error: "STALE_MEETING_VERSION" });
+      const deliberation = deliberationOf(current);
+      if (!deliberation) return reply.code(404).send({ error: "DELIBERATION_NOT_FOUND" });
+      const body = request.body;
+      try {
+        const followUp = followUpTasks(deliberation, {
+          decision_id: body.decision_id,
+          target_agent: body.target_agent,
+          task: body.task,
+          ...(body.mission_id ? { mission_id: body.mission_id } : {}),
+          ...(body.node_id ? { node_id: body.node_id } : {}),
+          created_at: new Date().toISOString()
+        })[0]!;
+        if (deliberation.followUps?.some((f) => f.idempotency_key === followUp.idempotency_key))
+          return reply.code(200).send(followUp);
+        const next: Deliberation = {
+          ...deliberation,
+          followUps: [...(deliberation.followUps ?? []), followUp]
+        };
+        return reply
+          .code(201)
+          .send(deliberationOf(saveDeliberation(current, owner, next))!.followUps!.at(-1));
+      } catch (cause) {
+        return deliberationError(reply, cause);
+      }
+    }
+  );
+
+  app.post<{
+    Params: { id: string };
+    Body: { idempotency_key: string; mission_id: string; node_id: string };
+  }>(
+    base + "/:id/deliberation/dispatch",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            idempotency_key: Type.String({ minLength: 1, maxLength: 300 }),
+            mission_id: Type.String({ minLength: 1, maxLength: 160 }),
+            node_id: Type.String({ minLength: 1, maxLength: 160 })
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      if (!stars) return reply.code(503).send({ error: "STARS_DISPATCH_NOT_CONFIGURED" });
+      const identity = identityFor(request);
+      if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+        return reply.code(403).send({ error: "OWNER_REQUIRED" });
+      const owner = identity.owner_id;
+      const meeting = store.get(request.params.id, owner);
+      if (!meeting) return reply.code(404).send({ error: "MEETING_NOT_FOUND" });
+      const deliberation = deliberationOf(meeting);
+      const followUp = deliberation?.followUps?.find(
+        (entry) => entry.idempotency_key === request.body.idempotency_key
+      );
+      if (!followUp || !deliberation) return reply.code(404).send({ error: "FOLLOW_UP_NOT_FOUND" });
+      if (
+        request.body.mission_id !== followUp.mission_id ||
+        request.body.node_id !== followUp.node_id
+      )
+        return reply.code(409).send({ error: "FOLLOW_UP_TARGET_MISMATCH" });
+      const mission = stars.get(followUp.mission_id, owner);
+      if (!mission) return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
+      // UUID-shaped message id derived from the follow-up key, so replay is
+      // recognized by the existing node-message idempotency check.
+      const digest = createHash("sha256").update(followUp.idempotency_key).digest("hex");
+      const messageId = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
+      const messages = (mission.node_messages ?? []) as Array<Record<string, unknown>>;
+      const existing = messages.find((message) => message.id === messageId);
+      if (existing) return reply.code(200).send(existing);
+      const message = {
+        id: messageId,
+        node_id: followUp.node_id,
+        graph_version: 1,
+        author_id: owner,
+        text: `[Решение совещания ${deliberation.meeting_id}:${followUp.decision_id}] ${followUp.task}`,
+        created_at: new Date().toISOString()
+      };
+      try {
+        stars.save(
+          { ...mission, version: mission.version + 1, node_messages: [...messages, message] },
+          owner,
+          mission.version
+        );
+        return reply.code(201).send(message);
+      } catch (cause) {
+        return replyError(reply, cause);
+      }
     }
   );
 }

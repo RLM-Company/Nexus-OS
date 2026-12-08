@@ -28,6 +28,7 @@ export * from "./table-analysis.js";
 export * from "./table-comparison.js";
 export * from "./supplier-offer-comparison.js";
 export * from "./stars-mission.js";
+export * from "./stars-deliberation.js";
 export * from "./meeting-agent.js";
 export * from "./meeting-adapter.js";
 export * from "./stars-hierarchy.js";
@@ -39,6 +40,8 @@ export * from "./stars-environment.js";
 export * from "./stars-agent-context.js";
 export * from "./stars-agent-memory.js";
 export * from "./stars-agent-skills.js";
+// Integration from executor 05 (request 05-stars-environment-handoff-export).
+export * from "./stars-environment-handoff.js";
 export * from "./version-change-report.js";
 export * from "./project-knowledge.js";
 export * from "./project-automation.js";
