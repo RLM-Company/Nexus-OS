@@ -19,7 +19,8 @@ const plain = (value: unknown, limit: number): value is string =>
   typeof value === "string" &&
   value.trim().length > 0 &&
   value.length <= limit &&
-  !/https?:\/\/|www\.|[\u0000-\u001f<>]/iu.test(value);
+  !/https?:\/\/|www\.|[<>]/iu.test(value) &&
+  !Array.from(value).some((character) => character.charCodeAt(0) < 32);
 const keys = (value: Record<string, unknown>, allowed: readonly string[]) =>
   Object.keys(value).every((key) => allowed.includes(key));
 
