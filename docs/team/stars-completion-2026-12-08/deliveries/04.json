@@ -1,0 +1,16 @@
+{
+  "id": "04",
+  "branch": "stars/04-local-runtime-20261208",
+  "head_sha": "abbe95bf",
+  "pr": null,
+  "ci_url": null,
+  "status": "partial",
+  "scenarios_passed": 6,
+  "scenarios_total": 6,
+  "live_acceptance": "real desktop primitives (device lease, tab ownership, DOM-diff evidence) 14/14 and reproducible 6/6 scenario; no packaged GUI/CDP run on an assigned Windows device",
+  "blockers": [
+    "Stars common route for local action belongs to owner #1 (request filed)",
+    "No approved packaged Kosmora.exe, HTTPS origin or assigned Windows test device",
+    "Real Desktop bridge executor not injected (adapter is injectable; no owner device rights expanded)"
+  ]
+}
