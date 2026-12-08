@@ -1,0 +1,35 @@
+name: Temporary branch format diagnostic
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  format-diagnostic:
+    if: github.head_ref == 'feature/kosmora-generative-ui'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Produce formatted branch-only files
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in apps/api/src/research/research-synthesis.ts apps/web/src/app/chat-response.tsx apps/web/src/app/research-workspace/workspace-content.tsx apps/web/src/app/research-workspace/research-visual-summary.ts apps/web/src/app/research-workspace/research-visual-summary.test.ts apps/web/src/app/visual-map-core.ts apps/web/src/app/visual-map-core.test.ts apps/web/src/app/visual-map.tsx apps/web/src/app/visual-response-advanced.tsx apps/web/src/app/visual-response-schema.ts apps/web/src/app/visual-response-schema.test.ts apps/web/src/app/visual-response-state.tsx apps/web/src/app/visual-response.module.css apps/web/src/app/visual-response.tsx docs/product/KOSMORA_GENERATIVE_UI_2026-12-08_RU.md packages/core/src/research/index.ts packages/core/src/research/visual-evidence.ts packages/core/src/visual-response-instruction.ts packages/core/test/research-visual-evidence.test.ts; do
+            pnpm exec prettier --write "$f"
+            if ! git diff --quiet -- "$f"; then
+              printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+              base64 -w 120 "$f"
+              printf 'KOSMORA_FORMAT_END\n'
+            fi
+          done
