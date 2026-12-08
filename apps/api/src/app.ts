@@ -196,6 +196,7 @@ import { registerArtifactContextRoutes } from "./artifact-context-routes.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { registerManagerWorkRoutes } from "./manager-work-routes.js";
 import { registerStarsMissionRoutes } from "./stars-mission-routes.js";
+import { registerStarsTriggerRoutes } from "./stars-trigger-routes.js";
 import { registerMeetingRoutes } from "./meeting-routes.js";
 import { registerIntelligenceGraphWorkspaceRoutes } from "./intelligence-graph-workspace-routes.js";
 import type { IntelligenceGraphWorkspaceService } from "@cosmora/core";
@@ -1663,6 +1664,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     });
   }
 
+  if (dependencies.starsMissionStore)
+    registerStarsTriggerRoutes({
+      app,
+      missions: dependencies.starsMissionStore,
+      identityFor
+    });
   if (dependencies.starsMissionStore)
     registerStarsMissionRoutes({
       app,

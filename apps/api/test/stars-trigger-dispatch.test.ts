@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase, runMigrations, StarsMissionStore } from "@cosmora/db";
 import { createStarsMission } from "@cosmora/core";
 import { dispatchStarsTrigger } from "../src/stars-trigger-dispatch.js";
+import { tickStarsAutomation } from "../src/stars-automation-ticker.js";
 
 const owner = "local-owner";
 const at = "2026-12-08T10:00:00.000Z";
@@ -78,6 +79,16 @@ describe("Stars trigger dispatch", () => {
     expect(blocked.wake).toBe(false);
     expect(blocked.waiting).toBe(true);
     expect(missions.list(owner)).toHaveLength(2);
+  });
+
+  it("repeats a tick without creating duplicate wakes or model work", () => {
+    missions.save(workingMission("m-tick"), owner, 0);
+    const first = tickStarsAutomation(missions, [owner], at);
+    expect(first.some((item) => item.applied)).toBe(true);
+    const second = tickStarsAutomation(missions, [owner], at);
+    expect(second.every((item) => !item.applied)).toBe(true);
+    const saved = missions.get("m-tick", owner) as unknown as { messages: unknown[] };
+    expect(saved.messages).toHaveLength(1);
   });
 
   it("never trusts a foreign owner id and stays inside mission scope", () => {
