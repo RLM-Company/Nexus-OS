@@ -36,6 +36,8 @@ export * from "./stars-handoff.js";
 export * from "./stars-event-trigger.js";
 export * from "./stars-runner-boundary.js";
 export * from "./stars-environment.js";
+// Integration from executor 05 (request 05-stars-environment-handoff-export).
+export * from "./stars-environment-handoff.js";
 export * from "./version-change-report.js";
 export * from "./project-knowledge.js";
 export * from "./project-automation.js";
