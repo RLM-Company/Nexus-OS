@@ -9,7 +9,7 @@ export type NotificationPreferences = {
 };
 export type OwnerNotification = {
   id: string;
-  source: "work" | "research";
+  source: "work" | "research" | "task";
   source_id: string;
   kind: string;
   title: string;
@@ -136,6 +136,18 @@ export class NotificationStore {
       WHERE owner_id=? AND status IN ('completed','failed','paused') ORDER BY updated_at DESC LIMIT 100`
       )
       .all(owner) as unknown as SourceRow[];
+    const tasks = this.sql
+      .prepare(`SELECT o.id, o.schedule_id, o.state,
+        COALESCE(r.status,o.state) AS status,
+        COALESCE(r.updated_at,o.updated_at) AS updated_at,
+        d.chat_id, json_extract(d.payload_json,'$.text') AS text
+      FROM scheduled_task_occurrences o JOIN scheduled_dispatches d
+        ON d.id=o.schedule_id AND d.owner_id=o.owner_id
+      LEFT JOIN general_chat_runs r ON r.id=o.run_id AND r.chat_id=d.chat_id
+      WHERE o.owner_id=? AND (o.state IN ('reminded','failed')
+        OR (o.state='dispatched' AND r.status IN ('succeeded','failed','cancelled')))
+      ORDER BY updated_at DESC LIMIT 100`)
+      .all(owner) as { id: string; schedule_id: string; state: string; status: string; updated_at: string; chat_id: string | null; text: string }[];
     const workTitles: Record<string, string> = {
       awaiting_approval: "Задача Work ждёт подтверждения",
       blocked: "Задача Work остановлена",
@@ -148,6 +160,15 @@ export class NotificationStore {
       paused: "Исследование приостановлено"
     };
     const events = [
+      ...tasks.map((row) => ({
+        id: `task:${row.id}:${row.status}`,
+        source: "task" as const,
+        source_id: row.schedule_id,
+        kind: row.status,
+        title: row.state === "reminded" ? row.text.slice(0, 200) : row.status === "succeeded" ? "Запланированная задача выполнена" : row.status === "cancelled" ? "Запланированная задача отменена" : "Запланированная задача завершилась с ошибкой",
+        href: row.chat_id ? `/?chat=${encodeURIComponent(row.chat_id)}` : "/personal-settings#scheduled-dispatches",
+        occurred_at: row.updated_at
+      })),
       ...work.map((row) => ({
         id: `work:${row.id}:${row.status}:${row.version}`,
         source: "work" as const,

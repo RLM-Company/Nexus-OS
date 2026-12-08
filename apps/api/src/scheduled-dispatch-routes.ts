@@ -11,7 +11,7 @@ import {
   type StarsMissionStore,
   type ManagerWorkStore
 } from "@cosmora/db";
-import { nextDispatchAt, tickScheduledDispatches } from "@cosmora/core";
+import { isValidTimeZone, nextDispatchAt, tickScheduledDispatches } from "@cosmora/core";
 
 import { dispatchScheduledStars, scheduledStarsMissionId } from "./scheduled-stars-dispatch.js";
 
@@ -32,6 +32,11 @@ const body = Type.Object(
     ]),
     due_at: Type.String({ minLength: 24, maxLength: 24 }),
     text: Type.String({ minLength: 1, maxLength: 100_000 }),
+    automatic: Type.Optional(Type.Union([Type.Literal("chat"), Type.Literal("reminder")])),
+    interval_minutes: Type.Optional(Type.Integer({ minimum: 1, maximum: 43200 })),
+    until_at: Type.Optional(Type.String({ minLength: 24, maxLength: 24 })),
+    time_zone: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+    web_search: Type.Optional(Type.Boolean()),
     title: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
     chat_id: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),
     project_id: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()]))
@@ -68,6 +73,14 @@ export function registerScheduledDispatchRoutes(options: {
         return reply
           .code(400)
           .send(errorBody("INVALID_INPUT", "Цель Stars должна занимать до 4000 символов."));
+      if (
+        (request.body.automatic && request.body.kind !== "message") ||
+        (request.body.interval_minutes && !request.body.automatic) ||
+        (request.body.time_zone && !isValidTimeZone(request.body.time_zone)) ||
+        (request.body.automatic === "reminder" && request.body.web_search) ||
+        (request.body.automatic && Date.parse(request.body.due_at) <= Date.now())
+      )
+        return reply.code(400).send(errorBody("INVALID_INPUT", "Некорректное автоматическое расписание."));
       const chatId = request.body.chat_id ?? null;
       const projectId = request.body.project_id ?? null;
       if (chatId && !options.chats.getChat(chatId, ownerId))
@@ -86,7 +99,12 @@ export function registerScheduledDispatchRoutes(options: {
             dueAt: request.body.due_at,
             payload: {
               text: request.body.text,
-              ...(request.body.title ? { title: request.body.title } : {})
+              ...(request.body.title ? { title: request.body.title } : {}),
+              ...(request.body.automatic ? { automatic: request.body.automatic } : {}),
+              ...(request.body.interval_minutes ? { interval_minutes: request.body.interval_minutes } : {}),
+              ...(request.body.until_at ? { until_at: request.body.until_at } : {}),
+              ...(request.body.time_zone ? { time_zone: request.body.time_zone } : {}),
+              ...(request.body.web_search ? { web_search: true } : {})
             }
           })
         );
@@ -101,6 +119,7 @@ export function registerScheduledDispatchRoutes(options: {
   );
 
   typed.get("/api/v1/scheduled-dispatches", (request) => ({
+    occurrences: options.store.occurrences(owner(request)),
     items: options.store.list(owner(request)).map((item) => {
       if (item.kind !== "team_task" || item.status !== "dispatched") return item;
       const missionId = scheduledStarsMissionId(item);
@@ -139,6 +158,8 @@ export function registerScheduledDispatchRoutes(options: {
       const { owner_id: ownerId, actor_id: actorId } = options.identityFor(request);
       const item = options.store.get(request.params.id, ownerId);
       if (!item) return reply.code(404).send(errorBody("NOT_FOUND", "Запись не найдена."));
+      if (item.payload.automatic)
+        return reply.code(409).send(errorBody("AUTOMATIC_SCHEDULE", "Запись выполняется серверным планировщиком."));
       if (item.kind === "team_task") {
         if (!options.stars)
           return reply.code(503).send(errorBody("STARS_UNAVAILABLE", "Stars недоступен."));

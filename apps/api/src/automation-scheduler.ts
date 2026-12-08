@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
-import type { AutomationStore, ScheduledDispatchStore, StarsMissionStore } from "@cosmora/db";
+import type { AutomationStore, GeneralChatStore, ScheduledDispatchStore, StarsMissionStore } from "@cosmora/db";
+import { dispatchScheduledChat } from "./scheduled-chat-dispatch.js";
 import { dispatchScheduledStars } from "./scheduled-stars-dispatch.js";
 import { tickStarsAutomation } from "./stars-automation-ticker.js";
 import type { AutomationRunner } from "./automation-runner.js";
@@ -10,6 +11,7 @@ export interface AutomationSchedulerOptions {
   runner: AutomationRunner;
   coordinator: ManagerWorkCoordinator;
   scheduledStars?: { schedules: ScheduledDispatchStore; missions: StarsMissionStore };
+  scheduledChats?: { schedules: ScheduledDispatchStore; chats: GeneralChatStore; stopped: () => boolean };
   /** #06 Stars automation: cheap per-tick mission checks through the canonical
    * scheduler. No second timer; owner ids are supplied by the server. */
   starsAutomation?: { missions: StarsMissionStore; ownerIds: readonly string[] };
@@ -46,6 +48,7 @@ const asMessage = (cause: unknown): string =>
  */
 export class AutomationScheduler {
   readonly #store: AutomationStore;
+  readonly #scheduledChats: AutomationSchedulerOptions["scheduledChats"];
   readonly #scheduledStars: AutomationSchedulerOptions["scheduledStars"];
   readonly #starsAutomation: AutomationSchedulerOptions["starsAutomation"];
   readonly #runner: AutomationRunner;
@@ -61,6 +64,7 @@ export class AutomationScheduler {
   constructor(options: AutomationSchedulerOptions) {
     this.#store = options.store;
     this.#scheduledStars = options.scheduledStars;
+    this.#scheduledChats = options.scheduledChats;
     this.#starsAutomation = options.starsAutomation;
     this.#runner = options.runner;
     this.#coordinator = options.coordinator;
@@ -146,6 +150,20 @@ export class AutomationScheduler {
         if (run) summary.collected += 1;
       } catch (cause) {
         record(cause, `collect ${trigger.owner_id}/${trigger.id}`);
+      }
+    }
+
+    if (this.#scheduledChats) {
+      const { schedules, chats, stopped } = this.#scheduledChats;
+      const now = this.#now();
+      if (!stopped()) {
+        for (const item of schedules.dueAutomatic(now)) {
+          try {
+            if (dispatchScheduledChat(schedules, chats, item, now, stopped)) summary.collected++;
+          } catch (cause) {
+            record(cause, `scheduled chat ${item.id}`);
+          }
+        }
       }
     }
 

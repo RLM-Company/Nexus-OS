@@ -565,6 +565,11 @@ try {
   automationScheduler = new AutomationScheduler({
     store: automationStore,
     scheduledStars: { schedules: scheduledDispatchStore, missions: starsMissionStore },
+    scheduledChats: {
+      schedules: scheduledDispatchStore,
+      chats: generalChatStore,
+      stopped: () => emergencyStopStore.getProcessStop() !== null
+    },
     starsAutomation: {
       missions: starsMissionStore,
       ownerIds: starsMissionStore.listActiveOwnerIds()
