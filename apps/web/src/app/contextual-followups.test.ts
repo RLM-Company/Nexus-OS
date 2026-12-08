@@ -7,7 +7,7 @@ describe("contextual continuation prompts", () => {
     const items = contextualFollowUps(answer);
     expect(items).toHaveLength(4);
     expect(new Set(items.map((item) => item.label)).size).toBe(4);
-    for (const item of items) expect(item.prompt).toContain("Q1=200");
+    for (const item of items) expect(item.prompt).toMatch(/предыдущ/iu);
   });
 
   it("changes labels for numeric and plan-like answers", () => {

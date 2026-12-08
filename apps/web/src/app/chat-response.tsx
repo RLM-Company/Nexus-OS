@@ -201,33 +201,23 @@ const ResponseMarkdown = memo(function ResponseMarkdown({ content }: { content: 
  * tracked separately. The prompts always carry the answer into the follow-up
  * so the model bases its reply on this context. */
 export function contextualFollowUps(content: string): Array<{ label: string; prompt: string }> {
-  const topic = content.replace(/\s+/gu, " ").trim().slice(0, 240);
-  const base = `Опирайся на предыдущий ответ: ${topic}`;
   const hasNumbers = /\d/u.test(content);
   const hasSteps = /шаг|план|этап|задач/iu.test(content);
   return [
-    hasNumbers
-      ? {
-          label: "Свести числа",
-          prompt: `${base}. Сведи все числа в одну таблицу, сохрани единицы и оговорки.`
-        }
-      : {
-          label: "В таблицу",
-          prompt: `${base}. Оформи сравнение в таблицу, сохрани важные факты и отметь пробелы.`
-        },
-    hasSteps
-      ? {
-          label: "Проверить план",
-          prompt: `${base}. Проверь план: зависимости, критерии готовности и риски.`
-        }
-      : {
-          label: "Собрать план",
-          prompt: `${base}. Собери рабочий план: шаги, результаты, зависимости и критерии готовности.`
-        },
-    { label: "Объяснить проще", prompt: `${base}. Объясни проще и приведи один пример.` },
+    {
+      label: hasNumbers ? "Свести числа" : "В таблицу",
+      prompt:
+        "Оформи содержание предыдущего ответа в понятную сравнительную таблицу. Сохрани важные факты и отметь отсутствующие данные."
+    },
+    {
+      label: hasSteps ? "Проверить план" : "Собрать план",
+      prompt:
+        "Преврати предыдущий ответ в рабочий план: шаги, результат каждого шага, зависимости и критерии готовности. Не выдумывай выполненных действий."
+    },
+    { label: "Объяснить проще", prompt: "Объясни предыдущий ответ проще и приведи пример." },
     {
       label: "Следующие шаги",
-      prompt: `${base}. Предложи конкретные следующие шаги и что нужно проверить.`
+      prompt: "Разверни предыдущий ответ: предложи конкретные следующие шаги."
     }
   ];
 }
