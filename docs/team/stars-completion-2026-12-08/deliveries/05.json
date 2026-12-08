@@ -2,7 +2,7 @@
   "id": "05",
   "branch": "stars/05-cloud-runtime-20261208",
   "base_sha": "79ef319c92896146699bbe93824149ef6d95f75b",
-  "head_sha": null,
+  "head_sha": "7f305b87",
   "pr": null,
   "ci_url": null,
   "status": "partial",
