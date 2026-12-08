@@ -1,0 +1,43 @@
+name: Temporary task runtime diagnostics
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  formatter:
+    if: github.head_ref == 'feature/kosmora-task-runtime'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned format output
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in apps/api/src/app.ts apps/api/src/automation-routes.ts apps/api/src/automation-runner.ts apps/api/src/automation-scheduler.ts apps/api/src/code-agent/routes.ts apps/api/src/code-agent/service.ts apps/api/src/code-agent/store.ts apps/api/src/general-chat-background-run-coordinator.ts apps/api/src/general-chat-routes.ts apps/api/src/general-chat-runtime-store.ts apps/api/src/github-integration.ts apps/api/src/github-routes.ts apps/api/src/manager-background-run-coordinator.ts apps/api/src/manager-runtime-project-store.ts apps/api/src/project-automation-privacy.ts apps/api/src/scheduled-chat-dispatch.ts apps/api/src/scheduled-dispatch-routes.ts apps/api/src/scheduled-github-watch.ts apps/api/src/scheduled-task-effects.ts apps/api/src/server.ts apps/api/test/chat-fifo-runtime.test.ts apps/api/test/scheduled-chat-dispatch.test.ts apps/api/test/scheduled-task-effects.test.ts apps/web/src/app/chat-code.module.css apps/web/src/app/chat-response.tsx apps/web/src/app/chat-schedule-proposal.test.ts apps/web/src/app/chat-schedule-proposal.tsx apps/web/src/app/code-agent/github-run-monitor.tsx apps/web/src/app/code-agent/page.tsx apps/web/src/app/notifications/page.tsx apps/web/src/app/page.tsx apps/web/src/app/personal-settings/automation-settings.tsx apps/web/src/app/personal-settings/scheduled-dispatches.tsx apps/web/src/app/restored-run-state.test.ts apps/web/src/app/restored-run-state.ts packages/contracts/src/automation.ts packages/contracts/src/domain.ts packages/core/src/automation.ts packages/core/src/chat.ts packages/core/src/manager.ts packages/core/src/message-time-context.ts packages/core/test/automation.test.ts packages/core/test/message-time-context.test.ts packages/db/migrations/meta/_journal.json packages/db/src/general-chat-store.ts packages/db/src/notification-store.ts packages/db/src/project-store.ts packages/db/src/scheduled-dispatch-store.ts; do
+            pnpm exec prettier --write "$f"
+            if ! git diff --quiet -- "$f"; then
+              printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+              base64 -w 120 "$f"
+              printf 'KOSMORA_FORMAT_END\n'
+            fi
+          done
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Targeted runtime tests
+        if: always()
+        run: |
+          pnpm --filter @cosmora/core exec vitest run test/message-time-context.test.ts test/automation.test.ts
+          pnpm --filter @cosmora/api exec vitest run test/chat-fifo-runtime.test.ts test/scheduled-chat-dispatch.test.ts test/scheduled-task-effects.test.ts
+          pnpm --filter @cosmora/web exec vitest run src/app/restored-run-state.test.ts src/app/chat-schedule-proposal.test.ts
