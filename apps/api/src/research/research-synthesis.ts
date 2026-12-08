@@ -5,7 +5,7 @@ import type { ModelRequest } from "@cosmora/contracts";
 import {
   estimateInputTokensUpperBound,
   researchEvidence,
-  RESEARCH_LIMITS,
+  researchProfile,
   parseResearchAnswer,
   type ResearchAnswer,
   type ResearchRun
@@ -146,10 +146,12 @@ export class ResearchSynthesis {
     signal: AbortSignal,
     onProgress: (stage: string, usage: "reserved" | "committed" | "uncertain") => void
   ): Promise<{ answer: ResearchAnswer; usage: "committed" | "uncertain" }> {
+    const profile = researchProfile(run.search_mode);
     const evidence = researchEvidence(run);
     if (!evidence.length) throw Error("NO_READABLE_SOURCES");
     const content = JSON.stringify({
       question: run.question,
+      ...(run.search_mode ? { search_mode: run.search_mode } : {}),
       excerpts: evidence.map(({ source_id, excerpt_id, title, excerpt }) => ({
         source_id,
         excerpt_id,
@@ -157,7 +159,7 @@ export class ResearchSynthesis {
         excerpt
       }))
     });
-    if (content.length > RESEARCH_LIMITS.maxSynthesisInputChars)
+    if (content.length > profile.maxSynthesisInputChars)
       throw Error("SYNTHESIS_INPUT_TOO_LONG");
     const request: ModelRequest = this.manager.buildRequest({
       projectId: run.project_id,
@@ -177,7 +179,7 @@ export class ResearchSynthesis {
     request.routing.estimated_input_tokens = estimateInputTokensUpperBound(request.messages);
     request.constraints.max_output_tokens = Math.min(
       request.constraints.max_output_tokens,
-      RESEARCH_LIMITS.maxSynthesisOutputTokens
+      profile.maxSynthesisOutputTokens
     );
     request.constraints.timeout_ms = Math.min(request.constraints.timeout_ms || 30_000, 30_000);
     request.idempotency_key = `${run.id}-${run.model?.revision ?? 0}`;
@@ -198,7 +200,7 @@ export class ResearchSynthesis {
           onProgress("Модель обрабатывает проверенные выдержки", "reserved");
         } else if (event.type === "text.delta") {
           answerText += event.delta;
-          if (answerText.length > RESEARCH_LIMITS.maxSynthesisOutputChars)
+          if (answerText.length > profile.maxSynthesisOutputChars)
             throw Error("SYNTHESIS_TOO_LONG");
         } else if (event.type === "response.completed") {
           completion = event;
