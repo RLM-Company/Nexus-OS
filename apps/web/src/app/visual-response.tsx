@@ -1,8 +1,10 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useContext, useId, useState } from "react";
 import { parseVisualView, visualCalculation, type VisualView } from "./visual-response-schema";
 import styles from "./visual-response.module.css";
+import { CoordinateMap, ScienceSimulation } from "./visual-response-advanced";
+import { VisualBlockContext, VisualChatContext, useVisualState, visualStorageKey } from "./visual-response-state";
 
 const format = (value: number) =>
   new Intl.NumberFormat("ru-RU", { maximumSignificantDigits: 9 }).format(value);
@@ -209,7 +211,12 @@ function ChartView({ view }: { view: Extract<VisualView, { type: "chart" }> }) {
 }
 
 function Calculator({ view }: { view: Extract<VisualView, { type: "calculator" }> }) {
-  const [values, setValues] = useState(() => view.inputs.map((input) => input.value));
+  const state = useVisualState<number[]>(
+    () => view.inputs.map((input) => input.value),
+    (value): value is number[] => Array.isArray(value) && value.length === view.inputs.length &&
+      value.every((item, i) => typeof item === "number" && Number.isFinite(item) && item >= view.inputs[i]!.min && item <= view.inputs[i]!.max)
+  );
+  const { value: values, setValue: setValues } = state;
   const result = visualCalculation(view, values);
   const symbol = view.operation === "sum" ? " + " : view.operation === "product" ? " × " : " ÷ ";
   return (
@@ -250,16 +257,21 @@ function Calculator({ view }: { view: Extract<VisualView, { type: "calculator" }
       <button
         type="button"
         className={styles.reset}
-        onClick={() => setValues(view.inputs.map((input) => input.value))}
+        onClick={state.reset}
       >
         Сбросить значения
       </button>
+      <SaveControls state={state} />
     </div>
   );
 }
 
 function Checklist({ view }: { view: Extract<VisualView, { type: "checklist" }> }) {
-  const [checked, setChecked] = useState<boolean[]>(() => view.items.map(() => false));
+  const state = useVisualState<boolean[]>(
+    () => view.items.map(() => false),
+    (value): value is boolean[] => Array.isArray(value) && value.length === view.items.length && value.every((item) => typeof item === "boolean")
+  );
+  const { value: checked, setValue: setChecked } = state;
   return (
     <>
       <p className={styles.muted}>
@@ -283,10 +295,11 @@ function Checklist({ view }: { view: Extract<VisualView, { type: "checklist" }> 
       <button
         type="button"
         className={styles.reset}
-        onClick={() => setChecked(view.items.map(() => false))}
+        onClick={state.reset}
       >
         Сбросить отметки
       </button>
+      <SaveControls state={state} />
     </>
   );
 }
@@ -379,31 +392,36 @@ function Graph({ view }: { view: Extract<VisualView, { type: "graph" }> }) {
 }
 
 function ChoiceForm({ view }: { view: Extract<VisualView, { type: "form" }> }) {
-  const [values, setValues] = useState<string[]>(() => view.fields.map(() => ""));
+  const state = useVisualState<number[]>(
+    () => view.fields.map(() => -1),
+    (value): value is number[] => Array.isArray(value) && value.length === view.fields.length &&
+      value.every((item, i) => Number.isInteger(item) && item >= -1 && item < view.fields[i]!.options.length)
+  );
+  const { value: values, setValue: setValues } = state;
   const [submitted, setSubmitted] = useState(false);
   return (
     <form
       className={styles.calculator}
       onSubmit={(event) => {
         event.preventDefault();
-        setSubmitted(true);
+        if (values.every((value) => value >= 0)) setSubmitted(true);
       }}
     >
       {view.fields.map((field, i) => (
         <label key={i} className={styles.control}>
           <span>{field.label}</span>
           <select
-            value={values[i]}
+            value={values[i] === -1 ? "" : String(values[i])}
             required
             onChange={(event) => {
-              const next = event.target.value;
+              const next = event.target.value === "" ? -1 : Number(event.target.value);
               setValues((old) => old.map((value, j) => (i === j ? next : value)));
               setSubmitted(false);
             }}
           >
             <option value="">Выберите вариант</option>
-            {field.options.map((option) => (
-              <option key={option} value={option}>
+            {field.options.map((option, j) => (
+              <option key={option} value={j}>
                 {option}
               </option>
             ))}
@@ -418,12 +436,45 @@ function ChoiceForm({ view }: { view: Extract<VisualView, { type: "form" }> }) {
           <strong>Выбранные параметры</strong>
           <DataTable
             columns={["Параметр", "Значение"]}
-            rows={view.fields.map((field, i) => [field.label, values[i]!])}
+            rows={view.fields.map((field, i) => [field.label, field.options[values[i]!] ?? "—"])}
           />
           <small>Данные остаются в этом блоке и никуда не отправлены.</small>
+          {state.onFollowUp && (
+            <button type="button" className={styles.reset} onClick={() => state.onFollowUp?.(
+              "Мой выбор в форме «" + view.title + "»:\n" +
+              view.fields.map((field, i) => field.label + ": " + (field.options[values[i]!] ?? "—")).join("\n")
+            )}>Вставить выбор в поле сообщения</button>
+          )}
         </div>
       )}
+      <button type="button" className={styles.reset} onClick={() => { state.reset(); setSubmitted(false); }}>Сбросить выбор</button>
+      <SaveControls state={state} />
     </form>
+  );
+}
+
+function SaveControls({ state }: { state: { canSave: boolean; save: () => void; notice: string } }) {
+  return (
+    <>
+      {state.canSave && <button type="button" className={styles.reset} onClick={state.save}>Сохранить на этом устройстве</button>}
+      {state.notice && <small role="status">{state.notice}</small>}
+    </>
+  );
+}
+
+function Dashboard({ view }: { view: Extract<VisualView, { type: "dashboard" }> }) {
+  const parent = useContext(VisualBlockContext);
+  return (
+    <div className={styles.dashboard}>
+      {view.blocks.map((block, i) => (
+        <VisualBlockContext.Provider key={i} value={{ ...parent, storageKey: parent.storageKey ? parent.storageKey + ":" + i : undefined }}>
+          <section className={styles.subpanel} aria-label={block.title}>
+            <h4>{block.title}</h4>
+            <ViewBody view={block} />
+          </section>
+        </VisualBlockContext.Provider>
+      ))}
+    </div>
   );
 }
 
@@ -453,6 +504,12 @@ function ViewBody({ view }: { view: VisualView }) {
       return <Graph view={view} />;
     case "form":
       return <ChoiceForm view={view} />;
+    case "map":
+      return <CoordinateMap view={view} />;
+    case "simulation":
+      return <ScienceSimulation view={view} />;
+    case "dashboard":
+      return <Dashboard view={view} />;
     case "flow":
     case "timeline":
       return (
@@ -468,7 +525,8 @@ function ViewBody({ view }: { view: VisualView }) {
   }
 }
 
-export function VisualResponse({ raw }: { raw: string }) {
+export function VisualResponse({ raw, offset }: { raw: string; offset?: number | undefined }) {
+  const chat = useContext(VisualChatContext);
   const view = parseVisualView(raw);
   if (!view)
     return (
@@ -483,7 +541,12 @@ export function VisualResponse({ raw }: { raw: string }) {
   return (
     <section className={styles.panel} aria-label={view.title}>
       <h3 className={styles.heading}>{view.title}</h3>
-      <ViewBody key={raw} view={view} />
+      <VisualBlockContext.Provider value={{
+        storageKey: visualStorageKey(chat.messageId, offset, raw),
+        onFollowUp: chat.onFollowUp
+      }}>
+        <ViewBody key={raw} view={view} />
+      </VisualBlockContext.Provider>
     </section>
   );
 }

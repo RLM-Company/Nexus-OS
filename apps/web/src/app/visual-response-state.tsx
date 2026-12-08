@@ -3,13 +3,13 @@
 import { createContext, useCallback, useContext, useState, useSyncExternalStore } from "react";
 
 export const VisualChatContext = createContext<{
-  messageId?: string;
-  onFollowUp?: (prompt: string) => void;
+  messageId?: string | undefined;
+  onFollowUp?: ((prompt: string) => void) | undefined;
 }>({});
 
 export const VisualBlockContext = createContext<{
-  storageKey?: string;
-  onFollowUp?: (prompt: string) => void;
+  storageKey?: string | undefined;
+  onFollowUp?: ((prompt: string) => void) | undefined;
 }>({});
 
 export function visualStorageKey(messageId: string | undefined, offset: number | undefined, raw: string) {

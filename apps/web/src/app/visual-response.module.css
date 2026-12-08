@@ -222,3 +222,19 @@
   overflow: auto;
   font-size: 0.76em;
 }
+
+.dashboard {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 12px;
+}
+.subpanel {
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  padding: 12px;
+  border-radius: 12px;
+}
+.subpanel h4 {
+  margin: 0 0 12px;
+  font-weight: 600;
+}
