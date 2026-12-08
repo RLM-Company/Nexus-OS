@@ -238,3 +238,83 @@
   margin: 0 0 12px;
   font-weight: 600;
 }
+
+.liveMap {
+  display: grid;
+  gap: 12px;
+}
+.mapToolbar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mapToolbar button {
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  background: transparent;
+  color: inherit;
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.mapToolbar button[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.mapViewport {
+  position: relative;
+  aspect-ratio: 620 / 340;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #dce6e9;
+  touch-action: none;
+  cursor: grab;
+  isolation: isolate;
+}
+.mapViewport:active { cursor: grabbing; }
+.panel .mapTile {
+  position: absolute;
+  max-width: none;
+  margin: 0;
+  object-fit: fill;
+  border-radius: 0;
+  user-select: none;
+  pointer-events: none;
+}
+.mapOverlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.mapPin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  border: 2px solid #fff;
+  border-radius: 100%;
+  background: #1762bd;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: 0 1px 5px #0005;
+  cursor: pointer;
+}
+.mapPin[aria-pressed="true"] {
+  background: #111827;
+  z-index: 1;
+}
+.mapAttribution {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 3px 6px;
+  background: #fffe;
+  color: #1b2530;
+  font-size: 10px;
+  z-index: 2;
+}
+.mapAttribution a { color: inherit; }

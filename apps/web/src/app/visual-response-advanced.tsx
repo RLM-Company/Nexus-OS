@@ -4,72 +4,8 @@ import { useState } from "react";
 import type { VisualView } from "./visual-response-schema";
 import styles from "./visual-response.module.css";
 
-type MapView = Extract<VisualView, { type: "map" }>;
 type SimulationView = Extract<VisualView, { type: "simulation" }>;
-type Point = MapView["points"][number];
 const fmt = (n: number) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 }).format(n);
-const radians = (value: number) => value * Math.PI / 180;
-
-export function straightDistanceKm(a: Point, b: Point) {
-  const dLat = radians(b.latitude - a.latitude);
-  const dLon = radians(b.longitude - a.longitude);
-  const h = Math.sin(dLat / 2) ** 2 +
-    Math.cos(radians(a.latitude)) * Math.cos(radians(b.latitude)) * Math.sin(dLon / 2) ** 2;
-  return 6371.0088 * 2 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, h))));
-}
-
-export function CoordinateMap({ view }: { view: MapView }) {
-  const [selected, setSelected] = useState(0);
-  const x = (longitude: number) => 18 + (longitude + 180) * 584 / 360;
-  const y = (latitude: number) => 18 + (90 - latitude) * 292 / 180;
-  const point = view.points[selected]!;
-  const distance = view.points.slice(1).reduce((sum, p, i) => sum + straightDistanceKm(view.points[i]!, p), 0);
-  const path = "https://www.openstreetmap.org/?mlat=" + point.latitude + "&mlon=" + point.longitude +
-    "#map=12/" + point.latitude + "/" + point.longitude;
-  return (
-    <>
-      <p className={styles.muted}>Координатная схема по данным ответа, без дорожной подложки. Координаты требуют проверки по источникам.</p>
-      <svg className={styles.chart} viewBox="0 0 620 328" role="img" aria-label={view.title}>
-        <rect x={18} y={18} width={584} height={292} rx={4} fill="currentColor" fillOpacity={0.04} stroke="currentColor" strokeOpacity={0.3} />
-        {Array.from({ length: 11 }, (_, i) => -150 + i * 30).map((lon) => (
-          <g key={lon}><line x1={x(lon)} x2={x(lon)} y1={18} y2={310} stroke="currentColor" strokeOpacity={0.13} />
-            <text x={x(lon)} y={324} textAnchor="middle" fill="currentColor" fontSize="9">{lon}°</text></g>
-        ))}
-        {[-60, -30, 0, 30, 60].map((lat) => (
-          <g key={lat}><line x1={18} x2={602} y1={y(lat)} y2={y(lat)} stroke="currentColor" strokeOpacity={0.13} />
-            <text x={15} y={y(lat)+3} textAnchor="end" fill="currentColor" fontSize="8">{lat}°</text></g>
-        ))}
-        {view.connect && view.points.slice(1).map((p, i) => {
-          const previous = view.points[i]!;
-          if (Math.abs(previous.longitude - p.longitude) > 180) return null;
-          return <line key={i} x1={x(previous.longitude)} y1={y(previous.latitude)} x2={x(p.longitude)} y2={y(p.latitude)} stroke="#4c82d0" strokeWidth={2} strokeDasharray="4 4" />;
-        })}
-        {view.points.map((p, i) => (
-          <g key={i}>
-            <circle cx={x(p.longitude)} cy={y(p.latitude)} r={i === selected ? 9 : 6} fill={i === selected ? "#4c82d0" : "#159a89"} stroke="white" strokeWidth={1.5}>
-              <title>{p.label}</title>
-            </circle>
-            <text x={x(p.longitude)} y={y(p.latitude)-11} fill="currentColor" fontSize="11" textAnchor="middle">{i+1}</text>
-          </g>
-        ))}
-      </svg>
-      <div className={styles.checklist}>
-        {view.points.map((p, i) => (
-          <button type="button" className={styles.reset} key={i} aria-pressed={i === selected} onClick={() => setSelected(i)}>
-            {i+1}. {p.label} · {fmt(p.latitude)}°, {fmt(p.longitude)}°
-          </button>
-        ))}
-      </div>
-      {view.connect && view.points.length > 1 && <p>Сумма расстояний по поверхности Земли: {fmt(distance)} км. Это не длина автомобильного или пешеходного маршрута.</p>}
-      <p><a href={path} target="_blank" rel="noopener noreferrer">Открыть выбранную точку на OpenStreetMap</a></p>
-      {view.connect && view.points.length === 2 && (
-        <p><a href={"https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=" + encodeURIComponent(view.points.map((p) => p.latitude + "," + p.longitude).join(";"))}
-          target="_blank" rel="noopener noreferrer">Построить автомобильный маршрут на OpenStreetMap</a></p>
-      )}
-      <small>Внешний сервис открывается только по вашему нажатию; данные о маршруте Kosmora не запрашивает.</small>
-    </>
-  );
-}
 
 export function physicsPeriod(preset: SimulationView["preset"], a: number, b: number) {
   if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) return null;

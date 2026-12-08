@@ -3,7 +3,8 @@
 import { useContext, useId, useState } from "react";
 import { parseVisualView, visualCalculation, type VisualView } from "./visual-response-schema";
 import styles from "./visual-response.module.css";
-import { CoordinateMap, ScienceSimulation } from "./visual-response-advanced";
+import { ScienceSimulation } from "./visual-response-advanced";
+import { LiveVisualMap } from "./visual-map";
 import { VisualBlockContext, VisualChatContext, useVisualState, visualStorageKey } from "./visual-response-state";
 
 const format = (value: number) =>
@@ -505,7 +506,7 @@ function ViewBody({ view }: { view: VisualView }) {
     case "form":
       return <ChoiceForm view={view} />;
     case "map":
-      return <CoordinateMap view={view} />;
+      return <LiveVisualMap view={view} />;
     case "simulation":
       return <ScienceSimulation view={view} />;
     case "dashboard":
