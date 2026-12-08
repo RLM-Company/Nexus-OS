@@ -6,13 +6,24 @@ export type VisualView =
   | {
       type: "chart";
       title: string;
-      kind: "bar" | "line" | "scatter";
+      kind: "bar" | "line" | "scatter" | "pie";
       labels: string[];
       series: { label: string; values: number[] }[];
       unit?: string;
     }
   | { type: "flow" | "timeline"; title: string; items: { label: string; detail?: string }[] }
   | { type: "checklist"; title: string; items: string[] }
+  | {
+      type: "graph";
+      title: string;
+      nodes: { id: string; label: string }[];
+      edges: { from: string; to: string }[];
+    }
+  | {
+      type: "form";
+      title: string;
+      fields: { label: string; options: string[] }[];
+    }
   | {
       type: "calculator";
       title: string;
@@ -84,7 +95,7 @@ export function parseVisualView(raw: string): VisualView | null {
     case "chart":
       if (
         keys(v, ["type", "title", "kind", "labels", "series", "unit"]) &&
-        (v.kind === "bar" || v.kind === "line" || v.kind === "scatter") &&
+        (v.kind === "bar" || v.kind === "line" || v.kind === "scatter" || v.kind === "pie") &&
         list(v.labels, 1, 40, (item): item is string => str(item, 80)) &&
         list(v.series, 1, 6, (item): item is { label: string; values: number[] } =>
           object(item) && keys(item, ["label", "values"]) && str(item.label, 80) &&
@@ -93,6 +104,11 @@ export function parseVisualView(raw: string): VisualView | null {
         (v.unit === undefined || str(v.unit, 30))
       ) {
         const width = v.labels.length;
+        if (v.kind === "pie" && (
+          v.series.length !== 1 || width > 6 ||
+          v.series[0]!.values.some((value) => value < 0) ||
+          v.series[0]!.values.every((value) => value === 0)
+        )) return null;
         if (v.series.every((series) => series.values.length === width))
           return {
             type: v.type, title, kind: v.kind, labels: v.labels, series: v.series,
@@ -109,6 +125,33 @@ export function parseVisualView(raw: string): VisualView | null {
       if (keys(v, ["type", "title", "items"]) &&
         list(v.items, 1, 30, (item): item is string => str(item, 500)))
         return { type: v.type, title, items: v.items };
+      break;
+    case "graph":
+      if (
+        keys(v, ["type", "title", "nodes", "edges"]) &&
+        list(v.nodes, 1, 12, (item): item is { id: string; label: string } =>
+          object(item) && keys(item, ["id", "label"]) && str(item.id, 40) &&
+          /^[a-zA-Z0-9_-]+$/.test(item.id) && str(item.label, 80)
+        ) &&
+        list(v.edges, 0, 24, (item): item is { from: string; to: string } =>
+          object(item) && keys(item, ["from", "to"]) && str(item.from, 40) && str(item.to, 40)
+        )
+      ) {
+        const ids = new Set(v.nodes.map((node) => node.id));
+        if (ids.size === v.nodes.length && v.edges.every((edge) =>
+          edge.from !== edge.to && ids.has(edge.from) && ids.has(edge.to)
+        )) return { type: v.type, title, nodes: v.nodes, edges: v.edges };
+      }
+      break;
+    case "form":
+      if (
+        keys(v, ["type", "title", "fields"]) &&
+        list(v.fields, 1, 8, (field): field is { label: string; options: string[] } =>
+          object(field) && keys(field, ["label", "options"]) && str(field.label) &&
+          list(field.options, 2, 10, (option): option is string => str(option, 180)) &&
+          new Set(field.options).size === field.options.length
+        )
+      ) return { type: v.type, title, fields: v.fields };
       break;
     case "calculator":
       if (
