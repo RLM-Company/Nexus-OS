@@ -12,6 +12,7 @@ export interface AutomationSchedulerOptions {
   coordinator: ManagerWorkCoordinator;
   scheduledStars?: { schedules: ScheduledDispatchStore; missions: StarsMissionStore };
   scheduledChats?: { schedules: ScheduledDispatchStore; chats: GeneralChatStore; stopped: () => boolean };
+  externalTick?: (now: string) => Promise<void>;
   /** #06 Stars automation: cheap per-tick mission checks through the canonical
    * scheduler. No second timer; owner ids are supplied by the server. */
   starsAutomation?: { missions: StarsMissionStore; ownerIds: readonly string[] };
@@ -48,6 +49,7 @@ const asMessage = (cause: unknown): string =>
  */
 export class AutomationScheduler {
   readonly #store: AutomationStore;
+  readonly #externalTick: AutomationSchedulerOptions["externalTick"];
   readonly #scheduledChats: AutomationSchedulerOptions["scheduledChats"];
   readonly #scheduledStars: AutomationSchedulerOptions["scheduledStars"];
   readonly #starsAutomation: AutomationSchedulerOptions["starsAutomation"];
@@ -65,6 +67,7 @@ export class AutomationScheduler {
     this.#store = options.store;
     this.#scheduledStars = options.scheduledStars;
     this.#scheduledChats = options.scheduledChats;
+    this.#externalTick = options.externalTick;
     this.#starsAutomation = options.starsAutomation;
     this.#runner = options.runner;
     this.#coordinator = options.coordinator;
@@ -108,9 +111,12 @@ export class AutomationScheduler {
         this.#logger?.info(summary, "Automation tick");
     } catch (cause) {
       this.#logger?.error({ error: cause }, "Automation tick failed");
-    } finally {
-      this.#ticking = false;
     }
+    if (this.#externalTick) {
+      void this.#externalTick(this.#now())
+        .catch((cause: unknown) => this.#logger?.error({ error: cause }, "Scheduled external observation failed"))
+        .finally(() => { this.#ticking = false; });
+    } else this.#ticking = false;
   }
 
   /**

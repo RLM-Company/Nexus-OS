@@ -1079,6 +1079,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       projects: dependencies.projectStore,
       ...(dependencies.managerWorkStore ? { works: dependencies.managerWorkStore } : {}),
       ...(dependencies.starsMissionStore ? { stars: dependencies.starsMissionStore } : {}),
+      ...(dependencies.githubIntegration ? { github: dependencies.githubIntegration } : {}),
       identityFor
     });
   if (

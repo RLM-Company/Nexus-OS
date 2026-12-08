@@ -13,6 +13,7 @@ import {
 } from "@cosmora/db";
 import { isValidTimeZone, nextDispatchAt, tickScheduledDispatches } from "@cosmora/core";
 
+import type { GithubIntegration } from "./github-integration.js";
 import { dispatchScheduledStars, scheduledStarsMissionId } from "./scheduled-stars-dispatch.js";
 
 const body = Type.Object(
@@ -37,6 +38,9 @@ const body = Type.Object(
     until_at: Type.Optional(Type.String({ minLength: 24, maxLength: 24 })),
     time_zone: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
     web_search: Type.Optional(Type.Boolean()),
+    github_run_id: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+    github_head_sha: Type.Optional(Type.String({ pattern: "^[a-f0-9]{40}$" })),
+    email_notify: Type.Optional(Type.Boolean()),
     title: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
     chat_id: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),
     project_id: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()]))
@@ -53,6 +57,7 @@ export function registerScheduledDispatchRoutes(options: {
   projects: ProjectStore;
   works?: ManagerWorkStore;
   stars?: StarsMissionStore;
+  github?: GithubIntegration;
   identityFor(request: FastifyRequest): IdentityContext;
 }): void {
   const typed = options.app.withTypeProvider<TypeBoxTypeProvider>();
@@ -81,6 +86,9 @@ export function registerScheduledDispatchRoutes(options: {
         (request.body.automatic && Date.parse(request.body.due_at) <= Date.now())
       )
         return reply.code(400).send(errorBody("INVALID_INPUT", "Некорректное автоматическое расписание."));
+      if (request.body.github_run_id !== undefined &&
+        (!options.github?.configured || options.github.ownerId !== ownerId))
+        return reply.code(400).send(errorBody("GITHUB_UNAVAILABLE", "Подключение GitHub недоступно."));
       const chatId = request.body.chat_id ?? null;
       const projectId = request.body.project_id ?? null;
       if (chatId && !options.chats.getChat(chatId, ownerId))
@@ -104,7 +112,10 @@ export function registerScheduledDispatchRoutes(options: {
               ...(request.body.interval_minutes ? { interval_minutes: request.body.interval_minutes } : {}),
               ...(request.body.until_at ? { until_at: request.body.until_at } : {}),
               ...(request.body.time_zone ? { time_zone: request.body.time_zone } : {}),
-              ...(request.body.web_search ? { web_search: true } : {})
+              ...(request.body.web_search ? { web_search: true } : {}),
+              ...(request.body.github_run_id !== undefined ? { github_run_id: request.body.github_run_id } : {}),
+              ...(request.body.github_head_sha ? { github_head_sha: request.body.github_head_sha } : {}),
+              ...(request.body.email_notify ? { email_notify: true } : {})
             }
           })
         );

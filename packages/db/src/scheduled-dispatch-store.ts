@@ -21,6 +21,9 @@ export type ScheduledDispatch = {
     until_at?: string;
     time_zone?: string;
     web_search?: boolean;
+    github_run_id?: number;
+    github_head_sha?: string;
+    email_notify?: boolean;
   };
   status: DispatchStatus;
   created_at: string;
@@ -84,6 +87,12 @@ export class ScheduledDispatchStore {
       (input.payload.automatic !== undefined && (input.kind !== "message" || !["chat", "reminder"].includes(input.payload.automatic))) ||
       (input.payload.interval_minutes !== undefined && (!input.payload.automatic || !Number.isInteger(input.payload.interval_minutes) || input.payload.interval_minutes < 1 || input.payload.interval_minutes > 43200)) ||
       (input.payload.until_at !== undefined && (!Number.isFinite(Date.parse(input.payload.until_at)) || Date.parse(input.payload.until_at) < Date.parse(input.dueAt) || new Date(input.payload.until_at).toISOString() !== input.payload.until_at)) ||
+      (input.payload.github_run_id !== undefined &&
+        (!input.payload.automatic || input.mode !== "once" || input.payload.interval_minutes !== undefined ||
+          !Number.isSafeInteger(input.payload.github_run_id) || input.payload.github_run_id < 1 ||
+          !/^[a-f0-9]{40}$/.test(input.payload.github_head_sha ?? "") || !input.payload.until_at)) ||
+      (input.payload.github_run_id === undefined && input.payload.github_head_sha !== undefined) ||
+      (input.payload.email_notify !== undefined && (!input.payload.automatic || typeof input.payload.email_notify !== "boolean")) ||
       (input.kind !== "message" && !input.projectId)
     )
       throw new ScheduledDispatchError("INVALID_INPUT");
@@ -160,15 +169,26 @@ export class ScheduledDispatchStore {
       !this.sql.prepare("SELECT 1 FROM work_owner_fences WHERE owner_id=? AND fenced=1").get(owner);
   }
 
-  dueAutomatic(nowIso: string): ScheduledDispatch[] {
+  dueAutomatic(nowIso: string, github = false): ScheduledDispatch[] {
     return (this.sql.prepare(`SELECT d.* FROM scheduled_dispatches d
       WHERE d.kind='message' AND d.status IN ('scheduled','ready') AND d.due_at<=?
         AND json_extract(d.payload_json,'$.automatic') IN ('chat','reminder')
+        AND (json_extract(d.payload_json,'$.github_run_id') IS NOT NULL)=?
         AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=d.owner_id AND l.state<>'active')
         AND NOT EXISTS (SELECT 1 FROM work_owner_fences f WHERE f.owner_id=d.owner_id AND f.fenced=1)
         AND NOT EXISTS (SELECT 1 FROM scheduled_task_occurrences o JOIN general_chat_runs r ON r.id=o.run_id
           WHERE o.schedule_id=d.id AND r.status IN ('queued','running'))
-      ORDER BY d.due_at,d.id LIMIT 50`).all(nowIso) as Row[]).map(decode);
+      ORDER BY d.due_at,d.id LIMIT 50`).all(nowIso, Number(github)) as Row[]).map(decode);
+  }
+
+  deferGithub(item: ScheduledDispatch, now: string): boolean {
+    if (!item.payload.github_run_id || !this.automaticWritable(item.owner_id)) return false;
+    const next = new Date(Date.parse(now) + 60_000).toISOString();
+    return Boolean(this.sql.prepare(`UPDATE scheduled_dispatches SET due_at=?,status='scheduled',updated_at=?
+      WHERE id=? AND owner_id=? AND due_at=? AND status IN ('ready','scheduled')
+      AND NOT EXISTS(SELECT 1 FROM scheduled_task_occurrences o WHERE o.schedule_id=scheduled_dispatches.id AND o.due_at=scheduled_dispatches.due_at)
+      AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=scheduled_dispatches.owner_id AND l.state<>'active')`)
+      .run(next,now,item.id,item.owner_id,item.due_at).changes);
   }
 
   occurrences(owner: string): ScheduledTaskOccurrence[] {
