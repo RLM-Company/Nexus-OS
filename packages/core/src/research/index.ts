@@ -1,6 +1,8 @@
 /** Bounded source-grounded research, with optional accounted model synthesis. */
 import { createHash } from "node:crypto";
 import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
+import { parseResearchVisuals, type ResearchVisual } from "./visual-evidence.js";
+export type { ResearchVisual, ResearchVisualPoint } from "./visual-evidence.js";
 
 export const RESEARCH_LIMITS = {
   maxSources: 4,
@@ -74,6 +76,7 @@ export interface ResearchAnswer {
   disagreements: ResearchClaim[];
   gaps: string[];
   follow_up_questions?: string[];
+  visuals?: ResearchVisual[];
 }
 export type ResearchModelPhase = "pending" | "dispatching" | "settled" | "uncertain" | "failed";
 export interface ResearchModelState {
@@ -265,7 +268,10 @@ export function researchSourceReceipts(
     researchEvidence(run).map((item) => [`${item.source_id}:${item.excerpt_id}`, item])
   );
   const byId = new Map(run.sources.map((source, index) => [`S${index + 1}`, source]));
-  return [...answer.summary, ...answer.disagreements].flatMap((claim) =>
+  const visualClaims = (answer.visuals ?? []).flatMap((chart) => chart.points.map((point) => ({
+    text: point.quote, citations: [{ source_id: point.source_id, excerpt_id: point.excerpt_id }]
+  })));
+  return [...answer.summary, ...answer.disagreements, ...visualClaims].flatMap((claim) =>
     claim.citations.flatMap((citation) => {
       const key = `${citation.source_id}:${citation.excerpt_id}`;
       const item = evidence.get(key);
@@ -320,7 +326,7 @@ export function parseResearchAnswer(raw: string, run: ResearchRun): ResearchAnsw
   const object = data as Record<string, unknown>;
   if (
     Object.keys(object).some(
-      (key) => !["summary", "disagreements", "gaps", "follow_up_questions"].includes(key)
+      (key) => !["summary", "disagreements", "gaps", "follow_up_questions", "visuals"].includes(key)
     )
   )
     throw Error("SYNTHESIS_INVALID_SCHEMA");
@@ -381,10 +387,12 @@ export function parseResearchAnswer(raw: string, run: ResearchRun): ResearchAnsw
       ))
   )
     throw Error("SYNTHESIS_INVALID_SCHEMA");
+  const visuals = parseResearchVisuals(object.visuals, researchEvidence(run));
   return {
     summary,
     disagreements,
     gaps: object.gaps,
+    ...(visuals.length ? { visuals } : {}),
     ...(questions?.length
       ? { follow_up_questions: [...new Set(questions.map((text: string) => text.trim()))] }
       : {})
@@ -578,6 +586,16 @@ export function researchMarkdown(run: ResearchRun): string {
         ...run.answer.follow_up_questions.map((question) => `- ${safeMarkdown(question)}`)
       );
   }
+  const visuals = parseResearchVisuals(run.answer?.visuals, researchEvidence(run));
+  if (visuals.length) {
+    lines.push("", "## Числовые данные из выдержек", "", "Значения и единицы сопоставлены с буквальными цитатами; смысловая сопоставимость и истинность требуют проверки.", "");
+    for (const chart of visuals) {
+      lines.push("### " + safeMarkdown(chart.title), "", "| Показатель | Значение | Цитата |", "| --- | ---: | --- |");
+      for (const point of chart.points)
+        lines.push(`| ${safeMarkdown(point.label)} | ${point.value} ${safeMarkdown(chart.unit)} | [${point.source_id}:${point.excerpt_id}](#excerpt-${point.source_id}-${point.excerpt_id}) ${safeMarkdown(point.quote)} |`);
+      lines.push("");
+    }
+  }
   const receipts = citedExcerptReceipts(run);
   if (receipts.length) {
     lines.push(
@@ -724,6 +742,16 @@ export function researchHtml(run: ResearchRun): string {
   const answerHtml = run.answer
     ? `<h2>Синтез модели по прочитанным источникам</h2><ul>${run.answer.summary.map((claim) => claimHtml(claim)).join("")}</ul><h2>Расхождения</h2>${run.answer.disagreements.length ? `<ul>${run.answer.disagreements.map((claim) => claimHtml(claim, true)).join("")}</ul>` : "<p>Не выявлены в полученных выдержках.</p>"}<h2>Недостаточно данных</h2><ul>${run.answer.gaps.map((gap) => `<li>${h(gap)}</li>`).join("")}</ul>${run.answer.follow_up_questions?.length ? `<h2>Вопросы для уточнения</h2><ul>${run.answer.follow_up_questions.map((question) => `<li>${h(question)}</li>`).join("")}</ul>` : ""}`
     : "";
+  const visuals = parseResearchVisuals(run.answer?.visuals, researchEvidence(run));
+  const visualHtml = visuals.length ? "<h2>Числовые данные из выдержек</h2><p>Буквальное соответствие цитате не означает независимую проверку истинности или сопоставимости.</p>" + visuals.map((chart) => {
+    const min = Math.min(0, ...chart.points.map((point) => point.value));
+    const max = Math.max(0, ...chart.points.map((point) => point.value));
+    const span = max - min || 1;
+    const x = (n: number) => 110 + (n - min) / span * 340;
+    const height = chart.points.length * 38 + 32;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 ${height}" role="img" aria-label="${h(chart.title)}" style="width:100%;height:auto"><line x1="${x(0)}" x2="${x(0)}" y1="0" y2="${height}" stroke="currentColor" opacity=".3"/>${chart.points.map((point,i) => `<text x="0" y="${i*38+21}" font-size="12">${h(point.label.slice(0,14))}</text><rect x="${Math.min(x(0),x(point.value))}" y="${i*38+5}" width="${Math.abs(x(point.value)-x(0))}" height="22" rx="3" fill="#5379af"/><text x="460" y="${i*38+21}" font-size="12">${point.value}</text>`).join("")}</svg>`;
+    return `<section><h3>${h(chart.title)} (${h(chart.unit)})</h3>${svg}<table><thead><tr><th>Показатель</th><th>Значение</th><th>Выдержка</th></tr></thead><tbody>${chart.points.map((point) => `<tr><td>${h(point.label)}</td><td>${point.value} ${h(chart.unit)}</td><td><a href="#excerpt-${h(point.source_id)}-${h(point.excerpt_id)}">${h(point.source_id)}:${h(point.excerpt_id)}</a> ${h(point.quote)}</td></tr>`).join("")}</tbody></table></section>`;
+  }).join("") : "";
   const receipts = citedExcerptReceipts(run);
   const receiptsHtml = receipts.length
     ? `<h2>Квитанции источников</h2><ul>${receipts
@@ -737,5 +765,5 @@ export function researchHtml(run: ResearchRun): string {
     : "";
   const view = researchSnapshotView(run);
   const snapshotHtml = `<h2>Снимки источников</h2>${view.snapshots.length ? `<ul>${view.snapshots.map((s) => `<li>${h(s.id)}: дайджест ${h(s.digest)}…, получен ${h(s.checked_at)}</li>`).join("")}</ul>` : "<p>Снимки с дайджестом отсутствуют.</p>"}<h2>Границы исследования</h2><p>Прочитано ${view.read_count} из ${view.candidate_count} кандидатов (лимит ${view.max_sources}); попыток ${view.attempts} из ${view.max_attempts}. ${view.truncated_by_limits ? "Достигнут предел просмотра: исследование ограничено и не охватывает все найденные источники." : "Все найденные кандидаты рассмотрены в пределах лимита."}</p><h2>Противоречия (значения и единицы)</h2>${view.contradictions.length ? `<ol>${view.contradictions.map((c) => `<li>${h(c)}</li>`).join("")}</ol>` : "<p>Явных расхождений не зафиксировано; это не означает их отсутствия.</p>"}<p>Разные значения сохранены как есть: победитель не выбран, единицы не нормализованы.</p>`;
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Исследование — Kosmora</title><style>body{font:16px/1.65 system-ui,sans-serif;max-width:860px;margin:3rem auto;padding:0 1.5rem;color:#181818}blockquote{border-left:3px solid #999;padding-left:1rem;margin-left:0;white-space:pre-wrap}small{color:#555}a{color:inherit;overflow-wrap:anywhere}hr{border:0;border-top:1px solid #bbb}</style></head><body><h1>${h(run.question)}</h1><small>${h(run.updated_at)} · ${h(run.status)}</small>${run.parent_run_id ? `<p>Исходное исследование: ${h(run.parent_run_id)}.</p>` : ""}${answerHtml}${receiptsHtml}<h2>Ответ по проверенным выдержкам</h2><p>Фрагменты прочитанных страниц. Модельный синтез не является независимой проверкой фактов.</p>${sources.length ? `<h2>Краткая сводка по источникам</h2><ol>${sources.map((source) => `<li>${h(source.passages[0]!.slice(0, 260))} <a href="${h(source.url)}" rel="noopener noreferrer">[S${run.sources.indexOf(source) + 1}:E1]</a></li>`).join("")}</ol><h2>Подтверждающие фрагменты</h2>` + sources.map((source) => `<section><h3>S${run.sources.indexOf(source) + 1}. ${h(source.title)}</h3>${source.passages.map((p, index) => `<p><strong>S${run.sources.indexOf(source) + 1}:E${index + 1}</strong></p><blockquote id="excerpt-S${run.sources.indexOf(source) + 1}-E${index + 1}">${h(p)}</blockquote>`).join("")}<p><a rel="noopener noreferrer" href="${h(source.url)}">Источник S${run.sources.indexOf(source) + 1}</a></p></section>`).join("") : "<p>Пригодных выдержек не найдено.</p>"}<hr><h2>Реестр источников</h2><ol>${run.sources.map((source, index) => `<li>S${index + 1}: <a rel="noopener noreferrer" href="${h(source.url)}">${h(source.title)}</a> — ${h(source.status)} (${h(source.checked_at)})${source.failure_reason ? ` — ${h(source.failure_reason)}` : ""}${source.content_digest ? ` — SHA-256 <code>${h(source.content_digest)}</code>` : ""}${source.duplicate_of ? ` — совпадает со снимком ${h(source.duplicate_of)}` : ""}${source.duplicate_in_parent ? ` — копия ${h(source.duplicate_in_parent.source_id)} из прежнего отчёта ${h(source.duplicate_in_parent.run_id)}` : ""}${source.origin ? ` — отметка владельца «${h(RESEARCH_ORIGIN_LABELS[source.origin.role])}»: ${h(source.origin.note)}` : ""}</li>`).join("")}</ol>${snapshotHtml}<p>Лимит: до ${RESEARCH_LIMITS.maxSources} прочитанных страниц. Вход на сайты и обход ограничений не выполнялись.</p></body></html>`;
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Исследование — Kosmora</title><style>body{font:16px/1.65 system-ui,sans-serif;max-width:860px;margin:3rem auto;padding:0 1.5rem;color:#181818}blockquote{border-left:3px solid #999;padding-left:1rem;margin-left:0;white-space:pre-wrap}small{color:#555}a{color:inherit;overflow-wrap:anywhere}hr{border:0;border-top:1px solid #bbb}</style></head><body><h1>${h(run.question)}</h1><small>${h(run.updated_at)} · ${h(run.status)}</small>${run.parent_run_id ? `<p>Исходное исследование: ${h(run.parent_run_id)}.</p>` : ""}${answerHtml}${visualHtml}${receiptsHtml}<h2>Ответ по проверенным выдержкам</h2><p>Фрагменты прочитанных страниц. Модельный синтез не является независимой проверкой фактов.</p>${sources.length ? `<h2>Краткая сводка по источникам</h2><ol>${sources.map((source) => `<li>${h(source.passages[0]!.slice(0, 260))} <a href="${h(source.url)}" rel="noopener noreferrer">[S${run.sources.indexOf(source) + 1}:E1]</a></li>`).join("")}</ol><h2>Подтверждающие фрагменты</h2>` + sources.map((source) => `<section><h3>S${run.sources.indexOf(source) + 1}. ${h(source.title)}</h3>${source.passages.map((p, index) => `<p><strong>S${run.sources.indexOf(source) + 1}:E${index + 1}</strong></p><blockquote id="excerpt-S${run.sources.indexOf(source) + 1}-E${index + 1}">${h(p)}</blockquote>`).join("")}<p><a rel="noopener noreferrer" href="${h(source.url)}">Источник S${run.sources.indexOf(source) + 1}</a></p></section>`).join("") : "<p>Пригодных выдержек не найдено.</p>"}<hr><h2>Реестр источников</h2><ol>${run.sources.map((source, index) => `<li>S${index + 1}: <a rel="noopener noreferrer" href="${h(source.url)}">${h(source.title)}</a> — ${h(source.status)} (${h(source.checked_at)})${source.failure_reason ? ` — ${h(source.failure_reason)}` : ""}${source.content_digest ? ` — SHA-256 <code>${h(source.content_digest)}</code>` : ""}${source.duplicate_of ? ` — совпадает со снимком ${h(source.duplicate_of)}` : ""}${source.duplicate_in_parent ? ` — копия ${h(source.duplicate_in_parent.source_id)} из прежнего отчёта ${h(source.duplicate_in_parent.run_id)}` : ""}${source.origin ? ` — отметка владельца «${h(RESEARCH_ORIGIN_LABELS[source.origin.role])}»: ${h(source.origin.note)}` : ""}</li>`).join("")}</ol>${snapshotHtml}<p>Лимит: до ${RESEARCH_LIMITS.maxSources} прочитанных страниц. Вход на сайты и обход ограничений не выполнялись.</p></body></html>`;
 }

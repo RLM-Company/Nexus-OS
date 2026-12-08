@@ -31,6 +31,7 @@ type Answer = {
   disagreements: Claim[];
   gaps: string[];
   follow_up_questions?: string[];
+  visuals?: NonNullable<ResearchRun["answer"]>["visuals"];
 };
 type Run = {
   id: string;
@@ -631,6 +632,23 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 {current.candidates.length - current.next_index}
               </p>
               <VisualResponse raw={JSON.stringify(researchVisualSummary(current))} />
+              {current.answer?.visuals?.map((chart, index) => (
+                <section key={index} aria-label={chart.title}>
+                  <VisualResponse raw={JSON.stringify({
+                    type: "chart", kind: "bar", title: chart.title, labels: chart.points.map(point => point.label),
+                    series: [{ label: chart.unit, values: chart.points.map(point => point.value) }], unit: chart.unit
+                  })} />
+                  <p className={styles.muted}>Числа из буквальных выдержек. Проверка сопоставимости и истинности остаётся необходимой.</p>
+                  <details>
+                    <summary>Источники числовых данных</summary>
+                    <ul>{chart.points.map((point, i) => <li key={i}>
+                      {point.label}: {point.value} {chart.unit} ·{" "}
+                      {citationUrl(point) ? <a href={citationUrl(point)!}>{point.source_id}:{point.excerpt_id}</a> : <span>Выдержка недоступна</span>}
+                      <blockquote>{point.quote}</blockquote>
+                    </li>)}</ul>
+                  </details>
+                </section>
+              ))}
               <div className={styles.actions}>
                 {current.status === "completed" && (
                   <button
