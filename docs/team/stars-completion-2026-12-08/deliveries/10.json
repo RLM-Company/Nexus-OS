@@ -1,0 +1,22 @@
+{
+  "id": "10",
+  "branch": "stars/10-results-20261208",
+  "head_sha": "116bfcca50ce239ca4cd004452b8d67ac0d8615c",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/827",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/48038838940",
+  "status": "ready_for_integration",
+  "scenarios_passed": 5,
+  "scenarios_total": 5,
+  "live_acceptance": "integration-fixture only: SQLite ledger and generated ZIP; no live owner download session",
+  "blockers": [
+    "Two-account owner download after role revocation needs real sessions; historic 3 December live acceptance remains a separate record"
+  ],
+  "evidence_levels": {
+    "local_unit": "4 result-ledger tests",
+    "integration_fixture": "1 result-delivery test (versioned ZIP and acceptance)",
+    "real_tool": "not performed",
+    "live_provider": "not performed",
+    "owner_device": "not performed"
+  },
+  "notes": "Delivery reconstructed from merged code and tests after the executor branch was squashed into main; no new code in this report."
+}

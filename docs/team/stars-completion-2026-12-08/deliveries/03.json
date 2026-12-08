@@ -1,0 +1,22 @@
+{
+  "id": "03",
+  "branch": "stars/03-orchestration-20261208",
+  "head_sha": "7c1d7d01c905d6e6c55efd5bb1e8f229b95cff23",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/820",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/48027934110",
+  "status": "ready_for_integration",
+  "scenarios_passed": 9,
+  "scenarios_total": 9,
+  "live_acceptance": "integration-fixture only: in-memory SQLite, authoritative StarsMissionStore, no model/device calls",
+  "blockers": [
+    "Two-account live hierarchy and changed-brief provider run require owner-provided sessions and a live provider"
+  ],
+  "evidence_levels": {
+    "local_unit": "7 orchestrator tests",
+    "integration_fixture": "2 lifecycle tests (brief → result → changed brief without replay)",
+    "real_tool": "not performed",
+    "live_provider": "not performed",
+    "owner_device": "not performed"
+  },
+  "notes": "Delivery reconstructed from merged code and tests after the executor branch was squashed into main; no new code in this report."
+}

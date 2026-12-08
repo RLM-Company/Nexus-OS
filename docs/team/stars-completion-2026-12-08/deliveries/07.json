@@ -1,0 +1,22 @@
+{
+  "id": "07",
+  "branch": "stars/07-collaboration-20261208",
+  "head_sha": "7e02a8daf057e27849f072b2db6b9a8e0b8aa769",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/826",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/48067362867",
+  "status": "ready_for_integration",
+  "scenarios_passed": 3,
+  "scenarios_total": 3,
+  "live_acceptance": "integration-fixture only: store/route boundary; no two real owner accounts",
+  "blockers": [
+    "Two-owner live session with editor/observer and role revocation requires owner-provided accounts"
+  ],
+  "evidence_levels": {
+    "local_unit": "collaboration store and arbitration tests in the monorepo suite",
+    "integration_fixture": "role-change and scoped API route tests",
+    "real_tool": "not performed",
+    "live_provider": "not performed",
+    "owner_device": "not performed"
+  },
+  "notes": "Delivery reconstructed from merged code and rebased PR #826; executor branch had no own 07.md/07.json."
+}
