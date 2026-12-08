@@ -12,6 +12,8 @@ const origin = (e: Evidence) =>
     e.reference,
     e.kind,
     e.memory_kind,
+    e.memory_scope,
+    e.memory_scope_id,
     e.version,
     e.title,
     e.source && [
@@ -118,9 +120,18 @@ export function selectContextScope<T extends Evidence>(
   const eligible = items.filter(
     (item) => !isDeleted(item) && (!ownerOf(item) || ownerOf(item) === options.owner)
   );
+  // A history title is often only a timestamp; distinct source passages must
+  // never erase one another. Real saved records carry scope and stable identity.
+  // Legacy imported/benchmark records without scope retain their old title rule.
+  const identity = (item: T) =>
+    item.kind === "history"
+      ? origin(item) + "\u0000" + item.text
+      : item.memory_scope !== undefined
+        ? JSON.stringify([item.reference, item.memory_kind])
+        : JSON.stringify([fold(item.title), item.memory_kind ?? item.kind]);
   const newest = new Map<string, T>();
   for (const item of eligible) {
-    const key = `${fold(item.title)}\u0000${item.memory_kind ?? item.kind}`;
+    const key = identity(item);
     const current = newest.get(key);
     const version = item.version ?? 1;
     const currentVersion = current?.version ?? 1;
@@ -131,14 +142,12 @@ export function selectContextScope<T extends Evidence>(
     )
       newest.set(key, item);
   }
-  const survivors = eligible.filter(
-    (item) => newest.get(`${fold(item.title)}\u0000${item.memory_kind ?? item.kind}`) === item
-  );
-  // A topically similar excerpt is search context, not an answer. With a query,
-  // only direct matches and mandatory items belong in the assembled context;
-  // lookalikes must not become false evidence. Without a query keep everything.
+  const survivors = eligible.filter((item) => newest.get(identity(item)) === item);
   const answered = options.query
-    ? survivors.filter((item) => item.matched || item.priority || item.memory_kind === "constraint")
+    ? survivors.filter((item) =>
+        item.matched || item.priority || item.memory_kind === "constraint" ||
+        (item.kind === "memory" && item.memory_scope !== undefined && item.memory_kind === "preference")
+      )
     : survivors;
   return rankContextEvidence(compactContextEvidence(answered), options.query) as T[];
 }

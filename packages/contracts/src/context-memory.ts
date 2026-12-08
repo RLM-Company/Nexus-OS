@@ -95,6 +95,9 @@ export interface ContextMemoryEvidence {
   title: string;
   source: ContextMemorySource | null;
   memory_kind?: ContextMemoryInput["kind"];
+  /** Persisted scope metadata. A reference is the stable record identity; a title is not. */
+  memory_scope?: ContextMemoryInput["scope"];
+  memory_scope_id?: string | null;
   version?: number;
   excerpt_only: boolean;
   priority?: boolean;

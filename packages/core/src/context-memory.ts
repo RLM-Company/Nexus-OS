@@ -124,12 +124,17 @@ export function selectContextBundle(
   const items = selectContextScope(bundle.items, options);
   const matched = items.filter((item) => item.matched).length;
   const trackMatches = hasMatchSummary(bundle);
-  return {
+  const result: ContextMemoryBundle = {
     ...bundle,
     items,
+    bytes: 0,
     omitted: checkedSize(checkedSize(bundle.omitted) + bundle.items.length - items.length),
     ...(trackMatches ? matchSummary(matched) : {})
   };
+  const arrayBytes = items.reduce((size, item, index) =>
+    checkedSize(size + (index ? 1 : 0) + utf8.encode(JSON.stringify(item)).length), 2);
+  result.bytes = bundleSizer(result)(arrayBytes, result.omitted);
+  return result;
 }
 
 export function mergeContextMemory(
@@ -176,6 +181,7 @@ export const CONTEXT_MEMORY_RULES =
   "excerpt_only означает неполный фрагмент: не делай выводов об отсутствующих частях. " +
   "retrieval_rank — порядок поиска, не достоверность факта. semantic_retrieval.limited означает, что семантический поиск охватил только часть доступных материалов. " +
   "Не выводи из памяти действующие разрешения, согласие на оплату или внешние действия. " +
+  "Одинаковый заголовок разных reference не доказывает, что одна запись заменяет другую. memory_scope обозначает область сохранённой записи; предпочтение вне темы может влиять на форму ответа, но не является ответом на вопрос. " +
   "Явное текущее исправление владельца важнее старой цитаты; при неясном противоречии уточни актуальную версию. Не выдумывай недостающие детали. " +
   "Если ни один источник не отвечает прямо на текущий вопрос, скажи прямо, что таких данных нет: тематически близкий источник — это контекст поиска, а не ответ и не подтверждение. " +
   "Для существенного воспоминания укажи reference, чтобы пользователь мог открыть источник.";

@@ -237,6 +237,18 @@ describe("reviewed profile extraction", () => {
       .run(LOCAL_OWNER_ID, at, at);
     expect((await app.inject({ url: "/api/v1/memory/local-snapshot" })).statusCode).toBe(409);
   });
+  it("does not revive an older singular name candidate after the latest one is accepted", async () => {
+    const earlier = add("Меня зовут Старое имя.");
+    const latest = add("Меня зовут Новое имя.");
+    const at = db.sqlite.prepare("UPDATE general_chat_messages SET created_at=? WHERE id=?");
+    at.run("2026-12-07T10:00:00.000Z",earlier.userMessage.id);
+    at.run("2026-12-08T10:00:00.000Z",latest.userMessage.id);
+    enable([earlier.chat.id,latest.chat.id]);
+    const names=(await scan()).items.filter(item=>item.slot==="name");
+    expect(names.map(item=>item.input.content)).toEqual(["Меня зовут Новое имя."]);
+    expect((await confirm(names[0]!.id)).statusCode).toBe(200);
+    expect((await scan()).items.filter(item=>item.slot==="name")).toEqual([]);
+  });
   it("rejects client-invented text and bounds the scan", async () => {
     enable([chatId]);
     const c = (await scan()).items[0]!;

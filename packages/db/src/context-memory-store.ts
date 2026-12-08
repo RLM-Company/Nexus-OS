@@ -730,6 +730,7 @@ export class ContextMemoryStore {
       ).map((r) => r.candidate_id)
     );
     const seen = new Set<string>();
+    const seenSingletons = new Set<string>();
     const sourceCache = new Map<string, SourceMessage | null>();
     result.limited = rows.length > 200;
     for (const row of rows.slice(0, 200)) {
@@ -739,6 +740,14 @@ export class ContextMemoryStore {
       for (const fact of explicitProfileStatements(message.content)) {
         const scope = fact.personal ? "personal" : message.project_id ? "project" : "chat";
         const scopeId = scope === "personal" ? null : (message.project_id ?? message.chat_id);
+        if (scope === "personal" && !settings.use_personal) continue;
+        // Only a genuinely singular field can replace its older observed value.
+        // Preferences, decisions and constraints may be independent.
+        if (fact.slot === "name") {
+          const key = JSON.stringify([scope, scopeId, fact.slot]);
+          if (seenSingletons.has(key)) continue;
+          seenSingletons.add(key);
+        }
         const sameScope = existing
           .filter(
             (e) =>
@@ -962,7 +971,7 @@ export class ContextMemoryStore {
       const entry = this.decode(row, sourceCache);
       if (
         !this.allowed(entry, settings, grants) ||
-        (entry.source && excluded.has(entry.source.message_id))
+        (entry.source && excluded.has(entry.source.message_id) && !entry.pinned && entry.kind !== "constraint")
       )
         continue;
       candidates.push({
@@ -976,6 +985,8 @@ export class ContextMemoryStore {
           title: entry.title,
           source: entry.source,
           memory_kind: entry.kind,
+          memory_scope: entry.scope,
+          memory_scope_id: entry.scope_id,
           priority: entry.pinned || entry.kind === "constraint",
           version: entry.version,
           excerpt_only: false
@@ -1152,7 +1163,7 @@ export class ContextMemoryStore {
       const entry = this.decode(row);
       if (
         !this.allowed(entry, settings, grants) ||
-        (entry.source && excluded.has(entry.source.message_id))
+        (entry.source && excluded.has(entry.source.message_id) && !entry.pinned && entry.kind !== "constraint")
       )
         continue;
       if (memorySources.length >= 48) {
@@ -1167,6 +1178,8 @@ export class ContextMemoryStore {
           title: entry.title,
           source: entry.source,
           memory_kind: entry.kind,
+          memory_scope: entry.scope,
+          memory_scope_id: entry.scope_id,
           priority: entry.pinned || entry.kind === "constraint",
           version: entry.version,
           excerpt_only: false
@@ -1423,6 +1436,8 @@ export class ContextMemoryStore {
         title: entry.title,
         source: entry.source,
         memory_kind: entry.kind,
+          memory_scope: entry.scope,
+          memory_scope_id: entry.scope_id,
         version: entry.version,
         priority: entry.pinned || entry.kind === "constraint",
         excerpt_only: false
