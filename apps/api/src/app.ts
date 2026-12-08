@@ -1712,18 +1712,20 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         };
       },
       knowledge: (ownerId, businessId, projectId) =>
-        dependencies.generalChatStore!.contextMemory
-          .list(ownerId)
+        dependencies
+          .generalChatStore!.contextMemory.list(ownerId)
           .items.filter(
             (item) =>
-              item.scope !== "project" ||
-              item.scope_id === null ||
-              item.scope_id === projectId
+              item.scope !== "project" || item.scope_id === null || item.scope_id === projectId
           )
           .map((item) => ({
             id: item.id,
             scope:
-              item.scope === "personal" ? "personal" : item.scope === "project" ? "project" : "team",
+              item.scope === "personal"
+                ? "personal"
+                : item.scope === "project"
+                  ? "project"
+                  : "team",
             kind:
               item.kind === "decision" || item.kind === "constraint"
                 ? item.kind
