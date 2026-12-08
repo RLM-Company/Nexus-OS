@@ -8,6 +8,7 @@ import { LoadingDots } from "./ui/feedback";
 import styles from "./chat-code.module.css";
 import { CodeText } from "./ui/code-text";
 import { FormaWorkbench } from "./forma/forma-workbench";
+import { AdaptiveProposal, AdaptiveProposalContext } from "./adaptive-ui/proposal";
 
 export function downloadText(content: string, name: string, mimeType = "text/plain;charset=utf-8") {
   downloadBlob(new Blob([content], { type: mimeType }), name);
@@ -91,6 +92,7 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
   const removed = diff
     ? lines.filter((line) => line.startsWith("-") && !line.startsWith("---")).length
     : 0;
+  if (language === "language-kosmora-ui") return <AdaptiveProposal raw={content}/>;
   if (["forma", "formapipe"].includes(name.toLowerCase()))
     return <FormaWorkbench initialSource={content} />;
   return (
@@ -226,7 +228,7 @@ export function ChatResponse({
     );
   return (
     <div className="chat-response" data-streaming={streaming || undefined}>
-      <ResponseMarkdown content={content} />
+      <AdaptiveProposalContext.Provider value={complete && !streaming}><ResponseMarkdown content={content}/></AdaptiveProposalContext.Provider>
       {complete && (
         <div className="response-actions">
           <CopyButton content={content} label="Копировать ответ" iconOnly />

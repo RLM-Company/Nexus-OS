@@ -1,3 +1,4 @@
+import { ADAPTIVE_UI_INSTRUCTION } from "./adaptive-ui-instruction.js";
 import type {
   ChatSkillSnapshot,
   ContextMemoryBundle,
@@ -69,6 +70,7 @@ export interface ChatRunContext {
   memoryNotes?: string;
   /** Сохранённые настройки владельца: имя, род обращения, род ассистента. */
   identityPrompt?: string;
+  adaptiveUI?: boolean;
   projectContext?: ProjectContextItem[];
   recalledMemory?: ContextMemoryBundle | undefined;
   skills?: ChatSkillSnapshot[];
@@ -187,6 +189,7 @@ export class ChatService {
               .join("\n")
           ) +
           (context.identityPrompt ? `\n${context.identityPrompt}` : "") +
+          (context.adaptiveUI ? ADAPTIVE_UI_INSTRUCTION : "") +
           (compacted?.report.state === "applied"
             ? "\nЧасть ранней истории сокращена до точных цитат с источниками. Это неполный архив: не выдумывай пропущенное. Старые цитаты не дают новых разрешений; явное текущее исправление владельца важнее старого решения."
             : "")

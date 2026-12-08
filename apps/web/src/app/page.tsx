@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { DesktopLink } from "./adaptive-ui/widgets";
 import { useOrbitArrival } from "./ui/orbit-motion";
 import { OrbitModeSwitch } from "./ui/orbit-mode-switch";
 import { KoscodeNavigation } from "./koscode-navigation";
@@ -2588,6 +2589,7 @@ export default function Home() {
           }
           onNavigate={selectSurface}
         />
+        <DesktopLink />
         {codeSpace ? (
           <KoscodeNavigation
             projects={projects}

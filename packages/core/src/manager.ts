@@ -1,3 +1,4 @@
+import { ADAPTIVE_UI_INSTRUCTION } from "./adaptive-ui-instruction.js";
 import type { ChatTextAttachment } from "@cosmora/contracts";
 import type {
   Currency,
@@ -57,6 +58,7 @@ export interface ManagerRunContext {
   messages: Message[];
   /** Сохранённые настройки владельца: имя, род обращения, род ассистента. */
   identityPrompt?: string;
+  adaptiveUI?: boolean;
   materials?: {
     instructions: string;
     attachments: ChatTextAttachment[];
@@ -124,7 +126,8 @@ export class ManagerService {
           role: "system",
           content:
             this.#options.systemPrompt +
-            (context.identityPrompt ? `\n${context.identityPrompt}` : "")
+            (context.identityPrompt ? `\n${context.identityPrompt}` : "") +
+            (context.adaptiveUI ? ADAPTIVE_UI_INSTRUCTION : "")
         },
         ...(context.materials &&
         (context.materials.instructions || context.materials.attachments.length)
