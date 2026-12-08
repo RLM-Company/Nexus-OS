@@ -1,9 +1,9 @@
 {
   "id": "02",
   "branch": "stars/02-memory-20261208",
-  "head_sha": "PENDING",
-  "pr": "PENDING",
-  "ci_url": "PENDING",
+  "head_sha": "3ecde1c25cde4b8a68a12830fdb2c0327b41aef3",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/821",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/48029052406",
   "status": "ready_for_integration",
   "scenarios_passed": 10,
   "scenarios_total": 10,
