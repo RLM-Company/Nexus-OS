@@ -1,0 +1,16 @@
+{
+  "id": "10",
+  "branch": "stars/10-results-20261208",
+  "base_sha": "79ef319c92896146699bbe93824149ef6d95f75b",
+  "head_sha": "12de1f2bf8fe9cfde5ce4231ba7ce54238d659c4",
+  "pr": "https://github.com/RLM-Company/Nexus-OS/pull/827",
+  "ci_url": "https://github.com/RLM-Company/Nexus-OS/actions/runs/48033028622/job/147362627052",
+  "status": "ready_for_integration",
+  "scenarios_passed": 28,
+  "scenarios_total": 28,
+  "live_acceptance": false,
+  "blockers": [
+    "Live provider and real third-party tools were unavailable; results were generated with a deterministic local adapter. Owner must provide a real provider and tool account for live acceptance.",
+    "Result actions are not yet wired into the shared Stars UI by owner 8/9; integration into the common candidate is owned by team 1."
+  ]
+}
