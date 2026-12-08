@@ -33,7 +33,11 @@ export function packConversationContext(options: {
   memory: ContextMemoryBundle | undefined;
   inputBudget: number;
   query?: string | undefined;
-}): { messages: ModelMessage[]; memory: ContextMemoryBundle | undefined; allocation: ContextAllocation } {
+}): {
+  messages: ModelMessage[];
+  memory: ContextMemoryBundle | undefined;
+  allocation: ContextAllocation;
+} {
   const { prefix, conversation, memory, inputBudget, query } = options;
   assertContextMemoryComplete(memory);
   const baseline = conversationWindow(prefix, conversation, inputBudget);
@@ -50,10 +54,10 @@ export function packConversationContext(options: {
     }
   });
   if (!memory?.items.length) return result(baseline, undefined);
-  const index = conversation.findLastIndex(message => message.role === "user");
+  const index = conversation.findLastIndex((message) => message.role === "user");
   if (index < 0) {
     // A renderer without a user turn cannot truthfully carry recalled data.
-    if (memory.items.some(item => item.priority || item.memory_kind === "constraint"))
+    if (memory.items.some((item) => item.priority || item.memory_kind === "constraint"))
       throw new MemoryContextIncompleteError();
     return result(baseline, undefined);
   }
@@ -66,7 +70,8 @@ export function packConversationContext(options: {
   let start = index;
   for (let cursor = index - 1; cursor >= 0 && tailSizes.length < 3; cursor--) {
     if (conversation[cursor]!.role !== "user") continue;
-    const size = tailSizes.at(-1)! + estimateInputTokensUpperBound(conversation.slice(cursor, start));
+    const size =
+      tailSizes.at(-1)! + estimateInputTokensUpperBound(conversation.slice(cursor, start));
     if (size > capacity) break;
     tailSizes.push(size);
     start = cursor;
@@ -83,7 +88,11 @@ export function packConversationContext(options: {
     const enriched = [...conversation];
     enriched[index] = {
       ...conversation[index]!,
-      content: CONTEXT_MEMORY_RULES + "\n" + JSON.stringify(fitted) + "\n\nТекущее сообщение:\n" +
+      content:
+        CONTEXT_MEMORY_RULES +
+        "\n" +
+        JSON.stringify(fitted) +
+        "\n\nТекущее сообщение:\n" +
         conversation[index]!.content
     };
     return result(conversationWindow(prefix, enriched, inputBudget), fitted);

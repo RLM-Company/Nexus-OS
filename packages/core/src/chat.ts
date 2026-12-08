@@ -114,7 +114,10 @@ export class ChatService {
       ? compactChatHistory(context.messages, context.historyCompaction)
       : undefined;
     const recalledMemory = mergeContextMemory(compacted?.memory, context.recalledMemory);
-    if (recalledMemory && (recalledMemory.target.kind !== "chat" || recalledMemory.target.id !== context.chatId))
+    if (
+      recalledMemory &&
+      (recalledMemory.target.kind !== "chat" || recalledMemory.target.id !== context.chatId)
+    )
       throw new Error("MEMORY_TARGET_MISMATCH");
     assertContextMemoryComplete(recalledMemory);
 
