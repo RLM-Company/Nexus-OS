@@ -8,6 +8,8 @@ import { ResearchComparison, type ResearchSourceSnapshot } from "./research-comp
 import { ResearchSourceRecheck, type SourceRecheckResult } from "./research-source-recheck";
 import { ResearchReceipts, ResearchSourceExclusion } from "./research-receipts";
 import { ResearchWorkSnapshot } from "./research-work-snapshot";
+import { VisualResponse } from "../visual-response";
+import { researchVisualSummary } from "./research-visual-summary";
 import { ResearchSourceOriginControl } from "./research-source-origin";
 import type { ResearchRun, ResearchSource, ResearchSourceReceipt } from "@cosmora/core";
 import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
@@ -628,6 +630,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 {current.next_index - sourceCount - duplicateCount} · не проверено из списка:{" "}
                 {current.candidates.length - current.next_index}
               </p>
+              <VisualResponse raw={JSON.stringify(researchVisualSummary(current))} />
               <div className={styles.actions}>
                 {current.status === "completed" && (
                   <button
