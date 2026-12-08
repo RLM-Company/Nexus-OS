@@ -4,6 +4,7 @@ import Link from "next/link";
 import type {AdaptiveWidget} from "@cosmora/contracts";
 import {Pong} from "./pong";
 import { ServiceWidget } from "./service-widget";
+import { MiniAppView } from "./mini-app-view";
 export function evaluateWidget(fields:NonNullable<AdaptiveWidget["fields"]>,operation:AdaptiveWidget["operation"]):number|null{
   const nums=fields.map(f=>f.value);
   const result=operation==="sum"?nums.reduce((a,b)=>a+b,0):
@@ -64,6 +65,7 @@ export function WidgetBody({widget,onSave}:{widget:AdaptiveWidget;onSave?:(widge
     case "clock":return <Clock zone={widget.zone}/>;
     case "calendar":return <Calendar/>;
     case "pong":return <Pong/>;
+    case "app":return <MiniAppView widget={widget} {...(onSave?{onSave}:{})}/>;
     case "tasks":case "github":case "usage":return <ServiceWidget kind={widget.kind}/>;
     default:return <LocalWidget key={JSON.stringify(widget)} widget={widget} {...(onSave?{onSave}:{})}/>;
   }

@@ -3,6 +3,7 @@ import {createContext,useContext,useState} from "react";
 import Link from "next/link";
 import {applyAdaptivePatch} from "@cosmora/contracts";
 import {useAdaptiveUI,withProfile} from "./provider";
+import { MiniAppView } from "./mini-app-view";
 export const AdaptiveProposalContext=createContext(false);
 export function AdaptiveProposal({raw}:{raw:string}){
   const ready=useContext(AdaptiveProposalContext);
@@ -29,6 +30,7 @@ export function AdaptiveProposal({raw}:{raw:string}){
       {next.widgets.filter(w=>!profile.widgets.some(p=>JSON.stringify(p)===JSON.stringify(w))).map(w=><li key={w.id}>Добавить или обновить: {w.title}</li>)}
       {profile.widgets.filter(w=>!next.widgets.some(p=>p.id===w.id)).map(w=><li key={"remove-"+w.id}>Удалить: {w.title}</li>)}</ul>
     <div className="adaptive-preview" data-preview-theme={next.theme}><strong>{next.theme==="dark"?"Тёмная тема":next.theme==="warm"?"Тёплая тема":"Orbit"}</strong><div className="adaptive-controls">{next.widgets.map(w=><span key={w.id}>{w.title}</span>)}</div></div>
+    {next.widgets.filter(w=>w.kind==="app"&&!profile.widgets.some(p=>JSON.stringify(p)===JSON.stringify(w))).map(w=><div key={w.id}><strong>Предпросмотр: {w.title}</strong><MiniAppView widget={w}/></div>)}
     <p>Изменится только ваше оформление. Разрешения, данные чатов и системные функции останутся прежними.</p>
     <button type="button" disabled={!settings||busy||applied||JSON.stringify(next)===JSON.stringify(profile)} onClick={()=>void submit()}>{applied?"Применено":"Применить оформление"}</button>
     {notice&&<small role="status">{notice}</small>}

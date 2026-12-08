@@ -94,3 +94,8 @@ html[data-adaptive-motion="reduced"] *,html[data-adaptive-motion="reduced"] *::b
 .adaptive-preview[data-preview-theme="dark"] { background:#191b20; color:#ebedf1; }
 .adaptive-preview[data-preview-theme="warm"] { background:#fffaf1; color:#3c332b; }
 .adaptive-preview span { padding:4px 8px; border:1px solid currentColor; border-radius:8px; font-size:12px; }
+
+.adaptive-app { display:grid; gap:10px; min-width:0; }
+.adaptive-app-frame { width:100%; height:380px; border:1px solid var(--line); border-radius:var(--radius-control); background:#fff; }
+.adaptive-app-source { display:grid; gap:8px; }
+.adaptive-app-source textarea { min-height:220px; width:100%; font-family:ui-monospace,monospace; }
