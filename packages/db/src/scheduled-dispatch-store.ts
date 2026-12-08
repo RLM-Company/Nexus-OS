@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 export type DispatchKind = "message" | "work_task" | "koscode_task" | "team_task";
@@ -13,11 +13,31 @@ export type ScheduledDispatch = {
   kind: DispatchKind;
   mode: DispatchMode;
   due_at: string;
-  payload: { text: string; title?: string };
+  payload: {
+    text: string;
+    title?: string;
+    automatic?: "chat" | "reminder";
+    interval_minutes?: number;
+    until_at?: string;
+    time_zone?: string;
+    web_search?: boolean;
+  };
   status: DispatchStatus;
   created_at: string;
   updated_at: string;
 };
+export type ScheduledTaskOccurrence = {
+  id: string;
+  schedule_id: string;
+  owner_id: string;
+  due_at: string;
+  state: "pending" | "dispatched" | "reminded" | "failed";
+  run_id: string | null;
+  error_code: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export class ScheduledDispatchError extends Error {
   constructor(readonly code: "INVALID_INPUT" | "CONFLICT" | "NOT_FOUND" | "FORBIDDEN") {
     super(code);
@@ -60,7 +80,10 @@ export class ScheduledDispatchStore {
       new Date(input.dueAt).toISOString() !== input.dueAt ||
       !input.payload?.text?.trim() ||
       input.payload.text.length > 100_000 ||
-      (input.kind === "message" && !input.chatId) ||
+      (input.kind === "message" && !input.chatId && input.payload.automatic !== "reminder") ||
+      (input.payload.automatic !== undefined && (input.kind !== "message" || !["chat", "reminder"].includes(input.payload.automatic))) ||
+      (input.payload.interval_minutes !== undefined && (!input.payload.automatic || !Number.isInteger(input.payload.interval_minutes) || input.payload.interval_minutes < 1 || input.payload.interval_minutes > 43200)) ||
+      (input.payload.until_at !== undefined && (!Number.isFinite(Date.parse(input.payload.until_at)) || Date.parse(input.payload.until_at) < Date.parse(input.dueAt) || new Date(input.payload.until_at).toISOString() !== input.payload.until_at)) ||
       (input.kind !== "message" && !input.projectId)
     )
       throw new ScheduledDispatchError("INVALID_INPUT");
@@ -71,6 +94,8 @@ export class ScheduledDispatchStore {
     if (existing) {
       if (
         existing.kind !== input.kind ||
+        existing.mode !== input.mode ||
+        existing.payload_json !== JSON.stringify(input.payload) ||
         existing.due_at !== input.dueAt ||
         existing.chat_id !== (input.chatId ?? null) ||
         existing.project_id !== (input.projectId ?? null)
@@ -78,6 +103,7 @@ export class ScheduledDispatchStore {
         throw new ScheduledDispatchError("CONFLICT");
       return decode(existing);
     }
+    if (!this.automaticWritable(input.ownerId)) throw new ScheduledDispatchError("FORBIDDEN");
     const at = this.now();
     const id = randomUUID();
     this.sql
@@ -127,6 +153,69 @@ export class ScheduledDispatchStore {
         )
         .all(ownerId, nowIso) as Row[]
     ).map(decode);
+  }
+
+  automaticWritable(owner: string): boolean {
+    return !this.sql.prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'").get(owner) &&
+      !this.sql.prepare("SELECT 1 FROM work_owner_fences WHERE owner_id=? AND fenced=1").get(owner);
+  }
+
+  dueAutomatic(nowIso: string): ScheduledDispatch[] {
+    return (this.sql.prepare(`SELECT d.* FROM scheduled_dispatches d
+      WHERE d.kind='message' AND d.status IN ('scheduled','ready') AND d.due_at<=?
+        AND json_extract(d.payload_json,'$.automatic') IN ('chat','reminder')
+        AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=d.owner_id AND l.state<>'active')
+        AND NOT EXISTS (SELECT 1 FROM work_owner_fences f WHERE f.owner_id=d.owner_id AND f.fenced=1)
+        AND NOT EXISTS (SELECT 1 FROM scheduled_task_occurrences o JOIN general_chat_runs r ON r.id=o.run_id
+          WHERE o.schedule_id=d.id AND r.status IN ('queued','running'))
+      ORDER BY d.due_at,d.id LIMIT 50`).all(nowIso) as Row[]).map(decode);
+  }
+
+  occurrences(owner: string): ScheduledTaskOccurrence[] {
+    return this.sql.prepare("SELECT * FROM scheduled_task_occurrences WHERE owner_id=? ORDER BY due_at DESC LIMIT 100").all(owner) as ScheduledTaskOccurrence[];
+  }
+
+  beginAutomatic(item: ScheduledDispatch, now: string): ScheduledTaskOccurrence | null {
+    if (!this.automaticWritable(item.owner_id)) return null;
+    const id = createHash("sha256").update(JSON.stringify([item.owner_id,item.id,item.due_at])).digest("hex");
+    this.sql.exec("BEGIN IMMEDIATE");
+    try {
+      const current = this.get(item.id,item.owner_id);
+      if (!current || !current.payload.automatic || current.due_at!==item.due_at ||
+          !["scheduled","ready"].includes(current.status) || current.due_at>now || !this.automaticWritable(item.owner_id)) {
+        this.sql.exec("COMMIT");
+        return null;
+      }
+      this.sql.prepare("INSERT OR IGNORE INTO scheduled_task_occurrences(id,schedule_id,owner_id,due_at,state,created_at,updated_at) VALUES(?,?,?,?,'pending',?,?)")
+        .run(id,item.id,item.owner_id,item.due_at,now,now);
+      this.sql.prepare("UPDATE scheduled_dispatches SET status='ready',updated_at=? WHERE id=? AND owner_id=? AND due_at=? AND status='scheduled'")
+        .run(now,item.id,item.owner_id,item.due_at);
+      const occurrence = this.sql.prepare("SELECT * FROM scheduled_task_occurrences WHERE id=? AND owner_id=?").get(id,item.owner_id) as ScheduledTaskOccurrence;
+      this.sql.exec("COMMIT");
+      return occurrence;
+    } catch (error) {
+      this.sql.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  finishAutomatic(item: ScheduledDispatch, occurrence: ScheduledTaskOccurrence, state: "dispatched" | "reminded" | "failed", next: string | null, now: string, runId: string | null = null, errorCode: string | null = null): boolean {
+    this.sql.exec("BEGIN IMMEDIATE");
+    try {
+      if (!this.automaticWritable(item.owner_id)) {
+        this.sql.exec("COMMIT");
+        return false;
+      }
+      const updated = this.sql.prepare("UPDATE scheduled_task_occurrences SET state=?,run_id=?,error_code=?,updated_at=? WHERE id=? AND owner_id=? AND state='pending'")
+        .run(state,runId,errorCode,now,occurrence.id,item.owner_id);
+      if (updated.changes) this.sql.prepare("UPDATE scheduled_dispatches SET status=?,due_at=?,updated_at=? WHERE id=? AND owner_id=? AND status='ready' AND due_at=?")
+        .run(next ? "scheduled" : "dispatched",next??item.due_at,now,item.id,item.owner_id,item.due_at);
+      this.sql.exec("COMMIT");
+      return Boolean(updated.changes);
+    } catch (error) {
+      this.sql.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   dueTeamTasks(nowIso: string): ScheduledDispatch[] {
