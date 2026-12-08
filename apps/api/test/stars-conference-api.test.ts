@@ -33,7 +33,7 @@ const setup = async () => {
     stars: new StarsMissionStore(db.sqlite),
     identityFor: (request) =>
       request.headers["x-owner"] === "other"
-        ? ({ ...owner, owner_id: "owner-b", actor_id: "owner-b" })
+        ? { ...owner, owner_id: "owner-b", actor_id: "owner-b" }
         : owner
   });
   const created = await app.inject({
