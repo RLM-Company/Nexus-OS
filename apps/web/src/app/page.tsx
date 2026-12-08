@@ -693,6 +693,10 @@ export default function Home() {
     pins.projects
   );
   const localChatMessages = activeLocalChat?.messages ?? EMPTY_LOCAL_CHAT_MESSAGES;
+  const queuedChatMessages = localChatMessages.filter(
+    message => message.role === "user" && message.run_id && message.run_id !== activeRunId &&
+      !localChatMessages.some(candidate => candidate.run_id === message.run_id && candidate.role === "assistant")
+  );
   const projectProposal = activeLocalChat?.projectProposal ?? null;
   const composerDraftKey = pendingProjectId
     ? `${COMPOSER_DRAFT_STORAGE_PREFIX}project-new-chat:${pendingProjectId}`
@@ -2063,10 +2067,11 @@ export default function Home() {
     event?.preventDefault();
     const recoverableDraft = searchMessage ?? voiceContent ?? latestDraftRef.current.text;
     const content = recoverableDraft.trim();
+    const queueing = sending && Boolean(activeLocalChatId) && !activeProject && searchMessage === undefined && voiceContent === undefined;
     if (
       !content ||
       (searchMessage !== undefined && (activeProject || !activeLocalChatId)) ||
-      sending ||
+      (sending && !queueing) ||
       loading ||
       !initialRouteReady ||
       draftStorageReadyKey !== attachmentScope ||
@@ -2173,10 +2178,12 @@ export default function Home() {
       if (!activeProject) {
         const assessment = assessTaskComplexity(content);
         const epoch = viewEpochRef.current;
-        setSending(true);
-        setRunPhase("queued");
+        if (!queueing) {
+          setSending(true);
+          setRunPhase("queued");
+          setLastCompletedRoute(null);
+        }
         setError(null);
-        setLastCompletedRoute(null);
         try {
           const path = activeLocalChatId
             ? `/api/v1/chats/${encodeURIComponent(activeLocalChatId)}/messages`
@@ -2188,7 +2195,8 @@ export default function Home() {
             attachments: searchMessage === undefined ? submitted.files : [],
             ...(!activeLocalChatId && pendingProjectId ? { project_id: pendingProjectId } : {}),
             ...(actions.web_search ? { web_search: true } : {}),
-            ...(actions.text_action ? { text_action: actions.text_action } : {})
+            ...(actions.text_action ? { text_action: actions.text_action } : {}),
+            ...(queueing ? { enqueue: true } : {})
           };
           const accepted = await postChatMessage<GeneralChatAcceptedResponse>(path, body);
           const clearedDraft = searchMessage === undefined && acknowledgeDraft();
@@ -2234,7 +2242,9 @@ export default function Home() {
           });
           setActiveLocalChatId(accepted.chat.id);
           replaceConsoleRoute(null, "chat", accepted.chat.id);
-          followGeneralChatStream(accepted);
+          if (queueing) {
+            void refreshGeneralChat(accepted.chat.id).catch(() => undefined);
+          } else followGeneralChatStream(accepted);
           void loadGeneralChats().catch(() => {
             if (epoch === viewEpochRef.current) {
               setError("Сообщение принято. Не удалось обновить список чатов.");
@@ -2243,8 +2253,10 @@ export default function Home() {
         } catch (cause) {
           if (epoch !== viewEpochRef.current) return;
           if (searchMessage === undefined) restoreRejectedDraft();
-          setSending(false);
-          setRunPhase("failed");
+          if (!queueing) {
+            setSending(false);
+            setRunPhase("failed");
+          }
           setError(
             `${cause instanceof Error ? cause.message : "Не удалось подтвердить отправку"} ` +
               "Если соединение прервалось и результат запроса неизвестен, повторите отправку здесь с тем же текстом и вложениями."
@@ -3830,6 +3842,24 @@ export default function Home() {
           />
         )}
 
+        {!activeProject && queuedChatMessages.length > 0 && (
+          <section aria-label="Очередь сообщений" className="chat-queued-messages">
+            <small>В очереди · {queuedChatMessages.length}</small>
+            {queuedChatMessages.map(message => (
+              <div key={message.id}>
+                <span>{message.content.slice(0, 200)}</span>
+                <button type="button" className="message-action" aria-label="Отменить сообщение в очереди" onClick={() => {
+                  const epoch = viewEpochRef.current;
+                  const chatId = activeLocalChatId;
+                  if (!chatId || !message.run_id) return;
+                  void api<CancelledRun>(`/api/v1/chat-runs/${encodeURIComponent(message.run_id)}/cancel`, { method: "POST" })
+                    .then(() => { if (epoch === viewEpochRef.current) return refreshGeneralChat(chatId); })
+                    .catch(cause => { if (epoch === viewEpochRef.current) setError(cause instanceof Error ? cause.message : "Не удалось отменить сообщение"); });
+                }}><WorkspaceIcon name="close" /></button>
+              </div>
+            ))}
+          </section>
+        )}
         <form
           autoComplete="off"
           className={
@@ -3892,7 +3922,7 @@ export default function Home() {
               }
             }}
             disabled={
-              sending || loading || !initialRouteReady || draftStorageReadyKey !== attachmentScope
+              (sending && (!activeLocalChatId || Boolean(activeProject))) || loading || !initialRouteReady || draftStorageReadyKey !== attachmentScope
             }
             placeholder={
               codeSpace
@@ -3947,6 +3977,11 @@ export default function Home() {
                 <LoadingDots label="Kosmora выполняет запуск" />
               ) : (
                 <span />
+              )}
+              {sending && activeLocalChatId && !activeProject && draft.trim() && (
+                <button type="submit" className="composer-queued-send" disabled={loading || !initialRouteReady || executionGate !== "clear" || chatAttachments.reading} aria-label="Отправить в очередь" title="Отправить в очередь">
+                  <SendIcon />
+                </button>
               )}
               {sending ? (
                 <button

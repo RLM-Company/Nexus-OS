@@ -191,3 +191,32 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+:global(.chat-queued-messages) {
+  display: grid;
+  gap: 5px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+:global(.chat-queued-messages > div) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+:global(.chat-queued-messages > div > span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.composer-queued-send) {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  cursor: pointer;
+}

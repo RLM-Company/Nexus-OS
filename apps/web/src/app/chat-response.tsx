@@ -200,7 +200,7 @@ function MessageTime({ value }: { value?: string | undefined }) {
   if (!value || !Number.isFinite(Date.parse(value))) return null;
   const date = new Date(value);
   return (
-    <time className={styles.messageTime} dateTime={value} title={date.toLocaleString("ru-RU")}>
+    <time className={styles.messageTime} dateTime={value} title={date.toLocaleString("ru-RU", { dateStyle: "medium", timeStyle: "short" })}>
       {date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
     </time>
   );
