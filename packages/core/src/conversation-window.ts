@@ -15,6 +15,7 @@ export const DEFAULT_CONTEXT_BUDGET = 28000;
 const HISTORY_WARNING =
   "\nРанние сообщения не вошли в текущий контекст. Не утверждай, что помнишь их содержание; при необходимости попроси уточнение.";
 const HISTORY_WARNING_BYTES = new TextEncoder().encode(HISTORY_WARNING).length;
+export const HISTORY_RESERVE = Math.max(256, HISTORY_WARNING_BYTES);
 
 /** Legacy standalone callers keep their old budget; production uses its selected route. */
 export function modelInputContextBudget(
@@ -50,7 +51,7 @@ export function conversationWindow(
     if (message.role === "user" || groups.length === 0) groups.push([]);
     groups.at(-1)!.push(message);
   }
-  let remaining = budget - prefixSize - 256;
+  let remaining = budget - prefixSize - HISTORY_RESERVE;
   let selectedSize = 0;
   const selected: { messages: ModelMessage[]; size: number }[] = [];
   for (let index = groups.length - 1; index >= 0; index--) {

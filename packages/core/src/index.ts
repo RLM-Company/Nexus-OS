@@ -14,6 +14,7 @@ export * from "./skill-correction-proposal.js";
 export * from "./skill-result-evaluation.js";
 export * from "./context-memory.js";
 export * from "./context-messages.js";
+export * from "./context-engine.js";
 export * from "./memory-usage.js";
 export * from "./history-compaction.js";
 export * from "./model-output-checkpoint.js";

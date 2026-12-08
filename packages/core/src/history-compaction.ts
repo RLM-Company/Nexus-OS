@@ -276,11 +276,9 @@ export function compactChatHistory(
   const ranked = units
     .map((u) => ({
       u,
-      score:
-        terms.filter((t) => u.text.normalize("NFKC").toLocaleLowerCase().includes(t)).length * 100 +
-        u.sequence
+      score: terms.filter((t) => u.text.normalize("NFKC").toLocaleLowerCase().includes(t)).length
     }))
-    .sort((a, b) => Number(b.u.priority) - Number(a.u.priority) || b.score - a.score);
+    .sort((a, b) => Number(b.u.priority) - Number(a.u.priority) || b.score - a.score || b.u.sequence - a.u.sequence);
   const memory: ContextMemoryBundle = {
     format: "kosmora.context-memory.v1",
     target: { kind: "chat", id: messages.at(-1)!.chat_id },
