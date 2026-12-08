@@ -12,6 +12,7 @@ import { QuotaExceededError } from "./account-store.js";
 import type { AccountStore } from "./account-store.js";
 import { ownerIdentityPrompt } from "./owner-identity.js";
 import { decomposeChatTask } from "./chat-task-decomposition.js";
+import { adaptReasoningRequest } from "./adaptive-reasoning.js";
 import { MODEL_PROFILES } from "./execution-profile.js";
 
 export { RelayProtectionError, QuotaExceededError };
@@ -207,19 +208,34 @@ export class RelayExecution {
         ...adjusted.messages.slice(1)
       ];
     adjusted.routing.estimated_input_tokens = estimateInputTokensUpperBound(adjusted.messages);
-    if (!relay)
+    if (!relay) {
+      const manualEffort = this.store.getReasoning(owner) ?? request.constraints.reasoning_effort ?? null;
+      const allowAutoRoute = preference.task_decomposition && !manualEffort &&
+        !preference.preferred_provider && !preference.preferred_model &&
+        preference.optimize_for === "balanced" && !request.routing.confidential;
+      const decomposed = preference.task_decomposition && subject
+        ? decomposeChatTask(adjusted, {
+            subject,
+            turbo: execution.turbo || execution.model_profile === "mercurius",
+            routes: allowAutoRoute ? this.taskSplitRoutes : undefined,
+            gateway: this.gateway
+          })
+        : adjusted;
       return {
-        request:
-          preference.task_decomposition && subject
-            ? decomposeChatTask(adjusted, {
-                subject,
-                turbo: execution.turbo || execution.model_profile === "mercurius",
-                routes: this.taskSplitRoutes,
-                gateway: this.gateway
-              })
-            : adjusted,
+        request: subject
+          ? adaptReasoningRequest(decomposed, {
+              subject,
+              profile: execution.model_profile,
+              turbo: execution.turbo,
+              manualEffort,
+              allowAutoRoute: allowAutoRoute && decomposed === adjusted,
+              routes: this.taskSplitRoutes,
+              gateway: this.gateway
+            })
+          : decomposed,
         relay: false
       };
+    }
     if (adjusted.messages.some((message) => message.images?.length))
       throw new RelayProtectionError("Relay does not support image attachments");
     const last = [...adjusted.messages]

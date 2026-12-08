@@ -96,7 +96,7 @@ export function decomposeChatTask(
       ? compact
       : full;
   const route = routes?.[turbo ? "fast" : "large"];
-  if (route) {
+  if (route && !request.routing.confidential) {
     const separator = route.indexOf(":");
     const candidate = {
       ...result,
@@ -107,8 +107,10 @@ export function decomposeChatTask(
       }
     };
     try {
-      gateway.assertRoute(candidate);
-      return candidate;
+      if (candidate.routing.preferred_provider !== "mock" || request.routing.preferred_provider === "mock") {
+        gateway.assertRoute(candidate);
+        return candidate;
+      }
     } catch (error) {
       if (!(error instanceof GatewayRunError)) throw error;
     }
