@@ -136,9 +136,7 @@ export class RegistrationStore {
     const row = this.db
       .prepare("SELECT password_hash,google_sub FROM auth_accounts WHERE owner_id=?")
       .get(ownerId) as Row | undefined;
-    return row
-      ? { email: Boolean(row.password_hash), google: Boolean(row.google_sub) }
-      : null;
+    return row ? { email: Boolean(row.password_hash), google: Boolean(row.google_sub) } : null;
   }
 
   /** Apple is reported separately to keep the pre-existing methods() shape. */
@@ -289,6 +287,20 @@ export class RegistrationStore {
     }
   }
 
+  linkGoogle(ownerId: string, subject: string): boolean {
+    if (!/^[A-Za-z0-9_-]{1,255}$/u.test(subject)) return false;
+    try {
+      const result = this.db
+        .prepare(
+          "UPDATE auth_accounts SET google_sub=?,updated_at=? WHERE owner_id=? AND verified_at IS NOT NULL AND google_sub IS NULL"
+        )
+        .run(subject, new Date(this.now()).toISOString(), ownerId);
+      return result.changes === 1;
+    } catch {
+      return false;
+    }
+  }
+
   /** Apple email is only present on first authorization; subsequent sign-ins
    *  carry just the stable subject. A non-null email must be unique and not
    *  implicitly link to an existing account. */
@@ -330,20 +342,6 @@ export class RegistrationStore {
       const result = this.db
         .prepare(
           "UPDATE auth_accounts SET apple_sub=?,updated_at=? WHERE owner_id=? AND verified_at IS NOT NULL AND apple_sub IS NULL"
-        )
-        .run(subject, new Date(this.now()).toISOString(), ownerId);
-      return result.changes === 1;
-    } catch {
-      return false;
-    }
-  }
-
-  linkGoogle(ownerId: string, subject: string): boolean {
-    if (!/^[A-Za-z0-9_-]{1,255}$/u.test(subject)) return false;
-    try {
-      const result = this.db
-        .prepare(
-          "UPDATE auth_accounts SET google_sub=?,updated_at=? WHERE owner_id=? AND verified_at IS NOT NULL AND google_sub IS NULL"
         )
         .run(subject, new Date(this.now()).toISOString(), ownerId);
       return result.changes === 1;

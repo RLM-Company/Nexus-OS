@@ -599,6 +599,7 @@ export function registerRegistrationRoutes(
     const ownerId = options.store.authenticateExternal({ provider: "telegram", subject });
     if (!ownerId) return reply.code(409).send({ error: "ACCOUNT_CONFLICT" });
     return reply.header("set-cookie", session(ownerId)).send({ ok: true });
+  });
   app.get("/auth/apple", async (_request, reply) => {
     if (!options.apple) return reply.code(404).send();
     const transaction = newAppleTransaction();
@@ -636,35 +637,34 @@ export function registerRegistrationRoutes(
         Date.now() - transaction.at > 600_000
       )
         throw Error("OAUTH_STATE");
-      const form = request.body as Form;
-      if (!(form instanceof URLSearchParams)) throw Error("APPLE_AUTH_FAILED");
-      if (form.getAll("state").length !== 1 || form.get("state") !== transaction.state)
+      const body = request.body as Form;
+      if (!(body instanceof URLSearchParams)) throw Error("APPLE_AUTH_FAILED");
+      if (body.getAll("state").length !== 1 || body.get("state") !== transaction.state)
         throw Error("OAUTH_STATE");
-      const idToken = form.get("id_token");
-      const error = form.get("error");
-      if (error || !idToken || idToken.length > 16_000) throw Error("APPLE_AUTH_FAILED");
+      const idToken = body.get("id_token");
+      if (body.get("error") || !idToken || idToken.length > 16_000)
+        throw Error("APPLE_AUTH_FAILED");
       // Apple sends user details only on first authorization; parse defensively.
       let email: string | null = null;
-      const user = form.get("user");
+      const user = body.get("user");
       if (user) {
         if (user.length > 4_000) throw Error("APPLE_AUTH_FAILED");
         const parsed = JSON.parse(user) as { email?: unknown };
         email = typeof parsed.email === "string" ? parsed.email : null;
       }
       const profile = await options.apple.verifyIdToken(idToken, transaction);
-      const subject = profile.subject;
       if (transaction.ownerId) {
         const token = readCookie(request, SESSION_COOKIE);
         const current = token ? options.identity.resolveSession(token) : null;
         if (
           !current ||
           current.owner_id !== transaction.ownerId ||
-          !options.store.linkApple(current.owner_id, subject)
+          !options.store.linkApple(current.owner_id, profile.subject)
         )
           throw Error("ACCOUNT_LINK_FAILED");
         return redirect(reply, "/auth/account?linked=1", cookie(OAUTH_COOKIE, "", 0));
       }
-      const ownerId = options.store.authenticateApple(email ?? profile.email, subject);
+      const ownerId = options.store.authenticateApple(email ?? profile.email, profile.subject);
       if (!ownerId) throw Error("ACCOUNT_CONFLICT");
       return redirect(reply, "/", [cookie(OAUTH_COOKIE, "", 0), session(ownerId)]);
     } catch {
@@ -687,7 +687,7 @@ export function registerRegistrationRoutes(
       ${options.google && !methods.google ? '<a href="/auth/google/link">Привязать Google</a>' : ""}
       ${options.microsoft && !externalMethods.microsoft ? '<a href="/auth/microsoft/link">Привязать Microsoft</a>' : ""}
       ${options.telegram && !externalMethods.telegram ? "<p>Привязка Telegram доступна через кнопку входа Telegram.</p>" : ""}
-      ${options.apple && !methods.apple ? '<a href="/auth/apple/link">Привязать Apple</a>' : ""}
+      ${options.apple && !options.store.hasAppleMethod(current.owner_id) ? '<a href="/auth/apple/link">Привязать Apple</a>' : ""}
       ${!methods.email ? '<form action="/auth/account/email" method="post"><label for="new-password">Добавить вход по email</label><input id="new-password" name="password" type="password" minlength="12" maxlength="512" required><button type="submit">Сохранить пароль</button></form>' : ""}
       ${methods.email ? '<form action="/auth/account/password" method="post"><h2>Сменить пароль</h2><label for="current-password">Текущий пароль</label><input id="current-password" name="current" type="password" autocomplete="current-password" required><label for="changed-password">Новый пароль</label><input id="changed-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><button type="submit">Сменить пароль и завершить старые сеансы</button></form>' : ""}
       ${methods.email && options.sendEmailChange ? '<form action="/auth/account/email-change/request" method="post"><h2>Сменить email</h2><label for="new-email">Новый email</label><input id="new-email" name="email" type="email" autocomplete="email" maxlength="254" required><label for="email-change-password">Текущий пароль</label><input id="email-change-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отправить подтверждение</button></form>' : ""}
@@ -967,4 +967,3 @@ export function registerRegistrationRoutes(
       .send();
   });
 }
-
