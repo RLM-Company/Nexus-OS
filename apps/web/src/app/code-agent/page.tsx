@@ -12,6 +12,7 @@ import { CodeCheckEvidence, hasVerifiedCodeCheck } from "./check-evidence";
 import { VoiceComposer } from "../voice/voice-composer";
 import { FormaWorkbench } from "../forma/forma-workbench";
 import { TaskRuntimeInterval } from "../task-runtime-interval";
+import { GithubRunMonitor } from "./github-run-monitor";
 import { TerminalOutput } from "../ui/terminal-output";
 import { CodePatchEditor } from "./patch-editor";
 import { codePatchMessages, type CodePatchPreview } from "./patch-client";
@@ -1159,6 +1160,7 @@ export default function CodeAgentPage() {
               <WorkspaceIcon name="files" />
               Изменения и проверки
             </div>
+            {connection?.configured && <GithubRunMonitor key={connection.repository} />}
             {!run && (
               <div className={styles.emptyWorkspace}>
                 <WorkspaceIcon name="code" />
