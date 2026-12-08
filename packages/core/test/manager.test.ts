@@ -92,6 +92,23 @@ describe("ManagerService", () => {
     expect(system).toContain("ключи");
   });
 
+  it("requires critical judgment and honest status claims in the default contract", () => {
+    const manager = new ManagerService({
+      preferredProvider: "mock",
+      preferredModelAlias: "manager",
+      fallbackAllowed: false
+    });
+    const system = manager.buildRequest({
+      projectId: "project-1",
+      runId: "honesty-1",
+      messages: [message({})]
+    }).messages[0]?.content;
+    expect(system).toContain("Оценивай предложение по последствиям");
+    expect(system).toContain("Не выдумывай сроки");
+    expect(system).toContain("откажи прямо");
+    expect(system).toContain("выбор остаётся за владельцем");
+  });
+
   it("rejects invalid direct model options without exposing values", () => {
     expect(
       () =>
