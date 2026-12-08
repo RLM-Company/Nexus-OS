@@ -193,20 +193,16 @@ export function buildAgentContext(
   const mandatory = sorted.filter((item) => item.priority || item.kind === "constraint");
   const optional = sorted.filter((item) => !mandatory.includes(item));
   const selected = [...mandatory];
-  let bytes = utf8.encode(JSON.stringify({ items: selected })).length;
   let omitted = 0;
   for (const item of optional) {
     const candidateBytes = utf8.encode(JSON.stringify({ items: [...selected, item] })).length;
-    if (candidateBytes <= request.max_bytes) {
-      selected.push(item);
-      bytes = candidateBytes;
-    } else omitted++;
+    if (candidateBytes <= request.max_bytes) selected.push(item);
+    else omitted++;
   }
   // A mandatory item that cannot fit is not silently dropped: the caller must
   // enlarge the budget, never weaken the requirement.
-  const finalBytes = utf8.encode(JSON.stringify({ items: selected })).length;
-  if (finalBytes > request.max_bytes) throw new AgentContextError("REQUIREMENT_LOST");
-  bytes = finalBytes;
+  const bytes = utf8.encode(JSON.stringify({ items: selected })).length;
+  if (bytes > request.max_bytes) throw new AgentContextError("REQUIREMENT_LOST");
 
   const evidence: ContextMemoryEvidence[] = selected.map((item) => ({
     reference: item.id,
