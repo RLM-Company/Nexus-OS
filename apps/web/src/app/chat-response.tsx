@@ -8,6 +8,7 @@ import { LoadingDots } from "./ui/feedback";
 import styles from "./chat-code.module.css";
 import { CodeText } from "./ui/code-text";
 import { FormaWorkbench } from "./forma/forma-workbench";
+import { VisualResponse } from "./visual-response";
 
 export function downloadText(content: string, name: string, mimeType = "text/plain;charset=utf-8") {
   downloadBlob(new Blob([content], { type: mimeType }), name);
@@ -82,6 +83,7 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
   const language = Array.isArray(classes)
     ? classes.find((item: unknown) => typeof item === "string" && item.startsWith("language-"))
     : undefined;
+  if (language === "language-kosmora-view") return <VisualResponse raw={content} />;
   const name = language?.slice(9).replace(/[^a-z0-9]/gi, "") || "txt";
   const diff = name === "diff" || name === "patch";
   const lines = content.replace(/\n$/, "").split("\n");
