@@ -47,7 +47,9 @@ it("ranks relevant candidates without treating host diversity as factual confirm
 it("uses optional search filters without removing the hard upper bound", async () => {
   const urls: URL[] = [];
   const search = new WebSearch("http://search:8080", (input) => {
-    urls.push(new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url));
+    urls.push(
+      new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
+    );
     return Promise.resolve(
       new Response(
         JSON.stringify({
