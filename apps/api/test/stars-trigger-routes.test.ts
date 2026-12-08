@@ -37,7 +37,7 @@ beforeEach(async () => {
           handoff: null
         }
       ]
-    } as never,
+    },
     owner,
     0
   );
