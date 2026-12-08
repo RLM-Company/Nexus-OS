@@ -8,6 +8,12 @@ export interface SearchResult {
   url: string;
   snippet: string;
 }
+export interface WebSearchOptions {
+  limit?: number;
+  language?: string;
+  timeRange?: "day" | "month" | "year";
+}
+
 export class WebSearch {
   readonly #origin: string;
   readonly #fetch: typeof fetch;
@@ -23,10 +29,18 @@ export class WebSearch {
   async search(
     query: string,
     signal?: AbortSignal,
-    engine?: "duckduckgo"
+    engine?: "duckduckgo",
+    options: WebSearchOptions = {}
   ): Promise<{ query: string; searched_at: string; items: SearchResult[]; result_count?: number }> {
     if (!this.configured || !query.trim() || query.length > 240)
       throw new Error("Search unavailable");
+    const limit = options.limit ?? 5;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20)
+      throw Error("Invalid search limit");
+    if (options.language && !/^[a-z]{2}(?:-[A-Z]{2})?$/.test(options.language))
+      throw Error("Invalid search language");
+    if (options.timeRange && !["day", "month", "year"].includes(options.timeRange))
+      throw Error("Invalid search time range");
     const params = new URLSearchParams({
       q: query.trim(),
       format: "json",
@@ -34,6 +48,8 @@ export class WebSearch {
       safesearch: "1"
     });
     if (engine) params.set("engines", engine);
+    if (options.language) params.set("language", options.language);
+    if (options.timeRange) params.set("time_range", options.timeRange);
     const response = await this.#fetch(`${this.#origin}/search?${params}`, {
       redirect: "error",
       signal: signal
@@ -103,7 +119,7 @@ export class WebSearch {
           title: clean(item.title, 180),
           snippet: clean(typeof item.content === "string" ? item.content : "", 700)
         });
-        if (items.length >= 5) break;
+        if (items.length >= limit) break;
       } catch {
         /* Ignore malformed links from the external engine. */
       }
@@ -118,14 +134,19 @@ export class WebSearch {
 }
 export function registerWebSearchRoutes(app: FastifyInstance, search: WebSearch) {
   app.get("/api/v1/web-search/status", () => ({ configured: search.configured }));
-  app.post<{ Body: { q: string; engine?: "duckduckgo" } }>(
+  app.post<{ Body: { q: string; engine?: "duckduckgo" } & WebSearchOptions }>(
     "/api/v1/web-search",
     {
       schema: {
         body: Type.Object(
           {
             q: Type.String({ minLength: 1, maxLength: 240 }),
-            engine: Type.Optional(Type.Literal("duckduckgo"))
+            engine: Type.Optional(Type.Literal("duckduckgo")),
+            limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
+            language: Type.Optional(Type.String({ pattern: "^[a-z]{2}(-[A-Z]{2})?$" })),
+            timeRange: Type.Optional(
+              Type.Union([Type.Literal("day"), Type.Literal("month"), Type.Literal("year")])
+            )
           },
           { additionalProperties: false }
         )
@@ -136,7 +157,8 @@ export function registerWebSearchRoutes(app: FastifyInstance, search: WebSearch)
         const { query, searched_at, items } = await search.search(
           request.body.q,
           undefined,
-          request.body.engine
+          request.body.engine,
+          request.body
         );
         return { query, searched_at, items };
       } catch {
