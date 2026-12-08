@@ -49,6 +49,21 @@ describe("declarative visual replies", () => {
     expect(parse(table)).toEqual(table);
   });
 
+  it("checks graph references, pie data and local forms", () => {
+    const graph = {
+      type: "graph",
+      title: "Graph",
+      nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+      edges: [{ from: "a", to: "b" }]
+    };
+    expect(parse(graph)).toEqual(graph);
+    expect(parse({ ...graph, edges: [{ from: "a", to: "missing" }] })).toBeNull();
+    expect(parse({ ...chart, kind: "pie" })).toBeNull();
+    expect(parse({ ...chart, kind: "pie", series: [{ label: "V", values: [1, 2] }] })).not.toBeNull();
+    expect(parse({ type: "form", title: "Form", fields: [{ label: "Pick", options: ["A", "B"] }] })).not.toBeNull();
+    expect(parse({ type: "form", title: "Form", fields: [{ label: "Pick", options: ["A", "A"] }] })).toBeNull();
+  });
+
   it("computes only declared operations, handles zero and rejects invalid input", () => {
     const view = parse(calculator);
     if (!view || view.type !== "calculator") throw Error("Invalid test fixture");
