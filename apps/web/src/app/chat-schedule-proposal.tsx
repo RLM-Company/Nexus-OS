@@ -91,6 +91,8 @@ function ScheduleConfirmation({
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<{ id: string; due_at: string } | null>(null);
   const [notice, setNotice] = useState("");
+  const [manualAccepted, setManualAccepted] = useState(false);
+  const manualKey = useRef<string | null>(null);
   const request = useRef<{ key: string; body: string } | null>(null);
   const submit = async () => {
     if (busy || receipt || !text.trim() || (proposal.kind === "chat" && !chatId)) return;
@@ -131,6 +133,30 @@ function ScheduleConfirmation({
       setReceipt((await result.json()) as { id: string; due_at: string });
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Расписание не подтверждено.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const runNow = async () => {
+    if (!receipt || busy || manualAccepted) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      manualKey.current ??= crypto.randomUUID();
+      const result = await fetch(
+        `/api/v1/scheduled-dispatches/${encodeURIComponent(receipt.id)}/run-now`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ client_request_id: manualKey.current }),
+          signal: AbortSignal.timeout(20000)
+        }
+      );
+      if (!result.ok) throw Error("Сервер не принял запуск (HTTP " + result.status + ").");
+      setManualAccepted(true);
+      setNotice("Внеплановый запуск в очереди. Исходное расписание сохранено.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Запуск не подтверждён.");
     } finally {
       setBusy(false);
     }
@@ -201,8 +227,13 @@ function ScheduleConfirmation({
           {request.current ? "Повторить подтверждение" : "Подтвердить расписание"}
         </button>
       )}
+      {receipt && (
+        <button type="button" disabled={busy || manualAccepted} onClick={() => void runNow()}>
+          {manualAccepted ? "Запуск принят" : "Запустить сейчас"}
+        </button>
+      )}
       {notice && <p role="status">{notice}</p>}
-      <a href="/personal-settings#scheduled-dispatches">Открыть задачи</a>
+      <a href="/personal-settings#scheduled-dispatches">Открыть задачи и статусы</a>
     </div>
   );
 }

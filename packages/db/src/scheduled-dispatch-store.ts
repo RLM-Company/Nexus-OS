@@ -25,6 +25,7 @@ export type ScheduledDispatch = {
     github_head_sha?: string;
     email_notify?: boolean;
     initial_due_at?: string;
+    manual_parent_id?: string;
   };
   status: DispatchStatus;
   created_at: string;
@@ -167,6 +168,75 @@ export class ScheduledDispatchStore {
     return this.get(id, input.ownerId)!;
   }
 
+  /** Explicit one-off request, with a durable receipt and unchanged original cadence. */
+  queueRunNow(id: string, ownerId: string, requestId: string): ScheduledDispatch {
+    if (!requestId || requestId.length > 128) throw new ScheduledDispatchError("INVALID_INPUT");
+    if (!this.automaticWritable(ownerId)) throw new ScheduledDispatchError("FORBIDDEN");
+    const clientRequestId = "manual:" + createHash("sha256")
+      .update(JSON.stringify([id, requestId]))
+      .digest("hex");
+    this.sql.exec("BEGIN IMMEDIATE");
+    try {
+      const source = this.get(id, ownerId);
+      if (!source) throw new ScheduledDispatchError("NOT_FOUND");
+      const prior = this.sql
+        .prepare("SELECT * FROM scheduled_dispatches WHERE owner_id=? AND client_request_id=?")
+        .get(ownerId, clientRequestId) as Row | undefined;
+      if (prior) {
+        const child = decode(prior);
+        if (child.payload.manual_parent_id !== id) throw new ScheduledDispatchError("CONFLICT");
+        this.sql.exec("COMMIT");
+        return child;
+      }
+      const now = this.now();
+      if (
+        source.kind !== "message" ||
+        !source.payload.automatic ||
+        source.payload.manual_parent_id ||
+        source.payload.github_run_id !== undefined ||
+        source.status !== "scheduled" ||
+        source.due_at <= now ||
+        (source.payload.until_at && source.payload.until_at < now)
+      )
+        throw new ScheduledDispatchError("CONFLICT");
+      const active = this.sql.prepare(
+        `SELECT 1 FROM scheduled_dispatches d
+        WHERE d.owner_id=? AND (d.id=? OR json_extract(d.payload_json,'$.manual_parent_id')=?)
+        AND ((d.id<>? AND d.status IN ('scheduled','ready'))
+          OR EXISTS (SELECT 1 FROM scheduled_task_occurrences o
+            LEFT JOIN general_chat_runs r ON r.id=o.run_id
+            WHERE o.schedule_id=d.id AND o.owner_id=d.owner_id
+            AND (o.state='pending' OR r.status IN ('queued','running'))))
+        LIMIT 1`
+      ).get(ownerId, id, id, id);
+      if (active) throw new ScheduledDispatchError("CONFLICT");
+      const child = this.create({
+        ownerId,
+        clientRequestId,
+        chatId: source.chat_id,
+        projectId: source.project_id,
+        kind: "message",
+        mode: "once",
+        dueAt: now,
+        payload: {
+          text: source.payload.text,
+          automatic: source.payload.automatic,
+          manual_parent_id: id,
+          ...(source.payload.title ? { title: source.payload.title } : {}),
+          ...(source.payload.time_zone ? { time_zone: source.payload.time_zone } : {}),
+          ...(source.payload.until_at ? { until_at: source.payload.until_at } : {}),
+          ...(source.payload.web_search ? { web_search: true } : {}),
+          ...(source.payload.email_notify ? { email_notify: true } : {})
+        }
+      });
+      this.sql.exec("COMMIT");
+      return child;
+    } catch (error) {
+      this.sql.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   get(id: string, ownerId: string): ScheduledDispatch | null {
     const row = this.sql
       .prepare("SELECT * FROM scheduled_dispatches WHERE id=? AND owner_id=?")
@@ -212,8 +282,12 @@ export class ScheduledDispatchStore {
         AND (json_extract(d.payload_json,'$.github_run_id') IS NOT NULL)=?
         AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=d.owner_id AND l.state<>'active')
         AND NOT EXISTS (SELECT 1 FROM work_owner_fences f WHERE f.owner_id=d.owner_id AND f.fenced=1)
-        AND NOT EXISTS (SELECT 1 FROM scheduled_task_occurrences o JOIN general_chat_runs r ON r.id=o.run_id
-          WHERE o.schedule_id=d.id AND r.status IN ('queued','running'))
+        AND NOT EXISTS (SELECT 1 FROM scheduled_task_occurrences o
+          JOIN general_chat_runs r ON r.id=o.run_id
+          JOIN scheduled_dispatches sibling ON sibling.id=o.schedule_id AND sibling.owner_id=d.owner_id
+          WHERE o.owner_id=d.owner_id AND r.status IN ('queued','running')
+          AND COALESCE(json_extract(sibling.payload_json,'$.manual_parent_id'),sibling.id)
+            = COALESCE(json_extract(d.payload_json,'$.manual_parent_id'),d.id))
       ORDER BY d.due_at,d.id LIMIT 50`
         )
         .all(nowIso, Number(github)) as Row[]
@@ -302,6 +376,18 @@ export class ScheduledDispatchStore {
         current.due_at > now ||
         !this.automaticWritable(item.owner_id)
       ) {
+        this.sql.exec("COMMIT");
+        return null;
+      }
+      const group = current.payload.manual_parent_id ?? current.id;
+      const runningSibling = this.sql.prepare(
+        `SELECT 1 FROM scheduled_task_occurrences o
+        JOIN general_chat_runs r ON r.id=o.run_id
+        JOIN scheduled_dispatches sibling ON sibling.id=o.schedule_id AND sibling.owner_id=o.owner_id
+        WHERE o.owner_id=? AND sibling.id<>? AND r.status IN ('queued','running')
+        AND COALESCE(json_extract(sibling.payload_json,'$.manual_parent_id'),sibling.id)=?`
+      ).get(item.owner_id, item.id, group);
+      if (runningSibling) {
         this.sql.exec("COMMIT");
         return null;
       }

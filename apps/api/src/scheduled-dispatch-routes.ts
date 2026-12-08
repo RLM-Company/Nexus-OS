@@ -142,7 +142,10 @@ export function registerScheduledDispatchRoutes(options: {
   );
 
   typed.get("/api/v1/scheduled-dispatches", (request) => ({
-    occurrences: options.store.occurrences(owner(request)),
+    occurrences: options.store.occurrences(owner(request)).map((entry) => ({
+      ...entry,
+      run_status: entry.run_id ? options.chats.getRun(entry.run_id, owner(request))?.status ?? null : null
+    })),
     items: options.store.list(owner(request)).map((item) => {
       if (item.kind !== "team_task" || item.status !== "dispatched") return item;
       const missionId = scheduledStarsMissionId(item);
@@ -151,6 +154,36 @@ export function registerScheduledDispatchRoutes(options: {
         : item;
     })
   }));
+
+  typed.post(
+    "/api/v1/scheduled-dispatches/:id/run-now",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({ id }, { additionalProperties: false }),
+        body: Type.Object(
+          { client_request_id: Type.String({ minLength: 1, maxLength: 128 }) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      try {
+        const child = options.store.queueRunNow(
+          request.params.id,
+          owner(request),
+          request.body.client_request_id
+        );
+        return reply.code(202).send(child);
+      } catch (error) {
+        if (error instanceof ScheduledDispatchError)
+          return reply
+            .code(error.code === "NOT_FOUND" ? 404 : error.code === "FORBIDDEN" ? 403 : 409)
+            .send(errorBody(error.code, "Внеплановый запуск недоступен."));
+        throw error;
+      }
+    }
+  );
 
   typed.post(
     "/api/v1/scheduled-dispatches/tick",
