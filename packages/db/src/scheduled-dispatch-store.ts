@@ -202,7 +202,8 @@ export class ScheduledDispatchStore {
   finishAutomatic(item: ScheduledDispatch, occurrence: ScheduledTaskOccurrence, state: "dispatched" | "reminded" | "failed", next: string | null, now: string, runId: string | null = null, errorCode: string | null = null): boolean {
     this.sql.exec("BEGIN IMMEDIATE");
     try {
-      if (!this.automaticWritable(item.owner_id)) {
+      const current = this.get(item.id, item.owner_id);
+      if (!this.automaticWritable(item.owner_id) || current?.status !== "ready" || current.due_at !== item.due_at) {
         this.sql.exec("COMMIT");
         return false;
       }

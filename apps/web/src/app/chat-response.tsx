@@ -247,6 +247,7 @@ export function ChatResponse({
           <MessageTime value={createdAt} />
         </div>
       )}
+      {!complete && !streaming && <MessageTime value={createdAt} />}
       {complete && onFollowUp && (
         <div className="response-followups" aria-label="Продолжить разговор">
           <button

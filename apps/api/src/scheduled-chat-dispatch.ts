@@ -49,7 +49,8 @@ export function dispatchScheduledChat(
     return schedules.finishAutomatic(item, occurrence, "reminded", next, now);
   if (!item.chat_id || !chats.getChat(item.chat_id, item.owner_id))
     return schedules.finishAutomatic(item, occurrence, "failed", null, now, null, "CHAT_NOT_FOUND");
-  if (stopped() || !schedules.automaticWritable(item.owner_id)) return false;
+  const current = schedules.get(item.id, item.owner_id);
+  if (stopped() || !schedules.automaticWritable(item.owner_id) || current?.status !== "ready" || current.due_at !== item.due_at) return false;
   try {
     const accepted = chats.createMessage(
       item.chat_id,

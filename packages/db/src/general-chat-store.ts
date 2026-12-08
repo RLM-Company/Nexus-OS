@@ -825,13 +825,14 @@ export class GeneralChatStore {
     const messages = this.#sqlite
       .prepare(
         `SELECT ${MESSAGE_COLUMNS} FROM general_chat_messages
-         WHERE chat_id = ? AND COALESCE((SELECT u.rowid FROM general_chat_messages u
+         WHERE chat_id = ? AND (role<>'assistant' OR run_id IS NULL OR run_id<>?)
+           AND COALESCE((SELECT u.rowid FROM general_chat_messages u
            WHERE u.run_id=general_chat_messages.run_id AND u.role='user' LIMIT 1), rowid) <= (
            SELECT rowid FROM general_chat_messages WHERE run_id = ? AND role = 'user' LIMIT 1
          ) ORDER BY COALESCE((SELECT u.rowid FROM general_chat_messages u
            WHERE u.run_id=general_chat_messages.run_id AND u.role='user' LIMIT 1), rowid), rowid ASC`
       )
-      .all(run.chat_id, runId)
+      .all(run.chat_id, runId, runId)
       .map((row) => asMessage(row as SqlRow));
     return this.workspace.applyContext(run.chat_id, ownerId, messages);
   }

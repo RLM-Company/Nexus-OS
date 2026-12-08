@@ -1406,6 +1406,20 @@ export default function Home() {
     return () => window.clearInterval(timer);
   }, [activeLocalChatId, activeProject, loadGeneralChatView, runPhase]);
 
+  useEffect(() => {
+    if (activeProject || !activeLocalChatId || sending || loading || !initialRouteReady) return;
+    let pending = false;
+    const chat = activeLocalChatId;
+    const timer = window.setInterval(() => {
+      if (pending || submitPendingRef.current || document.visibilityState !== "visible") return;
+      pending = true;
+      void loadGeneralChatView(chat)
+        .catch(() => undefined)
+        .finally(() => { pending = false; });
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [activeProject, activeLocalChatId, sending, loading, initialRouteReady, loadGeneralChatView]);
+
   const openProject = useCallback(
     async (
       projectId: string,
@@ -3572,7 +3586,7 @@ export default function Home() {
                   area.scrollHeight - area.scrollTop - area.clientHeight < 64;
               }}
             >
-              {localChatMessages.map((message) => (
+              {localChatMessages.filter((message) => !queuedChatMessages.includes(message)).map((message) => (
                 <article
                   key={message.id}
                   id={`chat-message-${message.id}`}
