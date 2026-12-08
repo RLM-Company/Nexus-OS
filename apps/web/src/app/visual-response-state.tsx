@@ -12,7 +12,11 @@ export const VisualBlockContext = createContext<{
   onFollowUp?: ((prompt: string) => void) | undefined;
 }>({});
 
-export function visualStorageKey(messageId: string | undefined, offset: number | undefined, raw: string) {
+export function visualStorageKey(
+  messageId: string | undefined,
+  offset: number | undefined,
+  raw: string
+) {
   if (!messageId || offset === undefined) return undefined;
   // This is a revision key, not an authorization or cryptographic boundary.
   let hash = 2166136261;
@@ -32,10 +36,7 @@ function subscribe(notify: () => void) {
 const serverSnapshot = () => null;
 
 /** Save only on an explicit click. No text from chat or other accounts is stored. */
-export function useVisualState<T>(
-  initial: () => T,
-  validate: (value: unknown) => value is T
-) {
+export function useVisualState<T>(initial: () => T, validate: (value: unknown) => value is T) {
   const { storageKey, onFollowUp } = useContext(VisualBlockContext);
   const [override, setOverride] = useState<T | null>(null);
   const [notice, setNotice] = useState("");

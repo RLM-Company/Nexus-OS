@@ -5,7 +5,12 @@ import { parseVisualView, visualCalculation, type VisualView } from "./visual-re
 import styles from "./visual-response.module.css";
 import { ScienceSimulation } from "./visual-response-advanced";
 import { LiveVisualMap } from "./visual-map";
-import { VisualBlockContext, VisualChatContext, useVisualState, visualStorageKey } from "./visual-response-state";
+import {
+  VisualBlockContext,
+  VisualChatContext,
+  useVisualState,
+  visualStorageKey
+} from "./visual-response-state";
 
 const format = (value: number) =>
   new Intl.NumberFormat("ru-RU", { maximumSignificantDigits: 9 }).format(value);
@@ -214,8 +219,16 @@ function ChartView({ view }: { view: Extract<VisualView, { type: "chart" }> }) {
 function Calculator({ view }: { view: Extract<VisualView, { type: "calculator" }> }) {
   const state = useVisualState<number[]>(
     () => view.inputs.map((input) => input.value),
-    (value): value is number[] => Array.isArray(value) && value.length === view.inputs.length &&
-      value.every((item, i) => typeof item === "number" && Number.isFinite(item) && item >= view.inputs[i]!.min && item <= view.inputs[i]!.max)
+    (value): value is number[] =>
+      Array.isArray(value) &&
+      value.length === view.inputs.length &&
+      value.every(
+        (item, i) =>
+          typeof item === "number" &&
+          Number.isFinite(item) &&
+          item >= view.inputs[i]!.min &&
+          item <= view.inputs[i]!.max
+      )
   );
   const { value: values, setValue: setValues } = state;
   const result = visualCalculation(view, values);
@@ -255,11 +268,7 @@ function Calculator({ view }: { view: Extract<VisualView, { type: "calculator" }
           {view.factor !== 1 ? ` × ${format(view.factor)}` : ""}
         </small>
       </div>
-      <button
-        type="button"
-        className={styles.reset}
-        onClick={state.reset}
-      >
+      <button type="button" className={styles.reset} onClick={state.reset}>
         Сбросить значения
       </button>
       <SaveControls state={state} />
@@ -270,7 +279,10 @@ function Calculator({ view }: { view: Extract<VisualView, { type: "calculator" }
 function Checklist({ view }: { view: Extract<VisualView, { type: "checklist" }> }) {
   const state = useVisualState<boolean[]>(
     () => view.items.map(() => false),
-    (value): value is boolean[] => Array.isArray(value) && value.length === view.items.length && value.every((item) => typeof item === "boolean")
+    (value): value is boolean[] =>
+      Array.isArray(value) &&
+      value.length === view.items.length &&
+      value.every((item) => typeof item === "boolean")
   );
   const { value: checked, setValue: setChecked } = state;
   return (
@@ -293,11 +305,7 @@ function Checklist({ view }: { view: Extract<VisualView, { type: "checklist" }> 
           </label>
         ))}
       </div>
-      <button
-        type="button"
-        className={styles.reset}
-        onClick={state.reset}
-      >
+      <button type="button" className={styles.reset} onClick={state.reset}>
         Сбросить отметки
       </button>
       <SaveControls state={state} />
@@ -395,8 +403,12 @@ function Graph({ view }: { view: Extract<VisualView, { type: "graph" }> }) {
 function ChoiceForm({ view }: { view: Extract<VisualView, { type: "form" }> }) {
   const state = useVisualState<number[]>(
     () => view.fields.map(() => -1),
-    (value): value is number[] => Array.isArray(value) && value.length === view.fields.length &&
-      value.every((item, i) => Number.isInteger(item) && item >= -1 && item < view.fields[i]!.options.length)
+    (value): value is number[] =>
+      Array.isArray(value) &&
+      value.length === view.fields.length &&
+      value.every(
+        (item, i) => Number.isInteger(item) && item >= -1 && item < view.fields[i]!.options.length
+      )
   );
   const { value: values, setValue: setValues } = state;
   const [submitted, setSubmitted] = useState(false);
@@ -441,23 +453,52 @@ function ChoiceForm({ view }: { view: Extract<VisualView, { type: "form" }> }) {
           />
           <small>Данные остаются в этом блоке и никуда не отправлены.</small>
           {state.onFollowUp && (
-            <button type="button" className={styles.reset} onClick={() => state.onFollowUp?.(
-              "Мой выбор в форме «" + view.title + "»:\n" +
-              view.fields.map((field, i) => field.label + ": " + (field.options[values[i]!] ?? "—")).join("\n")
-            )}>Вставить выбор в поле сообщения</button>
+            <button
+              type="button"
+              className={styles.reset}
+              onClick={() =>
+                state.onFollowUp?.(
+                  "Мой выбор в форме «" +
+                    view.title +
+                    "»:\n" +
+                    view.fields
+                      .map((field, i) => field.label + ": " + (field.options[values[i]!] ?? "—"))
+                      .join("\n")
+                )
+              }
+            >
+              Вставить выбор в поле сообщения
+            </button>
           )}
         </div>
       )}
-      <button type="button" className={styles.reset} onClick={() => { state.reset(); setSubmitted(false); }}>Сбросить выбор</button>
+      <button
+        type="button"
+        className={styles.reset}
+        onClick={() => {
+          state.reset();
+          setSubmitted(false);
+        }}
+      >
+        Сбросить выбор
+      </button>
       <SaveControls state={state} />
     </form>
   );
 }
 
-function SaveControls({ state }: { state: { canSave: boolean; save: () => void; notice: string } }) {
+function SaveControls({
+  state
+}: {
+  state: { canSave: boolean; save: () => void; notice: string };
+}) {
   return (
     <>
-      {state.canSave && <button type="button" className={styles.reset} onClick={state.save}>Сохранить на этом устройстве</button>}
+      {state.canSave && (
+        <button type="button" className={styles.reset} onClick={state.save}>
+          Сохранить на этом устройстве
+        </button>
+      )}
       {state.notice && <small role="status">{state.notice}</small>}
     </>
   );
@@ -468,7 +509,13 @@ function Dashboard({ view }: { view: Extract<VisualView, { type: "dashboard" }> 
   return (
     <div className={styles.dashboard}>
       {view.blocks.map((block, i) => (
-        <VisualBlockContext.Provider key={i} value={{ ...parent, storageKey: parent.storageKey ? parent.storageKey + ":" + i : undefined }}>
+        <VisualBlockContext.Provider
+          key={i}
+          value={{
+            ...parent,
+            storageKey: parent.storageKey ? parent.storageKey + ":" + i : undefined
+          }}
+        >
           <section className={styles.subpanel} aria-label={block.title}>
             <h4>{block.title}</h4>
             <ViewBody view={block} />
@@ -542,10 +589,12 @@ export function VisualResponse({ raw, offset }: { raw: string; offset?: number |
   return (
     <section className={styles.panel} aria-label={view.title}>
       <h3 className={styles.heading}>{view.title}</h3>
-      <VisualBlockContext.Provider value={{
-        storageKey: visualStorageKey(chat.messageId, offset, raw),
-        onFollowUp: chat.onFollowUp
-      }}>
+      <VisualBlockContext.Provider
+        value={{
+          storageKey: visualStorageKey(chat.messageId, offset, raw),
+          onFollowUp: chat.onFollowUp
+        }}
+      >
         <ViewBody key={raw} view={view} />
       </VisualBlockContext.Provider>
     </section>

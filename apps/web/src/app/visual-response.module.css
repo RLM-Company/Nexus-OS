@@ -270,7 +270,9 @@
   cursor: grab;
   isolation: isolate;
 }
-.mapViewport:active { cursor: grabbing; }
+.mapViewport:active {
+  cursor: grabbing;
+}
 .panel .mapTile {
   position: absolute;
   max-width: none;
@@ -317,4 +319,6 @@
   font-size: 10px;
   z-index: 2;
 }
-.mapAttribution a { color: inherit; }
+.mapAttribution a {
+  color: inherit;
+}

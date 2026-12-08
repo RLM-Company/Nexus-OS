@@ -45,11 +45,13 @@ export type VisualLeaf =
       unit?: string;
     };
 
-export type VisualView = VisualLeaf | {
-  type: "dashboard";
-  title: string;
-  blocks: VisualLeaf[];
-};
+export type VisualView =
+  | VisualLeaf
+  | {
+      type: "dashboard";
+      title: string;
+      blocks: VisualLeaf[];
+    };
 
 type Dict = Record<string, unknown>;
 const object = (value: unknown): value is Dict =>
@@ -221,24 +223,49 @@ export function parseVisualView(raw: string, allowDashboard = true): VisualView 
     case "map":
       if (
         keys(v, ["type", "title", "points", "connect"]) &&
-        list(v.points, 1, 25, (item): item is { label: string; latitude: number; longitude: number } =>
-          object(item) && keys(item, ["label", "latitude", "longitude"]) &&
-          str(item.label, 120) && num(item.latitude) && Math.abs(item.latitude) <= 90 &&
-          num(item.longitude) && Math.abs(item.longitude) <= 180
+        list(
+          v.points,
+          1,
+          25,
+          (item): item is { label: string; latitude: number; longitude: number } =>
+            object(item) &&
+            keys(item, ["label", "latitude", "longitude"]) &&
+            str(item.label, 120) &&
+            num(item.latitude) &&
+            Math.abs(item.latitude) <= 90 &&
+            num(item.longitude) &&
+            Math.abs(item.longitude) <= 180
         ) &&
         (v.connect === undefined || typeof v.connect === "boolean")
-      ) return { type: v.type, title, points: v.points, ...(v.connect === undefined ? {} : { connect: v.connect }) };
+      )
+        return {
+          type: v.type,
+          title,
+          points: v.points,
+          ...(v.connect === undefined ? {} : { connect: v.connect })
+        };
       break;
     case "simulation":
-      if (keys(v, ["type", "title", "preset"]) &&
-          (v.preset === "wave" || v.preset === "pendulum" || v.preset === "spring"))
+      if (
+        keys(v, ["type", "title", "preset"]) &&
+        (v.preset === "wave" || v.preset === "pendulum" || v.preset === "spring")
+      )
         return { type: v.type, title, preset: v.preset };
       break;
     case "dashboard":
-      if (allowDashboard && keys(v, ["type", "title", "blocks"]) &&
-          Array.isArray(v.blocks) && v.blocks.length >= 1 && v.blocks.length <= 6) {
-        const blocks = v.blocks.map((block: unknown) => parseVisualView(JSON.stringify(block), false));
-        if (blocks.every((block): block is VisualLeaf => block !== null && block.type !== "dashboard"))
+      if (
+        allowDashboard &&
+        keys(v, ["type", "title", "blocks"]) &&
+        Array.isArray(v.blocks) &&
+        v.blocks.length >= 1 &&
+        v.blocks.length <= 6
+      ) {
+        const blocks = v.blocks.map((block: unknown) =>
+          parseVisualView(JSON.stringify(block), false)
+        );
+        if (
+          blocks.every((block): block is VisualLeaf => block !== null && block.type !== "dashboard")
+        )
           return { type: v.type, title, blocks };
       }
       break;

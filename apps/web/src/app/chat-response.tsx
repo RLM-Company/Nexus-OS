@@ -84,7 +84,8 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
   const language = Array.isArray(classes)
     ? classes.find((item: unknown) => typeof item === "string" && item.startsWith("language-"))
     : undefined;
-  if (language === "language-kosmora-view") return <VisualResponse raw={content} offset={node?.position?.start.offset} />;
+  if (language === "language-kosmora-view")
+    return <VisualResponse raw={content} offset={node?.position?.start.offset} />;
   const name = language?.slice(9).replace(/[^a-z0-9]/gi, "") || "txt";
   const diff = name === "diff" || name === "patch";
   const lines = content.replace(/\n$/, "").split("\n");
@@ -231,7 +232,12 @@ export function ChatResponse({
     );
   return (
     <div className="chat-response" data-streaming={streaming || undefined}>
-      <VisualChatContext.Provider value={{ messageId: complete ? messageId : undefined, onFollowUp: complete ? onFollowUp : undefined }}>
+      <VisualChatContext.Provider
+        value={{
+          messageId: complete ? messageId : undefined,
+          onFollowUp: complete ? onFollowUp : undefined
+        }}
+      >
         <ResponseMarkdown content={content} />
       </VisualChatContext.Provider>
       {complete && (

@@ -268,9 +268,12 @@ export function researchSourceReceipts(
     researchEvidence(run).map((item) => [`${item.source_id}:${item.excerpt_id}`, item])
   );
   const byId = new Map(run.sources.map((source, index) => [`S${index + 1}`, source]));
-  const visualClaims = (answer.visuals ?? []).flatMap((chart) => chart.points.map((point) => ({
-    text: point.quote, citations: [{ source_id: point.source_id, excerpt_id: point.excerpt_id }]
-  })));
+  const visualClaims = (answer.visuals ?? []).flatMap((chart) =>
+    chart.points.map((point) => ({
+      text: point.quote,
+      citations: [{ source_id: point.source_id, excerpt_id: point.excerpt_id }]
+    }))
+  );
   return [...answer.summary, ...answer.disagreements, ...visualClaims].flatMap((claim) =>
     claim.citations.flatMap((citation) => {
       const key = `${citation.source_id}:${citation.excerpt_id}`;
@@ -588,11 +591,24 @@ export function researchMarkdown(run: ResearchRun): string {
   }
   const visuals = parseResearchVisuals(run.answer?.visuals, researchEvidence(run));
   if (visuals.length) {
-    lines.push("", "## Числовые данные из выдержек", "", "Значения и единицы сопоставлены с буквальными цитатами; смысловая сопоставимость и истинность требуют проверки.", "");
+    lines.push(
+      "",
+      "## Числовые данные из выдержек",
+      "",
+      "Значения и единицы сопоставлены с буквальными цитатами; смысловая сопоставимость и истинность требуют проверки.",
+      ""
+    );
     for (const chart of visuals) {
-      lines.push("### " + safeMarkdown(chart.title), "", "| Показатель | Значение | Цитата |", "| --- | ---: | --- |");
+      lines.push(
+        "### " + safeMarkdown(chart.title),
+        "",
+        "| Показатель | Значение | Цитата |",
+        "| --- | ---: | --- |"
+      );
       for (const point of chart.points)
-        lines.push(`| ${safeMarkdown(point.label)} | ${point.value} ${safeMarkdown(chart.unit)} | [${point.source_id}:${point.excerpt_id}](#excerpt-${point.source_id}-${point.excerpt_id}) ${safeMarkdown(point.quote)} |`);
+        lines.push(
+          `| ${safeMarkdown(point.label)} | ${point.value} ${safeMarkdown(chart.unit)} | [${point.source_id}:${point.excerpt_id}](#excerpt-${point.source_id}-${point.excerpt_id}) ${safeMarkdown(point.quote)} |`
+        );
       lines.push("");
     }
   }
@@ -743,15 +759,20 @@ export function researchHtml(run: ResearchRun): string {
     ? `<h2>Синтез модели по прочитанным источникам</h2><ul>${run.answer.summary.map((claim) => claimHtml(claim)).join("")}</ul><h2>Расхождения</h2>${run.answer.disagreements.length ? `<ul>${run.answer.disagreements.map((claim) => claimHtml(claim, true)).join("")}</ul>` : "<p>Не выявлены в полученных выдержках.</p>"}<h2>Недостаточно данных</h2><ul>${run.answer.gaps.map((gap) => `<li>${h(gap)}</li>`).join("")}</ul>${run.answer.follow_up_questions?.length ? `<h2>Вопросы для уточнения</h2><ul>${run.answer.follow_up_questions.map((question) => `<li>${h(question)}</li>`).join("")}</ul>` : ""}`
     : "";
   const visuals = parseResearchVisuals(run.answer?.visuals, researchEvidence(run));
-  const visualHtml = visuals.length ? "<h2>Числовые данные из выдержек</h2><p>Буквальное соответствие цитате не означает независимую проверку истинности или сопоставимости.</p>" + visuals.map((chart) => {
-    const min = Math.min(0, ...chart.points.map((point) => point.value));
-    const max = Math.max(0, ...chart.points.map((point) => point.value));
-    const span = max - min || 1;
-    const x = (n: number) => 110 + (n - min) / span * 340;
-    const height = chart.points.length * 38 + 32;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 ${height}" role="img" aria-label="${h(chart.title)}" style="width:100%;height:auto"><line x1="${x(0)}" x2="${x(0)}" y1="0" y2="${height}" stroke="currentColor" opacity=".3"/>${chart.points.map((point,i) => `<text x="0" y="${i*38+21}" font-size="12">${h(point.label.slice(0,14))}</text><rect x="${Math.min(x(0),x(point.value))}" y="${i*38+5}" width="${Math.abs(x(point.value)-x(0))}" height="22" rx="3" fill="#5379af"/><text x="460" y="${i*38+21}" font-size="12">${point.value}</text>`).join("")}</svg>`;
-    return `<section><h3>${h(chart.title)} (${h(chart.unit)})</h3>${svg}<table><thead><tr><th>Показатель</th><th>Значение</th><th>Выдержка</th></tr></thead><tbody>${chart.points.map((point) => `<tr><td>${h(point.label)}</td><td>${point.value} ${h(chart.unit)}</td><td><a href="#excerpt-${h(point.source_id)}-${h(point.excerpt_id)}">${h(point.source_id)}:${h(point.excerpt_id)}</a> ${h(point.quote)}</td></tr>`).join("")}</tbody></table></section>`;
-  }).join("") : "";
+  const visualHtml = visuals.length
+    ? "<h2>Числовые данные из выдержек</h2><p>Буквальное соответствие цитате не означает независимую проверку истинности или сопоставимости.</p>" +
+      visuals
+        .map((chart) => {
+          const min = Math.min(0, ...chart.points.map((point) => point.value));
+          const max = Math.max(0, ...chart.points.map((point) => point.value));
+          const span = max - min || 1;
+          const x = (n: number) => 110 + ((n - min) / span) * 340;
+          const height = chart.points.length * 38 + 32;
+          const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 ${height}" role="img" aria-label="${h(chart.title)}" style="width:100%;height:auto"><line x1="${x(0)}" x2="${x(0)}" y1="0" y2="${height}" stroke="currentColor" opacity=".3"/>${chart.points.map((point, i) => `<text x="0" y="${i * 38 + 21}" font-size="12">${h(point.label.slice(0, 14))}</text><rect x="${Math.min(x(0), x(point.value))}" y="${i * 38 + 5}" width="${Math.abs(x(point.value) - x(0))}" height="22" rx="3" fill="#5379af"/><text x="460" y="${i * 38 + 21}" font-size="12">${point.value}</text>`).join("")}</svg>`;
+          return `<section><h3>${h(chart.title)} (${h(chart.unit)})</h3>${svg}<table><thead><tr><th>Показатель</th><th>Значение</th><th>Выдержка</th></tr></thead><tbody>${chart.points.map((point) => `<tr><td>${h(point.label)}</td><td>${point.value} ${h(chart.unit)}</td><td><a href="#excerpt-${h(point.source_id)}-${h(point.excerpt_id)}">${h(point.source_id)}:${h(point.excerpt_id)}</a> ${h(point.quote)}</td></tr>`).join("")}</tbody></table></section>`;
+        })
+        .join("")
+    : "";
   const receipts = citedExcerptReceipts(run);
   const receiptsHtml = receipts.length
     ? `<h2>Квитанции источников</h2><ul>${receipts

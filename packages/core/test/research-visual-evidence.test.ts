@@ -17,7 +17,17 @@ it("keeps literal values with exact source links", () => {
   expect(parseResearchVisuals([chart], evidence)).toEqual([chart]);
 });
 it("omits a whole chart if any quote, value, unit, label or citation is unsupported", () => {
-  for (const patch of [{value: 500}, {label: "Гамма"}, {source_id: "S9"}, {quote: "Альфа: 500 рублей"}])
-    expect(parseResearchVisuals([{...chart, points: [{...chart.points[0], ...patch}, chart.points[1]]}], evidence)).toEqual([]);
-  expect(parseResearchVisuals([{...chart, unit: "долларов"}], evidence)).toEqual([]);
+  for (const patch of [
+    { value: 500 },
+    { label: "Гамма" },
+    { source_id: "S9" },
+    { quote: "Альфа: 500 рублей" }
+  ])
+    expect(
+      parseResearchVisuals(
+        [{ ...chart, points: [{ ...chart.points[0], ...patch }, chart.points[1]] }],
+        evidence
+      )
+    ).toEqual([]);
+  expect(parseResearchVisuals([{ ...chart, unit: "долларов" }], evidence)).toEqual([]);
 });
