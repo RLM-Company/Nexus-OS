@@ -116,6 +116,25 @@ describe("ChatService", () => {
       plain.routing.estimated_input_tokens
     );
   });
+  it("requires critical judgment and honest status claims in the default contract", () => {
+    const chat = new ChatService({
+      preferredProvider: "mock",
+      preferredModelAlias: "manager",
+      fallbackAllowed: false
+    });
+    const system = chat.buildRequest({
+      chatId: "chat-1",
+      runId: "honesty-1",
+      messages: [message("user", "Привет")]
+    }).messages[0]?.content;
+    expect(system).toContain("Оценивай предложение по последствиям");
+    expect(system).toContain("Не спорь ради спора");
+    expect(system).toContain("Не выдумывай сроки");
+    expect(system).toContain("проверено на фикстурах");
+    expect(system).toContain("откажи прямо");
+    expect(system).toContain("Обман, вред людям");
+  });
+
   it("builds an ordinary-chat request without Manager authority", () => {
     const chat = new ChatService({
       preferredProvider: "mock",
