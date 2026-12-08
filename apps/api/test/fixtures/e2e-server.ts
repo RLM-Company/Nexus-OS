@@ -205,14 +205,37 @@ MockProviderAdapter.prototype.stream = async function* (request, signal) {
     return;
   }
   if (prompt?.content === "Покажи тестовые визуальные блоки") {
-    if (!request.messages.some((message) => message.role === "system" && message.content.includes("kosmora-view"))) {
+    if (
+      !request.messages.some(
+        (message) => message.role === "system" && message.content.includes("kosmora-view")
+      )
+    ) {
       throw Error("Visual reply contract missing from chat request");
     }
     const views = [
-      { type: "chart", title: "Тренд", kind: "bar", labels: ["А", "Б"], series: [{ label: "Значение", values: [5, 10] }] },
-      { type: "calculator", title: "Расчёт", inputs: [{ label: "Количество", min: 1, max: 10, step: 1, value: 2 }], operation: "product", factor: 5, resultLabel: "Итог", unit: "₽" },
+      {
+        type: "chart",
+        title: "Тренд",
+        kind: "bar",
+        labels: ["А", "Б"],
+        series: [{ label: "Значение", values: [5, 10] }]
+      },
+      {
+        type: "calculator",
+        title: "Расчёт",
+        inputs: [{ label: "Количество", min: 1, max: 10, step: 1, value: 2 }],
+        operation: "product",
+        factor: 5,
+        resultLabel: "Итог",
+        unit: "₽"
+      },
       { type: "checklist", title: "План", items: ["Первый этап", "Второй этап"] },
-      { type: "table", title: "Безопасный текст", columns: ["Данные"], rows: [["<img src=x onerror=alert(1)>"]] }
+      {
+        type: "table",
+        title: "Безопасный текст",
+        columns: ["Данные"],
+        rows: [["<img src=x onerror=alert(1)>"]]
+      }
     ];
     yield { type: "text.delta", delta: "Демонстрационные данные.\n\n" };
     for (const view of views) {
@@ -220,7 +243,13 @@ MockProviderAdapter.prototype.stream = async function* (request, signal) {
       yield { type: "text.delta", delta: "```kosmora-view\n" + data.slice(0, 15) };
       yield { type: "text.delta", delta: data.slice(15) + "\n```\n\n" };
     }
-    yield { type: "response.completed", provider: this.id, model: this.modelId, finishReason: "stop", usage: { inputTokens: 100, outputTokens: 220 } };
+    yield {
+      type: "response.completed",
+      provider: this.id,
+      model: this.modelId,
+      finishReason: "stop",
+      usage: { inputTokens: 100, outputTokens: 220 }
+    };
     return;
   }
   if (prompt?.content === "Покажи тестовый Markdown") {

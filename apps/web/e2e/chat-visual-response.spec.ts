@@ -26,6 +26,8 @@ test("renders visual replies in chat, recalculates locally and restores the save
   await expect(safe).toContainText("<img src=x onerror=alert(1)>");
   await expect(safe.locator("img, script")).toHaveCount(0);
   await page.reload();
-  await expect(page.locator(".message.assistant").getByRole("img", { name: "Тренд" })).toBeVisible();
+  await expect(
+    page.locator(".message.assistant").getByRole("img", { name: "Тренд" })
+  ).toBeVisible();
   await expect(page.getByRole("region", { name: "Расчёт" }).locator("output")).toHaveText("10 ₽");
 });

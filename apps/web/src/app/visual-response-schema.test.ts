@@ -37,9 +37,7 @@ describe("declarative visual replies", () => {
   });
 
   it("validates table dimensions and keeps untrusted strings as data", () => {
-    expect(
-      parse({ type: "table", title: "T", columns: ["A", "B"], rows: [["A"]] })
-    ).toBeNull();
+    expect(parse({ type: "table", title: "T", columns: ["A", "B"], rows: [["A"]] })).toBeNull();
     const table = {
       type: "table",
       title: "<script>alert(1)</script>",
@@ -53,15 +51,24 @@ describe("declarative visual replies", () => {
     const graph = {
       type: "graph",
       title: "Graph",
-      nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+      nodes: [
+        { id: "a", label: "A" },
+        { id: "b", label: "B" }
+      ],
       edges: [{ from: "a", to: "b" }]
     };
     expect(parse(graph)).toEqual(graph);
     expect(parse({ ...graph, edges: [{ from: "a", to: "missing" }] })).toBeNull();
     expect(parse({ ...chart, kind: "pie" })).toBeNull();
-    expect(parse({ ...chart, kind: "pie", series: [{ label: "V", values: [1, 2] }] })).not.toBeNull();
-    expect(parse({ type: "form", title: "Form", fields: [{ label: "Pick", options: ["A", "B"] }] })).not.toBeNull();
-    expect(parse({ type: "form", title: "Form", fields: [{ label: "Pick", options: ["A", "A"] }] })).toBeNull();
+    expect(
+      parse({ ...chart, kind: "pie", series: [{ label: "V", values: [1, 2] }] })
+    ).not.toBeNull();
+    expect(
+      parse({ type: "form", title: "Form", fields: [{ label: "Pick", options: ["A", "B"] }] })
+    ).not.toBeNull();
+    expect(
+      parse({ type: "form", title: "Form", fields: [{ label: "Pick", options: ["A", "A"] }] })
+    ).toBeNull();
   });
 
   it("computes only declared operations, handles zero and rejects invalid input", () => {
@@ -73,6 +80,8 @@ describe("declarative visual replies", () => {
     expect(visualCalculation(view, [NaN, 2])).toBeNull();
     expect(visualCalculation({ ...view, operation: "percentage", factor: 2 }, [10, 20])).toBe(100);
     expect(parse({ ...calculator, operation: "eval" })).toBeNull();
-    expect(parse({ ...calculator, inputs: [{ label: "X", min: 0, max: 1, step: 0, value: 0 }] })).toBeNull();
+    expect(
+      parse({ ...calculator, inputs: [{ label: "X", min: 0, max: 1, step: 0, value: 0 }] })
+    ).toBeNull();
   });
 });

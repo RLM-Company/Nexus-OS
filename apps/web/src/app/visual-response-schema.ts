@@ -72,19 +72,32 @@ export function parseVisualView(raw: string): VisualView | null {
     case "metrics":
       if (
         keys(v, ["type", "title", "items"]) &&
-        list(v.items, 1, 8, (item): item is { label: string; value: string; detail?: string } =>
-          object(item) && keys(item, ["label", "value", "detail"]) &&
-          str(item.label) && str(item.value, 80) &&
-          (item.detail === undefined || str(item.detail, 300))
+        list(
+          v.items,
+          1,
+          8,
+          (item): item is { label: string; value: string; detail?: string } =>
+            object(item) &&
+            keys(item, ["label", "value", "detail"]) &&
+            str(item.label) &&
+            str(item.value, 80) &&
+            (item.detail === undefined || str(item.detail, 300))
         )
-      ) return { type: v.type, title, items: v.items };
+      )
+        return { type: v.type, title, items: v.items };
       break;
     case "table":
       if (
         keys(v, ["type", "title", "columns", "rows"]) &&
         list(v.columns, 1, 12, (item): item is string => str(item, 100)) &&
         list(v.rows, 1, 100, (item): item is VisualCell[] =>
-          list(item, 1, 12, (cell): cell is VisualCell => num(cell) || typeof cell === "string" && cell.length <= 500)
+          list(
+            item,
+            1,
+            12,
+            (cell): cell is VisualCell =>
+              num(cell) || (typeof cell === "string" && cell.length <= 500)
+          )
         )
       ) {
         const width = v.columns.length;
@@ -97,21 +110,34 @@ export function parseVisualView(raw: string): VisualView | null {
         keys(v, ["type", "title", "kind", "labels", "series", "unit"]) &&
         (v.kind === "bar" || v.kind === "line" || v.kind === "scatter" || v.kind === "pie") &&
         list(v.labels, 1, 40, (item): item is string => str(item, 80)) &&
-        list(v.series, 1, 6, (item): item is { label: string; values: number[] } =>
-          object(item) && keys(item, ["label", "values"]) && str(item.label, 80) &&
-          list(item.values, 1, 40, num)
+        list(
+          v.series,
+          1,
+          6,
+          (item): item is { label: string; values: number[] } =>
+            object(item) &&
+            keys(item, ["label", "values"]) &&
+            str(item.label, 80) &&
+            list(item.values, 1, 40, num)
         ) &&
         (v.unit === undefined || str(v.unit, 30))
       ) {
         const width = v.labels.length;
-        if (v.kind === "pie" && (
-          v.series.length !== 1 || width > 6 ||
-          v.series[0]!.values.some((value) => value < 0) ||
-          v.series[0]!.values.every((value) => value === 0)
-        )) return null;
+        if (
+          v.kind === "pie" &&
+          (v.series.length !== 1 ||
+            width > 6 ||
+            v.series[0]!.values.some((value) => value < 0) ||
+            v.series[0]!.values.every((value) => value === 0))
+        )
+          return null;
         if (v.series.every((series) => series.values.length === width))
           return {
-            type: v.type, title, kind: v.kind, labels: v.labels, series: v.series,
+            type: v.type,
+            title,
+            kind: v.kind,
+            labels: v.labels,
+            series: v.series,
             ...(v.unit === undefined ? {} : { unit: v.unit })
           };
       }
@@ -122,54 +148,101 @@ export function parseVisualView(raw: string): VisualView | null {
         return { type: v.type, title, items: v.items };
       break;
     case "checklist":
-      if (keys(v, ["type", "title", "items"]) &&
-        list(v.items, 1, 30, (item): item is string => str(item, 500)))
+      if (
+        keys(v, ["type", "title", "items"]) &&
+        list(v.items, 1, 30, (item): item is string => str(item, 500))
+      )
         return { type: v.type, title, items: v.items };
       break;
     case "graph":
       if (
         keys(v, ["type", "title", "nodes", "edges"]) &&
-        list(v.nodes, 1, 12, (item): item is { id: string; label: string } =>
-          object(item) && keys(item, ["id", "label"]) && str(item.id, 40) &&
-          /^[a-zA-Z0-9_-]+$/.test(item.id) && str(item.label, 80)
+        list(
+          v.nodes,
+          1,
+          12,
+          (item): item is { id: string; label: string } =>
+            object(item) &&
+            keys(item, ["id", "label"]) &&
+            str(item.id, 40) &&
+            /^[a-zA-Z0-9_-]+$/.test(item.id) &&
+            str(item.label, 80)
         ) &&
-        list(v.edges, 0, 24, (item): item is { from: string; to: string } =>
-          object(item) && keys(item, ["from", "to"]) && str(item.from, 40) && str(item.to, 40)
+        list(
+          v.edges,
+          0,
+          24,
+          (item): item is { from: string; to: string } =>
+            object(item) && keys(item, ["from", "to"]) && str(item.from, 40) && str(item.to, 40)
         )
       ) {
         const ids = new Set(v.nodes.map((node) => node.id));
-        if (ids.size === v.nodes.length && v.edges.every((edge) =>
-          edge.from !== edge.to && ids.has(edge.from) && ids.has(edge.to)
-        )) return { type: v.type, title, nodes: v.nodes, edges: v.edges };
+        if (
+          ids.size === v.nodes.length &&
+          v.edges.every((edge) => edge.from !== edge.to && ids.has(edge.from) && ids.has(edge.to))
+        )
+          return { type: v.type, title, nodes: v.nodes, edges: v.edges };
       }
       break;
     case "form":
       if (
         keys(v, ["type", "title", "fields"]) &&
-        list(v.fields, 1, 8, (field): field is { label: string; options: string[] } =>
-          object(field) && keys(field, ["label", "options"]) && str(field.label) &&
-          list(field.options, 2, 10, (option): option is string => str(option, 180)) &&
-          new Set(field.options).size === field.options.length
+        list(
+          v.fields,
+          1,
+          8,
+          (field): field is { label: string; options: string[] } =>
+            object(field) &&
+            keys(field, ["label", "options"]) &&
+            str(field.label) &&
+            list(field.options, 2, 10, (option): option is string => str(option, 180)) &&
+            new Set(field.options).size === field.options.length
         )
-      ) return { type: v.type, title, fields: v.fields };
+      )
+        return { type: v.type, title, fields: v.fields };
       break;
     case "calculator":
       if (
         keys(v, ["type", "title", "inputs", "operation", "factor", "resultLabel", "unit"]) &&
-        list(v.inputs, 1, 5, (item): item is { label: string; min: number; max: number; step: number; value: number } =>
-          object(item) && keys(item, ["label", "min", "max", "step", "value"]) &&
-          str(item.label) && num(item.min) && num(item.max) && num(item.step) && num(item.value) &&
-          item.max > item.min && item.step > 0 && item.step <= item.max - item.min &&
-          (item.max - item.min) / item.step <= 100_000 &&
-          item.value >= item.min && item.value <= item.max
+        list(
+          v.inputs,
+          1,
+          5,
+          (
+            item
+          ): item is { label: string; min: number; max: number; step: number; value: number } =>
+            object(item) &&
+            keys(item, ["label", "min", "max", "step", "value"]) &&
+            str(item.label) &&
+            num(item.min) &&
+            num(item.max) &&
+            num(item.step) &&
+            num(item.value) &&
+            item.max > item.min &&
+            item.step > 0 &&
+            item.step <= item.max - item.min &&
+            (item.max - item.min) / item.step <= 100_000 &&
+            item.value >= item.min &&
+            item.value <= item.max
         ) &&
-        (v.operation === "sum" || v.operation === "product" || v.operation === "ratio" || v.operation === "percentage") &&
-        num(v.factor) && str(v.resultLabel) && (v.unit === undefined || str(v.unit, 30))
+        (v.operation === "sum" ||
+          v.operation === "product" ||
+          v.operation === "ratio" ||
+          v.operation === "percentage") &&
+        num(v.factor) &&
+        str(v.resultLabel) &&
+        (v.unit === undefined || str(v.unit, 30))
       ) {
-        if ((v.operation === "ratio" || v.operation === "percentage") && v.inputs.length !== 2) return null;
+        if ((v.operation === "ratio" || v.operation === "percentage") && v.inputs.length !== 2)
+          return null;
         return {
-          type: v.type, title, inputs: v.inputs, operation: v.operation, factor: v.factor,
-          resultLabel: v.resultLabel, ...(v.unit === undefined ? {} : { unit: v.unit })
+          type: v.type,
+          title,
+          inputs: v.inputs,
+          operation: v.operation,
+          factor: v.factor,
+          resultLabel: v.resultLabel,
+          ...(v.unit === undefined ? {} : { unit: v.unit })
         };
       }
       break;
@@ -181,17 +254,25 @@ export function visualCalculation(
   view: Extract<VisualView, { type: "calculator" }>,
   values: readonly number[]
 ): number | null {
-  if (values.length !== view.inputs.length || values.some((value, i) =>
-    !num(value) || value < view.inputs[i]!.min || value > view.inputs[i]!.max
-  )) return null;
+  if (
+    values.length !== view.inputs.length ||
+    values.some(
+      (value, i) => !num(value) || value < view.inputs[i]!.min || value > view.inputs[i]!.max
+    )
+  )
+    return null;
   let result: number;
   switch (view.operation) {
-    case "sum": result = values.reduce((a, b) => a + b, 0); break;
-    case "product": result = values.reduce((a, b) => a * b, 1); break;
+    case "sum":
+      result = values.reduce((a, b) => a + b, 0);
+      break;
+    case "product":
+      result = values.reduce((a, b) => a * b, 1);
+      break;
     case "ratio":
     case "percentage":
       if (values[1] === 0) return null;
-      result = values[0]! / values[1]! * (view.operation === "percentage" ? 100 : 1);
+      result = (values[0]! / values[1]!) * (view.operation === "percentage" ? 100 : 1);
       break;
   }
   const total = result * view.factor;
