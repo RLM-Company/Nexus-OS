@@ -264,7 +264,7 @@ export class CodeAgentService {
     return this.view(this.deps.store.save({
       ...run,
       clarifications: [...previous, { id: input.client_request_id, text, at: new Date().toISOString() }]
-    }, "Уточнение владельца сохранено")));
+    }, "Уточнение владельца сохранено"));
   }
   readView(run: CodeAgentRun) {
     if (
