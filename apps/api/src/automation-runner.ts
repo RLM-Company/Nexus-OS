@@ -90,8 +90,10 @@ export class AutomationRunner {
     if (!trigger.schedule || !isScheduleSpecValid(trigger.schedule)) return null;
     if (!trigger.schedule.enabled) return null;
     const now = this.now();
-    if (trigger.schedule.until_at && Date.parse(now) > Date.parse(trigger.schedule.until_at)) return null;
-    if (Date.parse(trigger.schedule.due_at) > Date.parse(now) || trigger.schedule.mode === "once") return trigger.schedule.due_at;
+    if (trigger.schedule.until_at && Date.parse(now) > Date.parse(trigger.schedule.until_at))
+      return null;
+    if (Date.parse(trigger.schedule.due_at) > Date.parse(now) || trigger.schedule.mode === "once")
+      return trigger.schedule.due_at;
     return nextAutomationDueAt(trigger.schedule, now);
   }
 
@@ -111,7 +113,13 @@ export class AutomationRunner {
     const due = trigger.schedule.due_at;
     if (Date.parse(due) > Date.parse(now)) return null;
     if (trigger.schedule.until_at && Date.parse(now) > Date.parse(trigger.schedule.until_at)) {
-      this.options.store.controlTrigger(owner, trigger.project_id, trigger.id, trigger.version, "cancelled");
+      this.options.store.controlTrigger(
+        owner,
+        trigger.project_id,
+        trigger.id,
+        trigger.version,
+        "cancelled"
+      );
       return null;
     }
     const resolved = this.resolveVersion(owner, trigger);

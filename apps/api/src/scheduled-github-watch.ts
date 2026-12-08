@@ -26,8 +26,12 @@ export async function observeScheduledGithub(
   }
   const allowed = () => {
     const current = schedules.get(item.id, item.owner_id);
-    return !stopped() && schedules.automaticWritable(item.owner_id) &&
-      current?.due_at === item.due_at && ["scheduled","ready"].includes(current.status);
+    return (
+      !stopped() &&
+      schedules.automaticWritable(item.owner_id) &&
+      current?.due_at === item.due_at &&
+      ["scheduled", "ready"].includes(current.status)
+    );
   };
   if (!allowed()) return;
   let run: Awaited<ReturnType<GithubIntegration["workflowRun"]>>;

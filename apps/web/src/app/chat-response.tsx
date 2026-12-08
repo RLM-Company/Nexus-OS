@@ -202,7 +202,11 @@ function MessageTime({ value }: { value?: string | undefined }) {
   if (!value || !Number.isFinite(Date.parse(value))) return null;
   const date = new Date(value);
   return (
-    <time className={styles.messageTime} dateTime={value} title={date.toLocaleString("ru-RU", { dateStyle: "medium", timeStyle: "short" })}>
+    <time
+      className={styles.messageTime}
+      dateTime={value}
+      title={date.toLocaleString("ru-RU", { dateStyle: "medium", timeStyle: "short" })}
+    >
       {date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
     </time>
   );
@@ -243,7 +247,9 @@ export function ChatResponse({
     );
   return (
     <div className="chat-response" data-streaming={streaming || undefined}>
-      <ScheduleChatContext.Provider value={{ ready: complete && !streaming, chatId: scheduleChatId }}>
+      <ScheduleChatContext.Provider
+        value={{ ready: complete && !streaming, chatId: scheduleChatId }}
+      >
         <ResponseMarkdown content={content} />
       </ScheduleChatContext.Provider>
       {complete && (

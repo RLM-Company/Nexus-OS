@@ -346,13 +346,22 @@ try {
   ownerPrivacy.register(new SemanticMemoryPrivacy(database.sqlite, semanticIndex));
   ownerPrivacy.register(canvasPrivacyAdapter(canvasStore));
   ownerPrivacy.register(intelligenceGraphPrivacyAdapter(graphRepository));
-  const taskMailer = configuredTaskMailer(process.env.KOSMORA_SENDMAIL_PATH, process.env.KOSMORA_EMAIL_FROM, config.webOrigin);
+  const taskMailer = configuredTaskMailer(
+    process.env.KOSMORA_SENDMAIL_PATH,
+    process.env.KOSMORA_EMAIL_FROM,
+    config.webOrigin
+  );
   const taskEffects = new ScheduledTaskEffects({
-    sql: database.sqlite, schedules: scheduledDispatchStore, chats: generalChatStore,
-    github: githubIntegration, stopped: () => emergencyStopStore.getProcessStop() !== null,
+    sql: database.sqlite,
+    schedules: scheduledDispatchStore,
+    chats: generalChatStore,
+    github: githubIntegration,
+    stopped: () => emergencyStopStore.getProcessStop() !== null,
     ...(taskMailer ? { mailer: taskMailer } : {})
   });
-  ownerPrivacy.register(new ProjectAutomationPrivacy(database.sqlite, owner => taskEffects.quiesce(owner)));
+  ownerPrivacy.register(
+    new ProjectAutomationPrivacy(database.sqlite, (owner) => taskEffects.quiesce(owner))
+  );
   const googleDrive = configuredGoogleDrive(database.sqlite, config.webOrigin);
   const serviceAccounts = configuredServiceAccounts(database.sqlite, config.webOrigin);
   if (serviceAccounts) ownerPrivacy.register(serviceAccountsPrivacy(serviceAccounts));
@@ -572,7 +581,7 @@ try {
   automationScheduler = new AutomationScheduler({
     store: automationStore,
     scheduledStars: { schedules: scheduledDispatchStore, missions: starsMissionStore },
-    externalTick: now => taskEffects.tick(now),
+    externalTick: (now) => taskEffects.tick(now),
     scheduledChats: {
       schedules: scheduledDispatchStore,
       chats: generalChatStore,

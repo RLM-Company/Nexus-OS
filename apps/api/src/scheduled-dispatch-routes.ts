@@ -84,10 +84,16 @@ export function registerScheduledDispatchRoutes(options: {
         (request.body.time_zone && !isValidTimeZone(request.body.time_zone)) ||
         (request.body.automatic === "reminder" && request.body.web_search)
       )
-        return reply.code(400).send(errorBody("INVALID_INPUT", "Некорректное автоматическое расписание."));
-      if (request.body.github_run_id !== undefined &&
-        (!options.github?.configured || options.github.ownerId !== ownerId))
-        return reply.code(400).send(errorBody("GITHUB_UNAVAILABLE", "Подключение GitHub недоступно."));
+        return reply
+          .code(400)
+          .send(errorBody("INVALID_INPUT", "Некорректное автоматическое расписание."));
+      if (
+        request.body.github_run_id !== undefined &&
+        (!options.github?.configured || options.github.ownerId !== ownerId)
+      )
+        return reply
+          .code(400)
+          .send(errorBody("GITHUB_UNAVAILABLE", "Подключение GitHub недоступно."));
       const chatId = request.body.chat_id ?? null;
       const projectId = request.body.project_id ?? null;
       if (chatId && !options.chats.getChat(chatId, ownerId))
@@ -109,12 +115,18 @@ export function registerScheduledDispatchRoutes(options: {
               text: request.body.text,
               ...(request.body.title ? { title: request.body.title } : {}),
               ...(request.body.automatic ? { automatic: request.body.automatic } : {}),
-              ...(request.body.interval_minutes ? { interval_minutes: request.body.interval_minutes } : {}),
+              ...(request.body.interval_minutes
+                ? { interval_minutes: request.body.interval_minutes }
+                : {}),
               ...(request.body.until_at ? { until_at: request.body.until_at } : {}),
               ...(request.body.time_zone ? { time_zone: request.body.time_zone } : {}),
               ...(request.body.web_search ? { web_search: true } : {}),
-              ...(request.body.github_run_id !== undefined ? { github_run_id: request.body.github_run_id } : {}),
-              ...(request.body.github_head_sha ? { github_head_sha: request.body.github_head_sha } : {}),
+              ...(request.body.github_run_id !== undefined
+                ? { github_run_id: request.body.github_run_id }
+                : {}),
+              ...(request.body.github_head_sha
+                ? { github_head_sha: request.body.github_head_sha }
+                : {}),
               ...(request.body.email_notify ? { email_notify: true } : {})
             }
           })
@@ -170,7 +182,9 @@ export function registerScheduledDispatchRoutes(options: {
       const item = options.store.get(request.params.id, ownerId);
       if (!item) return reply.code(404).send(errorBody("NOT_FOUND", "Запись не найдена."));
       if (item.payload.automatic)
-        return reply.code(409).send(errorBody("AUTOMATIC_SCHEDULE", "Запись выполняется серверным планировщиком."));
+        return reply
+          .code(409)
+          .send(errorBody("AUTOMATIC_SCHEDULE", "Запись выполняется серверным планировщиком."));
       if (item.kind === "team_task") {
         if (!options.stars)
           return reply.code(503).send(errorBody("STARS_UNAVAILABLE", "Stars недоступен."));

@@ -58,7 +58,9 @@ export class IdempotencyConflictError extends Error {
   }
 }
 export class ProjectChatQueueFullError extends Error {
-  constructor() { super("PROJECT_CHAT_QUEUE_FULL"); }
+  constructor() {
+    super("PROJECT_CHAT_QUEUE_FULL");
+  }
 }
 export class ProjectMaterialsFencedError extends Error {
   constructor() {
@@ -501,7 +503,11 @@ export class ProjectStore {
     this.#sqlite.exec("BEGIN IMMEDIATE;");
     try {
       if (queueLimit !== undefined) {
-        const active = this.#sqlite.prepare("SELECT COUNT(*) AS count FROM runs WHERE project_id=? AND status IN ('queued','running')").get(projectId) as { count: number };
+        const active = this.#sqlite
+          .prepare(
+            "SELECT COUNT(*) AS count FROM runs WHERE project_id=? AND status IN ('queued','running')"
+          )
+          .get(projectId) as { count: number };
         if (active.count >= queueLimit) throw new ProjectChatQueueFullError();
       }
       // Accepting the first task activates a prepared project in the same commit
@@ -1104,14 +1110,29 @@ export class ProjectStore {
     const timestamp = now();
     this.#sqlite.exec("BEGIN IMMEDIATE;");
     try {
-      const orphans = this.#sqlite.prepare(`SELECT r.id,r.project_id,r.chat_id FROM runs r WHERE r.status='running'
+      const orphans = this.#sqlite
+        .prepare(
+          `SELECT r.id,r.project_id,r.chat_id FROM runs r WHERE r.status='running'
         AND EXISTS(SELECT 1 FROM messages u WHERE u.run_id=r.id AND u.role='user')
-        AND NOT EXISTS(SELECT 1 FROM messages a WHERE a.run_id=r.id AND a.role='assistant')`).all() as {id:string;project_id:string;chat_id:string}[];
+        AND NOT EXISTS(SELECT 1 FROM messages a WHERE a.run_id=r.id AND a.role='assistant')`
+        )
+        .all() as { id: string; project_id: string; chat_id: string }[];
       for (const orphan of orphans)
-        this.#sqlite.prepare(`INSERT INTO messages
+        this.#sqlite
+          .prepare(
+            `INSERT INTO messages
           (id,project_id,chat_id,role,content_type,content,status,run_id,error_code,created_at,updated_at)
-          VALUES(?,?,?,'assistant','text','','failed',?,?,?,?)`)
-          .run(randomUUID(),orphan.project_id,orphan.chat_id,orphan.id,errorCode,timestamp,timestamp);
+          VALUES(?,?,?,'assistant','text','','failed',?,?,?,?)`
+          )
+          .run(
+            randomUUID(),
+            orphan.project_id,
+            orphan.chat_id,
+            orphan.id,
+            errorCode,
+            timestamp,
+            timestamp
+          );
       this.#sqlite
         .prepare(
           `UPDATE messages SET status = 'failed', error_code = ?, updated_at = ?

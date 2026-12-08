@@ -704,7 +704,9 @@ export class GeneralChatStore {
     this.#sqlite.exec("BEGIN IMMEDIATE;");
     try {
       const active = this.#sqlite
-        .prepare("SELECT COUNT(*) AS count FROM general_chat_runs WHERE chat_id=? AND status IN ('queued','running')")
+        .prepare(
+          "SELECT COUNT(*) AS count FROM general_chat_runs WHERE chat_id=? AND status IN ('queued','running')"
+        )
         .get(chatId) as { count: number };
       // Existing callers retain the one-run contract. Explicit background
       // enqueue requests can hold at most eight outstanding runs per chat.

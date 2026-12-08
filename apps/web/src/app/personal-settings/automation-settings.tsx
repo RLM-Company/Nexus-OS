@@ -289,7 +289,13 @@ export function AutomationSettings() {
             {mode === "interval" ? (
               <label>
                 Интервал в минутах
-                <input type="number" min={1} max={43200} value={intervalMinutes} onChange={(e) => setIntervalMinutes(Number(e.target.value))} />
+                <input
+                  type="number"
+                  min={1}
+                  max={43200}
+                  value={intervalMinutes}
+                  onChange={(e) => setIntervalMinutes(Number(e.target.value))}
+                />
               </label>
             ) : (
               <label>
@@ -299,7 +305,11 @@ export function AutomationSettings() {
             )}
             <label>
               Выполнять до (необязательно)
-              <input type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} />
+              <input
+                type="datetime-local"
+                value={until}
+                onChange={(e) => setUntil(e.target.value)}
+              />
             </label>
             <label>
               Первый запуск

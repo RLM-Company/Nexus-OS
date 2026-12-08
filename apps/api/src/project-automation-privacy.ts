@@ -2,11 +2,19 @@ import type { DatabaseSync } from "node:sqlite";
 import type { PrivacyAdapter, PrivacySection } from "./account-settings/privacy/coordinator.js";
 import { automationTransaction } from "@cosmora/db";
 
-const starsTables = ["scheduled_task_occurrences", "scheduled_dispatches", "stars_missions", "stars_org_snapshots"] as const;
+const starsTables = [
+  "scheduled_task_occurrences",
+  "scheduled_dispatches",
+  "stars_missions",
+  "stars_org_snapshots"
+] as const;
 
 export class ProjectAutomationPrivacy implements PrivacyAdapter {
   readonly id = "project-automation";
-  constructor(private readonly sql: DatabaseSync, private readonly drain?: (owner: string) => Promise<void>) {}
+  constructor(
+    private readonly sql: DatabaseSync,
+    private readonly drain?: (owner: string) => Promise<void>
+  ) {}
   private fence(owner: string, state: string, epoch?: number): void {
     const current = this.sql
       .prepare("SELECT state,epoch FROM kosmora_owner_data_lifecycle WHERE owner_id=?")

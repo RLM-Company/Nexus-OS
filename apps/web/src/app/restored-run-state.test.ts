@@ -55,6 +55,11 @@ it("follows the earliest queued run and restores the active answer before subseq
   const next = { ...user, run_id: "next" };
   const last = { ...user, run_id: "last" };
   expect(restoredRunState([user, next, last])).toEqual({ phase: "queued", activeRunId: "old" });
-  expect(restoredRunState([user, next, last, { ...user, role: "assistant", status: "streaming" }])).toEqual({ phase: "streaming", activeRunId: "old" });
-  expect(restoredRunState([user, next, last], { runId: "old", phase: "completed" })).toEqual({ phase: "queued", activeRunId: "next" });
+  expect(
+    restoredRunState([user, next, last, { ...user, role: "assistant", status: "streaming" }])
+  ).toEqual({ phase: "streaming", activeRunId: "old" });
+  expect(restoredRunState([user, next, last], { runId: "old", phase: "completed" })).toEqual({
+    phase: "queued",
+    activeRunId: "next"
+  });
 });

@@ -121,7 +121,10 @@ export function registerAutomationRoutes(options: {
       guard(reply, () => {
         if (!projects.getProject(request.body.project_id, owner(request)))
           return reply.code(404).send(errorBody("PROJECT_NOT_FOUND", "Проект не найден."));
-        if (request.body.kind === "schedule" && (!request.body.schedule || !isScheduleSpecValid(request.body.schedule)))
+        if (
+          request.body.kind === "schedule" &&
+          (!request.body.schedule || !isScheduleSpecValid(request.body.schedule))
+        )
           return reply.code(400).send(errorBody("INVALID_SCHEDULE", "Некорректное расписание."));
         const definition = workflows.workflows.get(
           request.body.project_id,

@@ -672,7 +672,9 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
           .send(error(request.id, "VALIDATION_ERROR", "Invalid text attachments"));
       }
       if (request.body.enqueue && !runsExecuteInBackground)
-        return reply.status(409).send(error(request.id, "CONFLICT", "Background queue unavailable"));
+        return reply
+          .status(409)
+          .send(error(request.id, "CONFLICT", "Background queue unavailable"));
       try {
         const accepted = options.store.createMessage(
           request.params.chatId,

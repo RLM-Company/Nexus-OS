@@ -12,7 +12,12 @@ import { resolveSkillConflicts } from "./skill-conflict-resolution.js";
 import { estimateInputTokensUpperBound } from "./manager.js";
 import { assertEntityId, normalizeCommonModelServiceOptions } from "./model-service-options.js";
 import { messageWithMaterials } from "./message-materials.js";
-import { latestUserMessageTime, withMessageTime, MESSAGE_TIME_RULE, SCHEDULE_PROPOSAL_RULE } from "./message-time-context.js";
+import {
+  latestUserMessageTime,
+  withMessageTime,
+  MESSAGE_TIME_RULE,
+  SCHEDULE_PROPOSAL_RULE
+} from "./message-time-context.js";
 import { conversationWindow, modelInputContextBudget } from "./conversation-window.js";
 import {
   CONTEXT_MEMORY_RULES,
@@ -127,7 +132,9 @@ export class ChatService {
       .filter((message) => message.content.trim().length > 0)
       .map((message) => {
         const mapped = messageWithMaterials(message);
-        return context.includeMessageTimes ? withMessageTime(mapped, message, latestUserTime) : mapped;
+        return context.includeMessageTimes
+          ? withMessageTime(mapped, message, latestUserTime)
+          : mapped;
       });
     const notes = context.memoryNotes?.trim();
     if (notes) {

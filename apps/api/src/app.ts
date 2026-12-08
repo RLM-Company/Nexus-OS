@@ -3528,7 +3528,9 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
             .send(errorBody(request.id, "VALIDATION_ERROR", "Invalid attachments"));
         }
         if (request.body.enqueue && !managerRunsExecuteInBackground)
-          return reply.status(409).send(errorBody(request.id, "CONFLICT", "Background queue unavailable"));
+          return reply
+            .status(409)
+            .send(errorBody(request.id, "CONFLICT", "Background queue unavailable"));
         const accepted = store.createMessage(
           request.params.projectId,
           request.body.content,
@@ -4153,7 +4155,9 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         .send(errorBody(request.id, "VALIDATION_ERROR", "Request body is too large"));
     }
     if (error instanceof ProjectChatQueueFullError) {
-      return reply.status(409).send(errorBody(request.id, "CONFLICT", "Project chat queue is full"));
+      return reply
+        .status(409)
+        .send(errorBody(request.id, "CONFLICT", "Project chat queue is full"));
     }
     if (error instanceof IdempotencyConflictError) {
       return reply

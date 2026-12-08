@@ -142,12 +142,19 @@ const validResponse = (path: string, body: unknown, value: unknown): boolean => 
           Object.values(value.permissions).every((permission) => typeof permission === "boolean")))
     );
   if (/^\/actions\/runs\/[1-9]\d*$/.test(path)) {
-    return record(value) && Number.isSafeInteger(value.id) &&
-      typeof value.name === "string" && isSha(value.head_sha) &&
+    return (
+      record(value) &&
+      Number.isSafeInteger(value.id) &&
+      typeof value.name === "string" &&
+      isSha(value.head_sha) &&
       typeof value.status === "string" &&
-      ["queued", "in_progress", "completed", "waiting", "requested", "pending"].includes(value.status) &&
+      ["queued", "in_progress", "completed", "waiting", "requested", "pending"].includes(
+        value.status
+      ) &&
       (value.conclusion === null || typeof value.conclusion === "string") &&
-      typeof value.updated_at === "string" && Number.isFinite(Date.parse(value.updated_at));
+      typeof value.updated_at === "string" &&
+      Number.isFinite(Date.parse(value.updated_at))
+    );
   }
   if (path.startsWith("/branches?"))
     return (
@@ -360,15 +367,24 @@ export class GithubIntegration {
   }
   /** Read an exact run in the configured repository; no external URL or mutation. */
   async workflowRun(id: number, scope?: GithubReadScope) {
-    if (!Number.isSafeInteger(id) || id < 1) throw new GithubIntegrationError("GITHUB_INVALID_FILE");
+    if (!Number.isSafeInteger(id) || id < 1)
+      throw new GithubIntegrationError("GITHUB_INVALID_FILE");
     const run = await this.#request<{
-      id: number; name: string; head_sha: string; status: string;
-      conclusion: string | null; updated_at: string;
+      id: number;
+      name: string;
+      head_sha: string;
+      status: string;
+      conclusion: string | null;
+      updated_at: string;
     }>(`/actions/runs/${id}`, undefined, scope, true);
     if (run.id !== id) throw new GithubIntegrationError("GITHUB_UNAVAILABLE");
     return {
-      id: run.id, name: run.name.slice(0, 160), head_sha: run.head_sha,
-      status: run.status, conclusion: run.conclusion, updated_at: run.updated_at,
+      id: run.id,
+      name: run.name.slice(0, 160),
+      head_sha: run.head_sha,
+      status: run.status,
+      conclusion: run.conclusion,
+      updated_at: run.updated_at,
       repository: this.repository,
       url: `https://github.com/${this.repository}/actions/runs/${id}`
     };

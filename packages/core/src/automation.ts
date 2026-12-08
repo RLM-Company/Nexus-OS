@@ -31,9 +31,23 @@ export function isScheduleSpecValid(spec: ScheduleSpec): boolean {
   if (!ISO.test(spec.due_at) || !Number.isFinite(Date.parse(spec.due_at))) return false;
   if (!isValidTimeZone(spec.time_zone)) return false;
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(spec.local_time)) return false;
-  if (spec.until_at !== undefined && (!ISO.test(spec.until_at) || !Number.isFinite(Date.parse(spec.until_at)) || Date.parse(spec.until_at) < Date.parse(spec.due_at))) return false;
-  if (spec.mode === "interval") return Number.isInteger(spec.interval_minutes) && spec.interval_minutes! >= 1 && spec.interval_minutes! <= 43200;
-  return spec.interval_minutes === undefined && ["once", "daily", "weekdays", "weekly"].includes(spec.mode);
+  if (
+    spec.until_at !== undefined &&
+    (!ISO.test(spec.until_at) ||
+      !Number.isFinite(Date.parse(spec.until_at)) ||
+      Date.parse(spec.until_at) < Date.parse(spec.due_at))
+  )
+    return false;
+  if (spec.mode === "interval")
+    return (
+      Number.isInteger(spec.interval_minutes) &&
+      spec.interval_minutes! >= 1 &&
+      spec.interval_minutes! <= 43200
+    );
+  return (
+    spec.interval_minutes === undefined &&
+    ["once", "daily", "weekdays", "weekly"].includes(spec.mode)
+  );
 }
 
 /** Local wall-clock components in the owner's time zone. */

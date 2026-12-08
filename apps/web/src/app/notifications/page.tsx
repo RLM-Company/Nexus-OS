@@ -212,7 +212,13 @@ export default function NotificationsPage() {
                   <button type="button" onClick={() => void open(item)}>
                     <span className={styles.dot} aria-hidden="true" />
                     <span className={styles.itemText}>
-                      <small>{item.source === "work" ? "WORK" : item.source === "task" ? "ЗАДАЧА" : "ИССЛЕДОВАНИЕ"}</small>
+                      <small>
+                        {item.source === "work"
+                          ? "WORK"
+                          : item.source === "task"
+                            ? "ЗАДАЧА"
+                            : "ИССЛЕДОВАНИЕ"}
+                      </small>
                       <strong>{item.title}</strong>
                       <time dateTime={item.occurred_at}>
                         {new Date(item.occurred_at).toLocaleString("ru-RU")}

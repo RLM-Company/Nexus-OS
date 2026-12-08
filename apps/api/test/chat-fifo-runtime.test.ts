@@ -11,10 +11,14 @@ describe("durable chat FIFO", () => {
       const first = store.createChat("First", "first", "owner");
       const action = { web_search: false, text_action: null };
       const chatId = first.chat.id;
-      expect(() => store.createMessage(chatId, "Legacy", "legacy", "owner")).toThrow(GeneralChatBusyError);
+      expect(() => store.createMessage(chatId, "Legacy", "legacy", "owner")).toThrow(
+        GeneralChatBusyError
+      );
       const second = store.createMessage(chatId, "Second", "second", "owner", [], action, true)!;
       const third = store.createMessage(chatId, "Third", "third", "owner", [], action, true)!;
-      expect(store.createMessage(chatId, "Second", "second", "owner", [], action, true)?.run.id).toBe(second.run.id);
+      expect(
+        store.createMessage(chatId, "Second", "second", "owner", [], action, true)?.run.id
+      ).toBe(second.run.id);
       expect(store.listQueuedGeneralChatRuns().map((run) => run.run_id)).toEqual([first.run.id]);
       expect(store.claimQueuedGeneralChatRun(second.run.id)).toBe(false);
       expect(store.claimQueuedGeneralChatRun(first.run.id)).toBe(true);
@@ -25,9 +29,17 @@ describe("durable chat FIFO", () => {
       store.cancelRun(first.run.id, "owner");
       expect(store.claimQueuedGeneralChatRun(second.run.id)).toBe(true);
       store.startAssistantMessage(second.run.id, "owner");
-      expect(store.getConversationForRun(second.run.id, "owner").map((message) => message.content)).toEqual(["First", "First response", "Second"]);
+      expect(
+        store.getConversationForRun(second.run.id, "owner").map((message) => message.content)
+      ).toEqual(["First", "First response", "Second"]);
       expect(store.getConversationForRun(second.run.id, "foreign")).toEqual([]);
-      expect(store.listMessages(chatId, "owner").map((message) => message.content)).toEqual(["First", "First response", "Second", "", "Third"]);
+      expect(store.listMessages(chatId, "owner").map((message) => message.content)).toEqual([
+        "First",
+        "First response",
+        "Second",
+        "",
+        "Third"
+      ]);
     } finally {
       db.close();
     }

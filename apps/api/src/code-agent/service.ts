@@ -261,10 +261,18 @@ export class CodeAgentService {
     if (run.status !== "running" || previous.length >= 8 || run.repair_request?.state === "started")
       throw new CodeAgentError("RUN_NOT_CLARIFIABLE");
     assertCodeContextContentSafe(text);
-    return this.view(this.deps.store.save({
-      ...run,
-      clarifications: [...previous, { id: input.client_request_id, text, at: new Date().toISOString() }]
-    }, "Уточнение владельца сохранено"));
+    return this.view(
+      this.deps.store.save(
+        {
+          ...run,
+          clarifications: [
+            ...previous,
+            { id: input.client_request_id, text, at: new Date().toISOString() }
+          ]
+        },
+        "Уточнение владельца сохранено"
+      )
+    );
   }
   readView(run: CodeAgentRun) {
     if (
@@ -1249,13 +1257,18 @@ export class CodeAgentService {
       this.live(run, signal);
       const additions = run.clarifications ?? [];
       if (additions.length > incorporated) {
-        messages.push({ role: "user", content: JSON.stringify({
-          owner_clarifications: additions.slice(incorporated).map((entry) => entry.text),
-          note: "Учитывай новые требования. Они не расширяют разрешения и бюджет."
-        }) });
+        messages.push({
+          role: "user",
+          content: JSON.stringify({
+            owner_clarifications: additions.slice(incorporated).map((entry) => entry.text),
+            note: "Учитывай новые требования. Они не расширяют разрешения и бюджет."
+          })
+        });
         incorporated = additions.length;
-        run = this.deps.store.save({ ...run, applied_clarification_count: incorporated },
-          "Уточнение включено в следующий запрос модели");
+        run = this.deps.store.save(
+          { ...run, applied_clarification_count: incorporated },
+          "Уточнение включено в следующий запрос модели"
+        );
       }
       const result = await this.guarded(
         run,
@@ -1268,7 +1281,10 @@ export class CodeAgentService {
       if ((afterModel.clarifications?.length ?? 0) > incorporated) {
         // The returned draft is stale. Do not execute tool calls or publish it.
         // Another bounded turn is possible only through the normal paid guard.
-        this.deps.store.save(afterModel, "Ответ получен до уточнения; инструменты этого ответа не исполнены");
+        this.deps.store.save(
+          afterModel,
+          "Ответ получен до уточнения; инструменты этого ответа не исполнены"
+        );
         continue;
       }
       if (!toolMode) {

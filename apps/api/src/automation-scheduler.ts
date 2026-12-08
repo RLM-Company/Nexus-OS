@@ -1,5 +1,10 @@
 import type { FastifyBaseLogger } from "fastify";
-import type { AutomationStore, GeneralChatStore, ScheduledDispatchStore, StarsMissionStore } from "@cosmora/db";
+import type {
+  AutomationStore,
+  GeneralChatStore,
+  ScheduledDispatchStore,
+  StarsMissionStore
+} from "@cosmora/db";
 import { dispatchScheduledChat } from "./scheduled-chat-dispatch.js";
 import { dispatchScheduledStars } from "./scheduled-stars-dispatch.js";
 import { tickStarsAutomation } from "./stars-automation-ticker.js";
@@ -11,7 +16,11 @@ export interface AutomationSchedulerOptions {
   runner: AutomationRunner;
   coordinator: ManagerWorkCoordinator;
   scheduledStars?: { schedules: ScheduledDispatchStore; missions: StarsMissionStore };
-  scheduledChats?: { schedules: ScheduledDispatchStore; chats: GeneralChatStore; stopped: () => boolean };
+  scheduledChats?: {
+    schedules: ScheduledDispatchStore;
+    chats: GeneralChatStore;
+    stopped: () => boolean;
+  };
   externalTick?: (now: string) => Promise<void>;
   /** #06 Stars automation: cheap per-tick mission checks through the canonical
    * scheduler. No second timer; owner ids are supplied by the server. */
@@ -114,8 +123,12 @@ export class AutomationScheduler {
     }
     if (this.#externalTick) {
       void this.#externalTick(this.#now())
-        .catch((cause: unknown) => this.#logger?.error({ error: cause }, "Scheduled external observation failed"))
-        .finally(() => { this.#ticking = false; });
+        .catch((cause: unknown) =>
+          this.#logger?.error({ error: cause }, "Scheduled external observation failed")
+        )
+        .finally(() => {
+          this.#ticking = false;
+        });
     } else this.#ticking = false;
   }
 
