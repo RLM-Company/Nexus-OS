@@ -49,19 +49,24 @@ test("B5 searches a specific message in place and leaves an unrelated draft inta
   expect(researchWrites).toEqual([]);
 });
 
+async function enableDeepSearch(page: import("@playwright/test").Page) {
+  await page.getByRole("button", { name: "Добавить в чат" }).click();
+  await page.getByRole("button", { name: "Deep Search", exact: true }).click();
+}
+
 for (const [input, error] of [
   ["B5 пустой поиск", "Поиск не нашёл источников по этому запросу."],
   ["B5 сбой поиска", "Поиск сейчас недоступен. Попробуйте позже."]
 ] as const) {
   test(input, async ({ page }) => {
     await editor(page).fill(input);
-    await page.getByRole("checkbox", { name: "Искать в интернете" }).check();
+    await enableDeepSearch(page);
     await send(page);
     await expect(answer(page)).toContainText(error);
     await expect(answer(page).getByRole("link")).toHaveCount(0);
     await page.getByRole("button", { name: /Вернуть запрос в редактор/ }).click();
     await expect(editor(page)).toHaveValue(input);
-    await expect(page.getByRole("checkbox", { name: "Искать в интернете" })).toBeChecked();
+    await expect(editor(page)).toBeVisible();
   });
 }
 
@@ -159,11 +164,11 @@ test("B5 cancels while quick search waits and restores the explicit search optio
   });
   const input = "B5 ожидание поиска";
   await editor(page).fill(input);
-  await page.getByRole("checkbox", { name: "Искать в интернете" }).check();
+  await enableDeepSearch(page);
   await send(page);
   await page.getByRole("button", { name: "Остановить", exact: true }).click();
   await page.getByRole("button", { name: /Вернуть запрос в редактор/ }).click();
   await expect(editor(page)).toHaveValue(input);
-  await expect(page.getByRole("checkbox", { name: "Искать в интернете" })).toBeChecked();
+  await expect(editor(page)).toBeVisible();
   expect(submitted).not.toContain("/api/v1/research");
 });

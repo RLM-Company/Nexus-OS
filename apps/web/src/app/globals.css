@@ -3375,13 +3375,11 @@ textarea:focus-visible {
 }
 .product-shell .pinnable-navigation-item .navigation-pin {
   opacity: 0;
-  pointer-events: none;
   transition: opacity var(--motion-fast) var(--motion-ease);
 }
 .product-shell .pinnable-navigation-item:hover .navigation-pin,
 .product-shell .pinnable-navigation-item:focus-within .navigation-pin {
   opacity: 1;
-  pointer-events: auto;
 }
 .product-shell .navigation-pin {
   position: absolute;

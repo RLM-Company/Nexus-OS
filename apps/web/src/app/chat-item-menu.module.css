@@ -4,14 +4,12 @@
   top: 50%;
   transform: translateY(-50%);
   opacity: 0;
-  pointer-events: none;
   transition: opacity var(--motion-fast) var(--motion-ease);
 }
 .pinnable-navigation-item:hover .menu,
 .pinnable-navigation-item:focus-within .menu,
 .menu[open] {
   opacity: 1;
-  pointer-events: auto;
 }
 .menu summary {
   display: grid;
