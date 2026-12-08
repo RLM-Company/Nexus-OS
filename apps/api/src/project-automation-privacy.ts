@@ -6,7 +6,7 @@ const starsTables = ["scheduled_task_occurrences", "scheduled_dispatches", "star
 
 export class ProjectAutomationPrivacy implements PrivacyAdapter {
   readonly id = "project-automation";
-  constructor(private readonly sql: DatabaseSync) {}
+  constructor(private readonly sql: DatabaseSync, private readonly drain?: (owner: string) => Promise<void>) {}
   private fence(owner: string, state: string, epoch?: number): void {
     const current = this.sql
       .prepare("SELECT state,epoch FROM kosmora_owner_data_lifecycle WHERE owner_id=?")
@@ -14,10 +14,11 @@ export class ProjectAutomationPrivacy implements PrivacyAdapter {
     if (current?.state !== state || (epoch !== undefined && current.epoch !== epoch))
       throw Error("AUTOMATION_PRIVACY_FENCE_REQUIRED");
   }
-  quiesce(owner: string, epoch: number): Promise<{ drained: true; fence_epoch: number }> {
+  async quiesce(owner: string, epoch: number): Promise<{ drained: true; fence_epoch: number }> {
     this.fence(owner, "quiescing", epoch);
-    // All operations are synchronous SQLite transactions; no independent model workers exist.
-    return Promise.resolve({ drained: true, fence_epoch: epoch });
+    await this.drain?.(owner);
+    this.fence(owner, "quiescing", epoch);
+    return { drained: true, fence_epoch: epoch };
   }
   export(owner: string): Promise<PrivacySection> {
     this.fence(owner, "quiescing");

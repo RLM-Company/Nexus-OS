@@ -37,6 +37,8 @@ export type ScheduledTaskOccurrence = {
   state: "pending" | "dispatched" | "reminded" | "failed";
   run_id: string | null;
   error_code: string | null;
+  mail_state: "submitting" | "submitted" | "uncertain" | "unavailable" | null;
+  mail_updated_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -189,6 +191,32 @@ export class ScheduledDispatchStore {
       AND NOT EXISTS(SELECT 1 FROM scheduled_task_occurrences o WHERE o.schedule_id=scheduled_dispatches.id AND o.due_at=scheduled_dispatches.due_at)
       AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=scheduled_dispatches.owner_id AND l.state<>'active')`)
       .run(next,now,item.id,item.owner_id,item.due_at).changes);
+  }
+
+  dueEmails(): { id: string; owner_id: string }[] {
+    return this.sql.prepare(`SELECT o.id,o.owner_id
+      FROM scheduled_task_occurrences o JOIN scheduled_dispatches d ON d.id=o.schedule_id AND d.owner_id=o.owner_id
+      LEFT JOIN general_chat_runs r ON r.id=o.run_id AND r.chat_id=d.chat_id
+      WHERE o.mail_state IS NULL AND json_extract(d.payload_json,'$.email_notify')=1
+        AND (o.state IN ('reminded','failed') OR (o.state='dispatched' AND r.status IN ('succeeded','failed','cancelled')))
+        AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=o.owner_id AND l.state<>'active')
+        AND NOT EXISTS(SELECT 1 FROM work_owner_fences f WHERE f.owner_id=o.owner_id AND f.fenced=1)
+      ORDER BY o.updated_at,o.id LIMIT 4`).all() as { id: string; owner_id: string }[];
+  }
+
+  claimEmail(id: string, owner: string, now: string): boolean {
+    if (!this.automaticWritable(owner)) return false;
+    return Boolean(this.sql.prepare(`UPDATE scheduled_task_occurrences SET mail_state='submitting',mail_updated_at=?
+      WHERE id=? AND owner_id=? AND mail_state IS NULL
+      AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=scheduled_task_occurrences.owner_id AND l.state<>'active')
+      AND EXISTS(SELECT 1 FROM scheduled_dispatches d WHERE d.id=scheduled_task_occurrences.schedule_id AND d.owner_id=scheduled_task_occurrences.owner_id AND json_extract(d.payload_json,'$.email_notify')=1)`)
+      .run(now,id,owner).changes);
+  }
+
+  finishEmail(id: string, owner: string, state: "submitted" | "uncertain" | "unavailable", now: string): void {
+    if (!this.automaticWritable(owner)) return;
+    this.sql.prepare("UPDATE scheduled_task_occurrences SET mail_state=?,mail_updated_at=? WHERE id=? AND owner_id=? AND mail_state='submitting'")
+      .run(state,now,id,owner);
   }
 
   occurrences(owner: string): ScheduledTaskOccurrence[] {

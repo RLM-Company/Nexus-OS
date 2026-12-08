@@ -6,6 +6,8 @@ CREATE TABLE scheduled_task_occurrences (
   state TEXT NOT NULL CHECK(state IN ('pending','dispatched','reminded','failed')),
   run_id TEXT REFERENCES general_chat_runs(id) ON DELETE SET NULL,
   error_code TEXT,
+  mail_state TEXT CHECK(mail_state IN ('submitting','submitted','uncertain','unavailable')),
+  mail_updated_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(schedule_id,due_at)
