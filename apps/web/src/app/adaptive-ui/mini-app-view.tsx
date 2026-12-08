@@ -11,6 +11,7 @@ function AppSession({app,widget,onSave}:{app:MiniApp;widget:AdaptiveWidget;onSav
   const initial=parseAppState(widget.app_state??app.initial,app.initial)??app.initial;
   const state=useRef<AppState>(initial);
   const persisted=useRef(JSON.stringify(initial));
+  const pendingSave=useRef<string|null>(null);
   const frame=useRef<HTMLIFrameElement>(null);
   const [session,setSession]=useState<{channel:string;document:string}|null>(null);
   const [dirty,setDirty]=useState(false);
@@ -22,6 +23,7 @@ function AppSession({app,widget,onSave}:{app:MiniApp;widget:AdaptiveWidget;onSav
   useEffect(()=>{
     // External edits (another device, undo) invalidate an open session rather
     // than allowing a stale snapshot to replace newer stored state.
+    if(incoming===pendingSave.current){persisted.current=incoming;return;}
     if(incoming!==persisted.current){
       persisted.current=incoming;
       state.current=JSON.parse(incoming) as AppState;
@@ -55,6 +57,7 @@ function AppSession({app,widget,onSave}:{app:MiniApp;widget:AdaptiveWidget;onSav
     if(!onSave||busy)return;
     const snapshot={...state.current};
     const value=JSON.stringify(snapshot);
+    pendingSave.current=value;
     setBusy(true);setNotice("");
     try{
       // Only a host-side click can write account state. The frame has no save
@@ -64,7 +67,7 @@ function AppSession({app,widget,onSave}:{app:MiniApp;widget:AdaptiveWidget;onSav
       setDirty(JSON.stringify(state.current)!==value);
       setNotice("Состояние сохранено.");
     }catch(cause){setNotice(cause instanceof Error?cause.message:"Состояние не сохранено.");}
-    finally{setBusy(false);}
+    finally{pendingSave.current=null;setBusy(false);}
   };
   const installSource=async()=>{
     if(!onSave||busy)return;
