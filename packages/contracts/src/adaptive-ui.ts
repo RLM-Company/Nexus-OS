@@ -1,7 +1,8 @@
+import { parseMiniApp, parseAppState, type MiniApp, type AppState } from "./mini-app.js";
 /** Shared, data-only UI contract. No markup, CSS strings, executable code or URLs. */
 export type AdaptiveWidget = {
   id: string;
-  kind: "clock" | "calendar" | "notes" | "pong" | "counter" | "calculator" | "custom" | "tasks" | "github" | "usage";
+  kind: "clock" | "calendar" | "notes" | "pong" | "counter" | "calculator" | "custom" | "tasks" | "github" | "usage" | "app";
   title: string;
   width: 1 | 2;
   text?: string;
@@ -11,6 +12,8 @@ export type AdaptiveWidget = {
   operation?: "sum" | "product" | "difference" | "ratio";
   items?: { label: string; done: boolean }[];
   display?: "bar";
+  app?: MiniApp;
+  app_state?: AppState;
 };
 export type AdaptiveProfile = {
   name: string;
@@ -33,9 +36,9 @@ const string = (v:unknown, max:number): v is string => typeof v === "string" && 
 const number = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1_000_000;
 const member = <T extends string>(v: unknown, values: readonly T[]): v is T => typeof v === "string" && values.includes(v as T);
 export function parseAdaptiveWidget(v: unknown): AdaptiveWidget | null {
-  if (!object(v) || !keys(v,["id","kind","title","width","text","zone","value","fields","operation","items","display"]) ||
+  if (!object(v) || !keys(v,["id","kind","title","width","text","zone","value","fields","operation","items","display","app","app_state"]) ||
     !string(v.id,64) || !/^[a-zA-Z0-9_-]+$/.test(v.id) || !string(v.title,80) || !v.title.trim() ||
-    !member(v.kind,["clock","calendar","notes","pong","counter","calculator","custom","tasks","github","usage"] as const) ||
+    !member(v.kind,["clock","calendar","notes","pong","counter","calculator","custom","tasks","github","usage","app"] as const) ||
     (v.width !== 1 && v.width !== 2)) return null;
   const w: AdaptiveWidget = {id:v.id,kind:v.kind,title:v.title,width:v.width};
   if (v.text !== undefined) {
@@ -78,6 +81,13 @@ export function parseAdaptiveWidget(v: unknown): AdaptiveWidget | null {
     if(v.kind!=="custom"||v.display!=="bar"||!w.fields||w.fields.some(f=>f.value<0))return null;
     w.display=v.display;
   }
+  if(v.kind==="app"){
+    const app=parseMiniApp(v.app);
+    if(!app)return null;
+    const state=parseAppState(v.app_state??app.initial,app.initial);
+    if(!state)return null;
+    w.app=app;w.app_state=state;
+  }else if(v.app!==undefined||v.app_state!==undefined)return null;
   if (v.kind==="calculator" && (!w.fields || !w.operation)) return null;
   return w;
 }
