@@ -89,3 +89,8 @@ html[data-adaptive-motion="reduced"] *,html[data-adaptive-motion="reduced"] *::b
 }
 .adaptive-bar { display:grid; gap:4px; }
 .adaptive-bar progress { width:100%;accent-color:var(--accent); }
+
+.adaptive-preview { padding:12px; border:1px solid var(--line); border-radius:12px; background:#fff; color:#202020; }
+.adaptive-preview[data-preview-theme="dark"] { background:#191b20; color:#ebedf1; }
+.adaptive-preview[data-preview-theme="warm"] { background:#fffaf1; color:#3c332b; }
+.adaptive-preview span { padding:4px 8px; border:1px solid currentColor; border-radius:8px; font-size:12px; }

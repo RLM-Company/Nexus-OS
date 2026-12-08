@@ -18,10 +18,11 @@ export function useAdaptiveUI(){
 }
 const defaultProfile=defaultAdaptiveProfile();
 export function AdaptiveUIProvider({children}:{children:ReactNode}){
-  const [settings,setSettings]=useState<AdaptiveSettings|null>(null);
+  const [envelope,setEnvelope]=useState<{owner:string;settings:AdaptiveSettings}|null>(null);
+  const settings=envelope?.settings??null;
+  const ownerScope=envelope?.owner??null;
   const [error,setError]=useState<string|null>(null);
   const sequence=useRef(0);
-  const ownerScope=useRef<string|null>(null);
   const pathname=usePathname();
   const reload=useCallback(async()=>{
     const generation=++sequence.current;
@@ -31,9 +32,9 @@ export function AdaptiveUIProvider({children}:{children:ReactNode}){
       const envelope=await response.json() as {owner_scope?:unknown;settings?:unknown};
       const next=parseAdaptiveSettings(envelope.settings);
       if(!next||typeof envelope.owner_scope!=="string")throw Error("Некорректная конфигурация интерфейса.");
-      if(sequence.current===generation){ownerScope.current=envelope.owner_scope;setSettings(next);setError(null);}
+      if(sequence.current===generation){setEnvelope({owner:envelope.owner_scope,settings:next});setError(null);}
     }catch(cause){
-      if(sequence.current===generation){ownerScope.current=null;setSettings(null);setError(cause instanceof Error?cause.message:"Ошибка загрузки.");}
+      if(sequence.current===generation){setEnvelope(null);setError(cause instanceof Error?cause.message:"Ошибка загрузки.");}
     }
   },[]);
   useEffect(()=>{
@@ -60,11 +61,11 @@ export function AdaptiveUIProvider({children}:{children:ReactNode}){
     };
   },[profile]);
   const save=useCallback(async(next:AdaptiveSettings,undo=false)=>{
-    if(!ownerScope.current||!parseAdaptiveSettings(next))throw Error("Некорректная конфигурация.");
+    if(!ownerScope||!parseAdaptiveSettings(next))throw Error("Некорректная конфигурация.");
     const generation=++sequence.current;
     const response=await fetch("/api/v1/adaptive-ui"+(undo?"/undo":""),{
       method:undo?"POST":"PUT",headers:{"content-type":"application/json"},credentials:"same-origin",
-      body:JSON.stringify({owner_scope:ownerScope.current,settings:next}),signal:AbortSignal.timeout(15000)
+      body:JSON.stringify({owner_scope:ownerScope,settings:next}),signal:AbortSignal.timeout(15000)
     });
     if(!response.ok){
       if(response.status===409){await reload();throw Error("Версия изменилась или нет истории. Проверьте настройки и повторите.");}
@@ -72,11 +73,11 @@ export function AdaptiveUIProvider({children}:{children:ReactNode}){
     }
     const envelope=await response.json() as {owner_scope?:unknown;settings?:unknown};
     const saved=parseAdaptiveSettings(envelope.settings);
-    if(!saved||envelope.owner_scope!==ownerScope.current)throw Error("Некорректный ответ сервера.");
-    if(sequence.current===generation){setSettings(saved);setError(null);}
+    if(!saved||envelope.owner_scope!==ownerScope)throw Error("Некорректный ответ сервера.");
+    if(sequence.current===generation){setEnvelope({owner:ownerScope,settings:saved});setError(null);}
     else void reload();
     return saved;
-  },[reload]);
+  },[reload,ownerScope]);
   return <AdaptiveContext.Provider value={{settings,profile,error,save,reload}}>{children}</AdaptiveContext.Provider>;
 }
 export function withProfile(settings:AdaptiveSettings,profile:AdaptiveProfile):AdaptiveSettings {
