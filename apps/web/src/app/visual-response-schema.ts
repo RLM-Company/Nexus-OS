@@ -1,6 +1,6 @@
 /** Independent Kosmora visual-response format. No executable expressions or markup. */
 export type VisualCell = string | number;
-export type VisualView =
+export type VisualLeaf =
   | { type: "metrics"; title: string; items: { label: string; value: string; detail?: string }[] }
   | { type: "table"; title: string; columns: string[]; rows: VisualCell[][] }
   | {
@@ -25,6 +25,17 @@ export type VisualView =
       fields: { label: string; options: string[] }[];
     }
   | {
+      type: "map";
+      title: string;
+      points: { label: string; latitude: number; longitude: number }[];
+      connect?: boolean;
+    }
+  | {
+      type: "simulation";
+      title: string;
+      preset: "wave" | "pendulum" | "spring";
+    }
+  | {
       type: "calculator";
       title: string;
       inputs: { label: string; min: number; max: number; step: number; value: number }[];
@@ -33,6 +44,12 @@ export type VisualView =
       resultLabel: string;
       unit?: string;
     };
+
+export type VisualView = VisualLeaf | {
+  type: "dashboard";
+  title: string;
+  blocks: VisualLeaf[];
+};
 
 type Dict = Record<string, unknown>;
 const object = (value: unknown): value is Dict =>
@@ -58,7 +75,7 @@ const detail = (value: unknown): value is { label: string; detail?: string } =>
   (value.detail === undefined || str(value.detail, 500));
 
 /** Validate before any rendering; all strings remain plain React text. */
-export function parseVisualView(raw: string): VisualView | null {
+export function parseVisualView(raw: string, allowDashboard = true): VisualView | null {
   if (raw.length > 32_000) return null;
   let v: unknown;
   try {
@@ -200,6 +217,30 @@ export function parseVisualView(raw: string): VisualView | null {
         )
       )
         return { type: v.type, title, fields: v.fields };
+      break;
+    case "map":
+      if (
+        keys(v, ["type", "title", "points", "connect"]) &&
+        list(v.points, 1, 25, (item): item is { label: string; latitude: number; longitude: number } =>
+          object(item) && keys(item, ["label", "latitude", "longitude"]) &&
+          str(item.label, 120) && num(item.latitude) && Math.abs(item.latitude) <= 90 &&
+          num(item.longitude) && Math.abs(item.longitude) <= 180
+        ) &&
+        (v.connect === undefined || typeof v.connect === "boolean")
+      ) return { type: v.type, title, points: v.points, ...(v.connect === undefined ? {} : { connect: v.connect }) };
+      break;
+    case "simulation":
+      if (keys(v, ["type", "title", "preset"]) &&
+          (v.preset === "wave" || v.preset === "pendulum" || v.preset === "spring"))
+        return { type: v.type, title, preset: v.preset };
+      break;
+    case "dashboard":
+      if (allowDashboard && keys(v, ["type", "title", "blocks"]) &&
+          Array.isArray(v.blocks) && v.blocks.length >= 1 && v.blocks.length <= 6) {
+        const blocks = v.blocks.map((block: unknown) => parseVisualView(JSON.stringify(block), false));
+        if (blocks.every((block): block is VisualLeaf => block !== null && block.type !== "dashboard"))
+          return { type: v.type, title, blocks };
+      }
       break;
     case "calculator":
       if (
