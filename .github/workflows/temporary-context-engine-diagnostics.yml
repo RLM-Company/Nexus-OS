@@ -1,0 +1,40 @@
+name: Temporary context engine diagnostics
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  checks:
+    if: github.head_ref == 'feature/kosmora-context-engine'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned format output
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in docs/product/KOSMORA_CONTEXT_ENGINE_2026-12-08_RU.md packages/core/src/chat.ts packages/core/src/context-engine.ts packages/core/src/conversation-window.ts packages/core/src/history-compaction.ts packages/core/src/index.ts packages/core/test/context-engine.test.ts; do
+            pnpm exec prettier --write "$f"
+            if ! git diff --quiet -- "$f"; then
+              printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+              base64 -w 120 "$f"
+              printf 'KOSMORA_FORMAT_END\n'
+            fi
+          done
+      - name: Core typecheck
+        run: pnpm --filter @cosmora/core typecheck
+      - name: Context regression tests
+        if: always()
+        run: pnpm --filter @cosmora/core exec vitest run test/context-engine.test.ts test/context-memory.test.ts test/context-memory-packing.test.ts test/history-compaction.test.ts test/conversation-window.test.ts test/context-messages.test.ts test/memory-usage.test.ts
