@@ -820,6 +820,8 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                   пакетов чтения: {(current.activity.warp.read_wall_ms / 1000).toFixed(2)} с ·
                   суммарное время чтений: {(current.activity.warp.summed_read_ms / 1000).toFixed(2)}{" "}
                   с · попаданий в кэш robots: {current.activity.warp.robots_cache_hits}
+                  {current.activity.warp.prepared_pages !== undefined &&
+                    ` · подготовлено страниц: ${current.activity.warp.prepared_pages} · кэш планирования: ${current.activity.warp.planning_cache_hits ?? 0} · пакетов со сниженным лимитом: ${current.activity.warp.throttled_batches ?? 0}`}
                 </p>
               )}
               {current.status === "completed" && (

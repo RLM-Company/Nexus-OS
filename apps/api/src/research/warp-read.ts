@@ -1,7 +1,51 @@
+import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 /** WARP: independent, read-only work in bounded batches. No model calls. */
 export const WARP_READ_CONCURRENCY = 3;
-export type ReadOutcome = PromiseSettledResult<string>;
+export type ReadOutcome<T = string> = PromiseSettledResult<T>;
+
+/** Re-evaluate only at batch boundaries: never preempt or increase the hard cap. */
+export function adaptiveWarpConcurrency(
+  deep: boolean,
+  activeRuns: number,
+  remainingMs: number,
+  requestBudgetMs: number,
+  attempt: number
+): number {
+  if (!deep || remainingMs <= requestBudgetMs) return 1;
+  if (activeRuns > 1 || attempt > 1) return 2;
+  return WARP_READ_CONCURRENCY;
+}
+
+/** Pure, bounded memoization, owned by a single research attempt. */
+export class WarpSourceIdentityCache {
+  private readonly entries = new Map<string, string>();
+  private hits = 0;
+  get hitCount(): number {
+    return this.hits;
+  }
+  get(url: string): string {
+    const cached = this.entries.get(url);
+    if (cached !== undefined) {
+      this.hits++;
+      return cached;
+    }
+    const digest = createHash("sha256").update(url).digest("hex");
+    if (this.entries.size >= 32) this.entries.delete(this.entries.keys().next().value!);
+    this.entries.set(url, digest);
+    return digest;
+  }
+}
+
+export interface PreparedWarpPage {
+  text: string;
+  digest: string;
+}
+
+/** Prepare necessary local work as each read finishes, not as another network request. */
+export function prepareWarpPage(text: string): PreparedWarpPage {
+  return { text, digest: createHash("sha256").update(text).digest("hex") };
+}
 
 /**
  * Contiguous prefix only: preserve the existing ranked order and stop before
@@ -30,11 +74,11 @@ export function planWarpBatch<T extends { url: string }>(
 }
 
 /** All started requests drain before return, even if a sibling fails. */
-export async function readWarpBatch<T extends { url: string }>(
+export async function readWarpBatch<T extends { url: string }, V = string>(
   batch: readonly T[],
-  read: (candidate: T) => Promise<string>,
+  read: (candidate: T) => Promise<V>,
   signal: AbortSignal
-): Promise<{ outcomes: Map<string, ReadOutcome>; wall_ms: number; sum_read_ms: number }> {
+): Promise<{ outcomes: Map<string, ReadOutcome<V>>; wall_ms: number; sum_read_ms: number }> {
   signal.throwIfAborted();
   if (batch.length > WARP_READ_CONCURRENCY) throw Error("WARP_READ_LIMIT");
   const started = performance.now();

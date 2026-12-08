@@ -1,4 +1,5 @@
 import {
+  createResearchPassageSelector,
   deduplicateCandidates,
   RESEARCH_LIMITS,
   researchProfile,
@@ -10,7 +11,15 @@ import {
 } from "@cosmora/core";
 import type { WebSearch } from "../web-search.js";
 import { ResearchNetworkError, ResearchPageReader, ResearchRobotsCache } from "./page-reader.js";
-import { planWarpBatch, readWarpBatch, type ReadOutcome } from "./warp-read.js";
+import {
+  adaptiveWarpConcurrency,
+  planWarpBatch,
+  prepareWarpPage,
+  readWarpBatch,
+  WarpSourceIdentityCache,
+  type PreparedWarpPage,
+  type ReadOutcome
+} from "./warp-read.js";
 import type { ResearchStore } from "./research-store.js";
 import type { ResearchSynthesis } from "./research-synthesis.js";
 import { nextResearchQuery, rankResearchCandidates } from "./search-planner.js";
@@ -229,7 +238,9 @@ export class ResearchCoordinator {
     const profile = researchProfile(initial.search_mode);
     const deep = profile.maxQueries > 1;
     const robotsCache = deep ? new ResearchRobotsCache() : undefined;
-    let readOutcomes = new Map<string, ReadOutcome>();
+    const identities = new WarpSourceIdentityCache();
+    const selectPassages = createResearchPassageSelector(initial.question);
+    let readOutcomes = new Map<string, ReadOutcome<PreparedWarpPage>>();
     const deadline = this.clock() + profile.maxRunMilliseconds;
     const timed = AbortSignal.any([outer, AbortSignal.timeout(profile.maxRunMilliseconds)]);
     let run = this.activeUpdate(id, owner, ["queued", "paused"], (state) => {
@@ -270,7 +281,7 @@ export class ResearchCoordinator {
               const known = new Set(state.candidates.map((candidate) => candidate.url));
               const fresh = deduplicateCandidates(result.items, profile.maxCandidates).filter(
                 ({ url }) =>
-                  !known.has(url) && !excluded.has(createHash("sha256").update(url).digest("hex"))
+                  !known.has(url) && !excluded.has(identities.get(url))
               );
               if (deep) {
                 state.candidates.push(
@@ -318,7 +329,7 @@ export class ResearchCoordinator {
           return;
         }
         const candidate = run.candidates[run.next_index]!;
-        const sourceId = createHash("sha256").update(candidate.url).digest("hex");
+        const sourceId = identities.get(candidate.url);
         if (this.excludedSourceIds(run).has(sourceId)) {
           readOutcomes.delete(candidate.url);
           run = this.activeUpdate(id, owner, ["reading"], (state) => {
@@ -358,14 +369,21 @@ export class ResearchCoordinator {
           const remaining =
             profile.maxSources - run.sources.filter((s) => s.status === "read").length;
           const current = run;
+          const previousIdentityHits = identities.hitCount;
+          const concurrency = adaptiveWarpConcurrency(
+            deep,
+            this.active.size,
+            deadline - this.clock(),
+            RESEARCH_LIMITS.maxRequestMilliseconds,
+            run.attempts
+          );
           const batch = planWarpBatch(
             run.candidates,
             run.next_index,
             remaining,
             (item) =>
-              !excluded.has(createHash("sha256").update(item.url).digest("hex")) &&
-              !this.reusableSource(current, item.url),
-            deep ? 3 : 1
+              !excluded.has(identities.get(item.url)) && !this.reusableSource(current, item.url),
+            concurrency
           );
           // Never mark an unverified candidate excluded. Re-enter the actual
           // exclusion check, or retain the serial path for an eligible item.
@@ -392,7 +410,11 @@ export class ResearchCoordinator {
           const previousHits = robotsCache?.hitCount ?? 0;
           const measured = await readWarpBatch(
             batch,
-            (item) => this.reader.read(item.url, timed, robotsCache),
+            async (item) => {
+              const text = await this.reader.read(item.url, timed, robotsCache);
+              timed.throwIfAborted();
+              return prepareWarpPage(text);
+            },
             timed
           );
           readOutcomes = measured.outcomes;
@@ -420,7 +442,10 @@ export class ResearchCoordinator {
                 max_batch_size: 0,
                 read_wall_ms: 0,
                 summed_read_ms: 0,
-                robots_cache_hits: 0
+                robots_cache_hits: 0,
+                planning_cache_hits: 0,
+                prepared_pages: 0,
+                throttled_batches: 0
               };
               warp.completed_batches++;
               warp.parallel_batches += Number(batch.length > 1);
@@ -428,6 +453,12 @@ export class ResearchCoordinator {
               warp.read_wall_ms += measured.wall_ms;
               warp.summed_read_ms += measured.sum_read_ms;
               warp.robots_cache_hits += (robotsCache?.hitCount ?? 0) - previousHits;
+              warp.planning_cache_hits =
+                (warp.planning_cache_hits ?? 0) + identities.hitCount - previousIdentityHits;
+              warp.prepared_pages =
+                (warp.prepared_pages ?? 0) +
+                [...measured.outcomes.values()].filter((item) => item.status === "fulfilled").length;
+              warp.throttled_batches = (warp.throttled_batches ?? 0) + Number(concurrency < 3);
               state.activity.warp = warp;
             });
             if (run?.status !== "reading") return;
@@ -447,10 +478,9 @@ export class ResearchCoordinator {
           if (!outcome) throw Error("WARP_MISSING_READ");
           if (outcome.status === "rejected")
             throw outcome.reason instanceof Error ? outcome.reason : Error("SOURCE_UNREACHABLE");
-          const text = outcome.value;
+          const { text, digest } = outcome.value;
           if (timed.aborted) throw new Error("ABORTED");
-          // Compare the exact bounded text returned by the reader, not the selected excerpts.
-          const digest = createHash("sha256").update(text).digest("hex");
+          // Digest covers the exact bounded text, not the selected excerpts.
           const originalIndex = run.sources.findIndex(
             (source) => source.status === "read" && source.content_digest === digest
           );
@@ -473,7 +503,7 @@ export class ResearchCoordinator {
               source_id: historical.duplicate_of!
             };
           } else {
-            passages = researchPassages(text, run.question);
+            passages = selectPassages(text);
             if (passages.length) {
               status = "read";
             } else {
