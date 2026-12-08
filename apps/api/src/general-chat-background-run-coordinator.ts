@@ -69,6 +69,7 @@ export interface GeneralChatBackgroundRunCoordinatorOptions {
 
 type ActiveRun = {
   ownerId: string;
+  chatId: string;
   controller: AbortController;
   task: Promise<void>;
 };
@@ -169,6 +170,7 @@ export class GeneralChatBackgroundRunCoordinator {
 
   #tryLaunch(queued: QueuedGeneralChatRun): void {
     if (this.#activeRuns.has(queued.run_id)) return;
+    if ([...this.#activeRuns.values()].some((run) => run.chatId === queued.chat_id)) return;
     if (!this.#store.claimQueuedGeneralChatRun(queued.run_id)) return;
 
     const assistant = this.#store.startAssistantMessage(queued.run_id, queued.owner_id);
@@ -194,6 +196,7 @@ export class GeneralChatBackgroundRunCoordinator {
     });
     this.#activeRuns.set(queued.run_id, {
       ownerId: queued.owner_id,
+      chatId: queued.chat_id,
       controller,
       task
     });

@@ -671,6 +671,8 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
           .status(400)
           .send(error(request.id, "VALIDATION_ERROR", "Invalid text attachments"));
       }
+      if (request.body.enqueue && !runsExecuteInBackground)
+        return reply.status(409).send(error(request.id, "CONFLICT", "Background queue unavailable"));
       try {
         const accepted = options.store.createMessage(
           request.params.chatId,
@@ -681,7 +683,8 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
           {
             web_search: Boolean(request.body.web_search),
             text_action: request.body.text_action ?? null
-          }
+          },
+          runsExecuteInBackground && request.body.enqueue === true
         );
         if (!accepted) {
           return reply.status(404).send(error(request.id, "CHAT_NOT_FOUND", "Chat not found"));
