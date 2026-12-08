@@ -9,7 +9,8 @@ import {
   type ResearchSource
 } from "@cosmora/core";
 import type { WebSearch } from "../web-search.js";
-import { ResearchNetworkError, ResearchPageReader } from "./page-reader.js";
+import { ResearchNetworkError, ResearchPageReader, ResearchRobotsCache } from "./page-reader.js";
+import { planWarpBatch, readWarpBatch, type ReadOutcome } from "./warp-read.js";
 import type { ResearchStore } from "./research-store.js";
 import type { ResearchSynthesis } from "./research-synthesis.js";
 import { nextResearchQuery, rankResearchCandidates } from "./search-planner.js";
@@ -227,6 +228,8 @@ export class ResearchCoordinator {
     if (!initial) return;
     const profile = researchProfile(initial.search_mode);
     const deep = profile.maxQueries > 1;
+    const robotsCache = deep ? new ResearchRobotsCache() : undefined;
+    let readOutcomes = new Map<string, ReadOutcome>();
     const deadline = this.clock() + profile.maxRunMilliseconds;
     const timed = AbortSignal.any([outer, AbortSignal.timeout(profile.maxRunMilliseconds)]);
     let run = this.activeUpdate(id, owner, ["queued", "paused"], (state) => {
@@ -317,6 +320,7 @@ export class ResearchCoordinator {
         const candidate = run.candidates[run.next_index]!;
         const sourceId = createHash("sha256").update(candidate.url).digest("hex");
         if (this.excludedSourceIds(run).has(sourceId)) {
+          readOutcomes.delete(candidate.url);
           run = this.activeUpdate(id, owner, ["reading"], (state) => {
             state.excluded_source_ids = [
               ...new Set([...(state.excluded_source_ids ?? []), sourceId])
@@ -328,6 +332,7 @@ export class ResearchCoordinator {
         }
         const reused = this.reusableSource(run, candidate.url);
         if (reused) {
+          readOutcomes.delete(candidate.url);
           const duplicateIndex = run.sources.findIndex(
             (source) => source.status === "read" && source.content_digest === reused.content_digest
           );
@@ -348,11 +353,50 @@ export class ResearchCoordinator {
           if (run?.status !== "reading") return;
           continue;
         }
-        const started = this.activeUpdate(id, owner, ["reading"], (state) => {
-          state.stage = `Чтение ${state.next_index + 1} из ${state.candidates.length}`;
-          if (state.activity) state.activity.read_attempts++;
-        });
-        if (!started || started.status !== "reading") return;
+        if (!readOutcomes.has(candidate.url)) {
+          const excluded = this.excludedSourceIds(run);
+          const remaining = profile.maxSources - run.sources.filter(s=>s.status==="read").length;
+          const current = run;
+          const batch = planWarpBatch(run.candidates,run.next_index,remaining,
+            item=>!excluded.has(createHash("sha256").update(item.url).digest("hex")) &&
+              !this.reusableSource(current,item.url),deep ? 3 : 1);
+          // A fresh exclusion may have appeared since the preceding check.
+          if(!batch.length){
+            run=this.activeUpdate(id,owner,["reading"],state=>{
+              state.excluded_source_ids=[...new Set([...(state.excluded_source_ids??[]),sourceId])];
+              state.next_index++;
+            });
+            if(run?.status!=="reading")return;
+            continue;
+          }
+          const started=this.activeUpdate(id,owner,["reading"],state=>{
+            state.stage=batch.length>1?`Параллельное чтение ${batch.length} источников`:
+              `Чтение ${state.next_index+1} из ${state.candidates.length}`;
+            if(state.activity)state.activity.read_attempts+=batch.length;
+          });
+          if(started?.status!=="reading")return;
+          if(timed.aborted){
+            if(!outer.aborted)this.activeUpdate(id,owner,["reading"],state=>{
+              state.status="paused";state.stage="Лимит времени. Можно продолжить";
+            });
+            return;
+          }
+          readOutcomes=await readWarpBatch(batch,item=>this.reader.read(item.url,timed,robotsCache),timed);
+          if(timed.aborted||this.clock()>=deadline){
+            if(!outer.aborted)this.activeUpdate(id,owner,["reading"],state=>{
+              state.status="paused";state.stage="Лимит времени. Можно продолжить";
+            });
+            return;
+          }
+          const latest=this.store.get(id,owner);
+          if(!latest||latest.status!=="reading"||this.store.isFenced(owner))return;
+          if(!this.allowed(latest)){this.pause(id,owner);return;}
+          run=latest;
+          // Recheck the exclusion list after network I/O before accepting any result.
+          if(this.excludedSourceIds(run).has(sourceId))continue;
+        }
+        const outcome=readOutcomes.get(candidate.url);
+        readOutcomes.delete(candidate.url);
         let status: ResearchSource["status"] = "unavailable";
         let passages: string[] = [];
         let contentDigest: string | undefined;
@@ -360,7 +404,9 @@ export class ResearchCoordinator {
         let duplicateInParent: ResearchSource["duplicate_in_parent"];
         let failureReason: ResearchSource["failure_reason"];
         try {
-          const text = await this.reader.read(candidate.url, timed);
+          if(!outcome)throw Error("WARP_MISSING_READ");
+          if(outcome.status==="rejected")throw outcome.reason;
+          const text=outcome.value;
           if (timed.aborted) throw new Error("ABORTED");
           // Compare the exact bounded text returned by the reader, not the selected excerpts.
           const digest = createHash("sha256").update(text).digest("hex");
