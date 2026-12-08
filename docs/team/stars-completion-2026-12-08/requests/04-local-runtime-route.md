@@ -37,7 +37,7 @@ Body: {
    компьютерного сеанса/decktop bridge; повторное нажатие с тем же
    `client_request_id` возвращает ту же квитанцию без повторного действия.
 4. Результат — `StarsActionReceipt` с `mission_id/node_id/agent_id/holder/
-   generation/observation_hash/action_hash/status/evidence`, без токенов,
+generation/observation_hash/action_hash/status/evidence`, без токенов,
    секретов и личных данных. `uncertain` не перезапускается вслепую.
 
 ## Совместимость
