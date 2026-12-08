@@ -141,11 +141,18 @@ export function selectContextScope<T extends Evidence>(
     )
       newest.set(key, item);
   }
-  const survivors = eligible.filter((item) => item.kind === "history" || newest.get(identity(item)) === item);
+  const survivors = eligible.filter(
+    (item) => item.kind === "history" || newest.get(identity(item)) === item
+  );
   const answered = options.query
-    ? survivors.filter((item) =>
-        item.matched || item.priority || item.memory_kind === "constraint" ||
-        (item.kind === "memory" && item.memory_scope !== undefined && item.memory_kind === "preference")
+    ? survivors.filter(
+        (item) =>
+          item.matched ||
+          item.priority ||
+          item.memory_kind === "constraint" ||
+          (item.kind === "memory" &&
+            item.memory_scope !== undefined &&
+            item.memory_kind === "preference")
       )
     : survivors;
   return rankContextEvidence(compactContextEvidence(answered), options.query) as T[];

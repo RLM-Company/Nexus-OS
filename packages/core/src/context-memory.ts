@@ -131,8 +131,11 @@ export function selectContextBundle(
     omitted: checkedSize(checkedSize(bundle.omitted) + bundle.items.length - items.length),
     ...(trackMatches ? matchSummary(matched) : {})
   };
-  const arrayBytes = items.reduce((size, item, index) =>
-    checkedSize(size + (index ? 1 : 0) + utf8.encode(JSON.stringify(item)).length), 2);
+  const arrayBytes = items.reduce(
+    (size, item, index) =>
+      checkedSize(size + (index ? 1 : 0) + utf8.encode(JSON.stringify(item)).length),
+    2
+  );
   result.bytes = bundleSizer(result)(arrayBytes, result.omitted);
   return result;
 }
