@@ -108,6 +108,7 @@ import { configuredGoogleDrive } from "./cloud-storage/google-drive-runtime.js";
 import { sendWithLocalMta } from "./registration-routes.js";
 import { PresentationPrivacyAdapter } from "./presentation-privacy.js";
 import { NotificationPrivacyAdapter } from "./notification-privacy.js";
+import { AdaptiveUIStore } from "./adaptive-ui-routes.js";
 import { OwnerSkillPrivacyAdapter } from "./owner-skill-privacy.js";
 import { EmailChangePrivacyAdapter } from "./email-change-privacy.js";
 import { canvasPrivacyAdapter } from "./canvas/canvas-privacy.js";
@@ -199,6 +200,7 @@ try {
   const chatHistorySearchStore = new ChatHistorySearchStore(database.sqlite);
   const presentationStore = new PresentationStore(database.sqlite);
   const notificationStore = new NotificationStore(database.sqlite);
+  const adaptiveUIStore = new AdaptiveUIStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
   const researchStore = new ResearchStore(database.sqlite);
   const meetingStore = new MeetingStore(database.sqlite);
@@ -393,6 +395,7 @@ try {
     chatHistorySearchStore,
     presentationStore,
     notificationStore,
+    adaptiveUIStore,
     ownerSkillStore,
     ownerPrivacy,
     ownerBudget: sharedBudget,
