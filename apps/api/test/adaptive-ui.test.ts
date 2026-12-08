@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {defaultAdaptiveSettings,applyAdaptivePatch,defaultAdaptiveProfile,parseAdaptiveSettings,parseAdaptiveWidget} from "@cosmora/contracts";
+import {defaultMiniApp,defaultAdaptiveSettings,applyAdaptivePatch,defaultAdaptiveProfile,parseAdaptiveSettings,parseAdaptiveWidget} from "@cosmora/contracts";
 import {openDatabase,runMigrations} from "@cosmora/db";
 import {AdaptiveUIStore} from "../src/adaptive-ui-routes.js";
 
@@ -12,6 +12,22 @@ describe("adaptive UI contract and storage",()=>{
       expect(applyAdaptivePatch(defaultAdaptiveProfile(),bad)).toBeNull();
     expect(parseAdaptiveWidget({id:"custom",kind:"custom",title:"Expenses",width:1,fields:[{label:"A",value:20},{label:"B",value:30}],operation:"sum",display:"bar"})).not.toBeNull();
     expect(parseAdaptiveWidget({id:"custom",kind:"custom",title:"Bad",width:1,fields:[{label:"A",value:Infinity}],operation:"sum"})).toBeNull();
+  });
+  it("persists application logic and state across owner-scoped saves and rollback",async()=>{
+    const db=openDatabase(":memory:");
+    try{
+      await runMigrations(db);
+      const store=new AdaptiveUIStore(db.sqlite);
+      const first=store.read("alice");
+      const profile=applyAdaptivePatch(first.profiles[0]!,{add:[{id:"tracker",kind:"app",title:"Progress",width:2,app:defaultMiniApp(),app_state:{count:5,target:20}}]})!;
+      const saved=store.save("alice",{...first,profiles:[profile]})!;
+      expect(store.read("alice").profiles[0]?.widgets[0]?.app_state).toEqual({count:5,target:20});
+      expect(store.read("bob").profiles[0]?.widgets).toEqual([]);
+      const widget=saved.profiles[0]!.widgets[0]!;
+      const changed=store.save("alice",{...saved,profiles:[{...profile,widgets:[{...widget,app_state:{count:6,target:20}}]}]})!;
+      expect(store.save("alice",changed,true)?.profiles[0]?.widgets[0]?.app_state).toEqual({count:5,target:20});
+      expect(store.save("alice",{...store.read("alice"),profiles:[{...profile,widgets:[{...widget,app_state:{count:"oops",target:20}}]}]})).toBeNull();
+    }finally{db.close();}
   });
   it("persists profiles, rejects stale writes and isolates owners",async()=>{
     const db=openDatabase(":memory:");

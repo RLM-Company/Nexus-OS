@@ -5,6 +5,7 @@ import { defaultAdaptiveProfile, parseAdaptiveSettings, type AdaptiveProfile, ty
 
 type AdaptiveContextValue = {
   settings: AdaptiveSettings | null;
+  ownerScope: string | null;
   profile: AdaptiveProfile;
   error: string | null;
   save: (next:AdaptiveSettings,undo?:boolean)=>Promise<AdaptiveSettings>;
@@ -78,7 +79,7 @@ export function AdaptiveUIProvider({children}:{children:ReactNode}){
     else void reload();
     return saved;
   },[reload,ownerScope]);
-  return <AdaptiveContext.Provider value={{settings,profile,error,save,reload}}>{children}</AdaptiveContext.Provider>;
+  return <AdaptiveContext.Provider value={{settings,profile,error,save,reload,ownerScope}}>{children}</AdaptiveContext.Provider>;
 }
 export function withProfile(settings:AdaptiveSettings,profile:AdaptiveProfile):AdaptiveSettings {
   return {...settings,profiles:settings.profiles.map(p=>p.name===settings.active?profile:p),active:profile.name};
