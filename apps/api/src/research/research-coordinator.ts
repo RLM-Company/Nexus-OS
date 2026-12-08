@@ -239,7 +239,11 @@ export class ResearchCoordinator {
     if (!run || run.status === "paused") return;
     for (;;) {
       if (run.status === "searching") {
-        const query = deep ? nextResearchQuery(run) : run.question;
+        const query = deep
+          ? (run.search_queries?.length ?? 0) < profile.maxQueries
+            ? nextResearchQuery(run)
+            : undefined
+          : run.question;
         if (!query) {
           run = this.activeUpdate(id, owner, ["searching"], (state) => {
             state.status = "reading";
@@ -262,7 +266,8 @@ export class ResearchCoordinator {
               if (excluded.size) state.excluded_source_ids = [...excluded].sort();
               const known = new Set(state.candidates.map((candidate) => candidate.url));
               const fresh = deduplicateCandidates(result.items, profile.maxCandidates).filter(
-                ({ url }) => !known.has(url) && !excluded.has(createHash("sha256").update(url).digest("hex"))
+                ({ url }) =>
+                !known.has(url) && !excluded.has(createHash("sha256").update(url).digest("hex"))
               );
               if (deep) {
                 state.candidates.push(
@@ -275,7 +280,7 @@ export class ResearchCoordinator {
                 state.candidates = fresh;
               }
               if (state.search_mode)
-                state.search_queries = [...(state.search_queries ?? []), query];
+              state.search_queries = [...(state.search_queries ?? []), query];
               state.status = "reading";
               state.stage = `Найдено ${state.candidates.length} адресов`;
             });
