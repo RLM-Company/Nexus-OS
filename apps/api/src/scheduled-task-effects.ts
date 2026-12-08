@@ -6,17 +6,21 @@ import { normalizedEmail } from "./registration-store.js";
 import { observeScheduledGithub } from "./scheduled-github-watch.js";
 
 export type TaskMailer = (recipient: string) => Promise<void>;
+const safeMailbox = (value: string): string | null => {
+  const email = normalizedEmail(value);
+  return email && /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z0-9-]+$/i.test(email) ? email : null;
+};
 
 /** Fixed headers/body; never send chat contents or allow a model to select a recipient. */
 export function configuredTaskMailer(path: string | undefined, from: string | undefined, origin: string): TaskMailer | undefined {
-  const sender = from ? normalizedEmail(from) : null;
+  const sender = from ? safeMailbox(from) : null;
   if (!path?.startsWith("/") || !sender) return undefined;
   let url: URL;
   try { url = new URL(origin); } catch { return undefined; }
   if (url.protocol !== "https:" || url.origin !== origin || url.username || url.password) return undefined;
   const href = origin + "/notifications";
   return (to) => new Promise<void>((resolve, reject) => {
-    const recipient = normalizedEmail(to);
+    const recipient = safeMailbox(to);
     if (!recipient || /[\r\n]/.test(recipient) || /[\r\n]/.test(sender)) {
       reject(Error("INVALID_RECIPIENT"));
       return;
@@ -83,7 +87,7 @@ export class ScheduledTaskEffects {
     try {
       // Only the current confirmed account address, never an address in the task text.
       const account = sql.prepare("SELECT email FROM auth_accounts WHERE owner_id=? AND verified_at IS NOT NULL").get(owner) as { email?: string } | undefined;
-      const to = account?.email ? normalizedEmail(account.email) : null;
+      const to = account?.email ? safeMailbox(account.email) : null;
       if (!to || !mailer || stopped() || !schedules.automaticWritable(owner)) {
         schedules.finishEmail(id,owner,"unavailable",now());
         return;

@@ -1104,13 +1104,14 @@ export class ProjectStore {
     const timestamp = now();
     this.#sqlite.exec("BEGIN IMMEDIATE;");
     try {
-      this.#sqlite.prepare(`INSERT INTO messages
-        (id,project_id,chat_id,role,content_type,content,status,run_id,error_code,created_at,updated_at)
-        SELECT lower(hex(randomblob(16))),r.project_id,r.chat_id,'assistant','text','','failed',r.id,?,?,?
-        FROM runs r WHERE r.status='running'
+      const orphans = this.#sqlite.prepare(`SELECT r.id,r.project_id,r.chat_id FROM runs r WHERE r.status='running'
         AND EXISTS(SELECT 1 FROM messages u WHERE u.run_id=r.id AND u.role='user')
-        AND NOT EXISTS(SELECT 1 FROM messages a WHERE a.run_id=r.id AND a.role='assistant')`)
-        .run(errorCode,timestamp,timestamp);
+        AND NOT EXISTS(SELECT 1 FROM messages a WHERE a.run_id=r.id AND a.role='assistant')`).all() as {id:string;project_id:string;chat_id:string}[];
+      for (const orphan of orphans)
+        this.#sqlite.prepare(`INSERT INTO messages
+          (id,project_id,chat_id,role,content_type,content,status,run_id,error_code,created_at,updated_at)
+          VALUES(?,?,?,'assistant','text','','failed',?,?,?,?)`)
+          .run(randomUUID(),orphan.project_id,orphan.chat_id,orphan.id,errorCode,timestamp,timestamp);
       this.#sqlite
         .prepare(
           `UPDATE messages SET status = 'failed', error_code = ?, updated_at = ?

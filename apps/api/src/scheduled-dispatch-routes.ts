@@ -82,8 +82,7 @@ export function registerScheduledDispatchRoutes(options: {
         (request.body.automatic && request.body.kind !== "message") ||
         (request.body.interval_minutes && !request.body.automatic) ||
         (request.body.time_zone && !isValidTimeZone(request.body.time_zone)) ||
-        (request.body.automatic === "reminder" && request.body.web_search) ||
-        (request.body.automatic && Date.parse(request.body.due_at) <= Date.now())
+        (request.body.automatic === "reminder" && request.body.web_search)
       )
         return reply.code(400).send(errorBody("INVALID_INPUT", "Некорректное автоматическое расписание."));
       if (request.body.github_run_id !== undefined &&
@@ -105,6 +104,7 @@ export function registerScheduledDispatchRoutes(options: {
             kind: request.body.kind,
             mode: request.body.mode,
             dueAt: request.body.due_at,
+            requireFuture: Boolean(request.body.automatic),
             payload: {
               text: request.body.text,
               ...(request.body.title ? { title: request.body.title } : {}),

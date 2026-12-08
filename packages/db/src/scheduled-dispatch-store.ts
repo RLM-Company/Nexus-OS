@@ -24,6 +24,7 @@ export type ScheduledDispatch = {
     github_run_id?: number;
     github_head_sha?: string;
     email_notify?: boolean;
+    initial_due_at?: string;
   };
   status: DispatchStatus;
   created_at: string;
@@ -73,6 +74,7 @@ export class ScheduledDispatchStore {
     mode: DispatchMode;
     dueAt: string;
     payload: ScheduledDispatch["payload"];
+    requireFuture?: boolean;
   }): ScheduledDispatch {
     const kinds: DispatchKind[] = ["message", "work_task", "koscode_task", "team_task"];
     const modes: DispatchMode[] = ["once", "daily", "weekdays", "weekly"];
@@ -98,6 +100,7 @@ export class ScheduledDispatchStore {
       (input.kind !== "message" && !input.projectId)
     )
       throw new ScheduledDispatchError("INVALID_INPUT");
+    const payload = input.payload.automatic ? { ...input.payload, initial_due_at: input.dueAt } : input.payload;
     // Идемпотентность: повтор того же client_request_id возвращает прежнюю запись.
     const existing = this.sql
       .prepare("SELECT * FROM scheduled_dispatches WHERE owner_id=? AND client_request_id=?")
@@ -106,8 +109,8 @@ export class ScheduledDispatchStore {
       if (
         existing.kind !== input.kind ||
         existing.mode !== input.mode ||
-        existing.payload_json !== JSON.stringify(input.payload) ||
-        existing.due_at !== input.dueAt ||
+        existing.payload_json !== JSON.stringify(payload) ||
+        (decode(existing).payload.initial_due_at ?? existing.due_at) !== input.dueAt ||
         existing.chat_id !== (input.chatId ?? null) ||
         existing.project_id !== (input.projectId ?? null)
       )
@@ -116,6 +119,11 @@ export class ScheduledDispatchStore {
     }
     if (!this.automaticWritable(input.ownerId)) throw new ScheduledDispatchError("FORBIDDEN");
     const at = this.now();
+    if (input.requireFuture && input.dueAt <= at) throw new ScheduledDispatchError("INVALID_INPUT");
+    if (input.payload.automatic) {
+      const active = this.sql.prepare("SELECT COUNT(*) AS count FROM scheduled_dispatches WHERE owner_id=? AND status IN ('scheduled','ready') AND json_extract(payload_json,'$.automatic') IS NOT NULL").get(input.ownerId) as { count: number };
+      if (active.count >= 30) throw new ScheduledDispatchError("CONFLICT");
+    }
     const id = randomUUID();
     this.sql
       .prepare(
@@ -132,7 +140,7 @@ export class ScheduledDispatchStore {
         input.kind,
         input.mode,
         input.dueAt,
-        JSON.stringify(input.payload),
+        JSON.stringify(payload),
         "scheduled",
         at,
         at
