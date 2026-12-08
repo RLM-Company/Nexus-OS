@@ -13,6 +13,14 @@ export type StoredStarsOrg = {
     project_ids: string[];
     status: "active" | "paused" | "removed";
     effective_from: string;
+    agent_config?: {
+      name?: string;
+      instructions?: string;
+      allowed_models?: string[];
+      tools?: string[];
+      skills?: string[];
+      sources?: string[];
+    };
   }>;
   checksum: string;
 };
