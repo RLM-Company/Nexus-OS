@@ -68,6 +68,7 @@
 .control { display: grid; gap: 8px; }
 .control > span { display: flex; justify-content: space-between; gap: 12px; }
 .control input { width: 100%; accent-color: currentColor; cursor: pointer; }
+.control select { width: 100%; min-width: 0; color: inherit; background: transparent; padding: 8px; border: 1px solid currentColor; border-radius: 8px; }
 .result {
   display: grid; gap: 6px; padding: 14px; border-radius: 12px;
   background: color-mix(in srgb, currentColor 6%, transparent);
@@ -85,5 +86,5 @@
   padding: 7px 12px;
   cursor: pointer;
 }
-.panel :is(button, input, summary):focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.panel :is(button, input, select, summary):focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .fallback { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font-size: .76em; }
