@@ -9,7 +9,12 @@ import { ResearchSourceRecheck, type SourceRecheckResult } from "./research-sour
 import { ResearchReceipts, ResearchSourceExclusion } from "./research-receipts";
 import { ResearchWorkSnapshot } from "./research-work-snapshot";
 import { ResearchSourceOriginControl } from "./research-source-origin";
-import type { ResearchRun, ResearchSource, ResearchSourceReceipt } from "@cosmora/core";
+import type {
+  ResearchRun,
+  ResearchSearchMode,
+  ResearchSource,
+  ResearchSourceReceipt
+} from "@cosmora/core";
 import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
 
 type Project = { id: string; title: string };
@@ -34,6 +39,8 @@ type Run = {
   id: string;
   project_id: string;
   question: string;
+  search_mode?: ResearchSearchMode;
+  search_queries?: string[];
   parent_run_id?: string;
   activity?: ResearchRun["activity"];
   excluded_source_ids?: string[];
@@ -63,7 +70,17 @@ type Run = {
 type ResearchStatus = {
   available: boolean;
   limits: { maxSources: number; maxRunMilliseconds: number };
+  profiles?: Record<
+    ResearchSearchMode,
+    { maxSources: number; maxRunMilliseconds: number; maxQueries: number }
+  >;
   model_usage: "accounted_gateway" | "unavailable";
+};
+
+const searchModeLabels: Record<ResearchSearchMode, string> = {
+  search: "Search",
+  deep_search: "Deep Search",
+  deep_research: "Deep Research"
 };
 
 const statuses: Record<Run["status"], string> = {
@@ -174,6 +191,12 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState("");
   const [question, setQuestion] = useState("");
+  const [searchMode, setSearchMode] = useState<ResearchSearchMode>("search");
+  const maxQuestionLength = searchMode === "search" ? 240 : 2000;
+  const profile = availability?.profiles?.[searchMode];
+  const maxSources = profile?.maxSources ?? availability?.limits.maxSources ?? 4;
+  const maxRunMilliseconds =
+    profile?.maxRunMilliseconds ?? availability?.limits.maxRunMilliseconds ?? 45_000;
   const [reuseParentEvidence, setReuseParentEvidence] = useState(false);
   const [refinement, setRefinement] = useState<Run | null>(null);
   const questionInput = useRef<HTMLTextAreaElement>(null);
@@ -250,6 +273,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
           if (draft !== null) {
             setRefinement(parent);
             setReuseParentEvidence(readRefinementReuse(parent.id));
+            setSearchMode(parent.search_mode ?? "search");
             setQuestion(draft);
           }
         }
@@ -305,12 +329,21 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
   const create = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const destination = refinement?.project_id ?? projectId;
-    if (busy || startInFlight.current || !destination || question.trim().length < 8) return;
+    if (
+      busy ||
+      startInFlight.current ||
+      !destination ||
+      question.trim().length < 8 ||
+      question.trim().length > maxQuestionLength ||
+      (searchMode !== "search" && !profile)
+    )
+      return;
     startInFlight.current = true;
     const body = {
       project_id: destination,
       question: question.trim(),
       synthesize,
+      ...(searchMode === "search" ? {} : { search_mode: searchMode }),
       ...(refinement
         ? {
             parent_run_id: refinement.id,
@@ -366,6 +399,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
     selectRun(run.id);
     setRefinement(run);
     setReuseParentEvidence(readRefinementReuse(run.id));
+    setSearchMode(run.search_mode ?? "search");
     setQuestion(draft);
     saveRefinementDraft(run.id, draft);
     questionInput.current?.focus();
@@ -449,6 +483,26 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               </select>
             </label>
             <label>
+              Режим поиска
+              <select
+                value={searchMode}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === "search" || value === "deep_search" || value === "deep_research")
+                    setSearchMode(value);
+                }}
+                disabled={busy}
+              >
+                <option value="search">Search · быстрый обзор</option>
+                <option value="deep_search" disabled={!availability?.profiles}>
+                  Deep Search · несколько циклов
+                </option>
+                <option value="deep_research" disabled={!availability?.profiles}>
+                  Deep Research · расширенное исследование
+                </option>
+              </select>
+            </label>
+            <label>
               Вопрос
               <textarea
                 ref={questionInput}
@@ -458,7 +512,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                   setQuestion(value);
                   if (refinement) saveRefinementDraft(refinement.id, value);
                 }}
-                maxLength={240}
+                maxLength={maxQuestionLength}
                 minLength={8}
                 rows={5}
                 placeholder="Как менялась технология…?"
@@ -497,10 +551,13 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 <summary>План поиска</summary>
                 <ol>
                   <li>Искать по вопросу «{question.trim()}» в SearxNG.</li>
+                  {searchMode !== "search" && profile && (
+                    <li>Уточнять запросы по пробелам в выдержках: до {profile.maxQueries} запросов.</li>
+                  )}
                   {refinement && reuseParentEvidence && (
                     <li>Сопоставить результаты с подходящими сохранёнными выдержками.</li>
                   )}
-                  <li>Прочитать до {availability?.limits.maxSources ?? 4} разрешённых страниц.</li>
+                  <li>Прочитать до {maxSources} разрешённых страниц.</li>
                   <li>
                     {synthesize
                       ? "Сопоставить выдержки, отметить расхождения и подготовить выводы со ссылками."
@@ -516,6 +573,8 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 !availability?.available ||
                 !(refinement?.project_id ?? projectId) ||
                 question.trim().length < 8 ||
+                question.trim().length > maxQuestionLength ||
+                (searchMode !== "search" && !profile) ||
                 question.trim() === refinement?.question
               }
               className={styles.primary}
@@ -538,8 +597,8 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               <p>Создайте проект в главном чате, чтобы использовать его настройки веб-доступа.</p>
             )}
             <small>
-              До {availability?.limits.maxSources ?? 4} прочитанных страниц; до{" "}
-              {(availability?.limits.maxRunMilliseconds ?? 45000) / 1000} секунд за попытку. Для
+              До {maxSources} прочитанных страниц; до {maxRunMilliseconds / 1000} секунд за
+              попытку. Для
               проекта требуется разрешение на веб-чтение.
             </small>
           </form>
@@ -585,6 +644,15 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
             <>
               <p className={styles.label}>ИССЛЕДОВАНИЕ · {statuses[current.status]}</p>
               <h2>{current.question}</h2>
+              <p>{searchModeLabels[current.search_mode ?? "search"]}</p>
+              {Boolean(current.search_queries?.length) && (
+                <details>
+                  <summary>Выполненные запросы ({current.search_queries?.length})</summary>
+                  <ol>
+                    {current.search_queries?.map((query) => <li key={query}>{query}</li>)}
+                  </ol>
+                </details>
+              )}
               {current.parent_run_id && (
                 <button
                   type="button"
@@ -652,6 +720,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                     onClick={() => {
                       setRefinement(null);
                       setProjectId(current.project_id);
+                      setSearchMode(current.search_mode ?? "search");
                       setQuestion(current.question);
                       questionInput.current?.focus();
                     }}
