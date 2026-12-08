@@ -619,6 +619,16 @@ export default function Home() {
   }, []);
   const sidebarWidth = useSidebarWidth();
   const sidebarCollapse = useSidebarCollapse();
+  useEffect(() => {
+    const reopen = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        sidebarCollapse.toggle();
+      }
+    };
+    window.addEventListener("keydown", reopen);
+    return () => window.removeEventListener("keydown", reopen);
+  }, [sidebarCollapse.toggle]);
   const [surface, setSurface] = useState<WorkspaceSurface>("manager");
   const [chatMode, setChatMode] = useState<ChatMode>("kosmora");
   const [codeSpace, setCodeSpace] = useState(false);
@@ -726,6 +736,16 @@ export default function Home() {
   const attachmentOwner = draftOwnerScope === undefined ? "pending" : (draftOwnerScope ?? "memory");
   const attachmentScope = `${composerDraftKey}:${attachmentOwner}:${privateChatDraft}:${viewEpochRef.current}`;
   const chatAttachments = useChatAttachments(attachmentScope);
+  const streamingActivity =
+    runPhase === "queued"
+      ? "Задача в очереди"
+      : composerActions.web_search
+        ? "Ищу в интернете"
+        : chatAttachments.reading
+          ? "Читаю вложенные файлы"
+          : runPhase === "running"
+            ? "Собираю контекст и проверяю инструменты"
+            : "Формирую ответ";
   const pendingComposeRef = useRef<{
     prompt: string;
     files: ChatAttachment[];
@@ -3489,12 +3509,13 @@ export default function Home() {
                         assistant={message.role === "assistant"}
                         complete={message.status === "completed" && message.role !== "system_event"}
                         streaming={message.status === "streaming"}
+                        activityLabel={streamingActivity}
                         actions={
                           message.role === "assistant" && message.status === "completed" ? (
                             <CompactVoicePlayback text={message.content} />
                           ) : null
                         }
-                        onFollowUp={(prompt) => {
+                        onFollowUp={(prompt: string) => {
                           setDraft((current) =>
                             current.trim() ? `${current}\n\n${prompt}` : prompt
                           );
@@ -3603,6 +3624,7 @@ export default function Home() {
                       assistant={message.role === "assistant"}
                       complete={message.status === "completed"}
                       streaming={message.status === "streaming"}
+                      activityLabel={streamingActivity}
                       actions={
                         <>
                           {message.role === "assistant" && message.status === "completed" && (
@@ -3645,7 +3667,7 @@ export default function Home() {
                             )}
                         </>
                       }
-                      onFollowUp={(prompt) => {
+                      onFollowUp={(prompt: string) => {
                         setDraft((current) =>
                           current.trim() ? `${current}\n\n${prompt}` : prompt
                         );
@@ -3926,6 +3948,13 @@ export default function Home() {
                     draftStorageReadyKey !== attachmentScope
                   }
                   onOpenTool={selectSurface}
+                  onDeepSearch={() => {
+                    updateDraftActions(composerDraftKey, {
+                      ...composerActions,
+                      web_search: true
+                    });
+                    document.querySelector<HTMLTextAreaElement>(".composer-input")?.focus();
+                  }}
                   onAdd={(files) => void chatAttachments.add(files)}
                   onRemove={(index) =>
                     chatAttachments.replace(

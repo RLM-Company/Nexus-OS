@@ -12,6 +12,10 @@ export const normalizedEmail = (value: string): string | null => {
   return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email) ? email : null;
 };
 
+export const normalizedDisplayName = (value: string): string | null => {
+  const name = value.trim();
+  return name.length > 0 && name.length <= 80 && !/[\r\n\t]/u.test(name) ? name : null;
+};
 export const hashPassword = (password: string): string => {
   if (password.length < 12 || password.length > 512) throw Error("INVALID_PASSWORD");
   const salt = randomBytes(16).toString("hex");
@@ -33,9 +37,15 @@ export class RegistrationStore {
     private readonly now: () => number = Date.now
   ) {}
 
-  requestEmailVerification(email: string, password: string, existingOnly = false): string | null {
+  requestEmailVerification(
+    email: string,
+    password: string,
+    existingOnly = false,
+    displayName: string | null = null
+  ): string | null {
     const normalized = normalizedEmail(email);
     if (!normalized) throw Error("INVALID_EMAIL");
+    if (displayName !== null && !normalizedDisplayName(displayName)) throw Error("INVALID_NAME");
     const passwordHash = hashPassword(password);
     const existing = this.db
       .prepare("SELECT owner_id, password_hash, verified_at FROM auth_accounts WHERE email = ?")
@@ -65,9 +75,15 @@ export class RegistrationStore {
       this.db.prepare("DELETE FROM auth_email_verifications WHERE owner_id = ?").run(ownerId);
       this.db
         .prepare(
-          "INSERT INTO auth_email_verifications (token_hash,owner_id,expires_at,created_at) VALUES (?,?,?,?)"
+          "INSERT INTO auth_email_verifications (token_hash,owner_id,expires_at,created_at,display_name) VALUES (?,?,?,?,?)"
         )
-        .run(tokenHash(token), ownerId, new Date(this.now() + VERIFY_TTL).toISOString(), at);
+        .run(
+          tokenHash(token),
+          ownerId,
+          new Date(this.now() + VERIFY_TTL).toISOString(),
+          at,
+          displayName
+        );
       this.db.exec("COMMIT");
       return token;
     } catch (cause) {
@@ -76,13 +92,16 @@ export class RegistrationStore {
     }
   }
 
-  confirmEmail(token: string): string | null {
+  confirmEmail(
+    token: string,
+    onConfirmed?: (ownerId: string, displayName: string | null) => void
+  ): string | null {
     if (!/^[A-Za-z0-9_-]{43}$/u.test(token)) return null;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const row = this.db
         .prepare(
-          "SELECT owner_id FROM auth_email_verifications WHERE token_hash=? AND consumed_at IS NULL AND expires_at>?"
+          "SELECT owner_id, display_name FROM auth_email_verifications WHERE token_hash=? AND consumed_at IS NULL AND expires_at>?"
         )
         .get(tokenHash(token), new Date(this.now()).toISOString()) as Row | undefined;
       if (!row) {
@@ -103,6 +122,7 @@ export class RegistrationStore {
         )
         .run(ownerId, ownerId, at, at);
       this.db.exec("COMMIT");
+      onConfirmed?.(ownerId, typeof row.display_name === "string" ? row.display_name : null);
       return ownerId;
     } catch (cause) {
       this.db.exec("ROLLBACK");

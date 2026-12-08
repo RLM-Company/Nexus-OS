@@ -196,13 +196,50 @@ const ResponseMarkdown = memo(function ResponseMarkdown({ content }: { content: 
   );
 });
 
+/** Four continuation prompts adapted to the actual answer. They are not a
+ * model-generated list: the real generator needs a dedicated endpoint and is
+ * tracked separately. The prompts always carry the answer into the follow-up
+ * so the model bases its reply on this context. */
+export function contextualFollowUps(content: string): Array<{ label: string; prompt: string }> {
+  const topic = content.replace(/\s+/gu, " ").trim().slice(0, 240);
+  const base = `Опирайся на предыдущий ответ: ${topic}`;
+  const hasNumbers = /\d/u.test(content);
+  const hasSteps = /шаг|план|этап|задач/iu.test(content);
+  return [
+    hasNumbers
+      ? {
+          label: "Свести числа",
+          prompt: `${base}. Сведи все числа в одну таблицу, сохрани единицы и оговорки.`
+        }
+      : {
+          label: "В таблицу",
+          prompt: `${base}. Оформи сравнение в таблицу, сохрани важные факты и отметь пробелы.`
+        },
+    hasSteps
+      ? {
+          label: "Проверить план",
+          prompt: `${base}. Проверь план: зависимости, критерии готовности и риски.`
+        }
+      : {
+          label: "Собрать план",
+          prompt: `${base}. Собери рабочий план: шаги, результаты, зависимости и критерии готовности.`
+        },
+    { label: "Объяснить проще", prompt: `${base}. Объясни проще и приведи один пример.` },
+    {
+      label: "Следующие шаги",
+      prompt: `${base}. Предложи конкретные следующие шаги и что нужно проверить.`
+    }
+  ];
+}
+
 export function ChatResponse({
   content,
   assistant,
   complete = false,
   streaming = false,
   onFollowUp,
-  actions
+  actions,
+  activityLabel
 }: {
   content: string | null;
   assistant: boolean;
@@ -210,8 +247,9 @@ export function ChatResponse({
   streaming?: boolean;
   onFollowUp?: (prompt: string) => void;
   actions?: ReactNode;
+  activityLabel?: string;
 }) {
-  if (!content) return <LoadingDots label="Формирую ответ" />;
+  if (!content) return <LoadingDots label={activityLabel ?? "Формирую ответ"} />;
   if (!assistant)
     return (
       <div>
@@ -235,40 +273,11 @@ export function ChatResponse({
       )}
       {complete && onFollowUp && (
         <div className="response-followups" aria-label="Продолжить разговор">
-          <button
-            type="button"
-            onClick={() =>
-              onFollowUp(
-                "Оформи содержание предыдущего ответа в понятную сравнительную таблицу. Сохрани важные факты и отметь отсутствующие данные."
-              )
-            }
-          >
-            В таблицу <span aria-hidden="true">↗</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onFollowUp(
-                "Преврати предыдущий ответ в рабочий план: шаги, результат каждого шага, зависимости и критерии готовности. Не выдумывай выполненных действий."
-              )
-            }
-          >
-            Собрать план <span aria-hidden="true">↗</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onFollowUp("Объясни предыдущий ответ проще и приведи пример.")}
-          >
-            Объяснить проще <span aria-hidden="true">↗</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onFollowUp("Разверни предыдущий ответ: предложи конкретные следующие шаги.")
-            }
-          >
-            Следующие шаги <span aria-hidden="true">↗</span>
-          </button>
+          {contextualFollowUps(content).map((item) => (
+            <button key={item.label} type="button" onClick={() => onFollowUp(item.prompt)}>
+              {item.label} <span aria-hidden="true">↗</span>
+            </button>
+          ))}
         </div>
       )}
     </div>
