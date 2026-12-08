@@ -1,0 +1,45 @@
+name: Temporary adaptive UI diagnostics
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  checks:
+    if: github.head_ref == 'feature/kosmora-adaptive-ui'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned format output
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in apps/api/src/account-settings/privacy/account-core-adapter.ts apps/api/src/adaptive-ui-routes.ts apps/api/src/app.ts apps/api/src/general-chat-background-run-coordinator.ts apps/api/src/general-chat-routes.ts apps/api/src/manager-background-run-coordinator.ts apps/api/src/server.ts apps/api/test/adaptive-ui.test.ts apps/web/src/app/adaptive-ui/adaptive.css apps/web/src/app/adaptive-ui/desktop.tsx apps/web/src/app/adaptive-ui/pong-engine.test.ts apps/web/src/app/adaptive-ui/pong-engine.ts apps/web/src/app/adaptive-ui/pong.tsx apps/web/src/app/adaptive-ui/proposal.tsx apps/web/src/app/adaptive-ui/provider.tsx apps/web/src/app/adaptive-ui/service-widget.tsx apps/web/src/app/adaptive-ui/settings.tsx apps/web/src/app/adaptive-ui/widgets.tsx apps/web/src/app/chat-response.tsx apps/web/src/app/desktop/page.tsx apps/web/src/app/layout.tsx apps/web/src/app/page.tsx apps/web/src/app/personal-settings/page.tsx apps/web/src/app/sidebar-resize.tsx docs/product/KOSMORA_ADAPTIVE_UI_2026-12-08_RU.md packages/contracts/src/adaptive-ui.ts packages/contracts/src/index.ts packages/core/src/adaptive-ui-instruction.ts packages/core/src/chat.ts packages/core/src/manager.ts packages/db/migrations/meta/_journal.json; do
+            pnpm exec prettier --write "$f"
+            if ! git diff --quiet -- "$f"; then
+              printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+              base64 -w 120 "$f"
+              printf 'KOSMORA_FORMAT_END\n'
+            fi
+          done
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Lint
+        if: always()
+        run: pnpm lint
+      - name: Targeted adaptive UI tests
+        if: always()
+        run: |
+          pnpm --filter @cosmora/api exec vitest run test/adaptive-ui.test.ts
+          pnpm --filter @cosmora/web exec vitest run src/app/adaptive-ui/pong-engine.test.ts
