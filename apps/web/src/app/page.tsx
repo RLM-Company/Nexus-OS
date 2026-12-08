@@ -17,6 +17,7 @@ import { assessTaskComplexity, chooseGreeting, type TaskComplexity } from "./cha
 import { SidebarResize, useSidebarWidth, useSidebarCollapse } from "./sidebar-resize";
 import { InstallApp } from "./install-app";
 import { ChatResponse } from "./chat-response";
+import chatCodeStyles from "./chat-code.module.css";
 import { VoiceComposer } from "./voice/voice-composer";
 import { CompactVoicePlayback } from "./voice/voice-playback";
 import { VoiceAssistant } from "./voice/voice-assistant";
@@ -3857,7 +3858,7 @@ export default function Home() {
         )}
 
         {!activeProject && queuedChatMessages.length > 0 && (
-          <section aria-label="Очередь сообщений" className="chat-queued-messages">
+          <section aria-label="Очередь сообщений" className={chatCodeStyles.queuedMessages}>
             <small>В очереди · {queuedChatMessages.length}</small>
             {queuedChatMessages.map(message => (
               <div key={message.id}>
@@ -3993,7 +3994,7 @@ export default function Home() {
                 <span />
               )}
               {sending && activeLocalChatId && !activeProject && draft.trim() && (
-                <button type="submit" className="composer-queued-send" disabled={loading || !initialRouteReady || executionGate !== "clear" || chatAttachments.reading} aria-label="Отправить в очередь" title="Отправить в очередь">
+                <button type="submit" className={chatCodeStyles.queuedSend} disabled={loading || !initialRouteReady || executionGate !== "clear" || chatAttachments.reading} aria-label="Отправить в очередь" title="Отправить в очередь">
                   <SendIcon />
                 </button>
               )}

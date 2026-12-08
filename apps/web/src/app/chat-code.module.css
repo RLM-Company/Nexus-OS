@@ -192,7 +192,7 @@
   white-space: nowrap;
 }
 
-:global(.chat-queued-messages) {
+.queuedMessages {
   display: grid;
   gap: 5px;
   padding: 8px 12px;
@@ -201,18 +201,18 @@
   color: var(--muted);
   font-size: 12px;
 }
-:global(.chat-queued-messages > div) {
+.queuedMessages > div {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-:global(.chat-queued-messages > div > span) {
+.queuedMessages > div > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:global(.composer-queued-send) {
+.queuedSend {
   display: inline-grid;
   place-items: center;
   width: 36px;
