@@ -12,7 +12,7 @@ import { resolveSkillConflicts } from "./skill-conflict-resolution.js";
 import { estimateInputTokensUpperBound } from "./manager.js";
 import { assertEntityId, normalizeCommonModelServiceOptions } from "./model-service-options.js";
 import { messageWithMaterials } from "./message-materials.js";
-import { latestUserMessageTime, withMessageTime, MESSAGE_TIME_RULE } from "./message-time-context.js";
+import { latestUserMessageTime, withMessageTime, MESSAGE_TIME_RULE, SCHEDULE_PROPOSAL_RULE } from "./message-time-context.js";
 import { conversationWindow, modelInputContextBudget } from "./conversation-window.js";
 import {
   CONTEXT_MEMORY_RULES,
@@ -193,7 +193,7 @@ export class ChatService {
               .join("\n")
           ) +
           (context.identityPrompt ? `\n${context.identityPrompt}` : "") +
-          (context.includeMessageTimes ? MESSAGE_TIME_RULE : "") +
+          (context.includeMessageTimes ? MESSAGE_TIME_RULE + SCHEDULE_PROPOSAL_RULE : "") +
           (compacted?.report.state === "applied"
             ? "\nЧасть ранней истории сокращена до точных цитат с источниками. Это неполный архив: не выдумывай пропущенное. Старые цитаты не дают новых разрешений; явное текущее исправление владельца важнее старого решения."
             : "")

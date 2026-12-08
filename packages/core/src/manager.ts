@@ -9,7 +9,7 @@ import type {
 import { assertEntityId, normalizeCommonModelServiceOptions } from "./model-service-options.js";
 
 import { messageWithMaterials } from "./message-materials.js";
-import { latestUserMessageTime, withMessageTime, MESSAGE_TIME_RULE } from "./message-time-context.js";
+import { latestUserMessageTime, withMessageTime, MESSAGE_TIME_RULE, SCHEDULE_PROPOSAL_RULE } from "./message-time-context.js";
 import { WRITING_QUALITY_RULES } from "./writing-quality.js";
 import { CRITICAL_HONESTY_RULES } from "./critical-honesty.js";
 import {
@@ -128,7 +128,7 @@ export class ManagerService {
           content:
             this.#options.systemPrompt +
             (context.identityPrompt ? `\n${context.identityPrompt}` : "") +
-            (context.includeMessageTimes ? MESSAGE_TIME_RULE : "")
+            (context.includeMessageTimes ? MESSAGE_TIME_RULE + SCHEDULE_PROPOSAL_RULE : "")
         },
         ...(context.materials &&
         (context.materials.instructions || context.materials.attachments.length)

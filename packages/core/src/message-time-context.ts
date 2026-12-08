@@ -34,3 +34,6 @@ export function withMessageTime(
     content: `KOSMORA_MESSAGE_TIME ${JSON.stringify(metadata)}\n${mapped.content}`
   };
 }
+
+/** Only a proposal; the chat renderer requires explicit confirmation. */
+export const SCHEDULE_PROPOSAL_RULE = "\nЕсли пользователь явно просит создать таймер, напоминание или расписание, предложи один fenced-блок с языком kosmora-schedule и строгим JSON: {\"kind\":\"reminder\",\"text\":\"Текст\",\"delay_minutes\":10}. kind reminder не расходует токены; chat запускает запрос в обычном чате. Выбери ровно одно: delay_minutes (целое 1–525600 от подтверждения) или due_at (полная UTC ISO дата с миллисекундами). Для регулярного запуска можно добавить repeat_minutes (1–43200). Не добавляй других ключей. Не создавай предложение без запроса владельца; не утверждай, что оно сохранено или выполнено. Пользователь подтверждает карточку отдельно. Таймеры с субминутной точностью не поддерживаются.";

@@ -220,3 +220,22 @@
   border-radius: 50%;
   cursor: pointer;
 }
+
+.scheduleProposal {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.scheduleProposal textarea {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  font: inherit;
+}
