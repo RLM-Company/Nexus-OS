@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 /** WARP: independent, read-only work in bounded batches. No model calls. */
 export const WARP_READ_CONCURRENCY = 3;
 export type ReadOutcome = PromiseSettledResult<string>;
@@ -24,12 +25,18 @@ export function planWarpBatch<T extends {url:string}>(candidates: readonly T[], 
 
 /** All started requests drain before return, even if a sibling fails. */
 export async function readWarpBatch<T extends {url:string}>(batch:readonly T[],
-  read:(candidate:T)=>Promise<string>, signal:AbortSignal):Promise<Map<string,ReadOutcome>> {
+  read:(candidate:T)=>Promise<string>, signal:AbortSignal):Promise<{outcomes:Map<string,ReadOutcome>;wall_ms:number;sum_read_ms:number}> {
   signal.throwIfAborted();
   if(batch.length>WARP_READ_CONCURRENCY)throw Error("WARP_READ_LIMIT");
+  const started=performance.now();
+  let sum=0;
   const results=await Promise.allSettled(batch.map(async candidate=>{
     signal.throwIfAborted();
-    return read(candidate);
+    const at=performance.now();
+    try{return await read(candidate);}
+    finally{sum+=Math.max(0,performance.now()-at);}
   }));
-  return new Map(batch.map((candidate,index)=>[candidate.url,results[index]!]));
+  return {outcomes:new Map(batch.map((candidate,index)=>[candidate.url,results[index]!])),
+    wall_ms:Math.round(Math.max(0,performance.now()-started)),sum_read_ms:Math.round(sum)};
+
 }

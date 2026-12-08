@@ -249,6 +249,8 @@ export const pinnedTransport: Transport = (url, address, limit, signal) =>
 /** Attempt-local cache of public robots policy only. Never cache DNS or page text. */
 export class ResearchRobotsCache {
   private readonly entries=new Map<string,{status:number;body:string;expires:number}>();
+  private hits=0;
+  get hitCount():number{return this.hits;}
   constructor(private readonly now:()=>number=()=>Date.now()){}
   private key(url:URL,address:ResolvedAddress):string{
     return JSON.stringify([url.origin,address.family,address.address]);
@@ -258,6 +260,7 @@ export class ResearchRobotsCache {
     const entry=this.entries.get(key);
     if(!entry)return;
     if(entry.expires<=this.now()){this.entries.delete(key);return;}
+    this.hits++;
     return {status:entry.status,body:entry.body};
   }
   put(url:URL,address:ResolvedAddress,value:{status:number;body:string}):void{

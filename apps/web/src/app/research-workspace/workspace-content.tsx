@@ -813,6 +813,15 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                   {current.activity.reused} · резервов модели: {current.activity.model_dispatches}
                 </p>
               )}
+              {current.activity?.warp && (
+                <p className={styles.muted} aria-label="Метрики WARP">
+                  WARP · параллельных пакетов: {current.activity.warp.parallel_batches} ·
+                  максимум страниц в пакете: {current.activity.warp.max_batch_size} ·
+                  время завершённых пакетов чтения: {(current.activity.warp.read_wall_ms/1000).toFixed(2)} с ·
+                  суммарное время чтений: {(current.activity.warp.summed_read_ms/1000).toFixed(2)} с ·
+                  попаданий в кэш robots: {current.activity.warp.robots_cache_hits}
+                </p>
+              )}
               {current.status === "completed" && (
                 <ResearchWorkSnapshot key={`${current.id}:${current.updated_at}`} run={current} />
               )}

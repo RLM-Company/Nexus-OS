@@ -378,7 +378,9 @@ export class ResearchCoordinator {
             });
             return;
           }
-          readOutcomes=await readWarpBatch(batch,item=>this.reader.read(item.url,timed,robotsCache),timed);
+          const previousHits=robotsCache?.hitCount??0;
+          const measured=await readWarpBatch(batch,item=>this.reader.read(item.url,timed,robotsCache),timed);
+          readOutcomes=measured.outcomes;
           if(timed.aborted||this.clock()>=deadline){
             if(!outer.aborted)this.activeUpdate(id,owner,["reading"],state=>{
               state.status="paused";state.stage="Лимит времени. Можно продолжить";
@@ -389,6 +391,20 @@ export class ResearchCoordinator {
           if(!latest||latest.status!=="reading"||this.store.isFenced(owner))return;
           if(!this.allowed(latest)){this.pause(id,owner);return;}
           run=latest;
+          if(deep&&run.activity){
+            run=this.activeUpdate(id,owner,["reading"],state=>{
+              if(!state.activity)return;
+              const warp=state.activity.warp??{completed_batches:0,parallel_batches:0,max_batch_size:0,read_wall_ms:0,summed_read_ms:0,robots_cache_hits:0};
+              warp.completed_batches++;
+              warp.parallel_batches+=Number(batch.length>1);
+              warp.max_batch_size=Math.max(warp.max_batch_size,batch.length);
+              warp.read_wall_ms+=measured.wall_ms;
+              warp.summed_read_ms+=measured.sum_read_ms;
+              warp.robots_cache_hits+=(robotsCache?.hitCount??0)-previousHits;
+              state.activity.warp=warp;
+            });
+            if(run?.status!=="reading")return;
+          }
           // Recheck the exclusion list after network I/O before accepting any result.
           if(this.excludedSourceIds(run).has(sourceId))continue;
         }

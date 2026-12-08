@@ -47,6 +47,8 @@ for (const cancel of [false,true]) {
         expect(final.sources.map(s=>s.status)).toEqual(["read","duplicate","duplicate"]);
         expect(final.sources[1]?.duplicate_of).toBe("S1");
         expect(final.activity?.read_attempts).toBe(3);
+        expect(final.activity?.warp).toMatchObject({completed_batches:1,parallel_batches:1,max_batch_size:3});
+        expect(final.activity?.warp?.read_wall_ms).toBeGreaterThanOrEqual(0);
       }
       expect(peak).toBe(3);
     }finally{
