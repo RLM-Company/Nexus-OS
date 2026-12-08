@@ -565,6 +565,7 @@ try {
   automationScheduler = new AutomationScheduler({
     store: automationStore,
     scheduledStars: { schedules: scheduledDispatchStore, missions: starsMissionStore },
+    starsAutomation: { missions: starsMissionStore, ownerIds: starsMissionStore.listActiveOwnerIds() },
     runner: new AutomationRunner({
       store: automationStore,
       workflows: managerWorkStore,

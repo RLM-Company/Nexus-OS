@@ -40,6 +40,15 @@ export class StarsMissionStore {
     return rows.map((row) => JSON.parse(row.state_json) as StoredStarsMission);
   }
 
+  /** Owner ids with stored missions. Used by the canonical automation tick to
+   * scan only real mission owners; never a grant or an identity assertion. */
+  listActiveOwnerIds(): string[] {
+    const rows = this.db
+      .prepare("SELECT DISTINCT owner_id FROM stars_missions ORDER BY owner_id")
+      .all() as { owner_id: string }[];
+    return rows.map((row) => row.owner_id);
+  }
+
   listPublished(ownerId: string, projectId: string): StoredStarsMission[] {
     const rows = this.db
       .prepare(
