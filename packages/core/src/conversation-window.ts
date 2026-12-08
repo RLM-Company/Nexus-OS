@@ -7,14 +7,16 @@ export class ContextTooLargeError extends Error {
     );
   }
 }
+const utf8 = new TextEncoder();
 export const estimateMessageTokens = (message: ModelMessage): number =>
-  new TextEncoder().encode(message.content).length + 8 + (message.images?.length ?? 0) * 16384;
+  utf8.encode(message.content).length + 8 + (message.images?.length ?? 0) * 16384;
 export const estimateInputTokensUpperBound = (messages: ModelMessage[]): number =>
   messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0);
 export const DEFAULT_CONTEXT_BUDGET = 28000;
 const HISTORY_WARNING =
   "\nРанние сообщения не вошли в текущий контекст. Не утверждай, что помнишь их содержание; при необходимости попроси уточнение.";
-const HISTORY_WARNING_BYTES = new TextEncoder().encode(HISTORY_WARNING).length;
+const HISTORY_WARNING_BYTES = utf8.encode(HISTORY_WARNING).length;
+export const HISTORY_RESERVE = Math.max(256, HISTORY_WARNING_BYTES);
 
 /** Legacy standalone callers keep their old budget; production uses its selected route. */
 export function modelInputContextBudget(
@@ -45,40 +47,37 @@ export function conversationWindow(
   if (!Number.isSafeInteger(budget) || budget < 0) throw new RangeError("Invalid context budget");
   const prefixSize = estimateInputTokensUpperBound(prefix);
   if (prefixSize > budget) throw new ContextTooLargeError();
-  const groups: ModelMessage[][] = [];
-  for (const message of conversation) {
-    if (message.role === "user" || groups.length === 0) groups.push([]);
-    groups.at(-1)!.push(message);
-  }
-  let remaining = budget - prefixSize - 256;
+  let remaining = budget - prefixSize - HISTORY_RESERVE;
   let selectedSize = 0;
-  const selected: { messages: ModelMessage[]; size: number }[] = [];
-  for (let index = groups.length - 1; index >= 0; index--) {
-    const group = groups[index]!;
-    const size = estimateInputTokensUpperBound(group);
+  let end = conversation.length;
+  const selected: { start: number; end: number; size: number }[] = [];
+  // Only visit the newest groups until the first one cannot fit. Never build
+  // an array of every historical turn or encode the rest of a discarded turn.
+  while (end > 0) {
+    let start = end - 1;
+    let size = 0;
+    for (;;) {
+      size += estimateMessageTokens(conversation[start]!);
+      if (size > remaining || start === 0 || conversation[start]!.role === "user") break;
+      start--;
+    }
     if (size > remaining) {
-      if (selected.length === 0) throw new ContextTooLargeError();
+      if (!selected.length) throw new ContextTooLargeError();
       break;
     }
-    selected.push({ messages: group, size });
+    selected.push({ start, end, size });
     selectedSize += size;
     remaining -= size;
+    end = start;
   }
-  if (groups.length > selected.length && prefix[0]?.role === "system") {
+  if (end > 0 && prefix[0]?.role === "system") {
     prefix = prefix.map((message, index) =>
-      index === 0
-        ? {
-            ...message,
-            content: message.content + HISTORY_WARNING
-          }
-        : message
+      index === 0 ? { ...message, content: message.content + HISTORY_WARNING } : message
     );
-    // Existing headroom covers today's warning. Keep the output bound explicit
-    // if that text grows later, removing only complete oldest selected groups.
     while (prefixSize + selectedSize + HISTORY_WARNING_BYTES > budget) {
       if (selected.length <= 1) throw new ContextTooLargeError();
       selectedSize -= selected.pop()!.size;
     }
   }
-  return [...prefix, ...selected.reverse().flatMap((group) => group.messages)];
+  return [...prefix, ...conversation.slice(selected.at(-1)?.start ?? conversation.length)];
 }

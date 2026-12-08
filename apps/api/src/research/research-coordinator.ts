@@ -360,14 +360,11 @@ export class ResearchCoordinator {
           const batch = planWarpBatch(run.candidates,run.next_index,remaining,
             item=>!excluded.has(createHash("sha256").update(item.url).digest("hex")) &&
               !this.reusableSource(current,item.url),deep ? 3 : 1);
-          // A fresh exclusion may have appeared since the preceding check.
+          // Never mark an unverified candidate excluded. Re-enter the actual
+          // exclusion check, or retain the serial path for an eligible item.
           if(!batch.length){
-            run=this.activeUpdate(id,owner,["reading"],state=>{
-              state.excluded_source_ids=[...new Set([...(state.excluded_source_ids??[]),sourceId])];
-              state.next_index++;
-            });
-            if(run?.status!=="reading")return;
-            continue;
+            if(this.excludedSourceIds(run).has(sourceId))continue;
+            batch.push(candidate);
           }
           const started=this.activeUpdate(id,owner,["reading"],state=>{
             state.stage=batch.length>1?`Параллельное чтение ${batch.length} источников`:
@@ -405,7 +402,7 @@ export class ResearchCoordinator {
         let failureReason: ResearchSource["failure_reason"];
         try {
           if(!outcome)throw Error("WARP_MISSING_READ");
-          if(outcome.status==="rejected")throw outcome.reason;
+          if(outcome.status==="rejected")throw outcome.reason instanceof Error ? outcome.reason : Error("SOURCE_UNREACHABLE");
           const text=outcome.value;
           if (timed.aborted) throw new Error("ABORTED");
           // Compare the exact bounded text returned by the reader, not the selected excerpts.
