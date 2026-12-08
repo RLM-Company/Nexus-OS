@@ -3476,15 +3476,10 @@ export default function Home() {
                       {message.role !== "assistant" && (
                         <header>
                           <strong>Вы</strong>
-                          <time>
-                            {new Date(message.created_at).toLocaleTimeString("ru", {
-                              hour: "2-digit",
-                              minute: "2-digit"
-                            })}
-                          </time>
                         </header>
                       )}
                       <ChatResponse
+                        createdAt={message.created_at}
                         content={displayedContent(message)}
                         assistant={message.role === "assistant"}
                         complete={message.status === "completed" && message.role !== "system_event"}
@@ -3581,12 +3576,6 @@ export default function Home() {
                     {message.role === "user" && (
                       <header>
                         <strong>Вы</strong>
-                        <time>
-                          {new Date(message.created_at).toLocaleTimeString("ru", {
-                            hour: "2-digit",
-                            minute: "2-digit"
-                          })}
-                        </time>
                       </header>
                     )}
                     {message.role === "assistant" &&
@@ -3599,6 +3588,7 @@ export default function Home() {
                       ) &&
                       message.status === "completed" && <strong>Новая версия</strong>}
                     <ChatResponse
+                      createdAt={message.created_at}
                       content={displayedGeneralContent(message)}
                       assistant={message.role === "assistant"}
                       complete={message.status === "completed"}

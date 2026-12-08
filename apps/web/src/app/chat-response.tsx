@@ -196,12 +196,23 @@ const ResponseMarkdown = memo(function ResponseMarkdown({ content }: { content: 
   );
 });
 
+function MessageTime({ value }: { value?: string | undefined }) {
+  if (!value || !Number.isFinite(Date.parse(value))) return null;
+  const date = new Date(value);
+  return (
+    <time className={styles.messageTime} dateTime={value} title={date.toLocaleString("ru-RU")}>
+      {date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
+    </time>
+  );
+}
+
 export function ChatResponse({
   content,
   assistant,
   complete = false,
   streaming = false,
   onFollowUp,
+  createdAt,
   actions
 }: {
   content: string | null;
@@ -209,6 +220,7 @@ export function ChatResponse({
   complete?: boolean;
   streaming?: boolean;
   onFollowUp?: (prompt: string) => void;
+  createdAt?: string;
   actions?: ReactNode;
 }) {
   if (!content) return <LoadingDots label="Формирую ответ" />;
@@ -220,6 +232,7 @@ export function ChatResponse({
           <div className={styles.userActions}>
             <CopyButton content={content} label="Копировать запрос" iconOnly />
             {actions}
+            <MessageTime value={createdAt} />
           </div>
         )}
       </div>
@@ -231,6 +244,7 @@ export function ChatResponse({
         <div className="response-actions">
           <CopyButton content={content} label="Копировать ответ" iconOnly />
           {actions}
+          <MessageTime value={createdAt} />
         </div>
       )}
       {complete && onFollowUp && (
