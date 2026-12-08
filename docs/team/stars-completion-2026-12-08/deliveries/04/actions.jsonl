@@ -1,0 +1,6 @@
+{"at":"2026-12-08T09:31:44.019Z","event":"check","name":"01 real device lease grants one Stars holder and queues another","status":"pass","detail":"exclusive native lease + FIFO queue + handoff"}
+{"at":"2026-12-08T09:31:44.020Z","event":"check","name":"02 per-tab ownership serializes Stars actions with a generation","status":"pass","detail":"per-tab owner + generation handoff"}
+{"at":"2026-12-08T09:31:44.021Z","event":"check","name":"03 real DOM-diff evidence observes browser change without claiming goal","status":"pass","detail":"change_observed, goal_verified=false"}
+{"at":"2026-12-08T09:31:44.022Z","event":"check","name":"04 Stars mission binds action to server-owned node digest","status":"pass","detail":"mission/node/agent digest bound"}
+{"at":"2026-12-08T09:31:44.024Z","event":"check","name":"05 Stars runtime executes through real bridge evidence, then revoke","status":"pass","detail":"executed + verified + revoked, no secrets"}
+{"at":"2026-12-08T09:31:44.025Z","event":"check","name":"06 Koscode task preserves Stars provenance and stable id","status":"pass","detail":"deterministic Koscode task"}
