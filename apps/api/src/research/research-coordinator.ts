@@ -355,60 +355,87 @@ export class ResearchCoordinator {
         }
         if (!readOutcomes.has(candidate.url)) {
           const excluded = this.excludedSourceIds(run);
-          const remaining = profile.maxSources - run.sources.filter(s=>s.status==="read").length;
+          const remaining =
+            profile.maxSources - run.sources.filter((s) => s.status === "read").length;
           const current = run;
-          const batch = planWarpBatch(run.candidates,run.next_index,remaining,
-            item=>!excluded.has(createHash("sha256").update(item.url).digest("hex")) &&
-              !this.reusableSource(current,item.url),deep ? 3 : 1);
+          const batch = planWarpBatch(
+            run.candidates,
+            run.next_index,
+            remaining,
+            (item) =>
+              !excluded.has(createHash("sha256").update(item.url).digest("hex")) &&
+              !this.reusableSource(current, item.url),
+            deep ? 3 : 1
+          );
           // Never mark an unverified candidate excluded. Re-enter the actual
           // exclusion check, or retain the serial path for an eligible item.
-          if(!batch.length){
-            if(this.excludedSourceIds(run).has(sourceId))continue;
+          if (!batch.length) {
+            if (this.excludedSourceIds(run).has(sourceId)) continue;
             batch.push(candidate);
           }
-          const started=this.activeUpdate(id,owner,["reading"],state=>{
-            state.stage=batch.length>1?`Параллельное чтение ${batch.length} источников`:
-              `Чтение ${state.next_index+1} из ${state.candidates.length}`;
-            if(state.activity)state.activity.read_attempts+=batch.length;
+          const started = this.activeUpdate(id, owner, ["reading"], (state) => {
+            state.stage =
+              batch.length > 1
+                ? `Параллельное чтение ${batch.length} источников`
+                : `Чтение ${state.next_index + 1} из ${state.candidates.length}`;
+            if (state.activity) state.activity.read_attempts += batch.length;
           });
-          if(started?.status!=="reading")return;
-          if(timed.aborted){
-            if(!outer.aborted)this.activeUpdate(id,owner,["reading"],state=>{
-              state.status="paused";state.stage="Лимит времени. Можно продолжить";
-            });
+          if (started?.status !== "reading") return;
+          if (timed.aborted) {
+            if (!outer.aborted)
+              this.activeUpdate(id, owner, ["reading"], (state) => {
+                state.status = "paused";
+                state.stage = "Лимит времени. Можно продолжить";
+              });
             return;
           }
-          const previousHits=robotsCache?.hitCount??0;
-          const measured=await readWarpBatch(batch,item=>this.reader.read(item.url,timed,robotsCache),timed);
-          readOutcomes=measured.outcomes;
-          if(timed.aborted||this.clock()>=deadline){
-            if(!outer.aborted)this.activeUpdate(id,owner,["reading"],state=>{
-              state.status="paused";state.stage="Лимит времени. Можно продолжить";
-            });
+          const previousHits = robotsCache?.hitCount ?? 0;
+          const measured = await readWarpBatch(
+            batch,
+            (item) => this.reader.read(item.url, timed, robotsCache),
+            timed
+          );
+          readOutcomes = measured.outcomes;
+          if (timed.aborted || this.clock() >= deadline) {
+            if (!outer.aborted)
+              this.activeUpdate(id, owner, ["reading"], (state) => {
+                state.status = "paused";
+                state.stage = "Лимит времени. Можно продолжить";
+              });
             return;
           }
-          const latest=this.store.get(id,owner);
-          if(!latest||latest.status!=="reading"||this.store.isFenced(owner))return;
-          if(!this.allowed(latest)){this.pause(id,owner);return;}
-          run=latest;
-          if(deep&&run.activity){
-            run=this.activeUpdate(id,owner,["reading"],state=>{
-              if(!state.activity)return;
-              const warp=state.activity.warp??{completed_batches:0,parallel_batches:0,max_batch_size:0,read_wall_ms:0,summed_read_ms:0,robots_cache_hits:0};
+          const latest = this.store.get(id, owner);
+          if (!latest || latest.status !== "reading" || this.store.isFenced(owner)) return;
+          if (!this.allowed(latest)) {
+            this.pause(id, owner);
+            return;
+          }
+          run = latest;
+          if (deep && run.activity) {
+            run = this.activeUpdate(id, owner, ["reading"], (state) => {
+              if (!state.activity) return;
+              const warp = state.activity.warp ?? {
+                completed_batches: 0,
+                parallel_batches: 0,
+                max_batch_size: 0,
+                read_wall_ms: 0,
+                summed_read_ms: 0,
+                robots_cache_hits: 0
+              };
               warp.completed_batches++;
-              warp.parallel_batches+=Number(batch.length>1);
-              warp.max_batch_size=Math.max(warp.max_batch_size,batch.length);
-              warp.read_wall_ms+=measured.wall_ms;
-              warp.summed_read_ms+=measured.sum_read_ms;
-              warp.robots_cache_hits+=(robotsCache?.hitCount??0)-previousHits;
-              state.activity.warp=warp;
+              warp.parallel_batches += Number(batch.length > 1);
+              warp.max_batch_size = Math.max(warp.max_batch_size, batch.length);
+              warp.read_wall_ms += measured.wall_ms;
+              warp.summed_read_ms += measured.sum_read_ms;
+              warp.robots_cache_hits += (robotsCache?.hitCount ?? 0) - previousHits;
+              state.activity.warp = warp;
             });
-            if(run?.status!=="reading")return;
+            if (run?.status !== "reading") return;
           }
           // Recheck the exclusion list after network I/O before accepting any result.
-          if(this.excludedSourceIds(run).has(sourceId))continue;
+          if (this.excludedSourceIds(run).has(sourceId)) continue;
         }
-        const outcome=readOutcomes.get(candidate.url);
+        const outcome = readOutcomes.get(candidate.url);
         readOutcomes.delete(candidate.url);
         let status: ResearchSource["status"] = "unavailable";
         let passages: string[] = [];
@@ -417,9 +444,10 @@ export class ResearchCoordinator {
         let duplicateInParent: ResearchSource["duplicate_in_parent"];
         let failureReason: ResearchSource["failure_reason"];
         try {
-          if(!outcome)throw Error("WARP_MISSING_READ");
-          if(outcome.status==="rejected")throw outcome.reason instanceof Error ? outcome.reason : Error("SOURCE_UNREACHABLE");
-          const text=outcome.value;
+          if (!outcome) throw Error("WARP_MISSING_READ");
+          if (outcome.status === "rejected")
+            throw outcome.reason instanceof Error ? outcome.reason : Error("SOURCE_UNREACHABLE");
+          const text = outcome.value;
           if (timed.aborted) throw new Error("ABORTED");
           // Compare the exact bounded text returned by the reader, not the selected excerpts.
           const digest = createHash("sha256").update(text).digest("hex");

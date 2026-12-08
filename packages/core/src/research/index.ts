@@ -127,9 +127,18 @@ export interface ResearchRun {
   reuse_parent_evidence?: boolean;
   excluded_source_ids?: string[];
   activity?: {
-    searches: number; read_attempts: number; reused: number; model_dispatches: number;
-    warp?: { completed_batches:number; parallel_batches:number; max_batch_size:number;
-      read_wall_ms:number; summed_read_ms:number; robots_cache_hits:number };
+    searches: number;
+    read_attempts: number;
+    reused: number;
+    model_dispatches: number;
+    warp?: {
+      completed_batches: number;
+      parallel_batches: number;
+      max_batch_size: number;
+      read_wall_ms: number;
+      summed_read_ms: number;
+      robots_cache_hits: number;
+    };
   };
   status: ResearchStatus;
   stage: string;
