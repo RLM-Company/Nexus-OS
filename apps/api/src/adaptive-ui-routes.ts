@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { defaultAdaptiveSettings, parseAdaptiveSettings, type AdaptiveSettings, type IdentityContext } from "@cosmora/contracts";
 export class AdaptiveUIStore {
   constructor(private readonly sql:DatabaseSync){}
@@ -37,7 +37,7 @@ export class AdaptiveUIStore {
 export function registerAdaptiveUIRoutes(app:FastifyInstance,store:AdaptiveUIStore,identityFor:(request:FastifyRequest)=>IdentityContext):void{
   const path="/api/v1/adaptive-ui";
   app.get(path,(request,reply)=>{reply.header("Cache-Control","private, no-store");const owner=identityFor(request).owner_id;try{return {owner_scope:owner,settings:store.read(owner)};}catch(error){if(error instanceof Error&&error.message==="OWNER_DATA_FENCED")return reply.code(423).send({error:error.message});throw error;}});
-  const save=(undo:boolean)=> (request:FastifyRequest,reply:import("fastify").FastifyReply)=>{
+  const save=(undo:boolean)=> (request:FastifyRequest,reply:FastifyReply)=>{
     reply.header("Cache-Control","private, no-store");
     try{
       const owner=identityFor(request).owner_id;
