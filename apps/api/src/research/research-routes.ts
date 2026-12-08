@@ -4,9 +4,11 @@ import { Type } from "typebox";
 import { evaluatePolicy } from "@cosmora/policy-engine";
 import {
   RESEARCH_LIMITS,
+  RESEARCH_PROFILES,
   researchHtml,
   researchMarkdown,
   type ResearchRun,
+  type ResearchSearchMode,
   type ResearchSourceOrigin
 } from "@cosmora/core";
 import type { IdentityContext } from "@cosmora/contracts";
@@ -103,6 +105,7 @@ export function registerResearchRoutes(options: {
   app.get("/api/v1/research/status", () => ({
     available: search.configured,
     limits: RESEARCH_LIMITS,
+    profiles: RESEARCH_PROFILES,
     model_usage: synthesis ? "accounted_gateway" : "unavailable"
   }));
   app.get("/api/v1/research", (request) => ({ items: store.list(identityFor(request).owner_id) }));
@@ -111,6 +114,7 @@ export function registerResearchRoutes(options: {
       project_id: string;
       question: string;
       synthesize: boolean;
+      search_mode?: ResearchSearchMode;
       client_request_id?: string;
       parent_run_id?: string;
       reuse_parent_evidence?: boolean;
@@ -122,7 +126,14 @@ export function registerResearchRoutes(options: {
         body: Type.Object(
           {
             project_id: Type.String({ minLength: 1, maxLength: 128 }),
-            question: Type.String({ minLength: 8, maxLength: 240 }),
+            question: Type.String({ minLength: 8, maxLength: 2000 }),
+            search_mode: Type.Optional(
+              Type.Union([
+                Type.Literal("search"),
+                Type.Literal("deep_search"),
+                Type.Literal("deep_research")
+              ])
+            ),
             synthesize: Type.Boolean(),
             parent_run_id: Type.Optional(Type.String({ format: "uuid" })),
             reuse_parent_evidence: Type.Optional(Type.Boolean()),
@@ -139,6 +150,7 @@ export function registerResearchRoutes(options: {
       const {
         project_id,
         synthesize,
+        search_mode,
         client_request_id,
         parent_run_id,
         reuse_parent_evidence = false
@@ -148,13 +160,15 @@ export function registerResearchRoutes(options: {
       if (!projects.getProject(project_id, owner_id))
         return reply.code(404).send({ error: { code: "PROJECT_NOT_FOUND" } });
       const question = request.body.question.trim();
-      if (question.length < 8) return reply.code(400).send({ error: { code: "VALIDATION_ERROR" } });
+      if (question.length < 8 || ((!search_mode || search_mode === "search") && question.length > 240))
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR" } });
       const id = client_request_id
         ? researchRequestId(owner_id, actor_id, project_id, client_request_id)
         : randomUUID();
       const replay = (previous: ResearchRun) =>
         previous.question === question &&
         previous.initial_model_requested === synthesize &&
+        (previous.search_mode ?? "search") === (search_mode ?? "search") &&
         previous.parent_run_id === parent_run_id &&
         Boolean(previous.reuse_parent_evidence) === reuse_parent_evidence
           ? reply.code(200).send(previous)
@@ -200,6 +214,7 @@ export function registerResearchRoutes(options: {
         actor_id,
         project_id: request.body.project_id,
         question,
+        ...(search_mode ? { search_mode } : {}),
         status: "queued",
         stage: "",
         candidates: [],
@@ -228,7 +243,8 @@ export function registerResearchRoutes(options: {
           id,
           synthesize,
           parent_run_id,
-          reuse_parent_evidence
+          reuse_parent_evidence,
+          search_mode
         );
       } catch {
         if (client_request_id) {
@@ -310,7 +326,7 @@ export function registerResearchRoutes(options: {
         params: idParams,
         body: Type.Object(
           {
-            source_index: Type.Integer({ minimum: 0, maximum: RESEARCH_LIMITS.maxCandidates - 1 })
+            source_index: Type.Integer({ minimum: 0, maximum: RESEARCH_PROFILES.deep_research.maxCandidates - 1 })
           },
           { additionalProperties: false }
         )
@@ -346,7 +362,7 @@ export function registerResearchRoutes(options: {
         params: idParams,
         body: Type.Object(
           {
-            source_index: Type.Integer({ minimum: 0, maximum: RESEARCH_LIMITS.maxCandidates - 1 }),
+            source_index: Type.Integer({ minimum: 0, maximum: RESEARCH_PROFILES.deep_research.maxCandidates - 1 }),
             role: Type.Union([Type.Literal("primary"), Type.Literal("independent"), Type.Null()]),
             note: Type.String({ maxLength: 500 })
           },
