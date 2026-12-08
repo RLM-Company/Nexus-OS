@@ -295,6 +295,12 @@ export interface ResearchSourceReceipt {
   position: number;
   /** Quote is data from the trusted read snapshot, not proof of truth. */
   quote: string;
+  /** Literal comparison with this saved snapshot; not independent fact verification. */
+  verification?: {
+    source_quote_verified: boolean;
+    claim_assessment: "verified" | "unconfirmed" | "refuted";
+    reason: string;
+  };
 }
 export function researchSourceReceipts(
   run: ResearchRun,
@@ -323,7 +329,10 @@ export function researchSourceReceipts(
           content_digest: source.content_digest ?? null,
           excerpt_sha256: createHash("sha256").update(item.excerpt).digest("hex"),
           position: Number(citation.excerpt_id.slice(1)) - 1,
-          quote: item.excerpt
+          quote: item.excerpt,
+          ...(run.search_mode && run.search_mode !== "search"
+            ? { verification: checkResearchReceipt(claim.text, item, source) }
+            : {})
         }
       ];
     })
@@ -508,6 +517,48 @@ export function verifyResearchClaim(input: ResearchClaimCheckInput): ResearchCla
 
 /** Honest, read-only view of snapshot identity, boundedness and contradictions.
  * Used by both exported report formats so they cannot disagree. */
+function checkResearchReceipt(
+  claim: string,
+  evidence: ReturnType<typeof researchEvidence>[number],
+  source: ResearchSource
+): ResearchClaimCheckReport {
+  const unconfirmed = (reason: string): ResearchClaimCheckReport => ({
+    source_quote_verified: false,
+    claim_assessment: "unconfirmed",
+    reason
+  });
+  const digest = source.content_digest;
+  if (!digest || !evidence.excerpt.includes(claim.trim()))
+    return unconfirmed("Вывод не совпадает дословно с доверенной выдержкой или нет снимка.");
+  const numbers = [...claim.matchAll(NUMBER_WITH_UNIT)];
+  if (!numbers.length)
+    return {
+      source_quote_verified: true,
+      claim_assessment: "unconfirmed",
+      reason: "Дословная выдержка найдена; истинность утверждения отдельно не проверена."
+    };
+  for (const match of numbers) {
+    const unit = (match[2] ?? "").replace(/[.,;:!?]+$/u, "");
+    if (!unit) return unconfirmed("Число без однозначной единицы требует отдельной проверки.");
+    const checked = verifyResearchClaim({
+      evidence,
+      claim_text: claim,
+      expected_value: match[1]!.replace(/[\s\u00a0\u202f]/g, ""),
+      expected_unit: unit,
+      trusted_page_version: evidence.excerpt_id,
+      cited_page_version: evidence.excerpt_id,
+      trusted_snapshot_digest: digest,
+      cited_snapshot_digest: digest
+    });
+    if (!checked.source_quote_verified) return checked;
+  }
+  return {
+    source_quote_verified: true,
+    claim_assessment: "unconfirmed",
+    reason: "Числа и единицы совпадают со снимком; независимая истинность не установлена."
+  };
+}
+
 export interface ResearchSnapshotView {
   snapshots: { id: string; digest: string; checked_at: string }[];
   read_count: number;
@@ -537,7 +588,7 @@ export function researchSnapshotView(run: ResearchRun): ResearchSnapshotView {
     read_count,
     candidate_count: run.candidates.length,
     checked_count: run.next_index,
-    max_sources: RESEARCH_LIMITS.maxSources,
+    max_sources: researchProfile(run.search_mode).maxSources,
     attempts: run.attempts,
     max_attempts: RESEARCH_LIMITS.maxAttempts,
     truncated_by_limits: run.candidates.length > run.next_index,
@@ -568,6 +619,10 @@ export function researchMarkdown(run: ResearchRun): string {
     ...(run.parent_run_id ? [`Исходное исследование: ${run.parent_run_id}.`] : []),
     "",
     `Статус: ${run.status}. Создано: ${run.created_at}. Обновлено: ${run.updated_at}.`,
+    ...(run.search_mode ? [`Режим: ${run.search_mode}.`] : []),
+    ...(run.search_queries?.length
+      ? ["", "## Выполненные запросы", ...run.search_queries.map((query) => `- ${safeMarkdown(query)}`)]
+      : []),
     "",
     "## Ответ по проверенным выдержкам",
     "",
@@ -730,7 +785,7 @@ export function researchMarkdown(run: ResearchRun): string {
     "",
     "## Ограничения",
     "",
-    `Прочитано страниц: ${run.sources.filter((s) => s.status === "read").length} из ${run.candidates.length} кандидатов (проверено адресов: ${view.checked_count}); максимум ${RESEARCH_LIMITS.maxSources} прочитанных страниц. Источники могли измениться после даты проверки. Закрытый контент, авторизация и CAPTCHA не обходились.`,
+    `Прочитано страниц: ${run.sources.filter((s) => s.status === "read").length} из ${run.candidates.length} кандидатов (проверено адресов: ${view.checked_count}); максимум ${researchProfile(run.search_mode).maxSources} прочитанных страниц. Источники могли измениться после даты проверки. Закрытый контент, авторизация и CAPTCHA не обходились.`,
     ""
   );
   return lines.join("\n");
@@ -776,6 +831,9 @@ export function researchHtml(run: ResearchRun): string {
         .join("")}</ul>`
     : "";
   const view = researchSnapshotView(run);
+  const queryHtml = run.search_queries?.length
+    ? `<h2>Выполненные запросы</h2><ol>${run.search_queries.map((query) => `<li>${h(query)}</li>`).join("")}</ol>`
+    : "";
   const snapshotHtml = `<h2>Снимки источников</h2>${view.snapshots.length ? `<ul>${view.snapshots.map((s) => `<li>${h(s.id)}: дайджест ${h(s.digest)}…, получен ${h(s.checked_at)}</li>`).join("")}</ul>` : "<p>Снимки с дайджестом отсутствуют.</p>"}<h2>Границы исследования</h2><p>Прочитано ${view.read_count} из ${view.candidate_count} кандидатов (лимит ${view.max_sources}); попыток ${view.attempts} из ${view.max_attempts}. ${view.truncated_by_limits ? "Достигнут предел просмотра: исследование ограничено и не охватывает все найденные источники." : "Все найденные кандидаты рассмотрены в пределах лимита."}</p><h2>Противоречия (значения и единицы)</h2>${view.contradictions.length ? `<ol>${view.contradictions.map((c) => `<li>${h(c)}</li>`).join("")}</ol>` : "<p>Явных расхождений не зафиксировано; это не означает их отсутствия.</p>"}<p>Разные значения сохранены как есть: победитель не выбран, единицы не нормализованы.</p>`;
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Исследование — Kosmora</title><style>body{font:16px/1.65 system-ui,sans-serif;max-width:860px;margin:3rem auto;padding:0 1.5rem;color:#181818}blockquote{border-left:3px solid #999;padding-left:1rem;margin-left:0;white-space:pre-wrap}small{color:#555}a{color:inherit;overflow-wrap:anywhere}hr{border:0;border-top:1px solid #bbb}</style></head><body><h1>${h(run.question)}</h1><small>${h(run.updated_at)} · ${h(run.status)}</small>${run.parent_run_id ? `<p>Исходное исследование: ${h(run.parent_run_id)}.</p>` : ""}${answerHtml}${receiptsHtml}<h2>Ответ по проверенным выдержкам</h2><p>Фрагменты прочитанных страниц. Модельный синтез не является независимой проверкой фактов.</p>${sources.length ? `<h2>Краткая сводка по источникам</h2><ol>${sources.map((source) => `<li>${h(source.passages[0]!.slice(0, 260))} <a href="${h(source.url)}" rel="noopener noreferrer">[S${run.sources.indexOf(source) + 1}:E1]</a></li>`).join("")}</ol><h2>Подтверждающие фрагменты</h2>` + sources.map((source) => `<section><h3>S${run.sources.indexOf(source) + 1}. ${h(source.title)}</h3>${source.passages.map((p, index) => `<p><strong>S${run.sources.indexOf(source) + 1}:E${index + 1}</strong></p><blockquote id="excerpt-S${run.sources.indexOf(source) + 1}-E${index + 1}">${h(p)}</blockquote>`).join("")}<p><a rel="noopener noreferrer" href="${h(source.url)}">Источник S${run.sources.indexOf(source) + 1}</a></p></section>`).join("") : "<p>Пригодных выдержек не найдено.</p>"}<hr><h2>Реестр источников</h2><ol>${run.sources.map((source, index) => `<li>S${index + 1}: <a rel="noopener noreferrer" href="${h(source.url)}">${h(source.title)}</a> — ${h(source.status)} (${h(source.checked_at)})${source.failure_reason ? ` — ${h(source.failure_reason)}` : ""}${source.content_digest ? ` — SHA-256 <code>${h(source.content_digest)}</code>` : ""}${source.duplicate_of ? ` — совпадает со снимком ${h(source.duplicate_of)}` : ""}${source.duplicate_in_parent ? ` — копия ${h(source.duplicate_in_parent.source_id)} из прежнего отчёта ${h(source.duplicate_in_parent.run_id)}` : ""}${source.origin ? ` — отметка владельца «${h(RESEARCH_ORIGIN_LABELS[source.origin.role])}»: ${h(source.origin.note)}` : ""}</li>`).join("")}</ol>${snapshotHtml}<p>Лимит: до ${RESEARCH_LIMITS.maxSources} прочитанных страниц. Вход на сайты и обход ограничений не выполнялись.</p></body></html>`;
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Исследование — Kosmora</title><style>body{font:16px/1.65 system-ui,sans-serif;max-width:860px;margin:3rem auto;padding:0 1.5rem;color:#181818}blockquote{border-left:3px solid #999;padding-left:1rem;margin-left:0;white-space:pre-wrap}small{color:#555}a{color:inherit;overflow-wrap:anywhere}hr{border:0;border-top:1px solid #bbb}</style></head><body><h1>${h(run.question)}</h1><small>${h(run.updated_at)} · ${h(run.status)}</small>${run.parent_run_id ? `<p>Исходное исследование: ${h(run.parent_run_id)}.</p>` : ""}${queryHtml}${answerHtml}${receiptsHtml}<h2>Ответ по проверенным выдержкам</h2><p>Фрагменты прочитанных страниц. Модельный синтез не является независимой проверкой фактов.</p>${sources.length ? `<h2>Краткая сводка по источникам</h2><ol>${sources.map((source) => `<li>${h(source.passages[0]!.slice(0, 260))} <a href="${h(source.url)}" rel="noopener noreferrer">[S${run.sources.indexOf(source) + 1}:E1]</a></li>`).join("")}</ol><h2>Подтверждающие фрагменты</h2>` + sources.map((source) => `<section><h3>S${run.sources.indexOf(source) + 1}. ${h(source.title)}</h3>${source.passages.map((p, index) => `<p><strong>S${run.sources.indexOf(source) + 1}:E${index + 1}</strong></p><blockquote id="excerpt-S${run.sources.indexOf(source) + 1}-E${index + 1}">${h(p)}</blockquote>`).join("")}<p><a rel="noopener noreferrer" href="${h(source.url)}">Источник S${run.sources.indexOf(source) + 1}</a></p></section>`).join("") : "<p>Пригодных выдержек не найдено.</p>"}<hr><h2>Реестр источников</h2><ol>${run.sources.map((source, index) => `<li>S${index + 1}: <a rel="noopener noreferrer" href="${h(source.url)}">${h(source.title)}</a> — ${h(source.status)} (${h(source.checked_at)})${source.failure_reason ? ` — ${h(source.failure_reason)}` : ""}${source.content_digest ? ` — SHA-256 <code>${h(source.content_digest)}</code>` : ""}${source.duplicate_of ? ` — совпадает со снимком ${h(source.duplicate_of)}` : ""}${source.duplicate_in_parent ? ` — копия ${h(source.duplicate_in_parent.source_id)} из прежнего отчёта ${h(source.duplicate_in_parent.run_id)}` : ""}${source.origin ? ` — отметка владельца «${h(RESEARCH_ORIGIN_LABELS[source.origin.role])}»: ${h(source.origin.note)}` : ""}</li>`).join("")}</ol>${snapshotHtml}<p>Лимит: до ${researchProfile(run.search_mode).maxSources} прочитанных страниц. Вход на сайты и обход ограничений не выполнялись.</p></body></html>`;
 }
