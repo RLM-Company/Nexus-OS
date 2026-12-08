@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { parseVisualView, visualCalculation, type VisualView } from "./visual-response-schema";
 import styles from "./visual-response.module.css";
 
@@ -24,7 +24,47 @@ function DataTable({ columns, rows }: Pick<Extract<VisualView, { type: "table" }
 
 const palette = ["#4c82d0", "#159a89", "#c1812e", "#a46bc7", "#d05e74", "#7b8895"];
 
+function PieChart({ view }: { view: Extract<VisualView, { type: "chart" }> }) {
+  const values = view.series[0]!.values;
+  const total = values.reduce((sum, value) => sum + value, 0);
+  const circumference = 2 * Math.PI * 64;
+  let offset = 0;
+  return (
+    <>
+      <svg className={styles.chart} viewBox="0 0 320 180" role="img" aria-label={view.title}>
+        {values.map((value, i) => {
+          const length = value / total * circumference;
+          const start = offset;
+          offset += length;
+          return value === 0 ? null : (
+            <circle key={i} cx={160} cy={90} r={64} fill="none" stroke={palette[i]}
+              strokeWidth={34} strokeDasharray={length + " " + (circumference - length)}
+              strokeDashoffset={-start} transform="rotate(-90 160 90)">
+              <title>{view.labels[i]}: {format(value)} ({format(value / total * 100)}%)</title>
+            </circle>
+          );
+        })}
+        <text x="160" y="86" fill="currentColor" textAnchor="middle" fontSize="16">{format(total)}</text>
+        <text x="160" y="103" fill="currentColor" textAnchor="middle" fontSize="10">{view.unit ?? "Всего"}</text>
+      </svg>
+      <div className={styles.legend}>
+        {view.labels.map((label, i) => (
+          <span key={i}><span className={styles.swatch} style={{ backgroundColor: palette[i] }} />
+            {label}: {format(values[i]! / total * 100)}%
+          </span>
+        ))}
+      </div>
+      <details className={styles.details}>
+        <summary>Данные графика</summary>
+        <DataTable columns={["Категория", view.series[0]!.label, "Доля, %"]}
+          rows={view.labels.map((label, i) => [label, values[i]!, values[i]! / total * 100])} />
+      </details>
+    </>
+  );
+}
+
 function ChartView({ view }: { view: Extract<VisualView, { type: "chart" }> }) {
+  if (view.kind === "pie") return <PieChart view={view} />;
   const values = view.series.flatMap((series) => series.values);
   const low = Math.min(0, ...values);
   const high = Math.max(0, ...values);
@@ -147,6 +187,83 @@ function Checklist({ view }: { view: Extract<VisualView, { type: "checklist" }> 
   );
 }
 
+function Graph({ view }: { view: Extract<VisualView, { type: "graph" }> }) {
+  const marker = useId();
+  const positions = new Map(view.nodes.map((node, i) => {
+    const angle = 2 * Math.PI * i / view.nodes.length - Math.PI / 2;
+    return [node.id, { x: 300 + 220 * Math.cos(angle), y: 205 + 147 * Math.sin(angle), label: node.label }];
+  }));
+  return (
+    <>
+      <svg className={styles.chart} viewBox="0 0 600 410" role="img" aria-label={view.title}>
+        <defs>
+          <marker id={marker} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor" />
+          </marker>
+        </defs>
+        {view.edges.map((edge, i) => {
+          const a = positions.get(edge.from)!;
+          const b = positions.get(edge.to)!;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const d = Math.hypot(dx, dy) || 1;
+          const inset = Math.min(37, d / 3);
+          return <line key={i} x1={a.x + dx / d * inset} y1={a.y + dy / d * inset}
+            x2={b.x - dx / d * inset} y2={b.y - dy / d * inset}
+            stroke="currentColor" opacity={0.55} markerEnd={"url(#" + marker + ")"} />;
+        })}
+        {view.nodes.map((node) => {
+          const p = positions.get(node.id)!;
+          return (
+            <g key={node.id}>
+              <rect x={p.x - 42} y={p.y - 20} width="84" height="40" rx="8" fill="currentColor" fillOpacity={0.07} stroke="currentColor" strokeOpacity={0.4} />
+              <text x={p.x} y={p.y + 4} textAnchor="middle" fill="currentColor" fontSize="10">
+                <title>{node.label}</title>{node.label.length > 12 ? node.label.slice(0, 11) + "…" : node.label}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+      <details className={styles.details}>
+        <summary>Связи и узлы</summary>
+        <DataTable columns={["Узел", "Связи"]}
+          rows={view.nodes.map((node) => [node.label, view.edges.filter((edge) => edge.from === node.id).map((edge) => positions.get(edge.to)!.label).join(", ") || "—"])} />
+      </details>
+    </>
+  );
+}
+
+function ChoiceForm({ view }: { view: Extract<VisualView, { type: "form" }> }) {
+  const [values, setValues] = useState<string[]>(() => view.fields.map(() => ""));
+  const [submitted, setSubmitted] = useState(false);
+  return (
+    <form className={styles.calculator} onSubmit={(event) => {
+      event.preventDefault();
+      setSubmitted(true);
+    }}>
+      {view.fields.map((field, i) => (
+        <label key={i} className={styles.control}>
+          <span>{field.label}</span>
+          <select value={values[i]} required onChange={(event) => {
+            const next = event.target.value;
+            setValues((old) => old.map((value, j) => i === j ? next : value));
+            setSubmitted(false);
+          }}>
+            <option value="">Выберите вариант</option>
+            {field.options.map((option) => <option key={option} value={option}>{option}</option>)}
+          </select>
+        </label>
+      ))}
+      <button type="submit" className={styles.reset}>Показать выбор</button>
+      {submitted && <div role="status" className={styles.result}>
+        <strong>Выбранные параметры</strong>
+        <DataTable columns={["Параметр", "Значение"]} rows={view.fields.map((field, i) => [field.label, values[i]!])} />
+        <small>Данные остаются в этом блоке и никуда не отправлены.</small>
+      </div>}
+    </form>
+  );
+}
+
 function ViewBody({ view }: { view: VisualView }) {
   switch (view.type) {
     case "metrics":
@@ -164,6 +281,8 @@ function ViewBody({ view }: { view: VisualView }) {
     case "chart": return <ChartView view={view} />;
     case "calculator": return <Calculator view={view} />;
     case "checklist": return <Checklist view={view} />;
+    case "graph": return <Graph view={view} />;
+    case "form": return <ChoiceForm view={view} />;
     case "flow":
     case "timeline":
       return (
