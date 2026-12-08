@@ -20,11 +20,8 @@ export function starsMapPage({
   if (count <= 0) return { first: 0, last: 0, page: 0, pages: 0 };
   const pages = Math.ceil(count / STARS_MAP_PAGE_SIZE);
   const selectedPage =
-    selectedIndex < 0
-      ? 0
-      : Math.min(Math.floor(selectedIndex / STARS_MAP_PAGE_SIZE), pages - 1);
-  const page =
-    offset === null ? selectedPage : Math.min(Math.max(offset, 0), pages - 1);
+    selectedIndex < 0 ? 0 : Math.min(Math.floor(selectedIndex / STARS_MAP_PAGE_SIZE), pages - 1);
+  const page = offset === null ? selectedPage : Math.min(Math.max(offset, 0), pages - 1);
   const first = page * STARS_MAP_PAGE_SIZE;
   return {
     first,
