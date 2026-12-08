@@ -42,6 +42,7 @@ import {
   upgradeAccountProfileColumns,
   StepUpProofStore,
   ProjectMembershipStore,
+  StarsCollaborationStore,
   DeveloperApiStore,
   UsageStore
 } from "@cosmora/db";
@@ -184,6 +185,7 @@ try {
   const sharedBudget = new SharedOwnerBudget(accountStore, projectStore);
   const documentLibrary = new DocumentLibraryStore(database.sqlite);
   const projectMembershipStore = new ProjectMembershipStore(database.sqlite);
+  const starsCollaborationStore = new StarsCollaborationStore(database.sqlite);
   const canvasStore = new CanvasArtifactStore(database.sqlite);
   const documentAnswerStore = new DocumentAnswerStore(database.sqlite);
   const documentAnswerService = new DocumentAnswerService(
@@ -387,6 +389,7 @@ try {
     documentLibrary,
     documentAnswerService,
     projectMembershipStore,
+    starsCollaborationStore,
     chatHistorySearchStore,
     presentationStore,
     notificationStore,

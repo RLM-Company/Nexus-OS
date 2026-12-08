@@ -6,7 +6,8 @@ import {
   StarsMissionEventSchema,
   type CreateStarsMission,
   type IdentityContext,
-  type StarsMissionEvent
+  type StarsMissionEvent,
+  type StarsConflictDecision
 } from "@cosmora/contracts";
 import {
   applyStarsMissionEvent,
@@ -45,6 +46,9 @@ import {
   starsSharing,
   type StarsNodeMessage
 } from "./stars-project-access.js";
+import type { StarsCollaborationStore } from "@cosmora/db";
+import { CollaborationError } from "@cosmora/db";
+import { StarsConflictDecisionSchema } from "@cosmora/contracts";
 
 type MissionRun = {
   project_id: string;
@@ -61,6 +65,7 @@ export function registerStarsMissionRoutes({
   dag,
   orgStore,
   membership,
+  collaboration,
   identityFor
 }: {
   app: FastifyInstance;
@@ -70,6 +75,7 @@ export function registerStarsMissionRoutes({
   dag?: WorkDagCoordinator;
   orgStore?: StarsOrgStore;
   membership?: ProjectMembershipStore;
+  collaboration?: StarsCollaborationStore;
   identityFor: (request: FastifyRequest) => IdentityContext;
 }): void {
   const base = "/api/v1/stars/missions";
@@ -1081,6 +1087,52 @@ export function registerStarsMissionRoutes({
       } catch (error) {
         if (error instanceof WorkDagConflict || error instanceof ManagerWorkConflict)
           return reply.code(409).send({ error: error.message });
+        throw error;
+      }
+    }
+  );
+
+  /** Responsible-verified arbitration. The actor is taken from the session and
+   * compared to the mission's brief.responsible; body owner/from/role are never
+   * evidence. Works even when a WorkDAG is bound (unlike generic events). */
+  app.post<{ Params: { id: string }; Body: StarsConflictDecision }>(
+    base + "/:id/conflicts/resolve",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: StarsConflictDecisionSchema }
+    },
+    (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const identity = identityFor(request);
+      if (!collaboration) return reply.code(404).send({ error: "COLLABORATION_UNAVAILABLE" });
+      const missionOwnerId = collaboration.missionOwner(request.params.id);
+      if (!missionOwnerId) return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
+      const mission = store.get(request.params.id, missionOwnerId);
+      if (!mission) return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
+      const projectId = (mission as { team_scope?: string }).team_scope;
+      if (!projectId) return reply.code(409).send({ error: "MISSION_PROJECT_MISSING" });
+      if (
+        identity.owner_id !== missionOwnerId &&
+        !membership?.canAccess(projectId, identity.owner_id)
+      )
+        return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
+      const brief = (mission as { brief?: { responsible?: string } }).brief;
+      const conflicts = (mission as { conflicts?: unknown[] }).conflicts ?? [];
+      if (request.body.conflict_index >= conflicts.length)
+        return reply.code(409).send({ error: "CONFLICT_NOT_FOUND" });
+      if (!brief?.responsible || identity.actor_id !== brief.responsible)
+        return reply.code(403).send({ error: "RESPONSIBLE_ACTOR_REQUIRED" });
+      try {
+        return collaboration.recordDecision({
+          ...request.body,
+          missionId: request.params.id,
+          owner: missionOwnerId,
+          projectId,
+          resolvedBy: identity.actor_id
+        });
+      } catch (error) {
+        if (error instanceof CollaborationError)
+          return reply.code(409).send({ error: { code: error.code } });
         throw error;
       }
     }
