@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { AutomationStore, ScheduledDispatchStore, StarsMissionStore } from "@cosmora/db";
 import { dispatchScheduledStars } from "./scheduled-stars-dispatch.js";
+import { tickStarsAutomation } from "./stars-automation-ticker.js";
 import type { AutomationRunner } from "./automation-runner.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 
@@ -9,6 +10,9 @@ export interface AutomationSchedulerOptions {
   runner: AutomationRunner;
   coordinator: ManagerWorkCoordinator;
   scheduledStars?: { schedules: ScheduledDispatchStore; missions: StarsMissionStore };
+  /** #06 Stars automation: cheap per-tick mission checks through the canonical
+   * scheduler. No second timer; owner ids are supplied by the server. */
+  starsAutomation?: { missions: StarsMissionStore; ownerIds: readonly string[] };
   logger?: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
   /** Server tick cadence in ms. 0 disables the timer entirely. */
   intervalMs?: number;
@@ -43,6 +47,7 @@ const asMessage = (cause: unknown): string =>
 export class AutomationScheduler {
   readonly #store: AutomationStore;
   readonly #scheduledStars: AutomationSchedulerOptions["scheduledStars"];
+  readonly #starsAutomation: AutomationSchedulerOptions["starsAutomation"];
   readonly #runner: AutomationRunner;
   readonly #coordinator: ManagerWorkCoordinator;
   readonly #logger: Pick<FastifyBaseLogger, "info" | "warn" | "error"> | undefined;
@@ -56,6 +61,7 @@ export class AutomationScheduler {
   constructor(options: AutomationSchedulerOptions) {
     this.#store = options.store;
     this.#scheduledStars = options.scheduledStars;
+    this.#starsAutomation = options.starsAutomation;
     this.#runner = options.runner;
     this.#coordinator = options.coordinator;
     this.#logger = options.logger;
@@ -152,6 +158,16 @@ export class AutomationScheduler {
         } catch (cause) {
           record(cause, `scheduled Stars ${item.id}`);
         }
+      }
+    }
+
+    if (this.#starsAutomation) {
+      const { missions, ownerIds } = this.#starsAutomation;
+      try {
+        const results = tickStarsAutomation(missions, ownerIds, this.#now());
+        for (const result of results) if (result.applied) summary.collected++;
+      } catch (cause) {
+        record(cause, "Stars automation tick");
       }
     }
 
