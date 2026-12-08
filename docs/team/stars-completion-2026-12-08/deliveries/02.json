@@ -1,0 +1,23 @@
+{
+  "id": "02",
+  "branch": "stars/02-memory-20261208",
+  "head_sha": "PENDING",
+  "pr": "PENDING",
+  "ci_url": "PENDING",
+  "status": "ready_for_integration",
+  "scenarios_passed": 10,
+  "scenarios_total": 10,
+  "live_acceptance": "not_performed",
+  "blockers": [
+    "Executor 01 must connect the additive agent-context route and supply real knowledge/revokedSources from existing stores; request in requests/02-stars-agent-context.md",
+    "No real provider/device/account access used; real-tool and live-provider levels are intentionally not claimed"
+  ],
+  "evidence_levels": {
+    "local_unit": "9 core tests (context/memory/skills)",
+    "integration_fixture": "1 Fastify route test with fake identity and resolver",
+    "real_tool": "not performed",
+    "live_provider": "not performed",
+    "owner_device": "not performed"
+  },
+  "notes": "Scope is a leaf adapter over existing Kosmora memory/skills/sources, not a second engine. JSON head_sha/pr/ci_url are fixed after the final commit and PR."
+}

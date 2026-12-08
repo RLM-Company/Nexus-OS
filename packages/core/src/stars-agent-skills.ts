@@ -8,7 +8,7 @@ import {
   type SkillResultEvaluation
 } from "@cosmora/contracts";
 import { resolveSkillConflicts, type ResolvedSkill } from "./skill-conflict-resolution.js";
-import { evaluateSkillResult, type SkillResultReport } from "./skill-result-evaluation.js";
+import { evaluateSkillResult } from "./skill-result-evaluation.js";
 
 export type StarsSkillBinding = {
   skill_id: string;
@@ -48,7 +48,9 @@ export function bindStarsSkills(
 
 /** Deterministic style/structure check for a step result. Does not claim that
  * the answer is truthful or that weights were trained. */
-export function checkStarsStyle(evaluation: SkillResultEvaluation): SkillResultReport {
+export function checkStarsStyle(
+  evaluation: SkillResultEvaluation
+): ReturnType<typeof evaluateSkillResult> {
   return evaluateSkillResult(evaluation);
 }
 

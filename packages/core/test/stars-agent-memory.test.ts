@@ -20,20 +20,13 @@ const base = (
   scope: AgentKnowledge["scope"],
   owner: string,
   project: string,
-  extra: Partial<AgentKnowledge> = {}
+  extra: Partial<AgentKnowledge> & { source_id?: string } = {}
 ): AgentKnowledge => ({
   id,
   kind,
   text,
   title: id,
   scope,
-  origin: {
-    owner_id: owner,
-    business_id: `${owner}-biz`,
-    project_id: project,
-    ...(extra.origin ?? {}),
-    ...(extra.source_id ? { source_id: extra.source_id } : {})
-  },
   version: 1,
   updated_at: NOW,
   ...extra,
