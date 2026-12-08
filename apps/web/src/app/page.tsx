@@ -3677,6 +3677,28 @@ export default function Home() {
                         responseStatus={message.status}
                         actions={
                           <>
+                            {chatMode === "work" &&
+                              activeLocalChatId &&
+                              !activeLocalChat?.confidential &&
+                              message.role === "user" &&
+                              message.status === "completed" && (
+                                <details className="user-message-menu">
+                                  <summary
+                                    aria-label="Дополнительные действия с сообщением"
+                                    title="Дополнительные действия"
+                                  >
+                                    <WorkspaceIcon name="more" />
+                                  </summary>
+                                  <div className="user-message-menu-panel">
+                                    <ChatWorkHandoff
+                                      key={`${draftOwnerScope}:${message.id}`}
+                                      chatId={activeLocalChatId}
+                                      messageId={message.id}
+                                      disabled={loading || executionGate !== "clear"}
+                                    />
+                                  </div>
+                                </details>
+                              )}
                             {message.role === "assistant" && message.status === "completed" && (
                               <CompactVoicePlayback text={message.content} />
                             )}
@@ -3735,6 +3757,7 @@ export default function Home() {
                           </details>
                         )}
                       {chatMode === "kosmora" &&
+                        message.role === "assistant" &&
                         message.status === "completed" &&
                         message.content.trim() && (
                           <button
@@ -3747,18 +3770,6 @@ export default function Home() {
                           </button>
                         )}
                       <ChatMessageAttachments files={message.attachments ?? []} />
-                      {chatMode === "work" &&
-                        activeLocalChatId &&
-                        !activeLocalChat?.confidential &&
-                        message.role === "user" &&
-                        message.status === "completed" && (
-                          <ChatWorkHandoff
-                            key={`${draftOwnerScope}:${message.id}`}
-                            chatId={activeLocalChatId}
-                            messageId={message.id}
-                            disabled={loading || executionGate !== "clear"}
-                          />
-                        )}
                       {chatMode === "kosmora" &&
                         activeLocalChatId &&
                         message.role === "user" &&

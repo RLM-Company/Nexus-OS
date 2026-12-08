@@ -477,14 +477,80 @@ html[data-design="orbit"] .product-shell .message.user {
   max-width: min(600px, 84%);
   margin-left: auto;
   margin-right: max(0px, calc((100% - 720px) / 2));
-  padding: 14px 19px;
-  border-radius: 20px 20px 5px 20px;
-  background: #f3f3f3;
+  padding: 14px 18px 10px;
+  border: 1px solid var(--border, #e5e5e5);
+  border-radius: 18px;
+  background: var(--surface, #f8f8f8);
+}
+html[data-design="orbit"] .product-shell .message.user > div {
+  min-width: 0;
+  max-width: none;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+html[data-design="orbit"] .product-shell .message.user .user-message-content > p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
 }
 html[data-design="orbit"] .product-shell .message.user .message-avatar {
   display: none;
 }
+.user-message-menu {
+  position: relative;
+}
+.user-message-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+}
+.user-message-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.user-message-menu > summary svg {
+  width: 16px;
+  height: 16px;
+}
+.user-message-menu > summary:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.user-message-menu > summary:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.user-message-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  width: max-content;
+  max-width: min(280px, 75vw);
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px #00000012;
+}
+@media (pointer: coarse) {
+  .user-message-menu > summary {
+    width: 44px;
+    height: 44px;
+  }
+}
 html[data-design="orbit"] .product-shell .message.user header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 6px;
   font-size: 11px;
   color: var(--muted);
 }

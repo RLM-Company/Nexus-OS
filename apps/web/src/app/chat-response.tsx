@@ -264,7 +264,7 @@ export function ChatResponse({
   }
   if (!assistant)
     return (
-      <div>
+      <div className="user-message-content">
         <p>{content}</p>
         {complete && (
           <div className={styles.userActions}>
