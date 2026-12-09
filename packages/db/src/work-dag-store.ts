@@ -125,8 +125,7 @@ export class WorkDagStore {
       .get(project, owner, input.client_request_id) as
       { state_json: string; request_json: string } | undefined;
     if (previous) {
-      if (previous.request_json !== fingerprint)
-        throw new WorkDagConflict("IDEMPOTENCY_CONFLICT");
+      if (previous.request_json !== fingerprint) throw new WorkDagConflict("IDEMPOTENCY_CONFLICT");
       return JSON.parse(previous.state_json) as WorkDag;
     }
     const count = this.sqlite
@@ -149,7 +148,8 @@ export class WorkDagStore {
       ...(organizationStage ? { organization_stage: organizationStage } : {}),
       nodes: input.nodes.map((n) => ({
         ...n,
-        status: organizationStage || mode === "paused" || n.depends_on.length ? "blocked" : "pending",
+        status:
+          organizationStage || mode === "paused" || n.depends_on.length ? "blocked" : "pending",
         blocked_reason: organizationStage
           ? "ORGANIZATION_RUNTIME_NOT_CONNECTED"
           : mode === "paused"
@@ -218,8 +218,13 @@ export class WorkDagStore {
   save(graph: WorkDag, message: string): WorkDag {
     this.writable(graph.owner_id);
     const next = structuredClone(graph);
-    if (next.organization_stage || next.client_request_id.startsWith("org-stage:")) {
-      const stored = this.get(next.id, next.owner_id);
+    const stored = this.get(next.id, next.owner_id);
+    if (
+      stored?.organization_stage ||
+      stored?.client_request_id.startsWith("org-stage:") ||
+      next.organization_stage ||
+      next.client_request_id.startsWith("org-stage:")
+    ) {
       if (
         !stored?.organization_stage ||
         stored.client_request_id !== next.client_request_id ||
