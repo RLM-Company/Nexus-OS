@@ -51,7 +51,8 @@ import {
   StarsOrganizationValidationError,
   validateOrganizationRevision
 } from "@cosmora/core";
-import { StarsOrganizationStoreError, type StarsOrgStore } from "@cosmora/db";
+import { StarsOrganizationStoreError, WorkDagConflict, type StarsOrgStore } from "@cosmora/db";
+import type { WorkDagCoordinator } from "./work-dag-coordinator.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 
@@ -93,7 +94,8 @@ const view = (record: StarsOrganization) => ({
 export function registerStarsOrganizationRoutes(
   app: FastifyInstance,
   store: StarsOrgStore,
-  identityFor: (request: FastifyRequest) => IdentityContext
+  identityFor: (request: FastifyRequest) => IdentityContext,
+  dag?: WorkDagCoordinator
 ): void {
   // A roster entry or claimed job title never grants account membership.
   const ownerOnly = (
@@ -110,6 +112,10 @@ export function registerStarsOrganizationRoutes(
     } catch (error) {
       if (error instanceof StarsOrganizationValidationError)
         return reply.code(422).send({ error: error.message });
+      if (error instanceof WorkDagConflict)
+        return reply.code(error.message === "PROJECT_NOT_FOUND" ? 404 : 409).send({
+          error: error.message
+        });
       if (error instanceof StarsOrganizationStoreError) {
         const status =
           error.code === "NOT_FOUND" ? 404 : error.code === "OWNER_DATA_FENCED" ? 423 : 409;
@@ -327,6 +333,61 @@ export function registerStarsOrganizationRoutes(
         );
         const current = store.organization(request.params.teamScope, identity.owner_id)!;
         return organizationTaskPlanView(plan, current);
+      })
+  );
+  app.post<{
+    Params: { teamScope: string; planId: string };
+    Body: {
+      project_id: string;
+      expected_plan_version: number;
+      expected_organization_version: number;
+      confirm: true;
+    };
+  }>(
+    base + "/:teamScope/task-plans/:planId/stage",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: Type.Object(
+          {
+            project_id: Type.String({ minLength: 1, maxLength: 160 }),
+            expected_plan_version: Version,
+            expected_organization_version: Version,
+            confirm: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        return store.withOrganizationTaskPlan(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.planId,
+          request.body.expected_organization_version,
+          request.body.expected_plan_version,
+          (plan, org) => {
+            const graph = dag.stageOrganizationPlan(
+              request.body.project_id,
+              identity.owner_id,
+              identity.actor_id,
+              plan,
+              org
+            );
+            return {
+              graph_id: graph.id,
+              project_id: graph.project_id,
+              status: "staged_not_executable",
+              execution_enabled: false
+            };
+          }
+        );
       })
   );
   app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskUpdate }>(
