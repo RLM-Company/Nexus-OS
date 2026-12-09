@@ -1,6 +1,9 @@
 import type { StarsOrganizationInput } from "@cosmora/contracts";
 import { describe, expect, it } from "vitest";
-import { organizationAssignments, validateOrganizationRevision } from "../src/stars-organization.js";
+import {
+  organizationAssignments,
+  validateOrganizationRevision
+} from "../src/stars-organization.js";
 
 const scope = "org-draft-v1:fixture";
 const fixture = (): StarsOrganizationInput => ({
@@ -89,16 +92,21 @@ describe("agent lifecycle and profile revisions", () => {
   it("pauses all assignments of a participant and only descendants of a paused manager", () => {
     const input = fixture();
     input.participants[1]!.status = "paused";
-    expect(organizationAssignments(scope, input).map((a) => a.available_for_future_execution))
-      .toEqual([true, false, false]);
+    expect(
+      organizationAssignments(scope, input).map((a) => a.available_for_future_execution)
+    ).toEqual([true, false, false]);
     input.participants[1]!.status = "active";
     input.assignments[0]!.status = "paused";
-    expect(organizationAssignments(scope, input).map((a) => a.effective_autonomy_ceiling))
-      .toEqual(["A0", "A0", "A0"]);
+    expect(organizationAssignments(scope, input).map((a) => a.effective_autonomy_ceiling)).toEqual([
+      "A0",
+      "A0",
+      "A0"
+    ]);
     input.assignments[0]!.status = "active";
     input.assignments[1]!.status = "paused";
-    expect(organizationAssignments(scope, input).map((a) => a.available_for_future_execution))
-      .toEqual([true, false, true]);
+    expect(
+      organizationAssignments(scope, input).map((a) => a.available_for_future_execution)
+    ).toEqual([true, false, true]);
   });
 
   it("keeps agent personality distinct from position instructions", () => {

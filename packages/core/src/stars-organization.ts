@@ -24,12 +24,14 @@ const ceiling = (...levels: AutonomyLevel[]): AutonomyLevel =>
 
 /** Validate a draft. Human roster positions are not accepted account memberships. */
 export function organizationAssignments(teamScope: string, input: StarsOrganizationInput) {
-  if (!isStarsOrganizationScope(teamScope) || !isStarsOrganizationInput(input))
-    return invalid();
+  if (!isStarsOrganizationScope(teamScope) || !isStarsOrganizationInput(input)) return invalid();
   const departments = index(input.departments);
   const participants = index(input.participants);
   const assignments = index(input.assignments);
-  if (!input.name.trim() || [...departments.values(), ...participants.values()].some((x) => !x.name.trim()))
+  if (
+    !input.name.trim() ||
+    [...departments.values(), ...participants.values()].some((x) => !x.name.trim())
+  )
     return invalid();
   const ancestry = new Map<string, Set<string>>();
   const departmentLevels = new Map<string, AutonomyLevel>();
@@ -100,9 +102,10 @@ export function organizationAssignments(teamScope: string, input: StarsOrganizat
         participants.get(cursor.participant_id)!.autonomy,
         departmentLevels.get(cursor.department_id)!
       );
-      cursor = cursor.manager_assignment_id === null
-        ? undefined
-        : assignments.get(cursor.manager_assignment_id);
+      cursor =
+        cursor.manager_assignment_id === null
+          ? undefined
+          : assignments.get(cursor.manager_assignment_id);
     }
     return {
       assignment_id: assignment.id,
@@ -127,17 +130,24 @@ export function validateOrganizationRevision(
   const departments = index(next.departments);
   const participants = index(next.participants);
   const assignments = index(next.assignments);
-  for (const old of previous.departments)
-    if (!departments.has(old.id)) invalid();
+  for (const old of previous.departments) if (!departments.has(old.id)) invalid();
   for (const old of previous.participants) {
     const updated = participants.get(old.id);
-    if (!updated || updated.kind !== old.kind ||
-      (old.status === "retired" && updated.status !== "retired")) invalid();
+    if (
+      !updated ||
+      updated.kind !== old.kind ||
+      (old.status === "retired" && updated.status !== "retired")
+    )
+      invalid();
   }
   for (const old of previous.assignments) {
     const updated = assignments.get(old.id);
-    if (!updated || updated.participant_id !== old.participant_id ||
+    if (
+      !updated ||
+      updated.participant_id !== old.participant_id ||
       updated.department_id !== old.department_id ||
-      (old.status === "retired" && updated.status !== "retired")) invalid();
+      (old.status === "retired" && updated.status !== "retired")
+    )
+      invalid();
   }
 }
