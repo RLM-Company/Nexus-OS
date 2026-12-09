@@ -244,8 +244,12 @@ it("stages an owner-confirmed organization plan without dispatch or generic Work
       dag: f.dag,
       identityFor: () => identity
     });
-    const url = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) +
-      "/task-plans/" + plan.id + "/stage";
+    const url =
+      "/api/v1/stars/organizations/" +
+      encodeURIComponent(org.team_scope) +
+      "/task-plans/" +
+      plan.id +
+      "/stage";
     const payload = {
       project_id: f.project.id,
       expected_organization_version: org.version,
@@ -268,27 +272,34 @@ it("stages an owner-confirmed organization plan without dispatch or generic Work
       participant_id: "p",
       effective_autonomy_ceiling: "A2"
     });
-    expect(graph.nodes.every((node) => node.status === "blocked" && !node.attempts.length))
-      .toBe(true);
-    expect(() => f.dag.control(graph.id, owner, {
-      version: graph.version,
-      action: "run_plan",
-      acknowledge_cost: true
-    })).toThrow("ORGANIZATION_STAGE_LOCKED");
-    expect(() => f.dag.control(graph.id, owner, {
-      version: graph.version,
-      action: "run",
-      node_id: "brief"
-    })).toThrow("ORGANIZATION_STAGE_LOCKED");
-    expect(() => f.dag.edit(graph.id, owner, graph.version, nodes))
-      .toThrow("ORGANIZATION_STAGE_LOCKED");
-    expect(() => f.dag.package(graph.id, owner, f.project.id))
-      .toThrow("ORGANIZATION_STAGE_LOCKED");
-    expect(() => f.dag.create(f.project.id, owner, owner, {
-      client_request_id: graph.client_request_id,
-      title: graph.title,
-      nodes
-    })).toThrow("ORGANIZATION_STAGE_LOCKED");
+    expect(graph.nodes.every((node) => node.status === "blocked" && !node.attempts.length)).toBe(
+      true
+    );
+    expect(() =>
+      f.dag.control(graph.id, owner, {
+        version: graph.version,
+        action: "run_plan",
+        acknowledge_cost: true
+      })
+    ).toThrow("ORGANIZATION_STAGE_LOCKED");
+    expect(() =>
+      f.dag.control(graph.id, owner, {
+        version: graph.version,
+        action: "run",
+        node_id: "brief"
+      })
+    ).toThrow("ORGANIZATION_STAGE_LOCKED");
+    expect(() => f.dag.edit(graph.id, owner, graph.version, nodes)).toThrow(
+      "ORGANIZATION_STAGE_LOCKED"
+    );
+    expect(() => f.dag.package(graph.id, owner, f.project.id)).toThrow("ORGANIZATION_STAGE_LOCKED");
+    expect(() =>
+      f.dag.create(f.project.id, owner, owner, {
+        client_request_id: graph.client_request_id,
+        title: graph.title,
+        nodes
+      })
+    ).toThrow("ORGANIZATION_STAGE_LOCKED");
     f.dag.advance();
     expect(f.calls).toHaveLength(0);
     expect(f.store.list(f.project.id, owner)).toHaveLength(0);
@@ -307,6 +318,143 @@ it("stages an owner-confirmed organization plan without dispatch or generic Work
     await app.close();
   }
 });
+
+it.each(["complete", "revoke before claim", "revoke during model"] as const)(
+  "dispatches one organization node with an isolated worker and live revision fence: %s",
+  async (scenario) => {
+    let revoke: (() => void) | undefined;
+    const f = await fixture({
+      onCall: () => {
+        if (scenario === "revoke during model") {
+          revoke?.();
+          revoke = undefined;
+        }
+        return Promise.resolve();
+      }
+    });
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const configuration: StarsOrganizationInput = {
+      name: "Team",
+      autonomy: "A2",
+      departments: [{ id: "d", name: "Development", parent_id: null, autonomy: "A2" }],
+      participants: [
+        {
+          id: "p",
+          name: "Researcher",
+          kind: "agent",
+          autonomy: "A2",
+          agent_profile: {
+            function: "Research",
+            behavior: "Check facts",
+            instructions: "Use the supplied task only",
+            lifetime: "permanent"
+          }
+        }
+      ],
+      assignments: [
+        {
+          id: "a",
+          participant_id: "p",
+          department_id: "d",
+          manager_assignment_id: null,
+          role: "executor",
+          title: "Researcher",
+          autonomy: "A2",
+          instructions: "Cite evidence"
+        }
+      ]
+    };
+    const org = orgStore.createOrganization(owner, owner, "dispatch", configuration);
+    const plan = orgStore.createOrganizationTaskPlan(
+      org.team_scope,
+      owner,
+      owner,
+      {
+        client_request_id: "dispatch-plan",
+        expected_version: org.version,
+        title: "Research",
+        nodes: nodes.map((node) => ({ ...node, assignment_id: "a" }))
+      },
+      validateOrganizationTaskPlan
+    );
+    const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, org);
+    const app = Fastify();
+    const identity: IdentityContext = {
+      owner_id: owner,
+      actor_id: owner,
+      actor_kind: "owner",
+      assurance: "local",
+      session_id: owner,
+      authenticated_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 60_000).toISOString()
+    };
+    try {
+      registerStarsMissionRoutes({
+        app,
+        store: new StarsMissionStore(f.db.sqlite),
+        orgStore,
+        dag: f.dag,
+        identityFor: () => identity
+      });
+      const url =
+        "/api/v1/stars/organizations/" +
+        encodeURIComponent(org.team_scope) +
+        "/task-plans/" +
+        plan.id +
+        "/dispatch";
+      const payload = {
+        project_id: f.project.id,
+        graph_id: graph.id,
+        expected_graph_version: graph.version,
+        expected_plan_version: plan.version,
+        expected_organization_version: org.version,
+        node_id: "brief",
+        acknowledge_cost: true,
+        confirm: true
+      };
+      const dispatch = (body: typeof payload = payload) =>
+        app.inject({ method: "POST", url, payload: body });
+      expect((await dispatch({ ...payload, acknowledge_cost: false })).statusCode).toBe(400);
+      expect((await dispatch({ ...payload, node_id: "document" })).statusCode).toBe(409);
+      const accepted = await dispatch();
+      expect(accepted.statusCode).toBe(200);
+      const receipt = accepted.json<{ work_id: string; status: string }>();
+      expect(receipt.status).toBe("queued");
+      expect((await dispatch()).json()).toEqual(accepted.json());
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      expect(f.calls).toHaveLength(0);
+      const queued = f.store.get(receipt.work_id, owner)!;
+      expect(queued.dag_binding?.task_only).toBe(true);
+      expect(queued.dag_binding?.organization_dispatch).toBe(true);
+      expect(queued.memory_snapshot).toBeUndefined();
+      revoke = () => {
+        orgStore.replaceOrganization(org.team_scope, owner, owner, org.version, {
+          ...configuration,
+          participants: configuration.participants.map((p) => ({ ...p, status: "paused" }))
+        });
+      };
+      if (scenario === "revoke before claim") revoke();
+      await f.coordinator.execute(receipt.work_id, owner);
+      const work = f.store.get(receipt.work_id, owner)!;
+      if (scenario === "complete") {
+        expect(work.status).toBe("completed");
+        expect(f.calls).toHaveLength(3);
+        expect(f.calls.find((call) => call.task_type === "manager_work_draft")?.agent_id).toMatch(
+          /^cosmora-org-/
+        );
+        expect(JSON.stringify(f.calls)).toContain("Cite evidence");
+        expect(f.dag.get(graph.id, owner)?.nodes[0]?.status).toBe("completed");
+      } else {
+        expect(work.status).toBe("failed");
+        expect(work.error_code).toBe("ORGANIZATION_DISPATCH_REVOKED");
+        expect(f.calls).toHaveLength(scenario === "revoke before claim" ? 0 : 1);
+        expect(f.store.file(work.id, owner, "result.md")).toBeNull();
+      }
+    } finally {
+      await app.close();
+    }
+  }
+);
 
 it.each(["before admission", "during model execution"] as const)(
   "rejects a revoked Stars input %s while retaining completed files",

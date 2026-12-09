@@ -1,4 +1,5 @@
 import { Type, type Static } from "typebox";
+import type { AutonomyLevel } from "./policy.js";
 import type { WorkArtifactVersion } from "./work-runtime.js";
 import type { ManagerWork, StarsInputGrant } from "./manager-work.js";
 import { isWorkDeadline, isWorkPriority } from "@cosmora/contracts/work-schedule";
@@ -145,7 +146,7 @@ export interface WorkDag {
       node_id: string;
       assignment_id: string;
       participant_id: string;
-      effective_autonomy_ceiling: import("./policy.js").AutonomyLevel;
+      effective_autonomy_ceiling: AutonomyLevel;
     }>;
   };
   copied_from?: { graph_id: string; version: number; skills: "source" | "project" };

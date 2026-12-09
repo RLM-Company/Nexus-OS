@@ -331,6 +331,7 @@ export interface ManagerWork {
     attempt: number;
     bound: boolean;
     task_only?: true;
+    organization_dispatch?: true;
     stars_input_grants?: StarsInputGrant[];
   };
   owner_budget_hold_id?: string | null;
