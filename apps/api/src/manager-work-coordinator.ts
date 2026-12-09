@@ -794,7 +794,8 @@ export class ManagerWorkCoordinator {
                 [
                   "WORK_CONTEXT_TOO_LARGE",
                   "WORK_MEMORY_CONTEXT_INCOMPLETE",
-                  "EXECUTION_BUDGET_EXCEEDED"
+                  "EXECUTION_BUDGET_EXCEEDED",
+                  "ORGANIZATION_RESOURCE_LIMIT_EXCEEDED"
                 ].includes(error.message)
               ? error.message
               : "WORK_INTERRUPTED"
@@ -1115,6 +1116,8 @@ export class ManagerWorkCoordinator {
         "WORK_CONTEXT_TOO_LARGE",
         "WORK_MEMORY_CONTEXT_INCOMPLETE",
         "INVALID_MODEL_OUTPUT",
+        "ORGANIZATION_RESOURCE_LIMIT_EXCEEDED",
+        "ORGANIZATION_RESOURCE_COUNTER_INVALID",
         "ORGANIZATION_OUTBOX_INVALID",
         "ORGANIZATION_DELEGATION_INVALID",
         "ORGANIZATION_TASK_CREATION_INVALID",

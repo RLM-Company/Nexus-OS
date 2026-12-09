@@ -231,6 +231,14 @@ export class StarsOrgStore {
       if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
       if (current.version !== expectedVersion)
         throw new StarsOrganizationStoreError("STALE_VERSION");
+      // A management/template proposal must not silently erase or expand an
+      // owner-set budget; only an explicit organization edit may change it.
+      if (receipt && (
+        JSON.stringify(current.configuration.resource_limits) !== JSON.stringify(configuration.resource_limits) ||
+        current.configuration.participants.some((old) =>
+          JSON.stringify(old.resource_limits) !== JSON.stringify(configuration.participants.find((p) => p.id === old.id)?.resource_limits)) ||
+        configuration.participants.some((p) => p.resource_limits && !current.configuration.participants.some((old) => old.id === p.id))
+      )) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
       return this.#insertOrganization(
         teamScope,
         ownerId,

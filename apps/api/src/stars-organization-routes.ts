@@ -204,6 +204,16 @@ export function registerStarsOrganizationRoutes(
         return record ? view(record) : reply.code(404).send({ error: "NOT_FOUND" });
       })
   );
+  app.get<{ Params: { teamScope: string } }>(
+    base + "/:teamScope/resources",
+    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params } },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      const org = store.organization(request.params.teamScope, identity.owner_id);
+      if (!org) return reply.code(404).send({ error: "NOT_FOUND" });
+      return dag.organizationResources(identity.owner_id, org);
+    })
+  );
   app.put<{
     Params: { teamScope: string };
     Body: { expected_version: number; configuration: StarsOrganizationInput };

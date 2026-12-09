@@ -28,6 +28,27 @@ const AgentProfile = Type.Object(
   },
   { additionalProperties: false }
 );
+/** Owner-set ceilings on retained Work reservations, not monetary balances. */
+export const OrganizationResourceLimitsSchema = Type.Object({
+  max_model_requests: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000000 })),
+  max_reserved_tokens: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000000000000 })),
+  max_concurrent_work: Type.Optional(Type.Integer({ minimum: 1, maximum: 16 }))
+}, { additionalProperties: false });
+export type OrganizationResourceLimits = Static<typeof OrganizationResourceLimitsSchema>;
+export type OrganizationResourceCounters = {
+  model_requests: number;
+  reserved_input_tokens: number;
+  reserved_output_tokens: number;
+  running_work: number;
+  retained_work: number;
+};
+export type OrganizationResourceUsage = {
+  organization_version: number;
+  accounting_scope: "retained_work";
+  limits: OrganizationResourceLimits | null;
+  usage: OrganizationResourceCounters;
+  participants: Array<{ participant_id: string; limits: OrganizationResourceLimits | null; usage: OrganizationResourceCounters }>;
+};
 const Participant = Type.Object(
   {
     id: LocalId,
@@ -35,7 +56,8 @@ const Participant = Type.Object(
     kind: Type.Union([Type.Literal("agent"), Type.Literal("human")]),
     autonomy: AutonomyLevelSchema,
     status: Type.Optional(Lifecycle),
-    agent_profile: Type.Optional(AgentProfile)
+    agent_profile: Type.Optional(AgentProfile),
+    resource_limits: Type.Optional(OrganizationResourceLimitsSchema)
   },
   { additionalProperties: false }
 );
@@ -61,7 +83,8 @@ export const StarsOrganizationInputSchema = Type.Object(
     autonomy: AutonomyLevelSchema,
     departments: Type.Array(Department, { maxItems: 128 }),
     participants: Type.Array(Participant, { maxItems: 256 }),
-    assignments: Type.Array(Assignment, { maxItems: 512 })
+    assignments: Type.Array(Assignment, { maxItems: 512 }),
+    resource_limits: Type.Optional(OrganizationResourceLimitsSchema)
   },
   { additionalProperties: false }
 );

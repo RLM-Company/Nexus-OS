@@ -23,6 +23,9 @@ import {
   type OrganizationQualityRevision,
   type OrganizationTaskPlan,
   type OrganizationTaskPlanInput,
+  type OrganizationResourceLimits,
+  type OrganizationResourceCounters,
+  type OrganizationResourceUsage,
   type OrganizationInitiativeReport,
   type OrganizationInitiativeOrigin,
   type OrganizationInitiativeActionReport,
@@ -259,6 +262,9 @@ export class ManagerWorkStore {
         this.persist({ ...latest, status: "failed", error_code: "ORGANIZATION_DISPATCH_REVOKED" });
         return null;
       }
+      if (latest.dag_binding?.organization_dispatch &&
+        !this.organizationResourceAdmission(latest, { model_requests: 0, reserved_tokens: 0, running_work: 1 }))
+        return null;
       return this.persist({ ...latest, status: "running" });
     });
   }
@@ -554,6 +560,20 @@ export class ManagerWorkStore {
       )
         throw new ManagerWorkConflict("ORGANIZATION_COMMUNICATION_CONFLICT");
     }
+    if (previous?.dag_binding?.organization_dispatch) {
+      const requests = state.model_requests - previous.model_requests;
+      const input = state.reserved_input_tokens - previous.reserved_input_tokens;
+      const output = state.reserved_output_tokens - previous.reserved_output_tokens;
+      if ([requests, input, output].some((n) => !Number.isSafeInteger(n) || n < 0))
+        throw new ManagerWorkConflict("ORGANIZATION_RESOURCE_COUNTER_INVALID");
+      if (requests || input || output) {
+        if (previous.version !== state.version || !this.organizationWorkAllowed(previous))
+          throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
+        if (!this.organizationResourceAdmission(previous, {
+          model_requests: requests, reserved_tokens: input + output, running_work: 0
+        })) throw new ManagerWorkConflict("ORGANIZATION_RESOURCE_LIMIT_EXCEEDED");
+      }
+    }
     const next = structuredClone(state);
     next.version++;
     next.updated_at = new Date().toISOString();
@@ -628,6 +648,77 @@ export class ManagerWorkStore {
       this.persist(next);
       return id;
     });
+  }
+
+  /** Aggregate retained durable Work counters across all projects, versions
+   * and attempts of this organization. Reassignments charge the actual actor.
+   * Reserved tokens deliberately remain conservative, not provider usage. */
+  organizationResourceUsage(owner: string, org: StarsOrganization): OrganizationResourceUsage {
+    this.assertWritable(owner);
+    const zero = (): OrganizationResourceCounters => ({
+      model_requests: 0, reserved_input_tokens: 0, reserved_output_tokens: 0, running_work: 0, retained_work: 0
+    });
+    const usage = zero();
+    const byParticipant = new Map<string, OrganizationResourceCounters>();
+    const rows = this.sqlite.prepare(
+      `SELECT COALESCE(json_extract(w.state_json,'$.dag_binding.organization_reassignment.participant_id'),
+          json_extract(a.value,'$.participant_id')) AS participant_id,
+        COALESCE(SUM(json_extract(w.state_json,'$.model_requests')),0) AS model_requests,
+        COALESCE(SUM(json_extract(w.state_json,'$.reserved_input_tokens')),0) AS reserved_input_tokens,
+        COALESCE(SUM(json_extract(w.state_json,'$.reserved_output_tokens')),0) AS reserved_output_tokens,
+        SUM(CASE WHEN json_extract(w.state_json,'$.status')='running' THEN 1 ELSE 0 END) AS running_work,
+        COUNT(*) AS retained_work
+       FROM manager_work w JOIN work_dags d ON d.id=json_extract(w.state_json,'$.dag_binding.graph_id')
+         AND d.owner_id=w.owner_id AND d.project_id=w.project_id
+       JOIN json_each(d.state_json,'$.organization_stage.assignments') a
+         ON json_extract(a.value,'$.node_id')=json_extract(w.state_json,'$.dag_binding.node_id')
+       WHERE w.owner_id=? AND json_extract(d.state_json,'$.organization_stage.team_scope')=?
+         AND json_extract(w.state_json,'$.dag_binding.organization_dispatch')=1
+       GROUP BY participant_id`
+    ).all(owner, org.team_scope) as Array<OrganizationResourceCounters & { participant_id: string }>;
+    for (const row of rows) {
+      const { participant_id, ...counters } = row;
+      if (typeof participant_id !== "string" ||
+        Object.values(counters).some((n) => !Number.isSafeInteger(n) || n < 0))
+        throw new ManagerWorkConflict("ORGANIZATION_RESOURCE_COUNTER_INVALID");
+      byParticipant.set(participant_id, counters);
+      for (const key of ["model_requests","reserved_input_tokens","reserved_output_tokens","running_work","retained_work"] as const) {
+        usage[key] += counters[key];
+        if (!Number.isSafeInteger(usage[key])) throw new ManagerWorkConflict("ORGANIZATION_RESOURCE_COUNTER_INVALID");
+      }
+    }
+    const participants = new Set([...org.configuration.participants.map((p) => p.id), ...byParticipant.keys()]);
+    return { organization_version: org.version, accounting_scope: "retained_work",
+      limits: org.configuration.resource_limits ?? null, usage,
+      participants: [...participants].sort().map((participant_id) => ({
+        participant_id,
+        limits: org.configuration.participants.find((p) => p.id === participant_id)?.resource_limits ?? null,
+        usage: byParticipant.get(participant_id) ?? zero()
+      })) };
+  }
+
+  private organizationResourceAdmission(work: ManagerWork, delta: {
+    model_requests: number; reserved_tokens: number; running_work: number
+  }): boolean {
+    const binding = work.dag_binding;
+    const graph = binding && this.dag.get(binding.graph_id, work.owner_id);
+    const stage = graph?.organization_stage;
+    const assigned = stage?.assignments.find((a) => a.node_id === binding?.node_id);
+    if (!stage || !binding || !assigned) return false;
+    const org = new StarsOrgStore(this.sqlite).organization(stage.team_scope, work.owner_id);
+    if (!org || org.version !== stage.organization_version) return false;
+    const participantId = binding.organization_reassignment?.participant_id ?? assigned.participant_id;
+    const participant = org.configuration.participants.find((p) => p.id === participantId);
+    if (!participant) return false;
+    if (!org.configuration.resource_limits && !participant.resource_limits) return true;
+    const snapshot = this.organizationResourceUsage(work.owner_id, org);
+    const current = snapshot.participants.find((p) => p.participant_id === participantId);
+    const fits = (limits: OrganizationResourceLimits | null, used: OrganizationResourceCounters) =>
+      (!delta.model_requests || used.model_requests + delta.model_requests <= (limits?.max_model_requests ?? Infinity)) &&
+      (!delta.reserved_tokens || used.reserved_input_tokens + used.reserved_output_tokens + delta.reserved_tokens <=
+        (limits?.max_reserved_tokens ?? Infinity)) &&
+      (!delta.running_work || used.running_work + delta.running_work <= (limits?.max_concurrent_work ?? Infinity));
+    return Boolean(current && fits(snapshot.limits, snapshot.usage) && fits(current.limits, current.usage));
   }
 
   /** Recheck the durable assignment fence at every execution boundary. */
