@@ -8,7 +8,7 @@ import { seedCompactionHistory } from "./fixtures/compaction-history.js";
 
 describe("verified history compaction API", () => {
   let db: ReturnType<typeof openDatabase>, seed: ReturnType<typeof seedCompactionHistory>;
-  let app: ReturnType<typeof buildApp>, calls: ModelRequest[];
+  let app: ReturnType<typeof buildApp>, calls: ModelRequest[], inputBudget: number;
   beforeEach(async () => {
     db = openDatabase(":memory:");
     await runMigrations(db);
@@ -16,6 +16,7 @@ describe("verified history compaction API", () => {
     const config = loadServerConfig({ NODE_ENV: "test", MOCK_PROVIDER_MODE: "success" });
     const runtime = await buildModelRuntime(config);
     calls = [];
+    inputBudget = runtime.chat.inputContextBudget;
     const original = runtime.gateway.stream.bind(runtime.gateway);
     vi.spyOn(runtime.gateway, "stream").mockImplementation((r, s) => {
       calls.push(r);
@@ -103,7 +104,7 @@ describe("verified history compaction API", () => {
     expect(JSON.stringify(calls[0]!.messages)).toContain(
       "Не отправлять письмо без отдельного разрешения."
     );
-    expect(calls[0]!.routing.estimated_input_tokens).toBeLessThanOrEqual(28000);
+    expect(calls[0]!.routing.estimated_input_tokens).toBeLessThanOrEqual(inputBudget);
     expect(
       seed.store
         .listMessages(seed.chatId)
