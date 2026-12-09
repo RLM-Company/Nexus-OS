@@ -13,7 +13,9 @@ import {
   type DriveWorkSource,
   type CreateManagerWork,
   type ManagerWork,
-  type ManagerWorkFiles
+  type ManagerWorkFiles,
+  type OrganizationMessage,
+  type StarsOrganization
 } from "@cosmora/contracts";
 import { ProjectMemoryStore } from "./project-memory-store.js";
 import { ContextMemoryStore } from "./context-memory-store.js";
@@ -664,6 +666,143 @@ export class ManagerWorkStore {
     );
   }
 
+  /** Only explicitly selected messages addressed to this exact active assignment
+   * and roster revision may enter the immutable task-only context. */
+  organizationInbox(
+    owner: string,
+    org: StarsOrganization,
+    assignmentId: string,
+    participantId: string,
+    sequences: number[]
+  ): OrganizationMessage[] {
+    if (
+      sequences.length > 8 ||
+      new Set(sequences).size !== sequences.length ||
+      sequences.some((sequence) => !Number.isSafeInteger(sequence) || sequence < 1)
+    )
+      throw new ManagerWorkConflict("ORGANIZATION_INBOX_INVALID");
+    return sequences.map((sequence) => {
+      const row = this.sqlite
+        .prepare(
+          "SELECT message_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND organization_version=? AND sequence=?"
+        )
+        .get(owner, org.team_scope, org.version, sequence) as { message_json: string } | undefined;
+      if (!row) throw new ManagerWorkConflict("ORGANIZATION_INBOX_UNAVAILABLE");
+      const message = JSON.parse(row.message_json) as Omit<OrganizationMessage, "sequence">;
+      if (!message.recipients.some(
+        (r) => r.assignment_id === assignmentId && r.participant_id === participantId
+      ))
+        throw new ManagerWorkConflict("ORGANIZATION_INBOX_UNAVAILABLE");
+      return { ...message, sequence };
+    });
+  }
+
+  validateOrganizationOutbox(work: ManagerWork, files: ManagerWorkFiles) {
+    if (!work.dag_binding?.organization_dispatch) return [];
+    const file = files.files.find((f) => f.name.toLowerCase() === "organization_messages.json");
+    if (!file) return [];
+    const allowed = work.dag_binding.organization_communication?.recipient_assignment_ids ?? [];
+    const invalid = (): never => {
+      throw new ManagerWorkConflict("ORGANIZATION_OUTBOX_INVALID");
+    };
+    if (!allowed.length || file.name !== "organization_messages.json") return invalid();
+    let value: unknown;
+    try {
+      value = JSON.parse(file.content);
+    } catch {
+      return invalid();
+    }
+    if (!Array.isArray(value) || value.length > 4) return invalid();
+    const seen = new Set<string>();
+    const messages: { assignment_id: string; text: string }[] = [];
+    for (const item of value as unknown[]) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return invalid();
+      const { assignment_id, text } = item as Record<string, unknown>;
+      if (
+        Object.keys(item).length !== 2 ||
+        typeof assignment_id !== "string" ||
+        !allowed.includes(assignment_id) ||
+        seen.has(assignment_id) ||
+        typeof text !== "string" ||
+        !text.trim() ||
+        text.length > 4000
+      )
+        return invalid();
+      seen.add(assignment_id);
+      messages.push({ assignment_id, text });
+    }
+    return messages;
+  }
+
+  /** Called only inside the artifact publication transaction. No model-provided
+   * author, scope, revision, or arbitrary recipient is accepted. */
+  private publishOrganizationOutbox(work: ManagerWork, files: ManagerWorkFiles): void {
+    const messages = this.validateOrganizationOutbox(work, files);
+    if (!messages.length) return;
+    if (work.review?.verdict !== "PASS")
+      throw new ManagerWorkConflict("ORGANIZATION_OUTBOX_REVIEW_REQUIRED");
+    const graph = this.dag.get(work.dag_binding!.graph_id, work.owner_id);
+    const stage = graph?.organization_stage;
+    const source = stage?.assignments.find((a) => a.node_id === work.dag_binding!.node_id);
+    if (!graph || !stage || !source)
+      throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
+    const row = this.sqlite
+      .prepare("SELECT state_json FROM stars_org_snapshots WHERE owner_id=? AND team_scope=? AND version=?")
+      .get(work.owner_id, stage.team_scope, stage.organization_version) as
+        | { state_json: string }
+        | undefined;
+    if (!row) throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
+    const org = JSON.parse(row.state_json) as StarsOrganization;
+    for (const entry of messages) {
+      const assignment = org.configuration.assignments.find((a) => a.id === entry.assignment_id);
+      const participant = org.configuration.participants.find((p) => p.id === assignment?.participant_id);
+      if (!assignment || participant?.kind !== "agent" || assignment.id === source.assignment_id)
+        throw new ManagerWorkConflict("ORGANIZATION_OUTBOX_INVALID");
+      const requestId = "agent-msg-" + createHash("sha256")
+        .update(JSON.stringify([work.id, assignment.id])).digest("hex");
+      const fingerprint = JSON.stringify([work.id, assignment.id, entry.text]);
+      const prior = this.sqlite
+        .prepare("SELECT request_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND client_request_id=?")
+        .get(work.owner_id, stage.team_scope, requestId) as { request_json: string } | undefined;
+      if (prior) {
+        if (prior.request_json !== fingerprint)
+          throw new ManagerWorkConflict("ORGANIZATION_OUTBOX_CONFLICT");
+        continue;
+      }
+      const message: Omit<OrganizationMessage, "sequence"> = {
+        team_scope: stage.team_scope,
+        organization_version: stage.organization_version,
+        client_request_id: requestId,
+        author: {
+          kind: "agent",
+          assignment_id: source.assignment_id,
+          participant_id: source.participant_id,
+          work_id: work.id,
+          graph_id: graph.id,
+          node_id: source.node_id
+        },
+        target: { kind: "direct", assignment_id: assignment.id },
+        recipients: [{
+          assignment_id: assignment.id,
+          participant_id: participant.id,
+          department_id: assignment.department_id,
+          title: assignment.title,
+          name: participant.name
+        }],
+        text: entry.text,
+        created_at: new Date().toISOString(),
+        delivery_status: "recorded",
+        execution_enabled: false
+      };
+      this.sqlite.prepare(
+        "INSERT INTO stars_organization_messages(owner_id,team_scope,client_request_id,organization_version,request_json,message_json,created_at) VALUES(?,?,?,?,?,?,?)"
+      ).run(
+        work.owner_id, stage.team_scope, requestId, stage.organization_version,
+        fingerprint, JSON.stringify(message), message.created_at
+      );
+    }
+  }
+
   publish(id: string, ownerId: string, files: ManagerWorkFiles): string[] {
     this.sqlite.exec("BEGIN IMMEDIATE");
     try {
@@ -694,6 +833,7 @@ export class ManagerWorkStore {
           )
           .run(id, file.name, file.content);
       }
+      this.publishOrganizationOutbox(state, files);
       this.runtime.markPublished(id);
       this.sqlite.exec("COMMIT");
       return files.files.map((file) => file.name);
