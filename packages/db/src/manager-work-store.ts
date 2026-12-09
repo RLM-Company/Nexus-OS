@@ -729,7 +729,8 @@ export class ManagerWorkStore {
 
   organizationReply(graph: WorkDag, request: OrganizationMessage): OrganizationMessage | null {
     const stage = graph.organization_stage;
-    if (!stage || request.author.kind !== "agent" || request.conversation?.kind !== "request")
+    const requestAuthor = request.author;
+    if (!stage || requestAuthor.kind !== "agent" || request.conversation?.kind !== "request")
       return null;
     const row = this.sqlite.prepare(
       `SELECT sequence,message_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND organization_version=?
@@ -742,12 +743,15 @@ export class ManagerWorkStore {
     const author = reply.author;
     if (author.kind !== "agent" || author.graph_id !== graph.id ||
       !request.recipients.some((r) => r.assignment_id === author.assignment_id && r.participant_id === author.participant_id) ||
-      !reply.recipients.some((r) => r.assignment_id === request.author.assignment_id &&
-        r.participant_id === request.author.participant_id))
+      !reply.recipients.some((r) => r.assignment_id === requestAuthor.assignment_id &&
+        r.participant_id === requestAuthor.participant_id))
       throw new ManagerWorkConflict("ORGANIZATION_REPLY_INVALID");
     if (!this.organizationSourceCompleted(graph, author.node_id)) return null;
     const node = graph.nodes.find((n) => n.id === author.node_id);
-    if (node?.attempts[0]?.work_id !== author.work_id)
+    const assigned = stage.assignments.find((a) => a.node_id === author.node_id);
+    if (node?.attempts[0]?.work_id !== author.work_id ||
+      assigned?.assignment_id !== author.assignment_id ||
+      assigned.participant_id !== author.participant_id)
       throw new ManagerWorkConflict("ORGANIZATION_REPLY_INVALID");
     return reply;
   }
