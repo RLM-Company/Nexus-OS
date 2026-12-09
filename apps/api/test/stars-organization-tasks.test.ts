@@ -1,4 +1,11 @@
-import type { IdentityContext, OrganizationTaskPlanInput, OrganizationTaskPlanPage, OrganizationTaskPlanView, OrganizationTaskUpdate, StarsOrganizationInput } from "@cosmora/contracts";
+import type {
+  IdentityContext,
+  OrganizationTaskPlanInput,
+  OrganizationTaskPlanPage,
+  OrganizationTaskPlanView,
+  OrganizationTaskUpdate,
+  StarsOrganizationInput
+} from "@cosmora/contracts";
 import { openDatabase, runMigrations, StarsOrgStore } from "@cosmora/db";
 import Fastify from "fastify";
 import { expect, it } from "vitest";
@@ -6,10 +13,21 @@ import { registerStarsMissionRoutes } from "../src/stars-mission-routes.js";
 import { ProjectAutomationPrivacy } from "../src/project-automation-privacy.js";
 
 const config: StarsOrganizationInput = {
-  name: "Team", autonomy: "A2",
+  name: "Team",
+  autonomy: "A2",
   departments: [{ id: "d", name: "Development", parent_id: null, autonomy: "A2" }],
   participants: [{ id: "p", name: "Developer", kind: "agent", autonomy: "A2" }],
-  assignments: [{ id: "a", participant_id: "p", department_id: "d", manager_assignment_id: null, role: "executor", title: "Developer", autonomy: "A2" }]
+  assignments: [
+    {
+      id: "a",
+      participant_id: "p",
+      department_id: "d",
+      manager_assignment_id: null,
+      role: "executor",
+      title: "Developer",
+      autonomy: "A2"
+    }
+  ]
 };
 it("records dependencies and owner reports without starting execution or crossing organization scopes", async () => {
   const db = openDatabase(":memory:");
@@ -18,50 +36,120 @@ it("records dependencies and owner reports without starting execution or crossin
     await runMigrations(db);
     const store = new StarsOrgStore(db.sqlite);
     let identity = {
-      owner_id: "alice", actor_id: "alice", actor_kind: "owner", assurance: "local",
-      session_id: "test", authenticated_at: "2026-12-09T00:00:00.000Z", expires_at: "2099-12-09T00:00:00.000Z"
+      owner_id: "alice",
+      actor_id: "alice",
+      actor_kind: "owner",
+      assurance: "local",
+      session_id: "test",
+      authenticated_at: "2026-12-09T00:00:00.000Z",
+      expires_at: "2099-12-09T00:00:00.000Z"
     } as IdentityContext;
     registerStarsMissionRoutes({
-      app, store: { get: () => null, list: () => [], save: (value: unknown) => value } as never,
-      orgStore: store, identityFor: () => identity
+      app,
+      store: { get: () => null, list: () => [], save: (value: unknown) => value } as never,
+      orgStore: store,
+      identityFor: () => identity
     });
     const org = store.createOrganization("alice", "alice", "tasks", config);
     const other = store.createOrganization("alice", "alice", "other", config);
-    const url = (scope: string) => "/api/v1/stars/organizations/" + encodeURIComponent(scope) + "/task-plans";
+    const url = (scope: string) =>
+      "/api/v1/stars/organizations/" + encodeURIComponent(scope) + "/task-plans";
     const base = url(org.team_scope);
     const input: OrganizationTaskPlanInput = {
-      client_request_id: "plan", expected_version: 1, title: "Release",
+      client_request_id: "plan",
+      expected_version: 1,
+      title: "Release",
       nodes: [
-        { id: "design", title: "Design", goal: "Design architecture", assignment_id: "a", depends_on: [] },
-        { id: "build", title: "Build", goal: "Implement architecture", assignment_id: "a", depends_on: ["design"] },
-        { id: "research", title: "Research", goal: "Review existing tools", assignment_id: "a", depends_on: [] }
+        {
+          id: "design",
+          title: "Design",
+          goal: "Design architecture",
+          assignment_id: "a",
+          depends_on: []
+        },
+        {
+          id: "build",
+          title: "Build",
+          goal: "Implement architecture",
+          assignment_id: "a",
+          depends_on: ["design"]
+        },
+        {
+          id: "research",
+          title: "Research",
+          goal: "Review existing tools",
+          assignment_id: "a",
+          depends_on: []
+        }
       ]
     };
-    const create = (body: OrganizationTaskPlanInput) => app.inject({ method: "POST", url: base, payload: body });
-    expect((await create({ ...input, nodes: input.nodes.map((n) => n.id === "design" ? { ...n, depends_on: ["build"] } : n) })).statusCode).toBe(422);
-    expect((await create({ ...input, nodes: input.nodes.map((n) => ({ ...n, assignment_id: "unknown" })) })).statusCode).toBe(422);
+    const create = (body: OrganizationTaskPlanInput) =>
+      app.inject({ method: "POST", url: base, payload: body });
+    expect(
+      (
+        await create({
+          ...input,
+          nodes: input.nodes.map((n) => (n.id === "design" ? { ...n, depends_on: ["build"] } : n))
+        })
+      ).statusCode
+    ).toBe(422);
+    expect(
+      (
+        await create({
+          ...input,
+          nodes: input.nodes.map((n) => ({ ...n, assignment_id: "unknown" }))
+        })
+      ).statusCode
+    ).toBe(422);
     const created = await create(input);
     expect(created.statusCode).toBe(200);
     const plan = created.json<OrganizationTaskPlanView>();
-    expect(plan.nodes.map((n) => n.status)).toEqual(["ready_for_review", "blocked", "ready_for_review"]);
+    expect(plan.nodes.map((n) => n.status)).toEqual([
+      "ready_for_review",
+      "blocked",
+      "ready_for_review"
+    ]);
     expect(plan.execution_enabled).toBe(false);
     expect(plan.work_dag_preview.nodes[0]).not.toHaveProperty("assignment_id");
     expect((await create(input)).json<OrganizationTaskPlanView>()).toEqual(plan);
     expect((await create({ ...input, title: "Changed" })).statusCode).toBe(409);
-    const update: OrganizationTaskUpdate = { expected_plan_version: 1, expected_organization_version: 1, node_id: "build", action: "accept_report", report: "Owner verified" };
-    const report = (body: OrganizationTaskUpdate, scope = org.team_scope) => app.inject({ method: "POST", url: url(scope) + "/" + plan.id + "/report", payload: body });
+    const update: OrganizationTaskUpdate = {
+      expected_plan_version: 1,
+      expected_organization_version: 1,
+      node_id: "build",
+      action: "accept_report",
+      report: "Owner verified"
+    };
+    const report = (body: OrganizationTaskUpdate, scope = org.team_scope) =>
+      app.inject({ method: "POST", url: url(scope) + "/" + plan.id + "/report", payload: body });
     expect((await report(update)).statusCode).toBe(422);
     expect((await report(update, other.team_scope)).statusCode).toBe(404);
     const accepted = await report({ ...update, node_id: "design" });
     expect(accepted.statusCode).toBe(200);
-    expect(accepted.json<OrganizationTaskPlanView>().nodes.map((n) => n.status)).toEqual(["owner_accepted", "ready_for_review", "ready_for_review"]);
+    expect(accepted.json<OrganizationTaskPlanView>().nodes.map((n) => n.status)).toEqual([
+      "owner_accepted",
+      "ready_for_review",
+      "ready_for_review"
+    ]);
     expect((await report({ ...update, node_id: "design" })).statusCode).toBe(409);
-    store.replaceOrganization(org.team_scope, "alice", "alice", 1, { ...config, participants: config.participants.map((p) => ({ ...p, status: "paused" })) });
+    store.replaceOrganization(org.team_scope, "alice", "alice", 1, {
+      ...config,
+      participants: config.participants.map((p) => ({ ...p, status: "paused" }))
+    });
     expect((await report({ ...update, expected_plan_version: 2 })).statusCode).toBe(409);
     const page = (await app.inject(base)).json<OrganizationTaskPlanPage>();
-    expect(page.items[0]?.nodes.map((n) => n.status)).toEqual(["owner_accepted", "blocked", "blocked"]);
-    expect((await report({ ...update, expected_plan_version: 2, expected_organization_version: 2 })).statusCode).toBe(422);
-    expect((await app.inject(url(other.team_scope))).json<OrganizationTaskPlanPage>().items).toEqual([]);
+    expect(page.items[0]?.nodes.map((n) => n.status)).toEqual([
+      "owner_accepted",
+      "blocked",
+      "blocked"
+    ]);
+    expect(
+      (await report({ ...update, expected_plan_version: 2, expected_organization_version: 2 }))
+        .statusCode
+    ).toBe(422);
+    expect(
+      (await app.inject(url(other.team_scope))).json<OrganizationTaskPlanPage>().items
+    ).toEqual([]);
     identity = { ...identity, actor_id: "worker" };
     expect((await app.inject(base)).statusCode).toBe(403);
     identity = { ...identity, actor_id: "bob", owner_id: "bob" };
@@ -69,13 +157,22 @@ it("records dependencies and owner reports without starting execution or crossin
     expect((await create(input)).statusCode).toBe(404);
     expect(db.sqlite.prepare("SELECT id FROM work_dags").all()).toEqual([]);
     const at = new Date().toISOString();
-    db.sqlite.prepare("INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES(?,1,'quiescing','fixture',?,?)").run("alice", at, at);
+    db.sqlite
+      .prepare(
+        "INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES(?,1,'quiescing','fixture',?,?)"
+      )
+      .run("alice", at, at);
     identity = { ...identity, actor_id: "alice", owner_id: "alice" };
     expect((await app.inject(base)).statusCode).toBe(423);
     const privacy = new ProjectAutomationPrivacy(db.sqlite);
     expect((await privacy.export("alice")).records.stars_organization_task_plans).toHaveLength(1);
-    db.sqlite.prepare("UPDATE kosmora_owner_data_lifecycle SET state='deleting' WHERE owner_id=?").run("alice");
+    db.sqlite
+      .prepare("UPDATE kosmora_owner_data_lifecycle SET state='deleting' WHERE owner_id=?")
+      .run("alice");
     await privacy.delete("alice", 1);
     expect(db.sqlite.prepare("SELECT id FROM stars_organization_task_plans").all()).toEqual([]);
-  } finally { await app.close(); db.close(); }
+  } finally {
+    await app.close();
+    db.close();
+  }
 });
