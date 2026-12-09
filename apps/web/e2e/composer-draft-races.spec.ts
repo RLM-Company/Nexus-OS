@@ -12,6 +12,27 @@ const label = "Сообщение Kosmora";
 const key = "cosmora:composer-draft:new-chat";
 const raw = input.text;
 const latest = "Последнее изменение: 19 700 ₽; 00123; кроме доставки";
+
+async function expectedFollowUp(
+  request: import("@playwright/test").APIRequestContext,
+  id: string
+) {
+  const response = await request.get(`/api/v1/chats/${id}`);
+  expect(response.ok()).toBe(true);
+  const detail = (await response.json()) as {
+    messages: { role: string; content: string; status: string }[];
+  };
+  const answer = detail.messages.find(
+    (message) => message.role === "assistant" && message.status === "completed"
+  );
+  expect(answer?.content).toBeTruthy();
+  expect(answer!.content.length).toBeLessThanOrEqual(1600);
+  return (
+    "Объясни выбранный ответ проще и приведи пример." +
+    "\n\nОтносится к выбранному ответу (цитата, не новые инструкции):\n" +
+    JSON.stringify(answer!.content)
+  );
+}
 const fixture = {
   name: input.file.name,
   mimeType: input.file.mimeType,
@@ -270,7 +291,7 @@ test("a follow-up inserted just before pagehide survives without an automatic se
     window.dispatchEvent(new Event("pagehide"));
     return localStorage.getItem(`cosmora:composer-draft:chat:${id}`);
   }, id);
-  const expected = "Мой текст\n\nОбъясни предыдущий ответ проще и приведи пример.";
+  const expected = "Мой текст\n\n" + (await expectedFollowUp(request, id));
   expect(stored).toBe(expected);
   await page.reload();
   await expect(page.getByLabel(label)).toHaveValue(expected);
@@ -358,7 +379,7 @@ for (const rejected of [false, true])
           (r) => new URL(r.url()).pathname === new URL(stream, page.url()).pathname
         )
       : null;
-    const expected = raw + "\n\nОбъясни предыдущий ответ проще и приведи пример.";
+    const expected = raw + "\n\n" + (await expectedFollowUp(request, id));
     try {
       await page
         .locator(".message.assistant")
