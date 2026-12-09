@@ -209,3 +209,16 @@ Explicit fit choice is required in the future UI. Maximum aggregate source
 bytes 100 MiB; large exports need streaming optimization. Raster text is not
 editable in PowerPoint. Existing editable native PPTX export remains unchanged.
 Real Office/LibreOffice acceptance is pending.
+
+## P09 — connected image-first workspace
+
+The current editor adds a plan, image candidate, review and export workspace.
+Users explicitly save a plan, request model suggestions, dispatch one image at a
+time, inspect candidates, request Critic or manually approve, and export.
+Generation and review use existing durable job/chat receipts; retries reuse the
+same in-memory attempt after ambiguous requests. Existing source/reference/design
+panels are retained and require manual refresh after changes. Slide count is
+managed in the existing editor. This is a functional integration slice, not the
+final visual redesign or complete draft navigation recovery. Batch generation,
+background progress recovery, cancellation UI, end-to-end browser verification,
+and direct per-slide correction with selective render retention remain pending.

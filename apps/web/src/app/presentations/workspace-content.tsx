@@ -18,6 +18,7 @@ import { PresentationWork } from "./presentation-work";
 import { PresentationSource } from "./presentation-source";
 import { PresentationReferences } from "./presentation-references";
 import { PresentationDesign } from "./presentation-design";
+import { PresentationImageWorkspace } from "./presentation-image-workspace";
 import {
   presentationWorkReference,
   type PresentationWorkReference
@@ -449,6 +450,13 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
           key={`${deck.id}:${deck.version}`}
           deckId={deck.id}
           title={deck.title}
+          disabled={busy || dirty}
+        />
+      )}
+      {deck && (
+        <PresentationImageWorkspace
+          key={`${deck.id}:${deck.version}`}
+          deck={deck}
           disabled={busy || dirty}
         />
       )}
