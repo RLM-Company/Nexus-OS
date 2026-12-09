@@ -60,18 +60,22 @@ export class PresentationRenderStore {
     try {
       if (
         this.sql
-          .prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'")
+          .prepare(
+            "SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'"
+          )
           .get(owner)
       )
         throw new PresentationError("OWNER_DATA_FENCED");
       const deck = new PresentationStore(this.sql).get(owner, presentationId);
       if (deck.version !== expectedVersion) throw new PresentationError("CONFLICT");
-      if (!deck.slides.some((slide) => slide.id === slideId)) throw new PresentationError("NOT_FOUND");
+      if (!deck.slides.some((slide) => slide.id === slideId))
+        throw new PresentationError("NOT_FOUND");
       const existing = this.sql
         .prepare(
           `SELECT ${columns} FROM presentation_renders WHERE owner_id=? AND presentation_id=? AND slide_id=? AND source_version=? AND sha256=?`
         )
-        .get(owner, presentationId, slideId, expectedVersion, sha) as PresentationRender | undefined;
+        .get(owner, presentationId, slideId, expectedVersion, sha) as
+        PresentationRender | undefined;
       if (existing) {
         this.read(owner, existing.id);
         this.sql.exec("COMMIT");
@@ -117,7 +121,9 @@ export class PresentationRenderStore {
 
   listOwner(owner: string): PresentationRender[] {
     return this.sql
-      .prepare(`SELECT ${columns} FROM presentation_renders WHERE owner_id=? ORDER BY created_at,id`)
+      .prepare(
+        `SELECT ${columns} FROM presentation_renders WHERE owner_id=? ORDER BY created_at,id`
+      )
       .all(owner) as unknown as PresentationRender[];
   }
 

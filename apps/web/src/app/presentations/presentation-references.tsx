@@ -4,7 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { prepareChatImage } from "../prepare-chat-image";
 import { api, endpoint, json } from "./client";
 import { PresentationReferenceSearch } from "./presentation-reference-search";
-import { PresentationReferenceAnalysis, type ApprovedAnalysis } from "./presentation-reference-analysis";
+import {
+  PresentationReferenceAnalysis,
+  type ApprovedAnalysis
+} from "./presentation-reference-analysis";
 import styles from "./presentations.module.css";
 
 type Reference = { id: string; name: string; size_bytes: number };
@@ -72,9 +75,7 @@ export function PresentationReferences({
       await api<Reference>(url, { method: "POST", signal, ...json(image) });
       const current = await api<Library>(url, { signal });
       if (!signal.aborted) {
-        setLibrary((prior) =>
-          prior ? { ...prior, items: current.items } : current
-        );
+        setLibrary((prior) => (prior ? { ...prior, items: current.items } : current));
         setStatus("Образец добавлен в библиотеку. Выберите его для проекта.");
       }
     });
@@ -99,9 +100,12 @@ export function PresentationReferences({
     });
 
   return (
-    <details className={styles.sourcePanel} onToggle={(event) => {
-      if (event.currentTarget.open && !library) void refresh();
-    }}>
+    <details
+      className={styles.sourcePanel}
+      onToggle={(event) => {
+        if (event.currentTarget.open && !library) void refresh();
+      }}
+    >
       <summary>Референсы · Presentations 2.0</summary>
       <p>Добавьте образцы дизайна или оставьте автоматический выбор. Загрузка не запускает ИИ.</p>
       <PresentationReferenceSearch deckId={deckId} />
@@ -119,7 +123,11 @@ export function PresentationReferences({
               onChange={(event) => {
                 const mode = event.target.value === "upload" ? "upload" : "automatic";
                 setSelectionDirty(true);
-                setLibrary({ ...library, mode, selected: mode === "automatic" ? [] : library.selected });
+                setLibrary({
+                  ...library,
+                  mode,
+                  selected: mode === "automatic" ? [] : library.selected
+                });
               }}
             >
               <option value="automatic">Доверить ИИ</option>

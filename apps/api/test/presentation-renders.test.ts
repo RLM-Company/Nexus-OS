@@ -1,4 +1,9 @@
-import { openDatabase, PresentationRenderStore, PresentationStore, runMigrations } from "@cosmora/db";
+import {
+  openDatabase,
+  PresentationRenderStore,
+  PresentationStore,
+  runMigrations
+} from "@cosmora/db";
 import { expect, it } from "vitest";
 import { PresentationPrivacyAdapter } from "../src/presentation-privacy.js";
 

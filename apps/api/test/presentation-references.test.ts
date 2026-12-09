@@ -29,9 +29,9 @@ it("binds reference bytes to the owner and deck, deduplicates and exports origin
     expect(() => refs.read("bob", first.id)).toThrow("NOT_FOUND");
     expect(() => refs.put("bob", deck.id, image)).toThrow("NOT_FOUND");
     expect(refs.read("alice", first.id).bytes).toEqual(Buffer.from(image.data_base64, "base64"));
-    expect(() =>
-      refs.put("alice", deck.id, { ...image, data_base64: "AAAA" })
-    ).toThrow("INVALID_DECK");
+    expect(() => refs.put("alice", deck.id, { ...image, data_base64: "AAAA" })).toThrow(
+      "INVALID_DECK"
+    );
     const privacy = new PresentationPrivacyAdapter(db.sqlite);
     expect((await privacy.export("alice")).originals).toHaveLength(1);
     expect((await privacy.export("bob")).originals).toEqual([]);

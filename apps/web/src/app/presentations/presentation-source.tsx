@@ -65,8 +65,7 @@ export function PresentationSource({ deckId, disabled }: { deckId: string; disab
     setReading(true);
     setStatus("Читаем файл локально…");
     try {
-      if (!/\.(pdf|docx|txt)$/iu.test(file.name))
-        throw Error("Выберите PDF, DOCX или TXT.");
+      if (!/\.(pdf|docx|txt)$/iu.test(file.name)) throw Error("Выберите PDF, DOCX или TXT.");
       const text = await decodeStudioDocument(file, controller.signal, () => undefined);
       controller.signal.throwIfAborted();
       if (text.length > limit)

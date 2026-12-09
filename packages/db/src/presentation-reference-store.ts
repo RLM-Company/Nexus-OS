@@ -1,5 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { isValidChatAttachments, type ChatImageAttachment } from "@cosmora/contracts/chat-attachments";
+import {
+  isValidChatAttachments,
+  type ChatImageAttachment
+} from "@cosmora/contracts/chat-attachments";
 import type { DatabaseSync } from "node:sqlite";
 import { PresentationError, PresentationStore } from "./presentation-store.js";
 
@@ -30,7 +33,9 @@ export class PresentationReferenceStore {
     try {
       if (
         this.sql
-          .prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'")
+          .prepare(
+            "SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'"
+          )
           .get(owner)
       )
         throw new PresentationError("OWNER_DATA_FENCED");
@@ -84,13 +89,17 @@ export class PresentationReferenceStore {
 
   listOwner(owner: string): PresentationReference[] {
     return this.sql
-      .prepare(`SELECT ${columns} FROM presentation_references WHERE owner_id=? ORDER BY created_at,id`)
+      .prepare(
+        `SELECT ${columns} FROM presentation_references WHERE owner_id=? ORDER BY created_at,id`
+      )
       .all(owner) as unknown as PresentationReference[];
   }
 
   list(owner: string, presentationId: string): PresentationReference[] {
     new PresentationStore(this.sql).get(owner, presentationId);
-    return this.listOwner(owner).filter((reference) => reference.presentation_id === presentationId);
+    return this.listOwner(owner).filter(
+      (reference) => reference.presentation_id === presentationId
+    );
   }
 
   read(owner: string, id: string): { reference: PresentationReference; bytes: Buffer } {

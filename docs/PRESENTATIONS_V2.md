@@ -115,3 +115,14 @@ observations; neither is a new model generation. Source/reference changes or new
 reference analysis invalidate the passport; historical versions remain. Changed design
 clears selected renders. Existing manifests remain readable. Next: customization UI
 and explicitly consented model-generated original design with reviewed output.
+
+## P04b — manual customization panel
+
+The existing editor exposes a design passport form with eight editable palette slots,
+text style fields, density, ratio, quality and numbering. The local sample previews
+only colors and ratio, with a heuristic contrast warning for the first two colors;
+it is not a generated slide or a font/layout fidelity check. Explicit save uses
+the existing versioned design endpoint; reload warns before replacing unsaved
+settings and stale saves retain the local draft. Independent source/reference/design
+panels still require manual refresh after another panel changes the manifest.
+Unified navigation protection and AI-generated design remain subsequent work.

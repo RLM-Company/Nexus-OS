@@ -53,9 +53,9 @@ it("persists draft revisions and binds explicit render selections to owner, slid
     expect(() => store.save("alice", deck.id, 2, 1, input)).toThrow("CONFLICT");
     expect(() => store.save("alice", deck.id, 2, 2, selected(own.id))).toThrow("INVALID_DECK");
     expect(store.save("alice", deck.id, 2, 2, input).deck_version).toBe(updated.version);
-    expect(() =>
-      store.save("alice", deck.id, 3, 2, { ...input, source_text: "" })
-    ).toThrow("INVALID_DECK");
+    expect(() => store.save("alice", deck.id, 3, 2, { ...input, source_text: "" })).toThrow(
+      "INVALID_DECK"
+    );
     const privacy = new PresentationPrivacyAdapter(db.sqlite);
     expect((await privacy.export("alice")).records.manifests).toHaveLength(3);
     expect((await privacy.export("bob")).records.manifests).toEqual([]);

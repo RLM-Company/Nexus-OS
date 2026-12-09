@@ -85,7 +85,9 @@ export function PresentationReferenceSearch({ deckId }: { deckId: string }) {
       {error && <p role="alert">{error}</p>}
       {result && (
         <>
-          <p role="status">Найдено: {result.items.length} · {result.query}</p>
+          <p role="status">
+            Найдено: {result.items.length} · {result.query}
+          </p>
           <p>Откройте источник, проверьте условия использования и загрузите подходящий образец.</p>
           <ul>
             {result.items.map((item) => {
