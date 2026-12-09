@@ -176,8 +176,14 @@ export class AutomationScheduler {
           this.#now(),
           canProposeOrganizationInitiative
         );
-        summary.started += this.#coordinator.dag.advanceScheduledInitiatives(this.#organizationInitiatives, this.#now());
-        summary.started += this.#coordinator.dag.advanceAutonomousCycles(this.#organizationInitiatives, this.#now());
+        summary.started += this.#coordinator.dag.advanceScheduledInitiatives(
+          this.#organizationInitiatives,
+          this.#now()
+        );
+        summary.started += this.#coordinator.dag.advanceAutonomousCycles(
+          this.#organizationInitiatives,
+          this.#now()
+        );
       } catch (cause) {
         record(cause, "Organization initiatives");
       }
@@ -185,7 +191,10 @@ export class AutomationScheduler {
 
     if (this.#organizationInitiatives) {
       try {
-        summary.started += this.#coordinator.dag.advanceMeetingRounds(this.#organizationInitiatives, this.#now());
+        summary.started += this.#coordinator.dag.advanceMeetingRounds(
+          this.#organizationInitiatives,
+          this.#now()
+        );
       } catch (cause) {
         record(cause, "Organization meeting rounds");
       }

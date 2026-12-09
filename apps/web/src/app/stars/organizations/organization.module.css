@@ -136,15 +136,84 @@
   }
 }
 
-.starLayout { display:grid; grid-template-columns:minmax(0,1fr) minmax(14rem,18rem); gap:1rem; }
-.starMap { position:relative; overflow:hidden; min-height:24rem; background:radial-gradient(ellipse at 45% 45%,#20273f,#090d17 70%); border:1px solid #39425a; color:#f0f3ff; border-radius:0.75rem; }
-.starMap > svg { display:block;width:100%;height:auto;min-height:24rem;touch-action:none;cursor:grab; }
-.starTools,.starFooter { position:absolute;display:flex;flex-wrap:wrap;align-items:center;gap:0.35rem;z-index:1; }
-.starTools { top:0.5rem;right:0.5rem; }.starFooter { bottom:0.5rem;left:0.5rem; }
-.starFooter label { display:flex;align-items:center;gap:0.35rem;background:#111827;padding:0.25rem 0.45rem;border-radius:0.25rem; }
-.starNode { cursor:pointer; }.starNode:hover,.starNode:focus-visible { filter:brightness(1.3);outline:none; }
-.starSignal { stroke-dasharray:6 8;animation:starTravel 3s linear infinite; }
-@keyframes starTravel { to { stroke-dashoffset:-28; } }
-.starInspector { display:flex;flex-direction:column;gap:0.65rem;min-width:0;overflow-wrap:anywhere; }
-@media(prefers-reduced-motion:reduce){.starSignal{animation:none}}
-@media(max-width:860px){.starLayout{grid-template-columns:1fr}}
+.starLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem);
+  gap: 1rem;
+}
+.starMap {
+  position: relative;
+  overflow: hidden;
+  min-height: 24rem;
+  background: radial-gradient(ellipse at 45% 45%, #20273f, #090d17 70%);
+  border: 1px solid #39425a;
+  color: #f0f3ff;
+  border-radius: 0.75rem;
+}
+.starMap > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 24rem;
+  touch-action: none;
+  cursor: grab;
+}
+.starTools,
+.starFooter {
+  position: absolute;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  z-index: 1;
+}
+.starTools {
+  top: 0.5rem;
+  right: 0.5rem;
+}
+.starFooter {
+  bottom: 0.5rem;
+  left: 0.5rem;
+}
+.starFooter label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: #111827;
+  padding: 0.25rem 0.45rem;
+  border-radius: 0.25rem;
+}
+.starNode {
+  cursor: pointer;
+}
+.starNode:hover,
+.starNode:focus-visible {
+  filter: brightness(1.3);
+  outline: none;
+}
+.starSignal {
+  stroke-dasharray: 6 8;
+  animation: starTravel 3s linear infinite;
+}
+@keyframes starTravel {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+.starInspector {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .starSignal {
+    animation: none;
+  }
+}
+@media (max-width: 860px) {
+  .starLayout {
+    grid-template-columns: 1fr;
+  }
+}

@@ -61,26 +61,44 @@ const turnVersions = {
   project_id: Type.String({ minLength: 1, maxLength: 160 }),
   confirm: Type.Literal(true)
 };
-export const OrganizationMeetingTurnRequestSchema = Type.Object({
-  ...turnVersions,
-  assignment_id: Id,
-  acknowledge_cost: Type.Literal(true)
-}, { additionalProperties: false });
+export const OrganizationMeetingTurnRequestSchema = Type.Object(
+  {
+    ...turnVersions,
+    assignment_id: Id,
+    acknowledge_cost: Type.Literal(true)
+  },
+  { additionalProperties: false }
+);
 export type OrganizationMeetingTurnRequest = Static<typeof OrganizationMeetingTurnRequestSchema>;
-export const OrganizationMeetingTurnApplySchema = Type.Object({
-  ...turnVersions,
-  work_id: Type.String({ minLength: 1, maxLength: 160 }),
-  artifact_sha256: Type.String({ pattern: "^[0-9a-f]{64}$" })
-}, { additionalProperties: false });
+export const OrganizationMeetingTurnApplySchema = Type.Object(
+  {
+    ...turnVersions,
+    work_id: Type.String({ minLength: 1, maxLength: 160 }),
+    artifact_sha256: Type.String({ pattern: "^[0-9a-f]{64}$" })
+  },
+  { additionalProperties: false }
+);
 export type OrganizationMeetingTurnApply = Static<typeof OrganizationMeetingTurnApplySchema>;
-export const OrganizationMeetingResolutionRequestSchema = Type.Object({
-  ...turnVersions, acknowledge_cost: Type.Literal(true)
-}, { additionalProperties: false });
-export type OrganizationMeetingResolutionRequest = Static<typeof OrganizationMeetingResolutionRequestSchema>;
-export const OrganizationMeetingResolutionApplySchema = Type.Object({
-  ...OrganizationMeetingTurnApplySchema.properties, prepare_tasks: Type.Boolean()
-}, { additionalProperties: false });
-export type OrganizationMeetingResolutionApply = Static<typeof OrganizationMeetingResolutionApplySchema>;
+export const OrganizationMeetingResolutionRequestSchema = Type.Object(
+  {
+    ...turnVersions,
+    acknowledge_cost: Type.Literal(true)
+  },
+  { additionalProperties: false }
+);
+export type OrganizationMeetingResolutionRequest = Static<
+  typeof OrganizationMeetingResolutionRequestSchema
+>;
+export const OrganizationMeetingResolutionApplySchema = Type.Object(
+  {
+    ...OrganizationMeetingTurnApplySchema.properties,
+    prepare_tasks: Type.Boolean()
+  },
+  { additionalProperties: false }
+);
+export type OrganizationMeetingResolutionApply = Static<
+  typeof OrganizationMeetingResolutionApplySchema
+>;
 export type OrganizationMeetingResolutionReport = {
   action: "resolve";
   text: string;
@@ -95,21 +113,27 @@ export type OrganizationMeetingResolution = {
   prepare_tasks: boolean;
   task_plan: { plan_id: string; graph_id: string } | null;
 };
-export const OrganizationMeetingRoundRequestSchema = Type.Object({
-  ...turnVersions,
-  client_request_id: Id,
-  assignment_ids: Type.Array(Id, { minItems: 2, maxItems: 4, uniqueItems: true }),
-  rounds: Type.Integer({ minimum: 1, maximum: 2 }),
-  expected_policy_version: Version,
-  expires_at: Type.String({ format: "date-time" }),
-  acknowledge_cost: Type.Literal(true)
-}, { additionalProperties: false });
+export const OrganizationMeetingRoundRequestSchema = Type.Object(
+  {
+    ...turnVersions,
+    client_request_id: Id,
+    assignment_ids: Type.Array(Id, { minItems: 2, maxItems: 4, uniqueItems: true }),
+    rounds: Type.Integer({ minimum: 1, maximum: 2 }),
+    expected_policy_version: Version,
+    expires_at: Type.String({ format: "date-time" }),
+    acknowledge_cost: Type.Literal(true)
+  },
+  { additionalProperties: false }
+);
 export type OrganizationMeetingRoundRequest = Static<typeof OrganizationMeetingRoundRequestSchema>;
-export const OrganizationMeetingRoundStopSchema = Type.Object({
-  expected_meeting_version: Version,
-  round_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
-  confirm: Type.Literal(true)
-}, { additionalProperties: false });
+export const OrganizationMeetingRoundStopSchema = Type.Object(
+  {
+    expected_meeting_version: Version,
+    round_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+    confirm: Type.Literal(true)
+  },
+  { additionalProperties: false }
+);
 export type OrganizationMeetingRoundStop = Static<typeof OrganizationMeetingRoundStopSchema>;
 export type OrganizationMeetingRoundReceipt = {
   plan_id: string;
@@ -124,7 +148,8 @@ export type OrganizationMeetingRound = {
   status: "running" | "completed" | "stopped";
   completed_turns: number;
   pending: OrganizationMeetingRoundReceipt | null;
-  reason?: "OWNER_STOPPED" | "AUTHORITY_CHANGED" | "EXECUTION_FAILED" | "RESTART_REQUIRES_NEW_GRANT";
+  reason?:
+    "OWNER_STOPPED" | "AUTHORITY_CHANGED" | "EXECUTION_FAILED" | "RESTART_REQUIRES_NEW_GRANT";
 };
 export type OrganizationMeetingTurnOrigin = {
   meeting_id: string;
