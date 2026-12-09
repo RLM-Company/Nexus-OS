@@ -1071,14 +1071,14 @@ export class ManagerWorkCoordinator {
         ? "ORGANIZATION_DISPATCH_REVOKED"
         : !this.hasStarsInputs(work)
           ? "STARS_MESSAGE_ACCESS_REVOKED"
-        : error instanceof GatewayRunError || error instanceof ProjectUsageLimitExceededError
-          ? error.code
-          : error instanceof Error && "code" in error && error.code === "USAGE_LIMIT_EXCEEDED"
-            ? "USAGE_LIMIT_EXCEEDED"
-            : error instanceof Error &&
-                (known.includes(error.message) || /^OWNER_[A-Z_]+$/.test(error.message))
-              ? error.message
-              : "WORK_FAILED";
+          : error instanceof GatewayRunError || error instanceof ProjectUsageLimitExceededError
+            ? error.code
+            : error instanceof Error && "code" in error && error.code === "USAGE_LIMIT_EXCEEDED"
+              ? "USAGE_LIMIT_EXCEEDED"
+              : error instanceof Error &&
+                  (known.includes(error.message) || /^OWNER_[A-Z_]+$/.test(error.message))
+                ? error.message
+                : "WORK_FAILED";
       const contextMessage =
         work.error_code === "WORK_CONTEXT_TOO_LARGE"
           ? "Материалы и результаты этапа не помещаются в контекст выбранной модели. Запрос этого этапа не отправлен; содержимое сохранено без обрезки."
