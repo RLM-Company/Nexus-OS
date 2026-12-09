@@ -10,6 +10,7 @@ import type {
   StarsOrganizationInput
 } from "@cosmora/contracts";
 import { ManagementPanel } from "./management-panel";
+import { OrganizationMessages } from "./organization-messages";
 import { OrganizationEditor, type AssignmentView } from "./organization-editor";
 import { newId } from "./organization-layout";
 import styles from "./organization.module.css";
@@ -483,6 +484,15 @@ export default function OrganizationsPage() {
             onPreview={previewManagement}
             onDiscard={() => setManagement(null)}
             onApply={applyManagement}
+          />
+          <OrganizationMessages
+            key={record.team_scope + ":" + record.version}
+            organization={record}
+            disabled={busy || dirty || mustRefresh}
+            onAccessLost={() => {
+              clear();
+              setIssue("Доступ к организации недоступен. Данные в окне очищены.");
+            }}
           />
           <OrganizationEditor
             key={record.team_scope}

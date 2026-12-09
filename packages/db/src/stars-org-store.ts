@@ -3,7 +3,11 @@ import {
   isStarsOrganizationScope,
   STARS_ORGANIZATION_PREFIX,
   type StarsOrganization,
-  type StarsOrganizationInput
+  type StarsOrganizationInput,
+  type OrganizationMessage,
+  type OrganizationMessageInput,
+  type OrganizationMessagePage,
+  type OrganizationMessageRecipient
 } from "@cosmora/contracts";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -194,6 +198,61 @@ export class StarsOrgStore {
         receipt
       );
     });
+  }
+
+  recordOrganizationMessage(
+    teamScope: string,
+    ownerId: string,
+    actorId: string,
+    input: OrganizationMessageInput,
+    resolve: (organization: StarsOrganization, input: OrganizationMessageInput) => OrganizationMessageRecipient[]
+  ): OrganizationMessage {
+    return this.#organizationTransaction(ownerId, () => {
+      const current = this.organization(teamScope, ownerId);
+      if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const prior = this.sqlite.prepare(
+        "SELECT request_json,message_json,sequence FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND client_request_id=?"
+      ).get(ownerId, teamScope, input.client_request_id) as { request_json: string; message_json: string; sequence: number } | undefined;
+      // Build the request explicitly from schema-validated fields. The actor is
+      // trusted session identity, never an address supplied by the requester.
+      const requestJson = JSON.stringify([actorId, input.expected_version, input.target, input.text]);
+      if (prior) {
+        if (prior.request_json !== requestJson) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        return { ...(JSON.parse(prior.message_json) as Omit<OrganizationMessage, "sequence">), sequence: prior.sequence };
+      }
+      if (current.version !== input.expected_version) throw new StarsOrganizationStoreError("STALE_VERSION");
+      const message: Omit<OrganizationMessage, "sequence"> = {
+        team_scope: teamScope,
+        organization_version: current.version,
+        client_request_id: input.client_request_id,
+        author: { kind: "owner", actor_id: actorId },
+        target: input.target,
+        recipients: resolve(current, input),
+        text: input.text,
+        created_at: new Date().toISOString(),
+        delivery_status: "recorded",
+        execution_enabled: false
+      };
+      const result = this.sqlite.prepare(
+        "INSERT INTO stars_organization_messages(owner_id,team_scope,client_request_id,organization_version,request_json,message_json,created_at) VALUES(?,?,?,?,?,?,?)"
+      ).run(ownerId, teamScope, input.client_request_id, current.version, requestJson, JSON.stringify(message), message.created_at);
+      return { ...message, sequence: Number(result.lastInsertRowid) };
+    });
+  }
+
+  organizationMessages(
+    teamScope: string,
+    ownerId: string,
+    before?: number
+  ): OrganizationMessagePage {
+    if (!this.organization(teamScope, ownerId)) throw new StarsOrganizationStoreError("NOT_FOUND");
+    const rows = this.sqlite.prepare(
+      "SELECT sequence,message_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND sequence<? ORDER BY sequence DESC LIMIT 51"
+    ).all(ownerId, teamScope, before ?? Number.MAX_SAFE_INTEGER) as Array<{ sequence: number; message_json: string }>;
+    const items = rows.slice(0, 50).map((row) => ({
+      ...(JSON.parse(row.message_json) as Omit<OrganizationMessage, "sequence">), sequence: row.sequence
+    }));
+    return { items, next_cursor: rows.length > 50 ? items.at(-1)!.sequence : null };
   }
 
   #insertOrganization(
