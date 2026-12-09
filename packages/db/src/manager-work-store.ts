@@ -3,6 +3,7 @@ import { ProjectSourceStore } from "./project-source-store.js";
 import { WorkSkillStore } from "./work-skill-store.js";
 import { WorkflowStore } from "./workflow-store.js";
 import { WorkDagStore } from "./work-dag-store.js";
+import { StarsOrgStore } from "./stars-org-store.js";
 import { automationTransaction } from "./project-automation-store.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -16,6 +17,8 @@ import {
   type ManagerWorkFiles,
   type OrganizationMessage,
   type OrganizationMessageArtifact,
+  type OrganizationTaskPlan,
+  type WorkDag,
   type StarsOrganization
 } from "@cosmora/contracts";
 import { ProjectMemoryStore } from "./project-memory-store.js";
@@ -636,7 +639,13 @@ export class ManagerWorkStore {
         (assigned) =>
           assigned.node_id === node.id && Number(assigned.effective_autonomy_ceiling.slice(1)) >= 2
       ) ||
-      node.depends_on.length ||
+      (node.depends_on.length &&
+        (node.depends_on.length !== 1 ||
+          node.organization_wait?.status !== "dispatched" ||
+          !node.organization_wait.reply_sequence ||
+          !binding.organization_communication?.inbox_sequences.includes(node.organization_wait.reply_sequence) ||
+          node.depends_on[0] !== node.organization_wait.source_node_id ||
+          !this.organizationSourceCompleted(graph, node.organization_wait.source_node_id))) ||
       node.attempts.length !== 1 ||
       node.attempts[0]?.work_id !== work.id ||
       node.status === "cancelled" ||
@@ -681,6 +690,66 @@ export class ManagerWorkStore {
     return grants.every((grant) =>
       Boolean(active.get(grant.mission_id, project, owner, grant.author_id, grant.accepted_at))
     );
+  }
+
+  withOrganizationPlan<T>(
+    graph: WorkDag,
+    action: (plan: OrganizationTaskPlan, org: StarsOrganization) => T
+  ): T {
+    const stage = graph.organization_stage;
+    if (!stage) throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
+    return new StarsOrgStore(this.sqlite).withOrganizationTaskPlan(
+      stage.team_scope, graph.owner_id, stage.plan_id,
+      stage.organization_version, stage.plan_version, action
+    );
+  }
+
+  organizationSourceCompleted(graph: WorkDag, nodeId: string): boolean {
+    const node = graph.nodes.find((n) => n.id === nodeId);
+    const attempt = node?.attempts[0];
+    const work = attempt && this.get(attempt.work_id, graph.owner_id);
+    return Boolean(
+      node?.attempts.length === 1 && work?.status === "completed" &&
+      work.stage === "done" && work.review?.verdict === "PASS" &&
+      work.project_id === graph.project_id && work.dag_binding?.organization_dispatch &&
+      work.dag_binding.bound && work.dag_binding.graph_id === graph.id &&
+      work.dag_binding.node_id === nodeId && work.dag_binding.attempt === attempt?.number
+    );
+  }
+
+  organizationMessage(graph: WorkDag, sequence: number): OrganizationMessage | null {
+    const stage = graph.organization_stage;
+    if (!stage) return null;
+    const row = this.sqlite.prepare(
+      "SELECT sequence,message_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND organization_version=? AND sequence=?"
+    ).get(graph.owner_id, stage.team_scope, stage.organization_version, sequence) as
+      { sequence: number; message_json: string } | undefined;
+    return row ? { ...(JSON.parse(row.message_json) as Omit<OrganizationMessage, "sequence">), sequence: row.sequence } : null;
+  }
+
+  organizationReply(graph: WorkDag, request: OrganizationMessage): OrganizationMessage | null {
+    const stage = graph.organization_stage;
+    if (!stage || request.author.kind !== "agent" || request.conversation?.kind !== "request")
+      return null;
+    const row = this.sqlite.prepare(
+      `SELECT sequence,message_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND organization_version=?
+       AND json_extract(message_json,'$.conversation.kind')='reply'
+       AND json_extract(message_json,'$.conversation.request_sequence')=? ORDER BY sequence LIMIT 1`
+    ).get(graph.owner_id, stage.team_scope, stage.organization_version, request.sequence) as
+      { sequence: number; message_json: string } | undefined;
+    if (!row) return null;
+    const reply = { ...(JSON.parse(row.message_json) as Omit<OrganizationMessage, "sequence">), sequence: row.sequence };
+    const author = reply.author;
+    if (author.kind !== "agent" || author.graph_id !== graph.id ||
+      !request.recipients.some((r) => r.assignment_id === author.assignment_id && r.participant_id === author.participant_id) ||
+      !reply.recipients.some((r) => r.assignment_id === request.author.assignment_id &&
+        r.participant_id === request.author.participant_id))
+      throw new ManagerWorkConflict("ORGANIZATION_REPLY_INVALID");
+    if (!this.organizationSourceCompleted(graph, author.node_id)) return null;
+    const node = graph.nodes.find((n) => n.id === author.node_id);
+    if (node?.attempts[0]?.work_id !== author.work_id)
+      throw new ManagerWorkConflict("ORGANIZATION_REPLY_INVALID");
+    return reply;
   }
 
   /** Only explicitly selected messages addressed to this exact active assignment
