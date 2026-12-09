@@ -1,0 +1,39 @@
+import { Type, type Static } from "typebox";
+import { WorkDagCreateSchema, WorkDagNodeInputSchema, type WorkDagCreate } from "./work-dag.js";
+
+const Id = Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" });
+const Version = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 });
+export const OrganizationTaskPlanInputSchema = Type.Object({
+  client_request_id: Id,
+  expected_version: Version,
+  title: WorkDagCreateSchema.properties.title,
+  nodes: Type.Array(Type.Object({
+    ...WorkDagNodeInputSchema.properties,
+    assignment_id: Id
+  }, { additionalProperties: false }), { minItems: 1, maxItems: 32 })
+}, { additionalProperties: false });
+export type OrganizationTaskPlanInput = Static<typeof OrganizationTaskPlanInputSchema>;
+export const OrganizationTaskUpdateSchema = Type.Object({
+  expected_plan_version: Version,
+  expected_organization_version: Version,
+  node_id: Type.String({ minLength: 1, maxLength: 60 }),
+  action: Type.Union([Type.Literal("accept_report"), Type.Literal("cancel")]),
+  report: Type.String({ minLength: 1, maxLength: 4000, pattern: "\\S" })
+}, { additionalProperties: false });
+export type OrganizationTaskUpdate = Static<typeof OrganizationTaskUpdateSchema>;
+export type OrganizationTaskPlan = {
+  id: string;
+  team_scope: string;
+  organization_version: number;
+  version: number;
+  input: OrganizationTaskPlanInput;
+  created_by: string;
+  created_at: string;
+  reports: Array<{ node_id: string; action: OrganizationTaskUpdate["action"]; report: string; actor_id: string; at: string; organization_version: number }>;
+};
+export type OrganizationTaskPlanView = OrganizationTaskPlan & {
+  nodes: Array<{ node_id: string; assignment_id: string; status: "ready_for_review" | "blocked" | "owner_accepted" | "cancelled"; reason: string | null }>;
+  work_dag_preview: WorkDagCreate;
+  execution_enabled: false;
+};
+export type OrganizationTaskPlanPage = { items: OrganizationTaskPlanView[]; next_cursor: string | null };

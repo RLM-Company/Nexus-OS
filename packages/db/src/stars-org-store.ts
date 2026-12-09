@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import type { OrganizationTaskPlan, OrganizationTaskPlanInput, OrganizationTaskUpdate } from "@cosmora/contracts";
+import { createHash, randomUUID } from "node:crypto";
 import {
   isStarsOrganizationScope,
   STARS_ORGANIZATION_PREFIX,
@@ -285,6 +286,71 @@ export class StarsOrgStore {
       sequence: row.sequence
     }));
     return { items, next_cursor: rows.length > 50 ? items.at(-1)!.sequence : null };
+  }
+
+  createOrganizationTaskPlan(
+    teamScope: string, ownerId: string, actorId: string, input: OrganizationTaskPlanInput,
+    validate: (org: StarsOrganization, input: OrganizationTaskPlanInput) => void
+  ): OrganizationTaskPlan {
+    return this.#organizationTransaction(ownerId, () => {
+      const current = this.organization(teamScope, ownerId);
+      if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const fingerprint = JSON.stringify([actorId, input]);
+      const prior = this.sqlite.prepare(
+        "SELECT request_json,state_json FROM stars_organization_task_plans WHERE owner_id=? AND team_scope=? AND client_request_id=?"
+      ).get(ownerId, teamScope, input.client_request_id) as { request_json: string; state_json: string } | undefined;
+      if (prior) {
+        if (prior.request_json !== fingerprint) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        return JSON.parse(prior.state_json) as OrganizationTaskPlan;
+      }
+      if (current.version !== input.expected_version) throw new StarsOrganizationStoreError("STALE_VERSION");
+      validate(current, input);
+      const plan: OrganizationTaskPlan = {
+        id: randomUUID(), team_scope: teamScope, organization_version: current.version,
+        version: 1, input, created_by: actorId, created_at: new Date().toISOString(), reports: []
+      };
+      this.sqlite.prepare(
+        "INSERT INTO stars_organization_task_plans(id,owner_id,team_scope,organization_version,client_request_id,version,request_json,state_json) VALUES(?,?,?,?,?,?,?,?)"
+      ).run(plan.id, ownerId, teamScope, current.version, input.client_request_id, 1, fingerprint, JSON.stringify(plan));
+      return plan;
+    });
+  }
+
+  organizationTaskPlans(teamScope: string, ownerId: string, after = "") {
+    if (!this.organization(teamScope, ownerId)) throw new StarsOrganizationStoreError("NOT_FOUND");
+    const rows = this.sqlite.prepare(
+      "SELECT id,state_json FROM stars_organization_task_plans WHERE owner_id=? AND team_scope=? AND id>? ORDER BY id LIMIT 21"
+    ).all(ownerId, teamScope, after) as Array<{ id: string; state_json: string }>;
+    return { items: rows.slice(0,20).map((r) => JSON.parse(r.state_json) as OrganizationTaskPlan),
+      next_cursor: rows.length > 20 ? rows[19]!.id : null };
+  }
+
+  updateOrganizationTaskPlan(
+    teamScope: string, ownerId: string, actorId: string, id: string, update: OrganizationTaskUpdate,
+    validate: (plan: OrganizationTaskPlan, org: StarsOrganization, update: OrganizationTaskUpdate) => void
+  ): OrganizationTaskPlan {
+    return this.#organizationTransaction(ownerId, () => {
+      const current = this.organization(teamScope, ownerId);
+      if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const row = this.sqlite.prepare(
+        "SELECT state_json FROM stars_organization_task_plans WHERE owner_id=? AND team_scope=? AND id=?"
+      ).get(ownerId, teamScope, id) as { state_json: string } | undefined;
+      if (!row) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const plan = JSON.parse(row.state_json) as OrganizationTaskPlan;
+      if (plan.version !== update.expected_plan_version || current.version !== update.expected_organization_version)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      validate(plan, current, update);
+      const next: OrganizationTaskPlan = {
+        ...plan, version: plan.version + 1,
+        reports: [...plan.reports, { node_id: update.node_id, action: update.action, report: update.report,
+          actor_id: actorId, at: new Date().toISOString(), organization_version: current.version }]
+      };
+      const result = this.sqlite.prepare(
+        "UPDATE stars_organization_task_plans SET version=?,state_json=? WHERE id=? AND owner_id=? AND team_scope=? AND version=?"
+      ).run(next.version, JSON.stringify(next), id, ownerId, teamScope, plan.version);
+      if (Number(result.changes) !== 1) throw new StarsOrganizationStoreError("STALE_VERSION");
+      return next;
+    });
   }
 
   #insertOrganization(

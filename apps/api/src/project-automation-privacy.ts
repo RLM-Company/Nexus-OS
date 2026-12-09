@@ -6,6 +6,7 @@ const starsTables = [
   "scheduled_dispatches",
   "stars_missions",
   "stars_organization_messages",
+  "stars_organization_task_plans",
   "stars_org_snapshots"
 ] as const;
 
