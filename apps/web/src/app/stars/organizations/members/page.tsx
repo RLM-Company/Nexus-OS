@@ -50,7 +50,7 @@ export default function MyMembershipsPage() {
   const load = (after?: string) =>
     void run(async (signal) => {
       setWorkspace(null);
-        setMemory(null);
+      setMemory(null);
       const next = await membershipRequest<OrganizationMemberPage>(
         endpoint + (after ? "?after=" + encodeURIComponent(after) : ""),
         signal
@@ -92,13 +92,21 @@ export default function MyMembershipsPage() {
   const loadMemory = (m: OrganizationMembership, after?: string) =>
     void run(async (signal) => {
       const next = await membershipRequest<SharedOrganizationMemoryPage>(
-        endpoint + "/" + encodeURIComponent(m.id) + "/memory" + (after ? "?after=" + encodeURIComponent(after) : ""),
+        endpoint +
+          "/" +
+          encodeURIComponent(m.id) +
+          "/memory" +
+          (after ? "?after=" + encodeURIComponent(after) : ""),
         signal
       );
-      if (!signal.aborted) setMemory((old) => ({
-        items: after && old ? [...old.items, ...next.items.filter((e) => !old.items.some((x) => x.id === e.id))] : next.items,
-        next_cursor: next.next_cursor
-      }));
+      if (!signal.aborted)
+        setMemory((old) => ({
+          items:
+            after && old
+              ? [...old.items, ...next.items.filter((e) => !old.items.some((x) => x.id === e.id))]
+              : next.items,
+          next_cursor: next.next_cursor
+        }));
     });
   return (
     <main className={styles.page}>
@@ -171,7 +179,7 @@ export default function MyMembershipsPage() {
                 if (signal.aborted) return;
                 if (next.id !== m.id || next.status !== "revoked") throw Error("RECEIPT_MISMATCH");
                 setWorkspace(null);
-        setMemory(null);
+                setMemory(null);
                 setPage((old) => ({ ...old, items: old.items.filter((x) => x.id !== m.id) }));
               });
             }}
@@ -195,12 +203,22 @@ export default function MyMembershipsPage() {
           <button type="button" disabled={busy} onClick={() => loadMemory(workspace.membership)}>
             Обновить доступные знания
           </button>
-          {memory?.items.map((entry) => <div key={entry.id}>
-            <strong>{entry.title}</strong>
-            <p>{entry.content}</p>
-            <small>Запись владельца · v{entry.version}</small>
-          </div>)}
-          {memory && memory.next_cursor && <button type="button" disabled={busy} onClick={() => loadMemory(workspace.membership, memory.next_cursor!)}>Ещё знания</button>}
+          {memory?.items.map((entry) => (
+            <div key={entry.id}>
+              <strong>{entry.title}</strong>
+              <p>{entry.content}</p>
+              <small>Запись владельца · v{entry.version}</small>
+            </div>
+          ))}
+          {memory && memory.next_cursor && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => loadMemory(workspace.membership, memory.next_cursor!)}
+            >
+              Ещё знания
+            </button>
+          )}
 
           <button type="button" disabled={busy} onClick={() => open(workspace.membership)}>
             Обновить входящие
