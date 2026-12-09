@@ -357,14 +357,26 @@ export class GeneralChatStore {
       ancestry?.root_chat_id && this.getChat(ancestry.root_chat_id, ownerId)
         ? ancestry.root_chat_id
         : chatId;
-    const items = this.#sqlite
+    const rows = this.#sqlite
       .prepare(
-        `SELECT c.id AS chat_id,c.title,CASE WHEN b.kind IN ('edit','regenerate') THEN b.kind ELSE 'original' END AS kind,c.created_at
+        `SELECT c.id AS chat_id,c.title,CASE WHEN b.kind IN ('edit','regenerate') THEN b.kind ELSE 'original' END AS kind,c.created_at,b.parent_chat_id
        FROM general_chats c LEFT JOIN chat_branches b ON b.chat_id=c.id
        WHERE c.owner_id=? AND (c.id=? OR (b.root_chat_id=? AND b.kind<>'fork'))
        ORDER BY CASE WHEN c.id=? THEN 0 ELSE 1 END,b.rowid`
       )
-      .all(ownerId, root, root, root) as unknown as ChatBranchList["items"];
+      .all(ownerId, root, root, root) as unknown as (ChatBranchList["items"][number] & {
+      parent_chat_id: string | null;
+    })[];
+    const memberIds = new Set(rows.map((item) => item.chat_id));
+    const items = rows.map(({ parent_chat_id, ...item }) => ({
+      ...item,
+      ...(item.chat_id !== root &&
+      parent_chat_id &&
+      parent_chat_id !== item.chat_id &&
+      memberIds.has(parent_chat_id)
+        ? { parent_chat_id }
+        : {})
+    }));
     const origin =
       ancestry?.kind === "fork" &&
       ancestry.parent_chat_id &&

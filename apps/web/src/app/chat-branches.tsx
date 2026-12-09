@@ -11,6 +11,7 @@ import type {
 } from "@cosmora/contracts";
 import styles from "./chat-branches.module.css";
 import { WorkspaceIcon } from "./workspace-icons";
+import { conversationTree } from "./conversation-tree";
 
 export function ChatForkButton({
   chatId,
@@ -309,7 +310,9 @@ export function ChatBranches({
   onOpen: (id: string) => void;
   onCreated: (accepted: GeneralChatMessageAcceptedResponse) => void;
 }) {
-  const [family, setFamily] = useState<ChatBranchList | null>(null);
+  const [loaded, setLoaded] = useState<{ chatId: string; family: ChatBranchList } | null>(null);
+  const family = loaded?.chatId === chatId ? loaded.family : null;
+  const tree = family ? conversationTree(family) : [];
   const selectorId = useId();
   useEffect(() => {
     const controller = new AbortController();
@@ -320,7 +323,8 @@ export function ChatBranches({
       .then(async (response) => {
         if (!response.ok) return;
         const data = (await response.json()) as ChatBranchList;
-        if (!controller.signal.aborted) setFamily(data);
+        if (!controller.signal.aborted && data.items.some((item) => item.chat_id === chatId))
+          setLoaded({ chatId, family: data });
       })
       .catch(() => undefined);
     return () => controller.abort();
@@ -350,12 +354,37 @@ export function ChatBranches({
             disabled={disabled}
             onChange={(event) => onOpen(event.target.value)}
           >
-            {family.items.map((item) => (
+            {tree.map(({ item, depth }) => (
               <option key={item.chat_id} value={item.chat_id}>
+                {"— ".repeat(Math.min(depth, 8))}
                 {item.chat_id === family.root_chat_id ? "Исходный чат" : item.title}
               </option>
             ))}
           </select>
+          <details>
+            <summary>Дерево версий</summary>
+            <ul aria-label="Дерево версий">
+              {tree.map(({ item, depth }) => (
+                <li key={item.chat_id} style={{ marginInlineStart: Math.min(depth, 8) * 12 }}>
+                  <button
+                    className={styles.action}
+                    type="button"
+                    disabled={disabled || item.chat_id === chatId}
+                    aria-current={item.chat_id === chatId ? "true" : undefined}
+                    onClick={() => onOpen(item.chat_id)}
+                  >
+                    {item.kind === "original"
+                      ? "Исходный"
+                      : item.kind === "edit"
+                        ? "Правка"
+                        : "Повтор"}
+                    {" · "}
+                    {item.title}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
         </div>
       )}
       {message && (
