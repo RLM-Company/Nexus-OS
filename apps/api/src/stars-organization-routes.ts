@@ -8,7 +8,11 @@ import {
   type StarsProactiveInput,
   type StarsProactiveAction
 } from "@cosmora/contracts";
-import { canAutoEvaluateOrganizationInitiative, canProposeOrganizationInitiative, nextDispatchAt } from "@cosmora/core";
+import {
+  canAutoEvaluateOrganizationInitiative,
+  canProposeOrganizationInitiative,
+  nextDispatchAt
+} from "@cosmora/core";
 import {
   OrganizationMemoryCreateSchema,
   OrganizationMemoryUpdateSchema,
@@ -36,7 +40,11 @@ import {
   type OrganizationMeetingResolutionRequest,
   type OrganizationMeetingResolutionApply
 } from "@cosmora/contracts";
-import { createOrganizationMeeting, applyOrganizationMeetingEvent, validateOrganizationMeetingRound } from "@cosmora/core";
+import {
+  createOrganizationMeeting,
+  applyOrganizationMeetingEvent,
+  validateOrganizationMeetingRound
+} from "@cosmora/core";
 import {
   OrganizationTaskPlanInputSchema,
   OrganizationTaskUpdateSchema,
@@ -207,12 +215,13 @@ export function registerStarsOrganizationRoutes(
   app.get<{ Params: { teamScope: string } }>(
     base + "/:teamScope/resources",
     { validatorCompiler: TypeBoxValidatorCompiler, schema: { params } },
-    (request, reply) => ownerOnly(request, reply, (identity) => {
-      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
-      const org = store.organization(request.params.teamScope, identity.owner_id);
-      if (!org) return reply.code(404).send({ error: "NOT_FOUND" });
-      return dag.organizationResources(identity.owner_id, org);
-    })
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        const org = store.organization(request.params.teamScope, identity.owner_id);
+        if (!org) return reply.code(404).send({ error: "NOT_FOUND" });
+        return dag.organizationResources(identity.owner_id, org);
+      })
   );
   app.put<{
     Params: { teamScope: string };
@@ -1452,74 +1461,162 @@ export function registerStarsOrganizationRoutes(
   );
 
   const meetingTurnParams = Type.Object({
-    teamScope: Scope, meetingId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+    teamScope: Scope,
+    meetingId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
   });
-  app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingTurnRequest }>(
+  app.post<{
+    Params: { teamScope: string; meetingId: string };
+    Body: OrganizationMeetingTurnRequest;
+  }>(
     base + "/:teamScope/meetings/:meetingId/turns",
-    { validatorCompiler: TypeBoxValidatorCompiler,
-      schema: { params: meetingTurnParams, body: OrganizationMeetingTurnRequestSchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) => {
-      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
-      const b = request.body;
-      return store.withOrganizationMeeting(request.params.teamScope, identity.owner_id,
-        request.params.meetingId, b.expected_meeting_version, b.expected_organization_version,
-        (meeting, org) => dag.startOrganizationMeetingTurn(b.project_id, identity.owner_id,
-          meeting, org, b.assignment_id, store));
-    })
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: meetingTurnParams, body: OrganizationMeetingTurnRequestSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        const b = request.body;
+        return store.withOrganizationMeeting(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.meetingId,
+          b.expected_meeting_version,
+          b.expected_organization_version,
+          (meeting, org) =>
+            dag.startOrganizationMeetingTurn(
+              b.project_id,
+              identity.owner_id,
+              meeting,
+              org,
+              b.assignment_id,
+              store
+            )
+        );
+      })
   );
-  app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingTurnApply }>(
+  app.post<{
+    Params: { teamScope: string; meetingId: string };
+    Body: OrganizationMeetingTurnApply;
+  }>(
     base + "/:teamScope/meetings/:meetingId/turns/accept",
-    { validatorCompiler: TypeBoxValidatorCompiler,
-      schema: { params: meetingTurnParams, body: OrganizationMeetingTurnApplySchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) => {
-      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
-      return store.applyReviewedMeetingTurn(request.params.teamScope, identity.owner_id,
-        request.params.meetingId, request.body,
-        (meeting, org) => dag.acceptOrganizationMeetingTurn(identity.owner_id, meeting, org, request.body));
-    })
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: meetingTurnParams, body: OrganizationMeetingTurnApplySchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        return store.applyReviewedMeetingTurn(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.meetingId,
+          request.body,
+          (meeting, org) =>
+            dag.acceptOrganizationMeetingTurn(identity.owner_id, meeting, org, request.body)
+        );
+      })
   );
 
-  app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingRoundRequest }>(
+  app.post<{
+    Params: { teamScope: string; meetingId: string };
+    Body: OrganizationMeetingRoundRequest;
+  }>(
     base + "/:teamScope/meetings/:meetingId/round",
-    { validatorCompiler: TypeBoxValidatorCompiler,
-      schema: { params: meetingTurnParams, body: OrganizationMeetingRoundRequestSchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) => {
-      if (!dag || !dag.meetingRoundAuthorized(request.body, identity.owner_id))
-        return reply.code(409).send({ error: "ORGANIZATION_MEETING_ROUND_AUTHORITY_REQUIRED" });
-      return store.armOrganizationMeetingRound(request.params.teamScope, identity.owner_id,
-        request.params.meetingId, request.body, validateOrganizationMeetingRound);
-    })
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: meetingTurnParams, body: OrganizationMeetingRoundRequestSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag || !dag.meetingRoundAuthorized(request.body, identity.owner_id))
+          return reply.code(409).send({ error: "ORGANIZATION_MEETING_ROUND_AUTHORITY_REQUIRED" });
+        return store.armOrganizationMeetingRound(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.meetingId,
+          request.body,
+          validateOrganizationMeetingRound
+        );
+      })
   );
-  app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingRoundStop }>(
+  app.post<{
+    Params: { teamScope: string; meetingId: string };
+    Body: OrganizationMeetingRoundStop;
+  }>(
     base + "/:teamScope/meetings/:meetingId/round/stop",
-    { validatorCompiler: TypeBoxValidatorCompiler,
-      schema: { params: meetingTurnParams, body: OrganizationMeetingRoundStopSchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.stopOrganizationMeetingRound(request.params.teamScope, identity.owner_id,
-        request.params.meetingId, request.body))
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: meetingTurnParams, body: OrganizationMeetingRoundStopSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.stopOrganizationMeetingRound(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.meetingId,
+          request.body
+        )
+      )
   );
 
-  app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingResolutionRequest }>(
+  app.post<{
+    Params: { teamScope: string; meetingId: string };
+    Body: OrganizationMeetingResolutionRequest;
+  }>(
     base + "/:teamScope/meetings/:meetingId/resolution",
-    { validatorCompiler: TypeBoxValidatorCompiler,
-      schema: { params: meetingTurnParams, body: OrganizationMeetingResolutionRequestSchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) => {
-      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
-      const b = request.body;
-      return store.withOrganizationMeeting(request.params.teamScope, identity.owner_id, request.params.meetingId,
-        b.expected_meeting_version, b.expected_organization_version,
-        (meeting, org) => dag.startOrganizationMeetingResolution(b.project_id, identity.owner_id, meeting, org, store));
-    })
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: meetingTurnParams, body: OrganizationMeetingResolutionRequestSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        const b = request.body;
+        return store.withOrganizationMeeting(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.meetingId,
+          b.expected_meeting_version,
+          b.expected_organization_version,
+          (meeting, org) =>
+            dag.startOrganizationMeetingResolution(
+              b.project_id,
+              identity.owner_id,
+              meeting,
+              org,
+              store
+            )
+        );
+      })
   );
-  app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingResolutionApply }>(
+  app.post<{
+    Params: { teamScope: string; meetingId: string };
+    Body: OrganizationMeetingResolutionApply;
+  }>(
     base + "/:teamScope/meetings/:meetingId/resolution/accept",
-    { validatorCompiler: TypeBoxValidatorCompiler,
-      schema: { params: meetingTurnParams, body: OrganizationMeetingResolutionApplySchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) => {
-      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
-      return store.applyReviewedMeetingResolution(request.params.teamScope, identity.owner_id, request.params.meetingId,
-        request.body, (meeting, org) => dag.acceptOrganizationMeetingResolution(identity.owner_id, meeting, org, request.body, store));
-    })
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: meetingTurnParams, body: OrganizationMeetingResolutionApplySchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        return store.applyReviewedMeetingResolution(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.meetingId,
+          request.body,
+          (meeting, org) =>
+            dag.acceptOrganizationMeetingResolution(
+              identity.owner_id,
+              meeting,
+              org,
+              request.body,
+              store
+            )
+        );
+      })
   );
 
   const memberParams = Type.Object({
@@ -1730,70 +1827,135 @@ export function registerStarsOrganizationRoutes(
     (request, reply) =>
       ownerOnly(request, reply, (identity) => {
         const automatic = request.body.automatic_evaluation;
-        if (automatic && (!dag || !dag.automaticInitiativeAuthorized(automatic, identity.owner_id) ||
-          !dag.initiativeSourcesAuthorized(automatic, identity.owner_id, request.params.teamScope,
-            request.body.expected_organization_version)))
+        if (
+          automatic &&
+          (!dag ||
+            !dag.automaticInitiativeAuthorized(automatic, identity.owner_id) ||
+            !dag.initiativeSourcesAuthorized(
+              automatic,
+              identity.owner_id,
+              request.params.teamScope,
+              request.body.expected_organization_version
+            ))
+        )
           return reply.code(409).send({ error: "ORGANIZATION_INITIATIVE_AUTHORITY_REQUIRED" });
         return store.createProactiveRule(
           request.params.teamScope,
           identity.owner_id,
           identity.actor_id,
           request.body,
-          automatic ? (org, assignment) => canAutoEvaluateOrganizationInitiative(org, assignment) &&
-            Boolean(dag?.autonomousCycleEligible(request.body, org)) : canProposeOrganizationInitiative
+          automatic
+            ? (org, assignment) =>
+                canAutoEvaluateOrganizationInitiative(org, assignment) &&
+                Boolean(dag?.autonomousCycleEligible(request.body, org))
+            : canProposeOrganizationInitiative
         );
       })
   );
   app.post<{
     Params: { teamScope: string; ruleId: string };
-    Body: { project_id: string; expected_version: number; expected_organization_version: number;
-      context: string; confirm: true; acknowledge_cost: true };
+    Body: {
+      project_id: string;
+      expected_version: number;
+      expected_organization_version: number;
+      context: string;
+      confirm: true;
+      acknowledge_cost: true;
+    };
   }>(
     base + "/:teamScope/initiatives/:ruleId/evaluate",
     {
       validatorCompiler: TypeBoxValidatorCompiler,
       schema: {
-        params: Type.Object({ teamScope: Scope, ruleId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }),
-        body: Type.Object({
-          project_id: Type.String({ minLength: 1, maxLength: 160 }),
-          expected_version: Version, expected_organization_version: Version,
-          context: Type.String({ maxLength: 8000 }),
-          confirm: Type.Literal(true), acknowledge_cost: Type.Literal(true)
-        }, { additionalProperties: false })
+        params: Type.Object({
+          teamScope: Scope,
+          ruleId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: Type.Object(
+          {
+            project_id: Type.String({ minLength: 1, maxLength: 160 }),
+            expected_version: Version,
+            expected_organization_version: Version,
+            context: Type.String({ maxLength: 8000 }),
+            confirm: Type.Literal(true),
+            acknowledge_cost: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
       }
     },
-    (request, reply) => ownerOnly(request, reply, (identity) => {
-      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
-      const b = request.body;
-      return store.withProactiveOccurrence(request.params.teamScope, identity.owner_id,
-        request.params.ruleId, b.expected_version, b.expected_organization_version,
-        canProposeOrganizationInitiative, (rule, org) =>
-          dag.evaluateOrganizationInitiative(b.project_id, identity.owner_id, rule, org, b.context, store));
-    })
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        const b = request.body;
+        return store.withProactiveOccurrence(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.ruleId,
+          b.expected_version,
+          b.expected_organization_version,
+          canProposeOrganizationInitiative,
+          (rule, org) =>
+            dag.evaluateOrganizationInitiative(
+              b.project_id,
+              identity.owner_id,
+              rule,
+              org,
+              b.context,
+              store
+            )
+        );
+      })
   );
-  const initiativeActionParams = Type.Object({ teamScope: Scope, ruleId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) });
-  app.post<{ Params: { teamScope: string; ruleId: string }; Body: OrganizationInitiativeReviewRequest }>(
+  const initiativeActionParams = Type.Object({
+    teamScope: Scope,
+    ruleId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+  });
+  app.post<{
+    Params: { teamScope: string; ruleId: string };
+    Body: OrganizationInitiativeReviewRequest;
+  }>(
     base + "/:teamScope/initiatives/:ruleId/manager-review",
-    { validatorCompiler: TypeBoxValidatorCompiler,
-      schema: { params: initiativeActionParams, body: OrganizationInitiativeReviewRequestSchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) => {
-      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
-      const b = request.body;
-      return store.withInitiativeActionReview(request.params.teamScope, identity.owner_id, request.params.ruleId,
-        b.expected_version, b.expected_organization_version,
-        (rule, org) => dag.startInitiativeActionReview(identity.owner_id, rule, org, b, store));
-    })
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: initiativeActionParams, body: OrganizationInitiativeReviewRequestSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        const b = request.body;
+        return store.withInitiativeActionReview(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.ruleId,
+          b.expected_version,
+          b.expected_organization_version,
+          (rule, org) => dag.startInitiativeActionReview(identity.owner_id, rule, org, b, store)
+        );
+      })
   );
-  app.post<{ Params: { teamScope: string; ruleId: string }; Body: OrganizationInitiativeActionApply }>(
+  app.post<{
+    Params: { teamScope: string; ruleId: string };
+    Body: OrganizationInitiativeActionApply;
+  }>(
     base + "/:teamScope/initiatives/:ruleId/action/accept",
-    { validatorCompiler: TypeBoxValidatorCompiler,
-      schema: { params: initiativeActionParams, body: OrganizationInitiativeActionApplySchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) => {
-      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
-      return store.applyInitiativeAction(request.params.teamScope, identity.owner_id, request.params.ruleId,
-        request.body, (rule, org) => dag.applyInitiativeActionReview(identity.owner_id, rule, org, request.body, store),
-        (due, now) => nextDispatchAt("daily", due, now));
-    })
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: initiativeActionParams, body: OrganizationInitiativeActionApplySchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        return store.applyInitiativeAction(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.ruleId,
+          request.body,
+          (rule, org) =>
+            dag.applyInitiativeActionReview(identity.owner_id, rule, org, request.body, store),
+          (due, now) => nextDispatchAt("daily", due, now)
+        );
+      })
   );
 
   app.post<{ Params: { teamScope: string; ruleId: string }; Body: StarsProactiveAction }>(

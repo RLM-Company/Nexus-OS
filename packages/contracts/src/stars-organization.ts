@@ -29,11 +29,14 @@ const AgentProfile = Type.Object(
   { additionalProperties: false }
 );
 /** Owner-set ceilings on retained Work reservations, not monetary balances. */
-export const OrganizationResourceLimitsSchema = Type.Object({
-  max_model_requests: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000000 })),
-  max_reserved_tokens: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000000000000 })),
-  max_concurrent_work: Type.Optional(Type.Integer({ minimum: 1, maximum: 16 }))
-}, { additionalProperties: false });
+export const OrganizationResourceLimitsSchema = Type.Object(
+  {
+    max_model_requests: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000000 })),
+    max_reserved_tokens: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000000000000 })),
+    max_concurrent_work: Type.Optional(Type.Integer({ minimum: 1, maximum: 16 }))
+  },
+  { additionalProperties: false }
+);
 export type OrganizationResourceLimits = Static<typeof OrganizationResourceLimitsSchema>;
 export type OrganizationResourceCounters = {
   model_requests: number;
@@ -47,7 +50,11 @@ export type OrganizationResourceUsage = {
   accounting_scope: "retained_work";
   limits: OrganizationResourceLimits | null;
   usage: OrganizationResourceCounters;
-  participants: Array<{ participant_id: string; limits: OrganizationResourceLimits | null; usage: OrganizationResourceCounters }>;
+  participants: Array<{
+    participant_id: string;
+    limits: OrganizationResourceLimits | null;
+    usage: OrganizationResourceCounters;
+  }>;
 };
 const Participant = Type.Object(
   {

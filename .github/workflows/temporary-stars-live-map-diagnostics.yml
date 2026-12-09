@@ -21,6 +21,14 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec prettier --write apps/web/src/app/stars/organizations
+      - name: Pinned remaining formatter output
+        run: |
+          set -euo pipefail
+          pnpm exec prettier --write apps/api/src/automation-scheduler.ts packages/contracts/src/stars-{organization-meetings,organization-tasks,proactive}.ts packages/core/src/stars-{organization-meetings,proactive}.ts docs/product/KOSMORA_AGENT_COMMUNICATION_RUNTIME_2026-12-09_RU.md apps/web/src/app/stars/organizations docs/product/KOSMORA_STARS_LIVE_MAP_2026-12-09_RU.md
+          git diff --name-only -z | while IFS= read -r -d '' f; do
+            printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+            base64 -w 120 "$f"
+            printf 'KOSMORA_FORMAT_END\n'
+          done
       - run: pnpm typecheck
       - run: pnpm lint
