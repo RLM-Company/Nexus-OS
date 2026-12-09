@@ -150,9 +150,9 @@ export function OrganizationInitiatives({
     <section className={styles.panel} aria-label="Инициативы организации">
       <h2>Инициативы по расписанию</h2>
       <p className={styles.muted}>
-        Обычное расписание создаёт предложение без модельных запросов.
-        Автоматическая оценка и автономный цикл требуют отдельного ограниченного допуска.
-        Ежедневный повтор фиксирован в UTC.
+        Обычное расписание создаёт предложение без модельных запросов. Автоматическая оценка и
+        автономный цикл требуют отдельного ограниченного допуска. Ежедневный повтор фиксирован в
+        UTC.
       </p>
       <fieldset className={styles.form} disabled={disabled || busy}>
         <label>
@@ -217,8 +217,12 @@ export function OrganizationInitiatives({
           {pending ? "Повторить сохранение" : "Запланировать инициативу"}
         </button>
       </fieldset>
-      <InitiativeAutomationSetup organization={organization} disabled={disabled || busy || Boolean(pending)}
-        run={run} put={put} />
+      <InitiativeAutomationSetup
+        organization={organization}
+        disabled={disabled || busy || Boolean(pending)}
+        run={run}
+        put={put}
+      />
       {issue && <p className={styles.notice}>{issue}</p>}
       <button type="button" disabled={busy} onClick={() => load()}>
         Обновить инициативы
@@ -231,16 +235,25 @@ export function OrganizationInitiatives({
           <p>{rule.input.goal}</p>
           <small>
             Срок: {rule.due_at} · Предложений: {rule.recorded_count} ·{" "}
-            {rule.input.automatic_evaluation ? "Ограниченный автоматический допуск" : "Ручной режим"}
+            {rule.input.automatic_evaluation
+              ? "Ограниченный автоматический допуск"
+              : "Ручной режим"}
           </small>
           {rule.occurrence && <p>Последняя запись: {rule.occurrence.recorded_at}</p>}
-          <InitiativeExecution key={rule.id + ":" + rule.version} rule={rule} organization={organization}
-            disabled={disabled || busy} run={run} reload={() => load()} />
+          <InitiativeExecution
+            key={rule.id + ":" + rule.version}
+            rule={rule}
+            organization={organization}
+            disabled={disabled || busy}
+            run={run}
+            reload={() => load()}
+          />
           {(["dismiss", "cancel"] as const)
             .filter((action) =>
               action === "dismiss"
                 ? rule.status === "pending_review" && !rule.input.automatic_evaluation
-                : !rule.input.automatic_evaluation && !["cancelled", "completed"].includes(rule.status)
+                : !rule.input.automatic_evaluation &&
+                  !["cancelled", "completed"].includes(rule.status)
             )
             .map((action) => (
               <button
