@@ -20,6 +20,15 @@ const statuses = {
   owner_accepted: "Принято владельцем",
   cancelled: "Отменено"
 };
+const executionBlockers = {
+  RUNTIME_NOT_CONNECTED: "Исполнитель не подключён",
+  STALE_ORGANIZATION_VERSION: "Состав команды изменился",
+  ASSIGNMENT_UNAVAILABLE: "Должность недоступна",
+  HUMAN_ASSIGNMENT: "Назначено человеку",
+  AUTONOMY_A0: "Автономность A0",
+  DEPENDENCIES: "Зависимости не приняты",
+  TERMINAL_NODE: "Задача завершена или отменена"
+};
 class TaskRequestError extends Error {
   constructor(readonly status: number) {
     super("TASK_REQUEST_FAILED");
@@ -339,6 +348,12 @@ export function OrganizationTasks({
                   : node.reason === "ASSIGNMENT_UNAVAILABLE"
                     ? "Должность недоступна."
                     : ""}
+              </p>
+              <p className={styles.muted}>
+                Предпроверка запуска:{" "}
+                {node.execution_preflight.blockers
+                  .map((reason) => executionBlockers[reason])
+                  .join("; ")}
               </p>
               {plan.reports
                 .filter((r) => r.node_id === node.node_id)
