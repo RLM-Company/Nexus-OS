@@ -274,6 +274,7 @@ import { registerResearchRoutes } from "./research/research-routes.js";
 import type { ResearchCoordinator } from "./research/research-coordinator.js";
 import type { ResearchStore } from "./research/research-store.js";
 import { registerMediaRoutes } from "./media/media-routes.js";
+import { registerImageStudioWorkBriefRoutes } from "./media/image-studio-work-brief-routes.js";
 import { registerImageStudioLibraryRoutes } from "./media/image-studio-library-routes.js";
 import { registerImageStudioAssistantRoutes } from "./media/image-studio-assistant-routes.js";
 import { registerImageStudioCriticRoutes } from "./media/image-studio-critic-routes.js";
@@ -1094,7 +1095,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       dependencies.presentationStore,
       dependencies.presentationManifestStore,
       dependencies.presentationReferenceStore,
-      identityFor
+      identityFor,
+      dependencies.mediaService
     );
   if (dependencies.presentationStore)
     registerPresentationReferenceSearchRoutes(
@@ -1235,6 +1237,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.researchCoordinatorCreated?.(coordinator);
     app.addHook("onClose", () => coordinator.stop());
   }
+  if (dependencies.managerWorkStore && dependencies.projectStore) registerImageStudioWorkBriefRoutes(app, dependencies.managerWorkStore, dependencies.projectStore, identityFor);
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
   if (dependencies.imageStudioStore)
     registerImageStudioLibraryRoutes(

@@ -102,3 +102,7 @@ requires at least two verified routes and separate explicit cost admission.
 ## I13 — workspace navigation
 
 Create, edit, character/style library and gallery navigation; editor and profile shortcuts focus the existing panels instead of creating a second stateful workspace. The active profile and actual provider readiness are visible. Added prompt style presets are descriptive instructions, not new model capabilities.
+
+## I14 — reviewed handoff
+
+Presentations can explicitly copy a verified owned PNG/JPEG Studio result of at most 1 MB into the presentation reference library, preserving bytes and checking SHA-256. Completed PASS-reviewed published Koswork text/Markdown artifacts can be opened from STARS as a previewable prompt draft with exact work, project, version and digest checks. No implicit model dispatch, agent spending authority or automatic publication.

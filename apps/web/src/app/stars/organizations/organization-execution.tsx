@@ -315,6 +315,9 @@ export function OrganizationExecution({
                       Проверить артефакт в Presentations
                     </Link>
                   )}
+                {n.status === "completed" && n.result?.review?.verdict === "PASS" && n.artifacts.filter(artifact => artifact.published && /\.(txt|md)$/i.test(artifact.name)).map(artifact => (
+                  <Link key={artifact.id} href={`/?surface=images&work_project=${enc(current.project_id)}&work_id=${enc(artifact.work_id)}&artifact_id=${enc(artifact.id)}&version=${artifact.version}&sha256=${enc(artifact.sha256)}`}>Открыть бриф в Image Studio · {artifact.name}</Link>
+                ))}
               </div>
             ))}
             {current.organization_parallel && (

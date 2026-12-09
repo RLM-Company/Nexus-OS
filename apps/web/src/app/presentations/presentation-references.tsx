@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { parseMediaJobListResponse } from "../media-generation/media-job-response";
+import { mediaAssetUrl, type MediaJob } from "../media-generation/media-panel";
 import { prepareChatImage } from "../prepare-chat-image";
 import { api, endpoint, json } from "./client";
 import { PresentationReferenceSearch } from "./presentation-reference-search";
@@ -28,6 +30,8 @@ export function PresentationReferences({
   disabled: boolean;
 }) {
   const [library, setLibrary] = useState<Library | null>(null);
+  const [studio, setStudio] = useState<MediaJob[]>([]);
+  const [studioId, setStudioId] = useState("");
   const [busy, setBusy] = useState(false);
   const [selectionDirty, setSelectionDirty] = useState(false);
   const [error, setError] = useState("");
@@ -79,6 +83,20 @@ export function PresentationReferences({
         setStatus("Образец добавлен в библиотеку. Выберите его для проекта.");
       }
     });
+  const loadStudio = () => run(async (signal) => {
+    const jobs = parseMediaJobListResponse(await api<unknown>("/api/v1/media/jobs", { signal }));
+    setStudio(jobs.filter(job => job.kind === "image" && job.status === "done" && job.asset && ["image/png", "image/jpeg"].includes(job.asset.mime) && job.asset.bytes <= 1_000_000 && job.asset.sha256));
+  });
+  const chosen = studio.find(job => job.id === studioId);
+  const importStudio = () => run(async (signal) => {
+    if (!chosen?.asset?.sha256 || disabled) return;
+    await api<Reference>(`${url}/from-studio`, { method: "POST", signal, ...json({ source_id: chosen.id, sha256: chosen.asset.sha256, reviewed: true }) });
+    const current = await api<Library>(url, { signal });
+    if (!signal.aborted) {
+      setLibrary(prior => prior ? { ...prior, items: current.items } : current);
+      setStatus("Изображение Studio добавлено. Выберите его как референс.");
+    }
+  });
   const save = () =>
     run(async (signal) => {
       if (!library || disabled) return;
@@ -148,6 +166,9 @@ export function PresentationReferences({
               }}
             />
           </label>
+          <button type="button" onClick={() => void loadStudio()}>Изображения Studio</button>
+          {studio.length > 0 && <label>Из галереи Studio<select value={studioId} onChange={event => setStudioId(event.target.value)}><option value="">Выберите изображение</option>{studio.map(job => <option key={job.id} value={job.id}>{job.created_at} · {job.id.slice(0,8)}</option>)}</select></label>}
+          {chosen && <div><img src={mediaAssetUrl(chosen.id)} alt="Выбранный образец Studio" width={180} /><button type="button" onClick={() => void importStudio()}>Добавить из Studio</button></div>}
           <div className={styles.referenceGallery}>
             {library.items.map((item) => (
               <label key={item.id}>
