@@ -1,6 +1,7 @@
 import type { ChatTextAction } from "@cosmora/contracts";
 import type { StoredGeneralChatMessage } from "@cosmora/db";
 import type { WebSearch } from "./web-search.js";
+import { normalizeSearchQuery } from "./research/search-planner.js";
 
 /** Owner-requested Kosmora action could not be prepared before dispatch. */
 export class ChatActionError extends Error {
@@ -78,7 +79,7 @@ export async function applyKosmoraActions(
   if (latest.text_action) blocks.push(textActionBlock(latest.text_action));
   if (latest.web_search) {
     if (!search?.configured) throw new ChatActionError("SEARCH_UNAVAILABLE");
-    const query = latest.content.replace(/\s+/g, " ").trim().slice(0, 240);
+    const query = normalizeSearchQuery(latest.content);
     try {
       const result = await search.search(query, signal);
       signal.throwIfAborted();

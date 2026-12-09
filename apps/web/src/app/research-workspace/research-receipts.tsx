@@ -88,6 +88,7 @@ export function ResearchReceipts({
             </a>
             <p>{receipt.claim}</p>
             <blockquote>{receipt.quote}</blockquote>
+            {receipt.verification && <p>{receipt.verification.reason}</p>}
             <p>
               Проверено <time dateTime={receipt.checked_at}>{receipt.checked_at}</time>
             </p>
