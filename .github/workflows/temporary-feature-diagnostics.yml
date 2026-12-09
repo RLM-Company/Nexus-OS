@@ -1,0 +1,37 @@
+name: Temporary scoped feature diagnostics
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  checks:
+    if: github.head_ref == 'feature/kosmora-conversation-tree'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned format output
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in apps/api/test/chat-branches.test.ts apps/web/src/app/chat-branches.tsx apps/web/src/app/conversation-tree.ts apps/web/src/app/conversation-tree.test.ts packages/db/src/general-chat-store.ts; do
+            pnpm exec prettier --write "$f"
+            if ! git diff --quiet -- "$f"; then
+              printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+              base64 -w 120 "$f"
+              printf 'KOSMORA_FORMAT_END\n'
+            fi
+          done
+      - name: Targeted tests
+        run: pnpm --filter @cosmora/web exec vitest run src/app/conversation-tree.test.ts && pnpm --filter @cosmora/api exec vitest run test/chat-branches.test.ts
