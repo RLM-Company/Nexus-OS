@@ -1094,7 +1094,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       dependencies.presentationStore,
       dependencies.presentationManifestStore,
       dependencies.presentationReferenceStore,
-      identityFor
+      identityFor,
+      dependencies.mediaService
     );
   if (dependencies.presentationStore)
     registerPresentationReferenceSearchRoutes(

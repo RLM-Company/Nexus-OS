@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { prepareChatImage } from "../prepare-chat-image";
+import { parseMediaJobListResponse } from "../media-generation/media-job-response";
+import { mediaAssetUrl, type MediaJob } from "../media-generation/media-panel";
+import { CHAT_ATTACHMENT_LIMITS } from "@cosmora/contracts";
 import { api, endpoint, json } from "./client";
 import { PresentationReferenceSearch } from "./presentation-reference-search";
 import {
@@ -32,6 +35,8 @@ export function PresentationReferences({
   const [selectionDirty, setSelectionDirty] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const [studio, setStudio] = useState<MediaJob[]>([]);
+  const [studioLoaded, setStudioLoaded] = useState(false);
   const active = useRef<AbortController | null>(null);
   const url = `${endpoint}/${deckId}/references`;
 
@@ -79,6 +84,16 @@ export function PresentationReferences({
         setStatus("Образец добавлен в библиотеку. Выберите его для проекта.");
       }
     });
+  const loadStudio = () => run(async (signal) => {
+    const jobs = parseMediaJobListResponse(await api<unknown>("/api/v1/media/jobs", { signal }));
+    if (!signal.aborted) { setStudio(jobs.filter((job) => job.kind === "image" && job.status === "done" && Boolean(job.asset?.sha256) && ["image/png", "image/jpeg"].includes(job.asset?.mime ?? "") && (job.asset?.bytes ?? Infinity) <= CHAT_ATTACHMENT_LIMITS.imageBytes)); setStudioLoaded(true); }
+  });
+  const importStudio = (job: MediaJob) => run(async (signal) => {
+    if (disabled || !job.asset?.sha256) return;
+    await api<Reference>(`${url}/studio`, { method: "POST", signal, ...json({ job_id: job.id, sha256: job.asset.sha256 }) });
+    const current = await api<Library>(url, { signal });
+    if (!signal.aborted) { setLibrary((prior) => prior ? { ...prior, items: current.items } : current); setStatus("Изображение Studio добавлено в референсы. Генерация не запускалась."); }
+  });
   const save = () =>
     run(async (signal) => {
       if (!library || disabled) return;
@@ -148,6 +163,8 @@ export function PresentationReferences({
               }}
             />
           </label>
+          <button type="button" disabled={library.items.length >= 12} onClick={() => void loadStudio()}>Выбрать из Image Studio</button>
+          {studioLoaded && <div className={styles.referenceGallery}>{studio.length ? studio.map((job) => <div key={job.id}><img src={mediaAssetUrl(job.id)} alt={`Studio ${job.id.slice(0, 8)}`} loading="lazy"/><button type="button" disabled={library.items.length >= 12} onClick={() => void importStudio(job)}>Импортировать</button></div>) : <p>Нет подходящих PNG/JPEG до 1 МБ.</p>}</div>}
           <div className={styles.referenceGallery}>
             {library.items.map((item) => (
               <label key={item.id}>
