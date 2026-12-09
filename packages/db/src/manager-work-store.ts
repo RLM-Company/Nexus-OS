@@ -897,11 +897,17 @@ export class ManagerWorkStore {
     }
     if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
     const { node_ids, rationale } = value as Record<string, unknown>;
-    if (Object.keys(value).length !== 2 ||
-      !Array.isArray(node_ids) || !node_ids.length || node_ids.length > 4 ||
+    if (
+      Object.keys(value).length !== 2 ||
+      !Array.isArray(node_ids) ||
+      !node_ids.length ||
+      node_ids.length > 4 ||
       new Set(node_ids).size !== node_ids.length ||
       node_ids.some((id: unknown) => typeof id !== "string" || !allowed.includes(id)) ||
-      typeof rationale !== "string" || !rationale.trim() || rationale.length > 2000)
+      typeof rationale !== "string" ||
+      !rationale.trim() ||
+      rationale.length > 2000
+    )
       return invalid();
     return node_ids as string[];
   }
