@@ -114,6 +114,8 @@ export function registerMediaRoutes(
     done();
   });
 
+  app.get("/api/v1/media/image-studio/capabilities", () => service.imageStudioCapability());
+
   app.get("/api/v1/media/capabilities", () => ({
     capabilities: {
       ...service.capabilities(),
@@ -343,6 +345,7 @@ export function registerMediaRoutes(
             source_sha256: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
             references: Type.Optional(Type.Array(ChatImageAttachmentSchema, { maxItems: 2 })),
             source_job_id: Type.Optional(Type.String({ format: "uuid" })),
+            studio_parallel: Type.Optional(Type.Boolean()),
             explicit_paid_consent: Type.Boolean(),
             client_request_id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
             size: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
@@ -368,6 +371,7 @@ export function registerMediaRoutes(
         source_sha256?: string;
         references?: ChatImageAttachment[];
         source_job_id?: string;
+        studio_parallel?: boolean;
         explicit_paid_consent: boolean;
         client_request_id?: string;
         size?: string;
@@ -392,6 +396,7 @@ export function registerMediaRoutes(
           {
             client_request_id: extractHeaderRequestId(request),
             source_job_id: body.source_job_id,
+            studio_parallel: body.studio_parallel,
             mask_base64: body.mask_base64,
             source_sha256: body.source_sha256,
             size: body.size,

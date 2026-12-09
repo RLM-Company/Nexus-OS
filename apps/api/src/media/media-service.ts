@@ -96,6 +96,7 @@ export type MediaAdapter = {
   ): Promise<TranscribeAdapterResult>;
 };
 export interface MediaOptions {
+  imageStudioConcurrency?: number;
   imageEditingEnabled?: boolean;
   baseUrl?: string;
   directory?: string;
@@ -113,6 +114,7 @@ export interface MediaOptions {
 }
 
 export interface EnqueueImageRequest extends ImageGenerationParametersInput {
+  readonly studio_parallel?: boolean | undefined;
   readonly source_job_id?: string | undefined;
   readonly mask_base64?: string | undefined;
   readonly source_sha256?: string | undefined;
@@ -151,6 +153,8 @@ const normalizeClientRequestId = (value: string | undefined): string | null => {
   return value;
 };
 
+import { canAdmitMedia, studioImageSlots } from "./image-studio-admission.js";
+
 export class MediaService {
   private readonly store: MediaFileStore | null;
   private readonly adapter: MediaAdapter | undefined;
@@ -161,7 +165,7 @@ export class MediaService {
   private readonly budget: OwnerMediaBudget | undefined;
   private readonly running = new Map<
     string,
-    { owner: string; controller: AbortController; task: Promise<void> }
+    { owner: string; studioImage: boolean; controller: AbortController; task: Promise<void> }
   >();
   private readonly closedOwners = new Set<string>();
   private closed = false;
@@ -171,12 +175,14 @@ export class MediaService {
   private readonly emergencyStopped: () => boolean;
   private readonly ownerActive: (ownerId: string) => boolean;
   private readonly executionTimeoutMs: number;
+  private readonly imageStudioConcurrency: number;
 
   constructor(options: MediaOptions = {}) {
     this.creativeAudio = options.creativeAudio;
     this.video = options.video;
     this.videoAssembler = options.videoAssembler;
     this.paidEnabled = options.paidEnabled === true;
+    this.imageStudioConcurrency = studioImageSlots(options.imageStudioConcurrency);
     this.imageEditingEnabled = options.imageEditingEnabled === true;
     this.providerId = options.baseUrl?.startsWith("https://ru.cheapvibecode.ru/")
       ? "cheapvibecode"
@@ -507,6 +513,11 @@ export class MediaService {
     return this.store !== null;
   }
 
+  imageStudioCapability() {
+    const image = this.capabilities().image_generation;
+    return { ready: image.ready, provider: image.provider, model: image.model, reason: image.reason, constraints: image.constraints ?? null, owner_slots: this.imageStudioConcurrency, global_slots: 4, max_variants: 8, reference_limit: 2, native_count: 1, queue_mode: "client_explicit" as const };
+  }
+
   list(ownerId: string): MediaJob[] {
     return this.store?.list(ownerId) ?? [];
   }
@@ -533,7 +544,8 @@ export class MediaService {
     }>,
     timeoutMs = this.executionTimeoutMs,
     prepare?: () => void,
-    localAssembly = false
+    localAssembly = false,
+    studioImage = false
   ): MediaJob {
     const capability =
       kind === "image" ? "image_generation" : kind === "speech" ? "speech" : "transcription";
@@ -577,9 +589,7 @@ export class MediaService {
     } else this.check(capability, consent, ownerId);
 
     if (
-      this.running.size >= 4 ||
-      [...this.running.values()].some((entry) => entry.owner === ownerId) ||
-      this.list(ownerId).some((job) => job.status === "queued" || job.status === "running")
+      !canAdmitMedia(ownerId, [...this.running.values()], this.list(ownerId).filter((job) => job.status === "queued" || job.status === "running").length, studioImage, this.imageStudioConcurrency)
     ) {
       throw new Error("MEDIA_BUSY");
     }
@@ -609,7 +619,7 @@ export class MediaService {
         void this.execute(job, controller, work, timeoutMs).finally(resolve);
       });
     });
-    this.running.set(job.id, { owner: ownerId, controller, task });
+    this.running.set(job.id, { owner: ownerId, studioImage, controller, task });
     return job;
   }
 
@@ -645,6 +655,7 @@ export class MediaService {
 
     if (kind === "image") {
       if (trimmed.length > 2000) throw new MediaCapabilityError("PROMPT_TOO_LONG");
+      const studioImage = (requestOptions as EnqueueImageRequest).studio_parallel === true;
       const { mask_base64: encodedMask, source_sha256: expectedSourceHash } =
         requestOptions as EnqueueImageRequest;
       if (
@@ -756,7 +767,9 @@ export class MediaService {
                 throw new Error("IMAGE_REFERENCES_INVALID");
               inputs.unshift(reference);
             }
-          : undefined
+          : undefined,
+        false,
+        studioImage
       );
     }
 

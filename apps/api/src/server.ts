@@ -288,6 +288,7 @@ try {
       ? { creativeAudio: new ElevenLabsMediaAdapter(elevenLabsCredential) }
       : {}),
     imageEditingEnabled: process.env.KOSMORA_MEDIA_EDIT_ENABLED === "true",
+    ...(process.env.KOSMORA_IMAGE_STUDIO_CONCURRENCY === undefined ? {} : { imageStudioConcurrency: Number(process.env.KOSMORA_IMAGE_STUDIO_CONCURRENCY) }),
     ownerBudget: new AccountMediaBudget(
       accountStore,
       process.env.KOSMORA_MEDIA_BASE_URL?.includes("cheapvibecode.ru") ? "cheapvibecode" : "openai"
