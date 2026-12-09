@@ -24,7 +24,11 @@ import {
   type OrganizationQualityRevision,
   type StarsOrganization,
   type StarsAutomaticEvaluation,
-  type StarsProactiveRule
+  type StarsProactiveRule,
+  type OrganizationInitiativeOrigin,
+  type OrganizationInitiativeReviewRequest,
+  type OrganizationInitiativeActionApply,
+  type OrganizationInitiativeActionReceipt
 } from "@cosmora/contracts";
 import {
   organizationAssignments,
@@ -130,6 +134,7 @@ export class WorkDagCoordinator {
       plan.team_scope !== org.team_scope ||
       plan.organization_version !== org.version ||
       (plan.initiative_origin && plan.initiative_origin.project_id !== project) ||
+      (plan.manager_origin?.project_id && plan.manager_origin.project_id !== project) ||
       (plan.meeting_turn_origin && plan.meeting_turn_origin.project_id !== project) ||
       plan.reports.length
     )
@@ -322,7 +327,9 @@ export class WorkDagCoordinator {
       communication.recipient_assignment_ids.length))
       throw new WorkDagConflict("ORGANIZATION_MEETING_TURN_INVALID");
     const initiative = plan.initiative_origin;
-    if (initiative && (initiative.project_id !== project || nodeId !== "evaluate" ||
+    if (initiative && (initiative.project_id !== project || nodeId !== (initiative.manager_review ? "review" : "evaluate") ||
+      (initiative.manager_review && (position.id !== initiative.manager_review.manager_assignment_id ||
+        Number(effective.effective_autonomy_ceiling.slice(1)) < 3)) ||
       batch || management || delegatedBy || creation || quality || revision ||
       replySequence !== undefined || communication.inbox_sequences.length ||
       communication.recipient_assignment_ids.length))
@@ -496,7 +503,8 @@ export class WorkDagCoordinator {
           ...(managementGrant ? { delegation_candidates: candidates } : {}),
           ...(creationGrant ? { creation_candidates: creationCandidates } : {}),
           ...(initiative ? { initiative_context: initiative.context, occurrence_due_at: initiative.due_at,
-            ...(initiative.dynamic_evidence ? { initiative_evidence: initiative.dynamic_evidence } : {})
+            ...(initiative.dynamic_evidence ? { initiative_evidence: initiative.dynamic_evidence } : {}),
+            ...(initiative.manager_review ? { initiative_manager_review: initiative.manager_review } : {})
           } : {}),
           ...(meetingTurn ? { meeting_context: JSON.parse(meetingTurn.context) as unknown,
             ...(meetingTurn.resolution ? { resolution_candidates: meetingTurn.resolution.candidate_assignment_ids } : {})
@@ -851,6 +859,110 @@ export class WorkDagCoordinator {
       "evaluate", plan, org);
     return { plan_id: plan.id, graph_id: graph.id, work_id: work.id, status: work.status,
       proposed_tasks_execution_enabled: false as const };
+  }
+
+  private initiativeActionOrigin(
+    owner: string, rule: StarsProactiveRule, org: StarsOrganization,
+    project: string, sourceWorkId: string, artifactSha256: string
+  ): OrganizationInitiativeOrigin {
+    const source = this.works.organizationInitiativeActionSource(project, owner, org.team_scope, org.version,
+      rule, sourceWorkId, artifactSha256);
+    const from = org.configuration.assignments.find((a) => a.id === source.assignment_id);
+    const manager = org.configuration.assignments.find((a) => a.id === from?.manager_assignment_id);
+    const person = org.configuration.participants.find((p) => p.id === manager?.participant_id);
+    const effective = new Map(organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a]));
+    const authority = effective.get(manager?.id ?? "");
+    if (!from || !manager || !["chief", "manager"].includes(manager.role) ||
+      person?.kind !== "agent" || manager.participant_id === from.participant_id ||
+      !authority?.available_for_future_execution || Number(authority.effective_autonomy_ceiling.slice(1)) < 3)
+      throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+    const candidates = org.configuration.assignments.filter((a) => {
+      const participant = org.configuration.participants.find((p) => p.id === a.participant_id);
+      const permission = effective.get(a.id);
+      return a.manager_assignment_id === manager.id && a.role === "executor" &&
+        a.participant_id !== manager.participant_id && participant?.kind === "agent" &&
+        permission?.available_for_future_execution &&
+        Number(permission.effective_autonomy_ceiling.slice(1)) >= 2;
+    }).map((a) => a.id).sort();
+    return { rule_id: rule.id, rule_version: rule.version, due_at: source.origin.due_at,
+      project_id: project, context: source.origin.context,
+      ...(source.origin.dynamic_evidence ? { dynamic_evidence: source.origin.dynamic_evidence } : {}),
+      manager_review: { source_plan_id: source.plan_id, source_graph_id: source.graph_id,
+        source_work_id: sourceWorkId, source_artifact_sha256: artifactSha256,
+        source_assignment_id: source.assignment_id, manager_assignment_id: manager.id,
+        report: source.report, candidate_assignment_ids: candidates } };
+  }
+
+  startInitiativeActionReview(
+    owner: string, rule: StarsProactiveRule, org: StarsOrganization,
+    input: OrganizationInitiativeReviewRequest, orgStore: StarsOrgStore
+  ) {
+    this.works.assertWritable(owner);
+    if (this.manager.schedulingBlock(input.project_id, owner))
+      throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+    const origin = this.initiativeActionOrigin(owner, rule, org, input.project_id, input.work_id, input.artifact_sha256);
+    const plan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
+      client_request_id: "initiative-plan-" + createHash("sha256")
+        .update(JSON.stringify([rule.id, origin.due_at, "manager-review"])).digest("hex"),
+      expected_version: org.version, title: rule.input.title,
+      nodes: [{ id: "review", title: "Initiative manager review", goal: "Review the supplied initiative and decide which exact proposed tasks, if any, are warranted.",
+        assignment_id: origin.manager_review!.manager_assignment_id, depends_on: [] }]
+    }, validateOrganizationTaskPlan, undefined, origin);
+    const graph = this.stageOrganizationPlan(input.project_id, owner, owner, plan, org);
+    const work = this.dispatchOrganizationNode(input.project_id, owner, owner, graph.id, graph.version, "review", plan, org);
+    return { plan_id: plan.id, graph_id: graph.id, work_id: work.id, status: work.status,
+      execution_enabled: false as const };
+  }
+
+  applyInitiativeActionReview(
+    owner: string, rule: StarsProactiveRule, org: StarsOrganization,
+    input: OrganizationInitiativeActionApply, orgStore: StarsOrgStore
+  ): OrganizationInitiativeActionReceipt {
+    this.works.assertWritable(owner);
+    const work = this.works.get(input.work_id, owner);
+    const binding = work?.dag_binding;
+    const origin = binding?.organization_initiative;
+    const grant = origin?.manager_review;
+    const graph = binding && this.works.dag.get(binding.graph_id, owner);
+    const stage = graph?.organization_stage;
+    if (!work || !graph || !stage || !origin || !grant || work.project_id !== input.project_id ||
+      origin.rule_id !== rule.id || origin.rule_version !== rule.version ||
+      stage.team_scope !== org.team_scope || stage.organization_version !== org.version ||
+      !this.works.organizationSourceCompleted(graph, "review") ||
+      graph.nodes.find((n) => n.id === "review")?.attempts[0]?.work_id !== work.id ||
+      this.manager.schedulingBlock(input.project_id, owner) || !this.works.organizationWorkAllowed(work) ||
+      JSON.stringify(this.initiativeActionOrigin(owner, rule, org, input.project_id,
+        grant.source_work_id, grant.source_artifact_sha256)) !== JSON.stringify(origin))
+      throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+    const artifacts = this.works.runtime.artifacts(input.project_id, owner, work.id).filter((a) => a.published);
+    if (artifacts.length !== 1 || artifacts[0]!.name !== "organization_initiative_action.json")
+      throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+    const file = this.works.runtime.verifiedArtifact(input.project_id, owner, artifacts[0]!.id);
+    if (!file || file.metadata.work_id !== work.id || file.metadata.sha256 !== input.artifact_sha256)
+      throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+    const report = this.works.validateOrganizationInitiativeAction(work, {
+      files: [{ name: file.metadata.name, content: file.content }]
+    });
+    if (!report) throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+    let taskPlan: OrganizationInitiativeActionReceipt["task_plan"] = null;
+    if (report.decision === "ACCEPT") {
+      const child = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
+        client_request_id: "manager-plan-" + createHash("sha256").update(work.id).digest("hex"),
+        expected_version: org.version, title: rule.input.title,
+        nodes: report.selections.map((selection, i) => {
+          const goal = grant.report.proposed_tasks[selection.proposal_index]!;
+          return { id: "task-" + (i + 1), title: goal.slice(0, 160), goal,
+            assignment_id: selection.assignment_id, depends_on: [], requires_critic: true };
+        })
+      }, validateOrganizationTaskPlan, { plan_id: stage.plan_id, graph_id: graph.id, work_id: work.id,
+        artifact_sha256: file.metadata.sha256, project_id: input.project_id });
+      const staged = this.stageOrganizationPlan(input.project_id, owner, owner, child, org);
+      taskPlan = { plan_id: child.id, graph_id: staged.id };
+    }
+    return { request: input, due_at: origin.due_at, source_work_id: grant.source_work_id,
+      source_artifact_sha256: grant.source_artifact_sha256, manager_assignment_id: grant.manager_assignment_id,
+      report, task_plan: taskPlan, accepted_by: owner, accepted_at: new Date().toISOString(),
+      execution_enabled: false };
   }
 
   applyOrganizationTaskCreation(
@@ -1245,6 +1357,7 @@ export class WorkDagCoordinator {
       !prior ||
       !binding?.organization_dispatch ||
       binding.organization_meeting_turn ||
+      binding.organization_initiative?.manager_review ||
       !binding.bound ||
       binding.graph_id !== graph.id ||
       binding.node_id !== nodeId ||
