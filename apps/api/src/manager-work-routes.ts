@@ -88,11 +88,24 @@ export function registerManagerWorkRoutes(options: {
     projects.getProject(request.params.projectId, identityFor(request).owner_id);
   const get = (request: FastifyRequest<{ Params: Params }>) => {
     const work = store.get(request.params.id, identityFor(request).owner_id);
+    const identity = identityFor(request);
+    if (
+      work?.dag_binding?.organization_dispatch &&
+      (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+    )
+      return null;
     return work?.project_id === request.params.projectId ? work : null;
   };
   app.get<{ Params: Params }>(base, { schema: { params } }, (request, reply) => {
     if (!owned(request)) return reply.code(404).send({ error: "PROJECT_NOT_FOUND" });
-    return { items: store.list(request.params.projectId, identityFor(request).owner_id) };
+    const identity = identityFor(request);
+    return {
+      items: store.list(request.params.projectId, identity.owner_id).filter(
+        (work) =>
+          !work.dag_binding?.organization_dispatch ||
+          (identity.actor_kind === "owner" && identity.actor_id === identity.owner_id)
+      )
+    };
   });
   const driveOwner = (identity: IdentityContext) =>
     identity.actor_kind === "owner" && identity.actor_id === identity.owner_id;
@@ -302,6 +315,7 @@ export function registerManagerWorkRoutes(options: {
         identity.actor_kind !== "owner" ||
         identity.actor_id !== identity.owner_id ||
         work.request.output_contract ||
+        work.dag_binding?.organization_dispatch ||
         work.status !== "awaiting_approval" ||
         !work.plan
       )
@@ -428,6 +442,7 @@ export function registerManagerWorkRoutes(options: {
         identity.actor_kind !== "owner" ||
         identity.actor_id !== identity.owner_id ||
         work.status !== "completed" ||
+        work.dag_binding?.organization_dispatch ||
         !work.draft?.files.length ||
         work.request.output_contract ||
         work.materials?.drive_source
