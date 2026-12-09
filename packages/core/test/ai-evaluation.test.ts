@@ -25,7 +25,12 @@ it("compares compatible recorded measurements and preserves currency", () => {
 it("flags a lost criterion, increased cost and latency", () => {
   const result = evaluatePairedAI([
     base,
-    { ...candidate, criteria: { grounded: false, complete: true }, cost: { amount: 0.02, currency: "USD" }, latency_ms: 120 }
+    {
+      ...candidate,
+      criteria: { grounded: false, complete: true },
+      cost: { amount: 0.02, currency: "USD" },
+      latency_ms: 120
+    }
   ]);
   expect(result.status).toBe("FAIL");
   expect(result.quality_regressions).toEqual([{ case_id: "one", criterion: "grounded" }]);
@@ -35,14 +40,21 @@ it("flags a lost criterion, increased cost and latency", () => {
 
 it("does not turn missing costs, mixed currencies or fixtures into acceptance", () => {
   expect(evaluatePairedAI([base, { ...candidate, cost: null }]).status).toBe("INCOMPLETE");
-  expect(evaluatePairedAI([base, { ...candidate, cost: { amount: 1, currency: "RUB" } }]).status).toBe("INCOMPLETE");
-  const fixture = evaluatePairedAI([{ ...base, evidence: "fixture" }, { ...candidate, evidence: "fixture" }]);
+  expect(
+    evaluatePairedAI([base, { ...candidate, cost: { amount: 1, currency: "RUB" } }]).status
+  ).toBe("INCOMPLETE");
+  const fixture = evaluatePairedAI([
+    { ...base, evidence: "fixture" },
+    { ...candidate, evidence: "fixture" }
+  ]);
   expect(fixture.status).toBe("INCOMPLETE");
   expect(fixture.evidence).toBe("contains_fixtures");
 });
 
 it("rejects mismatched inputs and duplicate observations", () => {
-  expect(() => evaluatePairedAI([base, { ...candidate, input_sha256: "b".repeat(64) }])).toThrow("Unpaired");
+  expect(() => evaluatePairedAI([base, { ...candidate, input_sha256: "b".repeat(64) }])).toThrow(
+    "Unpaired"
+  );
   expect(() => evaluatePairedAI([base, base, candidate])).toThrow("Duplicate");
   expect(() => evaluatePairedAI([base, { ...candidate, input_tokens: -1 }])).toThrow("Invalid");
 });

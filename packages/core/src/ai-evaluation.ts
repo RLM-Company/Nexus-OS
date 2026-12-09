@@ -10,8 +10,7 @@ export type EvaluationObservation = {
   cost: { amount: number; currency: "USD" | "RUB" } | null;
 };
 
-const finite = (n: unknown): n is number =>
-  typeof n === "number" && Number.isFinite(n) && n >= 0;
+const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
 const tokens = (n: unknown) => n === null || (finite(n) && Number.isSafeInteger(n));
 const quantile = (values: number[], fraction: number) => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -36,7 +35,9 @@ function validate(o: EvaluationObservation) {
     Array.isArray(o.criteria) ||
     Object.keys(o.criteria).length < 1 ||
     Object.keys(o.criteria).length > 32 ||
-    Object.entries(o.criteria).some(([key, value]) => !key.trim() || key.length > 128 || typeof value !== "boolean") ||
+    Object.entries(o.criteria).some(
+      ([key, value]) => !key.trim() || key.length > 128 || typeof value !== "boolean"
+    ) ||
     (o.cost !== null &&
       (!o.cost || !finite(o.cost.amount) || !["USD", "RUB"].includes(o.cost.currency)))
   )
@@ -63,8 +64,14 @@ function summarize(rows: EvaluationObservation[]) {
   return {
     cases: rows.length,
     fully_passed: rows.filter((row) => Object.values(row.criteria).every(Boolean)).length,
-    p50_ms: quantile(rows.map((row) => row.latency_ms), 0.5),
-    p95_ms: quantile(rows.map((row) => row.latency_ms), 0.95),
+    p50_ms: quantile(
+      rows.map((row) => row.latency_ms),
+      0.5
+    ),
+    p95_ms: quantile(
+      rows.map((row) => row.latency_ms),
+      0.95
+    ),
     known_cost_cases: knownCost,
     recorded_cost_by_currency: costs,
     known_token_cases: knownTokens,
