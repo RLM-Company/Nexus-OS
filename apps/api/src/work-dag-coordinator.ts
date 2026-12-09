@@ -220,15 +220,24 @@ export class WorkDagCoordinator {
       Number(effective.effective_autonomy_ceiling.slice(1)) < 2 ||
       (node.depends_on.length &&
         replySequence === undefined &&
-        parallelPolicyVersion === undefined && quality === undefined) ||
+        parallelPolicyVersion === undefined &&
+        quality === undefined) ||
       node.status === "cancelled"
     )
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_NOT_READY");
-    if (quality && (graph.organization_parallel || replySequence !== undefined ||
-      management || delegatedBy || communication.recipient_assignment_ids.length ||
-      communication.inbox_sequences.length))
+    if (
+      quality &&
+      (graph.organization_parallel ||
+        replySequence !== undefined ||
+        management ||
+        delegatedBy ||
+        communication.recipient_assignment_ids.length ||
+        communication.inbox_sequences.length)
+    )
       throw new WorkDagConflict("ORGANIZATION_QUALITY_INVALID");
-    const qualityEvidence = quality ? this.works.organizationQualityEvidence(graph, nodeId, quality) : [];
+    const qualityEvidence = quality
+      ? this.works.organizationQualityEvidence(graph, nodeId, quality)
+      : [];
     const batch = graph.organization_parallel;
     if (batch || parallelPolicyVersion !== undefined) {
       if (
@@ -408,7 +417,9 @@ export class WorkDagCoordinator {
           ...(managementGrant ? { delegation_candidates: candidates } : {}),
           ...(delegatedBy ? { delegation_source: delegatedBy } : {}),
           ...(parallelBinding ? { verified_dependency_evidence: dependencyEvidence } : {}),
-          ...(quality ? { quality_criteria: quality.criteria, quality_source: qualityEvidence } : {}),
+          ...(quality
+            ? { quality_criteria: quality.criteria, quality_source: qualityEvidence }
+            : {}),
           communication: {
             inbox: inbox.map(({ sequence, author, text, conversation }) => ({
               sequence,
@@ -436,9 +447,11 @@ export class WorkDagCoordinator {
       number: 1,
       work_id: child.id,
       started_at: new Date().toISOString(),
-      source_artifact_ids: quality ? quality.artifact_refs.map((a) => a.id) : parallelBinding
-        ? parallelBinding.dependency_artifact_ids
-        : [...new Set(evidence.map((file) => file.artifact_id))],
+      source_artifact_ids: quality
+        ? quality.artifact_refs.map((a) => a.id)
+        : parallelBinding
+          ? parallelBinding.dependency_artifact_ids
+          : [...new Set(evidence.map((file) => file.artifact_id))],
       ...(quality ? { organization_quality: quality } : {})
     });
     node.status = "running";
@@ -469,16 +482,35 @@ export class WorkDagCoordinator {
   }
 
   reviewOrganizationResult(
-    project: string, owner: string, graphId: string, graphVersion: number,
-    reviewerNodeId: string, grant: OrganizationQualityGrant,
-    plan: OrganizationTaskPlan, org: StarsOrganization
+    project: string,
+    owner: string,
+    graphId: string,
+    graphVersion: number,
+    reviewerNodeId: string,
+    grant: OrganizationQualityGrant,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization
   ) {
     const normalized = {
       ...grant,
       artifact_refs: [...grant.artifact_refs].sort((a, b) => a.id.localeCompare(b.id))
     };
-    return this.dispatchOrganizationNode(project, owner, owner, graphId, graphVersion,
-      reviewerNodeId, plan, org, undefined, undefined, undefined, undefined, undefined, normalized);
+    return this.dispatchOrganizationNode(
+      project,
+      owner,
+      owner,
+      graphId,
+      graphVersion,
+      reviewerNodeId,
+      plan,
+      org,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      normalized
+    );
   }
 
   organizationQualityResult(graphId: string, owner: string, reviewerNodeId: string) {
@@ -494,15 +526,22 @@ export class WorkDagCoordinator {
     if (!this.works.organizationSourceCompleted(graph, node.id))
       return { work_id: work.id, status: work.status, report: null, owner_accepted: false };
     this.works.organizationQualityEvidence(graph, node.id, grant);
-    const meta = this.works.runtime.artifacts(graph.project_id, owner, work.id)
+    const meta = this.works.runtime
+      .artifacts(graph.project_id, owner, work.id)
       .find((a) => a.published && a.name === "organization_quality.json");
     const file = meta && this.works.runtime.verifiedArtifact(graph.project_id, owner, meta.id);
     if (!file) throw new WorkDagConflict("ORGANIZATION_QUALITY_EVIDENCE_INVALID");
     const report = this.works.validateOrganizationQuality(work, {
       files: [{ name: file.metadata.name, content: file.content }]
     });
-    return { work_id: work.id, status: work.status, source_work_id: grant.source_work_id,
-      report, artifact_sha256: file.metadata.sha256, owner_accepted: false };
+    return {
+      work_id: work.id,
+      status: work.status,
+      source_work_id: grant.source_work_id,
+      report,
+      artifact_sha256: file.metadata.sha256,
+      owner_accepted: false
+    };
   }
 
   armOrganizationParallel(
