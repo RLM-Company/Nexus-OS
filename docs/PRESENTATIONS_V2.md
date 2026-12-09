@@ -55,3 +55,13 @@ uploaded file fidelity is not promised; the prepared image bytes are retained.
 Public upload/preview, reference selection in manifests, version binding and
 public-web reference search follow separately. Do not fetch arbitrary image URLs
 on the API server or treat search results as permission to copy protected content.
+
+## P03b — reference intake and selection
+
+Authenticated reference upload, local preview, library and explicit manifest selection
+are wired to the existing presentation editor. Reuse browser preparation of PNG/JPEG;
+server admission checks existing bounded attachment rules (header checks, not full decode).
+Selections use optimistic version checks, remain intact on source edits and invalidate
+current render selection when changed. Original reference bytes remain until deck/account
+deletion, including for historical manifests. Search, model analysis, individual physical
+reference deletion and unified editor state are not part of this slice.

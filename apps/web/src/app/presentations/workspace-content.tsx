@@ -16,6 +16,7 @@ import { api, endpoint, json } from "./client";
 import { PresentationSearch } from "./presentation-search";
 import { PresentationWork } from "./presentation-work";
 import { PresentationSource } from "./presentation-source";
+import { PresentationReferences } from "./presentation-references";
 import {
   presentationWorkReference,
   type PresentationWorkReference
@@ -430,6 +431,13 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
       <PresentationWork busy={busy} onImport={importWork} />
       {deck && (
         <PresentationSource
+          key={`${deck.id}:${deck.version}`}
+          deckId={deck.id}
+          disabled={busy || dirty}
+        />
+      )}
+      {deck && (
+        <PresentationReferences
           key={`${deck.id}:${deck.version}`}
           deckId={deck.id}
           disabled={busy || dirty}

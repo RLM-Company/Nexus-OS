@@ -14,6 +14,7 @@ import {
   ChatHistorySearchStore,
   PresentationStore,
   PresentationManifestStore,
+  PresentationReferenceStore,
   NotificationStore,
   OwnerSkillStore,
   SqliteIntelligenceGraphWorkspaceRepository,
@@ -197,6 +198,7 @@ try {
   const chatHistorySearchStore = new ChatHistorySearchStore(database.sqlite);
   const presentationStore = new PresentationStore(database.sqlite);
   const presentationManifestStore = new PresentationManifestStore(database.sqlite);
+  const presentationReferenceStore = new PresentationReferenceStore(database.sqlite);
   const notificationStore = new NotificationStore(database.sqlite);
   const adaptiveUIStore = new AdaptiveUIStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
@@ -401,6 +403,7 @@ try {
     chatHistorySearchStore,
     presentationStore,
     presentationManifestStore,
+    presentationReferenceStore,
     notificationStore,
     adaptiveUIStore,
     ownerSkillStore,
