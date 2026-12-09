@@ -45,25 +45,40 @@ export function validateOrganizationTaskPlan(
 }
 
 /** New tasks may be proposed only for active direct subordinate executors. */
-export function organizationCreationCandidates(org: StarsOrganization, graph: WorkDag, nodeId: string) {
+export function organizationCreationCandidates(
+  org: StarsOrganization,
+  graph: WorkDag,
+  nodeId: string
+) {
   const stage = graph.organization_stage;
   const source = stage?.assignments.find((a) => a.node_id === nodeId);
   const position = org.configuration.assignments.find((a) => a.id === source?.assignment_id);
-  const effective = new Map(organizationAssignments(org.team_scope, org.configuration)
-    .map((a) => [a.assignment_id, a]));
+  const effective = new Map(
+    organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a])
+  );
   const authority = effective.get(position?.id ?? "");
-  if (!stage || stage.team_scope !== org.team_scope || stage.organization_version !== org.version ||
-    !position || !source || !authority?.available_for_future_execution ||
+  if (
+    !stage ||
+    stage.team_scope !== org.team_scope ||
+    stage.organization_version !== org.version ||
+    !position ||
+    !source ||
+    !authority?.available_for_future_execution ||
     !["chief", "manager"].includes(position.role) ||
-    Number(authority.effective_autonomy_ceiling.slice(1)) < 3)
+    Number(authority.effective_autonomy_ceiling.slice(1)) < 3
+  )
     return [];
   return org.configuration.assignments.flatMap((a) => {
     const person = org.configuration.participants.find((p) => p.id === a.participant_id);
     const permission = effective.get(a.id);
-    if (a.manager_assignment_id !== position.id || a.role !== "executor" ||
-      a.participant_id === position.participant_id || person?.kind !== "agent" ||
+    if (
+      a.manager_assignment_id !== position.id ||
+      a.role !== "executor" ||
+      a.participant_id === position.participant_id ||
+      person?.kind !== "agent" ||
       !permission?.available_for_future_execution ||
-      Number(permission.effective_autonomy_ceiling.slice(1)) < 2)
+      Number(permission.effective_autonomy_ceiling.slice(1)) < 2
+    )
       return [];
     return [{ assignment_id: a.id, title: a.title, name: person.name }];
   });
