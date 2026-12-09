@@ -20,6 +20,7 @@ import {
   type OrganizationMessageArtifact,
   type OrganizationQualityGrant,
   type OrganizationQualityReport,
+  type OrganizationQualityRevision,
   type OrganizationTaskPlan,
   type WorkDag,
   type StarsOrganization
@@ -655,6 +656,7 @@ export class ManagerWorkStore {
       (node.depends_on.length &&
         !binding.organization_parallel &&
         !binding.organization_quality &&
+        !binding.organization_quality_revision &&
         (node.depends_on.length !== 1 ||
           node.organization_wait?.status !== "dispatched" ||
           !node.organization_wait.reply_sequence ||
@@ -693,6 +695,36 @@ export class ManagerWorkStore {
         throw error;
       }
     } else if (node.attempts[0]?.organization_quality) return false;
+    const revision = binding.organization_quality_revision;
+    if (revision) {
+      if (
+        binding.attempt !== 1 ||
+        graph.organization_parallel ||
+        node.organization_wait ||
+        binding.organization_quality ||
+        binding.organization_reassignment ||
+        binding.organization_management ||
+        binding.organization_delegated_by ||
+        binding.organization_communication?.inbox_sequences.length ||
+        binding.organization_communication?.recipient_assignment_ids.length ||
+        JSON.stringify(node.attempts[0]?.organization_quality_revision) !== JSON.stringify(revision)
+      )
+        return false;
+      try {
+        const evidence = this.organizationRevisionEvidence(graph, node.id, revision);
+        if (
+          JSON.stringify(node.attempts[0]?.source_artifact_ids) !==
+          JSON.stringify([
+            ...evidence.original.map((a) => a.artifact_id),
+            revision.report_artifact_id
+          ])
+        )
+          return false;
+      } catch (error) {
+        if (error instanceof ManagerWorkConflict) return false;
+        throw error;
+      }
+    } else if (node.attempts[0]?.organization_quality_revision) return false;
     const batch = binding.organization_parallel;
     if (batch) {
       const grant = graph.organization_parallel;
@@ -880,7 +912,14 @@ export class ManagerWorkStore {
     graph: WorkDag,
     reviewerNodeId: string,
     grant: OrganizationQualityGrant
-  ) {
+  ): {
+    artifact_id: string;
+    sha256: string;
+    name: string;
+    bytes: number;
+    version: number;
+    content: string;
+  }[] {
     const stage = graph.organization_stage;
     const node = graph.nodes.find((n) => n.id === reviewerNodeId);
     const source = graph.nodes.find((n) => n.id === grant.source_node_id);
@@ -932,7 +971,126 @@ export class ManagerWorkStore {
     });
     if (JSON.stringify(evidence).length > 24000)
       throw new ManagerWorkConflict("DEPENDENCY_CONTEXT_LIMIT");
+    const revision = sourceWork?.dag_binding?.organization_quality_revision;
+    if (revision) {
+      const prior = this.get(revision.review_work_id, graph.owner_id)?.dag_binding
+        ?.organization_quality;
+      const published = this.runtime
+        .artifacts(graph.project_id, graph.owner_id, grant.source_work_id)
+        .filter((a) => a.published)
+        .map((a) => a.id)
+        .sort();
+      if (
+        !prior ||
+        prior.criteria !== grant.criteria ||
+        JSON.stringify(published) !== JSON.stringify(grant.artifact_refs.map((a) => a.id).sort())
+      )
+        throw new ManagerWorkConflict("ORGANIZATION_REVISION_REVIEW_INVALID");
+      const context = this.organizationRevisionReviewContext(graph, grant);
+      if (JSON.stringify([evidence, context]).length > 24000)
+        throw new ManagerWorkConflict("DEPENDENCY_CONTEXT_LIMIT");
+    }
     return evidence;
+  }
+
+  organizationRevisionReviewContext(graph: WorkDag, quality: OrganizationQualityGrant) {
+    const work = this.get(quality.source_work_id, graph.owner_id);
+    const revision = work?.dag_binding?.organization_quality_revision;
+    if (!revision) return undefined;
+    const evidence = this.organizationRevisionEvidence(graph, quality.source_node_id, revision);
+    return {
+      prior_report: evidence.report,
+      original_artifacts: evidence.original.map(({ artifact_id, name, sha256 }) => ({
+        artifact_id,
+        name,
+        sha256
+      })),
+      review_work_id: evidence.review_work_id
+    };
+  }
+
+  /** Reconstruct a reviewed correction request from immutable published evidence. */
+  organizationRevisionEvidence(
+    graph: WorkDag,
+    revisionNodeId: string,
+    revision: OrganizationQualityRevision
+  ) {
+    const stage = graph.organization_stage;
+    const node = graph.nodes.find((n) => n.id === revisionNodeId);
+    const review = graph.nodes.find((n) => n.id === revision.review_node_id);
+    const reviewWork = this.get(revision.review_work_id, graph.owner_id);
+    const grant = reviewWork?.dag_binding?.organization_quality;
+    const author = stage?.assignments.find((a) => a.node_id === grant?.source_node_id);
+    const reviser = stage?.assignments.find((a) => a.node_id === revisionNodeId);
+    if (
+      !stage ||
+      !node ||
+      !review ||
+      !reviewWork ||
+      !grant ||
+      !author ||
+      !reviser ||
+      node.depends_on.length !== 1 ||
+      node.depends_on[0] !== review.id ||
+      review.attempts[0]?.work_id !== reviewWork.id ||
+      JSON.stringify(review.attempts[0]?.organization_quality) !== JSON.stringify(grant) ||
+      !this.organizationSourceCompleted(graph, review.id) ||
+      author.assignment_id !== reviser.assignment_id ||
+      author.participant_id !== reviser.participant_id ||
+      this.get(grant.source_work_id, graph.owner_id)?.dag_binding?.organization_quality_revision ||
+      graph.nodes.some(
+        (n) =>
+          n.id !== revisionNodeId &&
+          n.attempts.some((a) => a.organization_quality_revision?.review_work_id === reviewWork.id)
+      )
+    )
+      throw new ManagerWorkConflict("ORGANIZATION_REVISION_INVALID");
+    const original = this.organizationQualityEvidence(graph, review.id, grant);
+    const file = this.runtime.verifiedArtifact(
+      graph.project_id,
+      graph.owner_id,
+      revision.report_artifact_id
+    );
+    if (
+      !file ||
+      file.metadata.work_id !== reviewWork.id ||
+      file.metadata.name !== "organization_quality.json" ||
+      file.metadata.sha256 !== revision.report_sha256
+    )
+      throw new ManagerWorkConflict("ORGANIZATION_QUALITY_EVIDENCE_INVALID");
+    const report = this.validateOrganizationQuality(reviewWork, {
+      files: [{ name: file.metadata.name, content: file.content }]
+    });
+    if (report?.verdict !== "REVISE")
+      throw new ManagerWorkConflict("ORGANIZATION_REVISION_INVALID");
+    const result = {
+      original,
+      report,
+      criteria: grant.criteria,
+      source_work_id: grant.source_work_id,
+      review_work_id: reviewWork.id
+    };
+    if (JSON.stringify(result).length > 24000)
+      throw new ManagerWorkConflict("DEPENDENCY_CONTEXT_LIMIT");
+    return result;
+  }
+
+  validateOrganizationRevision(work: ManagerWork, files: ManagerWorkFiles): void {
+    const revision = work.dag_binding?.organization_quality_revision;
+    if (!revision) return;
+    const graph = this.dag.get(work.dag_binding!.graph_id, work.owner_id);
+    if (!graph) throw new ManagerWorkConflict("ORGANIZATION_REVISION_INVALID");
+    const evidence = this.organizationRevisionEvidence(graph, work.dag_binding!.node_id, revision);
+    const expected = evidence.original.map((a) => a.name).sort();
+    const actual = files.files.map((f) => f.name).sort();
+    if (JSON.stringify(expected) !== JSON.stringify(actual))
+      throw new ManagerWorkConflict("ORGANIZATION_REVISION_OUTPUT_INVALID");
+    if (
+      !files.files.some((f) =>
+        evidence.original.some((a) => a.name === f.name && a.content !== f.content)
+      )
+    )
+      throw new ManagerWorkConflict("ORGANIZATION_REVISION_OUTPUT_INVALID");
   }
 
   validateOrganizationQuality(
@@ -1485,6 +1643,9 @@ export class ManagerWorkStore {
         throw new ManagerWorkConflict("STARS_MESSAGE_ACCESS_REVOKED");
       if (!this.organizationWorkAllowed(state))
         throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
+      this.validateOrganizationRevision(state, files);
+      if (state.dag_binding?.organization_quality_revision && state.review?.verdict !== "PASS")
+        throw new ManagerWorkConflict("ORGANIZATION_QUALITY_REVIEW_REQUIRED");
       const quality = this.validateOrganizationQuality(state, files);
       if (quality && state.review?.verdict !== "PASS")
         throw new ManagerWorkConflict("ORGANIZATION_QUALITY_REVIEW_REQUIRED");

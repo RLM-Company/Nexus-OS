@@ -17,6 +17,7 @@ import {
   type OrganizationTaskPlan,
   type OrganizationCommunicationGrant,
   type OrganizationQualityGrant,
+  type OrganizationQualityRevision,
   type StarsOrganization
 } from "@cosmora/contracts";
 import {
@@ -178,7 +179,8 @@ export class WorkDagCoordinator {
     management?: { target_node_ids: string[] },
     delegatedBy?: { work_id: string; artifact_sha256: string; policy_version?: number },
     parallelPolicyVersion?: number,
-    quality?: OrganizationQualityGrant
+    quality?: OrganizationQualityGrant,
+    revision?: OrganizationQualityRevision
   ) {
     this.works.assertWritable(owner);
     const graph = this.works.dag.get(graphId, owner);
@@ -221,13 +223,15 @@ export class WorkDagCoordinator {
       (node.depends_on.length &&
         replySequence === undefined &&
         parallelPolicyVersion === undefined &&
-        quality === undefined) ||
+        quality === undefined &&
+        revision === undefined) ||
       node.status === "cancelled"
     )
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_NOT_READY");
     if (
-      quality &&
+      (quality || revision) &&
       (graph.organization_parallel ||
+        (quality && revision) ||
         replySequence !== undefined ||
         management ||
         delegatedBy ||
@@ -238,6 +242,12 @@ export class WorkDagCoordinator {
     const qualityEvidence = quality
       ? this.works.organizationQualityEvidence(graph, nodeId, quality)
       : [];
+    const revisionEvidence = revision
+      ? this.works.organizationRevisionEvidence(graph, nodeId, revision)
+      : undefined;
+    const priorReview = quality
+      ? this.works.organizationRevisionReviewContext(graph, quality)
+      : undefined;
     const batch = graph.organization_parallel;
     if (batch || parallelPolicyVersion !== undefined) {
       if (
@@ -350,6 +360,10 @@ export class WorkDagCoordinator {
         JSON.stringify(prior.dag_binding.organization_parallel) !== JSON.stringify(parallelBinding)
       )
         throw new WorkDagConflict("ORGANIZATION_PARALLEL_RESERVED");
+      if (
+        JSON.stringify(prior.dag_binding.organization_quality_revision) !== JSON.stringify(revision)
+      )
+        throw new WorkDagConflict("ORGANIZATION_REVISION_CONFLICT");
       if (JSON.stringify(prior.dag_binding.organization_quality) !== JSON.stringify(quality))
         throw new WorkDagConflict("ORGANIZATION_QUALITY_CONFLICT");
       if (JSON.stringify(priorGrant) !== JSON.stringify(grant))
@@ -401,6 +415,7 @@ export class WorkDagCoordinator {
         organization_communication: grant,
         ...(parallelBinding ? { organization_parallel: parallelBinding } : {}),
         ...(quality ? { organization_quality: quality } : {}),
+        ...(revision ? { organization_quality_revision: revision } : {}),
         ...(managementGrant ? { organization_management: managementGrant } : {}),
         ...(delegatedBy ? { organization_delegated_by: delegatedBy } : {})
       }
@@ -420,6 +435,8 @@ export class WorkDagCoordinator {
           ...(quality
             ? { quality_criteria: quality.criteria, quality_source: qualityEvidence }
             : {}),
+          ...(revisionEvidence ? { quality_revision: revisionEvidence } : {}),
+          ...(priorReview ? { prior_quality_review: priorReview } : {}),
           communication: {
             inbox: inbox.map(({ sequence, author, text, conversation }) => ({
               sequence,
@@ -447,12 +464,16 @@ export class WorkDagCoordinator {
       number: 1,
       work_id: child.id,
       started_at: new Date().toISOString(),
-      source_artifact_ids: quality
-        ? quality.artifact_refs.map((a) => a.id)
-        : parallelBinding
-          ? parallelBinding.dependency_artifact_ids
-          : [...new Set(evidence.map((file) => file.artifact_id))],
-      ...(quality ? { organization_quality: quality } : {})
+      source_artifact_ids:
+        revision && revisionEvidence
+          ? [...revisionEvidence.original.map((a) => a.artifact_id), revision.report_artifact_id]
+          : quality
+            ? quality.artifact_refs.map((a) => a.id)
+            : parallelBinding
+              ? parallelBinding.dependency_artifact_ids
+              : [...new Set(evidence.map((file) => file.artifact_id))],
+      ...(quality ? { organization_quality: quality } : {}),
+      ...(revision ? { organization_quality_revision: revision } : {})
     });
     node.status = "running";
     node.blocked_reason = "EXECUTOR_QUEUE";
@@ -470,7 +491,7 @@ export class WorkDagCoordinator {
       false,
       false,
       parallelBinding !== undefined,
-      quality !== undefined
+      quality !== undefined || revision !== undefined
     );
     const bound = this.works.save({
       ...prepared,
@@ -510,6 +531,35 @@ export class WorkDagCoordinator {
       undefined,
       undefined,
       normalized
+    );
+  }
+
+  reviseOrganizationResult(
+    project: string,
+    owner: string,
+    graphId: string,
+    graphVersion: number,
+    revisionNodeId: string,
+    revision: OrganizationQualityRevision,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization
+  ) {
+    return this.dispatchOrganizationNode(
+      project,
+      owner,
+      owner,
+      graphId,
+      graphVersion,
+      revisionNodeId,
+      plan,
+      org,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      revision
     );
   }
 

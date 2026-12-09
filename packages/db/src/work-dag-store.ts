@@ -300,12 +300,18 @@ export class WorkDagStore {
             prior.attempts.length !== 0 ||
             node.attempts.length !== 1 ||
             node.attempts[0]?.number !== 1 ||
-            (node.attempts[0]?.organization_quality && !admitOrganizationQuality) ||
+            ((node.attempts[0]?.organization_quality ||
+              node.attempts[0]?.organization_quality_revision) &&
+              !admitOrganizationQuality) ||
+            (node.attempts[0]?.organization_quality &&
+              node.attempts[0]?.organization_quality_revision) ||
             (node.depends_on.length !== 0 &&
               !(
                 admitOrganizationQuality &&
                 node.depends_on.length === 1 &&
-                node.attempts[0]?.organization_quality?.source_node_id === node.depends_on[0] &&
+                (node.attempts[0]?.organization_quality?.source_node_id === node.depends_on[0] ||
+                  node.attempts[0]?.organization_quality_revision?.review_node_id ===
+                    node.depends_on[0]) &&
                 !node.organization_wait &&
                 !stored.organization_parallel
               ) &&

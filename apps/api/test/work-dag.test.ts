@@ -1508,227 +1508,380 @@ it.each(["complete", "corrupt evidence", "stop", "restart", "revoke policy"] as 
   }
 );
 
-it.each(["pass", "revise", "forged finding", "self review", "corrupt source"] as const)(
-  "independently reviews pinned organization artifacts: %s",
-  async (scenario) => {
-    let sourceArtifact = "";
-    const f = await fixture({
-      output: (request) => {
-        if (
-          request.task_type !== "manager_work_draft" ||
-          !JSON.stringify(request.messages).includes("Evaluate the evidence independently")
-        )
-          return undefined;
+it.each([
+  "pass",
+  "revise",
+  "forged finding",
+  "self review",
+  "corrupt source",
+  "correction cycle",
+  "unchanged correction",
+  "corrupt report"
+] as const)("independently reviews pinned organization artifacts: %s", async (scenario) => {
+  let sourceArtifact = "";
+  let originalName = "";
+  let originalContent = "";
+  const f = await fixture({
+    output: (request) => {
+      const input = JSON.stringify(request.messages);
+      if (
+        request.task_type === "manager_work_draft" &&
+        input.includes("Recheck corrected evidence")
+      )
         return {
           files: [
             {
               name: "organization_quality.json",
               content: JSON.stringify({
-                verdict: scenario === "pass" ? "PASS" : "REVISE",
-                summary: "Checked the supplied evidence against the criteria.",
-                findings:
-                  scenario === "pass"
-                    ? []
-                    : [
-                        {
-                          severity: "major",
-                          text: "The conclusion requires additional support.",
-                          artifact_id: scenario === "forged finding" ? "unrelated" : sourceArtifact
-                        }
-                      ]
+                verdict: "PASS",
+                summary: "Corrected evidence satisfies the criteria.",
+                findings: []
               })
             }
           ]
         };
-      }
-    });
-    const orgStore = new StarsOrgStore(f.db.sqlite);
-    const configuration: StarsOrganizationInput = {
-      name: "Quality team",
-      autonomy: "A3",
-      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A3" }],
-      participants: [
-        { id: "a", name: "Author", kind: "agent", autonomy: "A2" },
-        { id: "b", name: "Reviewer", kind: "agent", autonomy: "A2" }
-      ],
-      assignments: [
-        {
-          id: "a",
-          participant_id: "a",
-          department_id: "d",
-          manager_assignment_id: null,
-          role: "executor",
-          title: "Author",
-          autonomy: "A2"
-        },
-        {
-          id: "b",
-          participant_id: "b",
-          department_id: "d",
-          manager_assignment_id: null,
-          role: "executor",
-          title: "Reviewer",
-          autonomy: "A2"
-        }
-      ]
-    };
-    const org = orgStore.createOrganization(owner, owner, "quality", configuration);
-    const plan = orgStore.createOrganizationTaskPlan(
-      org.team_scope,
-      owner,
-      owner,
-      {
-        client_request_id: "quality-plan",
-        expected_version: org.version,
-        title: "Independent review",
-        nodes: [
+      if (
+        request.task_type === "manager_work_draft" &&
+        input.includes("Correct the original report")
+      )
+        return {
+          files: [
+            {
+              name: originalName,
+              content:
+                scenario === "unchanged correction"
+                  ? originalContent
+                  : originalContent + "\nAdditional supporting evidence."
+            }
+          ]
+        };
+      if (
+        request.task_type !== "manager_work_draft" ||
+        !JSON.stringify(request.messages).includes("Evaluate the evidence independently")
+      )
+        return undefined;
+      return {
+        files: [
           {
-            id: "source",
-            title: "Source",
-            goal: "Create a factual report",
-            depends_on: [],
-            assignment_id: "a"
-          },
-          {
-            id: "review",
-            title: "Review",
-            goal: "Evaluate the evidence independently",
-            depends_on: ["source"],
-            assignment_id: scenario === "self review" ? "a" : "b"
+            name: "organization_quality.json",
+            content: JSON.stringify({
+              verdict: scenario === "pass" ? "PASS" : "REVISE",
+              summary: "Checked the supplied evidence against the criteria.",
+              findings:
+                scenario === "pass"
+                  ? []
+                  : [
+                      {
+                        severity: "major",
+                        text: "The conclusion requires additional support.",
+                        artifact_id: scenario === "forged finding" ? "unrelated" : sourceArtifact
+                      }
+                    ]
+            })
           }
         ]
-      },
-      validateOrganizationTaskPlan
-    );
-    const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, org);
-    const app = Fastify();
-    try {
-      registerStarsMissionRoutes({
-        app,
-        store: new StarsMissionStore(f.db.sqlite),
-        orgStore,
-        dag: f.dag,
-        identityFor: () => ({
-          owner_id: owner,
-          actor_id: owner,
-          actor_kind: "owner",
-          assurance: "local",
-          session_id: owner,
-          authenticated_at: new Date().toISOString(),
-          expires_at: new Date(Date.now() + 60_000).toISOString()
-        })
-      });
-      const base =
-        "/api/v1/stars/organizations/" +
-        encodeURIComponent(org.team_scope) +
-        "/task-plans/" +
-        plan.id;
-      const common = {
-        project_id: f.project.id,
-        graph_id: graph.id,
-        expected_graph_version: graph.version,
-        expected_plan_version: plan.version,
-        expected_organization_version: org.version,
-        confirm: true,
-        acknowledge_cost: true
       };
-      const dispatched = await app.inject({
-        method: "POST",
-        url: base + "/dispatch",
-        payload: {
-          ...common,
-          node_id: "source"
-        }
-      });
-      expect(dispatched.statusCode).toBe(200);
-      const source = dispatched.json<{ work_id: string }>().work_id;
-      await f.coordinator.execute(source, owner);
-      const original = f.store.runtime
-        .artifacts(f.project.id, owner, source)
-        .find((a) => a.published)!;
-      sourceArtifact = original.id;
-      const body = {
-        ...common,
-        expected_graph_version: f.dag.get(graph.id, owner)!.version,
-        reviewer_node_id: "review",
-        source_node_id: "source",
-        source_work_id: source,
-        artifact_refs: [{ id: original.id, sha256: original.sha256 }],
-        criteria: "Check factual support and internal consistency.",
-        acknowledge_dependency_sharing: true
-      };
-      const review = (payload: Record<string, unknown>) =>
-        app.inject({
-          method: "POST",
-          url: base + "/review-result",
-          payload
-        });
-      expect((await review({ ...body, acknowledge_dependency_sharing: false })).statusCode).toBe(
-        400
-      );
-      expect(
-        (await review({ ...body, artifact_refs: [{ id: original.id, sha256: "0".repeat(64) }] }))
-          .statusCode
-      ).toBe(409);
-      const accepted = await review(body);
-      if (scenario === "self review") {
-        expect(accepted.statusCode).toBe(409);
-        expect(f.store.list(f.project.id, owner)).toHaveLength(1);
-        return;
-      }
-      expect(accepted.statusCode).toBe(200);
-      const reviewer = accepted.json<{ work_id: string }>().work_id;
-      expect((await review(body)).json()).toEqual(accepted.json());
-      expect((await review({ ...body, criteria: "Changed criteria" })).statusCode).toBe(409);
-      if (scenario === "corrupt source") {
-        f.db.sqlite
-          .prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
-          .run("Corrupted bytes", original.id);
-      }
-      await f.coordinator.execute(reviewer, owner);
-      const qs = new URLSearchParams({
-        graph_id: graph.id,
-        reviewer_node_id: "review",
-        expected_plan_version: String(plan.version),
-        expected_organization_version: String(org.version)
-      });
-      const result = await app.inject({
-        method: "GET",
-        url: base + "/quality-result?" + qs.toString()
-      });
-      expect(result.statusCode).toBe(200);
-      const value = result.json<{
-        report: { verdict: string } | null;
-        owner_accepted: boolean;
-        status: string;
-      }>();
-      expect(value.owner_accepted).toBe(false);
-      if (scenario === "forged finding" || scenario === "corrupt source") {
-        expect(value.report).toBeNull();
-        expect(value.status).toBe("failed");
-        if (scenario === "corrupt source") expect(f.calls).toHaveLength(3);
-      } else {
-        expect(value.report?.verdict).toBe(scenario === "pass" ? "PASS" : "REVISE");
-        expect(
-          f.store.runtime.verifiedArtifact(f.project.id, owner, original.id)?.metadata.sha256
-        ).toBe(original.sha256);
-        expect(
-          f.calls
-            .filter((call) => call.task_type === "manager_work_draft")
-            .map((call) => call.agent_id)[0]
-        ).not.toBe(
-          f.calls
-            .filter((call) => call.task_type === "manager_work_draft")
-            .map((call) => call.agent_id)[1]
-        );
-      }
-      expect(f.store.get(source, owner)?.status).toBe("completed");
-      expect(f.store.list(f.project.id, owner)).toHaveLength(2);
-    } finally {
-      await app.close();
     }
+  });
+  const orgStore = new StarsOrgStore(f.db.sqlite);
+  const configuration: StarsOrganizationInput = {
+    name: "Quality team",
+    autonomy: "A3",
+    departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A3" }],
+    participants: [
+      { id: "a", name: "Author", kind: "agent", autonomy: "A2" },
+      { id: "b", name: "Reviewer", kind: "agent", autonomy: "A2" }
+    ],
+    assignments: [
+      {
+        id: "a",
+        participant_id: "a",
+        department_id: "d",
+        manager_assignment_id: null,
+        role: "executor",
+        title: "Author",
+        autonomy: "A2"
+      },
+      {
+        id: "b",
+        participant_id: "b",
+        department_id: "d",
+        manager_assignment_id: null,
+        role: "executor",
+        title: "Reviewer",
+        autonomy: "A2"
+      }
+    ]
+  };
+  const org = orgStore.createOrganization(owner, owner, "quality", configuration);
+  const plan = orgStore.createOrganizationTaskPlan(
+    org.team_scope,
+    owner,
+    owner,
+    {
+      client_request_id: "quality-plan",
+      expected_version: org.version,
+      title: "Independent review",
+      nodes: [
+        {
+          id: "source",
+          title: "Source",
+          goal: "Create a factual report",
+          depends_on: [],
+          assignment_id: "a"
+        },
+        {
+          id: "review",
+          title: "Review",
+          goal: "Evaluate the evidence independently",
+          depends_on: ["source"],
+          assignment_id: scenario === "self review" ? "a" : "b"
+        },
+        {
+          id: "revision",
+          title: "Correction",
+          goal: "Correct the original report",
+          depends_on: ["review"],
+          assignment_id: "a"
+        },
+        {
+          id: "wrong-reviser",
+          title: "Wrong correction",
+          goal: "Correct the original report",
+          depends_on: ["review"],
+          assignment_id: "b"
+        },
+        {
+          id: "duplicate-revision",
+          title: "Duplicate correction",
+          goal: "Correct the original report",
+          depends_on: ["review"],
+          assignment_id: "a"
+        },
+        {
+          id: "recheck",
+          title: "Recheck",
+          goal: "Recheck corrected evidence",
+          depends_on: ["revision"],
+          assignment_id: "b"
+        }
+      ]
+    },
+    validateOrganizationTaskPlan
+  );
+  const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, org);
+  const app = Fastify();
+  try {
+    registerStarsMissionRoutes({
+      app,
+      store: new StarsMissionStore(f.db.sqlite),
+      orgStore,
+      dag: f.dag,
+      identityFor: () => ({
+        owner_id: owner,
+        actor_id: owner,
+        actor_kind: "owner",
+        assurance: "local",
+        session_id: owner,
+        authenticated_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 60_000).toISOString()
+      })
+    });
+    const base =
+      "/api/v1/stars/organizations/" +
+      encodeURIComponent(org.team_scope) +
+      "/task-plans/" +
+      plan.id;
+    const common = {
+      project_id: f.project.id,
+      graph_id: graph.id,
+      expected_graph_version: graph.version,
+      expected_plan_version: plan.version,
+      expected_organization_version: org.version,
+      confirm: true,
+      acknowledge_cost: true
+    };
+    const dispatched = await app.inject({
+      method: "POST",
+      url: base + "/dispatch",
+      payload: {
+        ...common,
+        node_id: "source"
+      }
+    });
+    expect(dispatched.statusCode).toBe(200);
+    const source = dispatched.json<{ work_id: string }>().work_id;
+    await f.coordinator.execute(source, owner);
+    const original = f.store.runtime
+      .artifacts(f.project.id, owner, source)
+      .find((a) => a.published)!;
+    sourceArtifact = original.id;
+    originalName = original.name;
+    originalContent = f.store.runtime.verifiedArtifact(f.project.id, owner, original.id)!.content;
+    const body = {
+      ...common,
+      expected_graph_version: f.dag.get(graph.id, owner)!.version,
+      reviewer_node_id: "review",
+      source_node_id: "source",
+      source_work_id: source,
+      artifact_refs: [{ id: original.id, sha256: original.sha256 }],
+      criteria: "Check factual support and internal consistency.",
+      acknowledge_dependency_sharing: true
+    };
+    const review = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "POST",
+        url: base + "/review-result",
+        payload
+      });
+    expect((await review({ ...body, acknowledge_dependency_sharing: false })).statusCode).toBe(400);
+    expect(
+      (await review({ ...body, artifact_refs: [{ id: original.id, sha256: "0".repeat(64) }] }))
+        .statusCode
+    ).toBe(409);
+    const accepted = await review(body);
+    if (scenario === "self review") {
+      expect(accepted.statusCode).toBe(409);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      return;
+    }
+    expect(accepted.statusCode).toBe(200);
+    const reviewer = accepted.json<{ work_id: string }>().work_id;
+    expect((await review(body)).json()).toEqual(accepted.json());
+    expect((await review({ ...body, criteria: "Changed criteria" })).statusCode).toBe(409);
+    if (scenario === "corrupt source") {
+      f.db.sqlite
+        .prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
+        .run("Corrupted bytes", original.id);
+    }
+    await f.coordinator.execute(reviewer, owner);
+    const qs = new URLSearchParams({
+      graph_id: graph.id,
+      reviewer_node_id: "review",
+      expected_plan_version: String(plan.version),
+      expected_organization_version: String(org.version)
+    });
+    const result = await app.inject({
+      method: "GET",
+      url: base + "/quality-result?" + qs.toString()
+    });
+    expect(result.statusCode).toBe(200);
+    const value = result.json<{
+      report: { verdict: string } | null;
+      owner_accepted: boolean;
+      status: string;
+    }>();
+    expect(value.owner_accepted).toBe(false);
+    if (scenario === "forged finding" || scenario === "corrupt source") {
+      expect(value.report).toBeNull();
+      expect(value.status).toBe("failed");
+      if (scenario === "corrupt source") expect(f.calls).toHaveLength(3);
+    } else {
+      expect(value.report?.verdict).toBe(scenario === "pass" ? "PASS" : "REVISE");
+      expect(
+        f.store.runtime.verifiedArtifact(f.project.id, owner, original.id)?.metadata.sha256
+      ).toBe(original.sha256);
+      expect(
+        f.calls
+          .filter((call) => call.task_type === "manager_work_draft")
+          .map((call) => call.agent_id)[0]
+      ).not.toBe(
+        f.calls
+          .filter((call) => call.task_type === "manager_work_draft")
+          .map((call) => call.agent_id)[1]
+      );
+    }
+    expect(f.store.get(source, owner)?.status).toBe("completed");
+    expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+    if (!value.report) return;
+    const report = f.store.runtime
+      .artifacts(f.project.id, owner, reviewer)
+      .find((a) => a.published)!;
+    const correction = {
+      ...common,
+      expected_graph_version: f.dag.get(graph.id, owner)!.version,
+      revision_node_id: "revision",
+      review_node_id: "review",
+      review_work_id: reviewer,
+      report_artifact_id: report.id,
+      report_sha256: report.sha256,
+      acknowledge_dependency_sharing: true
+    };
+    const revise = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "POST",
+        url: base + "/revise-result",
+        payload
+      });
+    expect((await revise({ ...correction, report_sha256: "0".repeat(64) })).statusCode).toBe(409);
+    expect((await revise({ ...correction, revision_node_id: "wrong-reviser" })).statusCode).toBe(
+      409
+    );
+    if (scenario === "pass") {
+      expect((await revise(correction)).statusCode).toBe(409);
+      return;
+    }
+    if (!["correction cycle", "unchanged correction", "corrupt report"].includes(scenario)) return;
+    const revised = await revise(correction);
+    expect(revised.statusCode).toBe(200);
+    const revisedId = revised.json<{ work_id: string }>().work_id;
+    expect((await revise(correction)).json()).toEqual(revised.json());
+    expect(
+      (
+        await revise({
+          ...correction,
+          revision_node_id: "duplicate-revision",
+          expected_graph_version: f.dag.get(graph.id, owner)!.version
+        })
+      ).statusCode
+    ).toBe(409);
+    if (scenario === "corrupt report") {
+      f.db.sqlite
+        .prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
+        .run("Corrupted report", report.id);
+    }
+    await f.coordinator.execute(revisedId, owner);
+    if (scenario !== "correction cycle") {
+      expect(f.store.get(revisedId, owner)?.status).toBe("failed");
+      if (scenario === "corrupt report") expect(f.calls).toHaveLength(6);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+      return;
+    }
+    expect(f.store.get(revisedId, owner)?.status).toBe("completed");
+    expect(f.store.runtime.verifiedArtifact(f.project.id, owner, original.id)?.content).toBe(
+      originalContent
+    );
+    const changed = f.store.runtime
+      .artifacts(f.project.id, owner, revisedId)
+      .find((a) => a.published)!;
+    expect(changed.sha256).not.toBe(original.sha256);
+    const recheck = {
+      ...body,
+      expected_graph_version: f.dag.get(graph.id, owner)!.version,
+      reviewer_node_id: "recheck",
+      source_node_id: "revision",
+      source_work_id: revisedId,
+      artifact_refs: [{ id: changed.id, sha256: changed.sha256 }]
+    };
+    expect((await review({ ...recheck, criteria: "Weaker criteria" })).statusCode).toBe(409);
+    const rechecked = await review(recheck);
+    expect(rechecked.statusCode).toBe(200);
+    await f.coordinator.execute(rechecked.json<{ work_id: string }>().work_id, owner);
+    qs.set("reviewer_node_id", "recheck");
+    const final = await app.inject({
+      method: "GET",
+      url: base + "/quality-result?" + qs.toString()
+    });
+    expect(final.statusCode).toBe(200);
+    expect(final.json<{ report: { verdict: string }; owner_accepted: boolean }>()).toMatchObject({
+      report: { verdict: "PASS" },
+      owner_accepted: false
+    });
+    expect(f.store.list(f.project.id, owner)).toHaveLength(4);
+  } finally {
+    await app.close();
   }
-);
+});
 
 it.each(["before admission", "during model execution"] as const)(
   "rejects a revoked Stars input %s while retaining completed files",

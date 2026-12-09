@@ -12,6 +12,12 @@ export type OrganizationQualityGrant = {
   artifact_refs: { id: string; sha256: string }[];
   criteria: string;
 };
+export type OrganizationQualityRevision = {
+  review_node_id: string;
+  review_work_id: string;
+  report_artifact_id: string;
+  report_sha256: string;
+};
 export type OrganizationQualityReport = {
   verdict: "PASS" | "REVISE";
   summary: string;
@@ -354,6 +360,7 @@ export interface ManagerWork {
     task_only?: true;
     organization_dispatch?: true;
     organization_quality?: OrganizationQualityGrant;
+    organization_quality_revision?: OrganizationQualityRevision;
     organization_parallel?: { policy_version: number; dependency_artifact_ids: string[] };
     organization_reassignment?: OrganizationReassignment;
     organization_communication?: OrganizationCommunicationGrant;

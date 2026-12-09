@@ -5,7 +5,8 @@ import type {
   ManagerWork,
   StarsInputGrant,
   OrganizationReassignment,
-  OrganizationQualityGrant
+  OrganizationQualityGrant,
+  OrganizationQualityRevision
 } from "./manager-work.js";
 import { isWorkDeadline, isWorkPriority } from "@cosmora/contracts/work-schedule";
 export const WorkDagNodeInputSchema = Type.Object(
@@ -106,6 +107,7 @@ export interface WorkDagAttempt {
   repair?: { rejected_attempt: number; reason: string };
   organization_reassignment?: OrganizationReassignment;
   organization_quality?: OrganizationQualityGrant;
+  organization_quality_revision?: OrganizationQualityRevision;
 }
 export type OrganizationReplyWait = {
   request_sequence: number;
