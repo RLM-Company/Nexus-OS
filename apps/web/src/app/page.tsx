@@ -2699,13 +2699,13 @@ export default function Home() {
           />
         ) : (
           <>
+            <DesktopLink />
             <button className="new-project" onClick={newChat}>
               <span>
                 <ToolIcon kind="new-chat" />
               </span>
               <span className="new-chat-label">Новый чат</span>
             </button>
-            <DesktopLink />
 
             <div className="navigation-search">
               <WorkspaceIcon name="search" />

@@ -118,6 +118,11 @@ export class ChatService {
     );
   }
 
+  /** Conservative input allowance for the configured route, including output reservation. */
+  get inputContextBudget(): number {
+    return this.#contextBudget;
+  }
+
   buildRequest(context: ChatRunContext): ModelRequest {
     assertEntityId(context.chatId, "chatId");
     assertEntityId(context.runId, "runId");
