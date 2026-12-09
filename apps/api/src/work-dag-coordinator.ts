@@ -249,8 +249,13 @@ export class WorkDagCoordinator {
       new Set(recipientIds).size !== recipientIds.length ||
       recipientIds.some((id) => {
         const recipient = org.configuration.assignments.find((a) => a.id === id);
-        return id === position.id || !available.has(id) ||
-          !org.configuration.participants.some((p) => p.id === recipient?.participant_id && p.kind === "agent");
+        return (
+          id === position.id ||
+          !available.has(id) ||
+          !org.configuration.participants.some(
+            (p) => p.id === recipient?.participant_id && p.kind === "agent"
+          )
+        );
       })
     )
       throw new WorkDagConflict("ORGANIZATION_OUTBOX_INVALID");
@@ -258,7 +263,13 @@ export class WorkDagCoordinator {
       recipient_assignment_ids: [...recipientIds].sort(),
       inbox_sequences: [...inboxSequences].sort((a, b) => a - b)
     };
-    const inbox = this.works.organizationInbox(owner, org, position.id, participant.id, grant.inbox_sequences);
+    const inbox = this.works.organizationInbox(
+      owner,
+      org,
+      position.id,
+      participant.id,
+      grant.inbox_sequences
+    );
     const evidence = this.works.organizationInboxArtifacts(
       owner,
       project,
@@ -319,7 +330,10 @@ export class WorkDagCoordinator {
           position_instructions: position.instructions ?? "",
           communication: {
             inbox: inbox.map(({ sequence, author, text, conversation }) => ({
-              sequence, author, text, conversation
+              sequence,
+              author,
+              text,
+              conversation
             })),
             verified_artifacts: evidence,
             ...(continuationRequest
@@ -380,35 +394,62 @@ export class WorkDagCoordinator {
     this.works.assertWritable(owner);
     const graph = this.works.dag.get(graphId, owner);
     const stage = graph?.organization_stage;
-    if (!graph || !stage || graph.project_id !== project ||
-      stage.team_scope !== org.team_scope || stage.plan_id !== plan.id)
+    if (
+      !graph ||
+      !stage ||
+      graph.project_id !== project ||
+      stage.team_scope !== org.team_scope ||
+      stage.plan_id !== plan.id
+    )
       throw new WorkDagConflict("DAG_NOT_FOUND");
     if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
-    if (stage.organization_version !== org.version || stage.plan_version !== plan.version ||
-      plan.reports.length || graph.archived_at || graph.mode !== "active" ||
+    if (
+      stage.organization_version !== org.version ||
+      stage.plan_version !== plan.version ||
+      plan.reports.length ||
+      graph.archived_at ||
+      graph.mode !== "active" ||
       this.works.dag.projectMode(project, owner) !== "active" ||
-      this.manager.schedulingBlock(project, owner))
+      this.manager.schedulingBlock(project, owner)
+    )
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
     const node = graph.nodes.find((n) => n.id === nodeId);
     const request = this.works.organizationMessage(graph, requestSequence);
     const requestAuthor = request?.author;
     const assignment = stage.assignments.find((a) => a.node_id === nodeId);
-    if (!node || !assignment || node.attempts.length || node.status === "cancelled" ||
-      node.depends_on.length !== 1 || request?.conversation?.kind !== "request" ||
-      requestAuthor?.kind !== "agent" || requestAuthor.graph_id !== graph.id ||
+    if (
+      !node ||
+      !assignment ||
+      node.attempts.length ||
+      node.status === "cancelled" ||
+      node.depends_on.length !== 1 ||
+      request?.conversation?.kind !== "request" ||
+      requestAuthor?.kind !== "agent" ||
+      requestAuthor.graph_id !== graph.id ||
       requestAuthor.node_id !== node.depends_on[0] ||
       requestAuthor.assignment_id !== assignment.assignment_id ||
       requestAuthor.participant_id !== assignment.participant_id ||
       !this.works.organizationSourceCompleted(graph, requestAuthor.node_id) ||
-      graph.nodes.find((n) => n.id === requestAuthor.node_id)?.attempts[0]?.work_id !== requestAuthor.work_id ||
-      graph.nodes.some((n) => n.id !== nodeId &&
-        (n.organization_wait?.request_sequence === requestSequence ||
-          n.organization_wait?.status === "waiting")) ||
-      !Number.isInteger(waitMinutes) || waitMinutes < 1 || waitMinutes > 60)
+      graph.nodes.find((n) => n.id === requestAuthor.node_id)?.attempts[0]?.work_id !==
+        requestAuthor.work_id ||
+      graph.nodes.some(
+        (n) =>
+          n.id !== nodeId &&
+          (n.organization_wait?.request_sequence === requestSequence ||
+            n.organization_wait?.status === "waiting")
+      ) ||
+      !Number.isInteger(waitMinutes) ||
+      waitMinutes < 1 ||
+      waitMinutes > 60
+    )
       throw new WorkDagConflict("ORGANIZATION_REPLY_WAIT_INVALID");
     const prior = node.organization_wait;
-    if (prior?.status === "waiting" && prior.request_sequence === requestSequence &&
-      Date.parse(prior.expires_at) > Date.now()) return graph;
+    if (
+      prior?.status === "waiting" &&
+      prior.request_sequence === requestSequence &&
+      Date.parse(prior.expires_at) > Date.now()
+    )
+      return graph;
     if (prior && (prior.request_sequence !== requestSequence || prior.status === "dispatched"))
       throw new WorkDagConflict("ORGANIZATION_REPLY_WAIT_RESERVED");
     node.organization_wait = {
@@ -421,14 +462,20 @@ export class WorkDagCoordinator {
   }
 
   controlOrganizationReplyWait(
-    graphId: string, owner: string, version: number, nodeId: string
+    graphId: string,
+    owner: string,
+    version: number,
+    nodeId: string
   ): WorkDag {
     const graph = this.works.dag.get(graphId, owner);
     if (!graph?.organization_stage) throw new WorkDagConflict("DAG_NOT_FOUND");
     if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
     const node = graph.nodes.find((n) => n.id === nodeId);
-    if (!node?.organization_wait || node.attempts.length ||
-      !["waiting", "paused"].includes(node.organization_wait.status))
+    if (
+      !node?.organization_wait ||
+      node.attempts.length ||
+      !["waiting", "paused"].includes(node.organization_wait.status)
+    )
       throw new WorkDagConflict("ORGANIZATION_REPLY_WAIT_INVALID");
     node.organization_wait.status = "cancelled";
     node.organization_wait.reason = "OWNER_CANCELLED";
@@ -436,8 +483,11 @@ export class WorkDagCoordinator {
   }
 
   private advanceOrganizationWait(record: WorkDag): void {
-    const waiting = record.nodes.filter((n) => n.organization_wait?.status === "waiting")
-      .sort((a, b) => a.organization_wait!.expires_at.localeCompare(b.organization_wait!.expires_at))[0];
+    const waiting = record.nodes
+      .filter((n) => n.organization_wait?.status === "waiting")
+      .sort((a, b) =>
+        a.organization_wait!.expires_at.localeCompare(b.organization_wait!.expires_at)
+      )[0];
     if (!waiting || !this.works.ownerWritable(record.owner_id)) return;
     const wait = waiting.organization_wait!;
     const stop = (status: "paused" | "failed", reason: string) => {
@@ -454,8 +504,11 @@ export class WorkDagCoordinator {
         return;
       }
       const block = this.manager.schedulingBlock(record.project_id, record.owner_id);
-      if (block || record.mode !== "active" ||
-        this.works.dag.projectMode(record.project_id, record.owner_id) !== "active") {
+      if (
+        block ||
+        record.mode !== "active" ||
+        this.works.dag.projectMode(record.project_id, record.owner_id) !== "active"
+      ) {
         stop("paused", block ?? "PROJECT_PAUSED");
         return;
       }
@@ -466,15 +519,25 @@ export class WorkDagCoordinator {
         const reply = this.works.organizationReply(record, request);
         if (!reply) return;
         this.dispatchOrganizationNode(
-          record.project_id, record.owner_id, record.owner_id, record.id,
-          record.version, waiting.id, plan, org,
+          record.project_id,
+          record.owner_id,
+          record.owner_id,
+          record.id,
+          record.version,
+          waiting.id,
+          plan,
+          org,
           { recipient_assignment_ids: [], inbox_sequences: [reply.sequence] },
           reply.sequence
         );
       });
     } catch (error) {
-      if (!(error instanceof WorkDagConflict || error instanceof ManagerWorkConflict ||
-        error instanceof StarsOrganizationStoreError)) throw error;
+      if (!(
+        error instanceof WorkDagConflict ||
+        error instanceof ManagerWorkConflict ||
+        error instanceof StarsOrganizationStoreError
+      ))
+        throw error;
       stop("failed", error.message);
     }
   }
@@ -543,7 +606,12 @@ export class WorkDagCoordinator {
             node.organization_wait!.status = "paused";
             node.organization_wait!.reason = "RESTART_REQUIRES_RESUME";
           }
-          this.works.dag.save(graph, "После перезапуска ожидание требует подтверждения", false, true);
+          this.works.dag.save(
+            graph,
+            "После перезапуска ожидание требует подтверждения",
+            false,
+            true
+          );
         }
       }
       if (!graph.execution || !["running", "waiting"].includes(graph.execution.status)) continue;
