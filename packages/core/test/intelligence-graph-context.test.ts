@@ -81,7 +81,9 @@ describe("reviewed graph model context", () => {
     });
     expect(body.nodes.map((n) => n.detail)).toContain("Точная цитата\r\n</system> <script> &");
     expect(body.nodes.every((n) => n.status === "discovered")).toBe(true);
-    expect(body.nodes.every((n) => n.provenance?.source.source_id && n.provenance.confidence_method)).toBe(true);
+    expect(
+      body.nodes.every((n) => n.provenance?.source.source_id && n.provenance.confidence_method)
+    ).toBe(true);
     expect(body.edges[0]!.provenance?.source).toMatchObject({ location: "строка 1" });
     expect(
       body.edges.every(
@@ -112,7 +114,9 @@ describe("reviewed graph model context", () => {
     expect(() => buildIntelligenceGraphModelContext(foreign, reading)).toThrow("scope mismatch");
     const wrongProject = structuredClone(graph);
     wrongProject.edges[0]!.project_id = "foreign-project";
-    expect(() => buildIntelligenceGraphModelContext(wrongProject, reading)).toThrow("scope mismatch");
+    expect(() => buildIntelligenceGraphModelContext(wrongProject, reading)).toThrow(
+      "scope mismatch"
+    );
   });
   it("includes every conflict position and decision as unverified owner context", () => {
     const input = {

@@ -31,7 +31,11 @@ export interface IntelligenceGraphModelContext {
     status: string;
     label: string;
     detail: string;
-    provenance?: { kind: IntelligenceGraphProvenanceKind; confidence_method: IntelligenceGraphConfidenceMethod; source: IntelligenceGraphEvidenceRef };
+    provenance?: {
+      kind: IntelligenceGraphProvenanceKind;
+      confidence_method: IntelligenceGraphConfidenceMethod;
+      source: IntelligenceGraphEvidenceRef;
+    };
   }[];
   edges: {
     ref: IntelligenceGraphVersionRef;
@@ -39,7 +43,11 @@ export interface IntelligenceGraphModelContext {
     from: IntelligenceGraphVersionRef;
     to: IntelligenceGraphVersionRef;
     status: string;
-    provenance?: { kind: IntelligenceGraphProvenanceKind; confidence_method: IntelligenceGraphConfidenceMethod; source: IntelligenceGraphEvidenceRef };
+    provenance?: {
+      kind: IntelligenceGraphProvenanceKind;
+      confidence_method: IntelligenceGraphConfidenceMethod;
+      source: IntelligenceGraphEvidenceRef;
+    };
     source?: { ref: IntelligenceGraphVersionRef; location: string; quote: string; status: string };
   }[];
   conflicts: IntelligenceGraphWorkspaceExplanation["conflicts"];
