@@ -1,4 +1,9 @@
-import { OrganizationMeetingInputSchema, OrganizationMeetingEventSchema, type OrganizationMeetingInput, type OrganizationMeetingEvent } from "@cosmora/contracts";
+import {
+  OrganizationMeetingInputSchema,
+  OrganizationMeetingEventSchema,
+  type OrganizationMeetingInput,
+  type OrganizationMeetingEvent
+} from "@cosmora/contracts";
 import { createOrganizationMeeting, applyOrganizationMeetingEvent } from "@cosmora/core";
 import {
   OrganizationTaskPlanInputSchema,
@@ -337,20 +342,60 @@ export function registerStarsOrganizationRoutes(
 
   app.get<{ Params: { teamScope: string }; Querystring: { after?: string } }>(
     base + "/:teamScope/meetings",
-    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, querystring: Type.Object({ after: Type.Optional(Type.String({ pattern: "^[a-f0-9-]{36}$" })) }, { additionalProperties: false }) } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.organizationMeetings(request.params.teamScope, identity.owner_id, request.query.after))
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        querystring: Type.Object(
+          { after: Type.Optional(Type.String({ pattern: "^[a-f0-9-]{36}$" })) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.organizationMeetings(request.params.teamScope, identity.owner_id, request.query.after)
+      )
   );
   app.post<{ Params: { teamScope: string }; Body: OrganizationMeetingInput }>(
     base + "/:teamScope/meetings",
-    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, body: OrganizationMeetingInputSchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.createOrganizationMeeting(request.params.teamScope, identity.owner_id, identity.actor_id, request.body, createOrganizationMeeting))
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: OrganizationMeetingInputSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.createOrganizationMeeting(
+          request.params.teamScope,
+          identity.owner_id,
+          identity.actor_id,
+          request.body,
+          createOrganizationMeeting
+        )
+      )
   );
   app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingEvent }>(
     base + "/:teamScope/meetings/:meetingId/events",
-    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params: Type.Object({ teamScope: Scope, meetingId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }), body: OrganizationMeetingEventSchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.updateOrganizationMeeting(request.params.teamScope, identity.owner_id, identity.actor_id, request.params.meetingId, request.body, applyOrganizationMeetingEvent))
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          meetingId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: OrganizationMeetingEventSchema
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.updateOrganizationMeeting(
+          request.params.teamScope,
+          identity.owner_id,
+          identity.actor_id,
+          request.params.meetingId,
+          request.body,
+          applyOrganizationMeetingEvent
+        )
+      )
   );
 }

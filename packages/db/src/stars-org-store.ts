@@ -1,4 +1,9 @@
-import type { OrganizationMeeting, OrganizationMeetingInput, OrganizationMeetingEvent, OrganizationMeetingPage } from "@cosmora/contracts";
+import type {
+  OrganizationMeeting,
+  OrganizationMeetingInput,
+  OrganizationMeetingEvent,
+  OrganizationMeetingPage
+} from "@cosmora/contracts";
 import type {
   OrganizationTaskPlan,
   OrganizationTaskPlanInput,
@@ -413,63 +418,111 @@ export class StarsOrgStore {
   }
 
   createOrganizationMeeting(
-    teamScope: string, ownerId: string, actorId: string, input: OrganizationMeetingInput,
-    create: (id: string, org: StarsOrganization, actor: string, input: OrganizationMeetingInput, at: string) => OrganizationMeeting
+    teamScope: string,
+    ownerId: string,
+    actorId: string,
+    input: OrganizationMeetingInput,
+    create: (
+      id: string,
+      org: StarsOrganization,
+      actor: string,
+      input: OrganizationMeetingInput,
+      at: string
+    ) => OrganizationMeeting
   ): OrganizationMeeting {
     return this.#organizationTransaction(ownerId, () => {
       const current = this.organization(teamScope, ownerId);
       if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
       const fingerprint = JSON.stringify([actorId, input]);
-      const prior = this.sqlite.prepare(
-        "SELECT request_json,state_json FROM stars_organization_meetings WHERE owner_id=? AND team_scope=? AND client_request_id=?"
-      ).get(ownerId, teamScope, input.client_request_id) as { request_json: string; state_json: string } | undefined;
+      const prior = this.sqlite
+        .prepare(
+          "SELECT request_json,state_json FROM stars_organization_meetings WHERE owner_id=? AND team_scope=? AND client_request_id=?"
+        )
+        .get(ownerId, teamScope, input.client_request_id) as
+        { request_json: string; state_json: string } | undefined;
       if (prior) {
-        if (prior.request_json !== fingerprint) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        if (prior.request_json !== fingerprint)
+          throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
         return JSON.parse(prior.state_json) as OrganizationMeeting;
       }
-      if (current.version !== input.expected_version) throw new StarsOrganizationStoreError("STALE_VERSION");
+      if (current.version !== input.expected_version)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
       const next = create(randomUUID(), current, actorId, input, new Date().toISOString());
-      this.sqlite.prepare(
-        "INSERT INTO stars_organization_meetings(id,owner_id,team_scope,organization_version,client_request_id,version,request_json,state_json) VALUES(?,?,?,?,?,?,?,?)"
-      ).run(next.id, ownerId, teamScope, current.version, input.client_request_id, next.version, fingerprint, JSON.stringify(next));
+      this.sqlite
+        .prepare(
+          "INSERT INTO stars_organization_meetings(id,owner_id,team_scope,organization_version,client_request_id,version,request_json,state_json) VALUES(?,?,?,?,?,?,?,?)"
+        )
+        .run(
+          next.id,
+          ownerId,
+          teamScope,
+          current.version,
+          input.client_request_id,
+          next.version,
+          fingerprint,
+          JSON.stringify(next)
+        );
       return next;
     });
   }
 
   organizationMeetings(teamScope: string, ownerId: string, after = ""): OrganizationMeetingPage {
     if (!this.organization(teamScope, ownerId)) throw new StarsOrganizationStoreError("NOT_FOUND");
-    const rows = this.sqlite.prepare(
-      "SELECT id,state_json FROM stars_organization_meetings WHERE owner_id=? AND team_scope=? AND id>? ORDER BY id LIMIT 21"
-    ).all(ownerId, teamScope, after) as Array<{ id: string; state_json: string }>;
-    return { items: rows.slice(0,20).map((r) => JSON.parse(r.state_json) as OrganizationMeeting),
-      next_cursor: rows.length > 20 ? rows[19]!.id : null };
+    const rows = this.sqlite
+      .prepare(
+        "SELECT id,state_json FROM stars_organization_meetings WHERE owner_id=? AND team_scope=? AND id>? ORDER BY id LIMIT 21"
+      )
+      .all(ownerId, teamScope, after) as Array<{ id: string; state_json: string }>;
+    return {
+      items: rows.slice(0, 20).map((r) => JSON.parse(r.state_json) as OrganizationMeeting),
+      next_cursor: rows.length > 20 ? rows[19]!.id : null
+    };
   }
 
   updateOrganizationMeeting(
-    teamScope: string, ownerId: string, actorId: string, id: string, event: OrganizationMeetingEvent,
-    apply: (meeting: OrganizationMeeting, org: StarsOrganization, actor: string, event: OrganizationMeetingEvent, at: string) => OrganizationMeeting
+    teamScope: string,
+    ownerId: string,
+    actorId: string,
+    id: string,
+    event: OrganizationMeetingEvent,
+    apply: (
+      meeting: OrganizationMeeting,
+      org: StarsOrganization,
+      actor: string,
+      event: OrganizationMeetingEvent,
+      at: string
+    ) => OrganizationMeeting
   ): OrganizationMeeting {
     return this.#organizationTransaction(ownerId, () => {
       const current = this.organization(teamScope, ownerId);
       if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
-      const row = this.sqlite.prepare(
-        "SELECT state_json FROM stars_organization_meetings WHERE owner_id=? AND team_scope=? AND id=?"
-      ).get(ownerId, teamScope, id) as { state_json: string } | undefined;
+      const row = this.sqlite
+        .prepare(
+          "SELECT state_json FROM stars_organization_meetings WHERE owner_id=? AND team_scope=? AND id=?"
+        )
+        .get(ownerId, teamScope, id) as { state_json: string } | undefined;
       if (!row) throw new StarsOrganizationStoreError("NOT_FOUND");
       const meeting = JSON.parse(row.state_json) as OrganizationMeeting;
-      const prior = meeting.audit.find((entry) => entry.request.client_request_id === event.client_request_id);
+      const prior = meeting.audit.find(
+        (entry) => entry.request.client_request_id === event.client_request_id
+      );
       if (prior) {
         if (prior.actor_id !== actorId || JSON.stringify(prior.request) !== JSON.stringify(event))
           throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
         return meeting;
       }
-      if (meeting.version !== event.expected_meeting_version ||
-        current.version !== event.expected_organization_version || meeting.organization_version !== current.version)
+      if (
+        meeting.version !== event.expected_meeting_version ||
+        current.version !== event.expected_organization_version ||
+        meeting.organization_version !== current.version
+      )
         throw new StarsOrganizationStoreError("STALE_VERSION");
       const next = apply(meeting, current, actorId, event, new Date().toISOString());
-      const result = this.sqlite.prepare(
-        "UPDATE stars_organization_meetings SET version=?,state_json=? WHERE id=? AND owner_id=? AND team_scope=? AND version=?"
-      ).run(next.version, JSON.stringify(next), id, ownerId, teamScope, meeting.version);
+      const result = this.sqlite
+        .prepare(
+          "UPDATE stars_organization_meetings SET version=?,state_json=? WHERE id=? AND owner_id=? AND team_scope=? AND version=?"
+        )
+        .run(next.version, JSON.stringify(next), id, ownerId, teamScope, meeting.version);
       if (Number(result.changes) !== 1) throw new StarsOrganizationStoreError("STALE_VERSION");
       return next;
     });
