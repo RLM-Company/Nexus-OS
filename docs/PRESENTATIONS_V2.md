@@ -222,3 +222,17 @@ managed in the existing editor. This is a functional integration slice, not the
 final visual redesign or complete draft navigation recovery. Batch generation,
 background progress recovery, cancellation UI, end-to-end browser verification,
 and direct per-slide correction with selective render retention remain pending.
+
+## P10 — owner-mediated Work/STARS handoff
+
+The existing verified Work presentation import is the shared boundary for
+agent-produced text. Require completed Work, PASS, a published artifact and exact
+owner/project/work/version/hash before preview/import. STARS completed reviewed
+nodes with published JSON expose a link to the Work selector in Presentations.
+The link only preselects identifiers; it grants no access, launches no model and
+does not certify that a JSON file is a valid presentation. Existing parser and
+explicit user review remain mandatory. Imported deck titles, both body/aside
+columns and notes seed the image-first plan without additional model calls.
+Agents cannot autonomously dispatch image jobs through this bridge. Dedicated
+agent presentation tools, organization-level delivery and direct PPTX artifact
+publication back to Work/STARS remain follow-up integration.

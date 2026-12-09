@@ -55,13 +55,13 @@ export function registerPresentationPlanRoutes(options: {
       let issue = null;
       try {
         const source = saved.manifest.source_mode === "provided" ? saved.manifest.source_text : undefined;
-        const bodies = source === undefined ? deck.slides.map((slide) => slide.body) : partitionPresentationSource(source, deck.slides.length);
+        const bodies = source === undefined ? deck.slides.map((slide) => [slide.body, slide.aside].filter(Boolean).join("\n")) : partitionPresentationSource(source, deck.slides.length);
         suggestion = parse(deck.slides.map((slide, i) => ({
           slide_id: slide.id,
           title: slide.title || (i === 0 ? deck.title : `Слайд ${i + 1}`),
           body: bodies[i] ?? "",
           notes: slide.notes,
-          direction: i === 0 ? "Титульная композиция" : i % 2 ? "Асимметричная композиция с ключевым акцентом" : "Редакционная сетка, ясная иерархия"
+          direction: slide.layout === "title" ? "Титульная композиция" : slide.layout === "two-column" ? "Две смысловые колонки" : slide.layout === "quote" ? "Цитата как основной визуальный акцент" : i % 2 ? "Асимметричная композиция с ключевым акцентом" : "Редакционная сетка, ясная иерархия"
         })), bound);
       } catch {
         issue = "PLAN_REQUIRES_EDIT_OR_MORE_SLIDES";

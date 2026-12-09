@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import type { OrganizationTaskPlanView, StarsOrganization, WorkDag } from "@cosmora/contracts";
 import { MemberRequestError, membershipRequest } from "./organization-members";
 import styles from "./organization.module.css";
@@ -274,7 +275,8 @@ export function OrganizationExecution({
               Режим: {current.mode} · Версия {current.version}
             </p>
             {current.nodes.map((n) => (
-              <label key={n.id}>
+              <div key={n.id}>
+              <label>
                 <span>
                   <input
                     type="checkbox"
@@ -301,6 +303,12 @@ export function OrganizationExecution({
                   </small>
                 )}
               </label>
+              {n.status === "completed" && n.result?.review?.verdict === "PASS" && n.artifacts.some((artifact) => artifact.published && artifact.name.endsWith(".json")) && n.attempts.at(-1) && (
+                <Link href={`/presentations?work_project=${enc(current.project_id)}&work_id=${enc(n.attempts.at(-1)!.work_id)}`}>
+                  Проверить артефакт в Presentations
+                </Link>
+              )}
+              </div>
             ))}
             {current.organization_parallel && (
               <p>

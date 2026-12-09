@@ -32,6 +32,7 @@ export function PresentationWork({
   onImport: (source: PresentationWorkReference) => Promise<boolean>;
 }) {
   const [modelMode, setModelMode] = useState("");
+  const [handoff, setHandoff] = useState(false);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [projectId, setProjectId] = useState("");
   const [topic, setTopic] = useState("");
@@ -51,6 +52,17 @@ export function PresentationWork({
   const gate = useExecutionGate(projectId || undefined);
   const base = `/api/v1/projects/${encodeURIComponent(projectId)}/work`;
   const selected = works.find((work) => work.id === selectedId);
+
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const project = query.get("work_project");
+    const work = query.get("work_id");
+    if (project && work && project.length <= 160 && work.length <= 160) {
+      setProjectId(project);
+      setSelectedId(work);
+      setHandoff(true);
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -197,8 +209,9 @@ export function PresentationWork({
     });
 
   return (
-    <details className={styles.aiWork}>
+    <details className={styles.aiWork} open={handoff || undefined}>
       <summary>Создать презентацию с ИИ</summary>
+      {handoff && <p role="status">Передача результата STARS/Work. Выберите опубликованный файл, проверьте его и импортируйте. После импорта откройте визуальный паспорт и план Presentations 2.0. Модель не запускается автоматически.</p>}
       <p>
         Задача использует сохранённые материалы и Skills выбранного проекта. План, слайды и проверка
         Критика — до трёх запросов к настроенной модели. Автоматического платного повтора нет.
