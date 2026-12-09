@@ -5,6 +5,7 @@ import type { ChatImageAttachment } from "@cosmora/contracts";
 import { mediaAssetUrl, type MediaJob } from "./media-panel";
 import type { ImageRequestOptions } from "./media-image-options";
 import { buildImageBatch, batchRequestId, type BatchMode } from "./image-studio-batch";
+import { parseMediaJobListResponse } from "./media-job-response";
 import styles from "./media-workbench.module.css";
 import type { StudioProfile } from "./image-studio-library";
 
@@ -53,7 +54,10 @@ export function ImageStudioBatchPanel({
   const [count, setCount] = useState(4);
   const [lines, setLines] = useState("");
   const [slots, setSlots] = useState<Slot[]>([]);
-  const [consent, setConsent] = useState(false);
+  const [consentKey, setConsentKey] = useState<string | null>(null);
+  const currentKey = JSON.stringify([mode, count, lines, prompt, options, references, sourceId, maskBase64, maskSourceHash, profile?.id, profile?.version]);
+  const consent = consentKey === currentKey;
+  const setConsent = (checked: boolean) => setConsentKey(checked ? currentKey : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const controller = useRef<AbortController | null>(null);
@@ -83,17 +87,16 @@ export function ImageStudioBatchPanel({
   const update = (id: string, patch: Partial<Slot>) =>
     setSlots((old) => old.map((slot) => (slot.requestId === id ? { ...slot, ...patch } : slot)));
   const refresh = async (signal: AbortSignal) => {
-    const result = await request<{ items: MediaJob[] }>("/jobs", signal);
-    if (!Array.isArray(result.items)) throw Error("INVALID_HISTORY");
+    const items = parseMediaJobListResponse(await request<unknown>("/jobs", signal));
     setSlots((old) =>
       old.map((slot) => {
-        const job = result.items.find(
+        const job = items.find(
           (item) => item.kind === "image" && item.client_request_id === slot.requestId
         );
         return job ? { ...slot, job, status: job.status } : slot;
       })
     );
-    return result.items;
+    return items;
   };
   const lookup = () => {
     if (busy) return;
@@ -339,7 +342,7 @@ export function ImageStudioBatchPanel({
         </button>
       )}
       {error && <p role="alert">{error}</p>}
-      <div aria-live="polite">
+      <div aria-live="polite" className={styles.batchGrid}>
         {slots.map((slot, index) => (
           <section key={slot.requestId}>
             <p>

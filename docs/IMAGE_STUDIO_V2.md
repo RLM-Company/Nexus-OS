@@ -98,3 +98,12 @@ report validation and explicit uncertain outcome. No real-person identity claim,
 automatic acceptance, or paid retry. Comparison is between results, not a fake
 multi-provider arena: only the registered image model is available. Model arena
 requires at least two verified routes and separate explicit cost admission.
+
+## I13 — workspace navigation
+
+Create, editor, profiles and gallery views share the current draft. Selecting a
+stored image opens editor and detaches the profile. Profile selection opens
+creation. Batch thumbnails use responsive cards. Explicit batch consent is
+bound to the actual prompt/options/references/profile/mask; a changed input
+requires fresh confirmation. Leaving creation still stops future browser queue
+submission. This is functional navigation, not final visual design acceptance.
