@@ -39,6 +39,15 @@ export type OrganizationMessageRecipient = {
   title: string;
   name: string;
 };
+export type OrganizationMessageArtifact = {
+  artifact_id: string;
+  project_id: string;
+  work_id: string;
+  name: string;
+  version: number;
+  bytes: number;
+  sha256: string;
+};
 export type OrganizationMessage = {
   sequence: number;
   team_scope: string;
@@ -57,6 +66,9 @@ export type OrganizationMessage = {
   target: OrganizationMessageTarget;
   recipients: OrganizationMessageRecipient[];
   text: string;
+  /** Server-resolved published references, never model-supplied paths. */
+  artifacts?: OrganizationMessageArtifact[];
+  conversation?: { kind: "request" } | { kind: "reply"; request_sequence: number };
   created_at: string;
   delivery_status: "recorded";
   execution_enabled: false;

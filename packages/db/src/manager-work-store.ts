@@ -15,6 +15,7 @@ import {
   type ManagerWork,
   type ManagerWorkFiles,
   type OrganizationMessage,
+  type OrganizationMessageArtifact,
   type StarsOrganization
 } from "@cosmora/contracts";
 import { ProjectMemoryStore } from "./project-memory-store.js";
@@ -715,6 +716,63 @@ export class ManagerWorkStore {
     });
   }
 
+  /** Reconstruct only addressed, published, byte-verified evidence. */
+  organizationInboxArtifacts(owner: string, project: string, inbox: OrganizationMessage[]) {
+    const evidence = [];
+    let total = 0;
+    for (const message of inbox) {
+      if (!message.artifacts?.length) continue;
+      if (message.author.kind !== "agent")
+        throw new ManagerWorkConflict("ORGANIZATION_ARTIFACT_UNAVAILABLE");
+      const author = message.author;
+      const source = this.get(author.work_id, owner);
+      const graph = this.dag.get(author.graph_id, owner);
+      const stage = graph?.organization_stage;
+      const assignment = stage?.assignments.find((a) => a.node_id === author.node_id);
+      const node = graph?.nodes.find((n) => n.id === author.node_id);
+      if (
+        !source ||
+        source.status !== "completed" ||
+        source.stage !== "done" ||
+        source.review?.verdict !== "PASS" ||
+        source.project_id !== project ||
+        !source.dag_binding?.organization_dispatch ||
+        !source.dag_binding.bound ||
+        source.dag_binding.graph_id !== author.graph_id ||
+        source.dag_binding.node_id !== author.node_id ||
+        !node?.attempts.some(
+          (attempt) =>
+            attempt.work_id === source.id && attempt.number === source.dag_binding?.attempt
+        ) ||
+        stage?.team_scope !== message.team_scope ||
+        stage.organization_version !== message.organization_version ||
+        assignment?.assignment_id !== author.assignment_id ||
+        assignment.participant_id !== author.participant_id
+      )
+        throw new ManagerWorkConflict("ORGANIZATION_ARTIFACT_UNAVAILABLE");
+      for (const ref of message.artifacts) {
+        if (ref.project_id !== project || ref.work_id !== source.id)
+          throw new ManagerWorkConflict("ORGANIZATION_ARTIFACT_UNAVAILABLE");
+        const file = this.runtime.verifiedArtifact(project, owner, ref.artifact_id);
+        if (
+          !file ||
+          file.metadata.work_id !== ref.work_id ||
+          file.metadata.name !== ref.name ||
+          file.metadata.version !== ref.version ||
+          file.metadata.bytes !== ref.bytes ||
+          file.metadata.sha256 !== ref.sha256 ||
+          ref.name.toLowerCase() === "organization_messages.json"
+        )
+          throw new ManagerWorkConflict("ORGANIZATION_ARTIFACT_UNAVAILABLE");
+        total += ref.bytes;
+        if (total > 24000 || evidence.length >= 8)
+          throw new ManagerWorkConflict("ORGANIZATION_ARTIFACT_CONTEXT_LIMIT");
+        evidence.push({ message_sequence: message.sequence, ...ref, content: file.content });
+      }
+    }
+    return evidence;
+  }
+
   validateOrganizationOutbox(work: ManagerWork, files: ManagerWorkFiles) {
     if (!work.dag_binding?.organization_dispatch) return [];
     const file = files.files.find((f) => f.name.toLowerCase() === "organization_messages.json");
@@ -732,12 +790,23 @@ export class ManagerWorkStore {
     }
     if (!Array.isArray(value) || value.length > 4) return invalid();
     const seen = new Set<string>();
-    const messages: { assignment_id: string; text: string }[] = [];
+    const messages: {
+      assignment_id: string;
+      text: string;
+      artifact_names: string[];
+      conversation?: OrganizationMessage["conversation"];
+    }[] = [];
     for (const item of value as unknown[]) {
       if (!item || typeof item !== "object" || Array.isArray(item)) return invalid();
-      const { assignment_id, text } = item as Record<string, unknown>;
+      const { assignment_id, text, artifact_names, kind, request_sequence } = item as Record<
+        string,
+        unknown
+      >;
       if (
-        Object.keys(item).length !== 2 ||
+        Object.keys(item).some(
+          (key) =>
+            !["assignment_id", "text", "artifact_names", "kind", "request_sequence"].includes(key)
+        ) ||
         typeof assignment_id !== "string" ||
         !allowed.includes(assignment_id) ||
         seen.has(assignment_id) ||
@@ -746,8 +815,74 @@ export class ManagerWorkStore {
         text.length > 4000
       )
         return invalid();
+      const names = artifact_names === undefined ? [] : artifact_names;
+      if (
+        !Array.isArray(names) ||
+        names.length > 4 ||
+        new Set(names).size !== names.length ||
+        names.some(
+          (name: unknown) =>
+            typeof name !== "string" ||
+            name.toLowerCase() === "organization_messages.json" ||
+            !files.files.some((f) => f.name === name)
+        )
+      )
+        return invalid();
+      const namesChecked = names as string[];
+      if (
+        namesChecked.reduce(
+          (sum, name) =>
+            sum + Buffer.byteLength(files.files.find((f) => f.name === name)!.content, "utf8"),
+          0
+        ) > 24000
+      )
+        return invalid();
+      let conversation: OrganizationMessage["conversation"];
+      if (kind === "request" && request_sequence === undefined) {
+        conversation = { kind: "request" };
+      } else if (
+        kind === "reply" &&
+        typeof request_sequence === "number" &&
+        Number.isSafeInteger(request_sequence) &&
+        request_sequence > 0
+      ) {
+        if (
+          !work.dag_binding.organization_communication?.inbox_sequences.includes(request_sequence)
+        )
+          return invalid();
+        const graph = this.dag.get(work.dag_binding.graph_id, work.owner_id);
+        const stage = graph?.organization_stage;
+        const sender = stage?.assignments.find((a) => a.node_id === work.dag_binding?.node_id);
+        if (!stage || !sender) return invalid();
+        const row = this.sqlite
+          .prepare(
+            "SELECT message_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND organization_version=? AND sequence=?"
+          )
+          .get(work.owner_id, stage.team_scope, stage.organization_version, request_sequence) as
+          { message_json: string } | undefined;
+        if (!row) return invalid();
+        const original = JSON.parse(row.message_json) as OrganizationMessage;
+        if (
+          original.conversation?.kind !== "request" ||
+          original.author.kind !== "agent" ||
+          original.author.assignment_id !== assignment_id ||
+          !original.recipients.some(
+            (r) =>
+              r.assignment_id === sender.assignment_id && r.participant_id === sender.participant_id
+          )
+        )
+          return invalid();
+        conversation = { kind: "reply", request_sequence };
+      } else if (kind !== undefined || request_sequence !== undefined) {
+        return invalid();
+      }
       seen.add(assignment_id);
-      messages.push({ assignment_id, text });
+      messages.push({
+        assignment_id,
+        text,
+        artifact_names: namesChecked,
+        ...(conversation ? { conversation } : {})
+      });
     }
     return messages;
   }
@@ -783,7 +918,34 @@ export class ManagerWorkStore {
         createHash("sha256")
           .update(JSON.stringify([work.id, assignment.id]))
           .digest("hex");
-      const fingerprint = JSON.stringify([work.id, assignment.id, entry.text]);
+      const artifacts: OrganizationMessageArtifact[] = entry.artifact_names.map((name) => {
+        const meta = this.runtime
+          .artifacts(work.project_id, work.owner_id, work.id)
+          .find((a) => a.name === name);
+        const output = files.files.find((f) => f.name === name);
+        if (
+          !meta ||
+          !output ||
+          meta.bytes !== Buffer.byteLength(output.content, "utf8") ||
+          meta.sha256 !== createHash("sha256").update(output.content, "utf8").digest("hex")
+        )
+          throw new ManagerWorkConflict("ORGANIZATION_ARTIFACT_UNAVAILABLE");
+        return {
+          artifact_id: meta.id,
+          project_id: meta.project_id,
+          work_id: meta.work_id,
+          name: meta.name,
+          version: meta.version,
+          bytes: meta.bytes,
+          sha256: meta.sha256
+        };
+      });
+      const fingerprint = JSON.stringify([
+        work.id,
+        assignment.id,
+        entry.text,
+        ...(artifacts.length || entry.conversation ? [artifacts, entry.conversation ?? null] : [])
+      ]);
       const prior = this.sqlite
         .prepare(
           "SELECT request_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND client_request_id=?"
@@ -793,6 +955,21 @@ export class ManagerWorkStore {
         if (prior.request_json !== fingerprint)
           throw new ManagerWorkConflict("ORGANIZATION_OUTBOX_CONFLICT");
         continue;
+      }
+      if (entry.conversation?.kind === "reply") {
+        const answered = this.sqlite
+          .prepare(
+            `SELECT 1 FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND organization_version=?
+           AND json_extract(message_json,'$.conversation.kind')='reply'
+           AND json_extract(message_json,'$.conversation.request_sequence')=?`
+          )
+          .get(
+            work.owner_id,
+            stage.team_scope,
+            stage.organization_version,
+            entry.conversation.request_sequence
+          );
+        if (answered) throw new ManagerWorkConflict("ORGANIZATION_REQUEST_ALREADY_ANSWERED");
       }
       const message: Omit<OrganizationMessage, "sequence"> = {
         team_scope: stage.team_scope,
@@ -817,6 +994,8 @@ export class ManagerWorkStore {
           }
         ],
         text: entry.text,
+        ...(artifacts.length ? { artifacts } : {}),
+        ...(entry.conversation ? { conversation: entry.conversation } : {}),
         created_at: new Date().toISOString(),
         delivery_status: "recorded",
         execution_enabled: false

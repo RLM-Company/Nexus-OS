@@ -456,12 +456,43 @@ it.each(["complete", "revoke before claim", "revoke during model"] as const)(
   }
 );
 
-it.each(["deliver", "forged recipient", "critic rejects"] as const)(
+it.each([
+  "deliver",
+  "forged recipient",
+  "critic rejects",
+  "forged artifact",
+  "corrupt artifact",
+  "forged reply"
+] as const)(
   "publishes agent messages only with a reviewed and authorized outbox: %s",
   async (scenario) => {
+    let requestSequence = 0;
     const f = await fixture({
       output: (request) => {
-        if (!JSON.stringify(request.messages).includes("Create an exact brief")) return undefined;
+        const input = JSON.stringify(request.messages);
+        if (
+          input.includes("Create an independent file") &&
+          request.task_type === "manager_work_draft"
+        ) {
+          return {
+            files: [
+              { name: "result.md", content: "Analysis complete." },
+              {
+                name: "organization_messages.json",
+                content: JSON.stringify([
+                  {
+                    assignment_id: "a",
+                    text: "Answer from B",
+                    kind: "reply",
+                    request_sequence:
+                      scenario === "forged reply" ? requestSequence + 1 : requestSequence
+                  }
+                ])
+              }
+            ]
+          };
+        }
+        if (!input.includes("Create an exact brief")) return undefined;
         if (request.task_type === "manager_work_draft") {
           return {
             files: [
@@ -471,7 +502,9 @@ it.each(["deliver", "forged recipient", "critic rejects"] as const)(
                 content: JSON.stringify([
                   {
                     assignment_id: scenario === "forged recipient" ? "a" : "b",
-                    text: "Research evidence from agent A"
+                    text: "Research evidence from agent A",
+                    kind: "request",
+                    artifact_names: [scenario === "forged artifact" ? "unrelated.md" : "result.md"]
                   }
                 ])
               }
@@ -591,7 +624,7 @@ it.each(["deliver", "forged recipient", "critic rejects"] as const)(
       expect(orgStore.organizationMessages(org.team_scope, owner).items).toHaveLength(2);
       await f.coordinator.execute(source, owner);
       const sent = orgStore.organizationMessages(org.team_scope, owner).items;
-      if (scenario !== "deliver") {
+      if (["forged recipient", "critic rejects", "forged artifact"].includes(scenario)) {
         expect(f.store.get(source, owner)?.status).not.toBe("completed");
         expect(sent).toHaveLength(2);
         return;
@@ -612,13 +645,43 @@ it.each(["deliver", "forged recipient", "critic rejects"] as const)(
       expect(message.text).toBe("Research evidence from agent A");
       expect(message.execution_enabled).toBe(false);
       expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      expect(message.conversation).toEqual({ kind: "request" });
+      expect(message.artifacts).toHaveLength(1);
+      const ref = message.artifacts![0]!;
+      expect(ref.name).toBe("result.md");
+      expect(ref.work_id).toBe(source);
+      expect(ref.sha256).toBe(createHash("sha256").update("Research complete.").digest("hex"));
       const next = f.dag.get(graph.id, owner)!;
-      const received = await dispatch("independent", next.version, [], [message.sequence]);
+      requestSequence = message.sequence;
+      if (scenario === "corrupt artifact") {
+        f.db.sqlite
+          .prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
+          .run("Corrupted bytes", ref.artifact_id);
+        expect(
+          (await dispatch("independent", next.version, ["a"], [message.sequence])).statusCode
+        ).toBe(409);
+        expect(f.calls).toHaveLength(3);
+        return;
+      }
+      const received = await dispatch("independent", next.version, ["a"], [message.sequence]);
       expect(received.statusCode).toBe(200);
-      await f.coordinator.execute(received.json<{ work_id: string }>().work_id, owner);
+      const receiver = received.json<{ work_id: string }>().work_id;
+      await f.coordinator.execute(receiver, owner);
       expect(JSON.stringify(f.calls.slice(3))).toContain("Research evidence from agent A");
+      expect(JSON.stringify(f.calls.slice(3))).toContain("Research complete.");
       expect(JSON.stringify(f.calls.slice(3))).not.toContain("Owner brief for A");
-      expect(orgStore.organizationMessages(org.team_scope, owner).items).toHaveLength(3);
+      const history = orgStore.organizationMessages(org.team_scope, owner).items;
+      if (scenario === "forged reply") {
+        expect(f.store.get(receiver, owner)?.status).toBe("failed");
+        expect(history).toHaveLength(3);
+      } else {
+        expect(f.store.get(receiver, owner)?.status).toBe("completed");
+        expect(history).toHaveLength(4);
+        const reply = history.find((m) => m.conversation?.kind === "reply")!;
+        expect(reply.conversation).toEqual({ kind: "reply", request_sequence: message.sequence });
+        expect(reply.text).toBe("Answer from B");
+        expect(reply.recipients.map((r) => r.assignment_id)).toEqual(["a"]);
+      }
     } finally {
       await app.close();
     }

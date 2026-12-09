@@ -287,6 +287,16 @@ export function OrganizationMessages({
               {labels[m.target.kind]}
             </strong>
             <p>{m.text}</p>
+            {m.conversation && (
+              <small>
+                {m.conversation.kind === "request"
+                  ? "Запрос №" + m.sequence
+                  : "Ответ на запрос №" + m.conversation.request_sequence}
+              </small>
+            )}
+            {Boolean(m.artifacts?.length) && (
+              <p>Файлы: {m.artifacts!.map((a) => a.name + " · " + a.bytes + " Б").join(", ")}</p>
+            )}
             <small>
               Адресаты: {m.recipients.map((r) => r.name + " · " + r.title).join(", ")} · Версия{" "}
               {m.organization_version} · Записано в журнал

@@ -242,6 +242,7 @@ export class WorkDagCoordinator {
       participant.id,
       grant.inbox_sequences
     );
+    const evidence = this.works.organizationInboxArtifacts(owner, project, inbox);
     if (node.attempts.length) {
       const prior = this.works.get(node.attempts[0]!.work_id, owner);
       if (!prior || !prior.dag_binding?.organization_dispatch || !prior.dag_binding.bound)
@@ -296,7 +297,13 @@ export class WorkDagCoordinator {
           profile: participant.agent_profile ?? null,
           position_instructions: position.instructions ?? "",
           communication: {
-            inbox: inbox.map(({ sequence, author, text }) => ({ sequence, author, text })),
+            inbox: inbox.map(({ sequence, author, text, conversation }) => ({
+              sequence,
+              author,
+              text,
+              conversation
+            })),
+            verified_artifacts: evidence,
             permitted_recipients: grant.recipient_assignment_ids
           }
         }),
@@ -307,7 +314,7 @@ export class WorkDagCoordinator {
       number: 1,
       work_id: child.id,
       started_at: new Date().toISOString(),
-      source_artifact_ids: []
+      source_artifact_ids: [...new Set(evidence.map((file) => file.artifact_id))]
     });
     node.status = "running";
     node.blocked_reason = "EXECUTOR_QUEUE";
