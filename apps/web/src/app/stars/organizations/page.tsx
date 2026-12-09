@@ -2,7 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import type { AutonomyLevel, StarsOrganization, StarsOrganizationInput } from "@cosmora/contracts";
+import type {
+  AutonomyLevel,
+  ManagementProposal,
+  ManagementProposalInput,
+  StarsOrganization,
+  StarsOrganizationInput
+} from "@cosmora/contracts";
+import { ManagementPanel } from "./management-panel";
 import { OrganizationEditor, type AssignmentView } from "./organization-editor";
 import { newId } from "./organization-layout";
 import styles from "./organization.module.css";
@@ -41,6 +48,10 @@ const same = (a: StarsOrganizationInput, b: StarsOrganizationInput) =>
 export default function OrganizationsPage() {
   const [directory, setDirectory] = useState<Directory>({ items: [], next_cursor: null });
   const [record, setRecord] = useState<RecordView | null>(null);
+  const [management, setManagement] = useState<{
+    input: ManagementProposalInput;
+    proposal: ManagementProposal;
+  } | null>(null);
   const [draft, setDraft] = useState<StarsOrganizationInput | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(true);
@@ -53,11 +64,13 @@ export default function OrganizationsPage() {
   const dirty = Boolean(record && draft && !same(record.configuration, draft));
 
   const open = (next: RecordView) => {
+    setManagement(null);
     setRecord(next);
     setDraft(structuredClone(next.configuration));
     setMustRefresh(false);
   };
   const clear = () => {
+    setManagement(null);
     setRecord(null);
     setDraft(null);
     setMustRefresh(false);
@@ -221,6 +234,91 @@ export default function OrganizationsPage() {
       }
     );
   };
+  const previewManagement = (input: ManagementProposalInput) => {
+    if (!record || dirty || mustRefresh) return;
+    const id = record.team_scope;
+    const expected = record.version;
+    setManagement(null);
+    void run(
+      async (signal) => {
+        const proposal = await request<ManagementProposal>(
+          endpoint + "/" + encodeURIComponent(id) + "/management/preview",
+          signal,
+          "POST",
+          { expected_version: expected, input }
+        );
+        if (signal.aborted) return;
+        if (
+          proposal.team_scope !== id ||
+          proposal.base_version !== expected ||
+          proposal.execution_enabled !== false ||
+          proposal.requires_owner_confirmation !== true
+        )
+          throw Error("PROPOSAL_MISMATCH");
+        setManagement({ input, proposal });
+      },
+      (error) => {
+        if (error instanceof RequestError && error.status === 409) setMustRefresh(true);
+        setIssue("Предложение не получено. Проверьте структуру и актуальность версии.");
+      }
+    );
+  };
+  const applyManagement = () => {
+    if (
+      !record ||
+      !management ||
+      dirty ||
+      mustRefresh ||
+      management.proposal.team_scope !== record.team_scope ||
+      management.proposal.base_version !== record.version
+    )
+      return;
+    const id = record.team_scope;
+    const expected = record.version;
+    void run(
+      async (signal) => {
+        const next = await request<RecordView>(
+          endpoint + "/" + encodeURIComponent(id) + "/management/apply",
+          signal,
+          "POST",
+          {
+            expected_version: expected,
+            input: management.input,
+            proposal_id: management.proposal.proposal_id,
+            confirm: true
+          }
+        );
+        if (signal.aborted) return;
+        if (
+          next.team_scope !== id ||
+          next.version !== expected + 1 ||
+          next.execution_enabled !== false ||
+          next.management_receipt?.proposal_id !== management.proposal.proposal_id
+        )
+          throw Error("PROPOSAL_MISMATCH");
+        open(next);
+        setDirectory((current) => ({
+          ...current,
+          items: current.items.map((item) =>
+            item.team_scope === id
+              ? {
+                  ...item,
+                  version: next.version,
+                  name: next.configuration.name,
+                  changed_at: next.changed_at
+                }
+              : item
+          )
+        }));
+        setReceipt("Предложение согласовано. Версия " + next.version + ".");
+      },
+      () => {
+        setManagement(null);
+        setMustRefresh(true);
+        setIssue("Применение не подтверждено. Загрузите серверную версию перед повтором.");
+      }
+    );
+  };
   return (
     <main className={styles.page} aria-label="Organization Canvas">
       <header className={styles.header}>
@@ -372,6 +470,20 @@ export default function OrganizationsPage() {
               </p>
             </fieldset>
           </section>
+          <ManagementPanel
+            key={record.team_scope + ":" + record.version}
+            configuration={record.configuration}
+            proposal={
+              management?.proposal.team_scope === record.team_scope &&
+              management.proposal.base_version === record.version
+                ? management.proposal
+                : null
+            }
+            disabled={busy || dirty || mustRefresh}
+            onPreview={previewManagement}
+            onDiscard={() => setManagement(null)}
+            onApply={applyManagement}
+          />
           <OrganizationEditor
             key={record.team_scope}
             draft={draft}

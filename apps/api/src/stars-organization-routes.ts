@@ -1,5 +1,7 @@
 import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
 import {
+  ManagementProposalInputSchema,
+  type ManagementProposalInput,
   StarsOrganizationInputSchema,
   STARS_ORGANIZATION_PREFIX,
   type IdentityContext,
@@ -8,6 +10,7 @@ import {
 } from "@cosmora/contracts";
 import {
   organizationAssignments,
+  proposeOrganizationManagement,
   StarsOrganizationValidationError,
   validateOrganizationRevision
 } from "@cosmora/core";
@@ -30,6 +33,20 @@ const update = Type.Object(
   { expected_version: Version, configuration: StarsOrganizationInputSchema },
   { additionalProperties: false }
 );
+const managementRequest = {
+  expected_version: Version,
+  input: ManagementProposalInputSchema
+};
+const previewManagement = Type.Object(managementRequest, { additionalProperties: false });
+const applyManagement = Type.Object(
+  {
+    ...managementRequest,
+    proposal_id: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+    confirm: Type.Literal(true)
+  },
+  { additionalProperties: false }
+);
+type ManagementRequest = { expected_version: number; input: ManagementProposalInput };
 const view = (record: StarsOrganization) => ({
   ...record,
   assignments: organizationAssignments(record.team_scope, record.configuration),
@@ -141,6 +158,50 @@ export function registerStarsOrganizationRoutes(
             identity.actor_id,
             request.body.expected_version,
             request.body.configuration
+          )
+        );
+      })
+  );
+
+  app.post<{ Params: { teamScope: string }; Body: ManagementRequest }>(
+    base + "/:teamScope/management/preview",
+    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, body: previewManagement } },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        const previous = store.organization(request.params.teamScope, identity.owner_id);
+        if (!previous) return reply.code(404).send({ error: "NOT_FOUND" });
+        if (previous.version !== request.body.expected_version)
+          return reply.code(409).send({ error: "STALE_VERSION" });
+        return proposeOrganizationManagement(previous, request.body.input);
+      })
+  );
+  app.post<{
+    Params: { teamScope: string };
+    Body: ManagementRequest & { proposal_id: string; confirm: true };
+  }>(
+    base + "/:teamScope/management/apply",
+    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, body: applyManagement } },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        const previous = store.organization(request.params.teamScope, identity.owner_id);
+        if (!previous) return reply.code(404).send({ error: "NOT_FOUND" });
+        if (previous.version !== request.body.expected_version)
+          return reply.code(409).send({ error: "STALE_VERSION" });
+        const proposal = proposeOrganizationManagement(previous, request.body.input);
+        if (proposal.proposal_id !== request.body.proposal_id)
+          return reply.code(409).send({ error: "PROPOSAL_MISMATCH" });
+        return view(
+          store.replaceOrganization(
+            previous.team_scope,
+            identity.owner_id,
+            identity.actor_id,
+            previous.version,
+            proposal.configuration,
+            {
+              proposal_id: proposal.proposal_id,
+              base_version: previous.version,
+              source: proposal.source
+            }
           )
         );
       })

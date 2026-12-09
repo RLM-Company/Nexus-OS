@@ -177,7 +177,8 @@ export class StarsOrgStore {
     ownerId: string,
     actorId: string,
     expectedVersion: number,
-    configuration: StarsOrganizationInput
+    configuration: StarsOrganizationInput,
+    receipt?: StarsOrganization["management_receipt"]
   ): StarsOrganization {
     return this.#organizationTransaction(ownerId, () => {
       const current = this.organization(teamScope, ownerId);
@@ -189,7 +190,8 @@ export class StarsOrgStore {
         ownerId,
         actorId,
         expectedVersion + 1,
-        configuration
+        configuration,
+        receipt
       );
     });
   }
@@ -199,7 +201,8 @@ export class StarsOrgStore {
     ownerId: string,
     actorId: string,
     version: number,
-    configuration: StarsOrganizationInput
+    configuration: StarsOrganizationInput,
+    receipt?: StarsOrganization["management_receipt"]
   ): StarsOrganization {
     const next: StarsOrganization = {
       kind: "organization_draft_v1",
@@ -207,7 +210,8 @@ export class StarsOrgStore {
       version,
       configuration,
       changed_by: actorId,
-      changed_at: new Date().toISOString()
+      changed_at: new Date().toISOString(),
+      ...(receipt ? { management_receipt: receipt } : {})
     };
     this.sqlite
       .prepare(
