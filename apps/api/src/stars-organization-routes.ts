@@ -1038,6 +1038,86 @@ export function registerStarsOrganizationRoutes(
         };
       })
   );
+  app.post<{
+    Params: { teamScope: string; planId: string };
+    Body: {
+      project_id: string; graph_id: string; expected_graph_version: number;
+      expected_plan_version: number; expected_organization_version: number;
+      reviewer_node_id: string; source_node_id: string; source_work_id: string;
+      artifact_refs: { id: string; sha256: string }[]; criteria: string;
+      confirm: true; acknowledge_cost: true; acknowledge_dependency_sharing: true;
+    };
+  }>(
+    base + "/:teamScope/task-plans/:planId/review-result",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({ teamScope: Scope, planId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }),
+        body: Type.Object({
+          project_id: Type.String({ minLength: 1, maxLength: 160 }),
+          graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+          expected_graph_version: Version, expected_plan_version: Version,
+          expected_organization_version: Version,
+          reviewer_node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+          source_node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+          source_work_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+          artifact_refs: Type.Array(Type.Object({
+            id: Type.String({ minLength: 1, maxLength: 160 }),
+            sha256: Type.String({ pattern: "^[a-f0-9]{64}$" })
+          }, { additionalProperties: false }), { minItems: 1, maxItems: 8 }),
+          criteria: Type.String({ minLength: 1, maxLength: 2000, pattern: "\\S" }),
+          confirm: Type.Literal(true), acknowledge_cost: Type.Literal(true),
+          acknowledge_dependency_sharing: Type.Literal(true)
+        }, { additionalProperties: false })
+      }
+    },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      const body = request.body;
+      return store.withOrganizationTaskPlan(request.params.teamScope, identity.owner_id,
+        request.params.planId, body.expected_organization_version, body.expected_plan_version,
+        (plan, org) => {
+          const work = dag.reviewOrganizationResult(body.project_id, identity.owner_id,
+            body.graph_id, body.expected_graph_version, body.reviewer_node_id,
+            { source_node_id: body.source_node_id, source_work_id: body.source_work_id,
+              artifact_refs: body.artifact_refs, criteria: body.criteria }, plan, org);
+          return { graph_id: body.graph_id, work_id: work.id, status: work.status };
+        });
+    })
+  );
+  app.get<{
+    Params: { teamScope: string; planId: string };
+    Querystring: { graph_id: string; reviewer_node_id: string; expected_plan_version: number; expected_organization_version: number };
+  }>(
+    base + "/:teamScope/task-plans/:planId/quality-result",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({ teamScope: Scope, planId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }),
+        querystring: Type.Object({
+          graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+          reviewer_node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+          expected_plan_version: Version, expected_organization_version: Version
+        }, { additionalProperties: false })
+      }
+    },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      const graph = dag.get(request.query.graph_id, identity.owner_id);
+      if (!graph?.organization_stage ||
+        graph.organization_stage.team_scope !== request.params.teamScope ||
+        graph.organization_stage.plan_id !== request.params.planId)
+        return reply.code(404).send({ error: "DAG_NOT_FOUND" });
+      return store.withOrganizationTaskPlan(request.params.teamScope, identity.owner_id,
+        request.params.planId, request.query.expected_organization_version, request.query.expected_plan_version,
+        (plan, org) => {
+          if (graph.organization_stage?.plan_version !== plan.version ||
+            graph.organization_stage.organization_version !== org.version)
+            return reply.code(409).send({ error: "ORGANIZATION_DISPATCH_REVOKED" });
+          return dag.organizationQualityResult(graph.id, identity.owner_id, request.query.reviewer_node_id);
+        });
+    })
+  );
   app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskUpdate }>(
     base + "/:teamScope/task-plans/:planId/report",
     {
