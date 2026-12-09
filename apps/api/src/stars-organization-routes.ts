@@ -6,7 +6,7 @@ import {
   type StarsOrganization,
   type StarsOrganizationInput
 } from "@cosmora/contracts";
-import { organizationAssignments, StarsOrganizationValidationError } from "@cosmora/core";
+import { organizationAssignments, StarsOrganizationValidationError, validateOrganizationRevision } from "@cosmora/core";
 import { StarsOrganizationStoreError, type StarsOrgStore } from "@cosmora/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
@@ -120,6 +120,11 @@ export function registerStarsOrganizationRoutes(
     (request, reply) =>
       ownerOnly(request, reply, (identity) => {
         organizationAssignments(request.params.teamScope, request.body.configuration);
+        const previous = store.organization(request.params.teamScope, identity.owner_id);
+        if (!previous) return reply.code(404).send({ error: "NOT_FOUND" });
+        if (previous.version !== request.body.expected_version)
+          return reply.code(409).send({ error: "STALE_VERSION" });
+        validateOrganizationRevision(previous.configuration, request.body.configuration);
         return view(
           store.replaceOrganization(
             request.params.teamScope,

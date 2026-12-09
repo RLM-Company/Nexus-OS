@@ -1,6 +1,6 @@
 import type { StarsOrganizationInput } from "@cosmora/contracts";
 import { describe, expect, it } from "vitest";
-import { organizationAssignments } from "../src/stars-organization.js";
+import { organizationAssignments, validateOrganizationRevision } from "../src/stars-organization.js";
 
 const scope = "org-draft-v1:fixture";
 const fixture = (): StarsOrganizationInput => ({
@@ -82,5 +82,53 @@ describe("organization draft assignments", () => {
     input.assignments[1]!.department_id = "hq";
     input.assignments[0]!.manager_assignment_id = "finance-a";
     expect(() => organizationAssignments(scope, input)).toThrow("INVALID_ORGANIZATION");
+  });
+});
+
+describe("agent lifecycle and profile revisions", () => {
+  it("pauses all assignments of a participant and only descendants of a paused manager", () => {
+    const input = fixture();
+    input.participants[1]!.status = "paused";
+    expect(organizationAssignments(scope, input).map((a) => a.available_for_future_execution))
+      .toEqual([true, false, false]);
+    input.participants[1]!.status = "active";
+    input.assignments[0]!.status = "paused";
+    expect(organizationAssignments(scope, input).map((a) => a.effective_autonomy_ceiling))
+      .toEqual(["A0", "A0", "A0"]);
+    input.assignments[0]!.status = "active";
+    input.assignments[1]!.status = "paused";
+    expect(organizationAssignments(scope, input).map((a) => a.available_for_future_execution))
+      .toEqual([true, false, true]);
+  });
+
+  it("keeps agent personality distinct from position instructions", () => {
+    const input = fixture();
+    input.participants[1]!.agent_profile = {
+      function: "Finance",
+      behavior: "Sceptical",
+      instructions: "Check totals",
+      lifetime: "permanent"
+    };
+    input.assignments[1]!.instructions = "Business A only";
+    input.assignments[2]!.instructions = "Business B only";
+    expect(organizationAssignments(scope, input)).toHaveLength(3);
+    input.participants[2]!.agent_profile = input.participants[1]!.agent_profile;
+    expect(() => organizationAssignments(scope, input)).toThrow("INVALID_ORGANIZATION");
+  });
+
+  it("prevents reusing a position identity for different data or reviving retired principals", () => {
+    const previous = fixture();
+    const next = structuredClone(previous);
+    next.assignments[1]!.participant_id = "human";
+    expect(() => validateOrganizationRevision(previous, next)).toThrow("INVALID_ORGANIZATION");
+    next.assignments[1]!.participant_id = "finance";
+    next.assignments[1]!.department_id = "b";
+    expect(() => validateOrganizationRevision(previous, next)).toThrow("INVALID_ORGANIZATION");
+    next.assignments[1]!.department_id = "a";
+    next.assignments[1]!.status = "retired";
+    expect(() => validateOrganizationRevision(previous, next)).not.toThrow();
+    expect(() => validateOrganizationRevision(next, previous)).toThrow("INVALID_ORGANIZATION");
+    next.assignments.splice(1, 1);
+    expect(() => validateOrganizationRevision(previous, next)).toThrow("INVALID_ORGANIZATION");
   });
 });
