@@ -133,6 +133,7 @@ export function registerPresentationDesignRoutes(
           aspect_ratio,
           quality,
           numbering,
+          ...(unchanged && previous?.plan ? { plan: previous.plan } : {}),
           slides: deck.slides.map((slide) => {
             const prior = previous?.slides.find((item) => item.slide_id === slide.id);
             return {

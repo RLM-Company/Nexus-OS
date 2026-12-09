@@ -15,6 +15,7 @@ import {
   PresentationStore,
   PresentationManifestStore,
   PresentationReferenceStore,
+  PresentationRenderStore,
   NotificationStore,
   OwnerSkillStore,
   SqliteIntelligenceGraphWorkspaceRepository,
@@ -199,6 +200,7 @@ try {
   const presentationStore = new PresentationStore(database.sqlite);
   const presentationManifestStore = new PresentationManifestStore(database.sqlite);
   const presentationReferenceStore = new PresentationReferenceStore(database.sqlite);
+  const presentationRenderStore = new PresentationRenderStore(database.sqlite);
   const notificationStore = new NotificationStore(database.sqlite);
   const adaptiveUIStore = new AdaptiveUIStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
@@ -404,6 +406,7 @@ try {
     presentationStore,
     presentationManifestStore,
     presentationReferenceStore,
+    presentationRenderStore,
     notificationStore,
     adaptiveUIStore,
     ownerSkillStore,

@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.head_ref == 'feature/presentations-v2-planner'
+    if: github.head_ref == 'feature/presentations-v2-render'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

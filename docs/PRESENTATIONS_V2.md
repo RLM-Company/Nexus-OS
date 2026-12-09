@@ -166,3 +166,19 @@ manual editing or future batching. A proposal does not change the stored plan.
 Changing content/design invalidates existing plans through the source/design routes.
 The existing editor still determines the slide count. UI and generation binding
 follow; no claim of automatic final slide layout or text fidelity in rendered images.
+
+## P06 — image render candidates
+
+The render API derives an idempotent request from the saved plan, design, slide,
+native provider settings and reference hashes, verifies the media job fingerprint
+before accepting a candidate, and stores the original verified media bytes.
+No arbitrary URL or client-supplied image can be selected as a generated result.
+Each dispatch requires explicit paid consent and acknowledgment of the provider's
+native ratio; long design fields are visibly excerpted and require acknowledgment.
+At most two reference images per request. Existing MediaService controls quotas,
+emergency stop, account usage and serialization. Current provider sizes are 3:2
+or 2:3, not native 16:9. Selected render adoption is manual; visual Critic and
+export fit/crop are subsequent work. The original source plan is not evidence that
+the model rendered its text correctly. Candidate receipts remain in the Media
+gallery; duplicate byte storage and orphan candidates after a failed save are
+bounded by existing quotas, with cleanup still pending.
