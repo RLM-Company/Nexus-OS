@@ -1,0 +1,398 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type {
+  OrganizationTaskPlanInput,
+  OrganizationTaskPlanPage,
+  OrganizationTaskPlanView,
+  OrganizationTaskUpdate,
+  StarsOrganization
+} from "@cosmora/contracts";
+import type { AssignmentView } from "./organization-editor";
+import { newId } from "./organization-layout";
+import styles from "./organization.module.css";
+
+type View = StarsOrganization & { assignments: AssignmentView[] };
+type Node = OrganizationTaskPlanInput["nodes"][number];
+const statuses = {
+  ready_for_review: "Можно принять отчёт",
+  blocked: "Заблокировано",
+  owner_accepted: "Принято владельцем",
+  cancelled: "Отменено"
+};
+class TaskRequestError extends Error {
+  constructor(readonly status: number) {
+    super("TASK_REQUEST_FAILED");
+  }
+}
+async function request<T>(url: string, signal: AbortSignal, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    cache: "no-store",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    ...(body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body)
+        })
+  });
+  if (!res.ok) throw new TaskRequestError(res.status);
+  return res.json() as Promise<T>;
+}
+export function OrganizationTasks({
+  organization,
+  disabled,
+  onAccessLost
+}: {
+  organization: View;
+  disabled: boolean;
+  onAccessLost: () => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [nodes, setNodes] = useState<Node[]>([]);
+  const [plans, setPlans] = useState<OrganizationTaskPlanPage>({ items: [], next_cursor: null });
+  const [pending, setPending] = useState<OrganizationTaskPlanInput | null>(null);
+  const [selection, setSelection] = useState<{
+    plan: string;
+    node: string;
+    action: OrganizationTaskUpdate["action"];
+  } | null>(null);
+  const [report, setReport] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [issue, setIssue] = useState("");
+  const [refreshRequired, setRefreshRequired] = useState(false);
+  const controller = useRef<AbortController | null>(null);
+  const locked = useRef(false);
+  const endpoint =
+    "/api/v1/stars/organizations/" + encodeURIComponent(organization.team_scope) + "/task-plans";
+  const active = organization.configuration.assignments.filter((a) =>
+    organization.assignments.some(
+      (v) => v.assignment_id === a.id && v.available_for_future_execution
+    )
+  );
+  useEffect(() => {
+    const c = new AbortController();
+    controller.current = c;
+    return () => c.abort();
+  }, []);
+  const run = async (
+    action: (signal: AbortSignal) => Promise<void>,
+    failure: (error: unknown) => void
+  ) => {
+    const signal = controller.current?.signal;
+    if (!signal || signal.aborted || locked.current) return;
+    locked.current = true;
+    setBusy(true);
+    setIssue("");
+    try {
+      await action(signal);
+    } catch (error) {
+      if (!signal.aborted) {
+        if (error instanceof TaskRequestError && [401, 403, 404, 410, 423].includes(error.status))
+          onAccessLost();
+        else failure(error);
+      }
+    } finally {
+      if (!signal.aborted) {
+        locked.current = false;
+        setBusy(false);
+      }
+    }
+  };
+  const load = (after?: string) =>
+    void run(
+      async (signal) => {
+        const page = await request<OrganizationTaskPlanPage>(
+          endpoint + (after ? "?after=" + encodeURIComponent(after) : ""),
+          signal
+        );
+        if (signal.aborted) return;
+        if (
+          page.items.some(
+            (p) => p.team_scope !== organization.team_scope || p.execution_enabled !== false
+          )
+        )
+          throw Error("SCOPE_MISMATCH");
+        setPlans((previous) => ({
+          items: after
+            ? [
+                ...previous.items,
+                ...page.items.filter((p) => !previous.items.some((q) => q.id === p.id))
+              ]
+            : page.items,
+          next_cursor: page.next_cursor
+        }));
+        if (!after) {
+          setRefreshRequired(false);
+          setSelection(null);
+        }
+      },
+      () => setIssue("Не удалось загрузить планы.")
+    );
+  const putPlan = (plan: OrganizationTaskPlanView) => {
+    if (plan.team_scope !== organization.team_scope || plan.execution_enabled !== false)
+      throw Error("SCOPE_MISMATCH");
+    setPlans((previous) => ({
+      ...previous,
+      items: [plan, ...previous.items.filter((p) => p.id !== plan.id)]
+    }));
+  };
+  const create = () => {
+    if (
+      disabled ||
+      (!pending &&
+        (!title.trim() ||
+          !nodes.length ||
+          nodes.some((n) => !n.title.trim() || !n.goal.trim() || !n.assignment_id)))
+    )
+      return;
+    const input = pending ?? {
+      client_request_id: newId(),
+      expected_version: organization.version,
+      title,
+      nodes
+    };
+    void run(
+      async (signal) => {
+        setPending(input);
+        const plan = await request<OrganizationTaskPlanView>(endpoint, signal, input);
+        if (signal.aborted) return;
+        if (plan.input.client_request_id !== input.client_request_id)
+          throw Error("RECEIPT_MISMATCH");
+        putPlan(plan);
+        setPending(null);
+        setTitle("");
+        setNodes([]);
+      },
+      (error) => {
+        if (error instanceof TaskRequestError && [400, 422].includes(error.status)) {
+          setPending(null);
+          setIssue("Проверьте задачи, должности и зависимости.");
+        } else
+          setIssue(
+            "Сохранение не подтверждено. Повторите тот же запрос; при новой версии обновите организацию."
+          );
+      }
+    );
+  };
+  const update = () => {
+    const plan = plans.items.find((p) => p.id === selection?.plan);
+    if (!plan || !selection || !report.trim() || disabled || refreshRequired) return;
+    const body: OrganizationTaskUpdate = {
+      expected_plan_version: plan.version,
+      expected_organization_version: organization.version,
+      node_id: selection.node,
+      action: selection.action,
+      report
+    };
+    void run(
+      async (signal) => {
+        const next = await request<OrganizationTaskPlanView>(
+          endpoint + "/" + encodeURIComponent(plan.id) + "/report",
+          signal,
+          body
+        );
+        if (signal.aborted) return;
+        if (next.id !== plan.id || next.version !== plan.version + 1)
+          throw Error("RECEIPT_MISMATCH");
+        putPlan(next);
+        setSelection(null);
+        setReport("");
+      },
+      () => {
+        setRefreshRequired(true);
+        setIssue("Решение не подтверждено. Загрузите планы перед повтором.");
+      }
+    );
+  };
+  return (
+    <section className={styles.panel} aria-label="Поручения организации">
+      <h2>Поручения и зависимости</h2>
+      <p className={styles.muted}>
+        Планирование и ручная приёмка отчётов. Автоматический запуск Work DAG и доставка задач
+        агентам ещё не подключены.
+      </p>
+      <fieldset className={styles.form} disabled={disabled || busy}>
+        <label>
+          Название плана
+          <input
+            maxLength={160}
+            value={title}
+            disabled={Boolean(pending)}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </label>
+        {nodes.map((node, index) => (
+          <fieldset className={styles.form} key={node.id} disabled={Boolean(pending)}>
+            <legend>Задача {index + 1}</legend>
+            <label>
+              Название задачи
+              <input
+                maxLength={160}
+                value={node.title}
+                onChange={(e) =>
+                  setNodes((all) =>
+                    all.map((n) => (n.id === node.id ? { ...n, title: e.target.value } : n))
+                  )
+                }
+              />
+            </label>
+            <label>
+              Цель задачи
+              <textarea
+                maxLength={4000}
+                value={node.goal}
+                onChange={(e) =>
+                  setNodes((all) =>
+                    all.map((n) => (n.id === node.id ? { ...n, goal: e.target.value } : n))
+                  )
+                }
+              />
+            </label>
+            <label>
+              Должность исполнителя
+              <select
+                value={node.assignment_id}
+                onChange={(e) =>
+                  setNodes((all) =>
+                    all.map((n) => (n.id === node.id ? { ...n, assignment_id: e.target.value } : n))
+                  )
+                }
+              >
+                {active.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.title} ·{" "}
+                    {
+                      organization.configuration.departments.find((d) => d.id === a.department_id)
+                        ?.name
+                    }
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p>Зависимости от предыдущих задач</p>
+            {nodes.slice(0, index).map((other) => (
+              <label key={other.id}>
+                <span>
+                  <input
+                    type="checkbox"
+                    checked={node.depends_on.includes(other.id)}
+                    onChange={(e) =>
+                      setNodes((all) =>
+                        all.map((n) =>
+                          n.id === node.id
+                            ? {
+                                ...n,
+                                depends_on: e.target.checked
+                                  ? [...n.depends_on, other.id]
+                                  : n.depends_on.filter((id) => id !== other.id)
+                              }
+                            : n
+                        )
+                      )
+                    }
+                  />
+                  {other.title || other.id}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        ))}
+        <button
+          type="button"
+          disabled={Boolean(pending) || !active.length || nodes.length >= 32}
+          onClick={() =>
+            setNodes((all) => [
+              ...all,
+              { id: newId(), title: "", goal: "", assignment_id: active[0]!.id, depends_on: [] }
+            ])
+          }
+        >
+          Добавить задачу
+        </button>
+        <button
+          type="button"
+          disabled={!pending && (!nodes.length || !title.trim())}
+          onClick={create}
+        >
+          {pending ? "Повторить сохранение плана" : "Сохранить план поручений"}
+        </button>
+      </fieldset>
+      {issue && <p className={styles.notice}>{issue}</p>}
+      <button type="button" disabled={busy} onClick={() => load()}>
+        Загрузить планы поручений
+      </button>
+      {plans.items.map((plan) => (
+        <section key={plan.id} className={styles.panel}>
+          <h3>{plan.input.title}</h3>
+          <p className={styles.muted}>Версия плана {plan.version} · исполнение выключено</p>
+          {plan.nodes.map((node) => (
+            <div key={node.node_id}>
+              <strong>
+                {plan.input.nodes.find((n) => n.id === node.node_id)?.title} ·{" "}
+                {statuses[node.status]}
+              </strong>
+              <p>
+                {node.reason === "DEPENDENCIES"
+                  ? "Ожидает приёмки зависимостей."
+                  : node.reason === "ASSIGNMENT_UNAVAILABLE"
+                    ? "Должность недоступна."
+                    : ""}
+              </p>
+              {plan.reports
+                .filter((r) => r.node_id === node.node_id)
+                .map((r) => (
+                  <p key={r.node_id}>{r.report}</p>
+                ))}
+              {node.status === "ready_for_review" && (
+                <button
+                  type="button"
+                  disabled={disabled || busy || refreshRequired}
+                  onClick={() => {
+                    setSelection({ plan: plan.id, node: node.node_id, action: "accept_report" });
+                    setReport("");
+                  }}
+                >
+                  Принять ручной отчёт
+                </button>
+              )}
+              {["ready_for_review", "blocked"].includes(node.status) && (
+                <button
+                  type="button"
+                  disabled={disabled || busy || refreshRequired}
+                  onClick={() => {
+                    setSelection({ plan: plan.id, node: node.node_id, action: "cancel" });
+                    setReport("");
+                  }}
+                >
+                  Отменить задачу
+                </button>
+              )}
+            </div>
+          ))}
+          {selection?.plan === plan.id && (
+            <fieldset className={styles.form} disabled={disabled || busy || refreshRequired}>
+              <label>
+                Отчёт или причина отмены
+                <textarea
+                  maxLength={4000}
+                  value={report}
+                  onChange={(e) => setReport(e.target.value)}
+                />
+              </label>
+              <button type="button" disabled={!report.trim()} onClick={update}>
+                Подтвердить решение владельца
+              </button>
+            </fieldset>
+          )}
+        </section>
+      ))}
+      {plans.next_cursor && (
+        <button type="button" disabled={busy} onClick={() => load(plans.next_cursor!)}>
+          Ещё планы
+        </button>
+      )}
+    </section>
+  );
+}

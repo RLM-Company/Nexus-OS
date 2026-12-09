@@ -1,3 +1,14 @@
+import {
+  OrganizationTaskPlanInputSchema,
+  OrganizationTaskUpdateSchema,
+  type OrganizationTaskPlanInput,
+  type OrganizationTaskUpdate
+} from "@cosmora/contracts";
+import {
+  organizationTaskPlanView,
+  validateOrganizationTaskPlan,
+  validateOrganizationTaskUpdate
+} from "@cosmora/core";
 import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
 import {
   ManagementProposalInputSchema,
@@ -247,5 +258,78 @@ export function registerStarsOrganizationRoutes(
           resolveOrganizationRecipients
         )
       )
+  );
+
+  app.get<{ Params: { teamScope: string }; Querystring: { after?: string } }>(
+    base + "/:teamScope/task-plans",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        querystring: Type.Object(
+          { after: Type.Optional(Type.String({ pattern: "^[a-f0-9-]{36}$" })) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        const current = store.organization(request.params.teamScope, identity.owner_id);
+        if (!current) return reply.code(404).send({ error: "NOT_FOUND" });
+        const page = store.organizationTaskPlans(
+          current.team_scope,
+          identity.owner_id,
+          request.query.after
+        );
+        return {
+          items: page.items.map((plan) => organizationTaskPlanView(plan, current)),
+          next_cursor: page.next_cursor
+        };
+      })
+  );
+  app.post<{ Params: { teamScope: string }; Body: OrganizationTaskPlanInput }>(
+    base + "/:teamScope/task-plans",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: OrganizationTaskPlanInputSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        const plan = store.createOrganizationTaskPlan(
+          request.params.teamScope,
+          identity.owner_id,
+          identity.actor_id,
+          request.body,
+          validateOrganizationTaskPlan
+        );
+        const current = store.organization(request.params.teamScope, identity.owner_id)!;
+        return organizationTaskPlanView(plan, current);
+      })
+  );
+  app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskUpdate }>(
+    base + "/:teamScope/task-plans/:planId/report",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: OrganizationTaskUpdateSchema
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        const plan = store.updateOrganizationTaskPlan(
+          request.params.teamScope,
+          identity.owner_id,
+          identity.actor_id,
+          request.params.planId,
+          request.body,
+          validateOrganizationTaskUpdate
+        );
+        const current = store.organization(request.params.teamScope, identity.owner_id)!;
+        return organizationTaskPlanView(plan, current);
+      })
   );
 }
