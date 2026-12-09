@@ -99,5 +99,7 @@ it("project exclusions reach the next run's context resolution", async () => {
   expect(without.items.some((x) => x.text.includes("19 700"))).toBe(true);
   expect(withExclusion.items.some((x) => x.text.includes("19 700"))).toBe(false);
   expect(withExclusion.items.some((x) => x.text.includes("18 000"))).toBe(true);
+  const asyncRecall = await memory.resolveAsync({ kind: "project", id }, owner, "19 700", excluded);
+  expect(asyncRecall.items.some((x) => x.text.includes("19 700"))).toBe(false);
   db.close();
 });
