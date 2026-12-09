@@ -216,20 +216,36 @@ export function registerStarsOrganizationRoutes(
       validatorCompiler: TypeBoxValidatorCompiler,
       schema: {
         params,
-        querystring: Type.Object({ before: Type.Optional(Type.String({ pattern: "^[1-9][0-9]{0,14}$" })) }, { additionalProperties: false })
+        querystring: Type.Object(
+          { before: Type.Optional(Type.String({ pattern: "^[1-9][0-9]{0,14}$" })) },
+          { additionalProperties: false }
+        )
       }
     },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.organizationMessages(request.params.teamScope, identity.owner_id,
-        request.query.before === undefined ? undefined : Number(request.query.before))
-    )
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.organizationMessages(
+          request.params.teamScope,
+          identity.owner_id,
+          request.query.before === undefined ? undefined : Number(request.query.before)
+        )
+      )
   );
   app.post<{ Params: { teamScope: string }; Body: OrganizationMessageInput }>(
     base + "/:teamScope/messages",
-    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, body: OrganizationMessageInputSchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.recordOrganizationMessage(request.params.teamScope, identity.owner_id, identity.actor_id,
-        request.body, resolveOrganizationRecipients)
-    )
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: OrganizationMessageInputSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.recordOrganizationMessage(
+          request.params.teamScope,
+          identity.owner_id,
+          identity.actor_id,
+          request.body,
+          resolveOrganizationRecipients
+        )
+      )
   );
 }

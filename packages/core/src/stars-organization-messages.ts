@@ -1,4 +1,8 @@
-import type { OrganizationMessageInput, OrganizationMessageRecipient, StarsOrganization } from "@cosmora/contracts";
+import type {
+  OrganizationMessageInput,
+  OrganizationMessageRecipient,
+  StarsOrganization
+} from "@cosmora/contracts";
 import { organizationAssignments, StarsOrganizationValidationError } from "./stars-organization.js";
 
 /** Resolve the exact owner-addressed audience from the versioned roster.
@@ -7,11 +11,16 @@ export function resolveOrganizationRecipients(
   organization: StarsOrganization,
   input: OrganizationMessageInput
 ): OrganizationMessageRecipient[] {
-  const fail = (): never => { throw new StarsOrganizationValidationError(); };
+  const fail = (): never => {
+    throw new StarsOrganizationValidationError();
+  };
   if (!input.text.trim() || organization.version !== input.expected_version) return fail();
   const config = organization.configuration;
-  const active = new Set(organizationAssignments(organization.team_scope, config)
-    .filter((a) => a.available_for_future_execution).map((a) => a.assignment_id));
+  const active = new Set(
+    organizationAssignments(organization.team_scope, config)
+      .filter((a) => a.available_for_future_execution)
+      .map((a) => a.assignment_id)
+  );
   const assignments = new Map(config.assignments.map((a) => [a.id, a]));
   const participants = new Map(config.participants.map((p) => [p.id, p]));
   const target = input.target;
@@ -26,7 +35,9 @@ export function resolveOrganizationRecipients(
       break;
     case "department":
       if (!config.departments.some((d) => d.id === target.department_id)) return fail();
-      ids = config.assignments.filter((a) => a.department_id === target.department_id && active.has(a.id)).map((a) => a.id);
+      ids = config.assignments
+        .filter((a) => a.department_id === target.department_id && active.has(a.id))
+        .map((a) => a.id);
       break;
     case "broadcast":
       ids = config.assignments.filter((a) => active.has(a.id)).map((a) => a.id);
@@ -44,6 +55,12 @@ export function resolveOrganizationRecipients(
     if (!assignment || !active.has(id)) return fail();
     const person = participants.get(assignment.participant_id);
     if (!person) return fail();
-    return { assignment_id: id, participant_id: person.id, department_id: assignment.department_id, title: assignment.title, name: person.name };
+    return {
+      assignment_id: id,
+      participant_id: person.id,
+      department_id: assignment.department_id,
+      title: assignment.title,
+      name: person.name
+    };
   });
 }
