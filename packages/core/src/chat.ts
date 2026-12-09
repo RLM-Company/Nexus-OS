@@ -1,3 +1,4 @@
+import { ADAPTIVE_UI_INSTRUCTION } from "./adaptive-ui-instruction.js";
 import type {
   ChatSkillSnapshot,
   ContextMemoryBundle,
@@ -72,6 +73,7 @@ export interface ChatRunContext {
   memoryNotes?: string;
   /** Сохранённые настройки владельца: имя, род обращения, род ассистента. */
   identityPrompt?: string;
+  adaptiveUI?: boolean;
   projectContext?: ProjectContextItem[];
   recalledMemory?: ContextMemoryBundle | undefined;
   skills?: ChatSkillSnapshot[];
@@ -196,6 +198,7 @@ export class ChatService {
               .join("\n")
           ) +
           (context.identityPrompt ? `\n${context.identityPrompt}` : "") +
+          (context.adaptiveUI ? ADAPTIVE_UI_INSTRUCTION : "") +
           (context.includeMessageTimes
             ? MESSAGE_TIME_RULE + messageTimeContext(sourceMessages) + SCHEDULE_PROPOSAL_RULE
             : "") +

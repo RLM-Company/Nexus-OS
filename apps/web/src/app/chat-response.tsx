@@ -17,6 +17,7 @@ import { LoadingDots } from "./ui/feedback";
 import styles from "./chat-code.module.css";
 import { CodeText } from "./ui/code-text";
 import { FormaWorkbench } from "./forma/forma-workbench";
+import { AdaptiveProposal, AdaptiveProposalContext } from "./adaptive-ui/proposal";
 import { ChatScheduleProposal, ScheduleChatContext } from "./chat-schedule-proposal";
 import { liveResponseLabel, type LiveResponseStatus } from "./chat-live-state";
 
@@ -103,6 +104,7 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
   const removed = diff
     ? lines.filter((line) => line.startsWith("-") && !line.startsWith("---")).length
     : 0;
+  if (language === "language-kosmora-ui") return <AdaptiveProposal raw={content} />;
   if (language === "language-kosmora-schedule") return <ChatScheduleProposal raw={content} />;
   if (["forma", "formapipe"].includes(name.toLowerCase()) && ready)
     return <FormaWorkbench initialSource={content} />;
@@ -273,7 +275,9 @@ export function ChatResponse({
       <ScheduleChatContext.Provider
         value={{ ready: complete && !streaming, chatId: scheduleChatId }}
       >
-        <ResponseMarkdown content={content} />
+        <AdaptiveProposalContext.Provider value={complete && !streaming}>
+          <ResponseMarkdown content={content} />
+        </AdaptiveProposalContext.Provider>
       </ScheduleChatContext.Provider>
       {complete && (
         <div className="response-actions">

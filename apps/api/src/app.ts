@@ -240,6 +240,7 @@ import { registerChatHistorySearchRoutes } from "./chat-history-search-routes.js
 import { registerPresentationWorkRoutes } from "./presentation-work-routes.js";
 import { registerPresentationRoutes } from "./presentation-routes.js";
 import { registerNotificationRoutes } from "./notification-routes.js";
+import { registerAdaptiveUIRoutes, type AdaptiveUIStore } from "./adaptive-ui-routes.js";
 import { registerScheduledDispatchRoutes } from "./scheduled-dispatch-routes.js";
 import { registerProjectCorrectionRuleRoutes } from "./project-correction-rule-routes.js";
 import { registerOwnerSkillRoutes } from "./owner-skill-routes.js";
@@ -300,6 +301,7 @@ export interface AppDependencies {
   researchCoordinatorCreated?: (coordinator: ResearchCoordinator) => void;
   accountModel?: { provider: string; model: string; capabilities: Record<string, boolean> };
   database: DatabaseHealth;
+  adaptiveUIStore?: AdaptiveUIStore;
   scheduledDispatchStore?: ScheduledDispatchStore;
   automationStore?: AutomationStore;
   projectCorrectionRuleStore?: ProjectCorrectionRuleStore;
@@ -1064,6 +1066,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       projects: dependencies.projectStore,
       identityFor
     });
+  if (dependencies.adaptiveUIStore)
+    registerAdaptiveUIRoutes(app, dependencies.adaptiveUIStore, identityFor);
   if (dependencies.notificationStore)
     registerNotificationRoutes(app, dependencies.notificationStore, identityFor);
   if (dependencies.ownerSkillStore)
@@ -3904,6 +3908,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         try {
           const baseRequest = manager.buildRequest({
             includeMessageTimes: true,
+            adaptiveUI: true,
             projectId: run.project_id,
             runId: run.id,
             materials: store.getMaterialsForRun(run.id, ownerId),

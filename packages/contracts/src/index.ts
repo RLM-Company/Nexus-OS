@@ -84,3 +84,7 @@ export * from "./studio-storyboard.js";
 export * from "./business-scenarios.js";
 
 export * from "./research-claim-kind.js";
+
+export * from "./adaptive-ui.js";
+
+export * from "./mini-app.js";

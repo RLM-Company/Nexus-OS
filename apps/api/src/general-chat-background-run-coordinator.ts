@@ -280,6 +280,7 @@ export class GeneralChatBackgroundRunCoordinator {
       let searchSources = "";
       let modelRequest = this.#chat.buildRequest({
         includeMessageTimes: true,
+        adaptiveUI: true,
         chatId: queued.chat_id,
         runId: queued.run_id,
         messages: await applyKosmoraActions(

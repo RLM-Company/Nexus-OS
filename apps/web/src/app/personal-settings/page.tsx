@@ -7,6 +7,7 @@ import PrivacyPanel from "./privacy-panel";
 import { Switch, SystemMessage } from "../ui/kosmora-controls";
 import { ModelPicker } from "../ui/model-picker";
 import { InterfaceSettings } from "./interface-settings";
+import { AdaptiveSettingsPanel } from "../adaptive-ui/settings";
 import { ScheduledDispatches } from "./scheduled-dispatches";
 import { AutomationSettings } from "./automation-settings";
 import { LocalVaultSettings } from "./local-vault-settings";
@@ -365,6 +366,7 @@ export default function PersonalSettings() {
             <UsageActivity rows={usage?.rows ?? []} />
           </section>
           <InterfaceSettings />
+          <AdaptiveSettingsPanel />
           <ScheduledDispatches />
           <AutomationSettings />
           <LocalVaultSettings />

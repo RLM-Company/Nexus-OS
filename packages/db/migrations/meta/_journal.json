@@ -631,6 +631,13 @@
       "when": 1796649600003,
       "tag": "0093_registration_display_name",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "6",
+      "when": 1796649600004,
+      "tag": "0094_adaptive_ui",
+      "breakpoints": true
     }
   ]
 }
