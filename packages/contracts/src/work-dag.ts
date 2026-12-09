@@ -1,7 +1,7 @@
 import { Type, type Static } from "typebox";
 import type { AutonomyLevel } from "./policy.js";
 import type { WorkArtifactVersion } from "./work-runtime.js";
-import type { ManagerWork, StarsInputGrant } from "./manager-work.js";
+import type { ManagerWork, StarsInputGrant, OrganizationReassignment } from "./manager-work.js";
 import { isWorkDeadline, isWorkPriority } from "@cosmora/contracts/work-schedule";
 export const WorkDagNodeInputSchema = Type.Object(
   {
@@ -99,6 +99,7 @@ export interface WorkDagAttempt {
   started_at: string;
   source_artifact_ids: string[];
   repair?: { rejected_attempt: number; reason: string };
+  organization_reassignment?: OrganizationReassignment;
 }
 export type OrganizationReplyWait = {
   request_sequence: number;
