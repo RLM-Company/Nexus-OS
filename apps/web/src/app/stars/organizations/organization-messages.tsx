@@ -186,8 +186,9 @@ export function OrganizationMessages({
     <section className={styles.panel} aria-label="Сообщения организации">
       <h2>Коммуникация</h2>
       <p className={styles.muted}>
-        Сообщения владельца записываются в журнал с точными адресатами. Доставка исполнителям и
-        ответы агентов ещё не подключены.
+        Сообщения владельца и проверенные сообщения исполнителей записываются в журнал. При запуске
+        поручения через API можно явно выбрать входящие сообщения и разрешённых адресатов. Новое
+        сообщение не запускает исполнение автоматически.
       </p>
       <fieldset className={styles.form} disabled={disabled || busy}>
         <label>
@@ -278,11 +279,17 @@ export function OrganizationMessages({
       <ol aria-label="Журнал сообщений организации">
         {history.items.map((m) => (
           <li key={m.sequence}>
-            <strong>Владелец · {labels[m.target.kind]}</strong>
+            <strong>
+              {m.author.kind === "owner"
+                ? "Владелец"
+                : "Агент · " + (title(m.author.assignment_id) || m.author.assignment_id)}
+              {" · "}
+              {labels[m.target.kind]}
+            </strong>
             <p>{m.text}</p>
             <small>
               Адресаты: {m.recipients.map((r) => r.name + " · " + r.title).join(", ")} · Версия{" "}
-              {m.organization_version} · Записано, не доставлено
+              {m.organization_version} · Записано в журнал
             </small>
           </li>
         ))}
