@@ -1574,6 +1574,48 @@ export class StarsOrgStore {
 
   /** One finite cycle, using the existing evaluation receipt and Work DAG.
    * Each transition, including admission and plan arming, commits atomically. */
+  recoverOrganizationAutomation(): { initiatives: number; rounds: number; cycles: number } {
+    const counts = { initiatives: 0, rounds: 0, cycles: 0 };
+    // Startup-only, before scheduling or queued Work execution. Keep future
+    // scheduled grants and all completed receipts; revoke interrupted occurrences.
+    return automationTransaction(this.sqlite, () => {
+      const rules = this.sqlite.prepare(
+        `SELECT id,owner_id,team_scope FROM stars_proactive_rules r
+         WHERE ((status='pending_review' AND json_type(state_json,'$.input.automatic_evaluation')='object')
+         OR (status='completed' AND json_extract(state_json,'$.autonomous_cycle.phase') IN ('awaiting_manager','reviewing','executing')))
+         AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle f WHERE f.owner_id=r.owner_id AND f.state<>'active')
+         AND NOT EXISTS(SELECT 1 FROM work_owner_fences f WHERE f.owner_id=r.owner_id AND f.fenced=1)`
+      ).all() as Array<{ id: string; owner_id: string; team_scope: string }>;
+      for (const row of rules) {
+        const rule = this.#proactiveRow(row.owner_id, row.team_scope, row.id);
+        if (rule.status === "pending_review" && rule.input.automatic_evaluation) {
+          this.#saveProactive(row.owner_id, rule, { ...rule, version: rule.version + 1,
+            status: "blocked", automatic_block_reason: "RESTART_REQUIRES_NEW_GRANT" });
+          counts.initiatives++;
+        } else if (rule.status === "completed" && rule.autonomous_cycle &&
+          ["awaiting_manager","reviewing","executing"].includes(rule.autonomous_cycle.phase)) {
+          this.#saveProactive(row.owner_id, rule, { ...rule, version: rule.version + 1,
+            autonomous_cycle: { ...rule.autonomous_cycle, phase: "stopped", reason: "RESTART_REQUIRES_NEW_GRANT" } });
+          counts.cycles++;
+        }
+      }
+      const meetings = this.sqlite.prepare(
+        `SELECT id,owner_id,team_scope FROM stars_organization_meetings m
+         WHERE json_extract(state_json,'$.automatic_round.status')='running'
+         AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle f WHERE f.owner_id=m.owner_id AND f.state<>'active')
+         AND NOT EXISTS(SELECT 1 FROM work_owner_fences f WHERE f.owner_id=m.owner_id AND f.fenced=1)`
+      ).all() as Array<{ id: string; owner_id: string; team_scope: string }>;
+      for (const row of meetings) {
+        const meeting = this.#organizationMeeting(row.team_scope, row.owner_id, row.id);
+        if (meeting.automatic_round?.status !== "running") continue;
+        this.#saveMeeting(row.owner_id, meeting, { ...meeting, version: meeting.version + 1,
+          automatic_round: { ...meeting.automatic_round, status: "stopped", reason: "RESTART_REQUIRES_NEW_GRANT" } });
+        counts.rounds++;
+      }
+      return counts;
+    });
+  }
+
   advanceAutonomousOrganizationCycles(
     now: string,
     authorized: (rule: StarsProactiveRule, org: StarsOrganization, owner: string) => boolean,

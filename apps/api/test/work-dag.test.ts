@@ -2204,7 +2204,7 @@ it.each(["propose", "no action", "insufficient", "invalid report", "cancel befor
   }
 );
 
-it.each(["repeat", "policy revoke", "cancel", "failed review", "expired"] as const)(
+it.each(["repeat", "policy revoke", "cancel", "failed review", "expired", "restart", "restart after publication"] as const)(
   "honors a bounded scheduled organization evaluation grant: %s",
   async (scenario) => {
     const f = await fixture({
@@ -2264,7 +2264,27 @@ it.each(["repeat", "policy revoke", "cancel", "failed review", "expired"] as con
       orgStore.reviewProactiveRule(org.team_scope, owner, rule.id, {
         expected_version: first.version, action: "cancel"
       }, canProposeOrganizationInitiative, () => null);
+    if (scenario === "restart") {
+      const restarted = new ManagerWorkCoordinator(f.deps);
+      restarted.dag.recoverAutomation();
+      const recovered = tick(due);
+      expect(recovered.automatic_block_reason).toBe("RESTART_REQUIRES_NEW_GRANT");
+      expect(recovered.automatic_run).toEqual(first.automatic_run);
+      restarted.dag.recoverAutomation();
+      expect(tick(due)).toEqual(recovered);
+    }
     await f.coordinator.execute(first.automatic_run!.work_id, owner);
+    if (scenario === "restart after publication") {
+      const files = f.store.runtime.artifacts(f.project.id, owner, first.automatic_run!.work_id);
+      expect(files.some((a) => a.published)).toBe(true);
+      new ManagerWorkCoordinator(f.deps).dag.recoverAutomation();
+      expect(tick(due).automatic_block_reason).toBe("RESTART_REQUIRES_NEW_GRANT");
+      expect(f.store.runtime.artifacts(f.project.id, owner, first.automatic_run!.work_id)).toEqual(files);
+      expect(f.store.get(first.automatic_run!.work_id, owner)?.status).toBe("completed");
+      expect(f.calls).toHaveLength(3);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      return;
+    }
     const after = tick(due);
     if (scenario !== "repeat") {
       expect(after.status).toBe(scenario === "cancel" ? "cancelled" : "blocked");
@@ -2496,7 +2516,7 @@ it.each(["accept", "reject", "foreign assignment", "forged index", "cancel", "au
   }
 );
 
-it.each(["stage", "execute", "reject", "no action", "cancel", "revoke"] as const)(
+it.each(["stage", "execute", "reject", "no action", "cancel", "revoke", "restart", "restart before review"] as const)(
   "runs one bounded autonomous organization cycle: %s", async (scenario) => {
     let phase = "evaluate";
     const f = await fixture({ output: (request) => {
@@ -2549,6 +2569,13 @@ it.each(["stage", "execute", "reject", "no action", "cancel", "revoke"] as const
       expect(f.store.list(f.project.id, owner)).toHaveLength(1);
       return;
     }
+    if (scenario === "restart before review") {
+      new ManagerWorkCoordinator(f.deps).dag.recoverAutomation();
+      expect(tick().autonomous_cycle).toMatchObject({ phase: "stopped", reason: "RESTART_REQUIRES_NEW_GRANT" });
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      expect(f.calls).toHaveLength(3);
+      return;
+    }
     phase = "review";
     const reviewing = tick();
     expect(reviewing.autonomous_cycle?.phase).toBe("reviewing");
@@ -2558,9 +2585,18 @@ it.each(["stage", "execute", "reject", "no action", "cancel", "revoke"] as const
       { expected_version: reviewing.version, action: "cancel" }, canProposeOrganizationInitiative, () => null);
     if (scenario === "revoke") f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A2",
       overrides: [], expectedVersion: grant.expected_policy_version });
+    if (scenario === "restart") {
+      const restarted = new ManagerWorkCoordinator(f.deps);
+      restarted.dag.recoverAutomation();
+      const recovered = tick();
+      expect(recovered.autonomous_cycle?.reason).toBe("RESTART_REQUIRES_NEW_GRANT");
+      expect(recovered.autonomous_cycle?.review?.work_id).toBe(reviewId);
+      restarted.dag.recoverAutomation();
+      expect(tick()).toEqual(recovered);
+    }
     await f.coordinator.execute(reviewId, owner);
     const after = tick();
-    if (scenario === "cancel" || scenario === "revoke") {
+    if (scenario === "cancel" || scenario === "revoke" || scenario === "restart") {
       expect(after.autonomous_cycle?.phase).toBe("stopped");
       expect(after.action_history).toBeUndefined();
       expect(f.calls).toHaveLength(3);
@@ -2687,7 +2723,7 @@ it.each(["discussion", "forged author", "critic fail", "stale protocol"] as cons
   }
 );
 
-it.each(["two rounds", "stop", "policy revoke", "critic fail", "expiry"] as const)(
+it.each(["two rounds", "stop", "policy revoke", "critic fail", "expiry", "restart"] as const)(
   "runs bounded autonomous organization meeting rounds: %s",
   async (scenario) => {
     let count = 0;
@@ -2764,6 +2800,15 @@ it.each(["two rounds", "stop", "policy revoke", "critic fail", "expiry"] as cons
       }
       if (scenario === "policy revoke")
         f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A2", overrides: [], expectedVersion: grant.expected_policy_version });
+      if (scenario === "restart") {
+        const restarted = new ManagerWorkCoordinator(f.deps);
+        restarted.dag.recoverAutomation();
+        const recovered = tick();
+        expect(recovered.automatic_round?.reason).toBe("RESTART_REQUIRES_NEW_GRANT");
+        expect(recovered.automatic_round?.pending).toEqual(first.automatic_round?.pending);
+        restarted.dag.recoverAutomation();
+        expect(tick()).toEqual(recovered);
+      }
       await f.coordinator.execute(first.automatic_round!.pending!.work_id, owner);
       let current = tick();
       if (scenario !== "two rounds") {
