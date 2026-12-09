@@ -901,7 +901,7 @@ export class ManagerWorkStore {
     graph: WorkDag,
     reviewerNodeId: string,
     grant: OrganizationQualityGrant
-  ) {
+  ): { artifact_id: string; sha256: string; name: string; bytes: number; version: number; content: string }[] {
     const stage = graph.organization_stage;
     const node = graph.nodes.find((n) => n.id === reviewerNodeId);
     const source = graph.nodes.find((n) => n.id === grant.source_node_id);
@@ -961,8 +961,23 @@ export class ManagerWorkStore {
       if (!prior || prior.criteria !== grant.criteria ||
         JSON.stringify(published) !== JSON.stringify(grant.artifact_refs.map((a) => a.id).sort()))
         throw new ManagerWorkConflict("ORGANIZATION_REVISION_REVIEW_INVALID");
+      const context = this.organizationRevisionReviewContext(graph, grant);
+      if (JSON.stringify([evidence, context]).length > 24000)
+        throw new ManagerWorkConflict("DEPENDENCY_CONTEXT_LIMIT");
     }
     return evidence;
+  }
+
+  organizationRevisionReviewContext(graph: WorkDag, quality: OrganizationQualityGrant) {
+    const work = this.get(quality.source_work_id, graph.owner_id);
+    const revision = work?.dag_binding?.organization_quality_revision;
+    if (!revision) return undefined;
+    const evidence = this.organizationRevisionEvidence(graph, quality.source_node_id, revision);
+    return {
+      prior_report: evidence.report,
+      original_artifacts: evidence.original.map(({ artifact_id, name, sha256 }) => ({ artifact_id, name, sha256 })),
+      review_work_id: evidence.review_work_id
+    };
   }
 
   /** Reconstruct a reviewed correction request from immutable published evidence. */
