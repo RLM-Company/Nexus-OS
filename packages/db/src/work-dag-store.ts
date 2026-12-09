@@ -83,6 +83,8 @@ export class WorkDagStore {
     }
     const source = this.get(id, owner);
     if (!source || source.project_id !== sourceProject) throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (source.organization_stage || source.client_request_id.startsWith("org-stage:"))
+      throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
     if (source.version !== input.expected_version) throw new WorkDagConflict("STALE_DAG");
     const { nodes } = createWorkPlanPackage(source);
     return this.create(
@@ -106,9 +108,15 @@ export class WorkDagStore {
       fingerprint: string;
       copiedFrom: NonNullable<WorkDag["copied_from"]>;
       sourceGraph?: string;
-    }
+    },
+    organizationStage?: NonNullable<WorkDag["organization_stage"]>
   ): WorkDag {
     this.writable(owner);
+    if (input.client_request_id.startsWith("org-stage:") !== Boolean(organizationStage))
+      throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
+    const fingerprint = organizationStage
+      ? JSON.stringify([input, organizationStage])
+      : (admission?.fingerprint ?? JSON.stringify(input));
     if (!this.owned(project, owner)) throw new WorkDagConflict("PROJECT_NOT_FOUND");
     const previous = this.sqlite
       .prepare(
@@ -117,8 +125,7 @@ export class WorkDagStore {
       .get(project, owner, input.client_request_id) as
       { state_json: string; request_json: string } | undefined;
     if (previous) {
-      if (previous.request_json !== (admission?.fingerprint ?? JSON.stringify(input)))
-        throw new WorkDagConflict("IDEMPOTENCY_CONFLICT");
+      if (previous.request_json !== fingerprint) throw new WorkDagConflict("IDEMPOTENCY_CONFLICT");
       return JSON.parse(previous.state_json) as WorkDag;
     }
     const count = this.sqlite
@@ -138,11 +145,14 @@ export class WorkDagStore {
       title: input.title,
       mode,
       ...(admission ? { copied_from: admission.copiedFrom } : {}),
+      ...(organizationStage ? { organization_stage: organizationStage } : {}),
       nodes: input.nodes.map((n) => ({
         ...n,
-        status: mode === "paused" || n.depends_on.length ? "blocked" : "pending",
-        blocked_reason:
-          mode === "paused"
+        status:
+          organizationStage || mode === "paused" || n.depends_on.length ? "blocked" : "pending",
+        blocked_reason: organizationStage
+          ? "ORGANIZATION_RUNTIME_NOT_CONNECTED"
+          : mode === "paused"
             ? "PROJECT_PAUSED"
             : n.depends_on.length
               ? "DEPENDENCIES:" + n.depends_on.join(",")
@@ -164,7 +174,7 @@ export class WorkDagStore {
           input.client_request_id,
           1,
           JSON.stringify(graph),
-          admission?.fingerprint ?? JSON.stringify(input)
+          fingerprint
         );
       new WorkSkillStore(this.sqlite).capturePlan(graph.id, project, owner, admission?.sourceGraph);
       this.checkpoint(graph);
@@ -208,6 +218,36 @@ export class WorkDagStore {
   save(graph: WorkDag, message: string): WorkDag {
     this.writable(graph.owner_id);
     const next = structuredClone(graph);
+    const stored = this.get(next.id, next.owner_id);
+    if (
+      stored?.organization_stage ||
+      stored?.client_request_id.startsWith("org-stage:") ||
+      next.organization_stage ||
+      next.client_request_id.startsWith("org-stage:")
+    ) {
+      if (
+        !stored?.organization_stage ||
+        stored.client_request_id !== next.client_request_id ||
+        JSON.stringify(stored.organization_stage) !== JSON.stringify(next.organization_stage) ||
+        stored.project_id !== next.project_id ||
+        next.execution ||
+        next.nodes.some((node) => node.attempts.length || node.artifacts.length || node.result) ||
+        JSON.stringify(stored.nodes.map(({ status, blocked_reason, ...node }) => {
+          void status;
+          void blocked_reason;
+          return node;
+        })) !== JSON.stringify(next.nodes.map(({ status, blocked_reason, ...node }) => {
+          void status;
+          void blocked_reason;
+          return node;
+        }))
+      )
+        throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
+      for (const node of next.nodes) {
+        node.status = next.mode === "cancelled" ? "cancelled" : "blocked";
+        node.blocked_reason = "ORGANIZATION_RUNTIME_NOT_CONNECTED";
+      }
+    }
     next.version++;
     next.updated_at = new Date().toISOString();
     next.events.push({ sequence: next.events.length + 1, message, at: next.updated_at });

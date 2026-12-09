@@ -201,7 +201,7 @@ export function registerStarsMissionRoutes({
     { additionalProperties: false }
   );
   if (orgStore) {
-    registerStarsOrganizationRoutes(app, orgStore, identityFor);
+    registerStarsOrganizationRoutes(app, orgStore, identityFor, dag);
     app.get<{ Params: { teamScope: string } }>(
       "/api/v1/stars/org/:teamScope",
       { schema: { params: orgParams } },
