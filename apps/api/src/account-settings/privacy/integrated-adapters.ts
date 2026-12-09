@@ -8,7 +8,12 @@ import type {
   BinaryStream,
   OriginalBinary
 } from "./coordinator.js";
-import { ImageStudioError, type ImageStudioStore, type DocumentAnswerStore, type DocumentLibraryStore } from "@cosmora/db";
+import {
+  ImageStudioError,
+  type ImageStudioStore,
+  type DocumentAnswerStore,
+  type DocumentLibraryStore
+} from "@cosmora/db";
 import type { DocumentAnswerService } from "../../document-answer-service.js";
 import type { ManagerWorkCoordinator } from "../../manager-work-coordinator.js";
 import type { ResearchStore } from "../../research/research-store.js";
@@ -253,7 +258,10 @@ export class ResearchIntegratedPrivacyAdapter implements PrivacyAdapter {
 
 export class MediaIntegratedPrivacyAdapter implements PrivacyAdapter {
   readonly id = "media";
-  constructor(private readonly service: MediaService, private readonly studio?: ImageStudioStore) {}
+  constructor(
+    private readonly service: MediaService,
+    private readonly studio?: ImageStudioStore
+  ) {}
   async quiesce(owner: string, epoch: number) {
     if (!this.service.storageReady()) throw Error("MEDIA_STORAGE_UNAVAILABLE");
     await this.service.quiesce(owner);
@@ -275,20 +283,32 @@ export class MediaIntegratedPrivacyAdapter implements PrivacyAdapter {
     }
     const references = this.studio?.references(owner) ?? [];
     for (const reference of references) {
-      const { bytes } = this.studio!.reference(owner,reference.id);
-      originals.push(descriptor(reference.id,reference.name,reference.mime,bytes));
+      const { bytes } = this.studio!.reference(owner, reference.id);
+      originals.push(descriptor(reference.id, reference.name, reference.mime, bytes));
     }
-    return { records: { media_jobs: jobs, image_studio_references: references, image_studio_profiles: this.studio?.profiles(owner) ?? [], image_studio_collections: this.studio?.collections(owner) ?? [] }, originals, complete: true };
+    return {
+      records: {
+        media_jobs: jobs,
+        image_studio_references: references,
+        image_studio_profiles: this.studio?.profiles(owner) ?? [],
+        image_studio_collections: this.studio?.collections(owner) ?? []
+      },
+      originals,
+      complete: true
+    };
   }
   async readBinary(owner: string, id: string): Promise<BinaryStream | null> {
     const asset = this.service.asset(id, owner);
     if (!asset) {
       if (!this.studio) return null;
       try {
-        const { reference,bytes } = this.studio.reference(owner,id);
-        return { stream: Readable.from([bytes]),original:descriptor(id,reference.name,reference.mime,bytes) };
-      } catch(error) {
-        if(error instanceof ImageStudioError && error.code === "NOT_FOUND") return null;
+        const { reference, bytes } = this.studio.reference(owner, id);
+        return {
+          stream: Readable.from([bytes]),
+          original: descriptor(id, reference.name, reference.mime, bytes)
+        };
+      } catch (error) {
+        if (error instanceof ImageStudioError && error.code === "NOT_FOUND") return null;
         throw error;
       }
     }
@@ -300,7 +320,7 @@ export class MediaIntegratedPrivacyAdapter implements PrivacyAdapter {
   async delete(owner: string, epoch: number) {
     // The lifecycle fence is durable; service uses ownerActive to block late writes.
     const result = await this.service.deleteOwner(owner);
-    return { deleted_records: result.deleted_jobs + (this.studio?.purge(owner,epoch) ?? 0) };
+    return { deleted_records: result.deleted_jobs + (this.studio?.purge(owner, epoch) ?? 0) };
   }
 }
 
