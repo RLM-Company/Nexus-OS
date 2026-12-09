@@ -20,6 +20,8 @@ import { ImageStudioBatchPanel } from "./image-studio-batch-panel";
 import { ImageStudioLibrary,type StudioProfile } from "./image-studio-library";
 import { ImageStudioPromptAssistant } from "./image-studio-prompt-assistant";
 import { ImageStudioMaskCanvas } from "./image-studio-mask-canvas";
+import { ImageStudioTransformPanel,type ExpandedDraft } from "./image-studio-transform-panel";
+import type { ImageRatio } from "./media-image-options";
 import styles from "./media-workbench.module.css";
 
 type Reference = ChatImageAttachment & { id: string; url: string };
@@ -194,6 +196,16 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
     } finally {
       if (sequence === epoch.current) setReading(false);
     }
+  };
+  const applyExpanded=(draft:ExpandedDraft,nextRatio:ImageRatio)=>{
+    epoch.current++;
+    refs.current.forEach((file)=>URL.revokeObjectURL(file.url));
+    const id=crypto.randomUUID();
+    const reference={...draft.reference,id,url:URL.createObjectURL(draft.blob)};
+    refs.current=[reference];setReferences([reference]);setSource(undefined);setStudioProfile(null);
+    setMask({sourceId:id,name:"expanded-mask.png",base64:draft.mask,sourceHash:draft.sourceHash});
+    setRatio(nextRatio);setReading(false);setError("");
+    setPrompt((old)=>old.trim()?old:"Продолжи фон и окружение в выделенных краевых областях, сохрани центральный сюжет.");
   };
   const selectSource = useCallback((job: MediaJob) => {
     epoch.current++;
@@ -472,6 +484,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                     ))}
                   </div>
                 )}
+                {maskSourceId && (maskSourceMime==="image/png"||maskSourceMime==="image/jpeg") && (sourceId||firstReference) && <ImageStudioTransformPanel key={maskSourceId} src={sourceId?mediaAssetUrl(sourceId):firstReference!.url} mime={maskSourceMime} canExpand={capabilities?.image_region_editing?.ready===true&&!studioProfile} disabled={reading} onExpand={applyExpanded}/>}
                 <p className={styles.hint}>
                   {capabilities?.image_editing?.ready === true
                     ? "Референсы передаются только после явного запуска редактирования; исходные файлы остаются у вас."
