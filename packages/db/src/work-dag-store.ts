@@ -8,6 +8,16 @@ import {
   type WorkDagCreate,
   type WorkDagClone
 } from "@cosmora/contracts";
+function organizationNodeDefinition(node: WorkDag["nodes"][number]) {
+  const { status, blocked_reason, attempts, artifacts, result, ...definition } = node;
+  void status;
+  void blocked_reason;
+  void attempts;
+  void artifacts;
+  void result;
+  return definition;
+}
+
 export class WorkDagConflict extends Error {}
 export class WorkDagStore {
   constructor(private readonly sqlite: DatabaseSync) {}
@@ -215,7 +225,7 @@ export class WorkDagStore {
         .all() as { state_json: string }[]
     ).map((r) => JSON.parse(r.state_json) as WorkDag);
   }
-  save(graph: WorkDag, message: string): WorkDag {
+  save(graph: WorkDag, message: string, admitOrganizationDispatch = false): WorkDag {
     this.writable(graph.owner_id);
     const next = structuredClone(graph);
     const stored = this.get(next.id, next.owner_id);
@@ -231,21 +241,25 @@ export class WorkDagStore {
         JSON.stringify(stored.organization_stage) !== JSON.stringify(next.organization_stage) ||
         stored.project_id !== next.project_id ||
         next.execution ||
-        next.nodes.some((node) => node.attempts.length || node.artifacts.length || node.result) ||
-        JSON.stringify(stored.nodes.map(({ status, blocked_reason, ...node }) => {
-          void status;
-          void blocked_reason;
-          return node;
-        })) !== JSON.stringify(next.nodes.map(({ status, blocked_reason, ...node }) => {
-          void status;
-          void blocked_reason;
-          return node;
-        }))
+        JSON.stringify(stored.nodes.map(organizationNodeDefinition)) !==
+          JSON.stringify(next.nodes.map(organizationNodeDefinition)) ||
+        next.nodes.some((node, index) => {
+          const prior = stored.nodes[index]!;
+          if (JSON.stringify(prior.attempts) === JSON.stringify(node.attempts)) return false;
+          return (
+            !admitOrganizationDispatch ||
+            prior.attempts.length !== 0 ||
+            node.attempts.length !== 1 ||
+            node.attempts[0]?.number !== 1 ||
+            node.depends_on.length !== 0
+          );
+        })
       )
         throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
       for (const node of next.nodes) {
+        if (node.attempts.length) continue;
         node.status = next.mode === "cancelled" ? "cancelled" : "blocked";
-        node.blocked_reason = "ORGANIZATION_RUNTIME_NOT_CONNECTED";
+        node.blocked_reason = "OWNER_DISPATCH_REQUIRED";
       }
     }
     next.version++;
