@@ -1,3 +1,11 @@
+import {
+  OrganizationMemoryCreateSchema,
+  OrganizationMemoryUpdateSchema,
+  OrganizationMemoryDeleteSchema,
+  type OrganizationMemoryCreate,
+  type OrganizationMemoryUpdate,
+  type OrganizationMemoryDelete
+} from "@cosmora/contracts";
 import { OrganizationMemberInviteSchema, type OrganizationMemberInvite } from "@cosmora/contracts";
 import {
   OrganizationMeetingInputSchema,
@@ -505,6 +513,87 @@ export function registerStarsOrganizationRoutes(
           request.params.memberId,
           identity.owner_id,
           request.query.before === undefined ? undefined : Number(request.query.before),
+          available
+        )
+      )
+  );
+
+  const memoryParams = Type.Object({
+    teamScope: Scope,
+    memoryId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+  });
+  app.get<{ Params: { teamScope: string }; Querystring: { after?: string } }>(
+    base + "/:teamScope/memory",
+    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, querystring: memberQuery } },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.organizationMemory(request.params.teamScope, identity.owner_id, request.query.after)
+      )
+  );
+  app.post<{ Params: { teamScope: string }; Body: OrganizationMemoryCreate }>(
+    base + "/:teamScope/memory",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: OrganizationMemoryCreateSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.createOrganizationMemory(
+          request.params.teamScope,
+          identity.owner_id,
+          identity.actor_id,
+          request.body,
+          available
+        )
+      )
+  );
+  app.put<{ Params: { teamScope: string; memoryId: string }; Body: OrganizationMemoryUpdate }>(
+    base + "/:teamScope/memory/:memoryId",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: memoryParams, body: OrganizationMemoryUpdateSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.updateOrganizationMemory(
+          request.params.teamScope,
+          identity.owner_id,
+          identity.actor_id,
+          request.params.memoryId,
+          request.body,
+          available
+        )
+      )
+  );
+  app.delete<{ Params: { teamScope: string; memoryId: string }; Body: OrganizationMemoryDelete }>(
+    base + "/:teamScope/memory/:memoryId",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: memoryParams, body: OrganizationMemoryDeleteSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        store.deleteOrganizationMemory(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.memoryId,
+          request.body
+        );
+        return { deleted: true };
+      })
+  );
+  app.get<{ Params: { memberId: string }; Querystring: { after?: string } }>(
+    mine + "/:memberId/memory",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: ownMemberParams, querystring: memberQuery }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.sharedOrganizationMemory(
+          request.params.memberId,
+          identity.owner_id,
+          request.query.after ?? "",
           available
         )
       )

@@ -8,6 +8,8 @@ const starsTables = [
   "stars_organization_messages",
   "stars_organization_task_plans",
   "stars_organization_meetings",
+  "stars_organization_memory_grants",
+  "stars_organization_memory",
   "stars_org_snapshots"
 ] as const;
 
