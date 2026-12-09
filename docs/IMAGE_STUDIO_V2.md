@@ -58,3 +58,13 @@ include profile ID/version. A profile is used in variations/batch/series includi
 one result; additional source/refs/masks are disallowed until detached. No silent
 prompt truncation, no provider-specific face embedding, no deterministic identity
 match. Real image editing availability and identity fidelity need live acceptance.
+
+## I08–I09 — prompt assistant and brush mask
+
+Explicitly consented prompt improvement through canonical GeneralChat. Strict
+bounded JSON, exact request receipt, visible model proposal, manual apply and no
+image dispatch. The mask canvas draws transparent editable regions over an exact
+PNG source, with brush size, bounded stroke history, undo and clear. Existing
+mask dimension/hash/alpha checks remain authoritative. No paid operation until
+separate generation consent. Canvas is single-mask editing, not a layered image
+editor. Real mask fidelity and dedicated tool-free model isolation are pending.
