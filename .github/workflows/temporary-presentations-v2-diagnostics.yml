@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.head_ref == 'feature/presentations-v2-design-dialog'
+    if: github.head_ref == 'feature/presentations-v2-planner'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -34,5 +34,5 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
         if: always()
-      - run: pnpm --filter @cosmora/api exec vitest run test/presentation-history.test.ts test/presentation-renders.test.ts test/presentation-manifests.test.ts test/presentation-references.test.ts test/presentation-reference-search.test.ts test/presentation-reference-analysis.test.ts test/presentation-design.test.ts test/presentation-design-ai.test.ts
+      - run: pnpm --filter @cosmora/api exec vitest run test/presentation-history.test.ts test/presentation-renders.test.ts test/presentation-manifests.test.ts test/presentation-references.test.ts test/presentation-reference-search.test.ts test/presentation-reference-analysis.test.ts test/presentation-design.test.ts test/presentation-design-ai.test.ts test/presentation-plan.test.ts
         if: always()

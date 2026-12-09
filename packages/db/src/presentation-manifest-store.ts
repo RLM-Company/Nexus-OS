@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { parsePresentationPlan, type PlannedSlide } from "./presentation-plan.js";
 import { parsePresentationDesign, type PresentationDesign } from "./presentation-design.js";
 import { PresentationError, PresentationStore } from "./presentation-store.js";
 import { PresentationRenderStore } from "./presentation-render-store.js";
@@ -20,6 +21,7 @@ export type PresentationManifest = {
   quality: "draft" | "standard" | "high";
   preserve_text: boolean;
   numbering: boolean;
+  plan?: PlannedSlide[];
   slides: { slide_id: string; direction: string; render_id: string | null }[];
 };
 export type PresentationManifestRevision = {
@@ -74,6 +76,7 @@ export function parsePresentationManifest(input: unknown): PresentationManifest 
     "quality",
     "preserve_text",
     "numbering",
+    ...(input && typeof input === "object" && Object.hasOwn(input, "plan") ? ["plan"] : []),
     "slides"
   ]);
   if (!Array.isArray(value.slides) || value.slides.length < 1 || value.slides.length > 50)
@@ -127,6 +130,18 @@ export function parsePresentationManifest(input: unknown): PresentationManifest 
     numbering: bool(value.numbering),
     slides
   };
+  if (value.plan !== undefined) {
+    if (!result.design_passport) return invalid();
+    try {
+      result.plan = parsePresentationPlan(
+        value.plan,
+        result.slides.map((slide) => slide.slide_id),
+        result.source_mode === "provided" && result.preserve_text ? result.source_text : undefined
+      );
+    } catch {
+      return invalid();
+    }
+  }
   if (
     (result.source_mode === "provided" && !result.source_text.trim()) ||
     Buffer.byteLength(JSON.stringify(result), "utf8") > 200_000

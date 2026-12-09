@@ -153,3 +153,16 @@ A change to the local input disables adoption of an obsolete result. Multiple
 iterations are possible through explicit new requests after applying a proposal.
 This is iterative prompt-based revision, not a persistent separate dialogue;
 no slide generation or automatic paid retry. Existing chat accounting remains.
+
+## P05 — slide planner backend
+
+A saved design passport is required. The plan is a versioned array in current deck
+order, with title, exact body, speaker notes and distinct visual direction per slide.
+A local starting point partitions the complete provided source without truncation;
+if exact preservation is selected, the concatenated bodies must equal the source.
+The model proposal path is explicitly consented, uses existing metered GeneralChat,
+and is limited to 8 existing slides and 6000 source characters; larger plans require
+manual editing or future batching. A proposal does not change the stored plan.
+Changing content/design invalidates existing plans through the source/design routes.
+The existing editor still determines the slide count. UI and generation binding
+follow; no claim of automatic final slide layout or text fidelity in rendered images.
