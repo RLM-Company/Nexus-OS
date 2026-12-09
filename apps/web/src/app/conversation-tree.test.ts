@@ -12,9 +12,23 @@ it("orders nested branches by actual parent and retains orphaned or cyclic versi
   });
   const result = conversationTree({
     root_chat_id: "a",
-    items: [item("a"), item("b", "a"), item("d", "a"), item("c", "b"), item("e", "missing"), item("f", "g"), item("g", "f")]
+    items: [
+      item("a"),
+      item("b", "a"),
+      item("d", "a"),
+      item("c", "b"),
+      item("e", "missing"),
+      item("f", "g"),
+      item("g", "f")
+    ]
   });
   expect(result.map(({ item, depth }) => [item.chat_id, depth])).toEqual([
-    ["a", 0], ["b", 1], ["c", 2], ["d", 1], ["e", 0], ["f", 0], ["g", 1]
+    ["a", 0],
+    ["b", 1],
+    ["c", 2],
+    ["d", 1],
+    ["e", 0],
+    ["f", 0],
+    ["g", 1]
   ]);
 });

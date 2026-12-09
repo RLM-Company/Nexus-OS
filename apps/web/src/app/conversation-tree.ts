@@ -6,7 +6,11 @@ export function conversationTree(family: ChatBranchList) {
   const byId = new Map(family.items.map((item) => [item.chat_id, item]));
   const children = new Map<string, Item[]>();
   for (const item of byId.values()) {
-    if (item.parent_chat_id && byId.has(item.parent_chat_id) && item.parent_chat_id !== item.chat_id) {
+    if (
+      item.parent_chat_id &&
+      byId.has(item.parent_chat_id) &&
+      item.parent_chat_id !== item.chat_id
+    ) {
       const siblings = children.get(item.parent_chat_id) ?? [];
       siblings.push(item);
       children.set(item.parent_chat_id, siblings);
@@ -22,7 +26,8 @@ export function conversationTree(family: ChatBranchList) {
   };
   const root = byId.get(family.root_chat_id);
   if (root) visit(root, 0);
-  for (const item of byId.values()) if (!item.parent_chat_id || !byId.has(item.parent_chat_id)) visit(item, 0);
+  for (const item of byId.values())
+    if (!item.parent_chat_id || !byId.has(item.parent_chat_id)) visit(item, 0);
   for (const item of byId.values()) visit(item, 0);
   return result;
 }

@@ -370,8 +370,12 @@ export class GeneralChatStore {
     const memberIds = new Set(rows.map((item) => item.chat_id));
     const items = rows.map(({ parent_chat_id, ...item }) => ({
       ...item,
-      ...(item.chat_id !== root && parent_chat_id && parent_chat_id !== item.chat_id &&
-      memberIds.has(parent_chat_id) ? { parent_chat_id } : {})
+      ...(item.chat_id !== root &&
+      parent_chat_id &&
+      parent_chat_id !== item.chat_id &&
+      memberIds.has(parent_chat_id)
+        ? { parent_chat_id }
+        : {})
     }));
     const origin =
       ancestry?.kind === "fork" &&

@@ -373,8 +373,13 @@ export function ChatBranches({
                     aria-current={item.chat_id === chatId ? "true" : undefined}
                     onClick={() => onOpen(item.chat_id)}
                   >
-                    {item.kind === "original" ? "Исходный" : item.kind === "edit" ? "Правка" : "Повтор"}
-                    {" · "}{item.title}
+                    {item.kind === "original"
+                      ? "Исходный"
+                      : item.kind === "edit"
+                        ? "Правка"
+                        : "Повтор"}
+                    {" · "}
+                    {item.title}
                   </button>
                 </li>
               ))}
