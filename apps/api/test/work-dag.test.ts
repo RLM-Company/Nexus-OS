@@ -455,6 +455,134 @@ it.each(["complete", "revoke before claim", "revoke during model"] as const)(
   }
 );
 
+it.each(["deliver", "forged recipient", "critic rejects"] as const)(
+  "publishes agent messages only with a reviewed and authorized outbox: %s",
+  async (scenario) => {
+    const f = await fixture({
+      output: (request) => {
+        if (!JSON.stringify(request.messages).includes("Create an exact brief")) return undefined;
+        if (request.task_type === "manager_work_draft") {
+          return {
+            files: [
+              { name: "result.md", content: "Research complete." },
+              {
+                name: "organization_messages.json",
+                content: JSON.stringify([
+                  {
+                    assignment_id: scenario === "forged recipient" ? "a" : "b",
+                    text: "Research evidence from agent A"
+                  }
+                ])
+              }
+            ]
+          };
+        }
+        if (request.task_type === "manager_work_review" && scenario === "critic rejects")
+          return { verdict: "FAIL", reason: "Message failed review" };
+        return undefined;
+      }
+    });
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const configuration: StarsOrganizationInput = {
+      name: "Team",
+      autonomy: "A2",
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A2" }],
+      participants: [
+        { id: "p", name: "Researcher", kind: "agent", autonomy: "A2" },
+        { id: "q", name: "Analyst", kind: "agent", autonomy: "A2" }
+      ],
+      assignments: [
+        { id: "a", participant_id: "p", department_id: "d", manager_assignment_id: null,
+          role: "executor", title: "Researcher", autonomy: "A2" },
+        { id: "b", participant_id: "q", department_id: "d", manager_assignment_id: null,
+          role: "executor", title: "Analyst", autonomy: "A2" }
+      ]
+    };
+    const org = orgStore.createOrganization(owner, owner, "communication", configuration);
+    const plan = orgStore.createOrganizationTaskPlan(
+      org.team_scope, owner, owner,
+      {
+        client_request_id: "communication-plan",
+        expected_version: org.version,
+        title: "Research exchange",
+        nodes: nodes.map((node) => ({ ...node, assignment_id: node.id === "independent" ? "b" : "a" }))
+      },
+      validateOrganizationTaskPlan
+    );
+    const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, org);
+    const app = Fastify();
+    try {
+      registerStarsMissionRoutes({
+        app, store: new StarsMissionStore(f.db.sqlite), orgStore, dag: f.dag,
+        identityFor: () => ({
+          owner_id: owner, actor_id: owner, actor_kind: "owner", assurance: "local",
+          session_id: owner, authenticated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60_000).toISOString()
+        })
+      });
+      const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope);
+      const send = (id: string, assignment_id: string, text: string) =>
+        app.inject({
+          method: "POST", url: base + "/messages",
+          payload: { client_request_id: id, expected_version: org.version,
+            target: { kind: "direct", assignment_id }, text }
+        });
+      const visible = await send("visible", "a", "Owner brief for A");
+      const hidden = await send("hidden", "b", "Unselected private context for B");
+      expect(visible.statusCode).toBe(200);
+      expect(hidden.statusCode).toBe(200);
+      expect((await send("agent-msg-forged", "b", "Impersonation")).statusCode).toBe(409);
+      const dispatch = (node: string, version: number, recipients: string[], inbox: number[]) =>
+        app.inject({
+          method: "POST", url: base + "/task-plans/" + plan.id + "/dispatch",
+          payload: {
+            project_id: f.project.id, graph_id: graph.id, expected_graph_version: version,
+            expected_plan_version: plan.version, expected_organization_version: org.version,
+            node_id: node, acknowledge_cost: true, confirm: true,
+            communication: { recipient_assignment_ids: recipients, inbox_sequences: inbox }
+          }
+        });
+      const inboxA = visible.json<{ sequence: number }>().sequence;
+      const inboxB = hidden.json<{ sequence: number }>().sequence;
+      expect((await dispatch("brief", graph.version, ["b"], [inboxB])).statusCode).toBe(409);
+      expect((await dispatch("brief", graph.version, ["a"], [inboxA])).statusCode).toBe(409);
+      const accepted = await dispatch("brief", graph.version, ["b"], [inboxA]);
+      expect(accepted.statusCode).toBe(200);
+      expect((await dispatch("brief", graph.version, [], [inboxA])).statusCode).toBe(409);
+      const source = accepted.json<{ work_id: string }>().work_id;
+      expect(orgStore.organizationMessages(org.team_scope, owner).items).toHaveLength(2);
+      await f.coordinator.execute(source, owner);
+      const sent = orgStore.organizationMessages(org.team_scope, owner).items;
+      if (scenario !== "deliver") {
+        expect(f.store.get(source, owner)?.status).not.toBe("completed");
+        expect(sent).toHaveLength(2);
+        return;
+      }
+      expect(f.store.get(source, owner)?.status).toBe("completed");
+      expect(JSON.stringify(f.calls)).toContain("Owner brief for A");
+      expect(JSON.stringify(f.calls)).not.toContain("Unselected private context for B");
+      const message = sent.find((m) => m.author.kind === "agent")!;
+      expect(message.author).toEqual({
+        kind: "agent", assignment_id: "a", participant_id: "p",
+        work_id: source, graph_id: graph.id, node_id: "brief"
+      });
+      expect(message.recipients.map((r) => r.assignment_id)).toEqual(["b"]);
+      expect(message.text).toBe("Research evidence from agent A");
+      expect(message.execution_enabled).toBe(false);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      const next = f.dag.get(graph.id, owner)!;
+      const received = await dispatch("independent", next.version, [], [message.sequence]);
+      expect(received.statusCode).toBe(200);
+      await f.coordinator.execute(received.json<{ work_id: string }>().work_id, owner);
+      expect(JSON.stringify(f.calls.slice(3))).toContain("Research evidence from agent A");
+      expect(JSON.stringify(f.calls.slice(3))).not.toContain("Owner brief for A");
+      expect(orgStore.organizationMessages(org.team_scope, owner).items).toHaveLength(3);
+    } finally {
+      await app.close();
+    }
+  }
+);
+
 it.each(["before admission", "during model execution"] as const)(
   "rejects a revoked Stars input %s while retaining completed files",
   async (timing) => {
