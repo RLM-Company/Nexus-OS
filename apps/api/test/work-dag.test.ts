@@ -2567,6 +2567,7 @@ it.each(["accepted", "decision only", "foreign basis", "foreign assignment", "cr
       expect((await post(url + "/resolution/accept", accept)).statusCode).toBe(409);
       accept.artifact_sha256 = file.sha256;
       const { prepare_tasks: _prepare, ...turnAccept } = accept;
+      void _prepare;
       expect((await post(url + "/turns/accept", turnAccept)).statusCode).toBe(409);
       const accepted = await post(url + "/resolution/accept", accept);
       expect(accepted.statusCode).toBe(200);
