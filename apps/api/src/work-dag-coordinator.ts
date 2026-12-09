@@ -174,7 +174,7 @@ export class WorkDagCoordinator {
     },
     replySequence?: number,
     management?: { target_node_ids: string[] },
-    delegatedBy?: { work_id: string; artifact_sha256: string }
+    delegatedBy?: { work_id: string; artifact_sha256: string; policy_version?: number }
   ) {
     this.works.assertWritable(owner);
     const graph = this.works.dag.get(graphId, owner);
@@ -411,7 +411,8 @@ export class WorkDagCoordinator {
     managerWorkId: string,
     artifactSha256: string,
     plan: OrganizationTaskPlan,
-    org: StarsOrganization
+    org: StarsOrganization,
+    automaticPolicyVersion?: number
   ) {
     this.works.assertWritable(owner);
     const graph = this.works.dag.get(graphId, owner);
@@ -440,7 +441,17 @@ export class WorkDagCoordinator {
       .map((candidate) => candidate.node_id));
     if (!nodeIds.length || nodeIds.some((id) => !allowed.has(id)))
       throw new WorkDagConflict("ORGANIZATION_DELEGATION_INVALID");
-    const provenance = { work_id: source.id, artifact_sha256: artifactSha256 };
+    if (automaticPolicyVersion !== undefined &&
+      (graph.organization_coordination?.status !== "armed" ||
+        graph.organization_coordination.manager_work_id !== source.id ||
+        graph.organization_coordination.policy_version !== automaticPolicyVersion ||
+        Date.parse(graph.organization_coordination.expires_at) <= Date.now() ||
+        this.manager.organizationCoordinationPolicyVersion(project, owner) !== automaticPolicyVersion))
+      throw new WorkDagConflict("ORGANIZATION_COORDINATION_NOT_AUTHORIZED");
+    const provenance = {
+      work_id: source.id, artifact_sha256: artifactSha256,
+      ...(automaticPolicyVersion === undefined ? {} : { policy_version: automaticPolicyVersion })
+    };
     const prior = nodeIds.map((id) => {
       const node = graph.nodes.find((n) => n.id === id)!;
       return node.attempts[0] && this.works.get(node.attempts[0].work_id, owner);
@@ -590,7 +601,7 @@ export class WorkDagCoordinator {
         if (!meta) throw new WorkDagConflict("ORGANIZATION_DELEGATION_UNAVAILABLE");
         const receipt = this.applyOrganizationDelegation(
           record.project_id, record.owner_id, record.id, record.version,
-          source.id, meta.sha256, plan, org
+          source.id, meta.sha256, plan, org, grant.policy_version
         );
         const latest = this.works.dag.get(record.id, record.owner_id)!;
         const current = latest.organization_coordination;
