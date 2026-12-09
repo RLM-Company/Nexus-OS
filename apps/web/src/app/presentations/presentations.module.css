@@ -672,3 +672,17 @@
   width: auto;
   justify-self: start;
 }
+
+.referenceGallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.referenceGallery img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+}
+.referenceGallery label {
+  overflow-wrap: anywhere;
+}

@@ -1,11 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import { PresentationError, PresentationStore } from "./presentation-store.js";
 import { PresentationRenderStore } from "./presentation-render-store.js";
+import { PresentationReferenceStore } from "./presentation-reference-store.js";
 
 export type PresentationManifest = {
   source_mode: "provided" | "generate";
   source_text: string;
   reference_mode: "upload" | "search" | "automatic";
+  reference_ids?: string[];
   design: string;
   aspect_ratio: "16:9" | "4:3" | "9:16";
   quality: "draft" | "standard" | "high";
@@ -53,6 +55,9 @@ export function parsePresentationManifest(input: unknown): PresentationManifest 
     "source_mode",
     "source_text",
     "reference_mode",
+    ...(input && typeof input === "object" && Object.hasOwn(input, "reference_ids")
+      ? ["reference_ids"]
+      : []),
     "design",
     "aspect_ratio",
     "quality",
@@ -74,10 +79,19 @@ export function parsePresentationManifest(input: unknown): PresentationManifest 
       render_id: slide.render_id === null ? null : id(slide.render_id)
     };
   });
+  const referenceIds = value.reference_ids;
+  if (
+    referenceIds !== undefined &&
+    (!Array.isArray(referenceIds) || referenceIds.length > 12)
+  )
+    return invalid();
+  const selected = (referenceIds as unknown[] | undefined)?.map(id);
+  if (selected && new Set(selected).size !== selected.length) return invalid();
   const result: PresentationManifest = {
     source_mode: choice(value.source_mode, ["provided", "generate"]),
     source_text: text(value.source_text, 40_000),
     reference_mode: choice(value.reference_mode, ["upload", "search", "automatic"]),
+    ...(selected ? { reference_ids: selected } : {}),
     design: text(value.design, 8000),
     aspect_ratio: choice(value.aspect_ratio, ["16:9", "4:3", "9:16"]),
     quality: choice(value.quality, ["draft", "standard", "high"]),
@@ -151,6 +165,11 @@ export class PresentationManifestStore {
         deck.slides.some((slide, index) => slide.id !== manifest.slides[index]?.slide_id)
       )
         return invalid();
+      const references = new PresentationReferenceStore(this.sql);
+      for (const referenceId of manifest.reference_ids ?? []) {
+        const { reference } = references.read(owner, referenceId);
+        if (reference.presentation_id !== presentationId) return invalid();
+      }
       const renders = new PresentationRenderStore(this.sql);
       for (const slide of manifest.slides) {
         if (slide.render_id === null) continue;

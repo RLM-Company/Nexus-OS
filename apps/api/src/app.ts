@@ -240,6 +240,7 @@ import { registerChatHistorySearchRoutes } from "./chat-history-search-routes.js
 import { registerPresentationWorkRoutes } from "./presentation-work-routes.js";
 import { registerPresentationRoutes } from "./presentation-routes.js";
 import { registerPresentationSourceRoutes } from "./presentation-source-routes.js";
+import { registerPresentationReferenceRoutes } from "./presentation-reference-routes.js";
 import { registerNotificationRoutes } from "./notification-routes.js";
 import { registerAdaptiveUIRoutes, type AdaptiveUIStore } from "./adaptive-ui-routes.js";
 import { registerScheduledDispatchRoutes } from "./scheduled-dispatch-routes.js";
@@ -256,6 +257,7 @@ import type {
   ChatHistorySearchStore,
   PresentationStore,
   PresentationManifestStore,
+  PresentationReferenceStore,
   NotificationStore,
   OwnerSkillStore
 } from "@cosmora/db";
@@ -296,6 +298,7 @@ export interface AppDependencies {
   chatHistorySearchStore?: ChatHistorySearchStore;
   presentationStore?: PresentationStore;
   presentationManifestStore?: PresentationManifestStore;
+  presentationReferenceStore?: PresentationReferenceStore;
   notificationStore?: NotificationStore;
   ownerSkillStore?: OwnerSkillStore;
   researchBudget?: ResearchOwnerBudget;
@@ -1066,6 +1069,18 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       app,
       dependencies.presentationStore,
       dependencies.presentationManifestStore,
+      identityFor
+    );
+  if (
+    dependencies.presentationStore &&
+    dependencies.presentationManifestStore &&
+    dependencies.presentationReferenceStore
+  )
+    registerPresentationReferenceRoutes(
+      app,
+      dependencies.presentationStore,
+      dependencies.presentationManifestStore,
+      dependencies.presentationReferenceStore,
       identityFor
     );
   if (dependencies.presentationStore && dependencies.managerWorkStore && dependencies.projectStore)
