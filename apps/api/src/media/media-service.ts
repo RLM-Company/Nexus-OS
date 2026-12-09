@@ -516,7 +516,19 @@ export class MediaService {
 
   imageStudioCapability() {
     const image = this.capabilities().image_generation;
-    return { ready: image.ready, provider: image.provider, model: image.model, reason: image.reason, constraints: image.constraints ?? null, owner_slots: this.imageStudioConcurrency, global_slots: 4, max_variants: 8, reference_limit: 2, native_count: 1, queue_mode: "client_explicit" as const };
+    return {
+      ready: image.ready,
+      provider: image.provider,
+      model: image.model,
+      reason: image.reason,
+      constraints: image.constraints ?? null,
+      owner_slots: this.imageStudioConcurrency,
+      global_slots: 4,
+      max_variants: 8,
+      reference_limit: 2,
+      native_count: 1,
+      queue_mode: "client_explicit" as const
+    };
   }
 
   list(ownerId: string): MediaJob[] {
@@ -590,7 +602,14 @@ export class MediaService {
     } else this.check(capability, consent, ownerId);
 
     if (
-      !canAdmitMedia(ownerId, [...this.running.values()], this.list(ownerId).filter((job) => job.status === "queued" || job.status === "running").length, studioImage, this.imageStudioConcurrency)
+      !canAdmitMedia(
+        ownerId,
+        [...this.running.values()],
+        this.list(ownerId).filter((job) => job.status === "queued" || job.status === "running")
+          .length,
+        studioImage,
+        this.imageStudioConcurrency
+      )
     ) {
       throw new Error("MEDIA_BUSY");
     }

@@ -10,6 +10,6 @@ it("keeps legacy exclusive admission and limits explicit Studio jobs", () => {
   expect(canAdmitMedia("alice", [a], 1, true, 2)).toBe(true);
   expect(canAdmitMedia("alice", [a], 1, true, 1)).toBe(false);
   expect(canAdmitMedia("alice", [{ ...a, studioImage: false }], 1, true, 4)).toBe(false);
-  expect(canAdmitMedia("alice", [a,b,b,b], 1, true, 4)).toBe(false);
+  expect(canAdmitMedia("alice", [a, b, b, b], 1, true, 4)).toBe(false);
   expect(canAdmitMedia("alice", [], 1, true, 4)).toBe(false);
 });
