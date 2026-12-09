@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { OrganizationTaskPlanView, StarsOrganization, WorkDag } from "@cosmora/contracts";
 import { MemberRequestError, membershipRequest } from "./organization-members";
 import styles from "./organization.module.css";
+import { OrganizationAdvancedExecution } from "./organization-advanced-execution";
 
 type ProjectChoice = { id: string; title: string };
 const enc = encodeURIComponent;
@@ -401,6 +402,18 @@ export function OrganizationExecution({
           </>
         )}
       </fieldset>
+      {current && (
+        <OrganizationAdvancedExecution
+          key={current.id + ":" + current.version}
+          graph={current}
+          organization={organization}
+          plan={plan}
+          disabled={disabled || busy || stale}
+          run={run}
+          refresh={async (signal) => loadGraphs(signal, project, current.id)}
+          notify={setReceipt}
+        />
+      )}
       {issue && (
         <p role="alert" className={styles.notice}>
           {issue}
