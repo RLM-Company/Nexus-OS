@@ -64,7 +64,8 @@ test("edits a multi-department organization and preserves a stale draft", async 
     ).ok()
   ).toBe(true);
   await page.getByRole("button", { name: "Сохранить структуру", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Версия изменилась");
+  const canvas = page.getByRole("main", { name: "Organization Canvas" });
+  await expect(canvas.getByRole("alert")).toContainText("Версия изменилась");
   await expect(page.getByLabel("Название организации")).toHaveValue("Локальная правка");
   await expect(
     page.getByRole("button", { name: "Сохранить структуру", exact: true })
