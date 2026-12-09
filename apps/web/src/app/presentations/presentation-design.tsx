@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, endpoint, json } from "./client";
+import { PresentationDesignAi } from "./presentation-design-ai";
 import styles from "./presentations.module.css";
 
-type Passport = {
+export type Passport = {
   palette: string[];
   typography: string;
   composition: string;
@@ -224,6 +225,15 @@ export function PresentationDesign({
               <button type="button" onClick={() => editPassport(saved.suggestion)}>Применить предложенный паспорт</button>
             </div>
           </div>
+          <PresentationDesignAi
+            key={`${draft.version}:${draft.deck_version}`}
+            deckId={deckId}
+            version={draft.version}
+            deckVersion={draft.deck_version}
+            brief={draft.design}
+            disabled={disabled || busy}
+            onApply={editPassport}
+          />
           {!valid && <p role="status">Заполните обязательные поля и исключите повторяющиеся цвета.</p>}
           <button type="button" disabled={!valid || (!changed && Boolean(saved.passport))} onClick={() => void save()}>Сохранить визуальный паспорт</button>
           {changed && <button type="button" onClick={() => accept(saved)}>Отменить правки</button>}

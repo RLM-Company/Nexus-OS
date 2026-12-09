@@ -126,3 +126,18 @@ the existing versioned design endpoint; reload warns before replacing unsaved
 settings and stale saves retain the local draft. Independent source/reference/design
 panels still require manual refresh after another panel changes the manifest.
 Unified navigation protection and AI-generated design remain subsequent work.
+
+## P04c — original model design proposal
+
+Adds explicit consent and a version-bound, idempotent GeneralChat design proposal.
+Only the deck title, bounded slide-title outline, first 6000 source characters,
+design brief, saved ratio and approved reference observations are included in the
+prompt; raw reference images are not attached. The source excerpt may omit later
+material, and that limitation is visible. A successful persisted model run must
+yield a strict design passport JSON. The UI displays the model identity and proposal
+before applying it to the editable local draft. Saving the passport remains a separate
+manual action; no automatic adoption or image generation. Chat receipt/model provenance
+stays in GeneralChat; saved manually edited passports do not certify model authorship.
+The normal chat runtime remains in use, including its existing policy controls;
+a dedicated tool-free execution profile, durable UI recovery and live acceptance
+are not implemented here.

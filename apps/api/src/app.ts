@@ -244,6 +244,7 @@ import { registerPresentationReferenceRoutes } from "./presentation-reference-ro
 import { registerPresentationReferenceSearchRoutes } from "./presentation-reference-search-routes.js";
 import { registerPresentationReferenceAnalysisRoutes } from "./presentation-reference-analysis.js";
 import { registerPresentationDesignRoutes } from "./presentation-design-routes.js";
+import { registerPresentationDesignAiRoutes } from "./presentation-design-ai-routes.js";
 import { registerNotificationRoutes } from "./notification-routes.js";
 import { registerAdaptiveUIRoutes, type AdaptiveUIStore } from "./adaptive-ui-routes.js";
 import { registerScheduledDispatchRoutes } from "./scheduled-dispatch-routes.js";
@@ -1114,6 +1115,18 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       dependencies.presentationManifestStore,
       identityFor
     );
+  if (
+    dependencies.presentationStore &&
+    dependencies.presentationManifestStore &&
+    dependencies.generalChatStore
+  )
+    registerPresentationDesignAiRoutes({
+      app,
+      decks: dependencies.presentationStore,
+      manifests: dependencies.presentationManifestStore,
+      chats: dependencies.generalChatStore,
+      identityFor
+    });
   if (dependencies.presentationStore && dependencies.managerWorkStore && dependencies.projectStore)
     registerPresentationWorkRoutes({
       app,
