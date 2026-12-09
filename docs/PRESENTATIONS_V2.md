@@ -65,3 +65,15 @@ Selections use optimistic version checks, remain intact on source edits and inva
 current render selection when changed. Original reference bytes remain until deck/account
 deletion, including for historical manifests. Search, model analysis, individual physical
 reference deletion and unified editor state are not part of this slice.
+
+## P03c — public reference discovery
+
+Adds owner-scoped reference search using the configured internal SearxNG image category.
+The user enters a query and may restrict results to Pinterest, Behance, Dribbble or
+Instagram. Platform restrictions are enforced on result source hosts. Only the explicit
+query is sent to search; no private source text or images. Results are source/image links,
+not automatic imports or remote image previews. No arbitrary URL fetch or login bypass.
+Users open and check a reference before uploading it through P03b. Provider/engine
+availability and actual platform coverage require live deployment verification; search
+failure is explicit. Automated model query planning, source provenance persistence and
+safe remote image admission remain follow-up work.

@@ -241,6 +241,7 @@ import { registerPresentationWorkRoutes } from "./presentation-work-routes.js";
 import { registerPresentationRoutes } from "./presentation-routes.js";
 import { registerPresentationSourceRoutes } from "./presentation-source-routes.js";
 import { registerPresentationReferenceRoutes } from "./presentation-reference-routes.js";
+import { registerPresentationReferenceSearchRoutes } from "./presentation-reference-search-routes.js";
 import { registerNotificationRoutes } from "./notification-routes.js";
 import { registerAdaptiveUIRoutes, type AdaptiveUIStore } from "./adaptive-ui-routes.js";
 import { registerScheduledDispatchRoutes } from "./scheduled-dispatch-routes.js";
@@ -1081,6 +1082,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       dependencies.presentationStore,
       dependencies.presentationManifestStore,
       dependencies.presentationReferenceStore,
+      identityFor
+    );
+  if (dependencies.presentationStore)
+    registerPresentationReferenceSearchRoutes(
+      app,
+      dependencies.presentationStore,
+      dependencies.webSearch ?? new WebSearch(),
       identityFor
     );
   if (dependencies.presentationStore && dependencies.managerWorkStore && dependencies.projectStore)
