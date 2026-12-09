@@ -464,6 +464,150 @@ export class WorkDagCoordinator {
     return { graph_id: graph.id, work_ids: workIds };
   }
 
+  armOrganizationCoordination(
+    project: string,
+    owner: string,
+    graphId: string,
+    graphVersion: number,
+    managerWorkId: string,
+    minutes: number,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization
+  ): WorkDag {
+    this.works.assertWritable(owner);
+    const graph = this.works.dag.get(graphId, owner);
+    const stage = graph?.organization_stage;
+    const source = this.works.get(managerWorkId, owner);
+    const binding = source?.dag_binding;
+    if (!graph || !stage || graph.project_id !== project ||
+      stage.team_scope !== org.team_scope || stage.plan_id !== plan.id ||
+      !source || !binding?.organization_dispatch || !binding.bound ||
+      !binding.organization_management || binding.graph_id !== graph.id ||
+      graph.nodes.find((n) => n.id === binding.node_id)?.attempts[0]?.work_id !== source.id)
+      throw new WorkDagConflict("ORGANIZATION_DELEGATION_UNAVAILABLE");
+    if (graph.version !== graphVersion) throw new WorkDagConflict("STALE_DAG");
+    const policyVersion = this.manager.organizationCoordinationPolicyVersion(project, owner);
+    const managerAssignment = stage.assignments.find((a) => a.node_id === binding.node_id);
+    const candidates = new Set(organizationDelegationCandidates(org, graph, binding.node_id).map((a) => a.node_id));
+    const targets = binding.organization_management.target_node_ids;
+    if (stage.organization_version !== org.version || stage.plan_version !== plan.version ||
+      plan.reports.length || graph.archived_at || graph.mode !== "active" ||
+      this.works.dag.projectMode(project, owner) !== "active" || policyVersion === null ||
+      !managerAssignment || Number(managerAssignment.effective_autonomy_ceiling.slice(1)) < 4 ||
+      !targets.length || targets.length > 4 || targets.some((id) =>
+        !candidates.has(id) || graph.nodes.find((n) => n.id === id)?.attempts.length) ||
+      ["failed", "cancelled"].includes(source.status) ||
+      !Number.isInteger(minutes) || minutes < 1 || minutes > 60)
+      throw new WorkDagConflict("ORGANIZATION_COORDINATION_NOT_AUTHORIZED");
+    const prior = graph.organization_coordination;
+    if (prior?.status === "armed" && prior.manager_work_id === source.id &&
+      prior.policy_version === policyVersion && Date.parse(prior.expires_at) > Date.now())
+      return graph;
+    if (prior && (prior.work_ids || prior.status === "armed" ||
+      prior.manager_work_id !== source.id))
+      throw new WorkDagConflict("ORGANIZATION_COORDINATION_RESERVED");
+    graph.organization_coordination = {
+      manager_work_id: source.id,
+      target_node_ids: [...targets].sort(),
+      policy_version: policyVersion,
+      expires_at: new Date(Date.now() + minutes * 60_000).toISOString(),
+      status: "armed"
+    };
+    return this.works.dag.save(graph, "Владелец разрешил автоматическое делегирование", false, false, true);
+  }
+
+  cancelOrganizationCoordination(graphId: string, owner: string, version: number): WorkDag {
+    const graph = this.works.dag.get(graphId, owner);
+    if (!graph?.organization_stage) throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
+    const grant = graph.organization_coordination;
+    if (!grant || grant.work_ids || !["armed", "paused"].includes(grant.status))
+      throw new WorkDagConflict("ORGANIZATION_COORDINATION_NOT_AUTHORIZED");
+    grant.status = "cancelled";
+    grant.reason = "OWNER_CANCELLED";
+    return this.works.dag.save(graph, "Владелец отменил разрешение менеджера", false, false, true);
+  }
+
+  private advanceOrganizationCoordination(record: WorkDag): void {
+    const grant = record.organization_coordination;
+    if (!grant || !this.works.ownerWritable(record.owner_id)) return;
+    if (grant.status === "monitoring") {
+      const children = (grant.work_ids ?? []).map((id) => this.works.get(id, record.owner_id));
+      const failed = children.find((child) =>
+        !child || ["failed", "cancelled"].includes(child.status)
+      );
+      const missing = children.some((child) => !child);
+      const complete = children.length > 0 && children.every((child) => child?.status === "completed");
+      const needsOwner = children.some((child) => child?.status === "awaiting_approval");
+      const reason = missing ? "DELEGATED_WORK_MISSING" :
+        failed ? (failed.error_code ?? "DELEGATED_WORK_FAILED") :
+        needsOwner ? "OWNER_APPROVAL_REQUIRED" :
+        Date.parse(grant.expires_at) <= Date.now() && !complete ? "COORDINATION_DEADLINE" : undefined;
+      const status = missing || failed ? "attention" : complete ? "completed" : "monitoring";
+      if (status !== grant.status || reason !== grant.reason) {
+        grant.status = status;
+        if (reason) grant.reason = reason;
+        else delete grant.reason;
+        this.works.dag.save(record, "Состояние поручений менеджера обновлено", false, false, true);
+      }
+      return;
+    }
+    if (grant.status !== "armed") return;
+    const stop = (status: "paused" | "attention", reason: string) => {
+      const latest = this.works.dag.get(record.id, record.owner_id);
+      const current = latest?.organization_coordination;
+      if (!latest || current?.status !== "armed") return;
+      current.status = status;
+      current.reason = reason;
+      this.works.dag.save(latest, "Координация остановлена: " + reason, false, false, true);
+    };
+    try {
+      if (Date.parse(grant.expires_at) <= Date.now()) {
+        stop("attention", "COORDINATION_TIMEOUT");
+        return;
+      }
+      const block = this.manager.schedulingBlock(record.project_id, record.owner_id);
+      if (block || record.mode !== "active" ||
+        this.works.dag.projectMode(record.project_id, record.owner_id) !== "active" ||
+        this.manager.organizationCoordinationPolicyVersion(record.project_id, record.owner_id) !== grant.policy_version) {
+        stop("paused", block ?? "COORDINATION_AUTHORITY_CHANGED");
+        return;
+      }
+      this.works.withOrganizationPlan(record, (plan, org) => {
+        const source = this.works.get(grant.manager_work_id, record.owner_id);
+        const binding = source?.dag_binding;
+        const assigned = record.organization_stage?.assignments.find((a) => a.node_id === binding?.node_id);
+        if (!source || !binding?.organization_management ||
+          !assigned || Number(assigned.effective_autonomy_ceiling.slice(1)) < 4 ||
+          JSON.stringify([...binding.organization_management.target_node_ids].sort()) !==
+            JSON.stringify(grant.target_node_ids))
+          throw new WorkDagConflict("ORGANIZATION_COORDINATION_NOT_AUTHORIZED");
+        if (["failed", "cancelled"].includes(source.status))
+          throw new WorkDagConflict(source.error_code ?? "MANAGER_WORK_FAILED");
+        if (source.status !== "completed") return;
+        const meta = this.works.runtime.artifacts(record.project_id, record.owner_id, source.id)
+          .find((a) => a.name === "organization_delegation.json" && a.published);
+        if (!meta) throw new WorkDagConflict("ORGANIZATION_DELEGATION_UNAVAILABLE");
+        const receipt = this.applyOrganizationDelegation(
+          record.project_id, record.owner_id, record.id, record.version,
+          source.id, meta.sha256, plan, org
+        );
+        const latest = this.works.dag.get(record.id, record.owner_id)!;
+        const current = latest.organization_coordination;
+        if (current?.status !== "armed" || current.manager_work_id !== source.id)
+          throw new WorkDagConflict("ORGANIZATION_COORDINATION_NOT_AUTHORIZED");
+        current.status = "monitoring";
+        current.work_ids = receipt.work_ids;
+        current.artifact_sha256 = meta.sha256;
+        this.works.dag.save(latest, "Проверенное предложение менеджера применено автоматически", false, false, true);
+      });
+    } catch (error) {
+      if (!(error instanceof WorkDagConflict || error instanceof ManagerWorkConflict ||
+        error instanceof StarsOrganizationStoreError)) throw error;
+      stop("attention", error.message);
+    }
+  }
+
   armOrganizationReplyWait(
     project: string,
     owner: string,
@@ -685,15 +829,21 @@ export class WorkDagCoordinator {
     for (const graph of this.works.dag.active()) {
       if (graph.organization_stage && this.works.ownerWritable(graph.owner_id)) {
         const waiting = graph.nodes.filter((n) => n.organization_wait?.status === "waiting");
-        if (waiting.length) {
+        const armed = graph.organization_coordination?.status === "armed";
+        if (waiting.length || armed) {
+          if (armed) {
+            graph.organization_coordination!.status = "paused";
+            graph.organization_coordination!.reason = "RESTART_REQUIRES_RESUME";
+          }
           for (const node of waiting) {
             node.organization_wait!.status = "paused";
             node.organization_wait!.reason = "RESTART_REQUIRES_RESUME";
           }
           this.works.dag.save(
             graph,
-            "После перезапуска ожидание требует подтверждения",
+            "После перезапуска автоматическое продолжение требует подтверждения",
             false,
+            true,
             true
           );
         }
@@ -749,6 +899,8 @@ export class WorkDagCoordinator {
       if (onlyGraphId !== undefined && record.id !== onlyGraphId) continue;
       if (record.organization_stage) {
         this.advanceOrganizationWait(record);
+        const latest = this.works.dag.get(record.id, record.owner_id);
+        if (latest) this.advanceOrganizationCoordination(latest);
         continue;
       }
       if (record.client_request_id.startsWith("org-stage:")) continue;
