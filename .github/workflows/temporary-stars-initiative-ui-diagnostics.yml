@@ -1,0 +1,35 @@
+name: Temporary STARS initiative UI diagnostics
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.head_ref == 'feature/kosmora-stars-initiative-ui'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned formatter output
+        run: |
+          set -euo pipefail
+          pnpm exec prettier --write apps/web/src/app/stars/organizations/organization-{initiatives,initiative-runtime}.tsx
+          git diff --name-only -z | while IFS= read -r -d '' f; do
+            printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+            base64 -w 120 "$f"
+            printf 'KOSMORA_FORMAT_END\n'
+          done
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm --filter @cosmora/api exec vitest run test/work-dag.test.ts test/stars-proactive.test.ts

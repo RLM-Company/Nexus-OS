@@ -1,0 +1,35 @@
+name: Temporary STARS release integration diagnostics
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.head_ref == 'integration/kosmora-stars-release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned formatter output
+        run: |
+          set -euo pipefail
+          pnpm exec prettier --write apps/api/src/{automation-scheduler,manager-work-coordinator,project-automation-privacy,server}.ts apps/api/test/general-chat-background-run-coordinator.test.ts packages/{contracts,core}/src/index.ts packages/db/migrations/meta/_journal.json apps/web/src/app/stars/organizations/organization-{initiative-runtime,initiatives}.tsx docs/product/KOSMORA_STARS_RELEASE_INTEGRATION_2026-12-09_RU.md
+          git diff --name-only -z | while IFS= read -r -d '' f; do
+            printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+            base64 -w 120 "$f"
+            printf 'KOSMORA_FORMAT_END\n'
+          done
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm --filter @cosmora/api exec vitest run test/work-dag.test.ts test/stars-proactive.test.ts test/stars-organization-meetings.test.ts test/history-compaction.test.ts test/general-chat-background-run-coordinator.test.ts test/manager-work.test.ts
