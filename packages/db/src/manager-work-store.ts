@@ -308,6 +308,8 @@ export class ManagerWorkStore {
       Boolean(dagBinding?.organization_dispatch)
     )
       throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REQUIRED");
+    if (dagBinding?.organization_communication && !dagBinding.organization_dispatch)
+      throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REQUIRED");
     if (
       dagBinding?.organization_dispatch &&
       (!dormant || !dagBinding.task_only || dagBinding.bound)
@@ -511,6 +513,20 @@ export class ManagerWorkStore {
     options: { fencedCancellation?: boolean; includeDraft?: boolean } = {}
   ): ManagerWork {
     if (!options.fencedCancellation) this.assertWritable(state.owner_id);
+    const previous = this.get(state.id, state.owner_id);
+    if (previous?.dag_binding?.organization_dispatch) {
+      const expected = previous.dag_binding;
+      const actual = state.dag_binding;
+      if (
+        !actual ||
+        JSON.stringify({ ...expected, bound: false }) !==
+          JSON.stringify({ ...actual, bound: false }) ||
+        (expected.bound && !actual.bound) ||
+        JSON.stringify(previous.request) !== JSON.stringify(state.request) ||
+        (expected.bound && JSON.stringify(previous.materials) !== JSON.stringify(state.materials))
+      )
+        throw new ManagerWorkConflict("ORGANIZATION_COMMUNICATION_CONFLICT");
+    }
     const next = structuredClone(state);
     next.version++;
     next.updated_at = new Date().toISOString();
