@@ -1,3 +1,9 @@
+import type {
+  StarsProactiveAction,
+  StarsProactiveInput,
+  StarsProactivePage,
+  StarsProactiveRule
+} from "@cosmora/contracts";
 import {
   memoryContainsCredential,
   type OrganizationMemoryCreate,
@@ -1048,6 +1054,212 @@ export class StarsOrgStore {
           provenance: "owner_recorded" as const
         }));
       return { items, next_cursor: rows.length > 50 ? rows[49]!.id : null };
+    });
+  }
+
+  #proactiveRow(owner: string, scope: string, id: string): StarsProactiveRule {
+    const row = this.sqlite
+      .prepare(
+        "SELECT state_json FROM stars_proactive_rules WHERE owner_id=? AND team_scope=? AND id=?"
+      )
+      .get(owner, scope, id) as { state_json: string } | undefined;
+    if (!row) throw new StarsOrganizationStoreError("NOT_FOUND");
+    return JSON.parse(row.state_json) as StarsProactiveRule;
+  }
+
+  #saveProactive(owner: string, previous: StarsProactiveRule, next: StarsProactiveRule): void {
+    const result = this.sqlite
+      .prepare(
+        "UPDATE stars_proactive_rules SET version=?,due_at=?,status=?,state_json=? WHERE id=? AND owner_id=? AND team_scope=? AND version=?"
+      )
+      .run(
+        next.version,
+        next.due_at,
+        next.status,
+        JSON.stringify(next),
+        next.id,
+        owner,
+        next.team_scope,
+        previous.version
+      );
+    if (Number(result.changes) !== 1) throw new StarsOrganizationStoreError("STALE_VERSION");
+  }
+
+  createProactiveRule(
+    scope: string,
+    owner: string,
+    actor: string,
+    input: StarsProactiveInput,
+    eligible: (org: StarsOrganization, assignment: string) => boolean,
+    now = new Date().toISOString()
+  ): StarsProactiveRule {
+    return this.#organizationTransaction(owner, () => {
+      const org = this.organization(scope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const fingerprint = JSON.stringify([actor, input]);
+      const prior = this.sqlite
+        .prepare(
+          "SELECT request_json,state_json FROM stars_proactive_rules WHERE owner_id=? AND team_scope=? AND client_request_id=?"
+        )
+        .get(owner, scope, input.client_request_id) as
+        { request_json: string; state_json: string } | undefined;
+      if (prior) {
+        if (prior.request_json !== fingerprint)
+          throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        return JSON.parse(prior.state_json) as StarsProactiveRule;
+      }
+      if (org.version !== input.expected_organization_version)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      const date = Date.parse(input.due_at);
+      if (
+        !Number.isFinite(date) ||
+        new Date(date).toISOString() !== input.due_at ||
+        date <= Date.parse(now) ||
+        !input.title.trim() ||
+        !input.goal.trim() ||
+        !eligible(org, input.assignment_id)
+      )
+        throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      const count = this.sqlite
+        .prepare(
+          "SELECT COUNT(*) AS n FROM stars_proactive_rules WHERE owner_id=? AND status IN ('scheduled','pending_review')"
+        )
+        .get(owner) as { n: number };
+      if (count.n >= 128) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      const rule: StarsProactiveRule = {
+        id: randomUUID(),
+        team_scope: scope,
+        organization_version: org.version,
+        version: 1,
+        input,
+        due_at: input.due_at,
+        status: "scheduled",
+        occurrence: null,
+        recorded_count: 0,
+        created_by: actor,
+        created_at: now,
+        execution_enabled: false
+      };
+      this.sqlite
+        .prepare(
+          "INSERT INTO stars_proactive_rules(id,owner_id,team_scope,organization_version,client_request_id,request_json,version,due_at,status,state_json) VALUES(?,?,?,?,?,?,?,?,?,?)"
+        )
+        .run(
+          rule.id,
+          owner,
+          scope,
+          org.version,
+          input.client_request_id,
+          fingerprint,
+          1,
+          rule.due_at,
+          rule.status,
+          JSON.stringify(rule)
+        );
+      return rule;
+    });
+  }
+
+  listProactiveRules(scope: string, owner: string, after = ""): StarsProactivePage {
+    if (!this.organization(scope, owner)) throw new StarsOrganizationStoreError("NOT_FOUND");
+    const rows = this.sqlite
+      .prepare(
+        "SELECT id,state_json FROM stars_proactive_rules WHERE owner_id=? AND team_scope=? AND id>? ORDER BY id LIMIT 51"
+      )
+      .all(owner, scope, after) as Array<{ id: string; state_json: string }>;
+    return {
+      items: rows.slice(0, 50).map((r) => JSON.parse(r.state_json) as StarsProactiveRule),
+      next_cursor: rows.length > 50 ? rows[49]!.id : null
+    };
+  }
+
+  /** Called by the canonical AutomationScheduler, never a separate timer.
+   * Each due occurrence becomes one reviewable proposal, not a model run. */
+  collectProactiveRules(
+    now: string,
+    eligible: (org: StarsOrganization, assignment: string) => boolean
+  ): number {
+    const due = this.sqlite
+      .prepare(
+        "SELECT id,owner_id,team_scope FROM stars_proactive_rules r WHERE status='scheduled' AND due_at<=? AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle f WHERE f.owner_id=r.owner_id AND f.state<>'active') AND NOT EXISTS(SELECT 1 FROM work_owner_fences f WHERE f.owner_id=r.owner_id AND f.fenced=1) ORDER BY due_at,id LIMIT 50"
+      )
+      .all(now) as Array<{ id: string; owner_id: string; team_scope: string }>;
+    let collected = 0;
+    for (const item of due) {
+      this.#organizationTransaction(item.owner_id, () => {
+        const rule = this.#proactiveRow(item.owner_id, item.team_scope, item.id);
+        if (rule.status !== "scheduled" || rule.due_at > now) return;
+        if (
+          this.sqlite
+            .prepare("SELECT 1 FROM work_owner_fences WHERE owner_id=? AND fenced=1")
+            .get(item.owner_id)
+        )
+          return;
+        const org = this.organization(item.team_scope, item.owner_id);
+        if (
+          !org ||
+          org.version !== rule.organization_version ||
+          !eligible(org, rule.input.assignment_id)
+        ) {
+          this.#saveProactive(item.owner_id, rule, {
+            ...rule,
+            version: rule.version + 1,
+            status: "blocked"
+          });
+          return;
+        }
+        this.#saveProactive(item.owner_id, rule, {
+          ...rule,
+          version: rule.version + 1,
+          status: "pending_review",
+          occurrence: { due_at: rule.due_at, recorded_at: now },
+          recorded_count: rule.recorded_count + 1
+        });
+        collected++;
+      });
+    }
+    return collected;
+  }
+
+  reviewProactiveRule(
+    scope: string,
+    owner: string,
+    id: string,
+    input: StarsProactiveAction,
+    eligible: (org: StarsOrganization, assignment: string) => boolean,
+    nextDaily: (due: string, now: string) => string | null,
+    now = new Date().toISOString()
+  ): StarsProactiveRule {
+    return this.#organizationTransaction(owner, () => {
+      const org = this.organization(scope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const rule = this.#proactiveRow(owner, scope, id);
+      if (rule.version !== input.expected_version)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      if (
+        rule.status === "cancelled" ||
+        rule.status === "completed" ||
+        (input.action === "dismiss" && rule.status !== "pending_review")
+      )
+        throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      let status: StarsProactiveRule["status"] = "cancelled";
+      let due = rule.due_at;
+      if (input.action === "dismiss") {
+        status = "completed";
+        if (rule.input.mode === "daily") {
+          if (org.version !== rule.organization_version || !eligible(org, rule.input.assignment_id))
+            status = "blocked";
+          else {
+            const next = nextDaily(rule.due_at, now);
+            if (!next || next <= now) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+            due = next;
+            status = "scheduled";
+          }
+        }
+      }
+      const next: StarsProactiveRule = { ...rule, version: rule.version + 1, status, due_at: due };
+      this.#saveProactive(owner, rule, next);
+      return next;
     });
   }
 

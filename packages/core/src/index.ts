@@ -68,3 +68,5 @@ export * from "./stars-organization-messages.js";
 export * from "./stars-organization-tasks.js";
 
 export * from "./stars-organization-meetings.js";
+
+export * from "./stars-proactive.js";

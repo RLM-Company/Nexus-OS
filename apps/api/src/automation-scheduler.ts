@@ -1,5 +1,11 @@
 import type { FastifyBaseLogger } from "fastify";
-import type { AutomationStore, ScheduledDispatchStore, StarsMissionStore } from "@cosmora/db";
+import type {
+  AutomationStore,
+  ScheduledDispatchStore,
+  StarsMissionStore,
+  StarsOrgStore
+} from "@cosmora/db";
+import { canProposeOrganizationInitiative } from "@cosmora/core";
 import { dispatchScheduledStars } from "./scheduled-stars-dispatch.js";
 import { tickStarsAutomation } from "./stars-automation-ticker.js";
 import type { AutomationRunner } from "./automation-runner.js";
@@ -10,6 +16,7 @@ export interface AutomationSchedulerOptions {
   runner: AutomationRunner;
   coordinator: ManagerWorkCoordinator;
   scheduledStars?: { schedules: ScheduledDispatchStore; missions: StarsMissionStore };
+  organizationInitiatives?: StarsOrgStore;
   /** #06 Stars automation: cheap per-tick mission checks through the canonical
    * scheduler. No second timer; owner ids are supplied by the server. */
   starsAutomation?: { missions: StarsMissionStore; ownerIds: readonly string[] };
@@ -47,6 +54,7 @@ const asMessage = (cause: unknown): string =>
 export class AutomationScheduler {
   readonly #store: AutomationStore;
   readonly #scheduledStars: AutomationSchedulerOptions["scheduledStars"];
+  readonly #organizationInitiatives: AutomationSchedulerOptions["organizationInitiatives"];
   readonly #starsAutomation: AutomationSchedulerOptions["starsAutomation"];
   readonly #runner: AutomationRunner;
   readonly #coordinator: ManagerWorkCoordinator;
@@ -61,6 +69,7 @@ export class AutomationScheduler {
   constructor(options: AutomationSchedulerOptions) {
     this.#store = options.store;
     this.#scheduledStars = options.scheduledStars;
+    this.#organizationInitiatives = options.organizationInitiatives;
     this.#starsAutomation = options.starsAutomation;
     this.#runner = options.runner;
     this.#coordinator = options.coordinator;
@@ -158,6 +167,17 @@ export class AutomationScheduler {
         } catch (cause) {
           record(cause, `scheduled Stars ${item.id}`);
         }
+      }
+    }
+
+    if (this.#organizationInitiatives) {
+      try {
+        summary.collected += this.#organizationInitiatives.collectProactiveRules(
+          this.#now(),
+          canProposeOrganizationInitiative
+        );
+      } catch (cause) {
+        record(cause, "Organization initiatives");
       }
     }
 

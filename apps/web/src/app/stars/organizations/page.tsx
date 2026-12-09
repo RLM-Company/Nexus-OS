@@ -15,6 +15,7 @@ import { OrganizationTasks } from "./organization-tasks";
 import { OrganizationMeetings } from "./organization-meetings";
 import { OrganizationMembers } from "./organization-members";
 import { OrganizationMemory } from "./organization-memory";
+import { OrganizationInitiatives } from "./organization-initiatives";
 import { OrganizationEditor, type AssignmentView } from "./organization-editor";
 import { newId } from "./organization-layout";
 import styles from "./organization.module.css";
@@ -527,6 +528,15 @@ export default function OrganizationsPage() {
             }}
           />
           <OrganizationMemory
+            key={record.team_scope + ":" + record.version}
+            organization={record}
+            disabled={busy || dirty || mustRefresh}
+            onAccessLost={() => {
+              clear();
+              setIssue("Доступ к организации недоступен. Данные в окне очищены.");
+            }}
+          />
+          <OrganizationInitiatives
             key={record.team_scope + ":" + record.version}
             organization={record}
             disabled={busy || dirty || mustRefresh}

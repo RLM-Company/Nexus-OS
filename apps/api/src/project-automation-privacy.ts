@@ -10,6 +10,7 @@ const starsTables = [
   "stars_organization_meetings",
   "stars_organization_memory_grants",
   "stars_organization_memory",
+  "stars_proactive_rules",
   "stars_org_snapshots"
 ] as const;
 
