@@ -14,7 +14,7 @@ it("searches images through the configured engine and rejects foreign decks and 
     const decks = new PresentationStore(db.sqlite);
     const deck = decks.create("alice", "Private deck text");
     const search = new WebSearch("http://search:8080", (input) => {
-      calls.push(String(input));
+      calls.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
       return Promise.resolve(
         new Response(
           JSON.stringify({

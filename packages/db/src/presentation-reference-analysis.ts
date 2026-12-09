@@ -10,17 +10,28 @@ export type ReferenceAnalysis = {
 
 export function parseReferenceAnalysis(raw: string): ReferenceAnalysis {
   if (raw.length > 12_000) throw Error("INVALID_REFERENCE_ANALYSIS");
-  const value: unknown = JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gu, ""));
+  const value: unknown = JSON.parse(
+    raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gu, "")
+  );
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw Error("INVALID_REFERENCE_ANALYSIS");
   const item = value as Record<string, unknown>;
-  const fields = ["typography", "composition", "imagery", "textures", "style", "uncertainty"] as const;
+  const fields = [
+    "typography",
+    "composition",
+    "imagery",
+    "textures",
+    "style",
+    "uncertainty"
+  ] as const;
   if (
     Object.keys(item).length !== fields.length + 1 ||
     !Array.isArray(item.palette) ||
     item.palette.length < 1 ||
     item.palette.length > 8 ||
-    item.palette.some((color: unknown) => typeof color !== "string" || !/^#[a-f0-9]{6}$/iu.test(color))
+    item.palette.some(
+      (color: unknown) => typeof color !== "string" || !/^#[a-f0-9]{6}$/iu.test(color)
+    )
   )
     throw Error("INVALID_REFERENCE_ANALYSIS");
   const read = (key: (typeof fields)[number]): string => {

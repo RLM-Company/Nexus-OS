@@ -14,7 +14,9 @@ import type {
   PrivacySection
 } from "./account-settings/privacy/coordinator.js";
 
-const original = (render: Pick<PresentationRender, "id" | "mime" | "size_bytes" | "sha256">): OriginalBinary => ({
+const original = (
+  render: Pick<PresentationRender, "id" | "mime" | "size_bytes" | "sha256">
+): OriginalBinary => ({
   id: render.id,
   filename: `${render.id}.${render.mime === "image/png" ? "png" : "jpg"}`,
   content_type: render.mime,

@@ -25,15 +25,23 @@ function Report({ report }: { report: ApprovedAnalysis }) {
   const { analysis } = report;
   return (
     <div>
-      <p>Модель: {report.provider} / {report.model}</p>
+      <p>
+        Модель: {report.provider} / {report.model}
+      </p>
       <p>Приблизительная палитра: {analysis.palette.join(", ")}</p>
       <dl>
-        <dt>Типографика</dt><dd>{analysis.typography}</dd>
-        <dt>Композиция</dt><dd>{analysis.composition}</dd>
-        <dt>Иллюстрации</dt><dd>{analysis.imagery}</dd>
-        <dt>Текстуры</dt><dd>{analysis.textures}</dd>
-        <dt>Стиль</dt><dd>{analysis.style}</dd>
-        <dt>Неопределённость</dt><dd>{analysis.uncertainty}</dd>
+        <dt>Типографика</dt>
+        <dd>{analysis.typography}</dd>
+        <dt>Композиция</dt>
+        <dd>{analysis.composition}</dd>
+        <dt>Иллюстрации</dt>
+        <dd>{analysis.imagery}</dd>
+        <dt>Текстуры</dt>
+        <dd>{analysis.textures}</dd>
+        <dt>Стиль</dt>
+        <dd>{analysis.style}</dd>
+        <dt>Неопределённость</dt>
+        <dd>{analysis.uncertainty}</dd>
       </dl>
     </div>
   );
@@ -96,10 +104,13 @@ export function PresentationReferenceAnalysis({
         ...json({ version, attempt: id, consent: true })
       });
       // Reuse the canonical run stream; no duplicate model request on reconnect.
-      const stream = await fetch(`/api/v1/chat-runs/${encodeURIComponent(accepted.run_id)}/events`, {
-        cache: "no-store",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)])
-      });
+      const stream = await fetch(
+        `/api/v1/chat-runs/${encodeURIComponent(accepted.run_id)}/events`,
+        {
+          cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)])
+        }
+      );
       if (!stream.ok || !stream.body) throw Error("Не удалось подключиться к анализу.");
       const reader = stream.body.getReader();
       try {
@@ -147,17 +158,37 @@ export function PresentationReferenceAnalysis({
   return (
     <section aria-label="Анализ референсов">
       <h3>Анализ дизайна</h3>
-      {approved && <><p>Утверждённый анализ</p><Report report={approved} /></>}
+      {approved && (
+        <>
+          <p>Утверждённый анализ</p>
+          <Report report={approved} />
+        </>
+      )}
       <p>Сохраните выбор одного или двух образцов. ИИ предложит описание их визуального стиля.</p>
       <label>
-        <input type="checkbox" checked={consent} disabled={busy || disabled} onChange={(event) => setConsent(event.target.checked)} />
+        <input
+          type="checkbox"
+          checked={consent}
+          disabled={busy || disabled}
+          onChange={(event) => setConsent(event.target.checked)}
+        />
         Разрешаю передать выбранные изображения модели и использовать лимит ИИ
       </label>
-      <button type="button" disabled={busy || disabled || !consent || selectedCount < 1 || selectedCount > 2 || version < 1} onClick={() => void start()}>
+      <button
+        type="button"
+        disabled={
+          busy || disabled || !consent || selectedCount < 1 || selectedCount > 2 || version < 1
+        }
+        onClick={() => void start()}
+      >
         {busy ? "Обработка…" : attempt ? "Подключиться к анализу" : "Проанализировать референсы"}
       </button>
       {attempt && (
-        <button type="button" disabled={busy || disabled} onClick={() => void run((signal) => lookup(attempt, signal))}>
+        <button
+          type="button"
+          disabled={busy || disabled}
+          onClick={() => void run((signal) => lookup(attempt, signal))}
+        >
           Проверить результат
         </button>
       )}
