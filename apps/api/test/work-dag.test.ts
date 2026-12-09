@@ -777,13 +777,23 @@ it.each([
   }
 );
 
-it.each(["apply", "forged target", "critic rejects", "stale roster"] as const)(
+it.each([
+  "apply", "forged target", "critic rejects", "stale roster",
+  "auto-apply", "auto-low-manager", "auto-low-policy", "auto-cancel",
+  "auto-restart", "auto-timeout", "auto-policy-revoke", "auto-stale-roster",
+  "auto-worker-failed"
+] as const)(
   "applies only an owner-confirmed reviewed manager selection: %s",
   async (scenario) => {
     const f = await fixture({
       output: (request) => {
-        if (!JSON.stringify(request.messages).includes("Coordinate the department"))
+        const input = JSON.stringify(request.messages);
+        if (!input.includes("Coordinate the department")) {
+          if (scenario === "auto-worker-failed" && request.task_type === "manager_work_review" &&
+            input.includes("Create an exact brief"))
+            return { verdict: "FAIL", reason: "Worker review failed" };
           return undefined;
+        }
         if (request.task_type === "manager_work_draft") {
           return {
             files: [
@@ -802,13 +812,20 @@ it.each(["apply", "forged target", "critic rejects", "stale roster"] as const)(
         return undefined;
       }
     });
+    const automatic = scenario.startsWith("auto-");
+    if (automatic && scenario !== "auto-low-policy")
+      f.policy.updateProfile({
+        projectId: f.project.id, baseLevel: "A4", overrides: [],
+        expectedVersion: f.policy.getProfile(f.project.id)!.version
+      });
+    const level = automatic && scenario !== "auto-low-manager" ? "A4" as const : "A3" as const;
     const orgStore = new StarsOrgStore(f.db.sqlite);
     const configuration: StarsOrganizationInput = {
       name: "Department",
-      autonomy: "A3",
-      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A3" }],
+      autonomy: level,
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: level }],
       participants: [
-        { id: "m", name: "Manager", kind: "agent", autonomy: "A3" },
+        { id: "m", name: "Manager", kind: "agent", autonomy: level },
         { id: "p", name: "Worker", kind: "agent", autonomy: "A2" },
         { id: "q", name: "Outside", kind: "agent", autonomy: "A2" }
       ],
@@ -820,7 +837,7 @@ it.each(["apply", "forged target", "critic rejects", "stale roster"] as const)(
           manager_assignment_id: null,
           role: "manager",
           title: "Manager",
-          autonomy: "A3"
+          autonomy: level
         },
         {
           id: "worker",
@@ -916,6 +933,81 @@ it.each(["apply", "forged target", "critic rejects", "stale roster"] as const)(
       const accepted = await dispatch("manager", ["brief", "independent"]);
       expect(accepted.statusCode).toBe(200);
       const source = accepted.json<{ work_id: string }>().work_id;
+      if (automatic) {
+        const admitted = f.dag.get(graph.id, owner)!;
+        const grantPayload = { ...common, expected_graph_version: admitted.version,
+          manager_work_id: source, wait_minutes: 5 };
+        const arm = (body: typeof grantPayload = grantPayload) => app.inject({
+          method: "POST", url: base + "/arm-coordination", payload: body
+        });
+        expect((await arm({ ...grantPayload, acknowledge_cost: false })).statusCode).toBe(400);
+        identity = { ...identity, actor_id: "worker" };
+        expect((await arm()).statusCode).toBe(403);
+        identity = { ...identity, actor_id: owner };
+        const armed = await arm();
+        if (scenario === "auto-low-manager" || scenario === "auto-low-policy") {
+          expect(armed.statusCode).toBe(409);
+          f.dag.advance();
+          expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+          expect(f.calls).toHaveLength(0);
+          return;
+        }
+        expect(armed.statusCode).toBe(200);
+        expect(armed.json<{ coordination: { status: string } }>().coordination.status).toBe("armed");
+        f.dag.advance();
+        expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+        expect(f.calls).toHaveLength(0);
+        if (scenario === "auto-cancel") {
+          const cancelled = await app.inject({
+            method: "POST", url: base + "/cancel-coordination",
+            payload: { graph_id: graph.id, expected_graph_version: f.dag.get(graph.id, owner)!.version }
+          });
+          expect(cancelled.statusCode).toBe(200);
+        } else if (scenario === "auto-restart") {
+          f.dag.recoverAutomation();
+        } else if (scenario === "auto-timeout") {
+          const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6 * 60_000);
+          try { f.dag.advance(); } finally { clock.mockRestore(); }
+        }
+        await f.coordinator.execute(source, owner);
+        expect(f.store.get(source, owner)?.status).toBe("completed");
+        expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+        if (scenario === "auto-policy-revoke") {
+          f.policy.updateProfile({
+            projectId: f.project.id, baseLevel: "A2", overrides: [],
+            expectedVersion: f.policy.getProfile(f.project.id)!.version
+          });
+        } else if (scenario === "auto-stale-roster") {
+          orgStore.replaceOrganization(org.team_scope, owner, owner, org.version, {
+            ...configuration,
+            participants: configuration.participants.map((p) => p.id === "m" ? { ...p, status: "paused" } : p)
+          });
+        }
+        f.dag.advance();
+        f.dag.advance();
+        const latest = f.dag.get(graph.id, owner)!;
+        const state = latest.organization_coordination!;
+        if (scenario !== "auto-apply" && scenario !== "auto-worker-failed") {
+          expect(["paused", "cancelled", "attention"]).toContain(state.status);
+          expect(state.work_ids).toBeUndefined();
+          expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+          expect(f.calls).toHaveLength(3);
+          return;
+        }
+        expect(state.status).toBe("monitoring");
+        expect(state.work_ids).toHaveLength(2);
+        expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+        expect(f.calls).toHaveLength(3);
+        for (const id of state.work_ids!) {
+          expect(f.store.get(id, owner)?.dag_binding?.organization_delegated_by?.work_id).toBe(source);
+          await f.coordinator.execute(id, owner);
+        }
+        f.dag.advance();
+        const terminal = f.dag.get(graph.id, owner)!.organization_coordination!;
+        expect(terminal.status).toBe(scenario === "auto-worker-failed" ? "attention" : "completed");
+        expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+        return;
+      }
       await f.coordinator.execute(source, owner);
       expect(f.store.list(f.project.id, owner)).toHaveLength(1);
       const meta = f.store.runtime
