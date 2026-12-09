@@ -1,4 +1,9 @@
-import { StarsProactiveInputSchema, StarsProactiveActionSchema, type StarsProactiveInput, type StarsProactiveAction } from "@cosmora/contracts";
+import {
+  StarsProactiveInputSchema,
+  StarsProactiveActionSchema,
+  type StarsProactiveInput,
+  type StarsProactiveAction
+} from "@cosmora/contracts";
 import { canProposeOrganizationInitiative, nextDispatchAt } from "@cosmora/core";
 import {
   OrganizationMemoryCreateSchema,
@@ -604,20 +609,50 @@ export function registerStarsOrganizationRoutes(
   app.get<{ Params: { teamScope: string }; Querystring: { after?: string } }>(
     base + "/:teamScope/initiatives",
     { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, querystring: memberQuery } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.listProactiveRules(request.params.teamScope, identity.owner_id, request.query.after))
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.listProactiveRules(request.params.teamScope, identity.owner_id, request.query.after)
+      )
   );
   app.post<{ Params: { teamScope: string }; Body: StarsProactiveInput }>(
     base + "/:teamScope/initiatives",
-    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, body: StarsProactiveInputSchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.createProactiveRule(request.params.teamScope, identity.owner_id, identity.actor_id, request.body, canProposeOrganizationInitiative))
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: StarsProactiveInputSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.createProactiveRule(
+          request.params.teamScope,
+          identity.owner_id,
+          identity.actor_id,
+          request.body,
+          canProposeOrganizationInitiative
+        )
+      )
   );
   app.post<{ Params: { teamScope: string; ruleId: string }; Body: StarsProactiveAction }>(
     base + "/:teamScope/initiatives/:ruleId/review",
-    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params: Type.Object({ teamScope: Scope, ruleId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }), body: StarsProactiveActionSchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.reviewProactiveRule(request.params.teamScope, identity.owner_id, request.params.ruleId, request.body,
-        canProposeOrganizationInitiative, (due, now) => nextDispatchAt("daily", due, now)))
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          ruleId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: StarsProactiveActionSchema
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.reviewProactiveRule(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.ruleId,
+          request.body,
+          canProposeOrganizationInitiative,
+          (due, now) => nextDispatchAt("daily", due, now)
+        )
+      )
   );
 }

@@ -2,20 +2,26 @@ import { Type, type Static } from "typebox";
 
 const Id = Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" });
 const Version = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 });
-export const StarsProactiveInputSchema = Type.Object({
-  client_request_id: Id,
-  expected_organization_version: Version,
-  assignment_id: Id,
-  title: Type.String({ minLength: 1, maxLength: 160, pattern: "\\S" }),
-  goal: Type.String({ minLength: 1, maxLength: 2000, pattern: "\\S" }),
-  due_at: Type.String({ format: "date-time" }),
-  mode: Type.Union([Type.Literal("once"), Type.Literal("daily")])
-}, { additionalProperties: false });
+export const StarsProactiveInputSchema = Type.Object(
+  {
+    client_request_id: Id,
+    expected_organization_version: Version,
+    assignment_id: Id,
+    title: Type.String({ minLength: 1, maxLength: 160, pattern: "\\S" }),
+    goal: Type.String({ minLength: 1, maxLength: 2000, pattern: "\\S" }),
+    due_at: Type.String({ format: "date-time" }),
+    mode: Type.Union([Type.Literal("once"), Type.Literal("daily")])
+  },
+  { additionalProperties: false }
+);
 export type StarsProactiveInput = Static<typeof StarsProactiveInputSchema>;
-export const StarsProactiveActionSchema = Type.Object({
-  expected_version: Version,
-  action: Type.Union([Type.Literal("dismiss"), Type.Literal("cancel")])
-}, { additionalProperties: false });
+export const StarsProactiveActionSchema = Type.Object(
+  {
+    expected_version: Version,
+    action: Type.Union([Type.Literal("dismiss"), Type.Literal("cancel")])
+  },
+  { additionalProperties: false }
+);
 export type StarsProactiveAction = Static<typeof StarsProactiveActionSchema>;
 export type StarsProactiveRule = {
   id: string;

@@ -1,5 +1,10 @@
 import type { FastifyBaseLogger } from "fastify";
-import type { AutomationStore, ScheduledDispatchStore, StarsMissionStore, StarsOrgStore } from "@cosmora/db";
+import type {
+  AutomationStore,
+  ScheduledDispatchStore,
+  StarsMissionStore,
+  StarsOrgStore
+} from "@cosmora/db";
 import { canProposeOrganizationInitiative } from "@cosmora/core";
 import { dispatchScheduledStars } from "./scheduled-stars-dispatch.js";
 import { tickStarsAutomation } from "./stars-automation-ticker.js";
@@ -168,7 +173,8 @@ export class AutomationScheduler {
     if (this.#organizationInitiatives) {
       try {
         summary.collected += this.#organizationInitiatives.collectProactiveRules(
-          this.#now(), canProposeOrganizationInitiative
+          this.#now(),
+          canProposeOrganizationInitiative
         );
       } catch (cause) {
         record(cause, "Organization initiatives");
