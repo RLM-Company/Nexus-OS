@@ -7,7 +7,6 @@ const mobileWorkspaces = [
   { button: "Koscode", heading: "Новый чат" },
   { button: "Koswork", heading: "Новый чат" },
   { button: "Изображения", heading: "Создание изображений" },
-  { button: "Видео", heading: "Создание видео" },
   { button: "Multi-Agent", heading: "Multi-Agent" }
 ] as const;
 
@@ -24,7 +23,7 @@ test("keeps every main workspace usable at 390x844", async ({ page }) => {
       .getByRole("button", { name: isMode ? "Режимы" : "Все разделы", exact: true })
       .click();
     const menu = page.getByRole("dialog", { name: "Ваше пространство" });
-    await expect(menu.getByRole("button", { name: /^(Sound|Music)$/ })).toHaveCount(0);
+    await expect(menu.getByRole("button", { name: /^(Sound|Music|Видео)$/ })).toHaveCount(0);
     const destinations = isMode ? menu.locator(".drawer-modes") : menu;
     await destinations
       .getByRole("button", { name: new RegExp(`^${workspace.button}(?:\\s|$)`) })

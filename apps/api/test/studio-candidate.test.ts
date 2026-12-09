@@ -186,6 +186,21 @@ it("serves speech options and actual byte ranges through the owner route, and ke
       image_region_editing: { ready: false }
     }
   });
+  const retiredVideo = await owner.inject({
+    method: "POST",
+    url: prefix + "/video",
+    headers: consent,
+    payload: {
+      prompt: "Retired video generation",
+      duration_seconds: 5,
+      aspect_ratio: "16:9",
+      explicit_paid_consent: true
+    }
+  });
+  expect(retiredVideo.statusCode).toBe(503);
+  expect(retiredVideo.json()).toMatchObject({ error: { code: "MEDIA_UNAVAILABLE" } });
+  expect(service.list("alice")).toHaveLength(0);
+
   const response = await owner.inject({
     method: "POST",
     url: prefix + "/speech",

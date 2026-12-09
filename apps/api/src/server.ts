@@ -5,12 +5,7 @@ import { configuredServiceConnections } from "./service-integrations.js";
 import { configuredServiceAccounts } from "./integrations/oauth-runtime.js";
 import { serviceAccountsPrivacy } from "./integrations/oauth-privacy.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
-import {
-  ElevenLabsMediaAdapter,
-  GeminiVideoMediaAdapter,
-  RuntimeClock,
-  validGeminiVideoProject
-} from "@cosmora/model-gateway";
+import { ElevenLabsMediaAdapter, RuntimeClock } from "@cosmora/model-gateway";
 import {
   AgentBlueprintStore,
   DocumentLibraryStore,
@@ -279,17 +274,10 @@ try {
     ownerBudget: sharedBudget
   });
   const elevenLabsCredential = process.env.KOSMORA_MEDIA_ELEVENLABS_API_KEY?.trim();
-  const videoProject = process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_PROJECT?.trim();
-  const videoCredential = process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_ACCESS_TOKEN?.trim();
   const localVideoAssembler = await videoAssembler(process.env.KOSMORA_MEDIA_FFMPEG);
   const mediaService = new MediaService({
     ...(localVideoAssembler ? { videoAssembler: localVideoAssembler } : {}),
-    ...(process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_ENABLED === "true" &&
-    videoProject &&
-    validGeminiVideoProject(videoProject) &&
-    videoCredential
-      ? { video: new GeminiVideoMediaAdapter(videoProject, videoCredential) }
-      : {}),
+    // Video generation is retired in the product; historical media remains readable.
     ...(process.env.KOSMORA_MEDIA_ELEVENLABS_ENABLED === "true" && elevenLabsCredential
       ? { creativeAudio: new ElevenLabsMediaAdapter(elevenLabsCredential) }
       : {}),

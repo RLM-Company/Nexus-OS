@@ -468,8 +468,11 @@ const composerDraftStorageKey = (projectId: string | null, chatId: string | null
   `${COMPOSER_DRAFT_STORAGE_PREFIX}${projectId ? `project:${projectId}` : chatId ? `chat:${chatId}` : "new-chat"}`;
 
 const isToolSurface = (value: string | null): value is ToolSurface =>
-  // Hidden legacy audio links retain access to saved work; they are not navigation entries.
-  value === "sound" || value === "music" || TOOL_ITEMS.some((item) => item.id === value);
+  // Hidden legacy media links retain access to saved work; they are not navigation entries.
+  value === "sound" ||
+  value === "music" ||
+  value === "video" ||
+  TOOL_ITEMS.some((item) => item.id === value);
 /** Legacy `?surface=studio` links: the overview page was removed, so they open
  * the first real Studio tool. Keeps shared links working without the catalog. */
 const resolveToolSurface = (value: string | null): ToolSurface | null => {
