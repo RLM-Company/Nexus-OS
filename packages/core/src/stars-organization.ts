@@ -24,12 +24,14 @@ const ceiling = (...levels: AutonomyLevel[]): AutonomyLevel =>
 
 /** Validate a draft. Human roster positions are not accepted account memberships. */
 export function organizationAssignments(teamScope: string, input: StarsOrganizationInput) {
-  if (!isStarsOrganizationScope(teamScope) || !isStarsOrganizationInput(input))
-    return invalid();
+  if (!isStarsOrganizationScope(teamScope) || !isStarsOrganizationInput(input)) return invalid();
   const departments = index(input.departments);
   const participants = index(input.participants);
   const assignments = index(input.assignments);
-  if (!input.name.trim() || [...departments.values(), ...participants.values()].some((x) => !x.name.trim()))
+  if (
+    !input.name.trim() ||
+    [...departments.values(), ...participants.values()].some((x) => !x.name.trim())
+  )
     return invalid();
   const ancestry = new Map<string, Set<string>>();
   const departmentLevels = new Map<string, AutonomyLevel>();
@@ -83,9 +85,10 @@ export function organizationAssignments(teamScope: string, input: StarsOrganizat
         participants.get(cursor.participant_id)!.autonomy,
         departmentLevels.get(cursor.department_id)!
       );
-      cursor = cursor.manager_assignment_id === null
-        ? undefined
-        : assignments.get(cursor.manager_assignment_id);
+      cursor =
+        cursor.manager_assignment_id === null
+          ? undefined
+          : assignments.get(cursor.manager_assignment_id);
     }
     return {
       assignment_id: assignment.id,

@@ -77,17 +77,22 @@ export function registerStarsOrganizationRoutes(
     { validatorCompiler: TypeBoxValidatorCompiler, schema: { body: create } },
     (request, reply) =>
       ownerOnly(request, reply, (identity) => {
-        organizationAssignments(STARS_ORGANIZATION_PREFIX + "validation", request.body.configuration);
-        return reply.code(201).send(
-          view(
-            store.createOrganization(
-              identity.owner_id,
-              identity.actor_id,
-              request.body.client_request_id,
-              request.body.configuration
-            )
-          )
+        organizationAssignments(
+          STARS_ORGANIZATION_PREFIX + "validation",
+          request.body.configuration
         );
+        return reply
+          .code(201)
+          .send(
+            view(
+              store.createOrganization(
+                identity.owner_id,
+                identity.actor_id,
+                request.body.client_request_id,
+                request.body.configuration
+              )
+            )
+          );
       })
   );
   app.get<{ Params: { teamScope: string }; Querystring: { version?: string } }>(
