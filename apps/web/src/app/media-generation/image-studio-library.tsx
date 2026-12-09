@@ -51,12 +51,14 @@ export function ImageStudioLibrary({
   selected,
   onSelect,
   onUseReference,
-  disabled
+  disabled,
+  initiallyOpen = false
 }: {
   selected: StudioProfile | null;
   onSelect: (profile: StudioProfile | null) => void;
   onUseReference: (file: File) => void;
   disabled: boolean;
+  initiallyOpen?: boolean;
 }) {
   const [library, setLibrary] = useState<Library | null>(null);
   const [draft, setDraft] = useState<Draft>(empty);
@@ -165,6 +167,7 @@ export function ImageStudioLibrary({
   return (
     <details
       className={styles.references}
+      open={initiallyOpen || undefined}
       onToggle={(event) => {
         if (event.currentTarget.open && !library) void run(refresh);
       }}

@@ -27,7 +27,8 @@ import styles from "./media-workbench.module.css";
 type Reference = ChatImageAttachment & { id: string; url: string };
 export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sound" | "music" }) {
   const video = surface === "video";
-  const [gallery, setGallery] = useState(false);
+  const [view, setView] = useState<"create" | "editor" | "profiles" | "gallery">("create");
+  const gallery = view === "gallery";
   const [studioProfile, setStudioProfile] = useState<StudioProfile | null>(null);
   const [prompt, setPrompt] = useState("");
   const [ratio, setRatio] = useState("1:1");
@@ -222,6 +223,8 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
     );
   };
   const selectSource = useCallback((job: MediaJob) => {
+    setStudioProfile(null);
+    setView("editor");
     epoch.current++;
     refs.current.forEach((file) => URL.revokeObjectURL(file.url));
     refs.current = [];
@@ -326,10 +329,16 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
       </header>
       {!video && (
         <div className={styles.views} role="group" aria-label="Раздел изображений">
-          <button type="button" aria-pressed={!gallery} onClick={() => setGallery(false)}>
+          <button type="button" aria-pressed={view === "create"} onClick={() => setView("create")}>
             <WorkspaceIcon name="plus" /> Создать
           </button>
-          <button type="button" aria-pressed={gallery} onClick={() => setGallery(true)}>
+          <button type="button" aria-pressed={view === "editor"} onClick={() => setView("editor")}>
+            <WorkspaceIcon name="edit" /> Редактор
+          </button>
+          <button type="button" aria-pressed={view === "profiles"} onClick={() => setView("profiles")}>
+            <WorkspaceIcon name="images" /> Профили
+          </button>
+          <button type="button" aria-pressed={gallery} onClick={() => setView("gallery")}>
             <WorkspaceIcon name="images" /> Галерея
           </button>
         </div>
@@ -337,15 +346,26 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
       {gallery && !video ? (
         <ImageGallery
           editingReady={capabilities?.image_editing?.ready === true}
-          onCreate={() => setGallery(false)}
+          onCreate={() => setView("create")}
           onUseImage={(job) => {
             selectSource(job);
-            setGallery(false);
           }}
         />
+      ) : view === "profiles" && !video ? (
+        <section className={styles.controls} aria-label="Профили и эталоны">
+          <ImageStudioLibrary
+            selected={studioProfile}
+            onSelect={(profile) => { setStudioProfile(profile); if (profile) setView("create"); }}
+            onUseReference={(file) => { void read([file]); setView("editor"); }}
+            disabled={!hydrated || reading}
+            initiallyOpen
+          />
+        </section>
       ) : (
         <div className={styles.layout}>
           <section className={styles.controls} aria-label="Параметры генерации">
+            {!video && view === "editor" && <p className={styles.hint}>Выберите исходник из галереи или загрузите PNG/JPEG. Для локальной правки используйте маску, для расширения — подготовку холста.</p>}
+            {!video && studioProfile && <div className={styles.references}><strong>Активный профиль: {studioProfile.name} · v{studioProfile.version}</strong><button type="button" onClick={() => setStudioProfile(null)}>Отключить профиль</button></div>}
             <label className={styles.field}>
               {video ? "Описание сцены" : "Описание изображения"}
               <textarea
@@ -663,12 +683,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               </>
             ) : (
               <>
-                <ImageStudioLibrary
-                  selected={studioProfile}
-                  onSelect={setStudioProfile}
-                  onUseReference={(file) => void read([file])}
-                  disabled={!hydrated || reading}
-                />
+
                 <ImageStudioBatchPanel
                   profile={studioProfile}
                   prompt={description}
