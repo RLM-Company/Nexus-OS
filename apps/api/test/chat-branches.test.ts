@@ -253,6 +253,7 @@ describe("chat variants", () => {
     expect(family.statusCode).toBe(200);
     expect(family.headers["cache-control"]).toBe("private, no-store");
     expect(family.json<ChatBranchList>().root_chat_id).toBe(first.chat.id);
+    expect(family.json<ChatBranchList>().items.find((item) => item.chat_id === nested.json<GeneralChatMessageAcceptedResponse>().chat.id)?.parent_chat_id).toBe(accepted.chat.id);
     expect(family.json<ChatBranchList>().items.map((item) => item.kind)).toEqual([
       "original",
       "regenerate",
