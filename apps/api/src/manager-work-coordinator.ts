@@ -233,9 +233,13 @@ export class ManagerWorkCoordinator {
   organizationCoordinationPolicyVersion(projectId: string, ownerId: string): number | null {
     if (this.schedulingBlock(projectId, ownerId)) return null;
     const profile = this.dependencies.policy.getProfile(projectId);
-    if (!profile || Number(profile.base_level.slice(1)) < 4 ||
-      !profile.grants.some((g) => g.capability_id === "agent.manage" &&
-        ["AUTONOMOUS", "FULL"].includes(g.mode)))
+    if (
+      !profile ||
+      Number(profile.base_level.slice(1)) < 4 ||
+      !profile.grants.some(
+        (g) => g.capability_id === "agent.manage" && ["AUTONOMOUS", "FULL"].includes(g.mode)
+      )
+    )
       return null;
     return profile.version;
   }
