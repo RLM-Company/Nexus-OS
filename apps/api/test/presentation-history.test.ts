@@ -61,6 +61,50 @@ async function fixture() {
 }
 
 describe("presentation import and durable history", () => {
+  it("saves a design passport with version checks and invalidates it on content change", async () => {
+    const f = await fixture();
+    try {
+      const deck = f.store.create("owner-a", "Design");
+      const path = `/${deck.id}/design`;
+      const initial = await f.request("GET", path);
+      expect(initial.statusCode).toBe(200);
+      const data = initial.json<{ suggestion: Record<string, unknown> }>();
+      const payload = {
+        version: 0,
+        deck_version: 1,
+        passport: { ...data.suggestion, typography: "Handwritten headings" },
+        design: "Historical lecture",
+        aspect_ratio: "16:9",
+        quality: "high",
+        numbering: false
+      };
+      expect((await f.request("PUT", path, payload, "owner-b")).statusCode).toBe(404);
+      const saved = await f.request("PUT", path, payload);
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json()).toMatchObject({
+        version: 1,
+        passport: { typography: "Handwritten headings" },
+        quality: "high"
+      });
+      expect((await f.request("PUT", path, payload)).statusCode).toBe(409);
+      const source = await f.request("PUT", `/${deck.id}/source`, {
+        version: 1,
+        deck_version: 1,
+        source_mode: "provided",
+        source_text: "New content",
+        preserve_text: true
+      });
+      expect(source.statusCode).toBe(200);
+      expect((await f.request("GET", path)).json()).toMatchObject({
+        version: 2,
+        passport: null,
+        design: "Historical lecture"
+      });
+    } finally {
+      await f.close();
+    }
+  });
+
   it("uploads and selects only owned reference bytes and preserves selections on source edits", async () => {
     const f = await fixture();
     try {

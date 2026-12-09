@@ -104,3 +104,14 @@ Analysis is not yet a full design system; P04 consumes approved observations.
 The analysis request can be reconnected during the mounted panel using the same
 attempt ID. Durable UI recovery after navigation, multi-reference batching, visual
 provider acceptance and browser tests remain open. No automatic paid model retries.
+
+## P04a — structured design passport
+
+A versioned optional design passport stores editable palette, typography, composition,
+imagery, textures, style, density and instructions. The owner-scoped GET/PUT design route
+uses manifest/deck CAS and preserves source/reference settings. It supplies a clearly
+labeled local default or a deterministic editable proposal from approved reference
+observations; neither is a new model generation. Source/reference changes or new approved
+reference analysis invalidate the passport; historical versions remain. Changed design
+clears selected renders. Existing manifests remain readable. Next: customization UI
+and explicitly consented model-generated original design with reviewed output.

@@ -193,8 +193,10 @@ export function registerPresentationReferenceAnalysisRoutes(options: {
           model: result.model,
           analysis: result.analysis
         };
+        const { design_passport: _oldPassport, ...draft } = saved.manifest;
+        void _oldPassport;
         const revision = manifests.save(owner, id, version, saved.deck_version, {
-          ...saved.manifest,
+          ...draft,
           reference_analysis: approved,
           slides: saved.manifest.slides.map((slide) => ({ ...slide, render_id: null }))
         });
