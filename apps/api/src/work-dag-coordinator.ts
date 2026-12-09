@@ -213,9 +213,9 @@ export class WorkDagCoordinator {
     if (block) throw new WorkDagConflict(block);
     if (this.works.dag.projectMode(project, owner) !== "active")
       throw new WorkDagConflict("PROJECT_PAUSED");
-    const requestId = "org-dispatch:" + createHash("sha256")
-      .update(JSON.stringify([graph.id, node.id]))
-      .digest("hex");
+    const requestId =
+      "org-dispatch:" +
+      createHash("sha256").update(JSON.stringify([graph.id, node.id])).digest("hex");
     const child = this.works.create(
       project,
       owner,
@@ -886,8 +886,10 @@ export class WorkDagCoordinator {
         )
           continue;
         if (mode === "active") {
-          if (child.status === "paused" && !child.inflight_run_id)
-            this.manager.control(child.id, owner, child.version, "resume");
+          if (child.status === "paused" && !child.inflight_run_id) {
+            if (this.works.organizationWorkAllowed(child))
+              this.manager.control(child.id, owner, child.version, "resume");
+          }
           else if (child.pause_requested) this.works.save({ ...child, pause_requested: false });
         } else
           this.manager.control(
