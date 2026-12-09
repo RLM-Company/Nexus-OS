@@ -13,9 +13,17 @@ import {
   type WorkDagClone,
   type WorkDagArchive,
   type WorkDagRename,
-  type WorkPlanImport
+  type WorkPlanImport,
+  type OrganizationTaskPlan,
+  type StarsOrganization
 } from "@cosmora/contracts";
-import { projectDagStatuses, validateWorkDag } from "@cosmora/core";
+import {
+  organizationAssignments,
+  organizationTaskPlanView,
+  projectDagStatuses,
+  validateWorkDag,
+  validateOrganizationTaskPlan
+} from "@cosmora/core";
 import { WorkDagConflict, ManagerWorkConflict, type ManagerWorkStore } from "@cosmora/db";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { buildWorkResultsArchive } from "./work-results-archive.js";
@@ -25,7 +33,8 @@ import { buildWorkResultsArchive } from "./work-results-archive.js";
 export function isStarsWorkDag(graph: Pick<WorkDag, "client_request_id">): boolean {
   return (
     /^stars:[a-f0-9]{64}$/.test(graph.client_request_id) ||
-    graph.client_request_id.startsWith("stars-delegation:")
+    graph.client_request_id.startsWith("stars-delegation:") ||
+    graph.client_request_id.startsWith("org-stage:")
   );
 }
 
@@ -83,6 +92,62 @@ export class WorkDagCoordinator {
     this.validate(input.nodes);
     return this.works.dag.create(project, owner, actor, input);
   }
+  stageOrganizationPlan(
+    project: string,
+    owner: string,
+    actor: string,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization
+  ): WorkDag {
+    if (
+      actor !== owner ||
+      plan.team_scope !== org.team_scope ||
+      plan.organization_version !== org.version ||
+      plan.reports.length
+    )
+      throw new WorkDagConflict("ORGANIZATION_STAGE_STALE_OR_REVIEWED");
+    validateOrganizationTaskPlan(org, plan.input);
+    const view = organizationTaskPlanView(plan, org);
+    const assignments = new Map(
+      organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a])
+    );
+    const bindings = plan.input.nodes.map((node) => {
+      const position = org.configuration.assignments.find((a) => a.id === node.assignment_id);
+      const participant = org.configuration.participants.find((p) => p.id === position?.participant_id);
+      const assignment = assignments.get(node.assignment_id);
+      if (
+        !position ||
+        participant?.kind !== "agent" ||
+        !assignment?.available_for_future_execution ||
+        Number(assignment.effective_autonomy_ceiling.slice(1)) < 2
+      )
+        throw new WorkDagConflict("ORGANIZATION_STAGE_ASSIGNMENT");
+      return {
+        node_id: node.id,
+        assignment_id: position.id,
+        participant_id: participant.id,
+        effective_autonomy_ceiling: assignment.effective_autonomy_ceiling
+      };
+    });
+    const stage = {
+      team_scope: org.team_scope,
+      organization_version: org.version,
+      plan_id: plan.id,
+      plan_version: plan.version,
+      assignments: bindings
+    };
+    const requestId = "org-stage:" + createHash("sha256")
+      .update(JSON.stringify([owner, org.team_scope, plan.id, plan.version, org.version]))
+      .digest("hex");
+    return this.works.dag.create(
+      project,
+      owner,
+      actor,
+      { ...view.work_dag_preview, client_request_id: requestId },
+      undefined,
+      stage
+    );
+  }
   clone(project: string, id: string, owner: string, actor: string, input: WorkDagClone): WorkDag {
     this.assertPortableStarsPlan(this.works.dag.get(id, owner));
     return this.works.dag.clone(project, id, owner, actor, input);
@@ -102,6 +167,8 @@ export class WorkDagCoordinator {
     return createWorkPlanPackage(graph);
   }
   private assertPortableStarsPlan(graph: WorkDag | null): void {
+    if (graph?.organization_stage || graph?.client_request_id.startsWith("org-stage:"))
+      throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
     if (graph?.nodes.some(({ stars_input_grants }) => stars_input_grants?.length))
       throw new WorkDagConflict("STARS_PROTECTED_INPUTS");
   }
@@ -187,6 +254,7 @@ export class WorkDagCoordinator {
   advance(onlyGraphId?: string): void {
     for (const record of this.works.dag.active()) {
       if (onlyGraphId !== undefined && record.id !== onlyGraphId) continue;
+      if (record.organization_stage || record.client_request_id.startsWith("org-stage:")) continue;
       if (!record.execution || !["running", "waiting"].includes(record.execution.status)) continue;
       if (!this.works.ownerWritable(record.owner_id)) continue;
       try {
@@ -251,7 +319,13 @@ export class WorkDagCoordinator {
     }
   }
   private reconcile(graph: WorkDag): WorkDag {
-    if (graph.archived_at || !this.works.ownerWritable(graph.owner_id)) return graph;
+    if (
+      graph.organization_stage ||
+      graph.client_request_id.startsWith("org-stage:") ||
+      graph.archived_at ||
+      !this.works.ownerWritable(graph.owner_id)
+    )
+      return graph;
     const next = structuredClone(graph);
     const ids = new Set(next.nodes.flatMap((node) => node.attempts.map((a) => a.work_id)));
     next.usage = { model_requests: 0, reserved_input_tokens: 0, reserved_output_tokens: 0 };
@@ -452,6 +526,8 @@ export class WorkDagCoordinator {
     const graph = this.works.dag.get(id, owner);
     if (!graph) throw new WorkDagConflict("DAG_NOT_FOUND");
     if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
+    if (!allowArchived && (graph.organization_stage || graph.client_request_id.startsWith("org-stage:")))
+      throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
     if (graph.archived_at && !allowArchived) throw new WorkDagConflict("PLAN_ARCHIVED");
     return this.reconcile(graph);
   }
