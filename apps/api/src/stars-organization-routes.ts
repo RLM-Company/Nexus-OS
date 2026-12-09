@@ -1186,46 +1186,79 @@ export function registerStarsOrganizationRoutes(
   app.post<{
     Params: { teamScope: string; planId: string };
     Body: {
-      project_id: string; graph_id: string; expected_graph_version: number;
-      expected_plan_version: number; expected_organization_version: number;
-      revision_node_id: string; review_node_id: string; review_work_id: string;
-      report_artifact_id: string; report_sha256: string;
-      confirm: true; acknowledge_cost: true; acknowledge_dependency_sharing: true;
+      project_id: string;
+      graph_id: string;
+      expected_graph_version: number;
+      expected_plan_version: number;
+      expected_organization_version: number;
+      revision_node_id: string;
+      review_node_id: string;
+      review_work_id: string;
+      report_artifact_id: string;
+      report_sha256: string;
+      confirm: true;
+      acknowledge_cost: true;
+      acknowledge_dependency_sharing: true;
     };
   }>(
     base + "/:teamScope/task-plans/:planId/revise-result",
     {
       validatorCompiler: TypeBoxValidatorCompiler,
       schema: {
-        params: Type.Object({ teamScope: Scope, planId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }),
-        body: Type.Object({
-          project_id: Type.String({ minLength: 1, maxLength: 160 }),
-          graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
-          expected_graph_version: Version, expected_plan_version: Version,
-          expected_organization_version: Version,
-          revision_node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
-          review_node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
-          review_work_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
-          report_artifact_id: Type.String({ minLength: 1, maxLength: 160 }),
-          report_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
-          confirm: Type.Literal(true), acknowledge_cost: Type.Literal(true),
-          acknowledge_dependency_sharing: Type.Literal(true)
-        }, { additionalProperties: false })
+        params: Type.Object({
+          teamScope: Scope,
+          planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: Type.Object(
+          {
+            project_id: Type.String({ minLength: 1, maxLength: 160 }),
+            graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+            expected_graph_version: Version,
+            expected_plan_version: Version,
+            expected_organization_version: Version,
+            revision_node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+            review_node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+            review_work_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+            report_artifact_id: Type.String({ minLength: 1, maxLength: 160 }),
+            report_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+            confirm: Type.Literal(true),
+            acknowledge_cost: Type.Literal(true),
+            acknowledge_dependency_sharing: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
       }
     },
-    (request, reply) => ownerOnly(request, reply, (identity) => {
-      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
-      const body = request.body;
-      return store.withOrganizationTaskPlan(request.params.teamScope, identity.owner_id,
-        request.params.planId, body.expected_organization_version, body.expected_plan_version,
-        (plan, org) => {
-          const work = dag.reviseOrganizationResult(body.project_id, identity.owner_id,
-            body.graph_id, body.expected_graph_version, body.revision_node_id,
-            { review_node_id: body.review_node_id, review_work_id: body.review_work_id,
-              report_artifact_id: body.report_artifact_id, report_sha256: body.report_sha256 }, plan, org);
-          return { graph_id: body.graph_id, work_id: work.id, status: work.status };
-        });
-    })
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        const body = request.body;
+        return store.withOrganizationTaskPlan(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.planId,
+          body.expected_organization_version,
+          body.expected_plan_version,
+          (plan, org) => {
+            const work = dag.reviseOrganizationResult(
+              body.project_id,
+              identity.owner_id,
+              body.graph_id,
+              body.expected_graph_version,
+              body.revision_node_id,
+              {
+                review_node_id: body.review_node_id,
+                review_work_id: body.review_work_id,
+                report_artifact_id: body.report_artifact_id,
+                report_sha256: body.report_sha256
+              },
+              plan,
+              org
+            );
+            return { graph_id: body.graph_id, work_id: work.id, status: work.status };
+          }
+        );
+      })
   );
   app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskUpdate }>(
     base + "/:teamScope/task-plans/:planId/report",
