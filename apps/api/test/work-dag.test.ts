@@ -778,308 +778,347 @@ it.each([
 );
 
 it.each([
-  "apply", "forged target", "critic rejects", "stale roster",
-  "auto-apply", "auto-low-manager", "auto-low-policy", "auto-cancel",
-  "auto-restart", "auto-timeout", "auto-policy-revoke", "auto-stale-roster",
-  "auto-worker-failed", "auto-policy-after-queue"
-] as const)(
-  "applies only an owner-confirmed reviewed manager selection: %s",
-  async (scenario) => {
-    const f = await fixture({
-      output: (request) => {
-        const input = JSON.stringify(request.messages);
-        if (!input.includes("Coordinate the department")) {
-          if (scenario === "auto-worker-failed" && request.task_type === "manager_work_review" &&
-            input.includes("Create an exact brief"))
-            return { verdict: "FAIL", reason: "Worker review failed" };
-          return undefined;
-        }
-        if (request.task_type === "manager_work_draft") {
-          return {
-            files: [
-              {
-                name: "organization_delegation.json",
-                content: JSON.stringify({
-                  node_ids: scenario === "forged target" ? ["outside"] : ["brief", "independent"],
-                  rationale: "Complete the two approved research tasks."
-                })
-              }
-            ]
-          };
-        }
-        if (request.task_type === "manager_work_review" && scenario === "critic rejects")
-          return { verdict: "FAIL", reason: "Rejected delegation" };
+  "apply",
+  "forged target",
+  "critic rejects",
+  "stale roster",
+  "auto-apply",
+  "auto-low-manager",
+  "auto-low-policy",
+  "auto-cancel",
+  "auto-restart",
+  "auto-timeout",
+  "auto-policy-revoke",
+  "auto-stale-roster",
+  "auto-worker-failed",
+  "auto-policy-after-queue"
+] as const)("applies only an owner-confirmed reviewed manager selection: %s", async (scenario) => {
+  const f = await fixture({
+    output: (request) => {
+      const input = JSON.stringify(request.messages);
+      if (!input.includes("Coordinate the department")) {
+        if (
+          scenario === "auto-worker-failed" &&
+          request.task_type === "manager_work_review" &&
+          input.includes("Create an exact brief")
+        )
+          return { verdict: "FAIL", reason: "Worker review failed" };
         return undefined;
       }
+      if (request.task_type === "manager_work_draft") {
+        return {
+          files: [
+            {
+              name: "organization_delegation.json",
+              content: JSON.stringify({
+                node_ids: scenario === "forged target" ? ["outside"] : ["brief", "independent"],
+                rationale: "Complete the two approved research tasks."
+              })
+            }
+          ]
+        };
+      }
+      if (request.task_type === "manager_work_review" && scenario === "critic rejects")
+        return { verdict: "FAIL", reason: "Rejected delegation" };
+      return undefined;
+    }
+  });
+  const automatic = scenario.startsWith("auto-");
+  if (automatic && scenario !== "auto-low-policy")
+    f.policy.updateProfile({
+      projectId: f.project.id,
+      baseLevel: "A4",
+      overrides: [],
+      expectedVersion: f.policy.getProfile(f.project.id)!.version
     });
-    const automatic = scenario.startsWith("auto-");
-    if (automatic && scenario !== "auto-low-policy")
-      f.policy.updateProfile({
-        projectId: f.project.id, baseLevel: "A4", overrides: [],
-        expectedVersion: f.policy.getProfile(f.project.id)!.version
-      });
-    const level = automatic && scenario !== "auto-low-manager" ? "A4" as const : "A3" as const;
-    const orgStore = new StarsOrgStore(f.db.sqlite);
-    const configuration: StarsOrganizationInput = {
-      name: "Department",
-      autonomy: level,
-      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: level }],
-      participants: [
-        { id: "m", name: "Manager", kind: "agent", autonomy: level },
-        { id: "p", name: "Worker", kind: "agent", autonomy: "A2" },
-        { id: "q", name: "Outside", kind: "agent", autonomy: "A2" }
-      ],
-      assignments: [
+  const level = automatic && scenario !== "auto-low-manager" ? ("A4" as const) : ("A3" as const);
+  const orgStore = new StarsOrgStore(f.db.sqlite);
+  const configuration: StarsOrganizationInput = {
+    name: "Department",
+    autonomy: level,
+    departments: [{ id: "d", name: "Research", parent_id: null, autonomy: level }],
+    participants: [
+      { id: "m", name: "Manager", kind: "agent", autonomy: level },
+      { id: "p", name: "Worker", kind: "agent", autonomy: "A2" },
+      { id: "q", name: "Outside", kind: "agent", autonomy: "A2" }
+    ],
+    assignments: [
+      {
+        id: "manager",
+        participant_id: "m",
+        department_id: "d",
+        manager_assignment_id: null,
+        role: "manager",
+        title: "Manager",
+        autonomy: level
+      },
+      {
+        id: "worker",
+        participant_id: "p",
+        department_id: "d",
+        manager_assignment_id: "manager",
+        role: "executor",
+        title: "Worker",
+        autonomy: "A2"
+      },
+      {
+        id: "outside",
+        participant_id: "q",
+        department_id: "d",
+        manager_assignment_id: null,
+        role: "executor",
+        title: "Outside",
+        autonomy: "A2"
+      }
+    ]
+  };
+  const org = orgStore.createOrganization(owner, owner, "manager-runtime", configuration);
+  const plan = orgStore.createOrganizationTaskPlan(
+    org.team_scope,
+    owner,
+    owner,
+    {
+      client_request_id: "manager-plan",
+      expected_version: org.version,
+      title: "Coordination",
+      nodes: [
         {
           id: "manager",
-          participant_id: "m",
-          department_id: "d",
-          manager_assignment_id: null,
-          role: "manager",
-          title: "Manager",
-          autonomy: level
+          title: "Coordinate",
+          goal: "Coordinate the department",
+          depends_on: [],
+          assignment_id: "manager"
         },
-        {
-          id: "worker",
-          participant_id: "p",
-          department_id: "d",
-          manager_assignment_id: "manager",
-          role: "executor",
-          title: "Worker",
-          autonomy: "A2"
-        },
+        ...nodes.map((node) => ({ ...node, assignment_id: "worker" })),
         {
           id: "outside",
-          participant_id: "q",
-          department_id: "d",
-          manager_assignment_id: null,
-          role: "executor",
           title: "Outside",
-          autonomy: "A2"
+          goal: "Unrelated task",
+          depends_on: [],
+          assignment_id: "outside"
         }
       ]
+    },
+    validateOrganizationTaskPlan
+  );
+  const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, org);
+  const app = Fastify();
+  let identity: IdentityContext = {
+    owner_id: owner,
+    actor_id: owner,
+    actor_kind: "owner",
+    assurance: "local",
+    session_id: owner,
+    authenticated_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 60_000).toISOString()
+  };
+  try {
+    registerStarsMissionRoutes({
+      app,
+      store: new StarsMissionStore(f.db.sqlite),
+      orgStore,
+      dag: f.dag,
+      identityFor: () => identity
+    });
+    const base =
+      "/api/v1/stars/organizations/" +
+      encodeURIComponent(org.team_scope) +
+      "/task-plans/" +
+      plan.id;
+    const common = {
+      project_id: f.project.id,
+      graph_id: graph.id,
+      expected_graph_version: graph.version,
+      expected_plan_version: plan.version,
+      expected_organization_version: org.version,
+      acknowledge_cost: true,
+      confirm: true
     };
-    const org = orgStore.createOrganization(owner, owner, "manager-runtime", configuration);
-    const plan = orgStore.createOrganizationTaskPlan(
-      org.team_scope,
-      owner,
-      owner,
-      {
-        client_request_id: "manager-plan",
-        expected_version: org.version,
-        title: "Coordination",
-        nodes: [
-          {
-            id: "manager",
-            title: "Coordinate",
-            goal: "Coordinate the department",
-            depends_on: [],
-            assignment_id: "manager"
-          },
-          ...nodes.map((node) => ({ ...node, assignment_id: "worker" })),
-          {
-            id: "outside",
-            title: "Outside",
-            goal: "Unrelated task",
-            depends_on: [],
-            assignment_id: "outside"
-          }
-        ]
-      },
-      validateOrganizationTaskPlan
-    );
-    const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, org);
-    const app = Fastify();
-    let identity: IdentityContext = {
-      owner_id: owner,
-      actor_id: owner,
-      actor_kind: "owner",
-      assurance: "local",
-      session_id: owner,
-      authenticated_at: new Date().toISOString(),
-      expires_at: new Date(Date.now() + 60_000).toISOString()
-    };
-    try {
-      registerStarsMissionRoutes({
-        app,
-        store: new StarsMissionStore(f.db.sqlite),
-        orgStore,
-        dag: f.dag,
-        identityFor: () => identity
+    const dispatch = (node: string, ids: string[]) =>
+      app.inject({
+        method: "POST",
+        url: base + "/dispatch",
+        payload: { ...common, node_id: node, management: { target_node_ids: ids } }
       });
-      const base =
-        "/api/v1/stars/organizations/" +
-        encodeURIComponent(org.team_scope) +
-        "/task-plans/" +
-        plan.id;
-      const common = {
-        project_id: f.project.id,
-        graph_id: graph.id,
-        expected_graph_version: graph.version,
-        expected_plan_version: plan.version,
-        expected_organization_version: org.version,
-        acknowledge_cost: true,
-        confirm: true
+    expect((await dispatch("manager", ["outside"])).statusCode).toBe(409);
+    expect((await dispatch("manager", ["document"])).statusCode).toBe(409);
+    expect((await dispatch("brief", ["independent"])).statusCode).toBe(409);
+    const accepted = await dispatch("manager", ["brief", "independent"]);
+    expect(accepted.statusCode).toBe(200);
+    const source = accepted.json<{ work_id: string }>().work_id;
+    if (automatic) {
+      const admitted = f.dag.get(graph.id, owner)!;
+      const grantPayload = {
+        ...common,
+        expected_graph_version: admitted.version,
+        manager_work_id: source,
+        wait_minutes: 5
       };
-      const dispatch = (node: string, ids: string[]) =>
+      const arm = (body: typeof grantPayload = grantPayload) =>
         app.inject({
           method: "POST",
-          url: base + "/dispatch",
-          payload: { ...common, node_id: node, management: { target_node_ids: ids } }
+          url: base + "/arm-coordination",
+          payload: body
         });
-      expect((await dispatch("manager", ["outside"])).statusCode).toBe(409);
-      expect((await dispatch("manager", ["document"])).statusCode).toBe(409);
-      expect((await dispatch("brief", ["independent"])).statusCode).toBe(409);
-      const accepted = await dispatch("manager", ["brief", "independent"]);
-      expect(accepted.statusCode).toBe(200);
-      const source = accepted.json<{ work_id: string }>().work_id;
-      if (automatic) {
-        const admitted = f.dag.get(graph.id, owner)!;
-        const grantPayload = { ...common, expected_graph_version: admitted.version,
-          manager_work_id: source, wait_minutes: 5 };
-        const arm = (body: typeof grantPayload = grantPayload) => app.inject({
-          method: "POST", url: base + "/arm-coordination", payload: body
-        });
-        expect((await arm({ ...grantPayload, acknowledge_cost: false })).statusCode).toBe(400);
-        identity = { ...identity, actor_id: "worker" };
-        expect((await arm()).statusCode).toBe(403);
-        identity = { ...identity, actor_id: owner };
-        const armed = await arm();
-        if (scenario === "auto-low-manager" || scenario === "auto-low-policy") {
-          expect(armed.statusCode).toBe(409);
-          f.dag.advance();
-          expect(f.store.list(f.project.id, owner)).toHaveLength(1);
-          expect(f.calls).toHaveLength(0);
-          return;
-        }
-        expect(armed.statusCode).toBe(200);
-        expect(armed.json<{ coordination: { status: string } }>().coordination.status).toBe("armed");
+      expect((await arm({ ...grantPayload, acknowledge_cost: false })).statusCode).toBe(400);
+      identity = { ...identity, actor_id: "worker" };
+      expect((await arm()).statusCode).toBe(403);
+      identity = { ...identity, actor_id: owner };
+      const armed = await arm();
+      if (scenario === "auto-low-manager" || scenario === "auto-low-policy") {
+        expect(armed.statusCode).toBe(409);
         f.dag.advance();
         expect(f.store.list(f.project.id, owner)).toHaveLength(1);
         expect(f.calls).toHaveLength(0);
-        if (scenario === "auto-cancel") {
-          const cancelled = await app.inject({
-            method: "POST", url: base + "/cancel-coordination",
-            payload: { graph_id: graph.id, expected_graph_version: f.dag.get(graph.id, owner)!.version }
-          });
-          expect(cancelled.statusCode).toBe(200);
-        } else if (scenario === "auto-restart") {
-          f.dag.recoverAutomation();
-        } else if (scenario === "auto-timeout") {
-          const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6 * 60_000);
-          try { f.dag.advance(); } finally { clock.mockRestore(); }
-        }
-        await f.coordinator.execute(source, owner);
-        expect(f.store.get(source, owner)?.status).toBe("completed");
-        expect(f.store.list(f.project.id, owner)).toHaveLength(1);
-        if (scenario === "auto-policy-revoke") {
-          f.policy.updateProfile({
-            projectId: f.project.id, baseLevel: "A2", overrides: [],
-            expectedVersion: f.policy.getProfile(f.project.id)!.version
-          });
-        } else if (scenario === "auto-stale-roster") {
-          orgStore.replaceOrganization(org.team_scope, owner, owner, org.version, {
-            ...configuration,
-            participants: configuration.participants.map((p) => p.id === "m" ? { ...p, status: "paused" } : p)
-          });
-        }
-        f.dag.advance();
-        f.dag.advance();
-        const latest = f.dag.get(graph.id, owner)!;
-        const state = latest.organization_coordination!;
-        if (scenario !== "auto-apply" && scenario !== "auto-worker-failed" && scenario !== "auto-policy-after-queue") {
-          expect(["paused", "cancelled", "attention"]).toContain(state.status);
-          expect(state.work_ids).toBeUndefined();
-          expect(f.store.list(f.project.id, owner)).toHaveLength(1);
-          expect(f.calls).toHaveLength(3);
-          return;
-        }
-        expect(state.status).toBe("monitoring");
-        expect(state.work_ids).toHaveLength(2);
-        expect(f.store.list(f.project.id, owner)).toHaveLength(3);
-        expect(f.calls).toHaveLength(3);
-        if (scenario === "auto-policy-after-queue") {
-          f.policy.updateProfile({
-            projectId: f.project.id, baseLevel: "A2", overrides: [],
-            expectedVersion: f.policy.getProfile(f.project.id)!.version
-          });
-        }
-        for (const id of state.work_ids!) {
-          expect(f.store.get(id, owner)?.dag_binding?.organization_delegated_by?.work_id).toBe(source);
-          await f.coordinator.execute(id, owner);
-        }
-        f.dag.advance();
-        const terminal = f.dag.get(graph.id, owner)!.organization_coordination!;
-        expect(terminal.status).toBe(scenario === "auto-apply" ? "completed" : "attention");
-        if (scenario === "auto-policy-after-queue") expect(f.calls).toHaveLength(3);
-        expect(f.store.list(f.project.id, owner)).toHaveLength(3);
         return;
+      }
+      expect(armed.statusCode).toBe(200);
+      expect(armed.json<{ coordination: { status: string } }>().coordination.status).toBe("armed");
+      f.dag.advance();
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      expect(f.calls).toHaveLength(0);
+      if (scenario === "auto-cancel") {
+        const cancelled = await app.inject({
+          method: "POST",
+          url: base + "/cancel-coordination",
+          payload: {
+            graph_id: graph.id,
+            expected_graph_version: f.dag.get(graph.id, owner)!.version
+          }
+        });
+        expect(cancelled.statusCode).toBe(200);
+      } else if (scenario === "auto-restart") {
+        f.dag.recoverAutomation();
+      } else if (scenario === "auto-timeout") {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6 * 60_000);
+        try {
+          f.dag.advance();
+        } finally {
+          clock.mockRestore();
+        }
       }
       await f.coordinator.execute(source, owner);
-      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
-      const meta = f.store.runtime
-        .artifacts(f.project.id, owner, source)
-        .find((a) => a.name === "organization_delegation.json" && a.published);
-      if (scenario === "forged target" || scenario === "critic rejects") {
-        expect(meta).toBeUndefined();
-        expect(f.store.get(source, owner)?.status).toBe("failed");
-        return;
-      }
-      expect(meta).toBeDefined();
       expect(f.store.get(source, owner)?.status).toBe("completed");
-      const latest = f.dag.get(graph.id, owner)!;
-      const payload = {
-        ...common,
-        expected_graph_version: latest.version,
-        manager_work_id: source,
-        artifact_sha256: meta!.sha256
-      };
-      const apply = (body: typeof payload = payload) =>
-        app.inject({
-          method: "POST",
-          url: base + "/apply-delegation",
-          payload: body
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      if (scenario === "auto-policy-revoke") {
+        f.policy.updateProfile({
+          projectId: f.project.id,
+          baseLevel: "A2",
+          overrides: [],
+          expectedVersion: f.policy.getProfile(f.project.id)!.version
         });
-      expect((await apply({ ...payload, artifact_sha256: "0".repeat(64) })).statusCode).toBe(409);
-      identity = { ...identity, actor_id: "worker" };
-      expect((await apply()).statusCode).toBe(403);
-      identity = { ...identity, actor_id: owner };
-      if (scenario === "stale roster") {
+      } else if (scenario === "auto-stale-roster") {
         orgStore.replaceOrganization(org.team_scope, owner, owner, org.version, {
           ...configuration,
           participants: configuration.participants.map((p) =>
             p.id === "m" ? { ...p, status: "paused" } : p
           )
         });
-        expect((await apply()).statusCode).toBe(409);
+      }
+      f.dag.advance();
+      f.dag.advance();
+      const latest = f.dag.get(graph.id, owner)!;
+      const state = latest.organization_coordination!;
+      if (
+        scenario !== "auto-apply" &&
+        scenario !== "auto-worker-failed" &&
+        scenario !== "auto-policy-after-queue"
+      ) {
+        expect(["paused", "cancelled", "attention"]).toContain(state.status);
+        expect(state.work_ids).toBeUndefined();
         expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+        expect(f.calls).toHaveLength(3);
         return;
       }
-      const result = await apply();
-      expect(result.statusCode).toBe(200);
-      const receipt = result.json<{ graph_id: string; work_ids: string[] }>();
-      expect(receipt.work_ids).toHaveLength(2);
-      expect((await apply()).json()).toEqual(receipt);
-      expect(f.calls).toHaveLength(3);
+      expect(state.status).toBe("monitoring");
+      expect(state.work_ids).toHaveLength(2);
       expect(f.store.list(f.project.id, owner)).toHaveLength(3);
-      for (const id of receipt.work_ids) {
-        const child = f.store.get(id, owner)!;
-        expect(child.status).toBe("queued");
-        expect(child.dag_binding?.organization_delegated_by).toEqual({
-          work_id: source,
-          artifact_sha256: meta!.sha256
+      expect(f.calls).toHaveLength(3);
+      if (scenario === "auto-policy-after-queue") {
+        f.policy.updateProfile({
+          projectId: f.project.id,
+          baseLevel: "A2",
+          overrides: [],
+          expectedVersion: f.policy.getProfile(f.project.id)!.version
         });
-        await f.coordinator.execute(id, owner);
-        expect(f.store.get(id, owner)?.status).toBe("completed");
       }
-      expect(
-        f.dag.get(graph.id, owner)?.nodes.find((n) => n.id === "outside")?.attempts
-      ).toHaveLength(0);
-    } finally {
-      await app.close();
+      for (const id of state.work_ids!) {
+        expect(f.store.get(id, owner)?.dag_binding?.organization_delegated_by?.work_id).toBe(
+          source
+        );
+        await f.coordinator.execute(id, owner);
+      }
+      f.dag.advance();
+      const terminal = f.dag.get(graph.id, owner)!.organization_coordination!;
+      expect(terminal.status).toBe(scenario === "auto-apply" ? "completed" : "attention");
+      if (scenario === "auto-policy-after-queue") expect(f.calls).toHaveLength(3);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+      return;
     }
+    await f.coordinator.execute(source, owner);
+    expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+    const meta = f.store.runtime
+      .artifacts(f.project.id, owner, source)
+      .find((a) => a.name === "organization_delegation.json" && a.published);
+    if (scenario === "forged target" || scenario === "critic rejects") {
+      expect(meta).toBeUndefined();
+      expect(f.store.get(source, owner)?.status).toBe("failed");
+      return;
+    }
+    expect(meta).toBeDefined();
+    expect(f.store.get(source, owner)?.status).toBe("completed");
+    const latest = f.dag.get(graph.id, owner)!;
+    const payload = {
+      ...common,
+      expected_graph_version: latest.version,
+      manager_work_id: source,
+      artifact_sha256: meta!.sha256
+    };
+    const apply = (body: typeof payload = payload) =>
+      app.inject({
+        method: "POST",
+        url: base + "/apply-delegation",
+        payload: body
+      });
+    expect((await apply({ ...payload, artifact_sha256: "0".repeat(64) })).statusCode).toBe(409);
+    identity = { ...identity, actor_id: "worker" };
+    expect((await apply()).statusCode).toBe(403);
+    identity = { ...identity, actor_id: owner };
+    if (scenario === "stale roster") {
+      orgStore.replaceOrganization(org.team_scope, owner, owner, org.version, {
+        ...configuration,
+        participants: configuration.participants.map((p) =>
+          p.id === "m" ? { ...p, status: "paused" } : p
+        )
+      });
+      expect((await apply()).statusCode).toBe(409);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      return;
+    }
+    const result = await apply();
+    expect(result.statusCode).toBe(200);
+    const receipt = result.json<{ graph_id: string; work_ids: string[] }>();
+    expect(receipt.work_ids).toHaveLength(2);
+    expect((await apply()).json()).toEqual(receipt);
+    expect(f.calls).toHaveLength(3);
+    expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+    for (const id of receipt.work_ids) {
+      const child = f.store.get(id, owner)!;
+      expect(child.status).toBe("queued");
+      expect(child.dag_binding?.organization_delegated_by).toEqual({
+        work_id: source,
+        artifact_sha256: meta!.sha256
+      });
+      await f.coordinator.execute(id, owner);
+      expect(f.store.get(id, owner)?.status).toBe("completed");
+    }
+    expect(
+      f.dag.get(graph.id, owner)?.nodes.find((n) => n.id === "outside")?.attempts
+    ).toHaveLength(0);
+  } finally {
+    await app.close();
   }
-);
+});
 
 it.each(["before admission", "during model execution"] as const)(
   "rejects a revoked Stars input %s while retaining completed files",
