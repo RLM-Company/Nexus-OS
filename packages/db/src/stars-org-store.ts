@@ -43,6 +43,7 @@ import {
   type OrganizationMessageRecipient
 } from "@cosmora/contracts";
 import type { DatabaseSync } from "node:sqlite";
+import { automationTransaction } from "./project-automation-store.js";
 
 /** Durable, versioned Stars team compositions. Each version is immutable;
  * history is kept so older missions resolve the roster they started with. */
@@ -327,12 +328,16 @@ export class StarsOrgStore {
     ownerId: string,
     actorId: string,
     input: OrganizationTaskPlanInput,
-    validate: (org: StarsOrganization, input: OrganizationTaskPlanInput) => void
+    validate: (org: StarsOrganization, input: OrganizationTaskPlanInput) => void,
+    origin?: NonNullable<OrganizationTaskPlan["manager_origin"]>
   ): OrganizationTaskPlan {
-    return this.#organizationTransaction(ownerId, () => {
+    return automationTransaction(this.sqlite, () => {
+      this.#checkOrganizationFence(ownerId);
+      if (input.client_request_id.startsWith("manager-plan-") !== Boolean(origin))
+        throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
       const current = this.organization(teamScope, ownerId);
       if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
-      const fingerprint = JSON.stringify([actorId, input]);
+      const fingerprint = JSON.stringify(origin ? [actorId, input, origin] : [actorId, input]);
       const prior = this.sqlite
         .prepare(
           "SELECT request_json,state_json FROM stars_organization_task_plans WHERE owner_id=? AND team_scope=? AND client_request_id=?"
@@ -354,6 +359,7 @@ export class StarsOrgStore {
         version: 1,
         input,
         created_by: actorId,
+        ...(origin ? { manager_origin: origin } : {}),
         created_at: new Date().toISOString(),
         reports: []
       };
