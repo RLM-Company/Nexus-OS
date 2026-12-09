@@ -3,6 +3,7 @@ import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
 import {
   CreateStarsMissionSchema,
   EntityIdSchema,
+  isStarsOrganizationScope,
   StarsMissionEventSchema,
   type CreateStarsMission,
   type IdentityContext,
@@ -36,6 +37,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { bindStarsTeam, starsTeamStatus } from "./stars-team-adapter.js";
+import { registerStarsOrganizationRoutes } from "./stars-organization-routes.js";
 import { starsRuntimeStatus } from "./stars-runtime-status.js";
 import { checkDelegatedStarsEvidence } from "./stars-runtime-evidence.js";
 import type { WorkDagCoordinator } from "./work-dag-coordinator.js";
@@ -199,6 +201,7 @@ export function registerStarsMissionRoutes({
     { additionalProperties: false }
   );
   if (orgStore) {
+    registerStarsOrganizationRoutes(app, orgStore, identityFor);
     app.get<{ Params: { teamScope: string } }>(
       "/api/v1/stars/org/:teamScope",
       { schema: { params: orgParams } },
@@ -243,6 +246,8 @@ export function registerStarsMissionRoutes({
           )
         )
           return reply.code(404).send({ error: { code: "STARS_PROJECT_NOT_FOUND" } });
+        if (isStarsOrganizationScope(request.params.teamScope))
+          return reply.code(409).send({ error: { code: "ORGANIZATION_DRAFT_ONLY" } });
         if (orgStore.current(request.params.teamScope, owner))
           return reply.code(409).send({ error: { code: "ORG_EXISTS" } });
         try {
@@ -498,6 +503,8 @@ export function registerStarsMissionRoutes({
     (request, reply) => {
       reply.header("cache-control", "private, no-store");
       const owner = identityFor(request).owner_id;
+      if (isStarsOrganizationScope(request.body.team_scope))
+        return reply.code(409).send({ error: "ORGANIZATION_DRAFT_ONLY" });
       const id = "mission-" + request.body.client_request_id;
       const existing = store.get(id, owner);
       if (existing)
