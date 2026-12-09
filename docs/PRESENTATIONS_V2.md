@@ -251,3 +251,24 @@ Stopping a batch prevents new requests; an already dispatched job may finish.
 Batch control is local to the mounted workspace, not a durable unattended job.
 Native size/provider quotas remain unchanged. Production performance/load tests,
 streaming large archives and storage garbage collection remain pending.
+
+## P12 — acceptance gate
+
+A synthetic provider integration test covers the actual persisted plan -> paid
+media admission -> idempotent job -> verified image -> model review receipt ->
+manual/model selection -> export descriptor -> selective invalidation path.
+It never uses live paid credentials. Browser acceptance exercises source,
+passport and plan persistence and blocks implicit dispatch/export of incomplete
+work. Existing editable export tests and image-first ZIP/byte tests remain.
+
+Release must not be declared complete until all of these are confirmed on the
+same final SHA: pinned formatter, monorepo typecheck/lint/tests, API identity
+boundary, browser acceptance, migration rehearsal/rollback, live provider
+render/vision acceptance with explicit account budget, actual PowerPoint
+opening (contain and crop), account export/deletion and performance checks.
+Current native aspect ratio mismatch, 1 MB vision limit, reference import and
+batching, independent panel navigation recovery, tool-free model isolation,
+agent autonomous execution/back-publication, large archive streaming and
+garbage collection are known limitations; do not describe them as closed.
+Temporary diagnostics must be removed before promotion. No main merge or
+deployment is authorized by this document.
