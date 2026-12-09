@@ -47,3 +47,14 @@ Media privacy export and fenced deletion include all profiles and original bytes
 This stores reusable identity and style anchors, not a trained identity model.
 Generation/UI binding and verification remain pending. Header-based attachment
 validation is inherited; no arbitrary remote URL ingestion.
+
+## I05–I07b — reusable profile generation
+
+Reference/profile library UI supports upload, selection, editing and deletion.
+Profile generation resolves the exact owner/profile version and reference bytes
+server-side, then attaches the anchors and locked characteristics to the existing
+metered image edit path. Stale versions fail closed. Job fingerprint and metadata
+include profile ID/version. A profile is used in variations/batch/series including
+one result; additional source/refs/masks are disallowed until detached. No silent
+prompt truncation, no provider-specific face embedding, no deterministic identity
+match. Real image editing availability and identity fidelity need live acceptance.

@@ -1234,7 +1234,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     app.addHook("onClose", () => coordinator.stop());
   }
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
-  if (dependencies.imageStudioStore) registerImageStudioLibraryRoutes(app, dependencies.imageStudioStore, identityFor);
+  if (dependencies.imageStudioStore) registerImageStudioLibraryRoutes(app, dependencies.imageStudioStore, identityFor,dependencies.mediaService);
   if (dependencies.canvasStore) registerCanvasRoutes(app, dependencies.canvasStore, identityFor);
   if (dependencies.canvasStore)
     registerGameSiteEditRoutes(app, dependencies.canvasStore, identityFor);

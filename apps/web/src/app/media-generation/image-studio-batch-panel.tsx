@@ -6,6 +6,7 @@ import { mediaAssetUrl, type MediaJob } from "./media-panel";
 import type { ImageRequestOptions } from "./media-image-options";
 import { buildImageBatch, batchRequestId, type BatchMode } from "./image-studio-batch";
 import styles from "./media-workbench.module.css";
+import type { StudioProfile } from "./image-studio-library";
 
 type Slot = { requestId: string; status: "waiting" | "sending" | "unknown" | "stopped" | MediaJob["status"]; job?: MediaJob; error?: string };
 type Caps = { ready: boolean; owner_slots: number; global_slots: number; max_variants: number };
@@ -17,13 +18,14 @@ async function request<T>(path: string, signal: AbortSignal, init?: RequestInit)
   return (await response.json()) as T;
 }
 
-export function ImageStudioBatchPanel({ prompt, options, references, sourceId, maskBase64, maskSourceHash, disabled, onUseResult }: {
+export function ImageStudioBatchPanel({ prompt, options, references, sourceId, maskBase64, maskSourceHash, profile, disabled, onUseResult }: {
   prompt: string;
   options: ImageRequestOptions | null;
   references: readonly ChatImageAttachment[];
   sourceId: string | undefined;
   maskBase64: string | undefined;
   maskSourceHash: string | undefined;
+  profile: StudioProfile | null;
   disabled: boolean;
   onUseResult: (job: MediaJob) => void;
 }) {
@@ -73,6 +75,7 @@ export function ImageStudioBatchPanel({ prompt, options, references, sourceId, m
     let prompts: string[];
     try { prompts = buildImageBatch(mode, prompt, lines, count); }
     catch { setError("Укажите 1–8 корректных описаний длиной до 2000 символов."); return; }
+    if (profile && (references.length || sourceId || maskBase64)) { setError("Отключите другие референсы и маску, чтобы использовать профиль."); return; }
     frozen.current = true;
     setBusy(true);
     setConsent(false);
@@ -95,11 +98,12 @@ export function ImageStudioBatchPanel({ prompt, options, references, sourceId, m
           if (stop.current) { update(id, { status: "stopped" }); return; }
           update(id, { status: "sending" });
           try {
-            const job = await request<MediaJob>("/images", abort.signal, {
+            const job = await request<MediaJob>(profile ? "/image-studio/profiles/" + encodeURIComponent(profile.id) + "/generate" : "/images", abort.signal, {
               method: "POST",
               headers: { "content-type": "application/json", "x-kosmora-media-consent": "explicit", "Idempotency-Key": id },
               body: JSON.stringify({
-                prompt: prompts[next + offset], ...options, count: 1, studio_parallel: true,
+                prompt: prompts[next + offset], ...options,
+                ...(profile ? { version: profile.version } : { count: 1, studio_parallel: true }),
                 explicit_paid_consent: true, client_request_id: id,
                 ...(references.length ? { references } : {}),
                 ...(sourceId ? { source_job_id: sourceId } : {}),
@@ -155,6 +159,7 @@ export function ImageStudioBatchPanel({ prompt, options, references, sourceId, m
     <details className={styles.controls}>
       <summary>Image Studio · Пакетная генерация</summary>
       <p>Один промпт — несколько вариантов; разные описания — пакет; общий стиль и отдельные сцены — серия. Каждое изображение оплачивается отдельно.</p>
+      {profile && <p>Профиль {profile.name} · v{profile.version}. Модель получит его эталоны и фиксированные признаки.</p>}
       <label>Режим<select value={mode} disabled={busy || slots.length > 0} onChange={(e) => { setMode(e.target.value as BatchMode); setConsent(false); }}><option value="variations">Варианты</option><option value="batch">Разные изображения</option><option value="series">Серия</option></select></label>
       {mode === "variations" ? <label>Количество<select value={count} disabled={busy || slots.length > 0} onChange={(e) => { setCount(Number(e.target.value)); setConsent(false); }}>{[1,2,4,8].map((n) => <option key={n}>{n}</option>)}</select></label>
         : <label>Описания или сцены (по одной на строку)<textarea rows={5} maxLength={16000} value={lines} disabled={busy || slots.length > 0} onChange={(e) => { setLines(e.target.value); setConsent(false); }} /></label>}
