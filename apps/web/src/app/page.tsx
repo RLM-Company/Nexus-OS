@@ -3485,6 +3485,7 @@ export default function Home() {
                         </header>
                       )}
                       <ChatResponse
+                        messageId={message.id}
                         content={displayedContent(message)}
                         assistant={message.role === "assistant"}
                         complete={message.status === "completed" && message.role !== "system_event"}
@@ -3599,6 +3600,7 @@ export default function Home() {
                       ) &&
                       message.status === "completed" && <strong>Новая версия</strong>}
                     <ChatResponse
+                      messageId={message.id}
                       content={displayedGeneralContent(message)}
                       assistant={message.role === "assistant"}
                       complete={message.status === "completed"}

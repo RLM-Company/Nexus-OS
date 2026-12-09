@@ -1,3 +1,4 @@
+import { VISUAL_RESPONSE_INSTRUCTION } from "./visual-response-instruction.js";
 import type { ChatTextAttachment } from "@cosmora/contracts";
 import type {
   Currency,
@@ -52,6 +53,7 @@ export interface ManagerServiceOptions {
 }
 
 export interface ManagerRunContext {
+  visualResponses?: boolean;
   projectId: string;
   runId: string;
   messages: Message[];
@@ -124,6 +126,7 @@ export class ManagerService {
           role: "system",
           content:
             this.#options.systemPrompt +
+            (context.visualResponses ? "\n" + VISUAL_RESPONSE_INSTRUCTION : "") +
             (context.identityPrompt ? `\n${context.identityPrompt}` : "")
         },
         ...(context.materials &&

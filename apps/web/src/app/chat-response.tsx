@@ -8,6 +8,8 @@ import { LoadingDots } from "./ui/feedback";
 import styles from "./chat-code.module.css";
 import { CodeText } from "./ui/code-text";
 import { FormaWorkbench } from "./forma/forma-workbench";
+import { VisualResponse } from "./visual-response";
+import { VisualChatContext } from "./visual-response-state";
 
 export function downloadText(content: string, name: string, mimeType = "text/plain;charset=utf-8") {
   downloadBlob(new Blob([content], { type: mimeType }), name);
@@ -82,6 +84,8 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
   const language = Array.isArray(classes)
     ? classes.find((item: unknown) => typeof item === "string" && item.startsWith("language-"))
     : undefined;
+  if (language === "language-kosmora-view")
+    return <VisualResponse raw={content} offset={node?.position?.start.offset} />;
   const name = language?.slice(9).replace(/[^a-z0-9]/gi, "") || "txt";
   const diff = name === "diff" || name === "patch";
   const lines = content.replace(/\n$/, "").split("\n");
@@ -202,6 +206,7 @@ export function ChatResponse({
   complete = false,
   streaming = false,
   onFollowUp,
+  messageId,
   actions
 }: {
   content: string | null;
@@ -209,6 +214,7 @@ export function ChatResponse({
   complete?: boolean;
   streaming?: boolean;
   onFollowUp?: (prompt: string) => void;
+  messageId?: string;
   actions?: ReactNode;
 }) {
   if (!content) return <LoadingDots label="Формирую ответ" />;
@@ -226,7 +232,14 @@ export function ChatResponse({
     );
   return (
     <div className="chat-response" data-streaming={streaming || undefined}>
-      <ResponseMarkdown content={content} />
+      <VisualChatContext.Provider
+        value={{
+          messageId: complete ? messageId : undefined,
+          onFollowUp: complete ? onFollowUp : undefined
+        }}
+      >
+        <ResponseMarkdown content={content} />
+      </VisualChatContext.Provider>
       {complete && (
         <div className="response-actions">
           <CopyButton content={content} label="Копировать ответ" iconOnly />

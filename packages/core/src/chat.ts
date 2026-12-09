@@ -1,3 +1,4 @@
+import { VISUAL_RESPONSE_INSTRUCTION } from "./visual-response-instruction.js";
 import type {
   ChatSkillSnapshot,
   ContextMemoryBundle,
@@ -63,6 +64,7 @@ export interface ProjectContextItem {
   source: string;
 }
 export interface ChatRunContext {
+  visualResponses?: boolean;
   chatId: string;
   runId: string;
   messages: GeneralChatMessage[];
@@ -178,6 +180,7 @@ export class ChatService {
         role: "system",
         content:
           this.#options.systemPrompt +
+          (context.visualResponses ? "\n" + VISUAL_RESPONSE_INSTRUCTION : "") +
           "\n" +
           formaModelingInstruction(
             context.messages
