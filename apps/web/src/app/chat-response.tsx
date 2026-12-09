@@ -8,6 +8,7 @@ import { LoadingDots } from "./ui/feedback";
 import styles from "./chat-code.module.css";
 import { CodeText } from "./ui/code-text";
 import { FormaWorkbench } from "./forma/forma-workbench";
+import { contextualFollowUps } from "./chat-followups";
 
 export function downloadText(content: string, name: string, mimeType = "text/plain;charset=utf-8") {
   downloadBlob(new Blob([content], { type: mimeType }), name);
@@ -196,31 +197,7 @@ const ResponseMarkdown = memo(function ResponseMarkdown({ content }: { content: 
   );
 });
 
-/** Four continuation prompts adapted to the actual answer. They are not a
- * model-generated list: the real generator needs a dedicated endpoint and is
- * tracked separately. The prompts always carry the answer into the follow-up
- * so the model bases its reply on this context. */
-export function contextualFollowUps(content: string): Array<{ label: string; prompt: string }> {
-  const hasNumbers = /\d/u.test(content);
-  const hasSteps = /шаг|план|этап|задач/iu.test(content);
-  return [
-    {
-      label: hasNumbers ? "Свести числа" : "В таблицу",
-      prompt:
-        "Оформи содержание предыдущего ответа в понятную сравнительную таблицу. Сохрани важные факты и отметь отсутствующие данные."
-    },
-    {
-      label: hasSteps ? "Проверить план" : "Собрать план",
-      prompt:
-        "Преврати предыдущий ответ в рабочий план: шаги, результат каждого шага, зависимости и критерии готовности. Не выдумывай выполненных действий."
-    },
-    { label: "Объяснить проще", prompt: "Объясни предыдущий ответ проще и приведи пример." },
-    {
-      label: "Следующие шаги",
-      prompt: "Разверни предыдущий ответ: предложи конкретные следующие шаги."
-    }
-  ];
-}
+export { contextualFollowUps } from "./chat-followups";
 
 export function ChatResponse({
   content,
