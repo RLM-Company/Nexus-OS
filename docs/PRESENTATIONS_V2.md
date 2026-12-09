@@ -236,3 +236,18 @@ columns and notes seed the image-first plan without additional model calls.
 Agents cannot autonomously dispatch image jobs through this bridge. Dedicated
 agent presentation tools, organization-level delivery and direct PPTX artifact
 publication back to Work/STARS remain follow-up integration.
+
+## P11 — bounded rendering and consistency
+
+Keep approved images and review receipts for unchanged planned slides; changing
+one slide no longer clears unrelated selections. Plan and render board carry a
+content key excluding selections; the browser refuses to advance stale draft
+versions across content changes. Export pins the reviewed board revision.
+Render prompt budgets preserve title/body/direction and excerpt only long style
+descriptions with explicit acknowledgment. Browser batch generation dispatches
+up to ten missing candidates sequentially after explicit consent, never retries
+failed candidates automatically and stops on errors or revision changes.
+Stopping a batch prevents new requests; an already dispatched job may finish.
+Batch control is local to the mounted workspace, not a durable unattended job.
+Native size/provider quotas remain unchanged. Production performance/load tests,
+streaming large archives and storage garbage collection remain pending.

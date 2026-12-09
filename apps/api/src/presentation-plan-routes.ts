@@ -4,6 +4,7 @@ import type { IdentityContext } from "@cosmora/contracts";
 import {
   PresentationError,
   parsePresentationPlan,
+  presentationContentKey,
   partitionPresentationSource,
   type GeneralChatStore,
   type PresentationManifestStore,
@@ -66,7 +67,7 @@ export function registerPresentationPlanRoutes(options: {
       } catch {
         issue = "PLAN_REQUIRES_EDIT_OR_MORE_SLIDES";
       }
-      return { version: saved.version, deck_version: deck.version, plan: saved.manifest.plan ?? null, suggestion, issue, ai_available: Boolean(chats), preserve_exact: sourceFor(saved.manifest) !== undefined };
+      return { version: saved.version, deck_version: deck.version, content_key: presentationContentKey(saved.manifest), plan: saved.manifest.plan ?? null, suggestion, issue, ai_available: Boolean(chats), preserve_exact: sourceFor(saved.manifest) !== undefined };
     } catch (cause) {
       return fail(reply, cause);
     }
@@ -82,13 +83,13 @@ export function registerPresentationPlanRoutes(options: {
         const bound = current(owner, id, request.body.version, request.body.deck_version);
         const plan = parse(request.body.plan, bound);
         const manifest = bound.saved.manifest;
-        const unchanged = JSON.stringify(manifest.plan) === JSON.stringify(plan);
+        const unchanged = (index: number) => JSON.stringify(manifest.plan?.[index]) === JSON.stringify(plan[index]);
         const next = manifests.save(owner, id, bound.saved.version, bound.deck.version, {
           ...manifest,
           plan,
-          slides: manifest.slides.map((slide, i) => ({ slide_id: slide.slide_id, direction: plan[i]!.direction, render_id: unchanged ? slide.render_id : null, ...(unchanged && slide.review ? { review: slide.review } : {}) }))
+          slides: manifest.slides.map((slide, i) => ({ slide_id: slide.slide_id, direction: plan[i]!.direction, render_id: unchanged(i) ? slide.render_id : null, ...(unchanged(i) && slide.review ? { review: slide.review } : {}) }))
         });
-        return { version: next.version, deck_version: next.deck_version, plan: next.manifest.plan };
+        return { version: next.version, deck_version: next.deck_version, content_key: presentationContentKey(next.manifest), plan: next.manifest.plan };
       } catch (cause) {
         return fail(reply, cause);
       }

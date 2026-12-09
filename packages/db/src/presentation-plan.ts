@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import type { PresentationManifest } from "./presentation-manifest-store.js";
+
 export type PlannedSlide = {
   slide_id: string;
   title: string;
@@ -7,6 +10,15 @@ export type PlannedSlide = {
 };
 
 export const PLAN_BODY_LIMIT = 700;
+
+/** Excludes the selected render receipts, not the content that authorizes them. */
+export function presentationContentKey(manifest: PresentationManifest): string {
+  const { slides, ...rest } = manifest;
+  return createHash("sha256").update(JSON.stringify([
+    rest,
+    slides.map(({ slide_id, direction }) => ({ slide_id, direction }))
+  ])).digest("hex");
+}
 export function parsePresentationPlan(input: unknown, ids: readonly string[], source?: string): PlannedSlide[] {
   const fail = (): never => { throw Error("INVALID_PRESENTATION_PLAN"); };
   if (!Array.isArray(input) || input.length !== ids.length || !ids.length || ids.length > 50)
