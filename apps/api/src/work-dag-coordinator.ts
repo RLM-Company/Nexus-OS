@@ -17,6 +17,7 @@ import {
   type OrganizationTaskPlan,
   type OrganizationMeeting,
   type OrganizationMeetingTurnApply,
+  type OrganizationMeetingRoundRequest,
   type OrganizationCommunicationGrant,
   type OrganizationQualityGrant,
   type OrganizationQualityRevision,
@@ -565,10 +566,12 @@ export class WorkDagCoordinator {
 
   startOrganizationMeetingTurn(
     project: string, owner: string, meeting: OrganizationMeeting, org: StarsOrganization,
-    assignmentId: string, orgStore: StarsOrgStore
+    assignmentId: string, orgStore: StarsOrgStore, automatic = false
   ) {
     this.works.assertWritable(owner);
-    if (this.manager.schedulingBlock(project, owner))
+    if (automatic !== (meeting.automatic_round?.status === "running") ||
+      (automatic && !this.meetingRoundAuthorized(meeting.automatic_round!.input, owner)) ||
+      this.manager.schedulingBlock(project, owner))
       throw new WorkDagConflict("ORGANIZATION_MEETING_TURN_INVALID");
     const origin = organizationMeetingTurnOrigin(meeting, org, project, assignmentId);
     // One immutable proposal per meeting revision. Changing the speaker or project
@@ -591,7 +594,7 @@ export class WorkDagCoordinator {
 
   acceptOrganizationMeetingTurn(
     owner: string, meeting: OrganizationMeeting, org: StarsOrganization,
-    input: OrganizationMeetingTurnApply
+    input: OrganizationMeetingTurnApply, automatic = false
   ): OrganizationMeeting {
     this.works.assertWritable(owner);
     const work = this.works.get(input.work_id, owner);
@@ -602,6 +605,10 @@ export class WorkDagCoordinator {
     if (!work || !graph || !stage || !origin || work.project_id !== input.project_id ||
       work.status !== "completed" || work.stage !== "done" || work.review?.verdict !== "PASS" ||
       origin.meeting_id !== meeting.id || origin.meeting_version !== meeting.version ||
+      automatic !== Boolean(origin.automatic_round) ||
+      (automatic && (meeting.automatic_round?.status !== "running" ||
+        meeting.automatic_round.pending?.work_id !== work.id ||
+        !this.meetingRoundAuthorized(meeting.automatic_round.input, owner))) ||
       stage.team_scope !== org.team_scope || stage.organization_version !== org.version ||
       this.manager.schedulingBlock(input.project_id, owner) || !this.works.organizationWorkAllowed(work))
       throw new WorkDagConflict("ORGANIZATION_MEETING_TURN_INVALID");
@@ -619,8 +626,52 @@ export class WorkDagCoordinator {
       meeting_version: meeting.version, project_id: input.project_id,
       plan_id: stage.plan_id, graph_id: graph.id, work_id: work.id,
       assignment_id: origin.assignment_id, participant_id: origin.participant_id,
-      artifact_sha256: file.metadata.sha256, accepted_by: owner, accepted_at: new Date().toISOString()
+      artifact_sha256: file.metadata.sha256, accepted_by: automatic ? "system:meeting-round" : owner,
+      accepted_at: new Date().toISOString(),
+      ...(origin.automatic_round ? { automatic_round_id: origin.automatic_round.id } : {})
     });
+  }
+
+  meetingRoundAuthorized(input: OrganizationMeetingRoundRequest, owner: string): boolean {
+    return input.confirm === true && input.acknowledge_cost === true &&
+      Date.parse(input.expires_at) > Date.now() &&
+      this.works.dag.projectMode(input.project_id, owner) === "active" &&
+      this.manager.organizationCoordinationPolicyVersion(input.project_id, owner) === input.expected_policy_version;
+  }
+
+  advanceMeetingRounds(orgStore: StarsOrgStore, now: string): number {
+    return orgStore.advanceOrganizationMeetingRounds(
+      now,
+      (meeting, org, owner) => {
+        const round = meeting.automatic_round!;
+        if (!this.meetingRoundAuthorized(round.input, owner)) return false;
+        try {
+          const assignment = round.input.assignment_ids[round.completed_turns % round.input.assignment_ids.length]!;
+          organizationMeetingTurnOrigin(meeting, org, round.input.project_id, assignment);
+          return true;
+        } catch { return false; }
+      },
+      (meeting, org, owner) => {
+        const round = meeting.automatic_round!;
+        const assignment = round.input.assignment_ids[round.completed_turns % round.input.assignment_ids.length]!;
+        const receipt = this.startOrganizationMeetingTurn(round.input.project_id, owner, meeting, org, assignment, orgStore, true);
+        return { plan_id: receipt.plan_id, graph_id: receipt.graph_id, work_id: receipt.work_id };
+      },
+      (meeting, org, owner) => {
+        const round = meeting.automatic_round!;
+        const work = this.works.get(round.pending!.work_id, owner);
+        if (!work || !this.works.organizationWorkAllowed(work)) return "failed";
+        if (work.status === "queued" || work.status === "running") return "pending";
+        if (work.status !== "completed" || work.stage !== "done" || work.review?.verdict !== "PASS") return "failed";
+        const published = this.works.runtime.artifacts(round.input.project_id, owner, work.id).filter((a) => a.published);
+        if (published.length !== 1 || published[0]!.name !== "organization_meeting_turn.json") return "failed";
+        return this.acceptOrganizationMeetingTurn(owner, meeting, org, {
+          project_id: round.input.project_id, expected_meeting_version: meeting.version,
+          expected_organization_version: org.version, work_id: work.id,
+          artifact_sha256: published[0]!.sha256, confirm: true
+        }, true);
+      }
+    );
   }
 
   automaticInitiativeAuthorized(grant: StarsAutomaticEvaluation, owner: string): boolean {

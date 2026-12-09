@@ -2386,6 +2386,116 @@ it.each(["discussion", "forged author", "critic fail", "stale protocol"] as cons
   }
 );
 
+it.each(["two rounds", "stop", "policy revoke", "critic fail", "expiry"] as const)(
+  "runs bounded autonomous organization meeting rounds: %s",
+  async (scenario) => {
+    let count = 0;
+    const f = await fixture({
+      output: (request) => {
+        if (request.task_type === "manager_work_draft")
+          return { files: [{ name: "organization_meeting_turn.json", content: JSON.stringify({
+            action: "claim", kind: "hypothesis", text: "Discussion argument " + (++count)
+          }) }] };
+        if (request.task_type === "manager_work_review" && scenario === "critic fail")
+          return { verdict: "FAIL", reason: "Weak reasoning" };
+        return undefined;
+      }
+    });
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const org = orgStore.createOrganization(owner, owner, "automatic-meeting", {
+      name: "Round team", autonomy: "A4",
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
+      participants: [{ id: "a", name: "Chief", kind: "agent", autonomy: "A4" },
+        { id: "b", name: "Analyst", kind: "agent", autonomy: "A4" }],
+      assignments: [{ id: "a", participant_id: "a", department_id: "d",
+        manager_assignment_id: null, role: "chief", title: "Chief", autonomy: "A4" },
+        { id: "b", participant_id: "b", department_id: "d", manager_assignment_id: "a",
+          role: "executor", title: "Analyst", autonomy: "A4" }]
+    });
+    const app = Fastify();
+    try {
+      registerStarsMissionRoutes({ app, store: new StarsMissionStore(f.db.sqlite), orgStore,
+        dag: f.dag, identityFor: () => ({ owner_id: owner, actor_id: owner, actor_kind: "owner",
+          assurance: "local", session_id: owner, authenticated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60000).toISOString() }) });
+      const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/meetings";
+      const post = (url: string, payload: object) => app.inject({ method: "POST", url, payload });
+      const created = await post(base, { client_request_id: "round", expected_version: org.version,
+        title: "Release", agenda: ["Discuss options"], assignment_ids: ["a", "b"], report_to_assignment_id: "a" });
+      expect(created.statusCode).toBe(200);
+      const meeting = created.json<OrganizationMeeting>();
+      const url = base + "/" + meeting.id;
+      const policy = f.policy.getProfile(f.project.id)!;
+      const grant = { project_id: f.project.id, expected_meeting_version: meeting.version,
+        expected_organization_version: org.version, client_request_id: "round",
+        assignment_ids: ["a", "b"], rounds: 2, confirm: true, acknowledge_cost: true,
+        expires_at: new Date(Date.now() + 30 * 60000).toISOString(), expected_policy_version: policy.version };
+      expect((await post(url + "/round", grant)).statusCode).toBe(409);
+      f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A4", overrides: [], expectedVersion: policy.version });
+      grant.expected_policy_version = f.policy.getProfile(f.project.id)!.version;
+      expect((await post(url + "/round", { ...grant, assignment_ids: ["a", "foreign"] })).statusCode).toBe(422);
+      expect((await post(url + "/round", { ...grant, rounds: 3 })).statusCode).toBe(400);
+      const armed = await post(url + "/round", grant);
+      expect(armed.statusCode).toBe(200);
+      const initial = armed.json<OrganizationMeeting>();
+      expect(initial.automatic_round?.status).toBe("running");
+      expect((await post(url + "/round", grant)).json()).toEqual(initial);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(0);
+      expect((await post(url + "/turns", { project_id: f.project.id, expected_meeting_version: initial.version,
+        expected_organization_version: org.version, assignment_id: "a", confirm: true, acknowledge_cost: true })).statusCode).toBe(409);
+      const tick = (at = new Date().toISOString()) => {
+        f.dag.advanceMeetingRounds(orgStore, at);
+        return orgStore.organizationMeetings(org.team_scope, owner).items[0]!;
+      };
+      if (scenario === "expiry") {
+        expect(tick(grant.expires_at).automatic_round?.status).toBe("stopped");
+        expect(f.store.list(f.project.id, owner)).toHaveLength(0);
+        return;
+      }
+      const first = tick();
+      expect(first.automatic_round?.pending?.work_id).toBeTruthy();
+      expect(tick().automatic_round?.pending).toEqual(first.automatic_round?.pending);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      if (scenario === "stop") {
+        const stopped = await post(url + "/round/stop", { round_id: first.automatic_round!.id,
+          expected_meeting_version: first.version, confirm: true });
+        expect(stopped.statusCode).toBe(200);
+      }
+      if (scenario === "policy revoke")
+        f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A2", overrides: [], expectedVersion: grant.expected_policy_version });
+      await f.coordinator.execute(first.automatic_round!.pending!.work_id, owner);
+      let current = tick();
+      if (scenario !== "two rounds") {
+        expect(current.automatic_round?.status).toBe("stopped");
+        expect(current.protocol.claims).toHaveLength(0);
+        expect(tick().automatic_round?.status).toBe("stopped");
+        expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+        if (scenario !== "critic fail") expect(f.calls).toHaveLength(0);
+        return;
+      }
+      expect(current.automatic_round?.completed_turns).toBe(1);
+      for (let i = 1; i < 4; i++) {
+        const pending = tick();
+        const workId = pending.automatic_round!.pending!.work_id;
+        expect(tick().automatic_round?.pending?.work_id).toBe(workId);
+        await f.coordinator.execute(workId, owner);
+        current = tick();
+        expect(current.automatic_round?.completed_turns).toBe(i + 1);
+      }
+      expect(current.automatic_round?.status).toBe("completed");
+      expect(current.protocol.claims.map((c) => c.participant_id)).toEqual(["position:a", "position:b", "position:a", "position:b"]);
+      expect(current.agent_turns?.every((t) => t.accepted_by === "system:meeting-round" &&
+        t.automatic_round_id === current.automatic_round!.id)).toBe(true);
+      expect(current.protocol.status).toBe("open");
+      expect(current.protocol.decisions).toHaveLength(0);
+      expect(current.report_status).toBe("not_delivered");
+      expect(tick().automatic_round?.pending).toBeNull();
+      expect(f.store.list(f.project.id, owner)).toHaveLength(4);
+      expect(f.calls).toHaveLength(12);
+    } finally { await app.close(); }
+  }
+);
+
 it.each(["before admission", "during model execution"] as const)(
   "rejects a revoked Stars input %s while retaining completed files",
   async (timing) => {

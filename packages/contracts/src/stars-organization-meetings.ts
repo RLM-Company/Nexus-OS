@@ -73,6 +73,37 @@ export const OrganizationMeetingTurnApplySchema = Type.Object({
   artifact_sha256: Type.String({ pattern: "^[0-9a-f]{64}$" })
 }, { additionalProperties: false });
 export type OrganizationMeetingTurnApply = Static<typeof OrganizationMeetingTurnApplySchema>;
+export const OrganizationMeetingRoundRequestSchema = Type.Object({
+  ...turnVersions,
+  client_request_id: Id,
+  assignment_ids: Type.Array(Id, { minItems: 2, maxItems: 4, uniqueItems: true }),
+  rounds: Type.Integer({ minimum: 1, maximum: 2 }),
+  expected_policy_version: Version,
+  expires_at: Type.String({ format: "date-time" }),
+  acknowledge_cost: Type.Literal(true)
+}, { additionalProperties: false });
+export type OrganizationMeetingRoundRequest = Static<typeof OrganizationMeetingRoundRequestSchema>;
+export const OrganizationMeetingRoundStopSchema = Type.Object({
+  expected_meeting_version: Version,
+  round_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+  confirm: Type.Literal(true)
+}, { additionalProperties: false });
+export type OrganizationMeetingRoundStop = Static<typeof OrganizationMeetingRoundStopSchema>;
+export type OrganizationMeetingRoundReceipt = {
+  plan_id: string;
+  graph_id: string;
+  work_id: string;
+};
+export type OrganizationMeetingRound = {
+  id: string;
+  input: OrganizationMeetingRoundRequest;
+  authorized_by: string;
+  authorized_at: string;
+  status: "running" | "completed" | "stopped";
+  completed_turns: number;
+  pending: OrganizationMeetingRoundReceipt | null;
+  reason?: "OWNER_STOPPED" | "AUTHORITY_CHANGED" | "EXECUTION_FAILED";
+};
 export type OrganizationMeetingTurnOrigin = {
   meeting_id: string;
   meeting_version: number;
@@ -82,6 +113,7 @@ export type OrganizationMeetingTurnOrigin = {
   participant_id: string;
   context: string;
   claim_ids: string[];
+  automatic_round?: { id: string; step: number; policy_version: number };
 };
 export type OrganizationMeetingTurnReport =
   | { action: "claim"; kind: "hypothesis" | "argument_for" | "argument_against"; text: string }
@@ -97,6 +129,7 @@ export type OrganizationMeetingAgentTurn = {
   artifact_sha256: string;
   accepted_by: string;
   accepted_at: string;
+  automatic_round_id?: string;
 };
 
 /** Wire representation of the existing Stars deliberation, restricted to owner-recorded turns. */
@@ -144,6 +177,7 @@ export type OrganizationMeeting = {
   audit: Array<{ request: OrganizationMeetingEvent; actor_id: string; at: string }>;
   execution_enabled: false;
   agent_turns?: OrganizationMeetingAgentTurn[];
+  automatic_round?: OrganizationMeetingRound;
   report_status: "not_delivered";
 };
 export type OrganizationMeetingPage = { items: OrganizationMeeting[]; next_cursor: string | null };

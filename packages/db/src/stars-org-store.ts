@@ -26,6 +26,9 @@ import type {
   OrganizationMeetingInput,
   OrganizationMeetingEvent,
   OrganizationMeetingTurnApply,
+  OrganizationMeetingRoundRequest,
+  OrganizationMeetingRoundStop,
+  OrganizationMeetingRoundReceipt,
   OrganizationMeetingPage
 } from "@cosmora/contracts";
 import type {
@@ -551,6 +554,114 @@ export class StarsOrgStore {
     return JSON.parse(row.state_json) as OrganizationMeeting;
   }
 
+  #saveMeeting(owner: string, previous: OrganizationMeeting, next: OrganizationMeeting): void {
+    const result = this.sqlite.prepare(
+      "UPDATE stars_organization_meetings SET version=?,state_json=? WHERE id=? AND owner_id=? AND team_scope=? AND version=?"
+    ).run(next.version, JSON.stringify(next), previous.id, owner, previous.team_scope, previous.version);
+    if (Number(result.changes) !== 1) throw new StarsOrganizationStoreError("STALE_VERSION");
+  }
+
+  armOrganizationMeetingRound(
+    scope: string, owner: string, id: string, input: OrganizationMeetingRoundRequest,
+    validate: (meeting: OrganizationMeeting, org: StarsOrganization, input: OrganizationMeetingRoundRequest, now: string) => void
+  ): OrganizationMeeting {
+    return this.#organizationTransaction(owner, () => {
+      const org = this.organization(scope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const meeting = this.#organizationMeeting(scope, owner, id);
+      if (meeting.automatic_round) {
+        if (JSON.stringify(meeting.automatic_round.input) !== JSON.stringify(input))
+          throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        return meeting;
+      }
+      const now = new Date().toISOString();
+      validate(meeting, org, input, now);
+      const active = this.sqlite.prepare(
+        "SELECT COUNT(*) AS n FROM stars_organization_meetings WHERE owner_id=? AND json_extract(state_json,'$.automatic_round.status')='running'"
+      ).get(owner) as { n: number };
+      if (active.n >= 8) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      const next: OrganizationMeeting = { ...meeting, version: meeting.version + 1,
+        automatic_round: { id: randomUUID(), input, authorized_by: owner, authorized_at: now,
+          status: "running", completed_turns: 0, pending: null } };
+      this.#saveMeeting(owner, meeting, next);
+      return next;
+    });
+  }
+
+  stopOrganizationMeetingRound(
+    scope: string, owner: string, id: string, input: OrganizationMeetingRoundStop
+  ): OrganizationMeeting {
+    return this.#organizationTransaction(owner, () => {
+      const meeting = this.#organizationMeeting(scope, owner, id);
+      const round = meeting.automatic_round;
+      if (!round || round.id !== input.round_id || input.confirm !== true)
+        throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      if (round.status === "stopped" && round.reason === "OWNER_STOPPED" &&
+        meeting.version === input.expected_meeting_version + 1) return meeting;
+      if (round.status !== "running" || meeting.version !== input.expected_meeting_version)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      const next: OrganizationMeeting = { ...meeting, version: meeting.version + 1,
+        automatic_round: { ...round, status: "stopped", reason: "OWNER_STOPPED" } };
+      this.#saveMeeting(owner, meeting, next);
+      return next;
+    });
+  }
+
+  advanceOrganizationMeetingRounds(
+    now: string,
+    authorized: (meeting: OrganizationMeeting, org: StarsOrganization, owner: string) => boolean,
+    admit: (meeting: OrganizationMeeting, org: StarsOrganization, owner: string) => OrganizationMeetingRoundReceipt,
+    settle: (meeting: OrganizationMeeting, org: StarsOrganization, owner: string) => OrganizationMeeting | "pending" | "failed"
+  ): number {
+    const rows = this.sqlite.prepare(
+      `SELECT id,owner_id,team_scope FROM stars_organization_meetings m
+       WHERE json_extract(state_json,'$.automatic_round.status')='running'
+       AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle f WHERE f.owner_id=m.owner_id AND f.state<>'active')
+       AND NOT EXISTS(SELECT 1 FROM work_owner_fences f WHERE f.owner_id=m.owner_id AND f.fenced=1)
+       ORDER BY id LIMIT 50`
+    ).all() as Array<{ id: string; owner_id: string; team_scope: string }>;
+    let advanced = 0;
+    for (const row of rows) {
+      this.#organizationTransaction(row.owner_id, () => {
+        const meeting = this.#organizationMeeting(row.team_scope, row.owner_id, row.id);
+        const round = meeting.automatic_round;
+        if (!round || round.status !== "running") return;
+        const org = this.organization(row.team_scope, row.owner_id);
+        const stop = (reason: "AUTHORITY_CHANGED" | "EXECUTION_FAILED") => {
+          this.#saveMeeting(row.owner_id, meeting, { ...meeting, version: meeting.version + 1,
+            automatic_round: { ...round, status: "stopped", reason } });
+          advanced++;
+        };
+        if (!org || org.version !== meeting.organization_version || meeting.protocol.status !== "open" ||
+          Date.parse(round.input.expires_at) <= Date.parse(now) || !authorized(meeting, org, row.owner_id)) {
+          stop("AUTHORITY_CHANGED");
+          return;
+        }
+        try {
+          automationTransaction(this.sqlite, () => {
+            if (!round.pending) {
+              const pending = admit(meeting, org, row.owner_id);
+              this.#saveMeeting(row.owner_id, meeting, { ...meeting, automatic_round: { ...round, pending } });
+              advanced++;
+              return;
+            }
+            const result = settle(meeting, org, row.owner_id);
+            if (result === "pending") return;
+            if (result === "failed") throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+            const completed = round.completed_turns + 1;
+            this.#saveMeeting(row.owner_id, meeting, { ...result,
+              automatic_round: { ...round, pending: null, completed_turns: completed,
+                status: completed === round.input.assignment_ids.length * round.input.rounds ? "completed" : "running" } });
+            advanced++;
+          });
+        } catch {
+          stop("EXECUTION_FAILED");
+        }
+      });
+    }
+    return advanced;
+  }
+
   withOrganizationMeeting<T>(
     scope: string, owner: string, id: string, version: number, orgVersion: number,
     action: (meeting: OrganizationMeeting, org: StarsOrganization) => T
@@ -561,7 +672,8 @@ export class StarsOrgStore {
       const meeting = this.#organizationMeeting(scope, owner, id);
       if (org.version !== orgVersion || meeting.organization_version !== org.version ||
         meeting.version !== version) throw new StarsOrganizationStoreError("STALE_VERSION");
-      if (meeting.protocol.status !== "open") throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      if (meeting.protocol.status !== "open" || meeting.automatic_round?.status === "running")
+        throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
       return action(meeting, org);
     });
   }
@@ -585,7 +697,8 @@ export class StarsOrgStore {
       }
       if (meeting.version !== input.expected_meeting_version)
         throw new StarsOrganizationStoreError("STALE_VERSION");
-      if (meeting.protocol.status !== "open") throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      if (meeting.protocol.status !== "open" || meeting.automatic_round?.status === "running")
+        throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
       const next = apply(meeting, org);
       const result = this.sqlite.prepare(
         "UPDATE stars_organization_meetings SET version=?,state_json=? WHERE id=? AND owner_id=? AND team_scope=? AND version=?"
