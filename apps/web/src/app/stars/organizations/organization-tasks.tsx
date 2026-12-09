@@ -11,6 +11,7 @@ import type {
 import type { AssignmentView } from "./organization-editor";
 import { newId } from "./organization-layout";
 import styles from "./organization.module.css";
+import { OrganizationExecution } from "./organization-execution";
 
 type View = StarsOrganization & { assignments: AssignmentView[] };
 type Node = OrganizationTaskPlanInput["nodes"][number];
@@ -219,8 +220,7 @@ export function OrganizationTasks({
     <section className={styles.panel} aria-label="Поручения организации">
       <h2>Поручения и зависимости</h2>
       <p className={styles.muted}>
-        Планирование и ручная приёмка отчётов. Автоматический запуск Work DAG и доставка задач
-        агентам ещё не подключены.
+        Планирование, ручная приёмка и отдельное разрешение на исполнение в Work DAG.
       </p>
       <fieldset className={styles.form} disabled={disabled || busy}>
         <label>
@@ -335,7 +335,9 @@ export function OrganizationTasks({
       {plans.items.map((plan) => (
         <section key={plan.id} className={styles.panel}>
           <h3>{plan.input.title}</h3>
-          <p className={styles.muted}>Версия плана {plan.version} · исполнение выключено</p>
+          <p className={styles.muted}>
+            Версия плана {plan.version} · план сам по себе не разрешает исполнение
+          </p>
           {plan.nodes.map((node) => (
             <div key={node.node_id}>
               <strong>
@@ -386,6 +388,12 @@ export function OrganizationTasks({
               )}
             </div>
           ))}
+          <OrganizationExecution
+            key={plan.id + ":" + plan.version}
+            organization={organization}
+            plan={plan}
+            disabled={disabled || busy || refreshRequired}
+          />
           {selection?.plan === plan.id && (
             <fieldset className={styles.form} disabled={disabled || busy || refreshRequired}>
               <label>
