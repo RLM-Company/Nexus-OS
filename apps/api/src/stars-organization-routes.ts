@@ -484,6 +484,86 @@ export function registerStarsOrganizationRoutes(
         );
       })
   );
+  app.post<{
+    Params: { teamScope: string; planId: string };
+    Body: {
+      project_id: string;
+      graph_id: string;
+      expected_graph_version: number;
+      expected_plan_version: number;
+      expected_organization_version: number;
+      node_id: string;
+      request_sequence: number;
+      wait_minutes: number;
+      acknowledge_cost: true;
+      confirm: true;
+    };
+  }>(
+    base + "/:teamScope/task-plans/:planId/wait",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({ teamScope: Scope, planId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }),
+        body: Type.Object({
+          project_id: Type.String({ minLength: 1, maxLength: 160 }),
+          graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+          expected_graph_version: Version,
+          expected_plan_version: Version,
+          expected_organization_version: Version,
+          node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+          request_sequence: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+          wait_minutes: Type.Integer({ minimum: 1, maximum: 60 }),
+          acknowledge_cost: Type.Literal(true),
+          confirm: Type.Literal(true)
+        }, { additionalProperties: false })
+      }
+    },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      const body = request.body;
+      return store.withOrganizationTaskPlan(
+        request.params.teamScope, identity.owner_id, request.params.planId,
+        body.expected_organization_version, body.expected_plan_version,
+        (plan, org) => {
+          const graph = dag.armOrganizationReplyWait(
+            body.project_id, identity.owner_id, body.graph_id, body.expected_graph_version,
+            body.node_id, body.request_sequence, body.wait_minutes, plan, org
+          );
+          return { graph_id: graph.id, graph_version: graph.version,
+            wait: graph.nodes.find((n) => n.id === body.node_id)?.organization_wait };
+        }
+      );
+    })
+  );
+  app.post<{
+    Params: { teamScope: string; planId: string };
+    Body: { graph_id: string; expected_graph_version: number; node_id: string };
+  }>(
+    base + "/:teamScope/task-plans/:planId/cancel-wait",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({ teamScope: Scope, planId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }),
+        body: Type.Object({
+          graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+          expected_graph_version: Version,
+          node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" })
+        }, { additionalProperties: false })
+      }
+    },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      const graph = dag.get(request.body.graph_id, identity.owner_id);
+      if (!graph?.organization_stage ||
+        graph.organization_stage.team_scope !== request.params.teamScope ||
+        graph.organization_stage.plan_id !== request.params.planId)
+        return reply.code(404).send({ error: "DAG_NOT_FOUND" });
+      const saved = dag.controlOrganizationReplyWait(graph.id, identity.owner_id,
+        request.body.expected_graph_version, request.body.node_id);
+      return { graph_id: saved.id, graph_version: saved.version,
+        wait: saved.nodes.find((n) => n.id === request.body.node_id)?.organization_wait };
+    })
+  );
   app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskUpdate }>(
     base + "/:teamScope/task-plans/:planId/report",
     {
