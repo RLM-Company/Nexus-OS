@@ -23,7 +23,7 @@ const params = Type.Object({ id: Type.String({ format: "uuid" }) });
 type Id = { id: string };
 const unsupported = { ready: false, model: null, reason: "REGISTRY_UNAVAILABLE" } as const;
 
-const extractHeaderRequestId = (request: FastifyRequest): string | undefined => {
+export const extractHeaderRequestId = (request: FastifyRequest): string | undefined => {
   const ids = [
     request.headers["x-client-request-id"],
     request.headers["idempotency-key"],
@@ -35,7 +35,7 @@ const extractHeaderRequestId = (request: FastifyRequest): string | undefined => 
   return ids[0] as string | undefined;
 };
 
-const mapMediaRouteError = (reply: FastifyReply, error: unknown, fallbackCode: string) => {
+export const mapMediaRouteError = (reply: FastifyReply, error: unknown, fallbackCode: string) => {
   if (error instanceof MediaCapabilityError) {
     return bad(reply, 400, error.code, error.reason);
   }

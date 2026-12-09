@@ -1,4 +1,5 @@
 import { expect,it } from "vitest";
+import { profileImagePrompt } from "../src/media/image-studio-profile-input.js";
 import { ImageStudioStore,openDatabase,runMigrations } from "@cosmora/db";
 const image = { kind:"image",name:"ref.png",media_type:"image/png",data_base64:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0GQAAAAASUVORK5CYII=" } as const;
 it("isolates immutable references and versioned character/style/brand profiles",async () => {
@@ -12,6 +13,9 @@ it("isolates immutable references and versioned character/style/brand profiles",
     expect(()=>store.saveProfile("b",null,0,data)).toThrow("NOT_FOUND");
     const profile=store.saveProfile("a",null,0,data);
     expect(store.resolve("a",profile.id,1).references).toEqual([image]);
+    expect(profileImagePrompt(profile,"Moon")).toContain("White suit");
+    expect(profileImagePrompt(profile,"Moon")).toContain("clothes, face");
+    expect(()=>profileImagePrompt(profile,"x".repeat(2000))).toThrow("LIMIT_EXCEEDED");
     expect(()=>store.resolve("b",profile.id,1)).toThrow("NOT_FOUND");
     expect(()=>store.deleteReference("a",ref.id)).toThrow("REFERENCE_IN_USE");
     const updated=store.saveProfile("a",profile.id,1,{...data,description:"White suit with blue patches"});

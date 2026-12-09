@@ -17,12 +17,14 @@ import { TranscriptionPanel } from "./transcription-panel";
 import { VideoStoryboard } from "./video-storyboard";
 import { ImageGallery } from "./image-gallery";
 import { ImageStudioBatchPanel } from "./image-studio-batch-panel";
+import { ImageStudioLibrary,type StudioProfile } from "./image-studio-library";
 import styles from "./media-workbench.module.css";
 
 type Reference = ChatImageAttachment & { id: string; url: string };
 export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sound" | "music" }) {
   const video = surface === "video";
   const [gallery, setGallery] = useState(false);
+  const [studioProfile,setStudioProfile]=useState<StudioProfile|null>(null);
   const [prompt, setPrompt] = useState("");
   const [ratio, setRatio] = useState("1:1");
   const [quality, setQuality] = useState("low");
@@ -602,10 +604,11 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               </>
             ) : (
               <>
-              <ImageStudioBatchPanel prompt={description} options={imageOptions} references={references.map(({ kind, name, media_type, data_base64 }) => ({ kind, name, media_type, data_base64 }))} sourceId={sourceId} maskBase64={activeMask?.base64} maskSourceHash={activeMask?.sourceHash} disabled={Boolean(blocked) || !hydrated || Boolean((sourceId || references.length) && capabilities?.image_editing?.ready !== true)} onUseResult={selectSource} />
+              <ImageStudioLibrary selected={studioProfile} onSelect={setStudioProfile} onUseReference={(file)=>void read([file])} disabled={!hydrated||reading} />
+              <ImageStudioBatchPanel profile={studioProfile} prompt={description} options={imageOptions} references={references.map(({ kind, name, media_type, data_base64 }) => ({ kind, name, media_type, data_base64 }))} sourceId={sourceId} maskBase64={activeMask?.base64} maskSourceHash={activeMask?.sourceHash} disabled={Boolean(blocked) || !hydrated || Boolean((sourceId || references.length || studioProfile) && capabilities?.image_editing?.ready !== true) || Boolean(studioProfile && (sourceId || references.length || activeMask))} onUseResult={selectSource} />
               <MediaGenerationPanel
                 prompt={description}
-                blockedReason={blocked}
+                blockedReason={studioProfile ? "Активен профиль Image Studio. Используйте пакетный режим (от одного изображения) или отключите профиль." : blocked}
                 references={references.map(({ kind, name, media_type, data_base64 }) => ({
                   kind,
                   name,

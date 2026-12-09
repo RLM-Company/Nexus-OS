@@ -115,6 +115,7 @@ export interface MediaOptions {
 
 export interface EnqueueImageRequest extends ImageGenerationParametersInput {
   readonly studio_parallel?: boolean | undefined;
+  readonly studio_profile?: { id: string; version: number } | undefined;
   readonly source_job_id?: string | undefined;
   readonly mask_base64?: string | undefined;
   readonly source_sha256?: string | undefined;
@@ -656,6 +657,7 @@ export class MediaService {
     if (kind === "image") {
       if (trimmed.length > 2000) throw new MediaCapabilityError("PROMPT_TOO_LONG");
       const studioImage = (requestOptions as EnqueueImageRequest).studio_parallel === true;
+      const studioProfile = (requestOptions as EnqueueImageRequest).studio_profile;
       const { mask_base64: encodedMask, source_sha256: expectedSourceHash } =
         requestOptions as EnqueueImageRequest;
       if (
@@ -694,6 +696,7 @@ export class MediaService {
           quality: validated.quality,
           format: validated.format,
           count: validated.count,
+          ...(studioProfile ? { studio_profile: studioProfile } : {}),
           ...(source ? { source_job_id: source } : {}),
           ...(maskDigest ? { mask_sha256: maskDigest } : {}),
           ...(expectedSourceHash ? { source_sha256: expectedSourceHash } : {}),
@@ -704,6 +707,7 @@ export class MediaService {
         })
       );
       const parameters = {
+        ...(studioProfile ? { studio_profile: studioProfile } : {}),
         ...(source ? { source_job_id: source } : {}),
         ...(maskDigest ? { mask_sha256: maskDigest } : {}),
         ...(referenceSourceHash ? { source_sha256: referenceSourceHash } : {}),
