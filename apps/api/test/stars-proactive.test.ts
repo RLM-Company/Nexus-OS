@@ -66,6 +66,16 @@ it("collects one due proposal, waits for review, rejects stale scopes and never 
     const url = (scope: string) =>
       "/api/v1/stars/organizations/" + encodeURIComponent(scope) + "/initiatives";
     const base = url(org.team_scope);
+    const runtimeUrl = base.replace(/\/initiatives$/, "/runtime");
+    const runtime = await app.inject(runtimeUrl);
+    expect(runtime.statusCode).toBe(200);
+    expect(runtime.json<{
+      execution_enabled: boolean;
+      handoff_enabled: boolean;
+      local: { available: boolean };
+      cloud: { available: boolean };
+    }>()).toMatchObject({ execution_enabled: false, handoff_enabled: false, local: { available: false }, cloud: { available: false } });
+
     const due = new Date(Date.now() + 3600000).toISOString();
     const input = {
       client_request_id: "one",
@@ -120,6 +130,7 @@ it("collects one due proposal, waits for review, rejects stale scopes and never 
     ).toBe(409);
     identity = { ...identity, owner_id: "bob", actor_id: "bob" };
     expect((await app.inject(base)).statusCode).toBe(404);
+    expect((await app.inject(runtimeUrl)).statusCode).toBe(404);
     identity = { ...identity, owner_id: "alice", actor_id: "worker" };
     expect((await app.inject(base)).statusCode).toBe(403);
     expect(db.sqlite.prepare("SELECT id FROM work_dags").all()).toEqual([]);
