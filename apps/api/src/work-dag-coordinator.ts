@@ -221,8 +221,13 @@ export class WorkDagCoordinator {
       new Set(recipientIds).size !== recipientIds.length ||
       recipientIds.some((id) => {
         const recipient = org.configuration.assignments.find((a) => a.id === id);
-        return id === position.id || !available.has(id) ||
-          !org.configuration.participants.some((p) => p.id === recipient?.participant_id && p.kind === "agent");
+        return (
+          id === position.id ||
+          !available.has(id) ||
+          !org.configuration.participants.some(
+            (p) => p.id === recipient?.participant_id && p.kind === "agent"
+          )
+        );
       })
     )
       throw new WorkDagConflict("ORGANIZATION_OUTBOX_INVALID");
@@ -230,7 +235,13 @@ export class WorkDagCoordinator {
       recipient_assignment_ids: [...recipientIds].sort(),
       inbox_sequences: [...inboxSequences].sort((a, b) => a - b)
     };
-    const inbox = this.works.organizationInbox(owner, org, position.id, participant.id, grant.inbox_sequences);
+    const inbox = this.works.organizationInbox(
+      owner,
+      org,
+      position.id,
+      participant.id,
+      grant.inbox_sequences
+    );
     const evidence = this.works.organizationInboxArtifacts(owner, project, inbox);
     if (node.attempts.length) {
       const prior = this.works.get(node.attempts[0]!.work_id, owner);
@@ -287,7 +298,10 @@ export class WorkDagCoordinator {
           position_instructions: position.instructions ?? "",
           communication: {
             inbox: inbox.map(({ sequence, author, text, conversation }) => ({
-              sequence, author, text, conversation
+              sequence,
+              author,
+              text,
+              conversation
             })),
             verified_artifacts: evidence,
             permitted_recipients: grant.recipient_assignment_ids
