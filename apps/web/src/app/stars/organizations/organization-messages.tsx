@@ -186,9 +186,9 @@ export function OrganizationMessages({
     <section className={styles.panel} aria-label="Сообщения организации">
       <h2>Коммуникация</h2>
       <p className={styles.muted}>
-        Сообщения владельца и проверенные сообщения исполнителей записываются в журнал. При запуске
-        поручения через API можно явно выбрать входящие сообщения и разрешённых адресатов. Новое
-        сообщение не запускает исполнение автоматически.
+        Сообщения владельца и проверенные сообщения исполнителей записываются в журнал.
+        При запуске поручения через API можно явно выбрать входящие сообщения и разрешённых
+        адресатов. Новое сообщение не запускает исполнение автоматически.
       </p>
       <fieldset className={styles.form} disabled={disabled || busy}>
         <label>
@@ -283,10 +283,19 @@ export function OrganizationMessages({
               {m.author.kind === "owner"
                 ? "Владелец"
                 : "Агент · " + (title(m.author.assignment_id) || m.author.assignment_id)}
-              {" · "}
-              {labels[m.target.kind]}
+              {" · "}{labels[m.target.kind]}
             </strong>
             <p>{m.text}</p>
+            {m.conversation && (
+              <small>
+                {m.conversation.kind === "request"
+                  ? "Запрос №" + m.sequence
+                  : "Ответ на запрос №" + m.conversation.request_sequence}
+              </small>
+            )}
+            {Boolean(m.artifacts?.length) && (
+              <p>Файлы: {m.artifacts!.map((a) => a.name + " · " + a.bytes + " Б").join(", ")}</p>
+            )}
             <small>
               Адресаты: {m.recipients.map((r) => r.name + " · " + r.title).join(", ")} · Версия{" "}
               {m.organization_version} · Записано в журнал
