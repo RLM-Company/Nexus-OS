@@ -70,6 +70,12 @@ import { ProjectContextPanel } from "./project-context-panel";
 import { ProjectContextPreview } from "./project-context-preview";
 import { ManagerWorkPanel } from "./manager-work-panel";
 import { ChatWorkProgress } from "./chat-work-progress";
+import {
+  applyLiveDelta,
+  markLiveTerminal,
+  parseLiveProgress,
+  type LiveProgress
+} from "./chat-live-state";
 import { ChatWorkHandoff } from "./chat-work-handoff";
 import { canStartSupplierWork, SupplierWorkHandoff } from "./supplier-work-handoff";
 import { purgeLegacySupplierHandoffs } from "./supplier-office-draft";
@@ -609,6 +615,7 @@ export default function Home() {
   const [runtime, setRuntime] = useState<ModelRuntimeStatus | null>(null);
   const [, setLastCompletedRoute] = useState<CompletedRoute | null>(null);
   const [runPhase, setRunPhase] = useState<RunPhase>("idle");
+  const [liveProgress, setLiveProgress] = useState<LiveProgress | null>(null);
   const [projectView, setProjectView] = useState<ProjectView>("chat");
   /** Новый чат, который ещё не создан, но должен родиться в папке проекта. */
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
@@ -1636,6 +1643,7 @@ export default function Home() {
         const event = JSON.parse(String(raw.data)) as {
           data: { message_id: string; run_id: string };
         };
+        if (event.data.run_id !== accepted.run_id) return;
         assistantId = event.data.message_id;
         setMessages((current) => {
           if (current.some((message) => message.id === assistantId)) return current;
@@ -1662,14 +1670,7 @@ export default function Home() {
         assistantId = event.data.message_id;
         setRunPhase("streaming");
         setMessages((current) =>
-          current.map((message) =>
-            message.id === event.data.message_id
-              ? {
-                  ...message,
-                  content: content.length >= message.content.length ? content : message.content
-                }
-              : message
-          )
+          applyLiveDelta(current, accepted.run_id, event.data.message_id, content)
         );
       });
 
@@ -1709,6 +1710,7 @@ export default function Home() {
         setSending(false);
         setActiveRunId(null);
         setRunPhase("failed");
+        setMessages((current) => markLiveTerminal(current, accepted.run_id, "failed"));
         setError("Запуск завершился с ошибкой. Внутренние детали скрыты.");
         void refreshProject(accepted.project.id).catch(() => undefined);
       });
@@ -1722,6 +1724,7 @@ export default function Home() {
         setSending(false);
         setActiveRunId(null);
         setRunPhase("cancelled");
+        setMessages((current) => markLiveTerminal(current, accepted.run_id, "cancelled"));
         void refreshProject(accepted.project.id).catch(() => undefined);
       });
 
@@ -1768,6 +1771,14 @@ export default function Home() {
         source.close();
         if (streamRef.current === source) streamRef.current = null;
       };
+      source.addEventListener("run.progress", (raw) => {
+        if (!isCurrent()) return;
+        const next = parseLiveProgress(String(raw.data), accepted.run_id);
+        if (next)
+          setLiveProgress((current) =>
+            current?.runId === next.runId && current.sequence >= next.sequence ? current : next
+          );
+      });
       const updateMessages = (
         updater: (messages: LocalChatMessage[]) => LocalChatMessage[]
       ): void => {
@@ -1788,6 +1799,7 @@ export default function Home() {
         const event = JSON.parse(String(raw.data)) as {
           data: { message_id: string; run_id: string };
         };
+        if (event.data.run_id !== accepted.run_id) return;
         assistantId = event.data.message_id;
         updateMessages((current) =>
           current.some((message) => message.id === event.data.message_id)
@@ -1809,14 +1821,7 @@ export default function Home() {
         assistantId = event.data.message_id;
         setRunPhase("streaming");
         updateMessages((current) =>
-          current.map((message) =>
-            message.id === event.data.message_id
-              ? {
-                  ...message,
-                  content: content.length >= message.content.length ? content : message.content
-                }
-              : message
-          )
+          applyLiveDelta(current, accepted.run_id, event.data.message_id, content)
         );
       });
       source.addEventListener("run.completed", (raw) => {
@@ -1854,6 +1859,7 @@ export default function Home() {
         setSending(false);
         setActiveRunId(null);
         setRunPhase("failed");
+        updateMessages((current) => markLiveTerminal(current, accepted.run_id, "failed"));
         const code = failure.data.error_code;
         if (code === "USAGE_LIMIT_EXCEEDED") {
           // The quota is a cumulative owner setting without a reset period.
@@ -1895,6 +1901,7 @@ export default function Home() {
         setSending(false);
         setActiveRunId(null);
         setRunPhase("cancelled");
+        updateMessages((current) => markLiveTerminal(current, accepted.run_id, "cancelled"));
         void refreshGeneralChat(chatIdForRun).catch(() => undefined);
       });
       source.onerror = () => {
@@ -3534,6 +3541,7 @@ export default function Home() {
                             message.status === "completed" && message.role !== "system_event"
                           }
                           streaming={message.status === "streaming"}
+                          responseStatus={message.status}
                           actions={
                             message.role === "assistant" && message.status === "completed" ? (
                               <CompactVoicePlayback text={message.content} />
@@ -3596,6 +3604,9 @@ export default function Home() {
               <div>
                 <strong>Kosmora</strong>
                 <small>Переписка</small>
+                {liveProgress && liveProgress.runId === activeRunId && (
+                  <small>Последнее действие: {liveProgress.label}</small>
+                )}
               </div>
               <span className={`live-badge ${runPhase}`} role="status" aria-live="polite">
                 <i /> {CHAT_RUN_PHASE_LABEL[runPhase]}
@@ -3646,6 +3657,7 @@ export default function Home() {
                         assistant={message.role === "assistant"}
                         complete={message.status === "completed"}
                         streaming={message.status === "streaming"}
+                        responseStatus={message.status}
                         actions={
                           <>
                             {message.role === "assistant" && message.status === "completed" && (

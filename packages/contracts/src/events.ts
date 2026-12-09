@@ -4,6 +4,20 @@ import { EntityIdSchema, IsoDateTimeSchema } from "./primitives.js";
 const RunRefSchema = Type.Object({ run_id: EntityIdSchema }, { additionalProperties: false });
 
 export const StreamEventSchema = Type.Union([
+  Type.Object({
+    type: Type.Literal("run.progress"),
+    data: Type.Object(
+      {
+        run_id: EntityIdSchema,
+        sequence: Type.Integer({ minimum: 1 }),
+        stage: Type.Union([
+          Type.Literal("source_read_started"),
+          Type.Literal("source_read_settled")
+        ])
+      },
+      { additionalProperties: false }
+    )
+  }),
   /** The run was accepted and is waiting before model dispatch. Emitted before
    * run.started so queue time can be measured without inventing it. */
   Type.Object({
