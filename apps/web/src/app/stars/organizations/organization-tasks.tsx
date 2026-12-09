@@ -335,7 +335,9 @@ export function OrganizationTasks({
       {plans.items.map((plan) => (
         <section key={plan.id} className={styles.panel}>
           <h3>{plan.input.title}</h3>
-          <p className={styles.muted}>Версия плана {plan.version} · план сам по себе не разрешает исполнение</p>
+          <p className={styles.muted}>
+            Версия плана {plan.version} · план сам по себе не разрешает исполнение
+          </p>
           {plan.nodes.map((node) => (
             <div key={node.node_id}>
               <strong>

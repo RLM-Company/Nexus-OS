@@ -41,7 +41,8 @@ export function OrganizationExecution({
   const life = useRef<AbortController | null>(null);
   const lock = useRef(false);
   const current = graphs.find((g) => g.id === graphId);
-  const endpoint = "/api/v1/stars/organizations/" + enc(organization.team_scope) + "/task-plans/" + enc(plan.id);
+  const endpoint =
+    "/api/v1/stars/organizations/" + enc(organization.team_scope) + "/task-plans/" + enc(plan.id);
   const graphUrl = (p: string) => "/api/v1/projects/" + enc(p) + "/work-dags";
   const valid = (g: WorkDag, p: string) =>
     g.project_id === p &&
@@ -132,22 +133,44 @@ export function OrganizationExecution({
     void run(async (signal) => {
       // Refresh immediately before mutation; changed state requires a fresh
       // owner confirmation, not automatic retry against a new graph version.
-      const fresh = await membershipRequest<WorkDag>(graphUrl(project) + "/" + enc(captured.id), signal);
+      const fresh = await membershipRequest<WorkDag>(
+        graphUrl(project) + "/" + enc(captured.id),
+        signal
+      );
       if (!valid(fresh, project) || fresh.version !== captured.version) throw Error("STALE_GRAPH");
-      const suffix = kind === "dispatch" ? "/dispatch" : kind === "parallel" ? "/run-parallel" : "/stop-parallel";
-      const body = kind === "dispatch"
-        ? { ...common, node_id: nodeIds[0] }
-        : kind === "parallel"
-          ? { ...common, node_ids: nodeIds, max_parallel: parallel, wait_minutes: minutes, acknowledge_dependency_sharing: true }
-          : { graph_id: captured.id, expected_graph_version: captured.version };
-      const result = await membershipRequest<{ graph_id: string; work_id?: string; status?: string }>(endpoint + suffix, signal, "POST", body);
+      const suffix =
+        kind === "dispatch"
+          ? "/dispatch"
+          : kind === "parallel"
+            ? "/run-parallel"
+            : "/stop-parallel";
+      const body =
+        kind === "dispatch"
+          ? { ...common, node_id: nodeIds[0] }
+          : kind === "parallel"
+            ? {
+                ...common,
+                node_ids: nodeIds,
+                max_parallel: parallel,
+                wait_minutes: minutes,
+                acknowledge_dependency_sharing: true
+              }
+            : { graph_id: captured.id, expected_graph_version: captured.version };
+      const result = await membershipRequest<{
+        graph_id: string;
+        work_id?: string;
+        status?: string;
+      }>(endpoint + suffix, signal, "POST", body);
       if (result.graph_id !== captured.id) throw Error("GRAPH_MISMATCH");
       await loadGraphs(signal, project, captured.id);
-      if (!signal.aborted) setReceipt(
-        kind === "dispatch"
-          ? "Сервер принял Work: " + (result.work_id ?? "") + " · " + (result.status ?? "")
-          : kind === "parallel" ? "Сервер зарегистрировал параллельный допуск." : "Сервер подтвердил остановку допуска."
-      );
+      if (!signal.aborted)
+        setReceipt(
+          kind === "dispatch"
+            ? "Сервер принял Work: " + (result.work_id ?? "") + " · " + (result.status ?? "")
+            : kind === "parallel"
+              ? "Сервер зарегистрировал параллельный допуск."
+              : "Сервер подтвердил остановку допуска."
+        );
     }, true);
   };
   const resetConfirmations = () => {
@@ -157,77 +180,237 @@ export function OrganizationExecution({
   return (
     <details className={styles.panel}>
       <summary>Исполнение Work DAG</summary>
-      <p className={styles.muted}>Подготовка графа не расходует модельные запросы. Запуск и параллельный допуск требуют отдельного подтверждения. Сервер проверяет полномочия, зависимости и ресурсы.</p>
+      <p className={styles.muted}>
+        Подготовка графа не расходует модельные запросы. Запуск и параллельный допуск требуют
+        отдельного подтверждения. Сервер проверяет полномочия, зависимости и ресурсы.
+      </p>
       <fieldset className={styles.form} disabled={busy}>
-        <button type="button" onClick={() => void run(async (signal) => {
-          const result = await membershipRequest<{ items: ProjectChoice[] }>("/api/v1/projects", signal);
-          if (!signal.aborted) {
-            setProjects(result.items);
-            setProject("");
-            setGraphs([]);
-            setGraphId("");
-            setNodeIds([]);
-            setStale(false);
-            resetConfirmations();
+        <button
+          type="button"
+          onClick={() =>
+            void run(async (signal) => {
+              const result = await membershipRequest<{ items: ProjectChoice[] }>(
+                "/api/v1/projects",
+                signal
+              );
+              if (!signal.aborted) {
+                setProjects(result.items);
+                setProject("");
+                setGraphs([]);
+                setGraphId("");
+                setNodeIds([]);
+                setStale(false);
+                resetConfirmations();
+              }
+            })
           }
-        })}>Загрузить проекты</button>
-        <label>Проект исполнения
-          <select value={project} onChange={(e) => {
-            const p = e.target.value;
-            setProject(p);
-            setGraphs([]);
-            setGraphId("");
-            setNodeIds([]);
-            resetConfirmations();
-            if (p) void run((signal) => loadGraphs(signal, p));
-          }}>
+        >
+          Загрузить проекты
+        </button>
+        <label>
+          Проект исполнения
+          <select
+            value={project}
+            onChange={(e) => {
+              const p = e.target.value;
+              setProject(p);
+              setGraphs([]);
+              setGraphId("");
+              setNodeIds([]);
+              resetConfirmations();
+              if (p) void run((signal) => loadGraphs(signal, p));
+            }}
+          >
             <option value="">Выберите проект</option>
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
           </select>
         </label>
         <div className={styles.bar}>
-          <button type="button" disabled={!project} onClick={() => {resetConfirmations();void run((signal) => loadGraphs(signal, project, graphId));}}>Обновить графы</button>
-          <button type="button" disabled={!project || disabled || stale || !!current} onClick={stage}>Подготовить граф</button>
+          <button
+            type="button"
+            disabled={!project}
+            onClick={() => {
+              resetConfirmations();
+              void run((signal) => loadGraphs(signal, project, graphId));
+            }}
+          >
+            Обновить графы
+          </button>
+          <button
+            type="button"
+            disabled={!project || disabled || stale || !!current}
+            onClick={stage}
+          >
+            Подготовить граф
+          </button>
         </div>
-        {graphs.length > 0 && <label>Граф
-          <select value={graphId} onChange={(e) => {setGraphId(e.target.value);setNodeIds([]);resetConfirmations();}}>
-            {graphs.map((g) => <option key={g.id} value={g.id}>{g.title} · v{g.version}</option>)}
-          </select>
-        </label>}
-        {current && <>
-          <p>Режим: {current.mode} · Версия {current.version}</p>
-          {current.nodes.map((n) => <label key={n.id}>
-            <span>
-              <input type="checkbox" checked={nodeIds.includes(n.id)}
-                disabled={disabled || !["pending", "blocked"].includes(n.status) || n.attempts.length > 0}
+        {graphs.length > 0 && (
+          <label>
+            Граф
+            <select
+              value={graphId}
+              onChange={(e) => {
+                setGraphId(e.target.value);
+                setNodeIds([]);
+                resetConfirmations();
+              }}
+            >
+              {graphs.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.title} · v{g.version}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {current && (
+          <>
+            <p>
+              Режим: {current.mode} · Версия {current.version}
+            </p>
+            {current.nodes.map((n) => (
+              <label key={n.id}>
+                <span>
+                  <input
+                    type="checkbox"
+                    checked={nodeIds.includes(n.id)}
+                    disabled={
+                      disabled ||
+                      !["pending", "blocked"].includes(n.status) ||
+                      n.attempts.length > 0
+                    }
+                    onChange={(e) => {
+                      setNodeIds((ids) =>
+                        e.target.checked ? [...ids, n.id] : ids.filter((id) => id !== n.id)
+                      );
+                      resetConfirmations();
+                    }}
+                  />
+                  {n.title} · {statuses[n.status]}
+                </span>
+                {n.blocked_reason && <small>{n.blocked_reason}</small>}
+                {n.attempts.at(-1) && <small>Work: {n.attempts.at(-1)!.work_id}</small>}
+                {n.result?.review && (
+                  <small>
+                    Критик: {n.result.review.verdict} · {n.result.review.reason}
+                  </small>
+                )}
+              </label>
+            ))}
+            {current.organization_parallel && (
+              <p>
+                Параллельное исполнение: {current.organization_parallel.status}
+                {current.organization_parallel.reason
+                  ? " · " + current.organization_parallel.reason
+                  : ""}
+              </p>
+            )}
+            <label>
+              <span>
+                <input
+                  type="checkbox"
+                  checked={cost}
+                  disabled={disabled}
+                  onChange={(e) => setCost(e.target.checked)}
+                />{" "}
+                Подтверждаю расход модельных запросов
+              </span>
+            </label>
+            <button
+              type="button"
+              disabled={
+                disabled || stale || !cost || nodeIds.length !== 1 || current.mode !== "active"
+              }
+              onClick={() => act("dispatch")}
+            >
+              Запустить выбранную задачу
+            </button>
+            <label>
+              Одновременных задач
+              <select
+                value={parallel}
                 onChange={(e) => {
-                  setNodeIds((ids) => e.target.checked ? [...ids, n.id] : ids.filter((id) => id !== n.id));
+                  setParallel(Number(e.target.value));
                   resetConfirmations();
-                }}/>
-              {n.title} · {statuses[n.status]}
-            </span>
-            {n.blocked_reason && <small>{n.blocked_reason}</small>}
-            {n.attempts.at(-1) && <small>Work: {n.attempts.at(-1)!.work_id}</small>}
-            {n.result?.review && <small>Критик: {n.result.review.verdict} · {n.result.review.reason}</small>}
-          </label>)}
-          {current.organization_parallel && <p>Параллельное исполнение: {current.organization_parallel.status}{current.organization_parallel.reason ? " · " + current.organization_parallel.reason : ""}</p>}
-          <label><span><input type="checkbox" checked={cost} disabled={disabled} onChange={(e) => setCost(e.target.checked)}/> Подтверждаю расход модельных запросов</span></label>
-          <button type="button" disabled={disabled || stale || !cost || nodeIds.length !== 1 || current.mode !== "active"} onClick={() => act("dispatch")}>Запустить выбранную задачу</button>
-          <label>Одновременных задач
-            <select value={parallel} onChange={(e) => {setParallel(Number(e.target.value));resetConfirmations();}}>{[1,2,3,4].map((n) => <option key={n}>{n}</option>)}</select>
-          </label>
-          <label>Срок допуска
-            <select value={minutes} onChange={(e) => {setMinutes(Number(e.target.value));resetConfirmations();}}>{[5,15,30,60].map((n) => <option key={n} value={n}>{n} мин.</option>)}</select>
-          </label>
-          <label><span><input type="checkbox" checked={sharing} disabled={disabled} onChange={(e) => setSharing(e.target.checked)}/> Разрешаю передачу проверенных результатов зависимостей</span></label>
-          <div className={styles.bar}>
-            <button type="button" disabled={disabled || stale || !cost || !sharing || !nodeIds.length || nodeIds.length > 16 || current.mode !== "active"} onClick={() => act("parallel")}>Разрешить параллельный запуск</button>
-            <button type="button" disabled={disabled || stale || !["running", "paused"].includes(current.organization_parallel?.status ?? "")} onClick={() => act("stop")}>Остановить параллельное исполнение</button>
-          </div>
-        </>}
+                }}
+              >
+                {[1, 2, 3, 4].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Срок допуска
+              <select
+                value={minutes}
+                onChange={(e) => {
+                  setMinutes(Number(e.target.value));
+                  resetConfirmations();
+                }}
+              >
+                {[5, 15, 30, 60].map((n) => (
+                  <option key={n} value={n}>
+                    {n} мин.
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>
+                <input
+                  type="checkbox"
+                  checked={sharing}
+                  disabled={disabled}
+                  onChange={(e) => setSharing(e.target.checked)}
+                />{" "}
+                Разрешаю передачу проверенных результатов зависимостей
+              </span>
+            </label>
+            <div className={styles.bar}>
+              <button
+                type="button"
+                disabled={
+                  disabled ||
+                  stale ||
+                  !cost ||
+                  !sharing ||
+                  !nodeIds.length ||
+                  nodeIds.length > 16 ||
+                  current.mode !== "active"
+                }
+                onClick={() => act("parallel")}
+              >
+                Разрешить параллельный запуск
+              </button>
+              <button
+                type="button"
+                disabled={
+                  disabled ||
+                  stale ||
+                  !["running", "paused"].includes(current.organization_parallel?.status ?? "")
+                }
+                onClick={() => act("stop")}
+              >
+                Остановить параллельное исполнение
+              </button>
+            </div>
+          </>
+        )}
       </fieldset>
-      {issue && <p role="alert" className={styles.notice}>{issue}</p>}
-      {receipt && <p role="status" className={styles.notice}>{receipt}</p>}
+      {issue && (
+        <p role="alert" className={styles.notice}>
+          {issue}
+        </p>
+      )}
+      {receipt && (
+        <p role="status" className={styles.notice}>
+          {receipt}
+        </p>
+      )}
     </details>
   );
 }
