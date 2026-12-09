@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ChatImageAttachment } from "@cosmora/contracts";
+import { parseMediaJobListResponse } from "./media-job-response";
 import { mediaAssetUrl, type MediaJob } from "./media-panel";
 import type { ImageRequestOptions } from "./media-image-options";
 import { buildImageBatch, batchRequestId, type BatchMode } from "./image-studio-batch";
@@ -53,7 +54,10 @@ export function ImageStudioBatchPanel({
   const [count, setCount] = useState(4);
   const [lines, setLines] = useState("");
   const [slots, setSlots] = useState<Slot[]>([]);
-  const [consent, setConsent] = useState(false);
+  const [approved, setApproved] = useState<string | null>(null);
+  const consentKey = JSON.stringify({ mode, count, lines, prompt, options, references, sourceId, maskBase64, maskSourceHash, profile: profile && { id: profile.id, version: profile.version } });
+  const consent = approved === consentKey;
+  const setConsent = (value: boolean) => setApproved(value ? consentKey : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const controller = useRef<AbortController | null>(null);
@@ -83,17 +87,16 @@ export function ImageStudioBatchPanel({
   const update = (id: string, patch: Partial<Slot>) =>
     setSlots((old) => old.map((slot) => (slot.requestId === id ? { ...slot, ...patch } : slot)));
   const refresh = async (signal: AbortSignal) => {
-    const result = await request<{ items: MediaJob[] }>("/jobs", signal);
-    if (!Array.isArray(result.items)) throw Error("INVALID_HISTORY");
+    const items = parseMediaJobListResponse(await request<unknown>("/jobs", signal));
     setSlots((old) =>
       old.map((slot) => {
-        const job = result.items.find(
+        const job = items.find(
           (item) => item.kind === "image" && item.client_request_id === slot.requestId
         );
         return job ? { ...slot, job, status: job.status } : slot;
       })
     );
-    return result.items;
+    return items;
   };
   const lookup = () => {
     if (busy) return;
@@ -175,6 +178,7 @@ export function ImageStudioBatchPanel({
                   })
                 }
               );
+              parseMediaJobListResponse({ items: [job] });
               if (job.client_request_id !== id || job.kind !== "image")
                 throw Error("INVALID_RECEIPT");
               update(id, { job, status: job.status });
@@ -227,6 +231,7 @@ export function ImageStudioBatchPanel({
         abort.signal,
         { method: "DELETE" }
       );
+      parseMediaJobListResponse({ items: [job] });
       if (job.id !== slot.job.id) throw Error("INVALID_RECEIPT");
       update(slot.requestId, { job, status: job.status });
     } catch {
@@ -340,6 +345,7 @@ export function ImageStudioBatchPanel({
       )}
       {error && <p role="alert">{error}</p>}
       <div aria-live="polite">
+        {slots.length > 0 && <p>Принято сервером: {slots.filter(slot => slot.job).length}/{slots.length} · готово: {slots.filter(slot => slot.status === "done").length} · неотправлено: {slots.filter(slot => slot.status === "waiting" || slot.status === "stopped").length}</p>}
         {slots.map((slot, index) => (
           <section key={slot.requestId}>
             <p>

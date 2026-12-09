@@ -106,3 +106,14 @@ Create, edit, character/style library and gallery navigation; editor and profile
 ## I14 — reviewed handoff
 
 Presentations can explicitly copy a verified owned PNG/JPEG Studio result of at most 1 MB into the presentation reference library, preserving bytes and checking SHA-256. Completed PASS-reviewed published Koswork text/Markdown artifacts can be opened from STARS as a previewable prompt draft with exact work, project, version and digest checks. No implicit model dispatch, agent spending authority or automatic publication.
+
+
+## I15 — bounded spend and execution
+
+Batch consent is tied to exact current mode, prompts, options, references, mask and profile version. Changing any input invalidates prior consent. History and individual receipts are validated before dispatch or adoption; missing or ambiguous receipts stop further waves without a paid replay. Progress distinguishes accepted, completed and unsent items. Default concurrency remains one; raising it requires explicit server configuration and capacity/budget validation. This is not a measured cost reduction or a distributed durable scheduler.
+
+## I16 — acceptance and release gates
+
+Added deferred-fixture integration coverage for concurrent admission, per-job reservation, no-consent rejection, cap enforcement and idempotent replay. Presentation pipeline covers owner-scoped digest-verified Studio import without a second provider call. Diagnostic CI runs pinned formatting, typecheck, lint and targeted API/web tests. These fixtures never call a live provider.
+
+Release still requires full monorepo/browser checks on the final integrated commit, paid provider capability acceptance (including edits/masks, character/style consistency and critic), actual latency/spend/load measurement, restart and privacy deletion rehearsal, and review of stacked draft PRs. Native AI super-resolution, additional image-model routes, unattended durable scheduling, full layers, and autonomous agent dispatch/publication remain outside this slice. No production merge or deployment was performed.

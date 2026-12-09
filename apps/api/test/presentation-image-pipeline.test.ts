@@ -17,6 +17,7 @@ import {
 } from "@cosmora/db";
 import { OpenAIMediaAdapter } from "@cosmora/model-gateway";
 import { MediaService } from "../src/media/media-service.js";
+import { registerPresentationReferenceRoutes } from "../src/presentation-reference-routes.js";
 import { registerPresentationPlanRoutes } from "../src/presentation-plan-routes.js";
 import { registerPresentationRenderRoutes } from "../src/presentation-render-routes.js";
 
@@ -85,6 +86,7 @@ it("connects plan, metered image candidates, critic, reviewed selection and expo
       ({
         owner_id: request.headers["x-fixture-owner"] === "bob" ? "bob" : "alice"
       }) as IdentityContext;
+    registerPresentationReferenceRoutes(app, decks, manifests, refs, identityFor, media);
     registerPresentationPlanRoutes({ app, decks, manifests, chats, identityFor });
     registerPresentationRenderRoutes({
       app,
@@ -127,6 +129,11 @@ it("connects plan, metered image candidates, critic, reviewed selection and expo
     await vi.waitFor(() => expect(media.get(jobId, "alice")?.status).toBe("done"), {
       timeout: 5000
     });
+    expect(dispatches).toBe(1);
+    const source = { source_id: jobId, sha256: media.get(jobId, "alice")!.asset!.sha256!, reviewed: true };
+    expect((await request(`${root}/references/from-studio`, source, "bob")).statusCode).toBe(404);
+    expect((await request(`${root}/references/from-studio`, { ...source, sha256: "0".repeat(64) })).statusCode).toBe(409);
+    expect((await request(`${root}/references/from-studio`, source)).statusCode).toBe(201);
     expect(dispatches).toBe(1);
     const selection = {
       version: 1,
