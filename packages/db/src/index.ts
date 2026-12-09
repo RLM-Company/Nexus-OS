@@ -232,6 +232,7 @@ export * from "./presentation-manifest-store.js";
 export * from "./presentation-reference-store.js";
 export * from "./presentation-reference-analysis.js";
 export * from "./presentation-design.js";
+export * from "./presentation-plan.js";
 export * from "./notification-store.js";
 export * from "./owner-skill-store.js";
 
