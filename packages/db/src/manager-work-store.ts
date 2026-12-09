@@ -587,7 +587,11 @@ export class ManagerWorkStore {
     const binding = work.dag_binding;
     const graph = binding && this.dag.get(binding.graph_id, work.owner_id);
     if (!binding?.organization_dispatch)
-      return !graph?.organization_stage && !work.request.client_request_id.startsWith("org-dispatch:");
+      return (
+        !graph?.organization_stage &&
+        !graph?.client_request_id.startsWith("org-stage:") &&
+        !work.request.client_request_id.startsWith("org-dispatch:")
+      );
     const stage = graph?.organization_stage;
     if (
       !graph ||
@@ -606,6 +610,11 @@ export class ManagerWorkStore {
     const node = graph.nodes.find((n) => n.id === binding.node_id);
     if (
       !node ||
+      !stage.assignments.some(
+        (assigned) =>
+          assigned.node_id === node.id &&
+          Number(assigned.effective_autonomy_ceiling.slice(1)) >= 2
+      ) ||
       node.depends_on.length ||
       node.attempts.length !== 1 ||
       node.attempts[0]?.work_id !== work.id ||
