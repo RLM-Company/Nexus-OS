@@ -107,6 +107,34 @@ export function organizationDelegationCandidates(
   });
 }
 
+/** Conservative fallback: same active supervisor and department, different
+ * agent, no increase in effective authority. Never mutates the roster. */
+export function organizationReassignmentCandidates(org: StarsOrganization, graph: WorkDag, nodeId: string) {
+  const stage = graph.organization_stage;
+  const source = stage?.assignments.find((a) => a.node_id === nodeId);
+  const position = org.configuration.assignments.find((a) => a.id === source?.assignment_id);
+  if (!stage || stage.team_scope !== org.team_scope || stage.organization_version !== org.version ||
+    !source || !position || position.role !== "executor" || !position.manager_assignment_id)
+    return [];
+  const effective = new Map(organizationAssignments(org.team_scope, org.configuration)
+    .map((a) => [a.assignment_id, a]));
+  return org.configuration.assignments.flatMap((candidate) => {
+    const participant = org.configuration.participants.find((p) => p.id === candidate.participant_id);
+    const permission = effective.get(candidate.id);
+    if (candidate.id === position.id || candidate.participant_id === position.participant_id ||
+      candidate.department_id !== position.department_id ||
+      candidate.manager_assignment_id !== position.manager_assignment_id ||
+      candidate.role !== "executor" || participant?.kind !== "agent" ||
+      !permission?.available_for_future_execution ||
+      Number(permission.effective_autonomy_ceiling.slice(1)) < 2 ||
+      Number(permission.effective_autonomy_ceiling.slice(1)) > Number(source.effective_autonomy_ceiling.slice(1)))
+      return [];
+    return [{ assignment_id: candidate.id, participant_id: participant.id,
+      effective_autonomy_ceiling: permission.effective_autonomy_ceiling,
+      name: participant.name, title: candidate.title }];
+  });
+}
+
 /** Manual review state only. The existing Work DAG remains the sole execution engine. */
 export function organizationTaskPlanView(
   plan: OrganizationTaskPlan,
