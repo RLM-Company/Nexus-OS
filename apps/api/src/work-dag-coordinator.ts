@@ -21,6 +21,7 @@ import {
 import {
   organizationAssignments,
   organizationDelegationCandidates,
+  organizationReassignmentCandidates,
   organizationTaskPlanView,
   projectDagStatuses,
   validateWorkDag,
@@ -410,6 +411,93 @@ export class WorkDagCoordinator {
       ...prepared,
       dag_binding: { ...prepared.dag_binding!, bound: true }
     });
+    if (!this.works.organizationWorkAllowed(bound))
+      throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
+    return this.manager.control(bound.id, owner, bound.version, "resume")!;
+  }
+
+  reassignOrganizationNode(
+    project: string, owner: string, graphId: string, graphVersion: number,
+    nodeId: string, previousWorkId: string, replacementAssignmentId: string,
+    reason: string, plan: OrganizationTaskPlan, org: StarsOrganization
+  ) {
+    this.works.assertWritable(owner);
+    const graph = this.works.dag.get(graphId, owner);
+    const stage = graph?.organization_stage;
+    if (!graph || !stage || graph.project_id !== project ||
+      stage.team_scope !== org.team_scope || stage.plan_id !== plan.id)
+      throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (stage.organization_version !== org.version || stage.plan_version !== plan.version ||
+      plan.reports.length || graph.archived_at || graph.mode !== "active" ||
+      this.works.dag.projectMode(project, owner) !== "active" ||
+      this.manager.schedulingBlock(project, owner))
+      throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
+    const node = graph.nodes.find((n) => n.id === nodeId);
+    const prior = this.works.get(previousWorkId, owner);
+    const binding = prior?.dag_binding;
+    const candidate = organizationReassignmentCandidates(org, graph, nodeId)
+      .find((a) => a.assignment_id === replacementAssignmentId);
+    if (!node || !prior || !binding?.organization_dispatch || !binding.bound ||
+      binding.graph_id !== graph.id || binding.node_id !== nodeId ||
+      binding.attempt !== 1 || node.attempts[0]?.work_id !== prior.id ||
+      prior.project_id !== project || prior.status !== "failed" || prior.inflight_run_id ||
+      this.manager.hasActiveExecution(prior.id) ||
+      !["CRITIC_REJECTED", "INVALID_MODEL_OUTPUT", "INVALID_ARTIFACT_CONTENT"].includes(prior.error_code ?? "") ||
+      node.depends_on.length || node.organization_wait || binding.organization_management ||
+      binding.organization_communication?.inbox_sequences.length ||
+      binding.organization_communication?.recipient_assignment_ids.length ||
+      this.works.runtime.artifacts(project, owner, prior.id).some((a) => a.published) ||
+      !candidate || !reason.trim() || reason.length > 2000)
+      throw new WorkDagConflict("ORGANIZATION_REASSIGNMENT_INVALID");
+    const reassignment = {
+      previous_work_id: prior.id, assignment_id: candidate.assignment_id,
+      participant_id: candidate.participant_id, effective_autonomy_ceiling: candidate.effective_autonomy_ceiling,
+      reason
+    };
+    if (node.attempts.length === 2) {
+      const replacement = this.works.get(node.attempts[1]!.work_id, owner);
+      if (!replacement || JSON.stringify(replacement.dag_binding?.organization_reassignment) !== JSON.stringify(reassignment))
+        throw new WorkDagConflict("ORGANIZATION_REASSIGNMENT_CONFLICT");
+      return replacement;
+    }
+    if (graph.version !== graphVersion) throw new WorkDagConflict("STALE_DAG");
+    if (node.attempts.length !== 1 || node.status !== "failed" ||
+      graph.nodes.some((n) => n.id !== node.id && n.depends_on.includes(node.id) && n.attempts.length))
+      throw new WorkDagConflict("ORGANIZATION_REASSIGNMENT_INVALID");
+    const position = org.configuration.assignments.find((a) => a.id === candidate.assignment_id)!;
+    const participant = org.configuration.participants.find((p) => p.id === candidate.participant_id)!;
+    const child = this.works.create(project, owner, owner, {
+      client_request_id: "org-dispatch:" + createHash("sha256")
+        .update(JSON.stringify([graph.id, node.id, 2, prior.id])).digest("hex"),
+      goal: node.goal, worker_role: "analyst", require_critic: true, max_model_requests: 3
+    }, true, {
+      graph_id: graph.id, node_id: node.id, attempt: 2, bound: false, task_only: true,
+      organization_dispatch: true, organization_reassignment: reassignment,
+      organization_communication: { recipient_assignment_ids: [], inbox_sequences: [] }
+    });
+    if (!child) throw new WorkDagConflict("PROJECT_NOT_FOUND");
+    const prepared = this.works.save({
+      ...child,
+      materials: {
+        instructions: JSON.stringify({
+          participant: participant.name, role: position.title, profile: participant.agent_profile ?? null,
+          position_instructions: position.instructions ?? "",
+          reassignment: { reason, previous_error: prior.error_code }
+        }),
+        attachments: []
+      }
+    });
+    node.attempts.push({
+      number: 2, work_id: child.id, started_at: new Date().toISOString(),
+      source_artifact_ids: [], organization_reassignment: reassignment
+    });
+    node.status = "running";
+    node.blocked_reason = "EXECUTOR_QUEUE";
+    node.artifacts = [];
+    delete node.result;
+    this.works.dag.save(graph, "Владелец переназначил поручение: " + position.title,
+      false, false, false, true);
+    const bound = this.works.save({ ...prepared, dag_binding: { ...prepared.dag_binding!, bound: true } });
     if (!this.works.organizationWorkAllowed(bound))
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
     return this.manager.control(bound.id, owner, bound.version, "resume")!;

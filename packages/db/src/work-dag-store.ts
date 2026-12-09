@@ -232,7 +232,8 @@ export class WorkDagStore {
     message: string,
     admitOrganizationDispatch = false,
     changeOrganizationWait = false,
-    changeOrganizationCoordination = false
+    changeOrganizationCoordination = false,
+    admitOrganizationReassignment = false
   ): WorkDag {
     this.writable(graph.owner_id);
     const next = structuredClone(graph);
@@ -270,6 +271,15 @@ export class WorkDagStore {
           )
             return true;
           if (JSON.stringify(prior.attempts) === JSON.stringify(node.attempts)) return false;
+          if (admitOrganizationReassignment &&
+            prior.attempts.length === 1 && node.attempts.length === 2 &&
+            JSON.stringify(prior.attempts[0]) === JSON.stringify(node.attempts[0]) &&
+            node.attempts[1]?.number === 2 &&
+            node.attempts[1].organization_reassignment?.previous_work_id === prior.attempts[0]?.work_id &&
+            !node.attempts[1].source_artifact_ids.length &&
+            !node.depends_on.length && !node.organization_wait &&
+            prior.status === "failed" && node.status === "running")
+            return false;
           return (
             !admitOrganizationDispatch ||
             prior.attempts.length !== 0 ||

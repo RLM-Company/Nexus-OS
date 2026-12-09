@@ -1120,6 +1120,124 @@ it.each([
   }
 });
 
+it.each(["replace", "failed replacement", "roster revoked", "reject live task"] as const)(
+  "reassigns only a failed independent task to a permitted fallback: %s",
+  async (scenario) => {
+    let reviews = 0;
+    const f = await fixture({
+      output: (request) => {
+        if (request.task_type === "manager_work_review" &&
+          (++reviews === 1 || scenario === "failed replacement"))
+          return { verdict: "FAIL", reason: "Result does not satisfy the task" };
+        return undefined;
+      }
+    });
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const configuration: StarsOrganizationInput = {
+      name: "Recovery team", autonomy: "A3",
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A3" }],
+      participants: [
+        { id: "m", name: "Supervisor", kind: "agent", autonomy: "A3" },
+        { id: "a", name: "Primary", kind: "agent", autonomy: "A2" },
+        { id: "b", name: "Fallback", kind: "agent", autonomy: "A2" },
+        { id: "c", name: "Outside", kind: "agent", autonomy: "A2" },
+        { id: "h", name: "Human", kind: "human", autonomy: "A2" },
+        { id: "z", name: "Higher", kind: "agent", autonomy: "A3" }
+      ],
+      assignments: [
+        { id: "m", participant_id: "m", department_id: "d", manager_assignment_id: null,
+          role: "manager", title: "Supervisor", autonomy: "A3" },
+        ...(["a", "b", "c", "h", "z"] as const).map((id) => ({
+          id, participant_id: id, department_id: "d", manager_assignment_id: id === "c" ? null : "m",
+          role: "executor" as const, title: id === "b" ? "Replacement investigator" : "Investigator",
+          autonomy: id === "z" ? "A3" as const : "A2" as const
+        }))
+      ]
+    };
+    const org = orgStore.createOrganization(owner, owner, "recovery", configuration);
+    const plan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
+      client_request_id: "recovery-plan", expected_version: org.version, title: "Recovery",
+      nodes: [{ id: "brief", title: "Brief", goal: "Create a verified report", depends_on: [], assignment_id: "a" }]
+    }, validateOrganizationTaskPlan);
+    const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, org);
+    const app = Fastify();
+    try {
+      registerStarsMissionRoutes({
+        app, store: new StarsMissionStore(f.db.sqlite), orgStore, dag: f.dag,
+        identityFor: () => ({
+          owner_id: owner, actor_id: owner, actor_kind: "owner", assurance: "local",
+          session_id: owner, authenticated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60_000).toISOString()
+        })
+      });
+      const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/task-plans/" + plan.id;
+      const common = { project_id: f.project.id, graph_id: graph.id,
+        expected_graph_version: graph.version, expected_plan_version: plan.version,
+        expected_organization_version: org.version, node_id: "brief",
+        confirm: true, acknowledge_cost: true };
+      const dispatched = await app.inject({ method: "POST", url: base + "/dispatch", payload: common });
+      expect(dispatched.statusCode).toBe(200);
+      const first = dispatched.json<{ work_id: string }>().work_id;
+      const replace = (payload: Record<string, unknown>) =>
+        app.inject({ method: "POST", url: base + "/reassign", payload });
+      const request = () => ({ ...common,
+        expected_graph_version: f.dag.get(graph.id, owner)!.version,
+        previous_work_id: first, replacement_assignment_id: "b", reason: "Independent second review" });
+      expect((await replace(request())).statusCode).toBe(409);
+      if (scenario === "reject live task") {
+        expect(f.calls).toHaveLength(0);
+        return;
+      }
+      await f.coordinator.execute(first, owner);
+      expect(f.store.get(first, owner)?.status).toBe("failed");
+      const failed = f.dag.get(graph.id, owner)!;
+      expect(failed.nodes[0]?.status).toBe("failed");
+      const snapshot = failed.nodes[0]!.attempts[0]!;
+      const payload = request();
+      const qs = new URLSearchParams({ graph_id: graph.id, node_id: "brief",
+        expected_plan_version: String(plan.version), expected_organization_version: String(org.version) });
+      const candidates = await app.inject({ method: "GET", url: base + "/reassignment-candidates?" + qs.toString() });
+      expect(candidates.statusCode).toBe(200);
+      expect(candidates.json<{ candidates: Array<{ assignment_id: string }> }>().candidates.map((c) => c.assignment_id)).toEqual(["b"]);
+      for (const id of ["a", "c", "h", "z"]) {
+        expect((await replace({ ...payload, replacement_assignment_id: id })).statusCode).toBe(409);
+      }
+      expect((await replace({ ...payload, acknowledge_cost: false })).statusCode).toBe(400);
+      expect((await replace({ ...payload, expected_graph_version: graph.version })).statusCode).toBe(409);
+      if (scenario === "roster revoked") {
+        orgStore.replaceOrganization(org.team_scope, owner, owner, org.version, {
+          ...configuration, participants: configuration.participants.map((p) => p.id === "b" ? { ...p, status: "paused" } : p)
+        });
+        expect((await replace(payload)).statusCode).toBe(409);
+        expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+        return;
+      }
+      const accepted = await replace(payload);
+      expect(accepted.statusCode).toBe(200);
+      const receipt = accepted.json<{ work_id: string; status: string }>();
+      expect(receipt.status).toBe("queued");
+      expect((await replace(payload)).json()).toEqual(accepted.json());
+      expect((await replace({ ...payload, reason: "different" })).statusCode).toBe(409);
+      expect(f.store.organizationWorkAllowed(f.store.get(first, owner)!)).toBe(false);
+      const queued = f.store.get(receipt.work_id, owner)!;
+      expect(queued.dag_binding?.organization_reassignment?.assignment_id).toBe("b");
+      expect(JSON.stringify(queued.materials)).toContain("Replacement investigator");
+      expect(queued.dag_binding?.organization_communication?.inbox_sequences).toEqual([]);
+      expect(f.dag.get(graph.id, owner)?.nodes[0]?.attempts[0]).toEqual(snapshot);
+      await f.coordinator.execute(receipt.work_id, owner);
+      const current = f.dag.get(graph.id, owner)!;
+      expect(current.nodes[0]?.attempts).toHaveLength(2);
+      expect(current.nodes[0]?.status).toBe(scenario === "failed replacement" ? "failed" : "completed");
+      expect(f.store.get(first, owner)?.status).toBe("failed");
+      const drafts = f.calls.filter((call) => call.task_type === "manager_work_draft");
+      expect(drafts).toHaveLength(2);
+      expect(drafts[0]?.agent_id).not.toBe(drafts[1]?.agent_id);
+      expect((await replace({ ...payload, previous_work_id: receipt.work_id })).statusCode).toBe(409);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+    } finally { await app.close(); }
+  }
+);
+
 it.each(["before admission", "during model execution"] as const)(
   "rejects a revoked Stars input %s while retaining completed files",
   async (timing) => {

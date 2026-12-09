@@ -630,7 +630,7 @@ export class ManagerWorkStore {
       this.dag.projectMode(work.project_id, work.owner_id) !== "active" ||
       work.actor_id !== work.owner_id ||
       !work.request.client_request_id.startsWith("org-dispatch:") ||
-      binding.attempt !== 1
+      ![1, 2].includes(binding.attempt)
     )
       return false;
     const node = graph.nodes.find((n) => n.id === binding.node_id);
@@ -649,12 +649,42 @@ export class ManagerWorkStore {
           ) ||
           node.depends_on[0] !== node.organization_wait.source_node_id ||
           !this.organizationSourceCompleted(graph, node.organization_wait.source_node_id))) ||
-      node.attempts.length !== 1 ||
-      node.attempts[0]?.work_id !== work.id ||
+      node.attempts.length !== binding.attempt ||
+      node.attempts.at(-1)?.work_id !== work.id ||
+      node.attempts.at(-1)?.number !== binding.attempt ||
       node.status === "cancelled" ||
       node.goal !== work.request.goal
     )
       return false;
+    const reassignment = binding.organization_reassignment;
+    if (binding.attempt === 2) {
+      const first = node.attempts[0];
+      const prior = first && this.get(first.work_id, work.owner_id);
+      const original = stage.assignments.find((a) => a.node_id === node.id);
+      if (!reassignment || !original || !prior || prior.status !== "failed" ||
+        prior.dag_binding?.graph_id !== graph.id ||
+        prior.dag_binding.node_id !== node.id || prior.dag_binding.attempt !== 1 ||
+        reassignment.previous_work_id !== prior.id ||
+        JSON.stringify(node.attempts[1]?.organization_reassignment) !== JSON.stringify(reassignment) ||
+        reassignment.participant_id === original.participant_id ||
+        Number(reassignment.effective_autonomy_ceiling.slice(1)) < 2 ||
+        Number(reassignment.effective_autonomy_ceiling.slice(1)) > Number(original.effective_autonomy_ceiling.slice(1)) ||
+        node.depends_on.length || node.organization_wait || binding.organization_management ||
+        binding.organization_delegated_by ||
+        binding.organization_communication?.inbox_sequences.length ||
+        binding.organization_communication?.recipient_assignment_ids.length)
+        return false;
+      const snapshot = new StarsOrgStore(this.sqlite).organization(stage.team_scope, work.owner_id, stage.organization_version);
+      const from = snapshot?.configuration.assignments.find((a) => a.id === original.assignment_id);
+      const to = snapshot?.configuration.assignments.find((a) => a.id === reassignment.assignment_id);
+      const person = snapshot?.configuration.participants.find((p) => p.id === reassignment.participant_id);
+      if (!from || !to || !person || person.kind !== "agent" ||
+        to.participant_id !== person.id || from.role !== "executor" || to.role !== "executor" ||
+        !from.manager_assignment_id || from.manager_assignment_id !== to.manager_assignment_id ||
+        from.department_id !== to.department_id ||
+        (to.status ?? "active") !== "active" || (person.status ?? "active") !== "active")
+        return false;
+    } else if (reassignment || node.attempts[0]?.organization_reassignment) return false;
     const delegated = binding.organization_delegated_by;
     if (delegated?.policy_version !== undefined) {
       const coordination = graph.organization_coordination;
