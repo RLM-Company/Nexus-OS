@@ -24,6 +24,8 @@ import {
   type OrganizationTaskPlan,
   type OrganizationTaskPlanInput,
   type OrganizationInitiativeReport,
+  type OrganizationMeeting,
+  type OrganizationMeetingTurnReport,
   type StarsProactiveRule,
   type WorkDag,
   type StarsOrganization
@@ -855,6 +857,32 @@ export class ManagerWorkStore {
         ) as { state_json: string } | undefined;
     if (!planRow) return false;
     const plan = JSON.parse(planRow.state_json) as OrganizationTaskPlan;
+    const meetingTurn = plan.meeting_turn_origin;
+    if (JSON.stringify(meetingTurn) !== JSON.stringify(binding.organization_meeting_turn)) return false;
+    if (meetingTurn) {
+      if (plan.initiative_origin || meetingTurn.project_id !== work.project_id ||
+        node.id !== "speak" || binding.attempt !== 1 || binding.organization_parallel ||
+        binding.organization_reassignment || binding.organization_quality ||
+        binding.organization_quality_revision || binding.organization_management ||
+        binding.organization_task_creation || binding.organization_delegated_by ||
+        binding.organization_communication?.inbox_sequences.length ||
+        binding.organization_communication?.recipient_assignment_ids.length ||
+        !stage.assignments.some((a) => a.node_id === node.id &&
+          a.assignment_id === meetingTurn.assignment_id && a.participant_id === meetingTurn.participant_id))
+        return false;
+      const meetingRow = this.sqlite.prepare(
+        "SELECT state_json FROM stars_organization_meetings WHERE owner_id=? AND team_scope=? AND id=? AND version=? AND organization_version=?"
+      ).get(work.owner_id, stage.team_scope, meetingTurn.meeting_id, meetingTurn.meeting_version,
+        stage.organization_version) as { state_json: string } | undefined;
+      if (!meetingRow) return false;
+      const meeting = JSON.parse(meetingRow.state_json) as OrganizationMeeting;
+      return meeting.protocol.status === "open" && meeting.protocol.digest === meetingTurn.protocol_digest &&
+        meeting.input.assignment_ids.includes(meetingTurn.assignment_id) &&
+        (meeting.agent_turns?.length ?? 0) < 8 &&
+        !meeting.agent_turns?.some((t) => t.project_id !== work.project_id) &&
+        meetingTurn.context === JSON.stringify({ agenda: meeting.input.agenda, protocol: meeting.protocol }) &&
+        JSON.stringify(meetingTurn.claim_ids) === JSON.stringify(meeting.protocol.claims.map((c) => c.id));
+    }
     const initiative = plan.initiative_origin;
     if (JSON.stringify(initiative) !== JSON.stringify(binding.organization_initiative)) return false;
     if (!initiative) return true;
@@ -995,6 +1023,7 @@ export class ManagerWorkStore {
           "organization_delegation.json",
           "organization_new_tasks.json",
           "organization_initiative.json",
+          "organization_meeting_turn.json",
           "organization_quality.json"
         ].includes(file.metadata.name.toLowerCase())
       )
@@ -1210,6 +1239,7 @@ export class ManagerWorkStore {
               "organization_delegation.json",
               "organization_new_tasks.json",
           "organization_initiative.json",
+          "organization_meeting_turn.json",
               "organization_quality.json"
             ].includes(a.name.toLowerCase())
         )
@@ -1391,6 +1421,33 @@ export class ManagerWorkStore {
       }
     }
     return evidence;
+  }
+
+  validateOrganizationMeetingTurn(work: ManagerWork, files: ManagerWorkFiles): OrganizationMeetingTurnReport | null {
+    if (!work.dag_binding?.organization_dispatch) return null;
+    const origin = work.dag_binding.organization_meeting_turn;
+    const file = files.files.find((f) => f.name.toLowerCase() === "organization_meeting_turn.json");
+    const invalid = (): never => { throw new ManagerWorkConflict("ORGANIZATION_MEETING_TURN_INVALID"); };
+    if (!origin) {
+      if (file) return invalid();
+      return null;
+    }
+    if (!file || file.name !== "organization_meeting_turn.json" || files.files.length !== 1) return invalid();
+    let value: unknown;
+    try { value = JSON.parse(file.content); } catch { return invalid(); }
+    if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
+    const record = value as Record<string, unknown>;
+    const validText = (t: unknown): t is string => typeof t === "string" && Boolean(t.trim()) && t.length <= 2000;
+    if (record.action === "claim" && Object.keys(record).length === 3 &&
+      (record.kind === "hypothesis" || record.kind === "argument_for" || record.kind === "argument_against") &&
+      validText(record.text))
+      return { action: "claim", kind: record.kind, text: record.text };
+    if (record.action === "object" && Object.keys(record).length === 4 &&
+      typeof record.target_claim_id === "string" && origin.claim_ids.includes(record.target_claim_id) &&
+      validText(record.weak_point) && validText(record.proposal))
+      return { action: "object", target_claim_id: record.target_claim_id,
+        weak_point: record.weak_point, proposal: record.proposal };
+    return invalid();
   }
 
   validateOrganizationInitiative(work: ManagerWork, files: ManagerWorkFiles): OrganizationInitiativeReport | null {
@@ -1778,6 +1835,9 @@ export class ManagerWorkStore {
       const quality = this.validateOrganizationQuality(state, files);
       if (quality && state.review?.verdict !== "PASS")
         throw new ManagerWorkConflict("ORGANIZATION_QUALITY_REVIEW_REQUIRED");
+      const meetingTurn = this.validateOrganizationMeetingTurn(state, files);
+      if (meetingTurn && state.review?.verdict !== "PASS")
+        throw new ManagerWorkConflict("ORGANIZATION_MEETING_TURN_REVIEW_REQUIRED");
       const initiative = this.validateOrganizationInitiative(state, files);
       if (initiative && state.review?.verdict !== "PASS")
         throw new ManagerWorkConflict("ORGANIZATION_INITIATIVE_REVIEW_REQUIRED");

@@ -2,6 +2,9 @@ import type {
   OrganizationMeeting,
   OrganizationMeetingEvent,
   OrganizationMeetingInput,
+  OrganizationMeetingAgentTurn,
+  OrganizationMeetingTurnOrigin,
+  OrganizationMeetingTurnReport,
   StarsOrganization
 } from "@cosmora/contracts";
 import { organizationAssignments, StarsOrganizationValidationError } from "./stars-organization.js";
@@ -138,5 +141,74 @@ export function applyOrganizationMeetingEvent(
     version: meeting.version + 1,
     protocol,
     audit: [...meeting.audit, { request: event, actor_id: actor, at }]
+  };
+}
+
+/** A turn is scoped to an existing meeting participant, not an arbitrary roster entry.
+ * An observer is promoted to agent only after reviewed, server-attributed speech. */
+export function organizationMeetingTurnOrigin(
+  meeting: OrganizationMeeting,
+  org: StarsOrganization,
+  project: string,
+  assignmentId: string
+): OrganizationMeetingTurnOrigin {
+  const position = org.configuration.assignments.find((a) => a.id === assignmentId);
+  const person = org.configuration.participants.find((p) => p.id === position?.participant_id);
+  const assignment = organizationAssignments(org.team_scope, org.configuration).find(
+    (a) => a.assignment_id === assignmentId
+  );
+  const context = JSON.stringify({ agenda: meeting.input.agenda, protocol: meeting.protocol });
+  if (
+    meeting.organization_version !== org.version || meeting.team_scope !== org.team_scope ||
+    meeting.protocol.status !== "open" ||
+    !meeting.input.assignment_ids.includes(assignmentId) ||
+    !meeting.protocol.participants.some((p) => p.id === "position:" + assignmentId) ||
+    !position || person?.kind !== "agent" || !assignment?.available_for_future_execution ||
+    Number(assignment.effective_autonomy_ceiling.slice(1)) < 2 ||
+    (meeting.agent_turns?.length ?? 0) >= 8 ||
+    meeting.agent_turns?.some((t) => t.project_id !== project) ||
+    context.length > 20000
+  ) return invalid();
+  return {
+    meeting_id: meeting.id, meeting_version: meeting.version,
+    protocol_digest: meeting.protocol.digest, project_id: project, assignment_id: assignmentId,
+    participant_id: person.id, context, claim_ids: meeting.protocol.claims.map((c) => c.id)
+  };
+}
+
+export function applyOrganizationMeetingAgentTurn(
+  meeting: OrganizationMeeting,
+  org: StarsOrganization,
+  origin: OrganizationMeetingTurnOrigin,
+  report: OrganizationMeetingTurnReport,
+  receipt: OrganizationMeetingAgentTurn
+): OrganizationMeeting {
+  const expected = organizationMeetingTurnOrigin(meeting, org, origin.project_id, origin.assignment_id);
+  if (JSON.stringify(expected) !== JSON.stringify(origin) ||
+    receipt.meeting_version !== meeting.version || receipt.project_id !== origin.project_id ||
+    receipt.assignment_id !== origin.assignment_id || receipt.participant_id !== origin.participant_id)
+    return invalid();
+  const participant = "position:" + origin.assignment_id;
+  const before = {
+    ...meeting.protocol,
+    participants: meeting.protocol.participants.map((p) => p.id === participant
+      ? { ...p, role: "agent" as const, agent_id: origin.participant_id } : p)
+  };
+  let protocol: OrganizationMeeting["protocol"];
+  try {
+    protocol = report.action === "claim" ?
+      addClaim(before, { participant_id: participant, kind: report.kind, text: report.text, at: receipt.accepted_at }) :
+      addObjection(before, { participant_id: participant, target_claim_id: report.target_claim_id,
+        weak_point: report.weak_point, proposal: report.proposal, at: receipt.accepted_at });
+  } catch (error) {
+    if (error instanceof DeliberationError) return invalid();
+    throw error;
+  }
+  if (protocol.digest === before.digest ||
+    protocol.claims.length + protocol.objections.length !== before.claims.length + before.objections.length + 1)
+    return invalid();
+  return {
+    ...meeting, version: meeting.version + 1, protocol,
+    agent_turns: [...(meeting.agent_turns ?? []), receipt]
   };
 }

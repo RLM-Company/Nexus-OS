@@ -17,8 +17,12 @@ import { OrganizationMemberInviteSchema, type OrganizationMemberInvite } from "@
 import {
   OrganizationMeetingInputSchema,
   OrganizationMeetingEventSchema,
+  OrganizationMeetingTurnRequestSchema,
+  OrganizationMeetingTurnApplySchema,
   type OrganizationMeetingInput,
-  type OrganizationMeetingEvent
+  type OrganizationMeetingEvent,
+  type OrganizationMeetingTurnRequest,
+  type OrganizationMeetingTurnApply
 } from "@cosmora/contracts";
 import { createOrganizationMeeting, applyOrganizationMeetingEvent } from "@cosmora/core";
 import {
@@ -1423,6 +1427,34 @@ export function registerStarsOrganizationRoutes(
           applyOrganizationMeetingEvent
         )
       )
+  );
+
+  const meetingTurnParams = Type.Object({
+    teamScope: Scope, meetingId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+  });
+  app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingTurnRequest }>(
+    base + "/:teamScope/meetings/:meetingId/turns",
+    { validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: meetingTurnParams, body: OrganizationMeetingTurnRequestSchema } },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      const b = request.body;
+      return store.withOrganizationMeeting(request.params.teamScope, identity.owner_id,
+        request.params.meetingId, b.expected_meeting_version, b.expected_organization_version,
+        (meeting, org) => dag.startOrganizationMeetingTurn(b.project_id, identity.owner_id,
+          meeting, org, b.assignment_id, store));
+    })
+  );
+  app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingTurnApply }>(
+    base + "/:teamScope/meetings/:meetingId/turns/accept",
+    { validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: meetingTurnParams, body: OrganizationMeetingTurnApplySchema } },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      return store.applyReviewedMeetingTurn(request.params.teamScope, identity.owner_id,
+        request.params.meetingId, request.body,
+        (meeting, org) => dag.acceptOrganizationMeetingTurn(identity.owner_id, meeting, org, request.body));
+    })
   );
 
   const memberParams = Type.Object({

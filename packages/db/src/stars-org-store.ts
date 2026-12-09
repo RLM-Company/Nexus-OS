@@ -25,6 +25,7 @@ import type {
   OrganizationMeeting,
   OrganizationMeetingInput,
   OrganizationMeetingEvent,
+  OrganizationMeetingTurnApply,
   OrganizationMeetingPage
 } from "@cosmora/contracts";
 import type {
@@ -331,17 +332,20 @@ export class StarsOrgStore {
     input: OrganizationTaskPlanInput,
     validate: (org: StarsOrganization, input: OrganizationTaskPlanInput) => void,
     origin?: NonNullable<OrganizationTaskPlan["manager_origin"]>,
-    initiative?: NonNullable<OrganizationTaskPlan["initiative_origin"]>
+    initiative?: NonNullable<OrganizationTaskPlan["initiative_origin"]>,
+    meetingTurn?: NonNullable<OrganizationTaskPlan["meeting_turn_origin"]>
   ): OrganizationTaskPlan {
     return automationTransaction(this.sqlite, () => {
       this.#checkOrganizationFence(ownerId);
       if (input.client_request_id.startsWith("manager-plan-") !== Boolean(origin) ||
         input.client_request_id.startsWith("initiative-plan-") !== Boolean(initiative) ||
-        (origin && initiative))
+        input.client_request_id.startsWith("meeting-plan-") !== Boolean(meetingTurn) ||
+        [origin, initiative, meetingTurn].filter(Boolean).length > 1)
         throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
       const current = this.organization(teamScope, ownerId);
       if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
-      const fingerprint = JSON.stringify(origin || initiative ? [actorId, input, origin ?? initiative] : [actorId, input]);
+      const provenance = origin ?? initiative ?? meetingTurn;
+      const fingerprint = JSON.stringify(provenance ? [actorId, input, provenance] : [actorId, input]);
       const prior = this.sqlite
         .prepare(
           "SELECT request_json,state_json FROM stars_organization_task_plans WHERE owner_id=? AND team_scope=? AND client_request_id=?"
@@ -365,6 +369,7 @@ export class StarsOrgStore {
         created_by: actorId,
         ...(origin ? { manager_origin: origin } : {}),
         ...(initiative ? { initiative_origin: initiative } : {}),
+        ...(meetingTurn ? { meeting_turn_origin: meetingTurn } : {}),
         created_at: new Date().toISOString(),
         reports: []
       };
@@ -536,6 +541,58 @@ export class StarsOrgStore {
       items: rows.slice(0, 20).map((r) => JSON.parse(r.state_json) as OrganizationMeeting),
       next_cursor: rows.length > 20 ? rows[19]!.id : null
     };
+  }
+
+  #organizationMeeting(scope: string, owner: string, id: string): OrganizationMeeting {
+    const row = this.sqlite.prepare(
+      "SELECT state_json FROM stars_organization_meetings WHERE owner_id=? AND team_scope=? AND id=?"
+    ).get(owner, scope, id) as { state_json: string } | undefined;
+    if (!row) throw new StarsOrganizationStoreError("NOT_FOUND");
+    return JSON.parse(row.state_json) as OrganizationMeeting;
+  }
+
+  withOrganizationMeeting<T>(
+    scope: string, owner: string, id: string, version: number, orgVersion: number,
+    action: (meeting: OrganizationMeeting, org: StarsOrganization) => T
+  ): T {
+    return this.#organizationTransaction(owner, () => {
+      const org = this.organization(scope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const meeting = this.#organizationMeeting(scope, owner, id);
+      if (org.version !== orgVersion || meeting.organization_version !== org.version ||
+        meeting.version !== version) throw new StarsOrganizationStoreError("STALE_VERSION");
+      if (meeting.protocol.status !== "open") throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      return action(meeting, org);
+    });
+  }
+
+  applyReviewedMeetingTurn(
+    scope: string, owner: string, id: string, input: OrganizationMeetingTurnApply,
+    apply: (meeting: OrganizationMeeting, org: StarsOrganization) => OrganizationMeeting
+  ): OrganizationMeeting {
+    return this.#organizationTransaction(owner, () => {
+      const org = this.organization(scope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const meeting = this.#organizationMeeting(scope, owner, id);
+      if (org.version !== input.expected_organization_version || meeting.organization_version !== org.version)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      const prior = meeting.agent_turns?.find((turn) => turn.work_id === input.work_id);
+      if (prior) {
+        if (prior.artifact_sha256 !== input.artifact_sha256 || prior.project_id !== input.project_id ||
+          prior.meeting_version !== input.expected_meeting_version)
+          throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        return meeting;
+      }
+      if (meeting.version !== input.expected_meeting_version)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      if (meeting.protocol.status !== "open") throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      const next = apply(meeting, org);
+      const result = this.sqlite.prepare(
+        "UPDATE stars_organization_meetings SET version=?,state_json=? WHERE id=? AND owner_id=? AND team_scope=? AND version=?"
+      ).run(next.version, JSON.stringify(next), id, owner, scope, meeting.version);
+      if (Number(result.changes) !== 1) throw new StarsOrganizationStoreError("STALE_VERSION");
+      return next;
+    });
   }
 
   updateOrganizationMeeting(
