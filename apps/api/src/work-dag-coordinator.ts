@@ -15,6 +15,7 @@ import {
   type WorkDagRename,
   type WorkPlanImport,
   type OrganizationTaskPlan,
+  type OrganizationCommunicationGrant,
   type StarsOrganization
 } from "@cosmora/contracts";
 import {
@@ -160,7 +161,11 @@ export class WorkDagCoordinator {
     graphVersion: number,
     nodeId: string,
     plan: OrganizationTaskPlan,
-    org: StarsOrganization
+    org: StarsOrganization,
+    communication: OrganizationCommunicationGrant = {
+      recipient_assignment_ids: [],
+      inbox_sequences: []
+    }
   ) {
     this.works.assertWritable(owner);
     const graph = this.works.dag.get(graphId, owner);
@@ -204,10 +209,38 @@ export class WorkDagCoordinator {
       node.status === "cancelled"
     )
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_NOT_READY");
+    const recipientIds = communication.recipient_assignment_ids;
+    const inboxSequences = communication.inbox_sequences;
+    const available = new Set(
+      organizationAssignments(org.team_scope, org.configuration)
+        .filter((a) => a.available_for_future_execution)
+        .map((a) => a.assignment_id)
+    );
+    if (
+      recipientIds.length > 4 ||
+      new Set(recipientIds).size !== recipientIds.length ||
+      recipientIds.some((id) => {
+        const recipient = org.configuration.assignments.find((a) => a.id === id);
+        return id === position.id || !available.has(id) ||
+          !org.configuration.participants.some((p) => p.id === recipient?.participant_id && p.kind === "agent");
+      })
+    )
+      throw new WorkDagConflict("ORGANIZATION_OUTBOX_INVALID");
+    const grant: OrganizationCommunicationGrant = {
+      recipient_assignment_ids: [...recipientIds].sort(),
+      inbox_sequences: [...inboxSequences].sort((a, b) => a - b)
+    };
+    const inbox = this.works.organizationInbox(owner, org, position.id, participant.id, grant.inbox_sequences);
     if (node.attempts.length) {
       const prior = this.works.get(node.attempts[0]!.work_id, owner);
       if (!prior || !prior.dag_binding?.organization_dispatch || !prior.dag_binding.bound)
         throw new WorkDagConflict("ORGANIZATION_DISPATCH_RECOVERY_REQUIRED");
+      const priorGrant = prior.dag_binding.organization_communication ?? {
+        recipient_assignment_ids: [],
+        inbox_sequences: []
+      };
+      if (JSON.stringify(priorGrant) !== JSON.stringify(grant))
+        throw new WorkDagConflict("ORGANIZATION_COMMUNICATION_CONFLICT");
       return prior;
     }
     if (graph.version !== graphVersion) throw new WorkDagConflict("STALE_DAG");
@@ -238,7 +271,8 @@ export class WorkDagCoordinator {
         attempt: 1,
         bound: false,
         task_only: true,
-        organization_dispatch: true
+        organization_dispatch: true,
+        organization_communication: grant
       }
     );
     if (!child) throw new WorkDagConflict("PROJECT_NOT_FOUND");
@@ -249,7 +283,11 @@ export class WorkDagCoordinator {
           participant: participant.name,
           role: position.title,
           profile: participant.agent_profile ?? null,
-          position_instructions: position.instructions ?? ""
+          position_instructions: position.instructions ?? "",
+          communication: {
+            inbox: inbox.map(({ sequence, author, text }) => ({ sequence, author, text })),
+            permitted_recipients: grant.recipient_assignment_ids
+          }
         }),
         attachments: []
       }
