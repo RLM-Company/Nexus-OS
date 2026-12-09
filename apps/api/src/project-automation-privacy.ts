@@ -2,7 +2,12 @@ import type { DatabaseSync } from "node:sqlite";
 import type { PrivacyAdapter, PrivacySection } from "./account-settings/privacy/coordinator.js";
 import { automationTransaction } from "@cosmora/db";
 
-const starsTables = ["scheduled_dispatches", "stars_missions", "stars_org_snapshots"] as const;
+const starsTables = [
+  "scheduled_dispatches",
+  "stars_missions",
+  "stars_organization_messages",
+  "stars_org_snapshots"
+] as const;
 
 export class ProjectAutomationPrivacy implements PrivacyAdapter {
   readonly id = "project-automation";

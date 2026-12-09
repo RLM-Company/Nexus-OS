@@ -617,6 +617,13 @@
       "when": 1796649600001,
       "tag": "0091_stars_collaboration",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "6",
+      "when": 1796649600002,
+      "tag": "0092_stars_organization_messages",
+      "breakpoints": true
     }
   ]
 }

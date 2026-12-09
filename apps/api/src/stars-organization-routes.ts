@@ -1,6 +1,8 @@
 import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
 import {
   ManagementProposalInputSchema,
+  OrganizationMessageInputSchema,
+  type OrganizationMessageInput,
   type ManagementProposalInput,
   StarsOrganizationInputSchema,
   STARS_ORGANIZATION_PREFIX,
@@ -11,6 +13,7 @@ import {
 import {
   organizationAssignments,
   proposeOrganizationManagement,
+  resolveOrganizationRecipients,
   StarsOrganizationValidationError,
   validateOrganizationRevision
 } from "@cosmora/core";
@@ -205,5 +208,44 @@ export function registerStarsOrganizationRoutes(
           )
         );
       })
+  );
+
+  app.get<{ Params: { teamScope: string }; Querystring: { before?: string } }>(
+    base + "/:teamScope/messages",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        querystring: Type.Object(
+          { before: Type.Optional(Type.String({ pattern: "^[1-9][0-9]{0,14}$" })) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.organizationMessages(
+          request.params.teamScope,
+          identity.owner_id,
+          request.query.before === undefined ? undefined : Number(request.query.before)
+        )
+      )
+  );
+  app.post<{ Params: { teamScope: string }; Body: OrganizationMessageInput }>(
+    base + "/:teamScope/messages",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: OrganizationMessageInputSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.recordOrganizationMessage(
+          request.params.teamScope,
+          identity.owner_id,
+          identity.actor_id,
+          request.body,
+          resolveOrganizationRecipients
+        )
+      )
   );
 }
