@@ -26,3 +26,13 @@ I12 visual critic/model comparison; I13 workspace; I14 agent and presentation
 handoff; I15 optimization/accounting/load; I16 release acceptance.
 All features must preserve owner isolation, emergency stop and explicit spend
 consent. No unconditional identity fidelity, no invented provider capability.
+
+## I04 — mounted batch panel
+
+Variations, independent prompts and shared-description series. Each request uses a
+unique stable child ID and existing media consent/accounting. Up to eight items,
+per-wave concurrency from the server. An ambiguous response or failed job stops
+new dispatches; history recovery is read-only. This is a mounted browser queue,
+not an unattended durable scheduler. Accepted job receipts survive navigation;
+unsent items do not. Series repeats the same description/references, not yet a
+guaranteed character or style lock. No paid calls executed during development.
