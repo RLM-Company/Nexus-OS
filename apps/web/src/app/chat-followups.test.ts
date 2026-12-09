@@ -22,7 +22,9 @@ it("anchors drafts to the selected answer without unbounded context", () => {
 });
 
 it("offers code review and source verification", () => {
-  const code = contextualFollowUps("\n\x60\x60\x60ts\nconst x = 1;\n\x60\x60\x60\nИсточник: https://example.org");
+  const code = contextualFollowUps(
+    "\n\x60\x60\x60ts\nconst x = 1;\n\x60\x60\x60\nИсточник: https://example.org"
+  );
   expect(code[0]!.label).toBe("Проверить код");
   expect(code[3]!.label).toBe("Проверить источники");
 });
