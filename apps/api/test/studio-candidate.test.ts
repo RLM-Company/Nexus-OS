@@ -186,6 +186,21 @@ it("serves speech options and actual byte ranges through the owner route, and ke
       image_region_editing: { ready: false }
     }
   });
+  const retiredVideo = await owner.inject({
+    method: "POST",
+    url: prefix + "/video",
+    headers: consent,
+    payload: {
+      prompt: "Retired video generation",
+      duration_seconds: 5,
+      aspect_ratio: "16:9",
+      explicit_paid_consent: true
+    }
+  });
+  expect(retiredVideo.statusCode).toBe(503);
+  expect(retiredVideo.json()).toMatchObject({ error: { code: "MEDIA_UNAVAILABLE" } });
+  expect(service.list("alice")).toHaveLength(0);
+
   const response = await owner.inject({
     method: "POST",
     url: prefix + "/speech",
@@ -255,4 +270,64 @@ it("versions text-only stories, restores the accepted scene and includes it in t
   await reopened.deleteOwner("alice");
   reopened.resume("alice");
   expect(reopened.storyboard("alice").scenes).toEqual([]);
+});
+
+it("admits only bounded explicit parallel Studio requests and preserves idempotent accounting", async () => {
+  let dispatches = 0;
+  let reserves = 0;
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const providerFetch: typeof fetch = async () => {
+    dispatches++;
+    await gate;
+    return binaryResponse(red);
+  };
+  const service = new MediaService({
+    directory: temporary(),
+    paidEnabled: true,
+    imageStudioConcurrency: 2,
+    adapter: new OpenAIMediaAdapter("unit-fixture", providerFetch),
+    ownerBudget: {
+      reserve: () => {
+        reserves++;
+        return Promise.resolve();
+      },
+      reconcile: () => Promise.resolve(),
+      uncertain: () => Promise.resolve()
+    }
+  });
+  const owner = appFor("alice", service);
+  const post = (key: string, parallel = true, explicit = true) =>
+    owner.inject({
+      method: "POST",
+      url: prefix + "/images",
+      headers: consent,
+      payload: {
+        prompt: "Parallel fixture",
+        client_request_id: key,
+        studio_parallel: parallel,
+        explicit_paid_consent: explicit
+      }
+    });
+  try {
+    expect((await post("without-consent", true, false)).statusCode).toBeGreaterThanOrEqual(400);
+    const first = await post("studio-parallel-1");
+    const second = await post("studio-parallel-2");
+    expect(first.statusCode, first.body).toBe(202);
+    expect(second.statusCode, second.body).toBe(202);
+    await vi.waitFor(() => expect(dispatches).toBe(2));
+    expect((await post("studio-parallel-3")).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await post("legacy-exclusive", false)).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await post("studio-parallel-1")).json<MediaJob>().id).toBe(first.json<MediaJob>().id);
+    expect(dispatches).toBe(2);
+    expect(reserves).toBe(2);
+    release?.();
+    expect((await settled(owner, first.json<MediaJob>().id)).status).toBe("done");
+    expect((await settled(owner, second.json<MediaJob>().id)).status).toBe("done");
+  } finally {
+    release?.();
+    service.stop();
+  }
 });

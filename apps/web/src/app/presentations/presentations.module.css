@@ -646,3 +646,111 @@
   width: 100%;
   min-width: 0;
 }
+
+.sourcePanel {
+  max-width: 1650px;
+  margin: 12px auto;
+  padding: 16px;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+}
+.sourcePanel fieldset,
+.sourcePanel label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.sourcePanel fieldset {
+  border: 0;
+  padding: 0;
+}
+.sourcePanel textarea {
+  width: 100%;
+  resize: vertical;
+}
+.sourcePanel input[type="checkbox"] {
+  width: auto;
+  justify-self: start;
+}
+
+.referenceGallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.referenceGallery img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+}
+.referenceGallery label {
+  overflow-wrap: anywhere;
+}
+
+.designLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+}
+.designControls,
+.designPreview {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+}
+.designPalette {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 8px;
+}
+.designPalette input {
+  width: 100%;
+  min-height: 36px;
+}
+.designSample {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8%;
+  width: 100%;
+  max-height: 480px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  border: 1px solid currentColor;
+}
+.designSample strong {
+  font-size: clamp(18px, 3vw, 36px);
+}
+.designAccent {
+  width: 35%;
+  height: 6px;
+}
+@media (max-width: 700px) {
+  .designLayout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.imageWorkflowGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+.imageWorkflowItem {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.imageWorkflowItem img {
+  width: 100%;
+  max-height: 480px;
+  object-fit: contain;
+  border-radius: 6px;
+}

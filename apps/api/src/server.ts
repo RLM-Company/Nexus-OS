@@ -5,12 +5,7 @@ import { configuredServiceConnections } from "./service-integrations.js";
 import { configuredServiceAccounts } from "./integrations/oauth-runtime.js";
 import { serviceAccountsPrivacy } from "./integrations/oauth-privacy.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
-import {
-  ElevenLabsMediaAdapter,
-  GeminiVideoMediaAdapter,
-  RuntimeClock,
-  validGeminiVideoProject
-} from "@cosmora/model-gateway";
+import { ElevenLabsMediaAdapter, RuntimeClock } from "@cosmora/model-gateway";
 import {
   AgentBlueprintStore,
   DocumentLibraryStore,
@@ -18,6 +13,10 @@ import {
   DocumentAnswerStore,
   ChatHistorySearchStore,
   PresentationStore,
+  PresentationManifestStore,
+  PresentationReferenceStore,
+  PresentationRenderStore,
+  ImageStudioStore,
   NotificationStore,
   OwnerSkillStore,
   SqliteIntelligenceGraphWorkspaceRepository,
@@ -200,6 +199,10 @@ try {
   documentAnswerStore.recoverInterrupted();
   const chatHistorySearchStore = new ChatHistorySearchStore(database.sqlite);
   const presentationStore = new PresentationStore(database.sqlite);
+  const presentationManifestStore = new PresentationManifestStore(database.sqlite);
+  const presentationReferenceStore = new PresentationReferenceStore(database.sqlite);
+  const presentationRenderStore = new PresentationRenderStore(database.sqlite);
+  const imageStudioStore = new ImageStudioStore(database.sqlite);
   const notificationStore = new NotificationStore(database.sqlite);
   const adaptiveUIStore = new AdaptiveUIStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
@@ -279,21 +282,17 @@ try {
     ownerBudget: sharedBudget
   });
   const elevenLabsCredential = process.env.KOSMORA_MEDIA_ELEVENLABS_API_KEY?.trim();
-  const videoProject = process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_PROJECT?.trim();
-  const videoCredential = process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_ACCESS_TOKEN?.trim();
   const localVideoAssembler = await videoAssembler(process.env.KOSMORA_MEDIA_FFMPEG);
   const mediaService = new MediaService({
     ...(localVideoAssembler ? { videoAssembler: localVideoAssembler } : {}),
-    ...(process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_ENABLED === "true" &&
-    videoProject &&
-    validGeminiVideoProject(videoProject) &&
-    videoCredential
-      ? { video: new GeminiVideoMediaAdapter(videoProject, videoCredential) }
-      : {}),
+    // Video generation is retired in the product; historical media remains readable.
     ...(process.env.KOSMORA_MEDIA_ELEVENLABS_ENABLED === "true" && elevenLabsCredential
       ? { creativeAudio: new ElevenLabsMediaAdapter(elevenLabsCredential) }
       : {}),
     imageEditingEnabled: process.env.KOSMORA_MEDIA_EDIT_ENABLED === "true",
+    ...(process.env.KOSMORA_IMAGE_STUDIO_CONCURRENCY === undefined
+      ? {}
+      : { imageStudioConcurrency: Number(process.env.KOSMORA_IMAGE_STUDIO_CONCURRENCY) }),
     ownerBudget: new AccountMediaBudget(
       accountStore,
       process.env.KOSMORA_MEDIA_BASE_URL?.includes("cheapvibecode.ru") ? "cheapvibecode" : "openai"
@@ -335,7 +334,7 @@ try {
   ownerPrivacy.register(
     new ResearchIntegratedPrivacyAdapter(database.sqlite, researchStore, () => researchCoordinator)
   );
-  ownerPrivacy.register(new MediaIntegratedPrivacyAdapter(mediaService));
+  ownerPrivacy.register(new MediaIntegratedPrivacyAdapter(mediaService, imageStudioStore));
   ownerPrivacy.register(
     new CodeIntegratedPrivacyAdapter(database.sqlite, codeAgentService, githubDraftStore)
   );
@@ -410,6 +409,10 @@ try {
     starsCollaborationStore,
     chatHistorySearchStore,
     presentationStore,
+    presentationManifestStore,
+    presentationReferenceStore,
+    presentationRenderStore,
+    imageStudioStore,
     notificationStore,
     adaptiveUIStore,
     ownerSkillStore,

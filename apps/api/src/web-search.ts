@@ -7,11 +7,13 @@ export interface SearchResult {
   title: string;
   url: string;
   snippet: string;
+  image_url?: string;
 }
 export interface WebSearchOptions {
   limit?: number;
   language?: string;
   timeRange?: "day" | "month" | "year";
+  category?: "general" | "images";
 }
 
 export class WebSearch {
@@ -41,12 +43,15 @@ export class WebSearch {
       throw Error("Invalid search language");
     if (options.timeRange && !["day", "month", "year"].includes(options.timeRange))
       throw Error("Invalid search time range");
+    if (options.category && !["general", "images"].includes(options.category))
+      throw Error("Invalid search category");
     const params = new URLSearchParams({
       q: query.trim(),
       format: "json",
-      categories: "general",
+      categories: options.category ?? "general",
       safesearch: "1"
     });
+    if (engine && options.category === "images") throw Error("Invalid image search engine");
     if (engine) params.set("engines", engine);
     if (options.language) params.set("language", options.language);
     if (options.timeRange) params.set("time_range", options.timeRange);
@@ -75,7 +80,12 @@ export class WebSearch {
       reader.releaseLock();
     }
     const body = JSON.parse(Buffer.concat(parts).toString("utf8")) as {
-      results?: Array<{ title?: unknown; url?: unknown; content?: unknown }>;
+      results?: Array<{
+        title?: unknown;
+        url?: unknown;
+        content?: unknown;
+        img_src?: unknown;
+      }>;
       unresponsive_engines?: unknown;
     };
     if (!Array.isArray(body.results)) throw new Error("Invalid search response");
@@ -114,8 +124,25 @@ export class WebSearch {
             )
             .join("")
             .slice(0, limit);
+        let imageUrl: string | undefined;
+        if (
+          options.category === "images" &&
+          typeof item.img_src === "string" &&
+          item.img_src.length <= 1500
+        ) {
+          try {
+            const candidate = canonicalResearchUrl(item.img_src);
+            if (candidate) {
+              validatePublicHost(new URL(candidate).hostname);
+              imageUrl = candidate;
+            }
+          } catch {
+            // Unsafe or malformed image links are never offered.
+          }
+        }
         items.push({
           url,
+          ...(imageUrl ? { image_url: imageUrl } : {}),
           title: clean(item.title, 180),
           snippet: clean(typeof item.content === "string" ? item.content : "", 700)
         });
@@ -143,6 +170,7 @@ export function registerWebSearchRoutes(app: FastifyInstance, search: WebSearch)
             q: Type.String({ minLength: 1, maxLength: 240 }),
             engine: Type.Optional(Type.Literal("duckduckgo")),
             limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
+            category: Type.Optional(Type.Union([Type.Literal("general"), Type.Literal("images")])),
             language: Type.Optional(Type.String({ pattern: "^[a-z]{2}(-[A-Z]{2})?$" })),
             timeRange: Type.Optional(
               Type.Union([Type.Literal("day"), Type.Literal("month"), Type.Literal("year")])

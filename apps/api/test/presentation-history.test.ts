@@ -3,6 +3,8 @@ import {
   IdentityStore,
   openDatabase,
   PresentationStore,
+  PresentationManifestStore,
+  PresentationReferenceStore,
   runMigrations,
   type Presentation
 } from "@cosmora/db";
@@ -27,7 +29,9 @@ async function fixture() {
     database: db,
     identityStore: identity,
     identityResolver: new BearerSessionIdentityResolver(identity),
-    presentationStore: store
+    presentationStore: store,
+    presentationManifestStore: new PresentationManifestStore(db.sqlite),
+    presentationReferenceStore: new PresentationReferenceStore(db.sqlite)
   });
   const request = (
     method: "GET" | "POST" | "PUT" | "DELETE",
@@ -57,6 +61,137 @@ async function fixture() {
 }
 
 describe("presentation import and durable history", () => {
+  it("saves a design passport with version checks and invalidates it on content change", async () => {
+    const f = await fixture();
+    try {
+      const deck = f.store.create("owner-a", "Design");
+      const path = `/${deck.id}/design`;
+      const initial = await f.request("GET", path);
+      expect(initial.statusCode).toBe(200);
+      const data = initial.json<{ suggestion: Record<string, unknown> }>();
+      const payload = {
+        version: 0,
+        deck_version: 1,
+        passport: { ...data.suggestion, typography: "Handwritten headings" },
+        design: "Historical lecture",
+        aspect_ratio: "16:9",
+        quality: "high",
+        numbering: false
+      };
+      expect((await f.request("PUT", path, payload, "owner-b")).statusCode).toBe(404);
+      const saved = await f.request("PUT", path, payload);
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json()).toMatchObject({
+        version: 1,
+        passport: { typography: "Handwritten headings" },
+        quality: "high"
+      });
+      expect((await f.request("PUT", path, payload)).statusCode).toBe(409);
+      const source = await f.request("PUT", `/${deck.id}/source`, {
+        version: 1,
+        deck_version: 1,
+        source_mode: "provided",
+        source_text: "New content",
+        preserve_text: true
+      });
+      expect(source.statusCode).toBe(200);
+      expect((await f.request("GET", path)).json()).toMatchObject({
+        version: 2,
+        passport: null,
+        design: "Historical lecture"
+      });
+    } finally {
+      await f.close();
+    }
+  });
+
+  it("uploads and selects only owned reference bytes and preserves selections on source edits", async () => {
+    const f = await fixture();
+    try {
+      const deck = f.store.create("owner-a", "Reference");
+      const path = `/${deck.id}/references`;
+      const image = {
+        kind: "image",
+        name: "example.png",
+        media_type: "image/png",
+        data_base64:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0GQAAAAASUVORK5CYII="
+      };
+      expect((await f.request("POST", path, image, "owner-b")).statusCode).toBe(404);
+      const upload = await f.request("POST", path, image);
+      expect(upload.statusCode).toBe(201);
+      const ref = upload.json<{ id: string }>();
+      const preview = await f.request("GET", `${path}/${ref.id}/image`);
+      expect(preview.rawPayload).toEqual(Buffer.from(image.data_base64, "base64"));
+      expect(
+        (await f.request("GET", `${path}/${ref.id}/image`, undefined, "owner-b")).statusCode
+      ).toBe(404);
+      const selection = { version: 0, deck_version: 1, mode: "upload", selected: [ref.id] };
+      const saved = await f.request("PUT", `${path}/selection`, selection);
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json()).toMatchObject({ version: 1, selected: [ref.id] });
+      expect((await f.request("PUT", `${path}/selection`, selection)).statusCode).toBe(409);
+      const source = await f.request("PUT", `/${deck.id}/source`, {
+        version: 1,
+        deck_version: 1,
+        source_mode: "provided",
+        source_text: "New text",
+        preserve_text: true
+      });
+      expect(source.statusCode).toBe(200);
+      expect((await f.request("GET", path)).json()).toMatchObject({
+        version: 2,
+        selected: [ref.id]
+      });
+    } finally {
+      await f.close();
+    }
+  });
+
+  it("saves source text without a model call and protects owner and draft versions", async () => {
+    const f = await fixture();
+    try {
+      const deck = f.store.create("owner-a", "Source");
+      const path = `/${deck.id}/source`;
+      const initial = await f.request("GET", path);
+      expect(initial.json()).toMatchObject({ version: 0, deck_version: 1 });
+      const payload = {
+        version: 0,
+        deck_version: 1,
+        source_mode: "provided",
+        source_text: "  Авторский текст\nВторая строка  ",
+        preserve_text: true
+      };
+      expect((await f.request("PUT", path, payload, "owner-b")).statusCode).toBe(404);
+      const saved = await f.request("PUT", path, payload);
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json()).toMatchObject({
+        version: 1,
+        source_text: payload.source_text,
+        preserve_text: true
+      });
+      expect((await f.request("PUT", path, payload)).statusCode).toBe(409);
+      expect(
+        (await f.request("PUT", path, { ...payload, version: 1, source_text: "" })).statusCode
+      ).toBe(400);
+      expect((await f.request("GET", path)).json()).toMatchObject({ version: 1 });
+      const cleared = await f.request("PUT", path, {
+        ...payload,
+        version: 1,
+        source_mode: "generate",
+        source_text: ""
+      });
+      expect(cleared.statusCode).toBe(200);
+      expect(cleared.json()).toMatchObject({
+        version: 2,
+        source_mode: "generate",
+        source_text: ""
+      });
+    } finally {
+      await f.close();
+    }
+  });
+
   it("isolates previews and restores a snapshot as a new version without overwriting a stale editor", async () => {
     const f = await fixture();
     try {
