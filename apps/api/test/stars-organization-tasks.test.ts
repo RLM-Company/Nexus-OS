@@ -136,8 +136,9 @@ it("records dependencies and owner reports without starting execution or crossin
       "ready_for_review",
       "ready_for_review"
     ]);
-    expect(accepted.json<OrganizationTaskPlanView>().nodes[0]?.execution_preflight.blockers)
-      .toContain("TERMINAL_NODE");
+    expect(
+      accepted.json<OrganizationTaskPlanView>().nodes[0]?.execution_preflight.blockers
+    ).toContain("TERMINAL_NODE");
     expect((await report({ ...update, node_id: "design" })).statusCode).toBe(409);
     store.replaceOrganization(org.team_scope, "alice", "alice", 1, {
       ...config,
