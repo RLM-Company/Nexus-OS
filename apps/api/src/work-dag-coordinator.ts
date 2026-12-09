@@ -215,6 +215,7 @@ export class WorkDagCoordinator {
       node.status === "cancelled"
     )
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_NOT_READY");
+    let continuationRequest: ReturnType<ManagerWorkStore["organizationMessage"]> = null;
     if (replySequence !== undefined) {
       const wait = node.organization_wait;
       const request = wait && this.works.organizationMessage(graph, wait.request_sequence);
@@ -232,6 +233,7 @@ export class WorkDagCoordinator {
         communication.inbox_sequences[0] !== replySequence
       )
         throw new WorkDagConflict("ORGANIZATION_REPLY_INVALID");
+      continuationRequest = request ?? null;
     } else if (node.organization_wait) {
       throw new WorkDagConflict("ORGANIZATION_REPLY_WAIT_RESERVED");
     }
@@ -257,7 +259,11 @@ export class WorkDagCoordinator {
       inbox_sequences: [...inboxSequences].sort((a, b) => a - b)
     };
     const inbox = this.works.organizationInbox(owner, org, position.id, participant.id, grant.inbox_sequences);
-    const evidence = this.works.organizationInboxArtifacts(owner, project, inbox);
+    const evidence = this.works.organizationInboxArtifacts(
+      owner,
+      project,
+      continuationRequest ? [continuationRequest, ...inbox] : inbox
+    );
     if (node.attempts.length) {
       const prior = this.works.get(node.attempts[0]!.work_id, owner);
       if (!prior || !prior.dag_binding?.organization_dispatch || !prior.dag_binding.bound)
@@ -316,6 +322,15 @@ export class WorkDagCoordinator {
               sequence, author, text, conversation
             })),
             verified_artifacts: evidence,
+            ...(continuationRequest
+              ? {
+                  original_request: {
+                    sequence: continuationRequest.sequence,
+                    text: continuationRequest.text,
+                    author: continuationRequest.author
+                  }
+                }
+              : {}),
             permitted_recipients: grant.recipient_assignment_ids
           }
         }),
@@ -386,7 +401,9 @@ export class WorkDagCoordinator {
       requestAuthor.participant_id !== assignment.participant_id ||
       !this.works.organizationSourceCompleted(graph, requestAuthor.node_id) ||
       graph.nodes.find((n) => n.id === requestAuthor.node_id)?.attempts[0]?.work_id !== requestAuthor.work_id ||
-      graph.nodes.some((n) => n.id !== nodeId && n.organization_wait?.request_sequence === requestSequence) ||
+      graph.nodes.some((n) => n.id !== nodeId &&
+        (n.organization_wait?.request_sequence === requestSequence ||
+          n.organization_wait?.status === "waiting")) ||
       !Number.isInteger(waitMinutes) || waitMinutes < 1 || waitMinutes > 60)
       throw new WorkDagConflict("ORGANIZATION_REPLY_WAIT_INVALID");
     const prior = node.organization_wait;
