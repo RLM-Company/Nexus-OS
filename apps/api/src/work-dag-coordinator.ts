@@ -376,25 +376,27 @@ export class WorkDagCoordinator {
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
     const node = graph.nodes.find((n) => n.id === nodeId);
     const request = this.works.organizationMessage(graph, requestSequence);
+    const requestAuthor = request?.author;
     const assignment = stage.assignments.find((a) => a.node_id === nodeId);
     if (!node || !assignment || node.attempts.length || node.status === "cancelled" ||
       node.depends_on.length !== 1 || request?.conversation?.kind !== "request" ||
-      request.author.kind !== "agent" || request.author.graph_id !== graph.id ||
-      request.author.node_id !== node.depends_on[0] ||
-      request.author.assignment_id !== assignment.assignment_id ||
-      request.author.participant_id !== assignment.participant_id ||
-      !this.works.organizationSourceCompleted(graph, request.author.node_id) ||
-      graph.nodes.find((n) => n.id === request.author.node_id)?.attempts[0]?.work_id !== request.author.work_id ||
+      requestAuthor?.kind !== "agent" || requestAuthor.graph_id !== graph.id ||
+      requestAuthor.node_id !== node.depends_on[0] ||
+      requestAuthor.assignment_id !== assignment.assignment_id ||
+      requestAuthor.participant_id !== assignment.participant_id ||
+      !this.works.organizationSourceCompleted(graph, requestAuthor.node_id) ||
+      graph.nodes.find((n) => n.id === requestAuthor.node_id)?.attempts[0]?.work_id !== requestAuthor.work_id ||
       graph.nodes.some((n) => n.id !== nodeId && n.organization_wait?.request_sequence === requestSequence) ||
       !Number.isInteger(waitMinutes) || waitMinutes < 1 || waitMinutes > 60)
       throw new WorkDagConflict("ORGANIZATION_REPLY_WAIT_INVALID");
     const prior = node.organization_wait;
-    if (prior?.status === "waiting" && prior.request_sequence === requestSequence) return graph;
+    if (prior?.status === "waiting" && prior.request_sequence === requestSequence &&
+      Date.parse(prior.expires_at) > Date.now()) return graph;
     if (prior && (prior.request_sequence !== requestSequence || prior.status === "dispatched"))
       throw new WorkDagConflict("ORGANIZATION_REPLY_WAIT_RESERVED");
     node.organization_wait = {
       request_sequence: requestSequence,
-      source_node_id: request.author.node_id,
+      source_node_id: requestAuthor.node_id,
       status: "waiting",
       expires_at: new Date(Date.now() + waitMinutes * 60_000).toISOString()
     };
@@ -417,7 +419,8 @@ export class WorkDagCoordinator {
   }
 
   private advanceOrganizationWait(record: WorkDag): void {
-    const waiting = record.nodes.find((n) => n.organization_wait?.status === "waiting");
+    const waiting = record.nodes.filter((n) => n.organization_wait?.status === "waiting")
+      .sort((a, b) => a.organization_wait!.expires_at.localeCompare(b.organization_wait!.expires_at))[0];
     if (!waiting || !this.works.ownerWritable(record.owner_id)) return;
     const wait = waiting.organization_wait!;
     const stop = (status: "paused" | "failed", reason: string) => {
