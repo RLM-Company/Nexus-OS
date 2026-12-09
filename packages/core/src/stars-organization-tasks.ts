@@ -49,25 +49,44 @@ export function organizationTaskPlanView(
   org: StarsOrganization
 ): OrganizationTaskPlanView {
   if (plan.team_scope !== org.team_scope) return invalid();
-  const available = new Set(
-    organizationAssignments(org.team_scope, org.configuration)
-      .filter((a) => a.available_for_future_execution)
-      .map((a) => a.assignment_id)
+  const assignments = new Map(
+    organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a])
   );
+  const roster = new Map(org.configuration.assignments.map((a) => [a.id, a]));
+  const participants = new Map(org.configuration.participants.map((p) => [p.id, p]));
   const reports = new Map(plan.reports.map((r) => [r.node_id, r]));
   const nodes: OrganizationTaskPlanView["nodes"] = plan.input.nodes.map((node) => {
     const report = reports.get(node.id);
     let status: OrganizationTaskPlanView["nodes"][number]["status"] = "ready_for_review";
     let reason: string | null = null;
     if (report) status = report.action === "accept_report" ? "owner_accepted" : "cancelled";
-    else if (!available.has(node.assignment_id)) {
+    else if (!assignments.get(node.assignment_id)?.available_for_future_execution) {
       status = "blocked";
       reason = "ASSIGNMENT_UNAVAILABLE";
     } else if (node.depends_on.some((id) => reports.get(id)?.action !== "accept_report")) {
       status = "blocked";
       reason = "DEPENDENCIES";
     }
-    return { node_id: node.id, assignment_id: node.assignment_id, status, reason };
+    // Diagnostic only: a roster position is never an execution grant.
+    const blockers: OrganizationTaskPlanView["nodes"][number]["execution_preflight"]["blockers"] =
+      ["RUNTIME_NOT_CONNECTED"];
+    const assignment = assignments.get(node.assignment_id);
+    const position = roster.get(node.assignment_id);
+    if (plan.organization_version !== org.version) blockers.push("STALE_ORGANIZATION_VERSION");
+    if (!assignment?.available_for_future_execution) blockers.push("ASSIGNMENT_UNAVAILABLE");
+    if (position && participants.get(position.participant_id)?.kind === "human")
+      blockers.push("HUMAN_ASSIGNMENT");
+    if (assignment?.effective_autonomy_ceiling === "A0") blockers.push("AUTONOMY_A0");
+    if (node.depends_on.some((id) => reports.get(id)?.action !== "accept_report"))
+      blockers.push("DEPENDENCIES");
+    if (report) blockers.push("TERMINAL_NODE");
+    return {
+      node_id: node.id,
+      assignment_id: node.assignment_id,
+      status,
+      reason,
+      execution_preflight: { blockers, authorized: false }
+    };
   });
   return {
     ...plan,
