@@ -128,6 +128,41 @@ describe("explicit run now", () => {
     }
   });
 
+  it("prevents an overlapping scheduled request while a manual chat run is active", async () => {
+    const db = openDatabase(":memory:");
+    try {
+      await runMigrations(db);
+      let now = "2026-12-08T10:00:00.000Z";
+      const store = new ScheduledDispatchStore(db.sqlite, () => now);
+      const chats = new GeneralChatStore(db.sqlite);
+      const chat = chats.createChat("Test", "initial", "owner");
+      chats.cancelRun(chat.run.id, "owner");
+      const source = store.create({
+        ownerId: "owner",
+        clientRequestId: "original-chat",
+        chatId: chat.chat.id,
+        projectId: null,
+        kind: "message",
+        mode: "once",
+        dueAt: "2026-12-08T11:00:00.000Z",
+        payload: { text: "Check", automatic: "chat", interval_minutes: 60 }
+      });
+      const child = store.queueRunNow(source.id, "owner", "request");
+      expect(dispatchScheduledChat(store, chats, child, now, () => false)).toBe(true);
+      const runId = store.occurrences("owner")[0]!.run_id!;
+      expect(store.get(source.id, "owner")).toEqual(source);
+      now = source.due_at;
+      expect(store.dueAutomatic(now)).toEqual([]);
+      expect(dispatchScheduledChat(store, chats, source, now, () => false)).toBe(false);
+      chats.cancelRun(runId, "owner");
+      expect(store.dueAutomatic(now).map((item) => item.id)).toEqual([source.id]);
+      expect(dispatchScheduledChat(store, chats, source, now, () => false)).toBe(true);
+      expect(store.get(source.id, "owner")?.due_at).toBe("2026-12-08T12:00:00.000Z");
+    } finally {
+      db.close();
+    }
+  });
+
   it("cannot bypass a GitHub condition with run now", async () => {
     const db = openDatabase(":memory:");
     try {
