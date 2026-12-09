@@ -43,3 +43,15 @@ historical renders. Original file bytes and exact pagination are not retained.
 The generate mode stores an empty source and a preference only; P05 implements
 the actual content planning. A full multi-step editor and draft navigation guards
 remain P09.
+
+## P03a — reference storage
+
+Adds migration 0103 and a private reference library per presentation. The internal
+store accepts bounded PNG/JPEG chat-image attachments, verifies byte hashes,
+deduplicates within a deck and includes assets in account export/deletion.
+Provisional bounds: 12 images per deck, 1 MB per prepared reference, 64 MB per
+owner. This is not a public upload endpoint or complete image decoder. Original
+uploaded file fidelity is not promised; the prepared image bytes are retained.
+Public upload/preview, reference selection in manifests, version binding and
+public-web reference search follow separately. Do not fetch arbitrary image URLs
+on the API server or treat search results as permission to copy protected content.
