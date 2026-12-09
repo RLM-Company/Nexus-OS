@@ -56,6 +56,18 @@ export type OrganizationTaskPlanView = OrganizationTaskPlan & {
     assignment_id: string;
     status: "ready_for_review" | "blocked" | "owner_accepted" | "cancelled";
     reason: string | null;
+    execution_preflight: {
+      blockers: Array<
+        | "RUNTIME_NOT_CONNECTED"
+        | "STALE_ORGANIZATION_VERSION"
+        | "ASSIGNMENT_UNAVAILABLE"
+        | "HUMAN_ASSIGNMENT"
+        | "AUTONOMY_A0"
+        | "DEPENDENCIES"
+        | "TERMINAL_NODE"
+      >;
+      authorized: false;
+    };
   }>;
   work_dag_preview: WorkDagCreate;
   execution_enabled: false;
