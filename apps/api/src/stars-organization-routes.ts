@@ -1729,7 +1729,8 @@ export function registerStarsOrganizationRoutes(
           identity.owner_id,
           identity.actor_id,
           request.body,
-          automatic ? canAutoEvaluateOrganizationInitiative : canProposeOrganizationInitiative
+          automatic ? (org, assignment) => canAutoEvaluateOrganizationInitiative(org, assignment) &&
+            Boolean(dag?.autonomousCycleEligible(request.body, org)) : canProposeOrganizationInitiative
         );
       })
   );

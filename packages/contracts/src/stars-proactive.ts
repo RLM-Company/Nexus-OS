@@ -25,6 +25,13 @@ export const StarsAutomaticEvaluationSchema = Type.Object({
   project_id: Type.String({ minLength: 1, maxLength: 160 }),
   context: Type.String({ maxLength: 8000 }),
   dynamic_sources: Type.Optional(Type.Array(StarsInitiativeSourceSchema, { minItems: 1, maxItems: 4 })),
+  autonomous_cycle: Type.Optional(Type.Object({
+    manager_assignment_id: Id,
+    candidate_assignment_ids: Type.Array(Id, { minItems: 1, maxItems: 4, uniqueItems: true }),
+    max_tasks: Type.Integer({ minimum: 1, maximum: 4 }),
+    execute_tasks: Type.Boolean(),
+    confirm: Type.Literal(true)
+  }, { additionalProperties: false })),
   expected_policy_version: Version,
   expires_at: Type.String({ format: "date-time" }),
   max_runs: Type.Integer({ minimum: 1, maximum: 7 }),
@@ -61,6 +68,7 @@ export type OrganizationInitiativeActionReceipt = {
   task_plan: { plan_id: string; graph_id: string } | null;
   accepted_by: string;
   accepted_at: string;
+  automatic_cycle?: true;
   execution_enabled: false;
 };
 export type StarsAutomaticEvaluationReceipt = {
@@ -106,6 +114,11 @@ export type StarsProactiveRule = {
   automatic_run?: StarsAutomaticEvaluationReceipt | null;
   automatic_block_reason?: "AUTHORITY_CHANGED" | "ADMISSION_FAILED" | "RUN_FAILED";
   action_history?: OrganizationInitiativeActionReceipt[];
+  autonomous_cycle?: {
+    phase: "awaiting_manager" | "reviewing" | "executing" | "completed" | "stopped";
+    review?: StarsAutomaticEvaluationReceipt;
+    reason?: string;
+  };
 };
 export type OrganizationInitiativeOrigin = {
   rule_id: string;
@@ -124,6 +137,8 @@ export type OrganizationInitiativeOrigin = {
     manager_assignment_id: string;
     report: OrganizationInitiativeReport;
     candidate_assignment_ids: string[];
+    automatic_policy_version?: number;
+    max_tasks?: number;
   };
 };
 export type OrganizationInitiativeReport = {

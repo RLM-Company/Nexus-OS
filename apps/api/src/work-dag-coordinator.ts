@@ -25,6 +25,7 @@ import {
   type StarsOrganization,
   type StarsAutomaticEvaluation,
   type StarsProactiveRule,
+  type StarsProactiveInput,
   type OrganizationInitiativeOrigin,
   type OrganizationInitiativeReviewRequest,
   type OrganizationInitiativeActionApply,
@@ -861,10 +862,100 @@ export class WorkDagCoordinator {
       proposed_tasks_execution_enabled: false as const };
   }
 
+  autonomousCycleEligible(input: StarsProactiveInput, org: StarsOrganization): boolean {
+    const cycle = input.automatic_evaluation?.autonomous_cycle;
+    if (!cycle) return true;
+    const assignments = org.configuration.assignments;
+    const people = org.configuration.participants;
+    const effective = new Map(organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a]));
+    const source = assignments.find((a) => a.id === input.assignment_id);
+    const manager = assignments.find((a) => a.id === cycle.manager_assignment_id);
+    const authority = effective.get(cycle.manager_assignment_id);
+    return Boolean(source && manager && source.manager_assignment_id === manager.id &&
+      ["chief","manager"].includes(manager.role) && people.find((p) => p.id === manager.participant_id)?.kind === "agent" &&
+      authority?.available_for_future_execution && Number(authority.effective_autonomy_ceiling.slice(1)) >= 4 &&
+      cycle.candidate_assignment_ids.every((id) => {
+        const a = assignments.find((a) => a.id === id);
+        const p = effective.get(id);
+        return a?.manager_assignment_id === manager.id && a.role === "executor" &&
+          people.find((person) => person.id === a.participant_id)?.kind === "agent" &&
+          p?.available_for_future_execution && Number(p.effective_autonomy_ceiling.slice(1)) >= 2;
+      }));
+  }
+
+  advanceAutonomousCycles(orgStore: StarsOrgStore, now: string): number {
+    return orgStore.advanceAutonomousOrganizationCycles(now,
+      (rule, org, owner) => canAutoEvaluateOrganizationInitiative(org, rule.input.assignment_id) &&
+        this.automaticInitiativeAuthorized(rule.input.automatic_evaluation!, owner) &&
+        this.autonomousCycleEligible(rule.input, org),
+      (rule, org, owner) => {
+        const grant = rule.input.automatic_evaluation!;
+        const cycle = rule.autonomous_cycle!;
+        const source = rule.automatic_run!;
+        const complete = (reason: string): StarsProactiveRule => ({ ...rule, version: rule.version + 1,
+          autonomous_cycle: { ...cycle, phase: "completed", reason } });
+        const artifact = (workId: string, name: string) => {
+          const files = this.works.runtime.artifacts(grant.project_id, owner, workId).filter((a) => a.published);
+          if (files.length !== 1 || files[0]!.name !== name) throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+          const file = this.works.runtime.verifiedArtifact(grant.project_id, owner, files[0]!.id);
+          if (!file || file.metadata.work_id !== workId) throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+          return file;
+        };
+        if (cycle.phase === "awaiting_manager") {
+          const work = this.works.get(source.work_id, owner);
+          if (!work || work.status !== "completed" || work.review?.verdict !== "PASS" ||
+            work.dag_binding?.organization_initiative?.rule_id !== rule.id)
+            throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+          const file = artifact(work.id, "organization_initiative.json");
+          const report = this.works.validateOrganizationInitiative(work, { files: [{ name: file.metadata.name, content: file.content }] });
+          if (!report) throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+          if (report.decision !== "PROPOSE") return complete(report.decision);
+          const review = this.startInitiativeActionReview(owner, rule, org, {
+            project_id: grant.project_id, expected_version: rule.version, expected_organization_version: org.version,
+            work_id: work.id, artifact_sha256: file.metadata.sha256, confirm: true, acknowledge_cost: true
+          }, orgStore, true);
+          return { ...rule, autonomous_cycle: { phase: "reviewing",
+            review: { plan_id: review.plan_id, graph_id: review.graph_id, work_id: review.work_id } } };
+        }
+        if (cycle.phase === "reviewing") {
+          const work = this.works.get(cycle.review!.work_id, owner);
+          if (!work || !this.works.organizationWorkAllowed(work))
+            throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+          if (work.status === "queued" || work.status === "running") return null;
+          if (work.status !== "completed" || work.review?.verdict !== "PASS")
+            throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+          const file = artifact(work.id, "organization_initiative_action.json");
+          const receipt = this.applyInitiativeActionReview(owner, rule, org, {
+            project_id: grant.project_id, expected_version: rule.version, expected_organization_version: org.version,
+            work_id: work.id, artifact_sha256: file.metadata.sha256, confirm: true
+          }, orgStore, true);
+          return { ...rule, version: rule.version + 1, action_history: [...(rule.action_history ?? []), receipt],
+            autonomous_cycle: { ...cycle, phase: receipt.task_plan && grant.autonomous_cycle!.execute_tasks ? "executing" : "completed",
+              ...(receipt.report.decision === "REJECT" ? { reason: "MANAGER_REJECTED" } :
+                grant.autonomous_cycle!.execute_tasks ? {} : { reason: "PLAN_STAGED" }) } };
+        }
+        const receipt = rule.action_history?.at(-1);
+        const graph = receipt?.task_plan && this.works.dag.get(receipt.task_plan.graph_id, owner);
+        const parallel = graph?.organization_parallel;
+        if (!graph || !parallel || graph.project_id !== grant.project_id ||
+          graph.organization_stage?.plan_id !== receipt?.task_plan?.plan_id)
+          throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+        if (parallel.status === "running") return null;
+        if (parallel.status !== "completed") throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+        return complete("ALL_TASKS_COMPLETED");
+      });
+  }
+
   private initiativeActionOrigin(
     owner: string, rule: StarsProactiveRule, org: StarsOrganization,
-    project: string, sourceWorkId: string, artifactSha256: string
+    project: string, sourceWorkId: string, artifactSha256: string, automatic = false
   ): OrganizationInitiativeOrigin {
+    const grant = rule.input.automatic_evaluation;
+    const cycle = grant?.autonomous_cycle;
+    if (automatic !== Boolean(cycle) || (automatic && (!grant ||
+      !this.automaticInitiativeAuthorized(grant, owner) || !this.autonomousCycleEligible(rule.input, org) ||
+      !["awaiting_manager","reviewing"].includes(rule.autonomous_cycle?.phase ?? ""))))
+      throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
     const source = this.works.organizationInitiativeActionSource(project, owner, org.team_scope, org.version,
       rule, sourceWorkId, artifactSha256);
     const from = org.configuration.assignments.find((a) => a.id === source.assignment_id);
@@ -890,17 +981,20 @@ export class WorkDagCoordinator {
       manager_review: { source_plan_id: source.plan_id, source_graph_id: source.graph_id,
         source_work_id: sourceWorkId, source_artifact_sha256: artifactSha256,
         source_assignment_id: source.assignment_id, manager_assignment_id: manager.id,
-        report: source.report, candidate_assignment_ids: candidates } };
+        report: source.report,
+        candidate_assignment_ids: cycle ? candidates.filter((id) => cycle.candidate_assignment_ids.includes(id)) : candidates,
+        ...(cycle && grant ? { automatic_policy_version: grant.expected_policy_version, max_tasks: cycle.max_tasks } : {})
+      } };
   }
 
   startInitiativeActionReview(
     owner: string, rule: StarsProactiveRule, org: StarsOrganization,
-    input: OrganizationInitiativeReviewRequest, orgStore: StarsOrgStore
+    input: OrganizationInitiativeReviewRequest, orgStore: StarsOrgStore, automatic = false
   ) {
     this.works.assertWritable(owner);
     if (this.manager.schedulingBlock(input.project_id, owner))
       throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
-    const origin = this.initiativeActionOrigin(owner, rule, org, input.project_id, input.work_id, input.artifact_sha256);
+    const origin = this.initiativeActionOrigin(owner, rule, org, input.project_id, input.work_id, input.artifact_sha256, automatic);
     const plan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
       client_request_id: "initiative-plan-" + createHash("sha256")
         .update(JSON.stringify([rule.id, origin.due_at, "manager-review"])).digest("hex"),
@@ -916,7 +1010,7 @@ export class WorkDagCoordinator {
 
   applyInitiativeActionReview(
     owner: string, rule: StarsProactiveRule, org: StarsOrganization,
-    input: OrganizationInitiativeActionApply, orgStore: StarsOrgStore
+    input: OrganizationInitiativeActionApply, orgStore: StarsOrgStore, automatic = false
   ): OrganizationInitiativeActionReceipt {
     this.works.assertWritable(owner);
     const work = this.works.get(input.work_id, owner);
@@ -932,7 +1026,7 @@ export class WorkDagCoordinator {
       graph.nodes.find((n) => n.id === "review")?.attempts[0]?.work_id !== work.id ||
       this.manager.schedulingBlock(input.project_id, owner) || !this.works.organizationWorkAllowed(work) ||
       JSON.stringify(this.initiativeActionOrigin(owner, rule, org, input.project_id,
-        grant.source_work_id, grant.source_artifact_sha256)) !== JSON.stringify(origin))
+        grant.source_work_id, grant.source_artifact_sha256, automatic)) !== JSON.stringify(origin))
       throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
     const artifacts = this.works.runtime.artifacts(input.project_id, owner, work.id).filter((a) => a.published);
     if (artifacts.length !== 1 || artifacts[0]!.name !== "organization_initiative_action.json")
@@ -955,13 +1049,21 @@ export class WorkDagCoordinator {
             assignment_id: selection.assignment_id, depends_on: [], requires_critic: true };
         })
       }, validateOrganizationTaskPlan, { plan_id: stage.plan_id, graph_id: graph.id, work_id: work.id,
-        artifact_sha256: file.metadata.sha256, project_id: input.project_id });
+        artifact_sha256: file.metadata.sha256, project_id: input.project_id,
+        ...(automatic && rule.input.automatic_evaluation?.autonomous_cycle?.execute_tasks ? { cycle_rule_id: rule.id } : {}) });
       const staged = this.stageOrganizationPlan(input.project_id, owner, owner, child, org);
       taskPlan = { plan_id: child.id, graph_id: staged.id };
+      if (automatic && rule.input.automatic_evaluation?.autonomous_cycle?.execute_tasks) {
+        const minutes = Math.min(60, Math.floor((Date.parse(rule.input.automatic_evaluation.expires_at) - Date.now()) / 60000));
+        if (minutes < 1) throw new WorkDagConflict("ORGANIZATION_INITIATIVE_ACTION_INVALID");
+        this.armOrganizationParallel(input.project_id, owner, staged.id, staged.version,
+          staged.nodes.map((n) => n.id), Math.min(2, staged.nodes.length), minutes, child, org);
+      }
     }
     return { request: input, due_at: origin.due_at, source_work_id: grant.source_work_id,
       source_artifact_sha256: grant.source_artifact_sha256, manager_assignment_id: grant.manager_assignment_id,
-      report, task_plan: taskPlan, accepted_by: owner, accepted_at: new Date().toISOString(),
+      report, task_plan: taskPlan, accepted_by: automatic ? "system:organization-cycle" : owner, accepted_at: new Date().toISOString(),
+      ...(automatic ? { automatic_cycle: true as const } : {}),
       execution_enabled: false };
   }
 

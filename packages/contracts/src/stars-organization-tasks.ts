@@ -42,7 +42,7 @@ export type OrganizationTaskPlan = {
   version: number;
   input: OrganizationTaskPlanInput;
   created_by: string;
-  manager_origin?: { plan_id: string; graph_id: string; work_id: string; artifact_sha256: string; project_id?: string };
+  manager_origin?: { plan_id: string; graph_id: string; work_id: string; artifact_sha256: string; project_id?: string; cycle_rule_id?: string };
   initiative_origin?: OrganizationInitiativeOrigin;
   meeting_turn_origin?: OrganizationMeetingTurnOrigin;
   created_at: string;
