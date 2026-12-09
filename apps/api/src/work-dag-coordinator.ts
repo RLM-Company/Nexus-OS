@@ -152,6 +152,122 @@ export class WorkDagCoordinator {
       stage
     );
   }
+  dispatchOrganizationNode(
+    project: string,
+    owner: string,
+    actor: string,
+    graphId: string,
+    graphVersion: number,
+    nodeId: string,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization
+  ) {
+    this.works.assertWritable(owner);
+    const graph = this.works.dag.get(graphId, owner);
+    const stage = graph?.organization_stage;
+    if (
+      !graph ||
+      !stage ||
+      graph.project_id !== project ||
+      stage.team_scope !== org.team_scope ||
+      stage.plan_id !== plan.id
+    )
+      throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (
+      actor !== owner ||
+      stage.organization_version !== org.version ||
+      stage.plan_version !== plan.version ||
+      plan.reports.length ||
+      graph.archived_at ||
+      graph.mode !== "active"
+    )
+      throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
+    const node = graph.nodes.find((n) => n.id === nodeId);
+    const binding = stage.assignments.find((a) => a.node_id === nodeId);
+    const position = org.configuration.assignments.find((a) => a.id === binding?.assignment_id);
+    const participant = org.configuration.participants.find((p) => p.id === binding?.participant_id);
+    const effective = organizationAssignments(org.team_scope, org.configuration).find(
+      (a) => a.assignment_id === binding?.assignment_id
+    );
+    if (
+      !node ||
+      !binding ||
+      !position ||
+      participant?.kind !== "agent" ||
+      position.participant_id !== participant.id ||
+      !effective?.available_for_future_execution ||
+      effective.effective_autonomy_ceiling !== binding.effective_autonomy_ceiling ||
+      Number(effective.effective_autonomy_ceiling.slice(1)) < 2 ||
+      node.depends_on.length ||
+      node.status === "cancelled"
+    )
+      throw new WorkDagConflict("ORGANIZATION_DISPATCH_NOT_READY");
+    if (node.attempts.length) {
+      const prior = this.works.get(node.attempts[0]!.work_id, owner);
+      if (!prior || !prior.dag_binding?.organization_dispatch || !prior.dag_binding.bound)
+        throw new WorkDagConflict("ORGANIZATION_DISPATCH_RECOVERY_REQUIRED");
+      return prior;
+    }
+    if (graph.version !== graphVersion) throw new WorkDagConflict("STALE_DAG");
+    const block = this.manager.schedulingBlock(project, owner);
+    if (block) throw new WorkDagConflict(block);
+    if (this.works.dag.projectMode(project, owner) !== "active")
+      throw new WorkDagConflict("PROJECT_PAUSED");
+    const requestId = "org-dispatch:" + createHash("sha256")
+      .update(JSON.stringify([graph.id, node.id]))
+      .digest("hex");
+    const child = this.works.create(
+      project,
+      owner,
+      actor,
+      {
+        client_request_id: requestId,
+        goal: node.goal,
+        worker_role: "analyst",
+        require_critic: true,
+        max_model_requests: 3
+      },
+      true,
+      {
+        graph_id: graph.id,
+        node_id: node.id,
+        attempt: 1,
+        bound: false,
+        task_only: true,
+        organization_dispatch: true
+      }
+    );
+    if (!child) throw new WorkDagConflict("PROJECT_NOT_FOUND");
+    const prepared = this.works.save({
+      ...child,
+      materials: {
+        instructions: JSON.stringify({
+          participant: participant.name,
+          role: position.title,
+          profile: participant.agent_profile ?? null,
+          position_instructions: position.instructions ?? ""
+        }),
+        attachments: []
+      }
+    });
+    node.attempts.push({
+      number: 1,
+      work_id: child.id,
+      started_at: new Date().toISOString(),
+      source_artifact_ids: []
+    });
+    node.status = "running";
+    node.blocked_reason = "EXECUTOR_QUEUE";
+    this.works.dag.save(graph, "Владелец подтвердил запуск агента: " + position.title, true);
+    const bound = this.works.save({
+      ...prepared,
+      dag_binding: { ...prepared.dag_binding!, bound: true }
+    });
+    if (!this.works.organizationWorkAllowed(bound))
+      throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
+    return this.manager.control(bound.id, owner, bound.version, "resume")!;
+  }
+
   clone(project: string, id: string, owner: string, actor: string, input: WorkDagClone): WorkDag {
     this.assertPortableStarsPlan(this.works.dag.get(id, owner));
     return this.works.dag.clone(project, id, owner, actor, input);
@@ -324,8 +440,7 @@ export class WorkDagCoordinator {
   }
   private reconcile(graph: WorkDag): WorkDag {
     if (
-      graph.organization_stage ||
-      graph.client_request_id.startsWith("org-stage:") ||
+      (graph.organization_stage && !graph.nodes.some((n) => n.attempts.length)) ||
       graph.archived_at ||
       !this.works.ownerWritable(graph.owner_id)
     )
@@ -406,6 +521,12 @@ export class WorkDagCoordinator {
       }
     }
     const projected = projectDagStatuses(next);
+    if (projected.organization_stage)
+      for (const node of projected.nodes) {
+        if (node.attempts.length) continue;
+        node.status = projected.mode === "cancelled" ? "cancelled" : "blocked";
+        node.blocked_reason = "OWNER_DISPATCH_REQUIRED";
+      }
     if (projected.execution) {
       const execution = projected.execution;
       if (projected.nodes.every((node) => node.status === "completed")) {
