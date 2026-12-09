@@ -1,4 +1,5 @@
 import { Type, type Static } from "typebox";
+import { Value } from "typebox/value";
 import { AutonomyLevelSchema } from "./policy.js";
 
 const LocalId = Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" });
@@ -47,6 +48,8 @@ export const StarsOrganizationInputSchema = Type.Object(
   { additionalProperties: false }
 );
 export type StarsOrganizationInput = Static<typeof StarsOrganizationInputSchema>;
+export const isStarsOrganizationInput = (value: unknown): value is StarsOrganizationInput =>
+  Value.Check(StarsOrganizationInputSchema, value);
 export const STARS_ORGANIZATION_PREFIX = "org-draft-v1:";
 export const isStarsOrganizationScope = (id: string): boolean =>
   id.startsWith(STARS_ORGANIZATION_PREFIX);

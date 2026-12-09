@@ -1,10 +1,9 @@
 import {
-  StarsOrganizationInputSchema,
+  isStarsOrganizationInput,
   isStarsOrganizationScope,
   type AutonomyLevel,
   type StarsOrganizationInput
 } from "@cosmora/contracts";
-import { Value } from "typebox/value";
 
 export class StarsOrganizationValidationError extends Error {
   constructor() {
@@ -25,7 +24,7 @@ const ceiling = (...levels: AutonomyLevel[]): AutonomyLevel =>
 
 /** Validate a draft. Human roster positions are not accepted account memberships. */
 export function organizationAssignments(teamScope: string, input: StarsOrganizationInput) {
-  if (!isStarsOrganizationScope(teamScope) || !Value.Check(StarsOrganizationInputSchema, input))
+  if (!isStarsOrganizationScope(teamScope) || !isStarsOrganizationInput(input))
     return invalid();
   const departments = index(input.departments);
   const participants = index(input.participants);
@@ -71,11 +70,13 @@ export function organizationAssignments(teamScope: string, input: StarsOrganizat
   }
   return input.assignments.map((assignment) => {
     const seen = new Set<string>();
+    const seenParticipants = new Set<string>();
     let cursor: typeof assignment | undefined = assignment;
     let limit = input.autonomy;
     while (cursor) {
-      if (seen.has(cursor.id)) return invalid();
+      if (seen.has(cursor.id) || seenParticipants.has(cursor.participant_id)) return invalid();
       seen.add(cursor.id);
+      seenParticipants.add(cursor.participant_id);
       limit = ceiling(
         limit,
         cursor.autonomy,
