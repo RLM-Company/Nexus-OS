@@ -276,6 +276,7 @@ import type { ResearchStore } from "./research/research-store.js";
 import { registerMediaRoutes } from "./media/media-routes.js";
 import { registerImageStudioLibraryRoutes } from "./media/image-studio-library-routes.js";
 import { registerImageStudioAssistantRoutes } from "./media/image-studio-assistant-routes.js";
+import { registerImageStudioCriticRoutes } from "./media/image-studio-critic-routes.js";
 import { registerCanvasRoutes } from "./canvas/canvas-routes.js";
 import { registerGameSiteEditRoutes } from "./games/games-sites-edit-routes.js";
 import type { CanvasArtifactStore } from "@cosmora/db";
@@ -1236,7 +1237,10 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   }
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
   if (dependencies.imageStudioStore) registerImageStudioLibraryRoutes(app, dependencies.imageStudioStore, identityFor,dependencies.mediaService);
-  if (dependencies.mediaService && dependencies.generalChatStore) registerImageStudioAssistantRoutes(app,dependencies.generalChatStore,identityFor);
+  if (dependencies.mediaService && dependencies.generalChatStore) {
+    registerImageStudioAssistantRoutes(app,dependencies.generalChatStore,identityFor);
+    registerImageStudioCriticRoutes(app,dependencies.mediaService,dependencies.generalChatStore,identityFor,dependencies.imageStudioStore);
+  }
   if (dependencies.canvasStore) registerCanvasRoutes(app, dependencies.canvasStore, identityFor);
   if (dependencies.canvasStore)
     registerGameSiteEditRoutes(app, dependencies.canvasStore, identityFor);

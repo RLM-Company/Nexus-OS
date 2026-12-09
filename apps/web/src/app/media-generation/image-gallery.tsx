@@ -8,6 +8,7 @@ import { parseImageGallery, type GalleryImage } from "./image-gallery-response";
 import { galleryActionsAvailable } from "./gallery-actions";
 import styles from "./image-gallery.module.css";
 import { ImageStudioGalleryProjects } from "./image-studio-gallery-projects";
+import { ImageStudioCritic } from "./image-studio-critic";
 
 const dateLabel = (value: string) =>
   new Date(value).toLocaleString("ru-RU", {
@@ -153,6 +154,7 @@ export function ImageGallery({
         </button>
       </header>
       <ImageStudioGalleryProjects editingReady={editingReady} onUseImage={onUseImage}/>
+      <ImageStudioCritic/>
       {loading && (
         <p className={styles.state} role="status">
           Загружаем галерею…

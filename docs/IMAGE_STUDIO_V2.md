@@ -88,3 +88,13 @@ missing collection entries; remove them explicitly before saving. Version lineag
 uses only stored source_job_id metadata, handles missing parents/cycles, and
 allows selecting an existing eligible image for a new edit branch. No visual
 similarity inference or automated recovery of deleted originals.
+
+## I12 — visual critic and comparison
+
+Compare one/two verified owned PNG/JPEG candidates, or one candidate against the
+first immutable anchor of a specified profile version. Existing vision attachment
+limits apply. Exact bytes and requirements bind a consented model receipt; strict
+report validation and explicit uncertain outcome. No real-person identity claim,
+automatic acceptance, or paid retry. Comparison is between results, not a fake
+multi-provider arena: only the registered image model is available. Model arena
+requires at least two verified routes and separate explicit cost admission.
