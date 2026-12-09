@@ -26,13 +26,7 @@ type Source = ResearchSourceSnapshot & {
 };
 type Citation = { source_id: string; excerpt_id: string };
 type Claim = { text: string; citations: Citation[] };
-type Answer = {
-  summary: Claim[];
-  disagreements: Claim[];
-  gaps: string[];
-  follow_up_questions?: string[];
-  visuals?: NonNullable<ResearchRun["answer"]>["visuals"];
-};
+type Answer = NonNullable<ResearchRun["answer"]>;
 type Run = {
   id: string;
   project_id: string;
