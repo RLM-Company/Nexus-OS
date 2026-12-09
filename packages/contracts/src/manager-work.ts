@@ -335,7 +335,11 @@ export interface ManagerWork {
     organization_dispatch?: true;
     organization_communication?: OrganizationCommunicationGrant;
     organization_management?: { target_node_ids: string[] };
-    organization_delegated_by?: { work_id: string; artifact_sha256: string; policy_version?: number };
+    organization_delegated_by?: {
+      work_id: string;
+      artifact_sha256: string;
+      policy_version?: number;
+    };
     stars_input_grants?: StarsInputGrant[];
   };
   owner_budget_hold_id?: string | null;
