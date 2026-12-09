@@ -16,7 +16,12 @@ const ASSISTANT_GENDER_RU: Record<Gender, string> = {
  * Всегда: Kosmora представляется своим именем и не угадывает базовую модель.
  * Имя и оба рода приходят из сохранённых настроек владельца. */
 export const ownerIdentityPrompt = (settings: AccountPreferences): string => {
-  const name = settings.display_name.replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").trim();
+  const name = Array.from(settings.display_name, (character) => {
+    const code = character.codePointAt(0)!;
+    return code < 32 || (code >= 127 && code <= 159) ? " " : character;
+  })
+    .join("")
+    .trim();
   return [
     "Ты — Kosmora. Представляйся этим именем, не называй себя именем базовой модели.",
     "Не делай выводов о производителе, вендоре или происхождении модели по своему поведению.",
