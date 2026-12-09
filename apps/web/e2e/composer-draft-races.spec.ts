@@ -13,10 +13,7 @@ const key = "cosmora:composer-draft:new-chat";
 const raw = input.text;
 const latest = "Последнее изменение: 19 700 ₽; 00123; кроме доставки";
 
-async function expectedFollowUp(
-  request: import("@playwright/test").APIRequestContext,
-  id: string
-) {
+async function expectedFollowUp(request: import("@playwright/test").APIRequestContext, id: string) {
   const response = await request.get(`/api/v1/chats/${id}`);
   expect(response.ok()).toBe(true);
   const detail = (await response.json()) as {
