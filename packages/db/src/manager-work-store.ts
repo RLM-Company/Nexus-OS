@@ -3,6 +3,7 @@ import { ProjectSourceStore } from "./project-source-store.js";
 import { WorkSkillStore } from "./work-skill-store.js";
 import { WorkflowStore } from "./workflow-store.js";
 import { WorkDagStore } from "./work-dag-store.js";
+import { automationTransaction } from "./project-automation-store.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -200,15 +201,7 @@ export class ManagerWorkStore {
   }
 
   private transaction<T>(execute: () => T): T {
-    this.sqlite.exec("BEGIN IMMEDIATE");
-    try {
-      const result = execute();
-      this.sqlite.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.sqlite.exec("ROLLBACK");
-      throw error;
-    }
+    return automationTransaction(this.sqlite, execute);
   }
 
   // SQLite CAS also bounds the number of active work items in the same project.
@@ -243,6 +236,10 @@ export class ManagerWorkStore {
         latest.status !== "queued"
       )
         return null;
+      if (!this.organizationWorkAllowed(latest)) {
+        this.persist({ ...latest, status: "failed", error_code: "ORGANIZATION_DISPATCH_REVOKED" });
+        return null;
+      }
       return this.persist({ ...latest, status: "running" });
     });
   }
@@ -304,6 +301,13 @@ export class ManagerWorkStore {
     chatSnapshot?: WorkInputSnapshot
   ): ManagerWork | null {
     this.assertWritable(ownerId);
+    if (
+      request.client_request_id.startsWith("org-dispatch:") !==
+      Boolean(dagBinding?.organization_dispatch)
+    )
+      throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REQUIRED");
+    if (dagBinding?.organization_dispatch && (!dormant || !dagBinding.task_only || dagBinding.bound))
+      throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REQUIRED");
     const mode = this.dag.projectMode(projectId, ownerId);
     if (mode === "cancelled") throw new ManagerWorkConflict("PROJECT_CANCELLED");
     if (
@@ -558,6 +562,8 @@ export class ManagerWorkStore {
         latest.inflight_run_id
       )
         throw new ManagerWorkConflict("STALE_EXECUTION");
+      if (!this.organizationWorkAllowed(latest))
+        throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
       const chat = this.sqlite
         .prepare("SELECT id FROM chats WHERE project_id = ? AND kind = 'main'")
         .get(state.project_id) as { id: string } | undefined;
@@ -574,6 +580,57 @@ export class ManagerWorkStore {
       this.persist(next);
       return id;
     });
+  }
+
+  /** Recheck the durable assignment fence at every execution boundary. */
+  organizationWorkAllowed(work: ManagerWork): boolean {
+    const binding = work.dag_binding;
+    const graph = binding && this.dag.get(binding.graph_id, work.owner_id);
+    if (!binding?.organization_dispatch)
+      return !graph?.organization_stage && !work.request.client_request_id.startsWith("org-dispatch:");
+    const stage = graph?.organization_stage;
+    if (
+      !graph ||
+      !stage ||
+      !binding.bound ||
+      !binding.task_only ||
+      graph.project_id !== work.project_id ||
+      graph.archived_at ||
+      graph.mode !== "active" ||
+      this.dag.projectMode(work.project_id, work.owner_id) !== "active" ||
+      work.actor_id !== work.owner_id ||
+      !work.request.client_request_id.startsWith("org-dispatch:") ||
+      binding.attempt !== 1
+    )
+      return false;
+    const node = graph.nodes.find((n) => n.id === binding.node_id);
+    if (
+      !node ||
+      node.depends_on.length ||
+      node.attempts.length !== 1 ||
+      node.attempts[0]?.work_id !== work.id ||
+      node.status === "cancelled" ||
+      node.goal !== work.request.goal
+    )
+      return false;
+    return Boolean(
+      this.sqlite
+        .prepare(
+          `SELECT 1 FROM stars_organization_task_plans p
+           WHERE p.owner_id=? AND p.team_scope=? AND p.id=? AND p.version=?
+           AND p.organization_version=?
+           AND (SELECT MAX(s.version) FROM stars_org_snapshots s
+             WHERE s.owner_id=p.owner_id AND s.team_scope=p.team_scope)=?`
+        )
+        .get(
+          work.owner_id,
+          stage.team_scope,
+          stage.plan_id,
+          stage.plan_version,
+          stage.organization_version,
+          stage.organization_version
+        )
+    );
   }
 
   starsInputsAllowed(
@@ -612,6 +669,8 @@ export class ManagerWorkStore {
         !this.starsInputsAllowed(state.project_id, ownerId, state.dag_binding?.stars_input_grants)
       )
         throw new ManagerWorkConflict("STARS_MESSAGE_ACCESS_REVOKED");
+      if (!this.organizationWorkAllowed(state))
+        throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
       for (const file of files.files) {
         const previous = this.sqlite
           .prepare("SELECT content FROM manager_work_files WHERE execution_id = ? AND name = ?")
