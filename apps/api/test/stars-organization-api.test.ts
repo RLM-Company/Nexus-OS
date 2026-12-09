@@ -61,11 +61,11 @@ it("persists separate owner-scoped revisions without granting runtime or human a
     expect(store.version(saved.team_scope, "alice", 1)).toBeNull();
 
     const update = { expected_version: 1, configuration: { ...configuration, name: "Updated" } };
-    expect((await app.inject({ method: "PUT", url, payload: update })).json<StarsOrganization>().version).toBe(2);
+    const updated = await app.inject({ method: "PUT", url, payload: update });
+    expect(updated.json<StarsOrganization>().version).toBe(2);
     expect((await app.inject({ method: "PUT", url, payload: update })).statusCode).toBe(409);
-    expect((await app.inject(url + "?version=1")).json<StarsOrganization>().configuration.name).toBe(
-      configuration.name
-    );
+    const historical = await app.inject(url + "?version=1");
+    expect(historical.json<StarsOrganization>().configuration.name).toBe(configuration.name);
     expect((await app.inject(url)).json<StarsOrganization>().configuration.name).toBe("Updated");
     expect(
       (
