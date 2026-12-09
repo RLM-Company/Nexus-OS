@@ -9,6 +9,7 @@ import { galleryActionsAvailable } from "./gallery-actions";
 import styles from "./image-gallery.module.css";
 import { ImageStudioGalleryProjects } from "./image-studio-gallery-projects";
 import { ImageStudioCritic } from "./image-studio-critic";
+import { ImageStudioHandoff } from "./image-studio-handoff";
 
 const dateLabel = (value: string) =>
   new Date(value).toLocaleString("ru-RU", {
@@ -339,6 +340,7 @@ export function ImageGallery({
                 </button>
               )}
             </div>
+            <ImageStudioHandoff key={selected.id} job={selected} disabled={!actionsAvailable}/>
             <p className={styles.details}>
               {selected.asset.width && selected.asset.height
                 ? `${selected.asset.width} × ${selected.asset.height} · `

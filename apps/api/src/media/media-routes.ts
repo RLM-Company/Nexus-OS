@@ -11,6 +11,7 @@ import {
 import { MediaCapabilityError, type MediaAudioMime } from "@cosmora/model-gateway";
 import { VIDEO_ASSEMBLY_MAX_CLIPS } from "./video-assembly.js";
 import type { MediaService } from "./media-service.js";
+import { studioAssetHandoff } from "./image-studio-handoff.js";
 
 const bad = (
   reply: { code: (value: number) => { send: (value: unknown) => unknown } },
@@ -115,6 +116,10 @@ export function registerMediaRoutes(
   });
 
   app.get("/api/v1/media/image-studio/capabilities", () => service.imageStudioCapability());
+  app.get<{ Params: Id }>("/api/v1/media/image-studio/handoff/:id", { schema: { params } }, (request, reply) => {
+    try { return studioAssetHandoff(service, identityFor(request).owner_id, request.params.id).descriptor; }
+    catch (error) { return mapMediaRouteError(reply, error, "MEDIA_FAILURE"); }
+  });
 
   app.get("/api/v1/media/capabilities", () => ({
     capabilities: {

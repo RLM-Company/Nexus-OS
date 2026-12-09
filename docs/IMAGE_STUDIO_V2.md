@@ -107,3 +107,13 @@ creation. Batch thumbnails use responsive cards. Explicit batch consent is
 bound to the actual prompt/options/references/profile/mask; a changed input
 requires fresh confirmation. Leaving creation still stops future browser queue
 submission. This is functional navigation, not final visual design acceptance.
+
+## I14 — explicit handoff
+
+Presentation reference import copies the exact verified original from the
+owner's Studio job into the selected deck's reference library, with SHA-256
+pinning and existing reference limits. No implicit design/model call. The gallery
+also issues a verified metadata-only handoff card for manually attaching to
+Koswork/STARS as text. It is not a public URL or a visual model attachment;
+current Work material contracts are text-only. Native agent access to the
+image bytes and autonomous image generation remain gated future integration.

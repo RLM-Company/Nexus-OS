@@ -7,13 +7,16 @@ import {
   type PresentationStore
 } from "@cosmora/db";
 import { Type } from "typebox";
+import type { MediaService } from "./media/media-service.js";
+import { studioAssetAttachment } from "./media/image-studio-handoff.js";
 
 export function registerPresentationReferenceRoutes(
   app: FastifyInstance,
   decks: PresentationStore,
   manifests: PresentationManifestStore,
   refs: PresentationReferenceStore,
-  identityFor: (request: FastifyRequest) => IdentityContext
+  identityFor: (request: FastifyRequest) => IdentityContext,
+  media?: MediaService
 ): void {
   const url = "/api/v1/presentations/:id/references";
   const uuid = Type.String({ format: "uuid" });
@@ -85,6 +88,24 @@ export function registerPresentationReferenceRoutes(
           .code(201)
           .send(refs.put(identityFor(request).owner_id, request.params.id, request.body));
       } catch (cause) {
+        return error(reply, cause);
+      }
+    }
+  );
+  if (media) app.post<{ Params: { id: string }; Body: { job_id: string; sha256: string } }>(
+    `${url}/studio`,
+    { schema: { params, body: Type.Object({ job_id: uuid, sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }) }, { additionalProperties: false }) } },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      try {
+        const owner = identityFor(request).owner_id;
+        decks.get(owner, request.params.id);
+        const image = studioAssetAttachment(media, owner, request.body.job_id, request.body.sha256);
+        return reply.code(201).send(refs.put(owner, request.params.id, image));
+      } catch (cause) {
+        if (cause instanceof Error && cause.message === "MEDIA_SOURCE_NOT_FOUND") return error(reply, new PresentationError("NOT_FOUND"));
+        if (cause instanceof Error && cause.message === "IMAGE_SOURCE_CHANGED") return error(reply, new PresentationError("CONFLICT"));
+        if (cause instanceof Error && cause.message === "IMAGE_REFERENCES_INVALID") return error(reply, new PresentationError("LIMIT_EXCEEDED"));
         return error(reply, cause);
       }
     }
