@@ -152,7 +152,6 @@ export function PresentationReferences({
             {library.items.map((item) => (
               <label key={item.id}>
                 {/* Local authenticated binary endpoint, not an external image URL. */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={`${url}/${item.id}/image`} alt={item.name} loading="lazy" />
                 <span>{item.name}</span>
                 <input

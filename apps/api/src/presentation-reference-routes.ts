@@ -38,7 +38,8 @@ export function registerPresentationReferenceRoutes(
     return {
       items: refs.list(owner, id),
       selected: saved?.manifest.reference_ids ?? [],
-      approved: saved?.deck_version === deck.version ? (saved.manifest.reference_analysis ?? null) : null,
+      approved:
+        saved?.deck_version === deck.version ? (saved.manifest.reference_analysis ?? null) : null,
       mode: saved?.manifest.reference_mode ?? "automatic",
       version: saved?.version ?? 0,
       deck_version: deck.version
@@ -80,7 +81,9 @@ export function registerPresentationReferenceRoutes(
     (request, reply) => {
       reply.header("Cache-Control", "private, no-store");
       try {
-        return reply.code(201).send(refs.put(identityFor(request).owner_id, request.params.id, request.body));
+        return reply
+          .code(201)
+          .send(refs.put(identityFor(request).owner_id, request.params.id, request.body));
       } catch (cause) {
         return error(reply, cause);
       }
@@ -92,12 +95,13 @@ export function registerPresentationReferenceRoutes(
     (request, reply) => {
       reply.header("Cache-Control", "private, no-store");
       try {
-        const { reference, bytes } = refs.read(identityFor(request).owner_id, request.params.referenceId);
-        if (reference.presentation_id !== request.params.id) throw new PresentationError("NOT_FOUND");
-        return reply
-          .header("X-Content-Type-Options", "nosniff")
-          .type(reference.mime)
-          .send(bytes);
+        const { reference, bytes } = refs.read(
+          identityFor(request).owner_id,
+          request.params.referenceId
+        );
+        if (reference.presentation_id !== request.params.id)
+          throw new PresentationError("NOT_FOUND");
+        return reply.header("X-Content-Type-Options", "nosniff").type(reference.mime).send(bytes);
       } catch (cause) {
         return error(reply, cause);
       }

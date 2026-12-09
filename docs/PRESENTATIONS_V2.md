@@ -141,3 +141,15 @@ stays in GeneralChat; saved manually edited passports do not certify model autho
 The normal chat runtime remains in use, including its existing policy controls;
 a dedicated tool-free execution profile, durable UI recovery and live acceptance
 are not implemented here.
+
+## P04d — natural-language design revision
+
+The existing model proposal endpoint accepts an optional bounded revision request:
+current editable passport, numbering, ratio, quality and a user instruction.
+The exact revision input participates in the idempotent request fingerprint.
+The model returns a strictly validated complete revised design, not executable
+actions. UI displays changed fields and requires explicit apply followed by save.
+A change to the local input disables adoption of an obsolete result. Multiple
+iterations are possible through explicit new requests after applying a proposal.
+This is iterative prompt-based revision, not a persistent separate dialogue;
+no slide generation or automatic paid retry. Existing chat accounting remains.

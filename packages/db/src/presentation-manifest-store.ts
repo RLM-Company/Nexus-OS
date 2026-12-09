@@ -3,7 +3,10 @@ import { parsePresentationDesign, type PresentationDesign } from "./presentation
 import { PresentationError, PresentationStore } from "./presentation-store.js";
 import { PresentationRenderStore } from "./presentation-render-store.js";
 import { PresentationReferenceStore } from "./presentation-reference-store.js";
-import { parseApprovedReferenceAnalysis, type ApprovedReferenceAnalysis } from "./presentation-reference-analysis.js";
+import {
+  parseApprovedReferenceAnalysis,
+  type ApprovedReferenceAnalysis
+} from "./presentation-reference-analysis.js";
 
 export type PresentationManifest = {
   source_mode: "provided" | "generate";
@@ -43,9 +46,7 @@ const record = (value: unknown, keys: string[]): Record<string, unknown> => {
   return value as Record<string, unknown>;
 };
 const text = (value: unknown, max: number): string =>
-  typeof value === "string" && value.length <= max && !value.includes("\u0000")
-    ? value
-    : invalid();
+  typeof value === "string" && value.length <= max && !value.includes("\u0000") ? value : invalid();
 const choice = <T extends string>(value: unknown, options: readonly T[]): T =>
   options.find((option) => option === value) ?? invalid();
 const bool = (value: unknown): boolean => (typeof value === "boolean" ? value : invalid());
@@ -90,10 +91,7 @@ export function parsePresentationManifest(input: unknown): PresentationManifest 
     };
   });
   const referenceIds = value.reference_ids;
-  if (
-    referenceIds !== undefined &&
-    (!Array.isArray(referenceIds) || referenceIds.length > 12)
-  )
+  if (referenceIds !== undefined && (!Array.isArray(referenceIds) || referenceIds.length > 12))
     return invalid();
   const selected = (referenceIds as unknown[] | undefined)?.map(id);
   if (selected && new Set(selected).size !== selected.length) return invalid();
@@ -182,7 +180,9 @@ export class PresentationManifestStore {
     try {
       if (
         this.sql
-          .prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'")
+          .prepare(
+            "SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'"
+          )
           .get(owner)
       )
         throw new PresentationError("OWNER_DATA_FENCED");
@@ -216,14 +216,7 @@ export class PresentationManifestStore {
         .prepare(
           "INSERT INTO presentation_manifests(presentation_id,owner_id,version,deck_version,manifest_json,created_at) VALUES(?,?,?,?,?,?)"
         )
-        .run(
-          presentationId,
-          owner,
-          version,
-          deck.version,
-          JSON.stringify(manifest),
-          this.now()
-        );
+        .run(presentationId, owner, version, deck.version, JSON.stringify(manifest), this.now());
       this.sql
         .prepare(
           "DELETE FROM presentation_manifests WHERE presentation_id=? AND owner_id=? AND version<=?"
