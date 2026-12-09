@@ -24,6 +24,8 @@ import {
   type OrganizationTaskPlan,
   type OrganizationTaskPlanInput,
   type OrganizationInitiativeReport,
+  type StarsInitiativeSource,
+  type StarsInitiativeEvidence,
   type OrganizationMeeting,
   type OrganizationMeetingTurnReport,
   type StarsProactiveRule,
@@ -938,7 +940,14 @@ export class ManagerWorkStore {
         !policy.grants.some((g) =>
           g.capability_id === "agent.manage" && ["AUTONOMOUS", "FULL"].includes(g.mode)))
         return false;
-    } else if (initiative.automatic_policy_version !== undefined) return false;
+      if (automatic.dynamic_sources) {
+        try {
+          const evidence = this.organizationInitiativeEvidence(work.project_id, work.owner_id, stage.team_scope,
+            stage.organization_version, automatic.dynamic_sources);
+          if (JSON.stringify(evidence) !== JSON.stringify(initiative.dynamic_evidence)) return false;
+        } catch { return false; }
+      } else if (initiative.dynamic_evidence !== undefined) return false;
+    } else if (initiative.automatic_policy_version !== undefined || initiative.dynamic_evidence !== undefined) return false;
     return rule.organization_version === stage.organization_version &&
       rule.occurrence?.due_at === initiative.due_at &&
       stage.assignments.some((a) => a.node_id === node.id && a.assignment_id === rule.input.assignment_id);
@@ -1493,6 +1502,59 @@ export class ManagerWorkStore {
     return invalid();
   }
 
+  /** Resolve only owner-selected organization nodes in the exact project and
+   * roster. No project memory, arbitrary file paths, or control artifacts. */
+  organizationInitiativeEvidence(
+    project: string, owner: string, scope: string, orgVersion: number,
+    sources: StarsInitiativeSource[]
+  ): StarsInitiativeEvidence[] {
+    const invalid = (): never => { throw new ManagerWorkConflict("ORGANIZATION_INITIATIVE_SOURCE_INVALID"); };
+    if (!sources.length || sources.length > 4 ||
+      new Set(sources.map((s) => JSON.stringify([s.graph_id, s.node_id]))).size !== sources.length ||
+      this.dag.projectMode(project, owner) !== "active") return invalid();
+    const evidence = sources.map((source, i): StarsInitiativeEvidence => {
+      const graph = this.dag.get(source.graph_id, owner);
+      const stage = graph?.organization_stage;
+      const node = graph?.nodes.find((n) => n.id === source.node_id);
+      const assignment = stage?.assignments.find((a) => a.node_id === source.node_id);
+      if (!graph || !stage || !node || !assignment || graph.project_id !== project ||
+        graph.owner_id !== owner || graph.archived_at || graph.mode !== "active" ||
+        stage.team_scope !== scope || stage.organization_version !== orgVersion ||
+        source.artifact_names.length > 2 ||
+        new Set(source.artifact_names).size !== source.artifact_names.length ||
+        source.artifact_names.some((name) => !name.trim() || name.length > 160 ||
+          name.toLowerCase().startsWith("organization_") || name.includes("/") || name.includes("\\")))
+        return invalid();
+      const planRow = this.sqlite.prepare(
+        "SELECT state_json FROM stars_organization_task_plans WHERE owner_id=? AND team_scope=? AND id=? AND version=? AND organization_version=?"
+      ).get(owner, scope, stage.plan_id, stage.plan_version, orgVersion) as { state_json: string } | undefined;
+      if (!planRow) return invalid();
+      const plan = JSON.parse(planRow.state_json) as OrganizationTaskPlan;
+      if (plan.initiative_origin || plan.meeting_turn_origin || plan.reports.length) return invalid();
+      const attempt = node.attempts.at(-1);
+      const work = attempt ? this.get(attempt.work_id, owner) : null;
+      if (attempt && (!work || work.project_id !== project || !work.dag_binding?.organization_dispatch ||
+        !work.dag_binding.bound || work.dag_binding.graph_id !== graph.id ||
+        work.dag_binding.node_id !== node.id || work.dag_binding.attempt !== attempt.number)) return invalid();
+      const reviewed = this.organizationSourceCompleted(graph, node.id);
+      if (work?.status === "completed" && !reviewed && source.artifact_names.length) return invalid();
+      const artifacts = reviewed && work ? source.artifact_names.map((name) => {
+        const matches = this.runtime.artifacts(project, owner, work.id).filter((a) => a.published && a.name === name);
+        if (matches.length !== 1) return invalid();
+        const file = this.runtime.verifiedArtifact(project, owner, matches[0]!.id);
+        if (!file || file.metadata.work_id !== work.id || file.metadata.name !== name ||
+          file.metadata.sha256 !== matches[0]!.sha256 || Buffer.byteLength(file.content, "utf8") > 8000)
+          return invalid();
+        return { id: file.metadata.id, name, sha256: file.metadata.sha256, content: file.content };
+      }) : [];
+      return { source_id: "source-" + (i + 1), graph_id: graph.id, graph_version: graph.version,
+        node_id: node.id, assignment_id: assignment.assignment_id, title: node.title, node_status: node.status,
+        work_id: work?.id ?? null, work_status: work?.status ?? null, reviewed, artifacts };
+    });
+    if (Buffer.byteLength(JSON.stringify(evidence), "utf8") > 16000) return invalid();
+    return evidence;
+  }
+
   validateOrganizationInitiative(work: ManagerWork, files: ManagerWorkFiles): OrganizationInitiativeReport | null {
     if (!work.dag_binding?.organization_dispatch) return null;
     const grant = work.dag_binding.organization_initiative;
@@ -1506,15 +1568,21 @@ export class ManagerWorkStore {
     let value: unknown;
     try { value = JSON.parse(file.content); } catch { return invalid(); }
     if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
-    const { decision, summary, proposed_tasks } = value as Record<string, unknown>;
-    if (Object.keys(value).length !== 3 ||
+    const { decision, summary, proposed_tasks, evidence_refs } = value as Record<string, unknown>;
+    const dynamic = grant.dynamic_evidence;
+    if (dynamic && (!Array.isArray(evidence_refs) || evidence_refs.length > dynamic.length ||
+      new Set(evidence_refs).size !== evidence_refs.length ||
+      evidence_refs.some((id: unknown) => typeof id !== "string" || !dynamic.some((s) => s.source_id === id)) ||
+      (decision === "PROPOSE" && !evidence_refs.length))) return invalid();
+    if (Object.keys(value).length !== (dynamic ? 4 : 3) || (!dynamic && evidence_refs !== undefined) ||
       (decision !== "NO_ACTION" && decision !== "PROPOSE" && decision !== "INSUFFICIENT_CONTEXT") ||
       typeof summary !== "string" || !summary.trim() || summary.length > 2000 ||
       !Array.isArray(proposed_tasks) || proposed_tasks.length > 4 ||
       (decision === "PROPOSE" ? proposed_tasks.length === 0 : proposed_tasks.length !== 0) ||
       proposed_tasks.some((t: unknown) => typeof t !== "string" || !t.trim() || t.length > 1000))
       return invalid();
-    return { decision, summary, proposed_tasks: proposed_tasks as string[] };
+    return { decision, summary, proposed_tasks: proposed_tasks as string[],
+      ...(dynamic ? { evidence_refs: evidence_refs as string[] } : {}) };
   }
 
   validateOrganizationTaskCreation(
