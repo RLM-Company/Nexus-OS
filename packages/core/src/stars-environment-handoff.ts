@@ -107,7 +107,11 @@ export function verifyEnvironmentHandoff(input: {
   if (activeSameTask.length !== 1 || activeSameTask[0]?.lease_id !== source.lease_id)
     throw new StarsHandoffConflict("DOUBLE_LEASE");
   if (handoff.permission_check !== "granted") throw new StarsHandoffConflict("PERMISSION_DENIED");
-  if (handoff.external_effects.some((effect) => effect.status !== "verified_done" && effect.status !== "verified_not_done"))
+  if (
+    handoff.external_effects.some(
+      (effect) => effect.status !== "verified_done" && effect.status !== "verified_not_done"
+    )
+  )
     throw new StarsHandoffConflict("UNKNOWN_EXTERNAL_EFFECT");
   validateReadyFiles(handoff.ready_files);
   return {
