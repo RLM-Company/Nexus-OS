@@ -244,8 +244,12 @@ it("stages an owner-confirmed organization plan without dispatch or generic Work
       dag: f.dag,
       identityFor: () => identity
     });
-    const url = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) +
-      "/task-plans/" + plan.id + "/stage";
+    const url =
+      "/api/v1/stars/organizations/" +
+      encodeURIComponent(org.team_scope) +
+      "/task-plans/" +
+      plan.id +
+      "/stage";
     const payload = {
       project_id: f.project.id,
       expected_organization_version: org.version,
@@ -268,27 +272,34 @@ it("stages an owner-confirmed organization plan without dispatch or generic Work
       participant_id: "p",
       effective_autonomy_ceiling: "A2"
     });
-    expect(graph.nodes.every((node) => node.status === "blocked" && !node.attempts.length))
-      .toBe(true);
-    expect(() => f.dag.control(graph.id, owner, {
-      version: graph.version,
-      action: "run_plan",
-      acknowledge_cost: true
-    })).toThrow("ORGANIZATION_STAGE_LOCKED");
-    expect(() => f.dag.control(graph.id, owner, {
-      version: graph.version,
-      action: "run",
-      node_id: "brief"
-    })).toThrow("ORGANIZATION_STAGE_LOCKED");
-    expect(() => f.dag.edit(graph.id, owner, graph.version, nodes))
-      .toThrow("ORGANIZATION_STAGE_LOCKED");
-    expect(() => f.dag.package(graph.id, owner, f.project.id))
-      .toThrow("ORGANIZATION_STAGE_LOCKED");
-    expect(() => f.dag.create(f.project.id, owner, owner, {
-      client_request_id: graph.client_request_id,
-      title: graph.title,
-      nodes
-    })).toThrow("ORGANIZATION_STAGE_LOCKED");
+    expect(graph.nodes.every((node) => node.status === "blocked" && !node.attempts.length)).toBe(
+      true
+    );
+    expect(() =>
+      f.dag.control(graph.id, owner, {
+        version: graph.version,
+        action: "run_plan",
+        acknowledge_cost: true
+      })
+    ).toThrow("ORGANIZATION_STAGE_LOCKED");
+    expect(() =>
+      f.dag.control(graph.id, owner, {
+        version: graph.version,
+        action: "run",
+        node_id: "brief"
+      })
+    ).toThrow("ORGANIZATION_STAGE_LOCKED");
+    expect(() => f.dag.edit(graph.id, owner, graph.version, nodes)).toThrow(
+      "ORGANIZATION_STAGE_LOCKED"
+    );
+    expect(() => f.dag.package(graph.id, owner, f.project.id)).toThrow("ORGANIZATION_STAGE_LOCKED");
+    expect(() =>
+      f.dag.create(f.project.id, owner, owner, {
+        client_request_id: graph.client_request_id,
+        title: graph.title,
+        nodes
+      })
+    ).toThrow("ORGANIZATION_STAGE_LOCKED");
     f.dag.advance();
     expect(f.calls).toHaveLength(0);
     expect(f.store.list(f.project.id, owner)).toHaveLength(0);
@@ -325,32 +336,38 @@ it.each(["complete", "revoke before claim", "revoke during model"] as const)(
       name: "Team",
       autonomy: "A2",
       departments: [{ id: "d", name: "Development", parent_id: null, autonomy: "A2" }],
-      participants: [{
-        id: "p",
-        name: "Researcher",
-        kind: "agent",
-        autonomy: "A2",
-        agent_profile: {
-          function: "Research",
-          behavior: "Check facts",
-          instructions: "Use the supplied task only",
-          lifetime: "permanent"
+      participants: [
+        {
+          id: "p",
+          name: "Researcher",
+          kind: "agent",
+          autonomy: "A2",
+          agent_profile: {
+            function: "Research",
+            behavior: "Check facts",
+            instructions: "Use the supplied task only",
+            lifetime: "permanent"
+          }
         }
-      }],
-      assignments: [{
-        id: "a",
-        participant_id: "p",
-        department_id: "d",
-        manager_assignment_id: null,
-        role: "executor",
-        title: "Researcher",
-        autonomy: "A2",
-        instructions: "Cite evidence"
-      }]
+      ],
+      assignments: [
+        {
+          id: "a",
+          participant_id: "p",
+          department_id: "d",
+          manager_assignment_id: null,
+          role: "executor",
+          title: "Researcher",
+          autonomy: "A2",
+          instructions: "Cite evidence"
+        }
+      ]
     };
     const org = orgStore.createOrganization(owner, owner, "dispatch", configuration);
     const plan = orgStore.createOrganizationTaskPlan(
-      org.team_scope, owner, owner,
+      org.team_scope,
+      owner,
+      owner,
       {
         client_request_id: "dispatch-plan",
         expected_version: org.version,
@@ -378,8 +395,12 @@ it.each(["complete", "revoke before claim", "revoke during model"] as const)(
         dag: f.dag,
         identityFor: () => identity
       });
-      const url = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) +
-        "/task-plans/" + plan.id + "/dispatch";
+      const url =
+        "/api/v1/stars/organizations/" +
+        encodeURIComponent(org.team_scope) +
+        "/task-plans/" +
+        plan.id +
+        "/dispatch";
       const payload = {
         project_id: f.project.id,
         graph_id: graph.id,
@@ -417,8 +438,9 @@ it.each(["complete", "revoke before claim", "revoke during model"] as const)(
       if (scenario === "complete") {
         expect(work.status).toBe("completed");
         expect(f.calls).toHaveLength(3);
-        expect(f.calls.find((call) => call.task_type === "manager_work_draft")?.agent_id)
-          .toMatch(/^cosmora-org-/);
+        expect(f.calls.find((call) => call.task_type === "manager_work_draft")?.agent_id).toMatch(
+          /^cosmora-org-/
+        );
         expect(JSON.stringify(f.calls)).toContain("Cite evidence");
         expect(f.dag.get(graph.id, owner)?.nodes[0]?.status).toBe("completed");
       } else {
