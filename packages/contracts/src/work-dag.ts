@@ -100,7 +100,16 @@ export interface WorkDagAttempt {
   source_artifact_ids: string[];
   repair?: { rejected_attempt: number; reason: string };
 }
+export type OrganizationReplyWait = {
+  request_sequence: number;
+  source_node_id: string;
+  status: "waiting" | "paused" | "dispatched" | "failed" | "cancelled";
+  expires_at: string;
+  reply_sequence?: number;
+  reason?: string;
+};
 export interface WorkDagNode extends WorkDagNodeInput {
+  organization_wait?: OrganizationReplyWait;
   stars_input_grants?: StarsInputGrant[];
   status: WorkDagStatus;
   blocked_reason: string | null;
