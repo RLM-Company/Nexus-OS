@@ -323,7 +323,12 @@ export function PresentationDesign({
             version={draft.version}
             deckVersion={draft.deck_version}
             brief={draft.design}
-            current={{ passport: draft.passport, numbering: draft.numbering, aspect_ratio: draft.aspect_ratio, quality: draft.quality }}
+            current={{
+              passport: draft.passport,
+              numbering: draft.numbering,
+              aspect_ratio: draft.aspect_ratio,
+              quality: draft.quality
+            }}
             disabled={disabled || busy}
             onApply={editPassport}
             onRevise={edit}

@@ -23,7 +23,12 @@ export type PresentationManifest = {
   preserve_text: boolean;
   numbering: boolean;
   plan?: PlannedSlide[];
-  slides: { slide_id: string; direction: string; render_id: string | null; review?: RenderReview }[];
+  slides: {
+    slide_id: string;
+    direction: string;
+    render_id: string | null;
+    review?: RenderReview;
+  }[];
 };
 export type PresentationManifestRevision = {
   presentation_id: string;
@@ -84,14 +89,23 @@ export function parsePresentationManifest(input: unknown): PresentationManifest 
     return invalid();
   const ids = new Set<string>();
   const slides = value.slides.map((raw: unknown) => {
-    const slide = record(raw, ["slide_id", "direction", "render_id", ...(raw && typeof raw === "object" && Object.hasOwn(raw, "review") ? ["review"] : [])]);
+    const slide = record(raw, [
+      "slide_id",
+      "direction",
+      "render_id",
+      ...(raw && typeof raw === "object" && Object.hasOwn(raw, "review") ? ["review"] : [])
+    ]);
     const slideId = id(slide.slide_id);
     if (ids.has(slideId)) return invalid();
     ids.add(slideId);
     let review: RenderReview | undefined;
     if (slide.review !== undefined) {
       if (slide.render_id === null) return invalid();
-      try { review = parseRenderReview(slide.review); } catch { return invalid(); }
+      try {
+        review = parseRenderReview(slide.review);
+      } catch {
+        return invalid();
+      }
     }
     return {
       ...(review ? { review } : {}),
