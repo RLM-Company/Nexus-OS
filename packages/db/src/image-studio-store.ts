@@ -345,7 +345,8 @@ export class ImageStudioStore {
       throw new ImageStudioError("INVALID_STUDIO_INPUT");
     return this.transaction(owner, () => {
       const rows = this.collections(owner);
-      if (jobIds.some((job: unknown) => typeof job !== "string" || !verify(job))) throw new ImageStudioError("NOT_FOUND");
+      if (jobIds.some((job: unknown) => typeof job !== "string" || !verify(job)))
+        throw new ImageStudioError("NOT_FOUND");
       const now = new Date().toISOString();
       const collectionId = id ?? randomUUID();
       if (id) {

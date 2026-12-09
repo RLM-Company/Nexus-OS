@@ -272,12 +272,13 @@ it("versions text-only stories, restores the accepted scene and includes it in t
   expect(reopened.storyboard("alice").scenes).toEqual([]);
 });
 
-
 it("admits only bounded explicit parallel Studio requests and preserves idempotent accounting", async () => {
   let dispatches = 0;
   let reserves = 0;
   let release: (() => void) | undefined;
-  const gate = new Promise<void>(resolve => { release = resolve; });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const providerFetch: typeof fetch = async () => {
     dispatches++;
     await gate;
@@ -289,16 +290,27 @@ it("admits only bounded explicit parallel Studio requests and preserves idempote
     imageStudioConcurrency: 2,
     adapter: new OpenAIMediaAdapter("unit-fixture", providerFetch),
     ownerBudget: {
-      reserve: () => { reserves++; return Promise.resolve(); },
+      reserve: () => {
+        reserves++;
+        return Promise.resolve();
+      },
       reconcile: () => Promise.resolve(),
       uncertain: () => Promise.resolve()
     }
   });
   const owner = appFor("alice", service);
-  const post = (key: string, parallel = true, explicit = true) => owner.inject({
-    method: "POST", url: prefix + "/images", headers: consent,
-    payload: { prompt: "Parallel fixture", client_request_id: key, studio_parallel: parallel, explicit_paid_consent: explicit }
-  });
+  const post = (key: string, parallel = true, explicit = true) =>
+    owner.inject({
+      method: "POST",
+      url: prefix + "/images",
+      headers: consent,
+      payload: {
+        prompt: "Parallel fixture",
+        client_request_id: key,
+        studio_parallel: parallel,
+        explicit_paid_consent: explicit
+      }
+    });
   try {
     expect((await post("without-consent", true, false)).statusCode).toBeGreaterThanOrEqual(400);
     const first = await post("studio-parallel-1");
@@ -314,5 +326,8 @@ it("admits only bounded explicit parallel Studio requests and preserves idempote
     release?.();
     expect((await settled(owner, first.json<MediaJob>().id)).status).toBe("done");
     expect((await settled(owner, second.json<MediaJob>().id)).status).toBe("done");
-  } finally { release?.(); service.stop(); }
+  } finally {
+    release?.();
+    service.stop();
+  }
 });

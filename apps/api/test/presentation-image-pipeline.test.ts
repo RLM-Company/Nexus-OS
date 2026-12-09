@@ -130,9 +130,16 @@ it("connects plan, metered image candidates, critic, reviewed selection and expo
       timeout: 5000
     });
     expect(dispatches).toBe(1);
-    const source = { source_id: jobId, sha256: media.get(jobId, "alice")!.asset!.sha256!, reviewed: true };
+    const source = {
+      source_id: jobId,
+      sha256: media.get(jobId, "alice")!.asset!.sha256!,
+      reviewed: true
+    };
     expect((await request(`${root}/references/from-studio`, source, "bob")).statusCode).toBe(404);
-    expect((await request(`${root}/references/from-studio`, { ...source, sha256: "0".repeat(64) })).statusCode).toBe(409);
+    expect(
+      (await request(`${root}/references/from-studio`, { ...source, sha256: "0".repeat(64) }))
+        .statusCode
+    ).toBe(409);
     expect((await request(`${root}/references/from-studio`, source)).statusCode).toBe(201);
     expect(dispatches).toBe(1);
     const selection = {
