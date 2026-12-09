@@ -33,7 +33,9 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="ru" data-design="orbit" data-scroll-behavior="smooth">
-      <body><AdaptiveUIProvider>{children}</AdaptiveUIProvider></body>
+      <body>
+        <AdaptiveUIProvider>{children}</AdaptiveUIProvider>
+      </body>
     </html>
   );
 }
