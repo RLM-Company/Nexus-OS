@@ -23,6 +23,7 @@ import {
 import {
   organizationAssignments,
   organizationDelegationCandidates,
+  organizationCreationCandidates,
   organizationReassignmentCandidates,
   organizationTaskPlanView,
   projectDagStatuses,
@@ -33,7 +34,8 @@ import {
   WorkDagConflict,
   ManagerWorkConflict,
   StarsOrganizationStoreError,
-  type ManagerWorkStore
+  type ManagerWorkStore,
+  type StarsOrgStore
 } from "@cosmora/db";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { buildWorkResultsArchive } from "./work-results-archive.js";
@@ -180,7 +182,8 @@ export class WorkDagCoordinator {
     delegatedBy?: { work_id: string; artifact_sha256: string; policy_version?: number },
     parallelPolicyVersion?: number,
     quality?: OrganizationQualityGrant,
-    revision?: OrganizationQualityRevision
+    revision?: OrganizationQualityRevision,
+    creation?: { assignment_ids: string[] }
   ) {
     this.works.assertWritable(owner);
     const graph = this.works.dag.get(graphId, owner);
@@ -295,6 +298,30 @@ export class WorkDagCoordinator {
     } else if (node.organization_wait) {
       throw new WorkDagConflict("ORGANIZATION_REPLY_WAIT_RESERVED");
     }
+    const creationIds = creation?.assignment_ids ?? [];
+    const creationCandidates = creation
+      ? organizationCreationCandidates(org, graph, nodeId).filter((a) =>
+          creationIds.includes(a.assignment_id)
+        )
+      : [];
+    if (
+      creation &&
+      (!creationIds.length ||
+        creationIds.length > 8 ||
+        new Set(creationIds).size !== creationIds.length ||
+        creationCandidates.length !== creationIds.length ||
+        management ||
+        delegatedBy ||
+        quality ||
+        revision ||
+        batch ||
+        replySequence !== undefined ||
+        communication.inbox_sequences.length ||
+        communication.recipient_assignment_ids.length ||
+        plan.manager_origin)
+    )
+      throw new WorkDagConflict("ORGANIZATION_TASK_CREATION_INVALID");
+    const creationGrant = creation ? { assignment_ids: [...creationIds].sort() } : undefined;
     const candidateIds = management?.target_node_ids ?? [];
     const candidates = organizationDelegationCandidates(org, graph, nodeId).filter((candidate) =>
       candidateIds.includes(candidate.node_id)
@@ -366,6 +393,11 @@ export class WorkDagCoordinator {
         throw new WorkDagConflict("ORGANIZATION_REVISION_CONFLICT");
       if (JSON.stringify(prior.dag_binding.organization_quality) !== JSON.stringify(quality))
         throw new WorkDagConflict("ORGANIZATION_QUALITY_CONFLICT");
+      if (
+        JSON.stringify(prior.dag_binding.organization_task_creation) !==
+        JSON.stringify(creationGrant)
+      )
+        throw new WorkDagConflict("ORGANIZATION_TASK_CREATION_CONFLICT");
       if (JSON.stringify(priorGrant) !== JSON.stringify(grant))
         throw new WorkDagConflict("ORGANIZATION_COMMUNICATION_CONFLICT");
       if (
@@ -417,6 +449,7 @@ export class WorkDagCoordinator {
         ...(quality ? { organization_quality: quality } : {}),
         ...(revision ? { organization_quality_revision: revision } : {}),
         ...(managementGrant ? { organization_management: managementGrant } : {}),
+        ...(creationGrant ? { organization_task_creation: creationGrant } : {}),
         ...(delegatedBy ? { organization_delegated_by: delegatedBy } : {})
       }
     );
@@ -430,6 +463,7 @@ export class WorkDagCoordinator {
           profile: participant.agent_profile ?? null,
           position_instructions: position.instructions ?? "",
           ...(managementGrant ? { delegation_candidates: candidates } : {}),
+          ...(creationGrant ? { creation_candidates: creationCandidates } : {}),
           ...(delegatedBy ? { delegation_source: delegatedBy } : {}),
           ...(parallelBinding ? { verified_dependency_evidence: dependencyEvidence } : {}),
           ...(quality
@@ -500,6 +534,75 @@ export class WorkDagCoordinator {
     if (!this.works.organizationWorkAllowed(bound))
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
     return this.manager.control(bound.id, owner, bound.version, "resume")!;
+  }
+
+  applyOrganizationTaskCreation(
+    project: string,
+    owner: string,
+    graphId: string,
+    graphVersion: number,
+    managerWorkId: string,
+    artifactSha256: string,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization,
+    orgStore: StarsOrgStore
+  ) {
+    this.works.assertWritable(owner);
+    const graph = this.works.dag.get(graphId, owner);
+    const stage = graph?.organization_stage;
+    const work = this.works.get(managerWorkId, owner);
+    const binding = work?.dag_binding;
+    if (
+      !graph ||
+      !stage ||
+      graph.project_id !== project ||
+      stage.plan_id !== plan.id ||
+      stage.team_scope !== org.team_scope ||
+      stage.organization_version !== org.version ||
+      stage.plan_version !== plan.version ||
+      plan.reports.length ||
+      plan.manager_origin ||
+      graph.archived_at ||
+      graph.mode !== "active" ||
+      this.works.dag.projectMode(project, owner) !== "active" ||
+      this.manager.schedulingBlock(project, owner) ||
+      !work ||
+      !binding?.organization_task_creation ||
+      binding.graph_id !== graph.id ||
+      !this.works.organizationSourceCompleted(graph, binding.node_id) ||
+      graph.nodes.find((n) => n.id === binding.node_id)?.attempts[0]?.work_id !== work.id
+    )
+      throw new WorkDagConflict("ORGANIZATION_TASK_CREATION_INVALID");
+    if (graph.version !== graphVersion) throw new WorkDagConflict("STALE_DAG");
+    const meta = this.works.runtime
+      .artifacts(project, owner, work.id)
+      .find((a) => a.name === "organization_new_tasks.json" && a.published);
+    const file = meta && this.works.runtime.verifiedArtifact(project, owner, meta.id);
+    if (!file || file.metadata.work_id !== work.id || file.metadata.sha256 !== artifactSha256)
+      throw new WorkDagConflict("ORGANIZATION_TASK_CREATION_ARTIFACT_MISMATCH");
+    const proposed = this.works.validateOrganizationTaskCreation(work, {
+      files: [{ name: file.metadata.name, content: file.content }]
+    });
+    const allowed = new Set(
+      organizationCreationCandidates(org, graph, binding.node_id).map((a) => a.assignment_id)
+    );
+    if (!proposed || proposed.nodes.some((n) => !allowed.has(n.assignment_id)))
+      throw new WorkDagConflict("ORGANIZATION_TASK_CREATION_INVALID");
+    const input = {
+      ...proposed,
+      expected_version: org.version,
+      client_request_id: "manager-plan-" + createHash("sha256").update(work.id).digest("hex")
+    };
+    const child = orgStore.createOrganizationTaskPlan(
+      org.team_scope,
+      owner,
+      owner,
+      input,
+      validateOrganizationTaskPlan,
+      { plan_id: plan.id, graph_id: graph.id, work_id: work.id, artifact_sha256: artifactSha256 }
+    );
+    const staged = this.stageOrganizationPlan(project, owner, owner, child, org);
+    return { plan_id: child.id, graph_id: staged.id, execution_enabled: false as const };
   }
 
   reviewOrganizationResult(

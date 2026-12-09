@@ -365,6 +365,7 @@ export interface ManagerWork {
     organization_reassignment?: OrganizationReassignment;
     organization_communication?: OrganizationCommunicationGrant;
     organization_management?: { target_node_ids: string[] };
+    organization_task_creation?: { assignment_ids: string[] };
     organization_delegated_by?: {
       work_id: string;
       artifact_sha256: string;
