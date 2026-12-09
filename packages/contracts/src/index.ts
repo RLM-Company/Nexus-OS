@@ -86,3 +86,5 @@ export * from "./business-scenarios.js";
 export * from "./research-claim-kind.js";
 
 export * from "./stars-organization.js";
+
+export * from "./stars-management.js";

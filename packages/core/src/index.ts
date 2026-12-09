@@ -60,3 +60,5 @@ export * from "./business-scenarios.js";
 export { formaModelingInstruction } from "./forma-modeling.js";
 
 export * from "./stars-organization.js";
+
+export * from "./stars-management.js";
