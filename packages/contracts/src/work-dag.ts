@@ -1,7 +1,12 @@
 import { Type, type Static } from "typebox";
 import type { AutonomyLevel } from "./policy.js";
 import type { WorkArtifactVersion } from "./work-runtime.js";
-import type { ManagerWork, StarsInputGrant, OrganizationReassignment, OrganizationQualityGrant } from "./manager-work.js";
+import type {
+  ManagerWork,
+  StarsInputGrant,
+  OrganizationReassignment,
+  OrganizationQualityGrant
+} from "./manager-work.js";
 import { isWorkDeadline, isWorkPriority } from "@cosmora/contracts/work-schedule";
 export const WorkDagNodeInputSchema = Type.Object(
   {
