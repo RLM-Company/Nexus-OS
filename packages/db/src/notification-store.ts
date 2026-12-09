@@ -182,10 +182,16 @@ export class NotificationStore {
           row.state === "reminded"
             ? (row.manual_parent_id ? "Внеплановое напоминание: " : "") + row.text.slice(0, 180)
             : row.status === "succeeded"
-              ? (row.manual_parent_id ? "Внеплановая задача выполнена" : "Запланированная задача выполнена")
+              ? row.manual_parent_id
+                ? "Внеплановая задача выполнена"
+                : "Запланированная задача выполнена"
               : row.status === "cancelled"
-                ? (row.manual_parent_id ? "Внеплановая задача отменена" : "Запланированная задача отменена")
-                : (row.manual_parent_id ? "Внеплановая задача завершилась с ошибкой" : "Запланированная задача завершилась с ошибкой"),
+                ? row.manual_parent_id
+                  ? "Внеплановая задача отменена"
+                  : "Запланированная задача отменена"
+                : row.manual_parent_id
+                  ? "Внеплановая задача завершилась с ошибкой"
+                  : "Запланированная задача завершилась с ошибкой",
         href: row.chat_id
           ? `/?chat=${encodeURIComponent(row.chat_id)}`
           : "/personal-settings#scheduled-dispatches",

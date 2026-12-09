@@ -71,8 +71,13 @@ export default function NotificationsPage() {
       prefsRef.current.in_app_enabled &&
       !isQuietTime(prefsRef.current, new Date())
     ) {
-      for (const item of prioritizeNotifications(next.items.filter((item) => !item.read && !old.has(item.id))).slice(0, 3))
-        new Notification("Kosmora", { body: item.source === "task" ? "Есть новое событие запланированной задачи" : item.title, tag: item.id });
+      for (const item of prioritizeNotifications(
+        next.items.filter((item) => !item.read && !old.has(item.id))
+      ).slice(0, 3))
+        new Notification("Kosmora", {
+          body: item.source === "task" ? "Есть новое событие запланированной задачи" : item.title,
+          tag: item.id
+        });
     }
     seen.current = new Set(next.items.map((item) => item.id));
     setFeed(next);
@@ -188,7 +193,14 @@ export default function NotificationsPage() {
         <section className={styles.feed} aria-label="Лента событий">
           <div className={styles.sectionHead}>
             <h2>Лента</h2>
-            <label><input type="checkbox" checked={actionOnly} onChange={(event) => setActionOnly(event.target.checked)} /> Требуют внимания</label>
+            <label>
+              <input
+                type="checkbox"
+                checked={actionOnly}
+                onChange={(event) => setActionOnly(event.target.checked)}
+              />{" "}
+              Требуют внимания
+            </label>
             <button
               type="button"
               onClick={() =>
@@ -211,28 +223,30 @@ export default function NotificationsPage() {
             </p>
           ) : (
             <ol>
-              {prioritizeNotifications(feed.items).filter((item) => !actionOnly || item.priority === "action_required").map((item) => (
-                <li key={item.id} className={item.read ? styles.read : styles.unread}>
-                  <button type="button" onClick={() => void open(item)}>
-                    <span className={styles.dot} aria-hidden="true" />
-                    <span className={styles.itemText}>
-                      <small>
-                        {item.source === "work"
-                          ? "WORK"
-                          : item.source === "task"
-                            ? "ЗАДАЧА"
-                            : "ИССЛЕДОВАНИЕ"}
-                      </small>
-                      <strong>{item.title}</strong>
-                      {item.priority === "action_required" && <small>Требует внимания</small>}
-                      <time dateTime={item.occurred_at}>
-                        {new Date(item.occurred_at).toLocaleString("ru-RU")}
-                      </time>
-                    </span>
-                    <span aria-hidden="true">↗</span>
-                  </button>
-                </li>
-              ))}
+              {prioritizeNotifications(feed.items)
+                .filter((item) => !actionOnly || item.priority === "action_required")
+                .map((item) => (
+                  <li key={item.id} className={item.read ? styles.read : styles.unread}>
+                    <button type="button" onClick={() => void open(item)}>
+                      <span className={styles.dot} aria-hidden="true" />
+                      <span className={styles.itemText}>
+                        <small>
+                          {item.source === "work"
+                            ? "WORK"
+                            : item.source === "task"
+                              ? "ЗАДАЧА"
+                              : "ИССЛЕДОВАНИЕ"}
+                        </small>
+                        <strong>{item.title}</strong>
+                        {item.priority === "action_required" && <small>Требует внимания</small>}
+                        <time dateTime={item.occurred_at}>
+                          {new Date(item.occurred_at).toLocaleString("ru-RU")}
+                        </time>
+                      </span>
+                      <span aria-hidden="true">↗</span>
+                    </button>
+                  </li>
+                ))}
             </ol>
           )}
         </section>

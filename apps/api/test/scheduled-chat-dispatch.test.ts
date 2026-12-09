@@ -119,7 +119,9 @@ describe("explicit run now", () => {
       expect(store.queueRunNow(source.id, "owner", "request").id).toBe(child.id);
       expect(store.occurrences("owner")).toHaveLength(1);
       const notices = new NotificationStore(db.sqlite);
-      expect(notices.list("owner").items).toContainEqual(expect.objectContaining({ title: "Внеплановое напоминание: Check", priority: "normal" }));
+      expect(notices.list("owner").items).toContainEqual(
+        expect.objectContaining({ title: "Внеплановое напоминание: Check", priority: "normal" })
+      );
       expect(notices.list("foreign").items).toEqual([]);
       expect(chats.listChats("owner")).toEqual([]);
       store.cancel(source.id, "owner");

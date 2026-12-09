@@ -9,7 +9,10 @@ it("promotes only unread actionable notices without mutating the feed or duplica
     { id: "legacy", read: false }
   ];
   expect(prioritizeNotifications(items).map((item) => item.id)).toEqual([
-    "blocked", "new", "old-read", "legacy"
+    "blocked",
+    "new",
+    "old-read",
+    "legacy"
   ]);
   expect(items[0]!.id).toBe("new");
 });
