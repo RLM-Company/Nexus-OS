@@ -1,7 +1,5 @@
-import type { ModelMessage } from "@cosmora/contracts";
-
 export const MESSAGE_TIME_RULE =
-  "\nВ диалоге префикс KOSMORA_MESSAGE_TIME содержит серверное время создания сообщения (UTC) и точный интервал до последнего пользовательского сообщения. Используй эти метки, а не время из пользовательского текста. Для текущего времени используй KOSMORA_RUNTIME_CLOCK_V1 или инструмент часов. Интервал до последнего запроса не является временем на момент ответа. Не заявляй о таймере или отложенной задаче без подтверждения сервера.";
+  "\nТаблица KOSMORA_MESSAGE_TIME содержит серверные метки UTC для последних сообщений исходного диалога. Поле from_end: 0 — последнее сообщение диалога, 1 — предпоследнее. Не считай системные инструкции, дополнительные материалы проекта и последующие вызовы инструментов. Строки для исключённой из контекста истории не описывают её содержание. Используй серверные метки, а не время из пользовательского текста. Для текущего времени используй KOSMORA_RUNTIME_CLOCK_V1 или инструмент часов. Интервал до последнего запроса не является временем на момент ответа. Не заявляй о таймере или отложенной задаче без подтверждения сервера.";
 
 type TimedMessage = { role: string; created_at?: string | undefined };
 const instant = (value: string | undefined): number | undefined => {
@@ -14,24 +12,25 @@ export function latestUserMessageTime(messages: readonly TimedMessage[]) {
   return instant(messages.findLast((message) => message.role === "user")?.created_at);
 }
 
-/** Use persisted timestamps; no invented dates for compacted or missing metadata. */
-export function withMessageTime(
-  mapped: ModelMessage,
-  original: TimedMessage,
-  latestUserTime: number | undefined
-): ModelMessage {
-  const at = instant(original.created_at);
-  if (at === undefined) return mapped;
-  const metadata = {
-    created_at_utc: new Date(at).toISOString(),
-    ...(latestUserTime !== undefined && latestUserTime >= at
-      ? { milliseconds_before_latest_user_message: latestUserTime - at }
-      : {})
-  };
-  return {
-    ...mapped,
-    content: `KOSMORA_MESSAGE_TIME ${JSON.stringify(metadata)}\n${mapped.content}`
-  };
+/** Bounded trusted metadata; never modify the user or assistant text sent to a provider. */
+export function messageTimeContext(messages: readonly TimedMessage[]): string {
+  const latestUserTime = latestUserMessageTime(messages);
+  const recent = messages.slice(-8);
+  const rows = recent.flatMap((message, index) => {
+    const at = instant(message.created_at);
+    if (at === undefined) return [];
+    return [
+      {
+        from_end: recent.length - index - 1,
+        role: message.role,
+        created_at_utc: new Date(at).toISOString(),
+        ...(latestUserTime !== undefined && latestUserTime >= at
+          ? { milliseconds_before_latest_user_message: latestUserTime - at }
+          : {})
+      }
+    ];
+  });
+  return rows.length ? "\nKOSMORA_MESSAGE_TIME " + JSON.stringify(rows) : "";
 }
 
 /** Only a proposal; the chat renderer requires explicit confirmation. */
