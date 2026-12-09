@@ -1,6 +1,14 @@
 "use client";
 
-import { memo, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  memo,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode
+} from "react";
 import Markdown, { type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { WorkspaceIcon } from "./workspace-icons";
@@ -9,6 +17,7 @@ import styles from "./chat-code.module.css";
 import { CodeText } from "./ui/code-text";
 import { FormaWorkbench } from "./forma/forma-workbench";
 import { ChatScheduleProposal, ScheduleChatContext } from "./chat-schedule-proposal";
+import { liveResponseLabel, type LiveResponseStatus } from "./chat-live-state";
 
 export function downloadText(content: string, name: string, mimeType = "text/plain;charset=utf-8") {
   downloadBlob(new Blob([content], { type: mimeType }), name);
@@ -74,6 +83,7 @@ function CopyButton({
   );
 }
 function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
+  const { ready } = useContext(ScheduleChatContext);
   const first = node?.children[0];
   const code = first?.type === "element" ? first : undefined;
   const content = (code?.children ?? [])
@@ -93,7 +103,7 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
     ? lines.filter((line) => line.startsWith("-") && !line.startsWith("---")).length
     : 0;
   if (language === "language-kosmora-schedule") return <ChatScheduleProposal raw={content} />;
-  if (["forma", "formapipe"].includes(name.toLowerCase()))
+  if (["forma", "formapipe"].includes(name.toLowerCase()) && ready)
     return <FormaWorkbench initialSource={content} />;
   return (
     <div className={styles.panel}>
@@ -217,6 +227,7 @@ export function ChatResponse({
   assistant,
   complete = false,
   streaming = false,
+  responseStatus,
   onFollowUp,
   createdAt,
   scheduleChatId,
@@ -226,12 +237,20 @@ export function ChatResponse({
   assistant: boolean;
   complete?: boolean;
   streaming?: boolean;
+  responseStatus?: LiveResponseStatus;
   onFollowUp?: (prompt: string) => void;
   createdAt?: string;
   scheduleChatId?: string | undefined;
   actions?: ReactNode;
 }) {
-  if (!content) return <LoadingDots label="Формирую ответ" />;
+  const status = responseStatus ?? (complete ? "completed" : streaming ? "streaming" : "pending");
+  const liveLabel = assistant ? liveResponseLabel(status, Boolean(content)) : null;
+  if (!content) {
+    if (assistant && (status === "failed" || status === "cancelled"))
+      return <small className={styles.liveResponseLabel}>{liveLabel}</small>;
+    if (assistant && status === "completed") return <p>Ответ завершён без текста.</p>;
+    return <LoadingDots label="Формирую ответ" />;
+  }
   if (!assistant)
     return (
       <div>
@@ -247,6 +266,7 @@ export function ChatResponse({
     );
   return (
     <div className="chat-response" data-streaming={streaming || undefined}>
+      {liveLabel && <small className={styles.liveResponseLabel}>{liveLabel}</small>}
       <ScheduleChatContext.Provider
         value={{ ready: complete && !streaming, chatId: scheduleChatId }}
       >
@@ -260,6 +280,11 @@ export function ChatResponse({
         </div>
       )}
       {!complete && !streaming && <MessageTime value={createdAt} />}
+      {!complete && (status === "failed" || status === "cancelled") && (
+        <div className="response-actions">
+          <CopyButton content={content} label="Копировать незавершённый ответ" />
+        </div>
+      )}
       {complete && onFollowUp && (
         <div className="response-followups" aria-label="Продолжить разговор">
           <button
