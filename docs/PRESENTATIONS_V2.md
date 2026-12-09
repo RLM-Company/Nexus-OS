@@ -31,3 +31,15 @@ P02–P12 follow the agreed roadmap: content intake, references, art direction, 
 image generation, visual critic, full-bleed PPTX, editor, Koswork/STARS, cost and acceptance.
 Native 16:9 provider support must be proved; normalize/crop with explicit safe areas when
 unavailable. Never stretch a mismatched image or silently claim editable text in a raster slide.
+
+## P02 — source intake
+
+The presentation workspace exposes a source draft panel with local PDF/DOCX/TXT
+extraction, preview and explicit save. Reuses the bounded Studio document decoder;
+no raw file upload or model dispatch. A 40,000 character limit is enforced without
+truncation. Scanned PDFs require a separate OCR workflow. Source updates use
+owner-scoped manifest CAS; changed source clears selected render IDs but preserves
+historical renders. Original file bytes and exact pagination are not retained.
+The generate mode stores an empty source and a preference only; P05 implements
+the actual content planning. A full multi-step editor and draft navigation guards
+remain P09.

@@ -3,6 +3,7 @@ import {
   IdentityStore,
   openDatabase,
   PresentationStore,
+  PresentationManifestStore,
   runMigrations,
   type Presentation
 } from "@cosmora/db";
@@ -27,7 +28,8 @@ async function fixture() {
     database: db,
     identityStore: identity,
     identityResolver: new BearerSessionIdentityResolver(identity),
-    presentationStore: store
+    presentationStore: store,
+    presentationManifestStore: new PresentationManifestStore(db.sqlite)
   });
   const request = (
     method: "GET" | "POST" | "PUT" | "DELETE",
@@ -57,6 +59,46 @@ async function fixture() {
 }
 
 describe("presentation import and durable history", () => {
+  it("saves source text without a model call and protects owner and draft versions", async () => {
+    const f = await fixture();
+    try {
+      const deck = f.store.create("owner-a", "Source");
+      const path = `/${deck.id}/source`;
+      const initial = await f.request("GET", path);
+      expect(initial.json()).toMatchObject({ version: 0, deck_version: 1 });
+      const payload = {
+        version: 0,
+        deck_version: 1,
+        source_mode: "provided",
+        source_text: "  Авторский текст\nВторая строка  ",
+        preserve_text: true
+      };
+      expect((await f.request("PUT", path, payload, "owner-b")).statusCode).toBe(404);
+      const saved = await f.request("PUT", path, payload);
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json()).toMatchObject({
+        version: 1,
+        source_text: payload.source_text,
+        preserve_text: true
+      });
+      expect((await f.request("PUT", path, payload)).statusCode).toBe(409);
+      expect(
+        (await f.request("PUT", path, { ...payload, version: 1, source_text: "" })).statusCode
+      ).toBe(400);
+      expect((await f.request("GET", path)).json()).toMatchObject({ version: 1 });
+      const cleared = await f.request("PUT", path, {
+        ...payload,
+        version: 1,
+        source_mode: "generate",
+        source_text: ""
+      });
+      expect(cleared.statusCode).toBe(200);
+      expect(cleared.json()).toMatchObject({ version: 2, source_mode: "generate", source_text: "" });
+    } finally {
+      await f.close();
+    }
+  });
+
   it("isolates previews and restores a snapshot as a new version without overwriting a stale editor", async () => {
     const f = await fixture();
     try {

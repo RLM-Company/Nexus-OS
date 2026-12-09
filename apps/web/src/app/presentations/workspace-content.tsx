@@ -15,6 +15,7 @@ import {
 import { api, endpoint, json } from "./client";
 import { PresentationSearch } from "./presentation-search";
 import { PresentationWork } from "./presentation-work";
+import { PresentationSource } from "./presentation-source";
 import {
   presentationWorkReference,
   type PresentationWorkReference
@@ -427,6 +428,13 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
         </p>
       )}
       <PresentationWork busy={busy} onImport={importWork} />
+      {deck && (
+        <PresentationSource
+          key={`${deck.id}:${deck.version}`}
+          deckId={deck.id}
+          disabled={busy || dirty}
+        />
+      )}
       <div className={styles.workspace}>
         <aside className={styles.library}>
           <h2>Мои презентации</h2>

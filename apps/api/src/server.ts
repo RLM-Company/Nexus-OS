@@ -13,6 +13,7 @@ import {
   DocumentAnswerStore,
   ChatHistorySearchStore,
   PresentationStore,
+  PresentationManifestStore,
   NotificationStore,
   OwnerSkillStore,
   SqliteIntelligenceGraphWorkspaceRepository,
@@ -195,6 +196,7 @@ try {
   documentAnswerStore.recoverInterrupted();
   const chatHistorySearchStore = new ChatHistorySearchStore(database.sqlite);
   const presentationStore = new PresentationStore(database.sqlite);
+  const presentationManifestStore = new PresentationManifestStore(database.sqlite);
   const notificationStore = new NotificationStore(database.sqlite);
   const adaptiveUIStore = new AdaptiveUIStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
@@ -398,6 +400,7 @@ try {
     starsCollaborationStore,
     chatHistorySearchStore,
     presentationStore,
+    presentationManifestStore,
     notificationStore,
     adaptiveUIStore,
     ownerSkillStore,

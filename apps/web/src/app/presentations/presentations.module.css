@@ -646,3 +646,29 @@
   width: 100%;
   min-width: 0;
 }
+
+.sourcePanel {
+  max-width: 1650px;
+  margin: 12px auto;
+  padding: 16px;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+}
+.sourcePanel fieldset,
+.sourcePanel label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.sourcePanel fieldset {
+  border: 0;
+  padding: 0;
+}
+.sourcePanel textarea {
+  width: 100%;
+  resize: vertical;
+}
+.sourcePanel input[type="checkbox"] {
+  width: auto;
+  justify-self: start;
+}
