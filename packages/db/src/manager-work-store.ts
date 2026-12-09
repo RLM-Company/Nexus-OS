@@ -482,6 +482,12 @@ export class ManagerWorkStore {
     ).flatMap((row) => this.get(row.id, ownerId) ?? []);
   }
 
+  liveWorkCount(): number {
+    return (this.sqlite.prepare(
+      "SELECT COUNT(*) AS count FROM manager_work WHERE json_extract(state_json, '$.status') IN ('queued','running','awaiting_approval')"
+    ).get() as { count: number }).count;
+  }
+
   pending(): ManagerWork[] {
     // Apply admission boundaries before the bounded window. Otherwise a full
     // window of tasks claim() must reject can hide all eligible work forever.
@@ -640,7 +646,7 @@ export class ManagerWorkStore {
         (assigned) =>
           assigned.node_id === node.id && Number(assigned.effective_autonomy_ceiling.slice(1)) >= 2
       ) ||
-      (node.depends_on.length &&
+      (node.depends_on.length && !binding.organization_parallel &&
         (node.depends_on.length !== 1 ||
           node.organization_wait?.status !== "dispatched" ||
           !node.organization_wait.reply_sequence ||
@@ -656,6 +662,30 @@ export class ManagerWorkStore {
       node.goal !== work.request.goal
     )
       return false;
+    const batch = binding.organization_parallel;
+    if (batch) {
+      const grant = graph.organization_parallel;
+      const policy = new PolicyStore(this.sqlite).getProfile(work.project_id);
+      if (!grant || grant.status !== "running" ||
+        !grant.node_ids.includes(node.id) ||
+        grant.policy_version !== batch.policy_version ||
+        policy?.version !== batch.policy_version ||
+        Number(policy.base_level.slice(1)) < 4 ||
+        Date.parse(grant.expires_at) <= Date.now() ||
+        binding.attempt !== 1 || binding.organization_reassignment ||
+        binding.organization_management || binding.organization_delegated_by ||
+        binding.organization_communication?.inbox_sequences.length ||
+        binding.organization_communication?.recipient_assignment_ids.length ||
+        JSON.stringify(node.attempts[0]?.source_artifact_ids) !== JSON.stringify(batch.dependency_artifact_ids))
+        return false;
+      try {
+        const ids = this.organizationParallelEvidence(graph, node.id).map((a) => a.artifact_id);
+        if (JSON.stringify(ids) !== JSON.stringify(batch.dependency_artifact_ids)) return false;
+      } catch (error) {
+        if (error instanceof ManagerWorkConflict) return false;
+        throw error;
+      }
+    } else if (graph.organization_parallel) return false;
     const reassignment = binding.organization_reassignment;
     if (binding.attempt === 2) {
       const first = node.attempts[0];
@@ -777,6 +807,38 @@ export class ManagerWorkStore {
       work.dag_binding.node_id === nodeId &&
       work.dag_binding.attempt === attempt?.number
     );
+  }
+
+  organizationParallelEvidence(graph: WorkDag, nodeId: string) {
+    const node = graph.nodes.find((n) => n.id === nodeId);
+    const grant = graph.organization_parallel;
+    if (!node || !grant?.node_ids.includes(nodeId))
+      throw new ManagerWorkConflict("ORGANIZATION_PARALLEL_INVALID");
+    const evidence = node.depends_on.flatMap((id) => {
+      const source = graph.nodes.find((n) => n.id === id);
+      const attempt = source?.attempts[0];
+      if (!grant.node_ids.includes(id) || !attempt || !this.organizationSourceCompleted(graph, id))
+        throw new ManagerWorkConflict("DEPENDENCIES_INCOMPLETE");
+      const sourceWork = this.get(attempt.work_id, graph.owner_id);
+      if (sourceWork?.dag_binding?.organization_parallel?.policy_version !== grant.policy_version)
+        throw new ManagerWorkConflict("ORGANIZATION_PARALLEL_INVALID");
+      const artifacts = this.runtime.artifacts(graph.project_id, graph.owner_id, attempt.work_id)
+        .filter((a) => a.published && !["organization_messages.json", "organization_delegation.json"].includes(a.name.toLowerCase()))
+        .sort((a, b) => a.id.localeCompare(b.id));
+      if (!artifacts.length) throw new ManagerWorkConflict("DEPENDENCY_ARTIFACT_MISSING");
+      return artifacts.map((a) => {
+        const file = this.runtime.verifiedArtifact(graph.project_id, graph.owner_id, a.id);
+        if (!file || file.metadata.work_id !== attempt.work_id ||
+          file.metadata.sha256 !== a.sha256 || file.metadata.bytes !== a.bytes)
+          throw new ManagerWorkConflict("DEPENDENCY_ARTIFACT_MISSING");
+        return { artifact_id: a.id, source_work_id: a.work_id, source_node_id: id,
+          name: a.name, version: a.version, sha256: a.sha256, bytes: a.bytes,
+          content: file.content };
+      });
+    });
+    if (evidence.length > 8 || JSON.stringify(evidence).length > 24000)
+      throw new ManagerWorkConflict("DEPENDENCY_CONTEXT_LIMIT");
+    return evidence;
   }
 
   organizationMessage(graph: WorkDag, sequence: number): OrganizationMessage | null {
