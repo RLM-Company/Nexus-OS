@@ -408,6 +408,10 @@ export function registerStarsOrganizationRoutes(
       node_id: string;
       acknowledge_cost: true;
       confirm: true;
+      communication?: {
+        recipient_assignment_ids: string[];
+        inbox_sequences: number[];
+      };
     };
   }>(
     base + "/:teamScope/task-plans/:planId/dispatch",
@@ -427,7 +431,18 @@ export function registerStarsOrganizationRoutes(
             expected_organization_version: Version,
             node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
             acknowledge_cost: Type.Literal(true),
-            confirm: Type.Literal(true)
+            confirm: Type.Literal(true),
+            communication: Type.Optional(Type.Object(
+              {
+                recipient_assignment_ids: Type.Array(Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" }), {
+                  maxItems: 4, uniqueItems: true
+                }),
+                inbox_sequences: Type.Array(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), {
+                  maxItems: 8, uniqueItems: true
+                })
+              },
+              { additionalProperties: false }
+            ))
           },
           { additionalProperties: false }
         )
@@ -451,7 +466,8 @@ export function registerStarsOrganizationRoutes(
               request.body.expected_graph_version,
               request.body.node_id,
               plan,
-              org
+              org,
+              request.body.communication
             );
             return { work_id: work.id, status: work.status, graph_id: request.body.graph_id };
           }
