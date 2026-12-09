@@ -2286,6 +2286,100 @@ it.each(["repeat", "policy revoke", "cancel", "failed review", "expired"] as con
   }
 );
 
+it.each(["fresh evidence", "source changed", "forged reference"] as const)(
+  "evaluates only explicit dynamic initiative snapshots: %s", async (scenario) => {
+    let evaluation = false;
+    const f = await fixture({
+      output: (request) => evaluation && request.task_type === "manager_work_draft" ?
+        { files: [{ name: "organization_initiative.json", content: JSON.stringify({
+          decision: "PROPOSE", summary: "Review the selected task", proposed_tasks: ["Review selected result"],
+          evidence_refs: [scenario === "forged reference" ? "unselected" : "source-1"]
+        }) }] } : undefined
+    });
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const config: StarsOrganizationInput = {
+      name: "Dynamic team", autonomy: "A4",
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
+      participants: [{ id: "a", name: "Analyst", kind: "agent", autonomy: "A4" }],
+      assignments: [{ id: "a", participant_id: "a", department_id: "d", manager_assignment_id: null,
+        role: "executor", title: "Analyst", autonomy: "A4" }]
+    };
+    const org = orgStore.createOrganization(owner, owner, "dynamic", config);
+    const policy = f.policy.getProfile(f.project.id)!;
+    f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A4", overrides: [], expectedVersion: policy.version });
+    const sourcePlan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
+      client_request_id: "source", expected_version: org.version, title: "Source",
+      nodes: [{ id: "source", title: "Evidence", goal: "Create result.md", assignment_id: "a", depends_on: [] }]
+    }, validateOrganizationTaskPlan);
+    const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, sourcePlan, org);
+    const due = new Date(Date.now() + 3600000).toISOString();
+    const grant = { project_id: f.project.id, context: "Evaluate selected evidence",
+      expected_policy_version: f.policy.getProfile(f.project.id)!.version,
+      expires_at: new Date(Date.now() + 3 * 86400000).toISOString(), max_runs: 2,
+      confirm: true as const, acknowledge_cost: true as const,
+      dynamic_sources: [{ graph_id: graph.id, node_id: "source", artifact_names: ["result.md"] }] };
+    expect(f.dag.initiativeSourcesAuthorized(grant, owner, org.team_scope, org.version)).toBe(true);
+    expect(f.dag.initiativeSourcesAuthorized(grant, "other-owner", org.team_scope, org.version)).toBe(false);
+    expect(f.dag.initiativeSourcesAuthorized(grant, owner, "foreign-scope", org.version)).toBe(false);
+    expect(f.dag.initiativeSourcesAuthorized({ ...grant, dynamic_sources: [{ ...grant.dynamic_sources[0]!,
+      artifact_names: ["organization_initiative.json"] }] }, owner, org.team_scope, org.version)).toBe(false);
+    const rule = orgStore.createProactiveRule(org.team_scope, owner, owner, {
+      client_request_id: "dynamic", expected_organization_version: org.version, assignment_id: "a",
+      title: "Evaluate", goal: "Assess selected project evidence", due_at: due, mode: "daily",
+      automatic_evaluation: grant
+    }, canAutoEvaluateOrganizationInitiative);
+    const tick = (now: string) => {
+      orgStore.collectProactiveRules(now, canProposeOrganizationInitiative);
+      f.dag.advanceScheduledInitiatives(orgStore, now);
+      return orgStore.listProactiveRules(org.team_scope, owner).items.find((r) => r.id === rule.id)!;
+    };
+    const first = tick(due);
+    const firstId = first.automatic_run!.work_id;
+    const snapshot = f.store.get(firstId, owner)!.dag_binding!.organization_initiative!.dynamic_evidence!;
+    expect(snapshot[0]?.work_id).toBeNull();
+    expect(snapshot[0]?.artifacts).toEqual([]);
+    if (scenario === "source changed") {
+      const latest = f.dag.get(graph.id, owner)!;
+      f.dag.dispatchOrganizationNode(f.project.id, owner, owner, graph.id, latest.version,
+        "source", sourcePlan, org);
+      evaluation = true;
+      await f.coordinator.execute(firstId, owner);
+      expect(f.calls).toHaveLength(0);
+      expect(tick(due).status).toBe("blocked");
+      return;
+    }
+    evaluation = true;
+    await f.coordinator.execute(firstId, owner);
+    if (scenario === "forged reference") {
+      expect(tick(due).status).toBe("blocked");
+      expect(f.store.runtime.artifacts(f.project.id, owner, firstId).filter((a) => a.published)).toHaveLength(0);
+      return;
+    }
+    const after = tick(due);
+    expect(after.status).toBe("scheduled");
+    evaluation = false;
+    const latest = f.dag.get(graph.id, owner)!;
+    const sourceWork = f.dag.dispatchOrganizationNode(f.project.id, owner, owner, graph.id, latest.version,
+      "source", sourcePlan, org);
+    await f.coordinator.execute(sourceWork.id, owner);
+    f.dag.advance();
+    expect(f.store.get(sourceWork.id, owner)?.status).toBe("completed");
+    evaluation = true;
+    const second = tick(after.due_at);
+    const secondId = second.automatic_run!.work_id;
+    const evidence = f.store.get(secondId, owner)!.dag_binding!.organization_initiative!.dynamic_evidence!;
+    expect(evidence[0]?.work_id).toBe(sourceWork.id);
+    expect(evidence[0]?.reviewed).toBe(true);
+    expect(evidence[0]?.artifacts[0]?.content).toContain("Dependency evidence in a real file");
+    expect(evidence[0]?.artifacts[0]?.sha256).toMatch(/^[a-f0-9]{64}$/);
+    await f.coordinator.execute(secondId, owner);
+    expect(tick(after.due_at).status).toBe("completed");
+    expect(f.calls).toHaveLength(9);
+    expect(JSON.stringify(f.calls.slice(-3))).toContain("Dependency evidence in a real file");
+    expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+  }
+);
+
 it.each(["discussion", "forged author", "critic fail", "stale protocol"] as const)(
   "records only reviewed, scoped agent meeting turns: %s",
   async (scenario) => {

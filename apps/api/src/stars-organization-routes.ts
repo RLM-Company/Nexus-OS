@@ -1716,7 +1716,9 @@ export function registerStarsOrganizationRoutes(
     (request, reply) =>
       ownerOnly(request, reply, (identity) => {
         const automatic = request.body.automatic_evaluation;
-        if (automatic && (!dag || !dag.automaticInitiativeAuthorized(automatic, identity.owner_id)))
+        if (automatic && (!dag || !dag.automaticInitiativeAuthorized(automatic, identity.owner_id) ||
+          !dag.initiativeSourcesAuthorized(automatic, identity.owner_id, request.params.teamScope,
+            request.body.expected_organization_version)))
           return reply.code(409).send({ error: "ORGANIZATION_INITIATIVE_AUTHORITY_REQUIRED" });
         return store.createProactiveRule(
           request.params.teamScope,

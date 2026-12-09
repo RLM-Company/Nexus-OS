@@ -495,7 +495,9 @@ export class WorkDagCoordinator {
           position_instructions: position.instructions ?? "",
           ...(managementGrant ? { delegation_candidates: candidates } : {}),
           ...(creationGrant ? { creation_candidates: creationCandidates } : {}),
-          ...(initiative ? { initiative_context: initiative.context, occurrence_due_at: initiative.due_at } : {}),
+          ...(initiative ? { initiative_context: initiative.context, occurrence_due_at: initiative.due_at,
+            ...(initiative.dynamic_evidence ? { initiative_evidence: initiative.dynamic_evidence } : {})
+          } : {}),
           ...(meetingTurn ? { meeting_context: JSON.parse(meetingTurn.context) as unknown,
             ...(meetingTurn.resolution ? { resolution_candidates: meetingTurn.resolution.candidate_assignment_ids } : {})
           } : {}),
@@ -762,6 +764,14 @@ export class WorkDagCoordinator {
       this.manager.organizationCoordinationPolicyVersion(grant.project_id, owner) === grant.expected_policy_version;
   }
 
+  initiativeSourcesAuthorized(grant: StarsAutomaticEvaluation, owner: string, scope: string, version: number): boolean {
+    if (!grant.dynamic_sources) return true;
+    try {
+      this.works.organizationInitiativeEvidence(grant.project_id, owner, scope, version, grant.dynamic_sources);
+      return true;
+    } catch { return false; }
+  }
+
   advanceScheduledInitiatives(orgStore: StarsOrgStore, now: string): number {
     return orgStore.advanceAutomaticInitiatives(
       now,
@@ -786,6 +796,7 @@ export class WorkDagCoordinator {
           origin.due_at !== rule.occurrence?.due_at ||
           origin.automatic_policy_version !== grant.expected_policy_version)
           return "failed";
+        if (origin.dynamic_evidence && !this.works.organizationWorkAllowed(work)) return "failed";
         if (work.status === "queued" || work.status === "running") return "pending";
         if (work.status !== "completed" || work.stage !== "done" || work.review?.verdict !== "PASS")
           return "failed";
@@ -822,7 +833,10 @@ export class WorkDagCoordinator {
     ))) throw new WorkDagConflict("ORGANIZATION_INITIATIVE_AUTHORITY_REQUIRED");
     const origin = { rule_id: rule.id, rule_version: rule.version, due_at: rule.occurrence.due_at,
       project_id: project, context,
-      ...(grant ? { automatic_policy_version: grant.expected_policy_version } : {})
+      ...(grant ? { automatic_policy_version: grant.expected_policy_version } : {}),
+      ...(grant?.dynamic_sources ? { dynamic_evidence: this.works.organizationInitiativeEvidence(
+        project, owner, org.team_scope, org.version, grant.dynamic_sources
+      ) } : {})
     };
     const plan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
       client_request_id: "initiative-plan-" + createHash("sha256")

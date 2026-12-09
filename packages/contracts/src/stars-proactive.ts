@@ -2,9 +2,29 @@ import { Type, type Static } from "typebox";
 
 const Id = Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" });
 const Version = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 });
+export const StarsInitiativeSourceSchema = Type.Object({
+  graph_id: Type.String({ minLength: 1, maxLength: 160 }),
+  node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+  artifact_names: Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { maxItems: 2, uniqueItems: true })
+}, { additionalProperties: false });
+export type StarsInitiativeSource = Static<typeof StarsInitiativeSourceSchema>;
+export type StarsInitiativeEvidence = {
+  source_id: string;
+  graph_id: string;
+  graph_version: number;
+  node_id: string;
+  assignment_id: string;
+  title: string;
+  node_status: string;
+  work_id: string | null;
+  work_status: string | null;
+  reviewed: boolean;
+  artifacts: { id: string; name: string; sha256: string; content: string }[];
+};
 export const StarsAutomaticEvaluationSchema = Type.Object({
   project_id: Type.String({ minLength: 1, maxLength: 160 }),
   context: Type.String({ maxLength: 8000 }),
+  dynamic_sources: Type.Optional(Type.Array(StarsInitiativeSourceSchema, { minItems: 1, maxItems: 4 })),
   expected_policy_version: Version,
   expires_at: Type.String({ format: "date-time" }),
   max_runs: Type.Integer({ minimum: 1, maximum: 7 }),
@@ -62,10 +82,12 @@ export type OrganizationInitiativeOrigin = {
   project_id: string;
   context: string;
   automatic_policy_version?: number;
+  dynamic_evidence?: StarsInitiativeEvidence[];
 };
 export type OrganizationInitiativeReport = {
   decision: "NO_ACTION" | "PROPOSE" | "INSUFFICIENT_CONTEXT";
   summary: string;
   proposed_tasks: string[];
+  evidence_refs?: string[];
 };
 export type StarsProactivePage = { items: StarsProactiveRule[]; next_cursor: string | null };

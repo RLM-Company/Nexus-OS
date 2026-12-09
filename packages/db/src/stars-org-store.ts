@@ -1363,6 +1363,16 @@ export class StarsOrgStore {
         automatic.confirm !== true || automatic.acknowledge_cost !== true ||
         !automatic.project_id || automatic.project_id.length > 160 ||
         typeof automatic.context !== "string" || automatic.context.length > 8000 ||
+        (automatic.dynamic_sources !== undefined && (
+          !Array.isArray(automatic.dynamic_sources) || !automatic.dynamic_sources.length ||
+          automatic.dynamic_sources.length > 4 ||
+          new Set(automatic.dynamic_sources.map((s) => JSON.stringify([s.graph_id, s.node_id]))).size !== automatic.dynamic_sources.length ||
+          automatic.dynamic_sources.some((s) => !s.graph_id || s.graph_id.length > 160 ||
+            !/^[A-Za-z0-9_-]{1,60}$/.test(s.node_id) || !Array.isArray(s.artifact_names) ||
+            s.artifact_names.length > 2 || new Set(s.artifact_names).size !== s.artifact_names.length ||
+            s.artifact_names.some((n) => typeof n !== "string" || !n.trim() || n.length > 160 ||
+              n.toLowerCase().startsWith("organization_") || n.includes("/") || n.includes("\\")))
+        )) ||
         !Number.isSafeInteger(automatic.expected_policy_version) ||
         automatic.expected_policy_version < 1 ||
         !Number.isInteger(automatic.max_runs) || automatic.max_runs < 1 ||
