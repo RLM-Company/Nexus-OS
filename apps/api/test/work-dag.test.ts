@@ -2623,6 +2623,73 @@ it.each(["stage", "execute", "reject", "no action", "cancel", "revoke", "restart
   }
 );
 
+it.each(["organization requests", "agent requests", "tokens", "concurrency"] as const)(
+  "enforces organization resources against durable Work counters: %s", async (scenario) => {
+    const f = await fixture({ maxConcurrentWork: 4 });
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const configuration: StarsOrganizationInput = {
+      name: "Budget team", autonomy: "A4",
+      ...(scenario === "organization requests" ? { resource_limits: { max_model_requests: 3 } } :
+        scenario === "tokens" ? { resource_limits: { max_reserved_tokens: 0 } } :
+        scenario === "concurrency" ? { resource_limits: { max_concurrent_work: 1 } } : {}),
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
+      participants: [{ id: "m", name: "Manager", kind: "agent", autonomy: "A4" },
+        { id: "a", name: "Analyst", kind: "agent", autonomy: "A4",
+          ...(scenario === "agent requests" ? { resource_limits: { max_model_requests: 3 } } : {}) },
+        { id: "b", name: "Peer", kind: "agent", autonomy: "A4" }],
+      assignments: [{ id: "m", participant_id: "m", department_id: "d", manager_assignment_id: null,
+        role: "chief", title: "Manager", autonomy: "A4" },
+        { id: "a", participant_id: "a", department_id: "d", manager_assignment_id: "m",
+          role: "executor", title: "Analyst", autonomy: "A4" },
+        { id: "b", participant_id: "b", department_id: "d", manager_assignment_id: "m",
+          role: "executor", title: "Peer", autonomy: "A4" }]
+    };
+    const org = orgStore.createOrganization(owner, owner, "resource-team", configuration);
+    const plan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
+      client_request_id: "resource-plan", expected_version: org.version, title: "Budget tasks",
+      nodes: [{ id: "first", title: "First", goal: "Create result.md", assignment_id: "a", depends_on: [] },
+        { id: "second", title: "Second", goal: "Create result.md", assignment_id: "a", depends_on: [] },
+        { id: "peer", title: "Peer", goal: "Create result.md", assignment_id: "b", depends_on: [] }]
+    }, validateOrganizationTaskPlan);
+    const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, org);
+    const launch = (id: string) => f.dag.dispatchOrganizationNode(f.project.id, owner, owner,
+      graph.id, f.dag.get(graph.id, owner)!.version, id, plan, org);
+    const first = launch("first");
+    if (scenario === "concurrency") {
+      const second = launch("second");
+      const claimed = f.store.claim(first);
+      expect(claimed?.status).toBe("running");
+      expect(f.store.claim(second)).toBeNull();
+      expect(f.dag.organizationResources(owner, org).usage.running_work).toBe(1);
+      expect(f.calls).toHaveLength(0);
+      return;
+    }
+    await f.coordinator.execute(first.id, owner);
+    if (scenario === "tokens") {
+      expect(f.store.get(first.id, owner)?.error_code).toBe("ORGANIZATION_RESOURCE_LIMIT_EXCEEDED");
+      expect(f.calls).toHaveLength(0);
+      expect(f.dag.organizationResources(owner, org).usage.model_requests).toBe(0);
+      return;
+    }
+    expect(f.store.get(first.id, owner)?.status).toBe("completed");
+    expect(f.calls).toHaveLength(3);
+    const second = launch("second");
+    await f.coordinator.execute(second.id, owner);
+    expect(f.store.get(second.id, owner)?.error_code).toBe("ORGANIZATION_RESOURCE_LIMIT_EXCEEDED");
+    expect(f.calls).toHaveLength(3);
+    const peer = launch("peer");
+    await f.coordinator.execute(peer.id, owner);
+    const usage = f.dag.organizationResources(owner, org);
+    expect(usage.accounting_scope).toBe("retained_work");
+    expect(usage.participants.find((p) => p.participant_id === "a")?.usage.model_requests).toBe(3);
+    expect(usage.usage.model_requests).toBe(scenario === "agent requests" ? 6 : 3);
+    expect(usage.usage.retained_work).toBe(3);
+    expect(usage.usage.reserved_input_tokens).toBeGreaterThan(0);
+    expect(usage.usage.reserved_output_tokens).toBeGreaterThan(0);
+    expect(f.store.get(peer.id, owner)?.status).toBe(scenario === "agent requests" ? "completed" : "failed");
+  }
+);
+
 it.each(["discussion", "forged author", "critic fail", "stale protocol"] as const)(
   "records only reviewed, scoped agent meeting turns: %s",
   async (scenario) => {

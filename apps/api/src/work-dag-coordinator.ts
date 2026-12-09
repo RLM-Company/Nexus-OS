@@ -74,6 +74,9 @@ export class WorkDagCoordinator {
     private readonly works: ManagerWorkStore,
     private readonly manager: ManagerWorkCoordinator
   ) {}
+  organizationResources(owner: string, org: StarsOrganization) {
+    return this.works.organizationResourceUsage(owner, org);
+  }
   private validate(nodes: WorkDagNodeInput[]): void {
     try {
       validateWorkDag(nodes);
