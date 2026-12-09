@@ -351,7 +351,9 @@ export function OrganizationTasks({
               </p>
               <p className={styles.muted}>
                 Предпроверка запуска:{" "}
-                {node.execution_preflight.blockers.map((reason) => executionBlockers[reason]).join("; ")}
+                {node.execution_preflight.blockers
+                  .map((reason) => executionBlockers[reason])
+                  .join("; ")}
               </p>
               {plan.reports
                 .filter((r) => r.node_id === node.node_id)
