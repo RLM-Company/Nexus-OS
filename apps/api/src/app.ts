@@ -265,6 +265,7 @@ import type {
   PresentationManifestStore,
   PresentationReferenceStore,
   PresentationRenderStore,
+  ImageStudioStore,
   NotificationStore,
   OwnerSkillStore
 } from "@cosmora/db";
@@ -273,6 +274,7 @@ import { registerResearchRoutes } from "./research/research-routes.js";
 import type { ResearchCoordinator } from "./research/research-coordinator.js";
 import type { ResearchStore } from "./research/research-store.js";
 import { registerMediaRoutes } from "./media/media-routes.js";
+import { registerImageStudioLibraryRoutes } from "./media/image-studio-library-routes.js";
 import { registerCanvasRoutes } from "./canvas/canvas-routes.js";
 import { registerGameSiteEditRoutes } from "./games/games-sites-edit-routes.js";
 import type { CanvasArtifactStore } from "@cosmora/db";
@@ -307,6 +309,7 @@ export interface AppDependencies {
   presentationManifestStore?: PresentationManifestStore;
   presentationReferenceStore?: PresentationReferenceStore;
   presentationRenderStore?: PresentationRenderStore;
+  imageStudioStore?: ImageStudioStore;
   notificationStore?: NotificationStore;
   ownerSkillStore?: OwnerSkillStore;
   researchBudget?: ResearchOwnerBudget;
@@ -1231,6 +1234,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     app.addHook("onClose", () => coordinator.stop());
   }
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
+  if (dependencies.imageStudioStore) registerImageStudioLibraryRoutes(app, dependencies.imageStudioStore, identityFor);
   if (dependencies.canvasStore) registerCanvasRoutes(app, dependencies.canvasStore, identityFor);
   if (dependencies.canvasStore)
     registerGameSiteEditRoutes(app, dependencies.canvasStore, identityFor);

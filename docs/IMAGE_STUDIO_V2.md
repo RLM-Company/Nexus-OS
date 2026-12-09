@@ -36,3 +36,14 @@ new dispatches; history recovery is read-only. This is a mounted browser queue,
 not an unattended durable scheduler. Accepted job receipts survive navigation;
 unsent items do not. Series repeats the same description/references, not yet a
 guaranteed character or style lock. No paid calls executed during development.
+
+## I05–I07a — reference and profile persistence
+
+Owner-scoped immutable references (up to 48, 24 MB total, deduplicated by SHA-256),
+and up to 40 versioned character/style/brand profiles, each with one or two owned
+reference IDs and explicit locked attributes. Profile writes use CAS and reject
+cross-owner references. A referenced image cannot be deleted until unused.
+Media privacy export and fenced deletion include all profiles and original bytes.
+This stores reusable identity and style anchors, not a trained identity model.
+Generation/UI binding and verification remain pending. Header-based attachment
+validation is inherited; no arbitrary remote URL ingestion.
