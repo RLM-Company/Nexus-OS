@@ -91,3 +91,16 @@ retained under the existing account privacy lifecycle. No separate unmetered pro
 The caller must observe/start the existing chat run stream where inline execution is used.
 UI, reviewed design persistence, multi-batch analysis, live vision and route regression
 tests remain pending; this is not yet a complete Reference Engine.
+
+## P03d2 — reviewed reference observations
+
+Adds explicit model consent, canonical chat stream observation and proposal display.
+Approval reads the successful model result server-side, checks the current manifest
+and reference attachments, and stores the reviewed report with model/run/fingerprint
+provenance as a new immutable manifest revision. Changed reference selection or source
+invalidates the approved report; old manifest snapshots remain. Render selections
+are cleared on approval. The editor uses one or two saved references per run.
+Analysis is not yet a full design system; P04 consumes approved observations.
+The analysis request can be reconnected during the mounted panel using the same
+attempt ID. Durable UI recovery after navigation, multi-reference batching, visual
+provider acceptance and browser tests remain open. No automatic paid model retries.

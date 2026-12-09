@@ -2,12 +2,14 @@ import type { DatabaseSync } from "node:sqlite";
 import { PresentationError, PresentationStore } from "./presentation-store.js";
 import { PresentationRenderStore } from "./presentation-render-store.js";
 import { PresentationReferenceStore } from "./presentation-reference-store.js";
+import { parseApprovedReferenceAnalysis, type ApprovedReferenceAnalysis } from "./presentation-reference-analysis.js";
 
 export type PresentationManifest = {
   source_mode: "provided" | "generate";
   source_text: string;
   reference_mode: "upload" | "search" | "automatic";
   reference_ids?: string[];
+  reference_analysis?: ApprovedReferenceAnalysis;
   design: string;
   aspect_ratio: "16:9" | "4:3" | "9:16";
   quality: "draft" | "standard" | "high";
@@ -58,6 +60,9 @@ export function parsePresentationManifest(input: unknown): PresentationManifest 
     ...(input && typeof input === "object" && Object.hasOwn(input, "reference_ids")
       ? ["reference_ids"]
       : []),
+    ...(input && typeof input === "object" && Object.hasOwn(input, "reference_analysis")
+      ? ["reference_analysis"]
+      : []),
     "design",
     "aspect_ratio",
     "quality",
@@ -87,11 +92,22 @@ export function parsePresentationManifest(input: unknown): PresentationManifest 
     return invalid();
   const selected = (referenceIds as unknown[] | undefined)?.map(id);
   if (selected && new Set(selected).size !== selected.length) return invalid();
+  let approved: ApprovedReferenceAnalysis | undefined;
+  if (value.reference_analysis !== undefined) {
+    try {
+      approved = parseApprovedReferenceAnalysis(value.reference_analysis);
+    } catch {
+      return invalid();
+    }
+    if (!selected?.length || selected.length > 2 || value.reference_mode === "automatic")
+      return invalid();
+  }
   const result: PresentationManifest = {
     source_mode: choice(value.source_mode, ["provided", "generate"]),
     source_text: text(value.source_text, 40_000),
     reference_mode: choice(value.reference_mode, ["upload", "search", "automatic"]),
     ...(selected ? { reference_ids: selected } : {}),
+    ...(approved ? { reference_analysis: approved } : {}),
     design: text(value.design, 8000),
     aspect_ratio: choice(value.aspect_ratio, ["16:9", "4:3", "9:16"]),
     quality: choice(value.quality, ["draft", "standard", "high"]),
