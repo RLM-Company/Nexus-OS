@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { parsePresentationDesign, type PresentationDesign } from "./presentation-design.js";
 import { PresentationError, PresentationStore } from "./presentation-store.js";
 import { PresentationRenderStore } from "./presentation-render-store.js";
 import { PresentationReferenceStore } from "./presentation-reference-store.js";
@@ -11,6 +12,7 @@ export type PresentationManifest = {
   reference_ids?: string[];
   reference_analysis?: ApprovedReferenceAnalysis;
   design: string;
+  design_passport?: PresentationDesign;
   aspect_ratio: "16:9" | "4:3" | "9:16";
   quality: "draft" | "standard" | "high";
   preserve_text: boolean;
@@ -64,6 +66,9 @@ export function parsePresentationManifest(input: unknown): PresentationManifest 
       ? ["reference_analysis"]
       : []),
     "design",
+    ...(input && typeof input === "object" && Object.hasOwn(input, "design_passport")
+      ? ["design_passport"]
+      : []),
     "aspect_ratio",
     "quality",
     "preserve_text",
@@ -102,6 +107,14 @@ export function parsePresentationManifest(input: unknown): PresentationManifest 
     if (!selected?.length || selected.length > 2 || value.reference_mode === "automatic")
       return invalid();
   }
+  let passport: PresentationDesign | undefined;
+  if (value.design_passport !== undefined) {
+    try {
+      passport = parsePresentationDesign(value.design_passport);
+    } catch {
+      return invalid();
+    }
+  }
   const result: PresentationManifest = {
     source_mode: choice(value.source_mode, ["provided", "generate"]),
     source_text: text(value.source_text, 40_000),
@@ -109,6 +122,7 @@ export function parsePresentationManifest(input: unknown): PresentationManifest 
     ...(selected ? { reference_ids: selected } : {}),
     ...(approved ? { reference_analysis: approved } : {}),
     design: text(value.design, 8000),
+    ...(passport ? { design_passport: passport } : {}),
     aspect_ratio: choice(value.aspect_ratio, ["16:9", "4:3", "9:16"]),
     quality: choice(value.quality, ["draft", "standard", "high"]),
     preserve_text: bool(value.preserve_text),

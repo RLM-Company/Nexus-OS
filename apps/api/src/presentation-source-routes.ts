@@ -117,6 +117,9 @@ export function registerPresentationSourceRoutes(
             ? { reference_analysis: previous.reference_analysis }
             : {}),
           design: previous?.design ?? "",
+          ...(unchanged && previous?.design_passport
+            ? { design_passport: previous.design_passport }
+            : {}),
           aspect_ratio: previous?.aspect_ratio ?? "16:9",
           quality: previous?.quality ?? "standard",
           numbering: previous?.numbering ?? false,
