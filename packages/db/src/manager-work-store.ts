@@ -1168,9 +1168,12 @@ export class ManagerWorkStore {
         .filter(
           (a) =>
             a.published &&
-            !["organization_messages.json", "organization_delegation.json", "organization_new_tasks.json", "organization_quality.json"].includes(
-              a.name.toLowerCase()
-            )
+            ![
+              "organization_messages.json",
+              "organization_delegation.json",
+              "organization_new_tasks.json",
+              "organization_quality.json"
+            ].includes(a.name.toLowerCase())
         )
         .sort((a, b) => a.id.localeCompare(b.id));
       if (!artifacts.length) throw new ManagerWorkConflict("DEPENDENCY_ARTIFACT_MISSING");
@@ -1352,37 +1355,62 @@ export class ManagerWorkStore {
     return evidence;
   }
 
-  validateOrganizationTaskCreation(work: ManagerWork, files: ManagerWorkFiles):
-    Pick<OrganizationTaskPlanInput, "title" | "nodes"> | null {
+  validateOrganizationTaskCreation(
+    work: ManagerWork,
+    files: ManagerWorkFiles
+  ): Pick<OrganizationTaskPlanInput, "title" | "nodes"> | null {
     if (!work.dag_binding?.organization_dispatch) return null;
     const grant = work.dag_binding.organization_task_creation;
     const file = files.files.find((f) => f.name.toLowerCase() === "organization_new_tasks.json");
-    const invalid = (): never => { throw new ManagerWorkConflict("ORGANIZATION_TASK_CREATION_INVALID"); };
+    const invalid = (): never => {
+      throw new ManagerWorkConflict("ORGANIZATION_TASK_CREATION_INVALID");
+    };
     if (!grant) {
       if (file) return invalid();
       return null;
     }
-    if (!file || file.name !== "organization_new_tasks.json" || files.files.length !== 1) return invalid();
+    if (!file || file.name !== "organization_new_tasks.json" || files.files.length !== 1)
+      return invalid();
     let value: unknown;
-    try { value = JSON.parse(file.content); } catch { return invalid(); }
+    try {
+      value = JSON.parse(file.content);
+    } catch {
+      return invalid();
+    }
     if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
     const { title, nodes } = value as Record<string, unknown>;
-    if (Object.keys(value).length !== 2 || typeof title !== "string" ||
-      !title.trim() || title.length > 160 || !Array.isArray(nodes) ||
-      !nodes.length || nodes.length > 4) return invalid();
+    if (
+      Object.keys(value).length !== 2 ||
+      typeof title !== "string" ||
+      !title.trim() ||
+      title.length > 160 ||
+      !Array.isArray(nodes) ||
+      !nodes.length ||
+      nodes.length > 4
+    )
+      return invalid();
     const checked: OrganizationTaskPlanInput["nodes"] = [];
     for (const raw of nodes as unknown[]) {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return invalid();
       const { id, title, goal, assignment_id, depends_on } = raw as Record<string, unknown>;
-      if (Object.keys(raw).length !== 5 ||
-        typeof id !== "string" || !/^[A-Za-z0-9_-]{1,60}$/.test(id) ||
+      if (
+        Object.keys(raw).length !== 5 ||
+        typeof id !== "string" ||
+        !/^[A-Za-z0-9_-]{1,60}$/.test(id) ||
         checked.some((n) => n.id === id) ||
-        typeof title !== "string" || !title.trim() || title.length > 160 ||
-        typeof goal !== "string" || !goal.trim() || goal.length > 4000 ||
-        typeof assignment_id !== "string" || !grant.assignment_ids.includes(assignment_id) ||
-        !Array.isArray(depends_on) || depends_on.length > 3 ||
+        typeof title !== "string" ||
+        !title.trim() ||
+        title.length > 160 ||
+        typeof goal !== "string" ||
+        !goal.trim() ||
+        goal.length > 4000 ||
+        typeof assignment_id !== "string" ||
+        !grant.assignment_ids.includes(assignment_id) ||
+        !Array.isArray(depends_on) ||
+        depends_on.length > 3 ||
         new Set(depends_on).size !== depends_on.length ||
-        depends_on.some((d: unknown) => typeof d !== "string" || !checked.some((n) => n.id === d)))
+        depends_on.some((d: unknown) => typeof d !== "string" || !checked.some((n) => n.id === d))
+      )
         return invalid();
       checked.push({ id, title, goal, assignment_id, depends_on: depends_on as string[] });
     }
