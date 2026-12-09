@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { prepareChatImage } from "../prepare-chat-image";
 import { api, endpoint, json } from "./client";
+import { PresentationReferenceSearch } from "./presentation-reference-search";
 import styles from "./presentations.module.css";
 
 type Reference = { id: string; name: string; size_bytes: number };
@@ -96,6 +97,7 @@ export function PresentationReferences({
     }}>
       <summary>Референсы · Presentations 2.0</summary>
       <p>Добавьте образцы дизайна или оставьте автоматический выбор. Загрузка не запускает ИИ.</p>
+      <PresentationReferenceSearch deckId={deckId} />
       {error && <p role="alert">{error}</p>}
       {status && <p role="status">{status}</p>}
       <button type="button" disabled={busy} onClick={() => void refresh()}>
