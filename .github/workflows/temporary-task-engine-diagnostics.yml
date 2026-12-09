@@ -1,0 +1,42 @@
+name: Temporary task engine diagnostics
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.head_ref == 'feature/kosmora-organization-task-engine'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned formatter output
+        run: |
+          set -euo pipefail
+          for f in packages/contracts/src/{index,stars-organization-tasks}.ts packages/core/src/{index,stars-organization-tasks}.ts packages/db/src/stars-org-store.ts packages/db/migrations/meta/_journal.json apps/api/src/{project-automation-privacy,stars-organization-routes}.ts apps/api/test/stars-organization-tasks.test.ts apps/web/src/app/stars/organizations/{page,organization-tasks}.tsx docs/product/KOSMORA_ORGANIZATION_TASK_ENGINE_2026-12-09_RU.md; do
+            pnpm exec prettier --write "$f"
+            if ! git diff --quiet -- "$f"; then
+              printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+              base64 -w 120 "$f"
+              printf 'KOSMORA_FORMAT_END\n'
+            fi
+          done
+      - name: Organization API tests
+        run: pnpm --filter @cosmora/api exec vitest run test/stars-organization-tasks.test.ts test/stars-organization-messages.test.ts test/stars-management-api.test.ts test/stars-organization-api.test.ts test/stars-org-api.test.ts
+      - name: Typecheck
+        if: always()
+        run: pnpm typecheck
+      - name: Lint
+        if: always()
+        run: pnpm lint
