@@ -781,7 +781,7 @@ it.each([
   "apply", "forged target", "critic rejects", "stale roster",
   "auto-apply", "auto-low-manager", "auto-low-policy", "auto-cancel",
   "auto-restart", "auto-timeout", "auto-policy-revoke", "auto-stale-roster",
-  "auto-worker-failed"
+  "auto-worker-failed", "auto-policy-after-queue"
 ] as const)(
   "applies only an owner-confirmed reviewed manager selection: %s",
   async (scenario) => {
@@ -987,7 +987,7 @@ it.each([
         f.dag.advance();
         const latest = f.dag.get(graph.id, owner)!;
         const state = latest.organization_coordination!;
-        if (scenario !== "auto-apply" && scenario !== "auto-worker-failed") {
+        if (scenario !== "auto-apply" && scenario !== "auto-worker-failed" && scenario !== "auto-policy-after-queue") {
           expect(["paused", "cancelled", "attention"]).toContain(state.status);
           expect(state.work_ids).toBeUndefined();
           expect(f.store.list(f.project.id, owner)).toHaveLength(1);
@@ -998,13 +998,20 @@ it.each([
         expect(state.work_ids).toHaveLength(2);
         expect(f.store.list(f.project.id, owner)).toHaveLength(3);
         expect(f.calls).toHaveLength(3);
+        if (scenario === "auto-policy-after-queue") {
+          f.policy.updateProfile({
+            projectId: f.project.id, baseLevel: "A2", overrides: [],
+            expectedVersion: f.policy.getProfile(f.project.id)!.version
+          });
+        }
         for (const id of state.work_ids!) {
           expect(f.store.get(id, owner)?.dag_binding?.organization_delegated_by?.work_id).toBe(source);
           await f.coordinator.execute(id, owner);
         }
         f.dag.advance();
         const terminal = f.dag.get(graph.id, owner)!.organization_coordination!;
-        expect(terminal.status).toBe(scenario === "auto-worker-failed" ? "attention" : "completed");
+        expect(terminal.status).toBe(scenario === "auto-apply" ? "completed" : "attention");
+        if (scenario === "auto-policy-after-queue") expect(f.calls).toHaveLength(3);
         expect(f.store.list(f.project.id, owner)).toHaveLength(3);
         return;
       }
