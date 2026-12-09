@@ -231,7 +231,8 @@ export class WorkDagStore {
     graph: WorkDag,
     message: string,
     admitOrganizationDispatch = false,
-    changeOrganizationWait = false
+    changeOrganizationWait = false,
+    changeOrganizationCoordination = false
   ): WorkDag {
     this.writable(graph.owner_id);
     const next = structuredClone(graph);
@@ -248,6 +249,11 @@ export class WorkDagStore {
         JSON.stringify(stored.organization_stage) !== JSON.stringify(next.organization_stage) ||
         stored.project_id !== next.project_id ||
         next.execution ||
+        (!changeOrganizationCoordination &&
+          JSON.stringify(stored.organization_coordination) !== JSON.stringify(next.organization_coordination)) ||
+        (stored.organization_coordination?.work_ids &&
+          JSON.stringify(stored.organization_coordination.work_ids) !==
+            JSON.stringify(next.organization_coordination?.work_ids)) ||
         JSON.stringify(stored.nodes.map(organizationNodeDefinition)) !==
           JSON.stringify(next.nodes.map(organizationNodeDefinition)) ||
         next.nodes.some((node, index) => {
@@ -279,6 +285,11 @@ export class WorkDagStore {
         })
       )
         throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
+      if (next.organization_coordination?.status === "armed" &&
+        (next.mode !== "active" || next.archived_at)) {
+        next.organization_coordination.status = next.mode === "cancelled" ? "cancelled" : "paused";
+        next.organization_coordination.reason = "PLAN_INACTIVE";
+      }
       for (const node of next.nodes) {
         if (node.attempts.length) continue;
         if (
@@ -340,6 +351,10 @@ export class WorkDagStore {
       if (g.execution && ["running", "waiting"].includes(g.execution.status)) {
         g.execution.status = "paused";
         g.execution.reason = "OWNER_QUIESCED";
+      }
+      if (g.organization_coordination?.status === "armed") {
+        g.organization_coordination.status = "paused";
+        g.organization_coordination.reason = "OWNER_QUIESCED";
       }
       for (const n of g.nodes) {
         if (n.organization_wait?.status === "waiting") {
