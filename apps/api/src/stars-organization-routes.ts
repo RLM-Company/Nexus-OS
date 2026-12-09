@@ -6,7 +6,11 @@ import {
   type StarsOrganization,
   type StarsOrganizationInput
 } from "@cosmora/contracts";
-import { organizationAssignments, StarsOrganizationValidationError, validateOrganizationRevision } from "@cosmora/core";
+import {
+  organizationAssignments,
+  StarsOrganizationValidationError,
+  validateOrganizationRevision
+} from "@cosmora/core";
 import { StarsOrganizationStoreError, type StarsOrgStore } from "@cosmora/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
@@ -77,17 +81,22 @@ export function registerStarsOrganizationRoutes(
     { validatorCompiler: TypeBoxValidatorCompiler, schema: { body: create } },
     (request, reply) =>
       ownerOnly(request, reply, (identity) => {
-        organizationAssignments(STARS_ORGANIZATION_PREFIX + "validation", request.body.configuration);
-        return reply.code(201).send(
-          view(
-            store.createOrganization(
-              identity.owner_id,
-              identity.actor_id,
-              request.body.client_request_id,
-              request.body.configuration
-            )
-          )
+        organizationAssignments(
+          STARS_ORGANIZATION_PREFIX + "validation",
+          request.body.configuration
         );
+        return reply
+          .code(201)
+          .send(
+            view(
+              store.createOrganization(
+                identity.owner_id,
+                identity.actor_id,
+                request.body.client_request_id,
+                request.body.configuration
+              )
+            )
+          );
       })
   );
   app.get<{ Params: { teamScope: string }; Querystring: { version?: string } }>(
