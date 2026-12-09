@@ -73,6 +73,28 @@ export const OrganizationMeetingTurnApplySchema = Type.Object({
   artifact_sha256: Type.String({ pattern: "^[0-9a-f]{64}$" })
 }, { additionalProperties: false });
 export type OrganizationMeetingTurnApply = Static<typeof OrganizationMeetingTurnApplySchema>;
+export const OrganizationMeetingResolutionRequestSchema = Type.Object({
+  ...turnVersions, acknowledge_cost: Type.Literal(true)
+}, { additionalProperties: false });
+export type OrganizationMeetingResolutionRequest = Static<typeof OrganizationMeetingResolutionRequestSchema>;
+export const OrganizationMeetingResolutionApplySchema = Type.Object({
+  ...OrganizationMeetingTurnApplySchema.properties, prepare_tasks: Type.Boolean()
+}, { additionalProperties: false });
+export type OrganizationMeetingResolutionApply = Static<typeof OrganizationMeetingResolutionApplySchema>;
+export type OrganizationMeetingResolutionReport = {
+  action: "resolve";
+  text: string;
+  basis: string[];
+  tasks: { title: string; goal: string; assignment_id: string }[];
+};
+export type OrganizationMeetingResolution = {
+  receipt: OrganizationMeetingAgentTurn;
+  report: OrganizationMeetingResolutionReport;
+  decision_id: string;
+  message_sequence: number;
+  prepare_tasks: boolean;
+  task_plan: { plan_id: string; graph_id: string } | null;
+};
 export const OrganizationMeetingRoundRequestSchema = Type.Object({
   ...turnVersions,
   client_request_id: Id,
@@ -114,10 +136,12 @@ export type OrganizationMeetingTurnOrigin = {
   context: string;
   claim_ids: string[];
   automatic_round?: { id: string; step: number; policy_version: number };
+  resolution?: { basis_ids: string[]; candidate_assignment_ids: string[] };
 };
 export type OrganizationMeetingTurnReport =
   | { action: "claim"; kind: "hypothesis" | "argument_for" | "argument_against"; text: string }
-  | { action: "object"; target_claim_id: string; weak_point: string; proposal: string };
+  | { action: "object"; target_claim_id: string; weak_point: string; proposal: string }
+  | OrganizationMeetingResolutionReport;
 export type OrganizationMeetingAgentTurn = {
   meeting_version: number;
   project_id: string;
@@ -178,6 +202,7 @@ export type OrganizationMeeting = {
   execution_enabled: false;
   agent_turns?: OrganizationMeetingAgentTurn[];
   automatic_round?: OrganizationMeetingRound;
-  report_status: "not_delivered";
+  resolution?: OrganizationMeetingResolution;
+  report_status: "not_delivered" | "recorded_for_manager";
 };
 export type OrganizationMeetingPage = { items: OrganizationMeeting[]; next_cursor: string | null };

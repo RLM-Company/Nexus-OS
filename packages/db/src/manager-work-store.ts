@@ -861,7 +861,7 @@ export class ManagerWorkStore {
     if (JSON.stringify(meetingTurn) !== JSON.stringify(binding.organization_meeting_turn)) return false;
     if (meetingTurn) {
       if (plan.initiative_origin || meetingTurn.project_id !== work.project_id ||
-        node.id !== "speak" || binding.attempt !== 1 || binding.organization_parallel ||
+        node.id !== (meetingTurn.resolution ? "resolve" : "speak") || binding.attempt !== 1 || binding.organization_parallel ||
         binding.organization_reassignment || binding.organization_quality ||
         binding.organization_quality_revision || binding.organization_management ||
         binding.organization_task_creation || binding.organization_delegated_by ||
@@ -893,9 +893,17 @@ export class ManagerWorkStore {
           (round.pending && (round.pending.work_id !== work.id || round.pending.graph_id !== graph.id ||
             round.pending.plan_id !== stage.plan_id))) return false;
       } else if (round?.status === "running") return false;
+      if (meetingTurn.resolution && (
+        meetingTurn.automatic_round || meeting.resolution || meeting.input.report_to_assignment_id !== meetingTurn.assignment_id ||
+        (round && round.input.project_id !== work.project_id) ||
+        !stage.assignments.some((a) => a.node_id === node.id && Number(a.effective_autonomy_ceiling.slice(1)) >= 3) ||
+        JSON.stringify(meetingTurn.resolution.basis_ids) !== JSON.stringify([
+          ...meeting.protocol.claims.map((c) => c.id), ...meeting.protocol.objections.map((o) => o.id)
+        ])
+      )) return false;
       return meeting.protocol.status === "open" && meeting.protocol.digest === meetingTurn.protocol_digest &&
-        meeting.input.assignment_ids.includes(meetingTurn.assignment_id) &&
-        (meeting.agent_turns?.length ?? 0) < 8 &&
+        (meetingTurn.resolution || (meeting.input.assignment_ids.includes(meetingTurn.assignment_id) &&
+        (meeting.agent_turns?.length ?? 0) < 8)) &&
         !meeting.agent_turns?.some((t) => t.project_id !== work.project_id) &&
         meetingTurn.context === JSON.stringify({ agenda: meeting.input.agenda, protocol: meeting.protocol }) &&
         JSON.stringify(meetingTurn.claim_ids) === JSON.stringify(meeting.protocol.claims.map((c) => c.id));
@@ -1455,6 +1463,24 @@ export class ManagerWorkStore {
     if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
     const record = value as Record<string, unknown>;
     const validText = (t: unknown): t is string => typeof t === "string" && Boolean(t.trim()) && t.length <= 2000;
+    if (origin.resolution) {
+      if (record.action !== "resolve" || Object.keys(record).length !== 4 || !validText(record.text) ||
+        !Array.isArray(record.basis) || !record.basis.length || record.basis.length > 32 ||
+        new Set(record.basis).size !== record.basis.length ||
+        record.basis.some((id: unknown) => typeof id !== "string" || !origin.resolution!.basis_ids.includes(id)) ||
+        !Array.isArray(record.tasks) || record.tasks.length > 4) return invalid();
+      const tasks: { title: string; goal: string; assignment_id: string }[] = [];
+      for (const task of record.tasks as unknown[]) {
+        if (!task || typeof task !== "object" || Array.isArray(task) || Object.keys(task).length !== 3)
+          return invalid();
+        const t = task as Record<string, unknown>;
+        if (!validText(t.title) || t.title.length > 160 || !validText(t.goal) ||
+          typeof t.assignment_id !== "string" || !origin.resolution.candidate_assignment_ids.includes(t.assignment_id))
+          return invalid();
+        tasks.push({ title: t.title, goal: t.goal, assignment_id: t.assignment_id });
+      }
+      return { action: "resolve", text: record.text, basis: record.basis as string[], tasks };
+    }
     if (record.action === "claim" && Object.keys(record).length === 3 &&
       (record.kind === "hypothesis" || record.kind === "argument_for" || record.kind === "argument_against") &&
       validText(record.text))
