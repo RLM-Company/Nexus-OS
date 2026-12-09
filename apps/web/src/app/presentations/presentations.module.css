@@ -686,3 +686,50 @@
 .referenceGallery label {
   overflow-wrap: anywhere;
 }
+
+.designLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+}
+.designControls,
+.designPreview {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+}
+.designPalette {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 8px;
+}
+.designPalette input {
+  width: 100%;
+  min-height: 36px;
+}
+.designSample {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8%;
+  width: 100%;
+  max-height: 480px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  border: 1px solid currentColor;
+}
+.designSample strong {
+  font-size: clamp(18px, 3vw, 36px);
+}
+.designAccent {
+  width: 35%;
+  height: 6px;
+}
+@media (max-width: 700px) {
+  .designLayout {
+    grid-template-columns: 1fr;
+  }
+}

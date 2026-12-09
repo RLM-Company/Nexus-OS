@@ -17,6 +17,7 @@ import { PresentationSearch } from "./presentation-search";
 import { PresentationWork } from "./presentation-work";
 import { PresentationSource } from "./presentation-source";
 import { PresentationReferences } from "./presentation-references";
+import { PresentationDesign } from "./presentation-design";
 import {
   presentationWorkReference,
   type PresentationWorkReference
@@ -440,6 +441,14 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
         <PresentationReferences
           key={`${deck.id}:${deck.version}`}
           deckId={deck.id}
+          disabled={busy || dirty}
+        />
+      )}
+      {deck && (
+        <PresentationDesign
+          key={`${deck.id}:${deck.version}`}
+          deckId={deck.id}
+          title={deck.title}
           disabled={busy || dirty}
         />
       )}
