@@ -185,7 +185,9 @@ export class WorkDagCoordinator {
     const node = graph.nodes.find((n) => n.id === nodeId);
     const binding = stage.assignments.find((a) => a.node_id === nodeId);
     const position = org.configuration.assignments.find((a) => a.id === binding?.assignment_id);
-    const participant = org.configuration.participants.find((p) => p.id === binding?.participant_id);
+    const participant = org.configuration.participants.find(
+      (p) => p.id === binding?.participant_id
+    );
     const effective = organizationAssignments(org.team_scope, org.configuration).find(
       (a) => a.assignment_id === binding?.assignment_id
     );
@@ -215,7 +217,9 @@ export class WorkDagCoordinator {
       throw new WorkDagConflict("PROJECT_PAUSED");
     const requestId =
       "org-dispatch:" +
-      createHash("sha256").update(JSON.stringify([graph.id, node.id])).digest("hex");
+      createHash("sha256")
+        .update(JSON.stringify([graph.id, node.id]))
+        .digest("hex");
     const child = this.works.create(
       project,
       owner,
@@ -889,8 +893,7 @@ export class WorkDagCoordinator {
           if (child.status === "paused" && !child.inflight_run_id) {
             if (this.works.organizationWorkAllowed(child))
               this.manager.control(child.id, owner, child.version, "resume");
-          }
-          else if (child.pause_requested) this.works.save({ ...child, pause_requested: false });
+          } else if (child.pause_requested) this.works.save({ ...child, pause_requested: false });
         } else
           this.manager.control(
             child.id,
