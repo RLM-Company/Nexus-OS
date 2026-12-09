@@ -16,7 +16,10 @@ const invalid = (): never => {
 export function organizationWorkDagPreview(input: OrganizationTaskPlanInput): WorkDagCreate {
   // Explicit projection: no organization authority or assignment masquerades
   // as a Work DAG execution grant or project membership.
-  const nodes = input.nodes.map(({ assignment_id: _assignment, ...node }) => node);
+  const nodes = input.nodes.map(({ assignment_id, ...node }) => {
+    void assignment_id;
+    return node;
+  });
   try {
     validateWorkDag(nodes);
   } catch {
