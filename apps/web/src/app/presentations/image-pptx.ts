@@ -50,7 +50,7 @@ export function createImagePptx(input: ImagePptxInput): Uint8Array {
       throw Error("INVALID_SLIDE_IMAGE");
     const i = index + 1;
     const name = `render${i}.${slide.mime === "image/png" ? "png" : "jpg"}`;
-    entries[`ppt/media/${name}`] = slide.bytes;
+    entries[`ppt/media/${name}`] = new Uint8Array(slide.bytes);
     let x = 0, y = 0, cx: number = width, cy: number = height;
     let crop = "";
     if (input.fit === "contain") {

@@ -40,15 +40,28 @@ export function presentationRenderInput(
     ["rules", passport.instructions, 120],
     ["brief", manifest.design, 100]
   ] as const;
-  const designExcerpted = excerpts.some(([, value, length]) => value.length > length);
-  const prompt = [
+  let designExcerpted = false;
+  const essential = [
     `Create one complete professional presentation slide, image fills native canvas ${aspect_ratio}. Target export ${manifest.aspect_ratio}; keep all text and important elements within central safe area. No mockup, frame, watermark or extra words.`,
     `Palette ${passport.palette.join(",")}; density ${passport.density}.`,
-    ...excerpts.map(([key, value, length]) => `${key}: ${Array.from(value.slice(0, length)).filter((c) => !(c.length === 1 && c.charCodeAt(0) >= 0xd800 && c.charCodeAt(0) <= 0xdfff)).join("")}`),
     `Direction: ${slide.direction}`,
     `Render exactly this title and body, as text on the slide: ${JSON.stringify({ title: slide.title, body: slide.body })}`,
     manifest.numbering ? `Slide number ${manifest.plan!.findIndex((item) => item.slide_id === slideId) + 1}.` : "No slide number."
   ].join("\n");
+  let remaining = 2000 - essential.length;
+  if (remaining < 0) throw new PresentationError("LIMIT_EXCEEDED");
+  const descriptions: string[] = [];
+  excerpts.forEach(([key, value, limit], index) => {
+    const budget = Math.min(limit, Math.max(0, Math.floor(remaining / (excerpts.length - index)) - key.length - 3));
+    const text = Array.from(value.slice(0, budget)).filter((c) => !(c.length === 1 && c.charCodeAt(0) >= 0xd800 && c.charCodeAt(0) <= 0xdfff)).join("");
+    if (text !== value) designExcerpted = true;
+    if (text) {
+      const row = `${key}: ${text}`;
+      descriptions.push(row);
+      remaining -= row.length + 1;
+    }
+  });
+  const prompt = [essential, ...descriptions].join("\n");
   if (prompt.length > 2000) throw new PresentationError("LIMIT_EXCEEDED");
   const options = { size, aspect_ratio, quality, format, count: 1 };
   const expectedMediaFingerprint = hash(JSON.stringify({

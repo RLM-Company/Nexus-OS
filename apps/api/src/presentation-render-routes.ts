@@ -4,6 +4,7 @@ import { isValidChatAttachments, sameChatAttachments, type ChatImageAttachment, 
 import {
   PresentationError,
   parseVisualCritic,
+  presentationContentKey,
   type RenderReview,
   type GeneralChatStore,
   type PresentationManifestStore,
@@ -120,6 +121,7 @@ export function registerPresentationRenderRoutes(options: {
         version: saved.version,
         deck_version: deck.version,
         aspect_ratio: saved.manifest.aspect_ratio,
+        content_key: presentationContentKey(saved.manifest),
         critic_available: Boolean(chats),
         slides: saved.manifest.plan.map((slide) => {
           const selection = saved.manifest.slides.find((entry) => entry.slide_id === slide.slide_id);
@@ -258,7 +260,7 @@ export function registerPresentationRenderRoutes(options: {
           if (total > 100 * 1024 * 1024) throw new PresentationError("LIMIT_EXCEEDED");
           return { slide_id: slide.slide_id, title: slide.title, notes: slide.notes, render, review: selected.review };
         });
-        return { version: saved.version, deck_version: deck.version, title: deck.title, aspect_ratio: manifest.aspect_ratio, background: manifest.design_passport.palette[0], slides, size_bytes: total };
+        return { version: saved.version, deck_version: deck.version, title: deck.title, aspect_ratio: manifest.aspect_ratio, background: manifest.design_passport!.palette[0], slides, size_bytes: total };
       } catch (cause) {
         return fail(reply, cause);
       }

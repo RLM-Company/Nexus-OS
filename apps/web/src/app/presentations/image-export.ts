@@ -15,9 +15,11 @@ type ExportManifest = {
     render: { id: string; mime: "image/png" | "image/jpeg"; sha256: string; size_bytes: number };
   }[];
 };
-export async function exportImageDeck(deckId: string, fit: "contain" | "crop", signal: AbortSignal) {
+export async function exportImageDeck(deckId: string, fit: "contain" | "crop", expected: { version: number; deck_version: number }, signal: AbortSignal) {
   const root = `${endpoint}/${deckId}`;
   const manifest = await api<ExportManifest>(`${root}/image-export`, { signal });
+  if (manifest.version !== expected.version || manifest.deck_version !== expected.deck_version)
+    throw Error("CONFLICT");
   if (!manifest.slides.length || manifest.slides.length > 50 || manifest.size_bytes > 100 * 1024 * 1024)
     throw Error("IMAGE_EXPORT_LIMIT");
   const slides = [];
