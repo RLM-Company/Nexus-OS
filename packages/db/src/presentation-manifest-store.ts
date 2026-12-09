@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { parseRenderReview, type RenderReview } from "./presentation-critic.js";
 import { parsePresentationPlan, type PlannedSlide } from "./presentation-plan.js";
 import { parsePresentationDesign, type PresentationDesign } from "./presentation-design.js";
 import { PresentationError, PresentationStore } from "./presentation-store.js";
@@ -22,7 +23,7 @@ export type PresentationManifest = {
   preserve_text: boolean;
   numbering: boolean;
   plan?: PlannedSlide[];
-  slides: { slide_id: string; direction: string; render_id: string | null }[];
+  slides: { slide_id: string; direction: string; render_id: string | null; review?: RenderReview }[];
 };
 export type PresentationManifestRevision = {
   presentation_id: string;
@@ -83,11 +84,17 @@ export function parsePresentationManifest(input: unknown): PresentationManifest 
     return invalid();
   const ids = new Set<string>();
   const slides = value.slides.map((raw: unknown) => {
-    const slide = record(raw, ["slide_id", "direction", "render_id"]);
+    const slide = record(raw, ["slide_id", "direction", "render_id", ...(raw && typeof raw === "object" && Object.hasOwn(raw, "review") ? ["review"] : [])]);
     const slideId = id(slide.slide_id);
     if (ids.has(slideId)) return invalid();
     ids.add(slideId);
+    let review: RenderReview | undefined;
+    if (slide.review !== undefined) {
+      if (slide.render_id === null) return invalid();
+      try { review = parseRenderReview(slide.review); } catch { return invalid(); }
+    }
     return {
+      ...(review ? { review } : {}),
       slide_id: slideId,
       direction: text(slide.direction, 2000),
       render_id: slide.render_id === null ? null : id(slide.render_id)

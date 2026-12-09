@@ -1147,6 +1147,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       refs: dependencies.presentationReferenceStore,
       renders: dependencies.presentationRenderStore,
       media: dependencies.mediaService,
+      chats: dependencies.generalChatStore,
       identityFor
     });
   if (dependencies.presentationStore && dependencies.managerWorkStore && dependencies.projectStore)

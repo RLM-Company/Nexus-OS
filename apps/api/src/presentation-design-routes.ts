@@ -139,7 +139,8 @@ export function registerPresentationDesignRoutes(
             return {
               slide_id: slide.id,
               direction: prior?.direction ?? "",
-              render_id: unchanged ? (prior?.render_id ?? null) : null
+              render_id: unchanged ? (prior?.render_id ?? null) : null,
+              ...(unchanged && prior?.review ? { review: prior.review } : {})
             };
           })
         });
