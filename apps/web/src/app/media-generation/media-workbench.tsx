@@ -28,6 +28,25 @@ type Reference = ChatImageAttachment & { id: string; url: string };
 export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sound" | "music" }) {
   const video = surface === "video";
   const [gallery, setGallery] = useState(false);
+  const [section, setSection] = useState<"create" | "edit" | "profiles">("create");
+  const navigation = useRef(false);
+  const editSection = useRef<HTMLDivElement>(null);
+  const profileSection = useRef<HTMLDivElement>(null);
+  const navigate = (next: "create" | "edit" | "profiles") => {
+    navigation.current = true;
+    setGallery(false);
+    setSection(next);
+  };
+  useEffect(() => {
+    if (gallery || !navigation.current) return;
+    navigation.current = false;
+    const target = section === "edit" ? editSection.current : section === "profiles" ? profileSection.current : null;
+    if (!target) return;
+    const details = target.querySelector("details");
+    if (details) details.open = true;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "start" });
+  }, [gallery, section]);
   const [studioProfile, setStudioProfile] = useState<StudioProfile | null>(null);
   const [prompt, setPrompt] = useState("");
   const [ratio, setRatio] = useState("1:1");
@@ -75,7 +94,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
           setRatio(value.ratio);
         if (
           typeof value.style === "string" &&
-          ["Авто", "Фотореализм", "Иллюстрация", "Кино", "Минимализм"].includes(value.style)
+          ["Авто", "Фотореализм", "Иллюстрация", "Кино", "Минимализм", "Аниме", "3D", "Акварель", "Редакционный"].includes(value.style)
         )
           setStyle(value.style);
         if (typeof value.duration === "string" && ["5", "10", "15"].includes(value.duration))
@@ -326,9 +345,11 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
       </header>
       {!video && (
         <div className={styles.views} role="group" aria-label="Раздел изображений">
-          <button type="button" aria-pressed={!gallery} onClick={() => setGallery(false)}>
+          <button type="button" aria-pressed={!gallery && section === "create"} onClick={() => navigate("create")}>
             <WorkspaceIcon name="plus" /> Создать
           </button>
+          <button type="button" aria-pressed={!gallery && section === "edit"} onClick={() => navigate("edit")}>Редактор</button>
+          <button type="button" aria-pressed={!gallery && section === "profiles"} onClick={() => navigate("profiles")}>Персонажи и стили</button>
           <button type="button" aria-pressed={gallery} onClick={() => setGallery(true)}>
             <WorkspaceIcon name="images" /> Галерея
           </button>
@@ -362,6 +383,8 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                 onChange={(event) => setPrompt(event.target.value)}
               />
             </label>
+            {!video && studioProfile && <p role="status">Профиль: {studioProfile.name} · v{studioProfile.version}</p>}
+            {!video && capabilities?.image_generation && <p>Модель: {capabilities.image_generation.model ?? "не подключена"} · {capabilities.image_generation.ready ? "доступна" : "недоступна"}</p>}
             {!video && (
               <ImageStudioPromptAssistant
                 prompt={prompt}
@@ -397,7 +420,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               </div>
             )}
             {!video && (
-              <div className={styles.references}>
+              <div ref={editSection} tabIndex={-1} className={styles.references}>
                 <div className={styles.sectionTitle}>
                   <h3>Референсы</h3>
                   <span>{references.length + Number(Boolean(sourceId))} / 2</span>
@@ -590,7 +613,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                   value={style}
                   onChange={(event) => setStyle(event.target.value)}
                 >
-                  {["Авто", "Фотореализм", "Иллюстрация", "Кино", "Минимализм"].map((value) => (
+                  {["Авто", "Фотореализм", "Иллюстрация", "Кино", "Минимализм", "Аниме", "3D", "Акварель", "Редакционный"].map((value) => (
                     <option key={value}>{value}</option>
                   ))}
                 </select>
@@ -663,12 +686,14 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               </>
             ) : (
               <>
+                <div ref={profileSection} tabIndex={-1}>
                 <ImageStudioLibrary
                   selected={studioProfile}
                   onSelect={setStudioProfile}
                   onUseReference={(file) => void read([file])}
                   disabled={!hydrated || reading}
                 />
+                </div>
                 <ImageStudioBatchPanel
                   profile={studioProfile}
                   prompt={description}
