@@ -306,7 +306,10 @@ export class ManagerWorkStore {
       Boolean(dagBinding?.organization_dispatch)
     )
       throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REQUIRED");
-    if (dagBinding?.organization_dispatch && (!dormant || !dagBinding.task_only || dagBinding.bound))
+    if (
+      dagBinding?.organization_dispatch &&
+      (!dormant || !dagBinding.task_only || dagBinding.bound)
+    )
       throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REQUIRED");
     const mode = this.dag.projectMode(projectId, ownerId);
     if (mode === "cancelled") throw new ManagerWorkConflict("PROJECT_CANCELLED");
@@ -612,8 +615,7 @@ export class ManagerWorkStore {
       !node ||
       !stage.assignments.some(
         (assigned) =>
-          assigned.node_id === node.id &&
-          Number(assigned.effective_autonomy_ceiling.slice(1)) >= 2
+          assigned.node_id === node.id && Number(assigned.effective_autonomy_ceiling.slice(1)) >= 2
       ) ||
       node.depends_on.length ||
       node.attempts.length !== 1 ||
