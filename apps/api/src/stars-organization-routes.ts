@@ -1641,6 +1641,33 @@ export function registerStarsOrganizationRoutes(
         )
       )
   );
+  app.post<{
+    Params: { teamScope: string; ruleId: string };
+    Body: { project_id: string; expected_version: number; expected_organization_version: number;
+      context: string; confirm: true; acknowledge_cost: true };
+  }>(
+    base + "/:teamScope/initiatives/:ruleId/evaluate",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({ teamScope: Scope, ruleId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }),
+        body: Type.Object({
+          project_id: Type.String({ minLength: 1, maxLength: 160 }),
+          expected_version: Version, expected_organization_version: Version,
+          context: Type.String({ maxLength: 8000 }),
+          confirm: Type.Literal(true), acknowledge_cost: Type.Literal(true)
+        }, { additionalProperties: false })
+      }
+    },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      const b = request.body;
+      return store.withProactiveOccurrence(request.params.teamScope, identity.owner_id,
+        request.params.ruleId, b.expected_version, b.expected_organization_version,
+        canProposeOrganizationInitiative, (rule, org) =>
+          dag.evaluateOrganizationInitiative(b.project_id, identity.owner_id, rule, org, b.context, store));
+    })
+  );
   app.post<{ Params: { teamScope: string; ruleId: string }; Body: StarsProactiveAction }>(
     base + "/:teamScope/initiatives/:ruleId/review",
     {

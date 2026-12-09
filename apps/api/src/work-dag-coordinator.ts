@@ -18,7 +18,8 @@ import {
   type OrganizationCommunicationGrant,
   type OrganizationQualityGrant,
   type OrganizationQualityRevision,
-  type StarsOrganization
+  type StarsOrganization,
+  type StarsProactiveRule
 } from "@cosmora/contracts";
 import {
   organizationAssignments,
@@ -115,6 +116,7 @@ export class WorkDagCoordinator {
       actor !== owner ||
       plan.team_scope !== org.team_scope ||
       plan.organization_version !== org.version ||
+      (plan.initiative_origin && plan.initiative_origin.project_id !== project) ||
       plan.reports.length
     )
       throw new WorkDagConflict("ORGANIZATION_STAGE_STALE_OR_REVIEWED");
@@ -298,6 +300,12 @@ export class WorkDagCoordinator {
     } else if (node.organization_wait) {
       throw new WorkDagConflict("ORGANIZATION_REPLY_WAIT_RESERVED");
     }
+    const initiative = plan.initiative_origin;
+    if (initiative && (initiative.project_id !== project || nodeId !== "evaluate" ||
+      batch || management || delegatedBy || creation || quality || revision ||
+      replySequence !== undefined || communication.inbox_sequences.length ||
+      communication.recipient_assignment_ids.length))
+      throw new WorkDagConflict("ORGANIZATION_INITIATIVE_INVALID");
     const creationIds = creation?.assignment_ids ?? [];
     const creationCandidates = creation
       ? organizationCreationCandidates(org, graph, nodeId).filter((a) =>
@@ -450,6 +458,7 @@ export class WorkDagCoordinator {
         ...(revision ? { organization_quality_revision: revision } : {}),
         ...(managementGrant ? { organization_management: managementGrant } : {}),
         ...(creationGrant ? { organization_task_creation: creationGrant } : {}),
+        ...(initiative ? { organization_initiative: initiative } : {}),
         ...(delegatedBy ? { organization_delegated_by: delegatedBy } : {})
       }
     );
@@ -464,6 +473,7 @@ export class WorkDagCoordinator {
           position_instructions: position.instructions ?? "",
           ...(managementGrant ? { delegation_candidates: candidates } : {}),
           ...(creationGrant ? { creation_candidates: creationCandidates } : {}),
+          ...(initiative ? { initiative_context: initiative.context, occurrence_due_at: initiative.due_at } : {}),
           ...(delegatedBy ? { delegation_source: delegatedBy } : {}),
           ...(parallelBinding ? { verified_dependency_evidence: dependencyEvidence } : {}),
           ...(quality
@@ -534,6 +544,31 @@ export class WorkDagCoordinator {
     if (!this.works.organizationWorkAllowed(bound))
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
     return this.manager.control(bound.id, owner, bound.version, "resume")!;
+  }
+
+  evaluateOrganizationInitiative(
+    project: string, owner: string, rule: StarsProactiveRule, org: StarsOrganization,
+    context: string, orgStore: StarsOrgStore
+  ) {
+    this.works.assertWritable(owner);
+    if (!rule.occurrence || rule.status !== "pending_review" ||
+      context.length > 8000 || this.manager.schedulingBlock(project, owner))
+      throw new WorkDagConflict("ORGANIZATION_INITIATIVE_INVALID");
+    const origin = { rule_id: rule.id, rule_version: rule.version, due_at: rule.occurrence.due_at,
+      project_id: project, context };
+    const plan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
+      client_request_id: "initiative-plan-" + createHash("sha256")
+        .update(JSON.stringify([rule.id, rule.occurrence.due_at])).digest("hex"),
+      expected_version: org.version,
+      title: rule.input.title,
+      nodes: [{ id: "evaluate", title: rule.input.title, goal: rule.input.goal,
+        assignment_id: rule.input.assignment_id, depends_on: [] }]
+    }, validateOrganizationTaskPlan, undefined, origin);
+    const graph = this.stageOrganizationPlan(project, owner, owner, plan, org);
+    const work = this.dispatchOrganizationNode(project, owner, owner, graph.id, graph.version,
+      "evaluate", plan, org);
+    return { plan_id: plan.id, graph_id: graph.id, work_id: work.id, status: work.status,
+      proposed_tasks_execution_enabled: false as const };
   }
 
   applyOrganizationTaskCreation(

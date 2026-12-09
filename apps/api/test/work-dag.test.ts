@@ -11,7 +11,7 @@ import type {
   WorkDagNodeInput,
   WorkOwnerBudget
 } from "@cosmora/contracts";
-import { validateOrganizationTaskPlan } from "@cosmora/core";
+import { canProposeOrganizationInitiative, validateOrganizationTaskPlan } from "@cosmora/core";
 import {
   AgentBlueprintStore,
   AgentInstanceStore,
@@ -2114,6 +2114,92 @@ it.each(["create", "outside assignment", "cycle", "critic rejects", "stale roste
     } finally {
       await app.close();
     }
+  }
+);
+
+it.each(["propose", "no action", "insufficient", "invalid report", "cancel before claim"] as const)(
+  "evaluates a due organization initiative without launching proposed tasks: %s",
+  async (scenario) => {
+    const f = await fixture({
+      output: (request) => {
+        if (request.task_type !== "manager_work_draft" ||
+          !JSON.stringify(request.messages).includes("Evaluate current research needs")) return undefined;
+        return { files: [{ name: "organization_initiative.json", content: JSON.stringify({
+          decision: scenario === "no action" ? "NO_ACTION" :
+            scenario === "insufficient" ? "INSUFFICIENT_CONTEXT" : "PROPOSE",
+          summary: "Evaluation of the supplied context.",
+          proposed_tasks: scenario === "no action" || scenario === "insufficient" || scenario === "invalid report"
+            ? [] : ["Review the research backlog"]
+        }) }] };
+      }
+    });
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const configuration: StarsOrganizationInput = {
+      name: "Initiative team", autonomy: "A2",
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A2" }],
+      participants: [{ id: "a", name: "Analyst", kind: "agent", autonomy: "A2" }],
+      assignments: [{ id: "a", participant_id: "a", department_id: "d",
+        manager_assignment_id: null, role: "executor", title: "Analyst", autonomy: "A2" }]
+    };
+    const org = orgStore.createOrganization(owner, owner, "initiative-evaluation", configuration);
+    const app = Fastify();
+    try {
+      registerStarsMissionRoutes({ app, store: new StarsMissionStore(f.db.sqlite),
+        orgStore, dag: f.dag, identityFor: () => ({
+          owner_id: owner, actor_id: owner, actor_kind: "owner", assurance: "local",
+          session_id: owner, authenticated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60_000).toISOString()
+        }) });
+      const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope);
+      const due = new Date(Date.now() + 3600000).toISOString();
+      const rule = orgStore.createProactiveRule(org.team_scope, owner, owner, {
+        client_request_id: "evaluation", expected_organization_version: org.version,
+        assignment_id: "a", title: "Research review", goal: "Evaluate current research needs",
+        due_at: due, mode: "once"
+      }, canProposeOrganizationInitiative);
+      const body = { project_id: f.project.id, expected_version: rule.version,
+        expected_organization_version: org.version, context: "Three research topics are waiting.",
+        confirm: true, acknowledge_cost: true };
+      const evaluate = (payload: Record<string, unknown>) => app.inject({
+        method: "POST", url: base + "/initiatives/" + rule.id + "/evaluate", payload
+      });
+      expect((await evaluate(body)).statusCode).toBe(409);
+      expect(orgStore.collectProactiveRules(due, canProposeOrganizationInitiative)).toBe(1);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(0);
+      const pending = { ...body, expected_version: rule.version + 1 };
+      expect((await evaluate({ ...pending, acknowledge_cost: false })).statusCode).toBe(400);
+      const admitted = await evaluate(pending);
+      expect(admitted.statusCode).toBe(200);
+      const receipt = admitted.json<{ plan_id: string; graph_id: string; work_id: string; proposed_tasks_execution_enabled: boolean }>();
+      expect(receipt.proposed_tasks_execution_enabled).toBe(false);
+      expect((await evaluate(pending)).json()).toEqual(receipt);
+      expect((await evaluate({ ...pending, context: "Altered context" })).statusCode).toBe(409);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      const plan = orgStore.organizationTaskPlans(org.team_scope, owner).items[0]!;
+      expect(plan.initiative_origin?.rule_id).toBe(rule.id);
+      if (scenario === "cancel before claim") {
+        const cancel = await app.inject({ method: "POST", url: base + "/initiatives/" + rule.id + "/review",
+          payload: { expected_version: pending.expected_version, action: "cancel" } });
+        expect(cancel.statusCode).toBe(200);
+        expect((await evaluate(pending)).statusCode).toBe(409);
+      }
+      await f.coordinator.execute(receipt.work_id, owner);
+      const result = f.store.get(receipt.work_id, owner)!;
+      const published = f.store.runtime.artifacts(f.project.id, owner, receipt.work_id).filter((a) => a.published);
+      if (scenario === "cancel before claim" || scenario === "invalid report") {
+        expect(result.status).toBe("failed");
+        expect(published).toHaveLength(0);
+        if (scenario === "cancel before claim") expect(f.calls).toHaveLength(0);
+      } else {
+        expect(result.status).toBe("completed");
+        expect(published).toHaveLength(1);
+        expect(published[0]?.name).toBe("organization_initiative.json");
+        expect(JSON.stringify(f.calls)).toContain("Three research topics are waiting.");
+      }
+      f.dag.advance();
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      expect(orgStore.organizationTaskPlans(org.team_scope, owner).items).toHaveLength(1);
+    } finally { await app.close(); }
   }
 );
 

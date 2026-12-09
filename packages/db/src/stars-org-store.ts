@@ -329,15 +329,18 @@ export class StarsOrgStore {
     actorId: string,
     input: OrganizationTaskPlanInput,
     validate: (org: StarsOrganization, input: OrganizationTaskPlanInput) => void,
-    origin?: NonNullable<OrganizationTaskPlan["manager_origin"]>
+    origin?: NonNullable<OrganizationTaskPlan["manager_origin"]>,
+    initiative?: NonNullable<OrganizationTaskPlan["initiative_origin"]>
   ): OrganizationTaskPlan {
     return automationTransaction(this.sqlite, () => {
       this.#checkOrganizationFence(ownerId);
-      if (input.client_request_id.startsWith("manager-plan-") !== Boolean(origin))
+      if (input.client_request_id.startsWith("manager-plan-") !== Boolean(origin) ||
+        input.client_request_id.startsWith("initiative-plan-") !== Boolean(initiative) ||
+        (origin && initiative))
         throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
       const current = this.organization(teamScope, ownerId);
       if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
-      const fingerprint = JSON.stringify(origin ? [actorId, input, origin] : [actorId, input]);
+      const fingerprint = JSON.stringify(origin || initiative ? [actorId, input, origin ?? initiative] : [actorId, input]);
       const prior = this.sqlite
         .prepare(
           "SELECT request_json,state_json FROM stars_organization_task_plans WHERE owner_id=? AND team_scope=? AND client_request_id=?"
@@ -360,6 +363,7 @@ export class StarsOrgStore {
         input,
         created_by: actorId,
         ...(origin ? { manager_origin: origin } : {}),
+        ...(initiative ? { initiative_origin: initiative } : {}),
         created_at: new Date().toISOString(),
         reports: []
       };
@@ -1251,6 +1255,25 @@ export class StarsOrgStore {
       });
     }
     return collected;
+  }
+
+  withProactiveOccurrence<T>(
+    scope: string, owner: string, id: string, version: number, organizationVersion: number,
+    eligible: (org: StarsOrganization, assignment: string) => boolean,
+    action: (rule: StarsProactiveRule, org: StarsOrganization) => T
+  ): T {
+    return this.#organizationTransaction(owner, () => {
+      const org = this.organization(scope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const rule = this.#proactiveRow(owner, scope, id);
+      if (rule.version !== version || org.version !== organizationVersion ||
+        rule.organization_version !== org.version)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      if (rule.status !== "pending_review" || !rule.occurrence ||
+        !eligible(org, rule.input.assignment_id))
+        throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      return action(rule, org);
+    });
   }
 
   reviewProactiveRule(
