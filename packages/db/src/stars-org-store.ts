@@ -37,7 +37,9 @@ export class StarsOrgStoreConflict extends Error {
   }
 }
 export class StarsOrganizationStoreError extends Error {
-  constructor(readonly code: "OWNER_DATA_FENCED" | "STALE_VERSION" | "NOT_FOUND" | "REQUEST_CONFLICT") {
+  constructor(
+    readonly code: "OWNER_DATA_FENCED" | "STALE_VERSION" | "NOT_FOUND" | "REQUEST_CONFLICT"
+  ) {
     super(code);
   }
 }
@@ -104,13 +106,19 @@ export class StarsOrgStore {
   organization(teamScope: string, ownerId: string, version?: number): StarsOrganization | null {
     this.#checkOrganizationFence(ownerId);
     if (!isStarsOrganizationScope(teamScope)) return null;
-    const row = (version === undefined
-      ? this.sqlite
-          .prepare("SELECT state_json FROM stars_org_snapshots WHERE team_scope=? AND owner_id=? ORDER BY version DESC LIMIT 1")
-          .get(teamScope, ownerId)
-      : this.sqlite
-          .prepare("SELECT state_json FROM stars_org_snapshots WHERE team_scope=? AND owner_id=? AND version=?")
-          .get(teamScope, ownerId, version)) as { state_json: string } | undefined;
+    const row = (
+      version === undefined
+        ? this.sqlite
+            .prepare(
+              "SELECT state_json FROM stars_org_snapshots WHERE team_scope=? AND owner_id=? ORDER BY version DESC LIMIT 1"
+            )
+            .get(teamScope, ownerId)
+        : this.sqlite
+            .prepare(
+              "SELECT state_json FROM stars_org_snapshots WHERE team_scope=? AND owner_id=? AND version=?"
+            )
+            .get(teamScope, ownerId, version)
+    ) as { state_json: string } | undefined;
     if (!row) return null;
     const stored = JSON.parse(row.state_json) as StarsOrganization;
     if (stored.kind !== "organization_draft_v1" || stored.team_scope !== teamScope)
@@ -121,7 +129,8 @@ export class StarsOrgStore {
   listOrganizations(ownerId: string, after = "") {
     this.#checkOrganizationFence(ownerId);
     const rows = this.sqlite
-      .prepare(`SELECT s.team_scope, s.version,
+      .prepare(
+        `SELECT s.team_scope, s.version,
         json_extract(s.state_json, '$.configuration.name') AS name,
         json_extract(s.state_json, '$.changed_at') AS changed_at
         FROM stars_org_snapshots s
@@ -129,13 +138,14 @@ export class StarsOrgStore {
           AND json_extract(s.state_json, '$.kind')='organization_draft_v1'
           AND s.version=(SELECT MAX(t.version) FROM stars_org_snapshots t
             WHERE t.owner_id=s.owner_id AND t.team_scope=s.team_scope)
-        ORDER BY s.team_scope LIMIT 101`)
+        ORDER BY s.team_scope LIMIT 101`
+      )
       .all(ownerId, after, STARS_ORGANIZATION_PREFIX + "%") as Array<{
-        team_scope: string;
-        version: number;
-        name: string;
-        changed_at: string;
-      }>;
+      team_scope: string;
+      version: number;
+      name: string;
+      changed_at: string;
+    }>;
     const items = rows.slice(0, 100);
     return { items, next_cursor: rows.length > 100 ? items.at(-1)!.team_scope : null };
   }
@@ -146,8 +156,11 @@ export class StarsOrgStore {
     clientRequestId: string,
     configuration: StarsOrganizationInput
   ): StarsOrganization {
-    const teamScope = STARS_ORGANIZATION_PREFIX +
-      createHash("sha256").update(JSON.stringify([ownerId, clientRequestId])).digest("hex");
+    const teamScope =
+      STARS_ORGANIZATION_PREFIX +
+      createHash("sha256")
+        .update(JSON.stringify([ownerId, clientRequestId]))
+        .digest("hex");
     return this.#organizationTransaction(ownerId, () => {
       const first = this.organization(teamScope, ownerId, 1);
       if (first) {
@@ -169,8 +182,15 @@ export class StarsOrgStore {
     return this.#organizationTransaction(ownerId, () => {
       const current = this.organization(teamScope, ownerId);
       if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
-      if (current.version !== expectedVersion) throw new StarsOrganizationStoreError("STALE_VERSION");
-      return this.#insertOrganization(teamScope, ownerId, actorId, expectedVersion + 1, configuration);
+      if (current.version !== expectedVersion)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      return this.#insertOrganization(
+        teamScope,
+        ownerId,
+        actorId,
+        expectedVersion + 1,
+        configuration
+      );
     });
   }
 
