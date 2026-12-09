@@ -14,12 +14,28 @@ const Department = Type.Object(
   },
   { additionalProperties: false }
 );
+const Lifecycle = Type.Union([
+  Type.Literal("active"),
+  Type.Literal("paused"),
+  Type.Literal("retired")
+]);
+const AgentProfile = Type.Object(
+  {
+    function: Title,
+    behavior: Type.String({ minLength: 1, maxLength: 2000 }),
+    instructions: Type.String({ maxLength: 8000 }),
+    lifetime: Type.Union([Type.Literal("permanent"), Type.Literal("temporary")])
+  },
+  { additionalProperties: false }
+);
 const Participant = Type.Object(
   {
     id: LocalId,
     name: Title,
     kind: Type.Union([Type.Literal("agent"), Type.Literal("human")]),
-    autonomy: AutonomyLevelSchema
+    autonomy: AutonomyLevelSchema,
+    status: Type.Optional(Lifecycle),
+    agent_profile: Type.Optional(AgentProfile)
   },
   { additionalProperties: false }
 );
@@ -31,7 +47,9 @@ const Assignment = Type.Object(
     manager_assignment_id: NullableId,
     role: Type.Union([Type.Literal("chief"), Type.Literal("manager"), Type.Literal("executor")]),
     title: Title,
-    autonomy: AutonomyLevelSchema
+    autonomy: AutonomyLevelSchema,
+    status: Type.Optional(Lifecycle),
+    instructions: Type.Optional(Type.String({ maxLength: 8000 }))
   },
   { additionalProperties: false }
 );
