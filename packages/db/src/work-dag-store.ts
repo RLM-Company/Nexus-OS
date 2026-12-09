@@ -9,7 +9,8 @@ import {
   type WorkDagClone
 } from "@cosmora/contracts";
 function organizationNodeDefinition(node: WorkDag["nodes"][number]) {
-  const { status, blocked_reason, attempts, artifacts, result, ...definition } = node;
+  const { status, blocked_reason, attempts, artifacts, result, organization_wait, ...definition } = node;
+  void organization_wait;
   void status;
   void blocked_reason;
   void attempts;
@@ -225,7 +226,12 @@ export class WorkDagStore {
         .all() as { state_json: string }[]
     ).map((r) => JSON.parse(r.state_json) as WorkDag);
   }
-  save(graph: WorkDag, message: string, admitOrganizationDispatch = false): WorkDag {
+  save(
+    graph: WorkDag,
+    message: string,
+    admitOrganizationDispatch = false,
+    changeOrganizationWait = false
+  ): WorkDag {
     this.writable(graph.owner_id);
     const next = structuredClone(graph);
     const stored = this.get(next.id, next.owner_id);
@@ -245,21 +251,42 @@ export class WorkDagStore {
           JSON.stringify(next.nodes.map(organizationNodeDefinition)) ||
         next.nodes.some((node, index) => {
           const prior = stored.nodes[index]!;
+          if (
+            !changeOrganizationWait &&
+            JSON.stringify(prior.organization_wait) !== JSON.stringify(node.organization_wait)
+          ) return true;
+          if (
+            prior.organization_wait?.status === "dispatched" &&
+            JSON.stringify(prior.organization_wait) !== JSON.stringify(node.organization_wait)
+          ) return true;
           if (JSON.stringify(prior.attempts) === JSON.stringify(node.attempts)) return false;
           return (
             !admitOrganizationDispatch ||
             prior.attempts.length !== 0 ||
             node.attempts.length !== 1 ||
             node.attempts[0]?.number !== 1 ||
-            node.depends_on.length !== 0
+            (node.depends_on.length !== 0 &&
+              (!changeOrganizationWait ||
+                prior.organization_wait?.status !== "waiting" ||
+                node.organization_wait?.status !== "dispatched" ||
+                !node.organization_wait.reply_sequence ||
+                node.depends_on.length !== 1 ||
+                node.depends_on[0] !== node.organization_wait.source_node_id))
           );
         })
       )
         throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
       for (const node of next.nodes) {
         if (node.attempts.length) continue;
+        if (node.organization_wait?.status === "waiting" &&
+          (next.mode !== "active" || next.archived_at)) {
+          node.organization_wait.status = next.mode === "cancelled" ? "cancelled" : "paused";
+          node.organization_wait.reason = "PLAN_INACTIVE";
+        }
         node.status = next.mode === "cancelled" ? "cancelled" : "blocked";
-        node.blocked_reason = "OWNER_DISPATCH_REQUIRED";
+        node.blocked_reason = node.organization_wait
+          ? "ORGANIZATION_REPLY_" + node.organization_wait.status.toUpperCase()
+          : "OWNER_DISPATCH_REQUIRED";
       }
     }
     next.version++;
@@ -308,6 +335,12 @@ export class WorkDagStore {
       if (g.execution && ["running", "waiting"].includes(g.execution.status)) {
         g.execution.status = "paused";
         g.execution.reason = "OWNER_QUIESCED";
+      }
+      for (const n of g.nodes) {
+        if (n.organization_wait?.status === "waiting") {
+          n.organization_wait.status = "paused";
+          n.organization_wait.reason = "OWNER_QUIESCED";
+        }
       }
       for (const n of g.nodes)
         if (n.status === "running" || (n.attempts.length && n.status === "blocked")) {
