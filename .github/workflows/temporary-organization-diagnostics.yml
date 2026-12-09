@@ -1,4 +1,4 @@
-name: Temporary organization diagnostics
+name: Temporary agent studio diagnostics
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.head_ref == 'feature/kosmora-organization-engine'
+    if: github.head_ref == 'feature/kosmora-agent-studio-v2'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -24,7 +24,7 @@ jobs:
       - name: Pinned formatter output
         run: |
           set -euo pipefail
-          for f in packages/contracts/src/{index,stars-organization}.ts packages/core/src/{index,stars-organization}.ts packages/core/test/stars-organization.test.ts packages/db/src/stars-org-store.ts apps/api/src/{stars-organization-routes,stars-mission-routes}.ts apps/api/test/stars-organization-api.test.ts docs/product/KOSMORA_ORGANIZATION_ENGINE_2026-12-09_RU.md; do
+          for f in packages/contracts/src/{index,stars-organization}.ts packages/core/src/{index,stars-organization}.ts packages/core/test/stars-organization.test.ts packages/db/src/stars-org-store.ts apps/api/src/{stars-organization-routes,stars-mission-routes}.ts apps/api/test/stars-organization-api.test.ts docs/product/KOSMORA_ORGANIZATION_ENGINE_2026-12-09_RU.md docs/product/KOSMORA_AGENT_STUDIO_V2_2026-12-09_RU.md; do
             pnpm exec prettier --write "$f"
             if ! git diff --quiet -- "$f"; then
               printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
