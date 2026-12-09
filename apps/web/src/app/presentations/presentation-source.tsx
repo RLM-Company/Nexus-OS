@@ -15,15 +15,10 @@ type Source = {
 
 const limit = 40_000;
 
-export function PresentationSource({
-  deckId,
-  disabled
-}: {
-  deckId: string;
-  disabled: boolean;
-}) {
+export function PresentationSource({ deckId, disabled }: { deckId: string; disabled: boolean }) {
   const [source, setSource] = useState<Source | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(false);
   const [changed, setChanged] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -67,6 +62,7 @@ export function PresentationSource({
     operation.current = controller;
     setBusy(true);
     setError("");
+    setReading(true);
     setStatus("Читаем файл локально…");
     try {
       if (!/\.(pdf|docx|txt)$/iu.test(file.name))
@@ -83,6 +79,7 @@ export function PresentationSource({
     } finally {
       if (operation.current === controller) {
         operation.current = null;
+        setReading(false);
         setBusy(false);
       }
     }
@@ -185,7 +182,7 @@ export function PresentationSource({
           </button>
         </fieldset>
       )}
-      {busy && (
+      {reading && (
         <button type="button" onClick={() => operation.current?.abort()}>
           Отменить операцию
         </button>

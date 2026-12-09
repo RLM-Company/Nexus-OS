@@ -87,15 +87,15 @@ export function registerPresentationSourceRoutes(
         const deck = decks.get(owner, id);
         const saved = manifests.get(owner, id);
         const { version, deck_version, source_mode, source_text, preserve_text } = request.body;
-        if (
-          deck.version !== deck_version ||
-          (saved?.version ?? 0) !== version
-        )
+        if (deck.version !== deck_version || (saved?.version ?? 0) !== version)
           throw new PresentationError("CONFLICT");
         if (
           typeof source_text !== "string" ||
           source_text.length > 40_000 ||
-          /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(source_text) ||
+          Array.from(source_text).some((character) => {
+            const code = character.charCodeAt(0);
+            return code === 127 || (code < 32 && ![9, 10, 13].includes(code));
+          }) ||
           (source_mode === "generate" && source_text !== "") ||
           (source_mode === "provided" && !source_text.trim())
         )
@@ -103,7 +103,7 @@ export function registerPresentationSourceRoutes(
         const previous = saved?.manifest;
         const unchanged =
           previous &&
-          saved.deck_version === deck.version &&
+          saved?.deck_version === deck.version &&
           previous.source_mode === source_mode &&
           previous.source_text === source_text &&
           previous.preserve_text === preserve_text;
