@@ -342,6 +342,7 @@ export interface ManagerWork {
     bound: boolean;
     task_only?: true;
     organization_dispatch?: true;
+    organization_parallel?: { policy_version: number; dependency_artifact_ids: string[] };
     organization_reassignment?: OrganizationReassignment;
     organization_communication?: OrganizationCommunicationGrant;
     organization_management?: { target_node_ids: string[] };
