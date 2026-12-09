@@ -35,7 +35,7 @@ import {
   ManagerWorkConflict,
   StarsOrganizationStoreError,
   type ManagerWorkStore,
-  StarsOrgStore
+  type StarsOrgStore
 } from "@cosmora/db";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { buildWorkResultsArchive } from "./work-results-archive.js";
@@ -522,7 +522,8 @@ export class WorkDagCoordinator {
 
   applyOrganizationTaskCreation(
     project: string, owner: string, graphId: string, graphVersion: number,
-    managerWorkId: string, artifactSha256: string, plan: OrganizationTaskPlan, org: StarsOrganization
+    managerWorkId: string, artifactSha256: string, plan: OrganizationTaskPlan, org: StarsOrganization,
+    orgStore: StarsOrgStore
   ) {
     this.works.assertWritable(owner);
     const graph = this.works.dag.get(graphId, owner);
@@ -554,7 +555,7 @@ export class WorkDagCoordinator {
       ...proposed, expected_version: org.version,
       client_request_id: "manager-plan-" + createHash("sha256").update(work.id).digest("hex")
     };
-    const child = new StarsOrgStore(this.works.sqlite).createOrganizationTaskPlan(
+    const child = orgStore.createOrganizationTaskPlan(
       org.team_scope, owner, owner, input, validateOrganizationTaskPlan,
       { plan_id: plan.id, graph_id: graph.id, work_id: work.id, artifact_sha256: artifactSha256 }
     );
