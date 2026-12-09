@@ -1,5 +1,6 @@
 import { Type, type Static } from "typebox";
 import type { OrganizationInitiativeOrigin } from "./stars-proactive.js";
+import type { OrganizationMeetingTurnOrigin } from "./stars-organization-meetings.js";
 import { WorkDagCreateSchema, WorkDagNodeInputSchema, type WorkDagCreate } from "./work-dag.js";
 
 const Id = Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" });
@@ -43,6 +44,7 @@ export type OrganizationTaskPlan = {
   created_by: string;
   manager_origin?: { plan_id: string; graph_id: string; work_id: string; artifact_sha256: string };
   initiative_origin?: OrganizationInitiativeOrigin;
+  meeting_turn_origin?: OrganizationMeetingTurnOrigin;
   created_at: string;
   reports: Array<{
     node_id: string;

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
   IdentityContext,
+  OrganizationMeeting,
   ModelRequest,
   StarsOrganizationInput,
   WorkDag,
@@ -2282,6 +2283,106 @@ it.each(["repeat", "policy revoke", "cancel", "failed review", "expired"] as con
     expect(f.store.list(f.project.id, owner)).toHaveLength(2);
     expect(f.calls).toHaveLength(6);
     expect(orgStore.organizationTaskPlans(org.team_scope, owner).items).toHaveLength(2);
+  }
+);
+
+it.each(["discussion", "forged author", "critic fail", "stale protocol"] as const)(
+  "records only reviewed, scoped agent meeting turns: %s",
+  async (scenario) => {
+    let secondClaim = "";
+    const f = await fixture({
+      output: (request) => {
+        if (request.task_type === "manager_work_draft") {
+          const content = secondClaim ?
+            { action: "object", target_claim_id: secondClaim, weak_point: "Time cost", proposal: "Smaller release" } :
+            { action: "claim", kind: "argument_for", text: "Release a small tested version",
+              ...(scenario === "forged author" ? { participant_id: "owner-moderator" } : {}) };
+          return { files: [{ name: "organization_meeting_turn.json", content: JSON.stringify(content) }] };
+        }
+        if (request.task_type === "manager_work_review" && scenario === "critic fail")
+          return { verdict: "FAIL", reason: "Weak reasoning" };
+        return undefined;
+      }
+    });
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const org = orgStore.createOrganization(owner, owner, "agent-meeting", {
+      name: "Meeting team", autonomy: "A2",
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A2" }],
+      participants: [{ id: "a", name: "Chief", kind: "agent", autonomy: "A2" },
+        { id: "b", name: "Analyst", kind: "agent", autonomy: "A2" }],
+      assignments: [{ id: "a", participant_id: "a", department_id: "d",
+        manager_assignment_id: null, role: "chief", title: "Chief", autonomy: "A2" },
+        { id: "b", participant_id: "b", department_id: "d", manager_assignment_id: "a",
+          role: "executor", title: "Analyst", autonomy: "A2" }]
+    });
+    const app = Fastify();
+    try {
+      registerStarsMissionRoutes({ app, store: new StarsMissionStore(f.db.sqlite), orgStore,
+        dag: f.dag, identityFor: () => ({ owner_id: owner, actor_id: owner, actor_kind: "owner",
+          assurance: "local", session_id: owner, authenticated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60000).toISOString() }) });
+      const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/meetings";
+      const post = (url: string, payload: object) => app.inject({ method: "POST", url, payload });
+      const created = await post(base, { client_request_id: "discussion", expected_version: org.version,
+        title: "Release", agenda: ["Discuss release strategy"], assignment_ids: ["a", "b"],
+        report_to_assignment_id: "a" });
+      expect(created.statusCode).toBe(200);
+      const meeting = created.json<OrganizationMeeting>();
+      const url = base + "/" + meeting.id;
+      const start = { project_id: f.project.id, expected_meeting_version: meeting.version,
+        expected_organization_version: org.version, assignment_id: "a", confirm: true, acknowledge_cost: true };
+      expect((await post(url + "/turns", { ...start, assignment_id: "foreign" })).statusCode).toBe(422);
+      expect((await post(url + "/turns", { ...start, acknowledge_cost: false })).statusCode).toBe(400);
+      const admitted = await post(url + "/turns", start);
+      expect(admitted.statusCode).toBe(200);
+      const first = admitted.json<{ work_id: string }>();
+      expect((await post(url + "/turns", start)).json()).toEqual(admitted.json());
+      expect((await post(url + "/turns", { ...start, assignment_id: "b" })).statusCode).toBe(409);
+      const accept = { project_id: f.project.id, expected_meeting_version: meeting.version,
+        expected_organization_version: org.version, work_id: first.work_id,
+        artifact_sha256: "0".repeat(64), confirm: true };
+      expect((await post(url + "/turns/accept", accept)).statusCode).toBe(409);
+      if (scenario === "stale protocol")
+        expect((await post(url + "/events", { client_request_id: "owner-change",
+          expected_meeting_version: meeting.version, expected_organization_version: org.version,
+          action: "claim", kind: "hypothesis", text: "New information" })).statusCode).toBe(200);
+      await f.coordinator.execute(first.work_id, owner);
+      if (scenario !== "discussion") {
+        expect(f.store.get(first.work_id, owner)?.status).toBe("failed");
+        expect(f.store.runtime.artifacts(f.project.id, owner, first.work_id).filter((a) => a.published)).toHaveLength(0);
+        expect(orgStore.organizationMeetings(org.team_scope, owner).items[0]?.agent_turns).toBeUndefined();
+        if (scenario === "stale protocol") expect(f.calls).toHaveLength(0);
+        return;
+      }
+      expect(f.store.get(first.work_id, owner)?.status).toBe("completed");
+      expect(orgStore.organizationMeetings(org.team_scope, owner).items[0]?.protocol.claims).toHaveLength(0);
+      const firstFile = f.store.runtime.artifacts(f.project.id, owner, first.work_id).find((a) => a.published)!;
+      expect((await post(url + "/turns/accept", accept)).statusCode).toBe(409);
+      const accepted = await post(url + "/turns/accept", { ...accept, artifact_sha256: firstFile.sha256 });
+      expect(accepted.statusCode).toBe(200);
+      const claimed = accepted.json<OrganizationMeeting>();
+      expect(claimed.protocol.claims[0]?.participant_id).toBe("position:a");
+      expect(claimed.agent_turns?.[0]?.work_id).toBe(first.work_id);
+      expect((await post(url + "/turns/accept", { ...accept, artifact_sha256: firstFile.sha256 })).json()).toEqual(claimed);
+      secondClaim = claimed.protocol.claims[0]!.id;
+      const second = await post(url + "/turns", { ...start, assignment_id: "b",
+        expected_meeting_version: claimed.version });
+      expect(second.statusCode).toBe(200);
+      const secondWork = second.json<{ work_id: string }>().work_id;
+      await f.coordinator.execute(secondWork, owner);
+      const secondFile = f.store.runtime.artifacts(f.project.id, owner, secondWork).find((a) => a.published)!;
+      const final = await post(url + "/turns/accept", { ...accept, work_id: secondWork,
+        expected_meeting_version: claimed.version, artifact_sha256: secondFile.sha256 });
+      expect(final.statusCode).toBe(200);
+      const debated = final.json<OrganizationMeeting>();
+      expect(debated.protocol.objections[0]?.participant_id).toBe("position:b");
+      expect(debated.protocol.objections[0]?.target_claim_id).toBe(secondClaim);
+      expect(debated.protocol.decisions).toHaveLength(0);
+      expect(debated.report_status).toBe("not_delivered");
+      expect(f.calls).toHaveLength(6);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+      expect(JSON.stringify(f.calls)).toContain("Release a small tested version");
+    } finally { await app.close(); }
   }
 );
 

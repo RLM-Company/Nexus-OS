@@ -5,6 +5,7 @@ import { EntityIdSchema } from "./primitives.js";
 import type { ModelOutputCheckpoint } from "./model-output-checkpoint.js";
 import type { OrganizationCommunicationGrant } from "./stars-organization-messages.js";
 import type { OrganizationInitiativeOrigin } from "./stars-proactive.js";
+import type { OrganizationMeetingTurnOrigin } from "./stars-organization-meetings.js";
 import type { AutonomyLevel } from "./policy.js";
 
 export type OrganizationQualityGrant = {
@@ -368,6 +369,7 @@ export interface ManagerWork {
     organization_management?: { target_node_ids: string[] };
     organization_task_creation?: { assignment_ids: string[] };
     organization_initiative?: OrganizationInitiativeOrigin;
+    organization_meeting_turn?: OrganizationMeetingTurnOrigin;
     organization_delegated_by?: {
       work_id: string;
       artifact_sha256: string;

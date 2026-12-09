@@ -55,6 +55,50 @@ export const OrganizationMeetingEventSchema = Type.Union([
 ]);
 export type OrganizationMeetingEvent = Static<typeof OrganizationMeetingEventSchema>;
 
+const turnVersions = {
+  expected_meeting_version: Version,
+  expected_organization_version: Version,
+  project_id: Type.String({ minLength: 1, maxLength: 160 }),
+  confirm: Type.Literal(true)
+};
+export const OrganizationMeetingTurnRequestSchema = Type.Object({
+  ...turnVersions,
+  assignment_id: Id,
+  acknowledge_cost: Type.Literal(true)
+}, { additionalProperties: false });
+export type OrganizationMeetingTurnRequest = Static<typeof OrganizationMeetingTurnRequestSchema>;
+export const OrganizationMeetingTurnApplySchema = Type.Object({
+  ...turnVersions,
+  work_id: Type.String({ minLength: 1, maxLength: 160 }),
+  artifact_sha256: Type.String({ pattern: "^[0-9a-f]{64}$" })
+}, { additionalProperties: false });
+export type OrganizationMeetingTurnApply = Static<typeof OrganizationMeetingTurnApplySchema>;
+export type OrganizationMeetingTurnOrigin = {
+  meeting_id: string;
+  meeting_version: number;
+  protocol_digest: string;
+  project_id: string;
+  assignment_id: string;
+  participant_id: string;
+  context: string;
+  claim_ids: string[];
+};
+export type OrganizationMeetingTurnReport =
+  | { action: "claim"; kind: "hypothesis" | "argument_for" | "argument_against"; text: string }
+  | { action: "object"; target_claim_id: string; weak_point: string; proposal: string };
+export type OrganizationMeetingAgentTurn = {
+  meeting_version: number;
+  project_id: string;
+  plan_id: string;
+  graph_id: string;
+  work_id: string;
+  assignment_id: string;
+  participant_id: string;
+  artifact_sha256: string;
+  accepted_by: string;
+  accepted_at: string;
+};
+
 /** Wire representation of the existing Stars deliberation, restricted to owner-recorded turns. */
 export type OrganizationMeetingProtocol = {
   format: "kosmora.stars-deliberation.v1";
@@ -99,6 +143,7 @@ export type OrganizationMeeting = {
   protocol: OrganizationMeetingProtocol;
   audit: Array<{ request: OrganizationMeetingEvent; actor_id: string; at: string }>;
   execution_enabled: false;
+  agent_turns?: OrganizationMeetingAgentTurn[];
   report_status: "not_delivered";
 };
 export type OrganizationMeetingPage = { items: OrganizationMeeting[]; next_cursor: string | null };
