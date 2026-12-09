@@ -655,4 +655,23 @@ export function registerStarsOrganizationRoutes(
         )
       )
   );
+
+  // No runner registration, cloud entitlement or device heartbeat has been
+  // integrated with organization task plans. Do not equate server uptime
+  // with the owner's PC being online.
+  app.get<{ Params: { teamScope: string } }>(
+    base + "/:teamScope/runtime",
+    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params } },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      const org = store.organization(request.params.teamScope, identity.owner_id);
+      if (!org) return reply.code(404).send({ error: "NOT_FOUND" });
+      return {
+        team_scope: org.team_scope, organization_version: org.version,
+        local: { available: false, reason: "ORGANIZATION_RUNNER_NOT_CONNECTED" },
+        cloud: { available: false, reason: "REMOTE_NODE_NOT_CONFIGURED" },
+        handoff_enabled: false, execution_enabled: false,
+        scheduler_location: "api_server"
+      };
+    })
+  );
 }
