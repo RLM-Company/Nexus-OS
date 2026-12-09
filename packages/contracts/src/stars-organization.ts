@@ -79,5 +79,9 @@ export type StarsOrganization = {
   configuration: StarsOrganizationInput;
   changed_by: string;
   changed_at: string;
-  management_receipt?: { proposal_id: string; base_version: number; source: "template" | "candidate" };
+  management_receipt?: {
+    proposal_id: string;
+    base_version: number;
+    source: "template" | "candidate";
+  };
 };

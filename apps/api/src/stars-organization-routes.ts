@@ -190,11 +190,20 @@ export function registerStarsOrganizationRoutes(
         const proposal = proposeOrganizationManagement(previous, request.body.input);
         if (proposal.proposal_id !== request.body.proposal_id)
           return reply.code(409).send({ error: "PROPOSAL_MISMATCH" });
-        return view(store.replaceOrganization(
-          previous.team_scope, identity.owner_id, identity.actor_id, previous.version,
-          proposal.configuration,
-          { proposal_id: proposal.proposal_id, base_version: previous.version, source: proposal.source }
-        ));
+        return view(
+          store.replaceOrganization(
+            previous.team_scope,
+            identity.owner_id,
+            identity.actor_id,
+            previous.version,
+            proposal.configuration,
+            {
+              proposal_id: proposal.proposal_id,
+              base_version: previous.version,
+              source: proposal.source
+            }
+          )
+        );
       })
   );
 }
