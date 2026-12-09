@@ -3640,7 +3640,7 @@ export default function Home() {
                         assistant={message.role === "assistant"}
                         complete={message.status === "completed"}
                         streaming={message.status === "streaming"}
-                          responseStatus={message.status}
+                        responseStatus={message.status}
                         actions={
                           <>
                             {message.role === "assistant" && message.status === "completed" && (

@@ -239,3 +239,9 @@
   padding: 8px;
   font: inherit;
 }
+
+.liveResponseLabel {
+  display: block;
+  margin-bottom: 0.5rem;
+  opacity: 0.75;
+}

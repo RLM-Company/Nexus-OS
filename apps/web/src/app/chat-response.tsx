@@ -1,6 +1,14 @@
 "use client";
 
-import { memo, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  memo,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode
+} from "react";
 import Markdown, { type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { WorkspaceIcon } from "./workspace-icons";
@@ -239,7 +247,7 @@ export function ChatResponse({
   const liveLabel = assistant ? liveResponseLabel(status, Boolean(content)) : null;
   if (!content) {
     if (assistant && (status === "failed" || status === "cancelled"))
-      return <p role="status">{liveLabel}</p>;
+      return <small className={styles.liveResponseLabel}>{liveLabel}</small>;
     if (assistant && status === "completed") return <p>Ответ завершён без текста.</p>;
     return <LoadingDots label="Формирую ответ" />;
   }
@@ -258,7 +266,7 @@ export function ChatResponse({
     );
   return (
     <div className="chat-response" data-streaming={streaming || undefined}>
-      {liveLabel && <p role="status">{liveLabel}</p>}
+      {liveLabel && <small className={styles.liveResponseLabel}>{liveLabel}</small>}
       <ScheduleChatContext.Provider
         value={{ ready: complete && !streaming, chatId: scheduleChatId }}
       >
