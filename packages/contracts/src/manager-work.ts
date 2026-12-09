@@ -3,6 +3,7 @@ import type { ChatTextAttachment } from "./chat-attachments.js";
 import { Type, type Static } from "typebox";
 import { EntityIdSchema } from "./primitives.js";
 import type { ModelOutputCheckpoint } from "./model-output-checkpoint.js";
+import type { OrganizationCommunicationGrant } from "./stars-organization-messages.js";
 
 export const DriveWorkSourceRefSchema = Type.Object(
   {
@@ -332,6 +333,7 @@ export interface ManagerWork {
     bound: boolean;
     task_only?: true;
     organization_dispatch?: true;
+    organization_communication?: OrganizationCommunicationGrant;
     stars_input_grants?: StarsInputGrant[];
   };
   owner_budget_hold_id?: string | null;
