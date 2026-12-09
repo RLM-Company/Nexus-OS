@@ -66,8 +66,7 @@ export class PresentationRenderStore {
         throw new PresentationError("OWNER_DATA_FENCED");
       const deck = new PresentationStore(this.sql).get(owner, presentationId);
       if (deck.version !== expectedVersion) throw new PresentationError("CONFLICT");
-      if (!deck.slides.some((slide) => slide.id === slideId))
-        throw new PresentationError("NOT_FOUND");
+      if (!deck.slides.some((slide) => slide.id === slideId)) throw new PresentationError("NOT_FOUND");
       const existing = this.sql
         .prepare(
           `SELECT ${columns} FROM presentation_renders WHERE owner_id=? AND presentation_id=? AND slide_id=? AND source_version=? AND sha256=?`

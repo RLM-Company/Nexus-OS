@@ -17,9 +17,16 @@ a complete image decoder. Before public admission, validate/decode provider or u
 bytes in the render pipeline. No remote URL fetch, paid inference or public upload
 endpoint is introduced here.
 
-P01b still needs a versioned image-first project manifest (source text/reference IDs,
-design intent, ordered slides, selected render IDs and state), reference ownership and
-revision rules, and a durable generation job binding. Legacy JSON/PPTX remains unchanged.
+P01b adds migration 0102 and immutable draft manifests with source mode/text, reference
+mode, design direction, ratio, quality, numbering, text preservation and ordered slide
+directions. Saves require the current manifest and legacy deck versions. Explicit render
+selection verifies the owner, deck, slide, source deck version and actual bytes. Keep
+the latest 20 manifest snapshots and include them in privacy export and cascading deletion.
+A manifest is draft configuration, not a publication receipt or permission to run a model.
+A changed deck requires a new manifest save; old snapshots remain readable. Reference
+asset IDs, generation job identity, render freshness against design changes, automatic
+selection and public API admission remain separate follow-up work. Legacy JSON/PPTX
+remains unchanged.
 P02–P12 follow the agreed roadmap: content intake, references, art direction, slide planning,
 image generation, visual critic, full-bleed PPTX, editor, Koswork/STARS, cost and acceptance.
 Native 16:9 provider support must be proved; normalize/crop with explicit safe areas when

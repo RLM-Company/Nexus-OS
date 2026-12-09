@@ -228,6 +228,7 @@ export * from "./semantic-memory-types.js";
 export * from "./semantic-index-store.js";
 export * from "./presentation-store.js";
 export * from "./presentation-render-store.js";
+export * from "./presentation-manifest-store.js";
 export * from "./notification-store.js";
 export * from "./owner-skill-store.js";
 

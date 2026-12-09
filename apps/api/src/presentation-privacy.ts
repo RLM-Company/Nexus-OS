@@ -2,7 +2,12 @@
 import { Readable } from "node:stream";
 import { PresentationError, PresentationRenderStore, type PresentationRender } from "@cosmora/db";
 import type { DatabaseSync } from "node:sqlite";
-import type { BinaryStream, OriginalBinary, PrivacyAdapter, PrivacySection } from "./account-settings/privacy/coordinator.js";
+import type {
+  BinaryStream,
+  OriginalBinary,
+  PrivacyAdapter,
+  PrivacySection
+} from "./account-settings/privacy/coordinator.js";
 
 const original = (render: PresentationRender): OriginalBinary => ({
   id: render.id,
@@ -35,11 +40,16 @@ export class PresentationPrivacyAdapter implements PrivacyAdapter {
         "SELECT owner_id,source_key,presentation_id,source_json,created_at FROM presentation_work_imports WHERE owner_id=? ORDER BY created_at"
       )
       .all(ownerId);
+    const manifests = this.sql
+      .prepare(
+        "SELECT presentation_id,version,deck_version,manifest_json,created_at FROM presentation_manifests WHERE owner_id=? ORDER BY presentation_id,version"
+      )
+      .all(ownerId);
     const store = new PresentationRenderStore(this.sql);
     const renders = store.listOwner(ownerId);
     for (const render of renders) store.read(ownerId, render.id);
     return {
-      records: { decks, versions, work_sources, renders },
+      records: { decks, versions, work_sources, renders, manifests },
       originals: renders.map(original),
       complete: true
     };
@@ -66,12 +76,20 @@ export class PresentationPrivacyAdapter implements PrivacyAdapter {
     const renders = this.sql
       .prepare("SELECT COUNT(*) AS n FROM presentation_renders WHERE owner_id=?")
       .get(ownerId)!;
+    const manifests = this.sql
+      .prepare("SELECT COUNT(*) AS n FROM presentation_manifests WHERE owner_id=?")
+      .get(ownerId)!;
     const sources = this.sql
       .prepare("DELETE FROM presentation_work_imports WHERE owner_id=?")
       .run(ownerId);
     const result = this.sql.prepare("DELETE FROM presentations WHERE owner_id=?").run(ownerId);
     return {
-      deleted_records: Number(result.changes) + Number(versions.n) + Number(sources.changes) + Number(renders.n)
+      deleted_records:
+        Number(result.changes) +
+        Number(versions.n) +
+        Number(sources.changes) +
+        Number(renders.n) +
+        Number(manifests.n)
     };
   }
 }

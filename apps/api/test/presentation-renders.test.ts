@@ -31,7 +31,9 @@ it("preserves independent immutable render bytes, owner scope and deck version b
     expect(renders.listOwner("alice")).toHaveLength(2);
     expect(renders.listOwner("bob")).toEqual([]);
     expect(() =>
-      db.sqlite.prepare("UPDATE presentation_renders SET sha256=? WHERE id=?").run("0".repeat(64), first.id)
+      db.sqlite
+        .prepare("UPDATE presentation_renders SET sha256=? WHERE id=?")
+        .run("0".repeat(64), first.id)
     ).toThrow("PRESENTATION_RENDER_IMMUTABLE");
     const privacy = new PresentationPrivacyAdapter(db.sqlite);
     expect((await privacy.export("alice")).originals).toHaveLength(2);
