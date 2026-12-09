@@ -7,6 +7,7 @@ import { mediaAssetUrl, type MediaJob } from "./media-panel";
 import { parseImageGallery, type GalleryImage } from "./image-gallery-response";
 import { galleryActionsAvailable } from "./gallery-actions";
 import styles from "./image-gallery.module.css";
+import { ImageStudioGalleryProjects } from "./image-studio-gallery-projects";
 
 const dateLabel = (value: string) =>
   new Date(value).toLocaleString("ru-RU", {
@@ -151,6 +152,7 @@ export function ImageGallery({
           <WorkspaceIcon name="repeat" /> Обновить
         </button>
       </header>
+      <ImageStudioGalleryProjects editingReady={editingReady} onUseImage={onUseImage}/>
       {loading && (
         <p className={styles.state} role="status">
           Загружаем галерею…

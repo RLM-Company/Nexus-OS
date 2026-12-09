@@ -60,6 +60,24 @@ export function registerImageStudioLibraryRoutes(app: FastifyInstance,store: Ima
       }
     }
   );
+  if(media){
+    const collections=root+"/collections";
+    const content={name:Type.String({minLength:1,maxLength:100}),job_ids:Type.Array(uuid,{maxItems:100,uniqueItems:true})};
+    const verified=(ownerId:string,id:string)=>{
+      const job=media.get(id,ownerId);
+      return job?.kind==="image"&&job.status==="done"&&Boolean(job.asset&&media.asset(id,ownerId));
+    };
+    app.get(collections,(req,reply)=>{reply.header("Cache-Control","private, no-store");return {items:store.collections(owner(req))};});
+    app.post<{Body:{name:string;job_ids:string[]}}>(collections,{schema:{body:Type.Object(content,{additionalProperties:false})}},(req,reply)=>{
+      try{const id=owner(req);return reply.code(201).send(store.saveCollection(id,null,0,req.body.name,req.body.job_ids,(job)=>verified(id,job)));}catch(error){return fail(reply,error);}
+    });
+    app.put<{Params:{id:string};Body:{version:number;name:string;job_ids:string[]}}>(collections+"/:id",{schema:{params,body:Type.Object({...content,version:Type.Integer({minimum:1})},{additionalProperties:false})}},(req,reply)=>{
+      try{const id=owner(req);return store.saveCollection(id,req.params.id,req.body.version,req.body.name,req.body.job_ids,(job)=>verified(id,job));}catch(error){return fail(reply,error);}
+    });
+    app.delete<{Params:{id:string};Querystring:{version:number}}>(collections+"/:id",{schema:{params,querystring:Type.Object({version:Type.Integer({minimum:1})},{additionalProperties:false})}},(req,reply)=>{
+      try{store.deleteCollection(owner(req),req.params.id,req.query.version);return reply.code(204).send();}catch(error){return fail(reply,error);}
+    });
+  }
   const profile = Type.Object({
     name:Type.String({minLength:1,maxLength:100}),
     kind:Type.Union([Type.Literal("character"),Type.Literal("style"),Type.Literal("brand")]),

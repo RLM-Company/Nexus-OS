@@ -78,3 +78,13 @@ and local PNG scaling are free of model calls; only separate paid generation
 fills the margins. Native AI super-resolution is not exposed or simulated.
 Local 2x/4x interpolation is explicitly labeled and limited to 16 megapixels.
 Provider edit/mask availability and generated outpainting quality need acceptance.
+
+## I11 — projects and version lineage
+
+Persistent owner-scoped named collections of existing verified media IDs, with
+CAS, 40 collections / 100 images each, privacy export and fenced deletion.
+Collections do not own or duplicate image bytes. Deleted assets are visible as
+missing collection entries; remove them explicitly before saving. Version lineage
+uses only stored source_job_id metadata, handles missing parents/cycles, and
+allows selecting an existing eligible image for a new edit branch. No visual
+similarity inference or automated recovery of deleted originals.

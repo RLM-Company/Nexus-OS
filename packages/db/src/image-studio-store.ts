@@ -7,6 +7,7 @@ export const STUDIO_LOCKS = ["face", "hair", "body", "clothes", "palette", "styl
 export type StudioLock = typeof STUDIO_LOCKS[number];
 export type StudioProfileInput = { name: string; kind: "character" | "style" | "brand"; description: string; locks: StudioLock[]; reference_ids: string[] };
 export type StudioProfile = StudioProfileInput & { id: string; version: number; created_at: string; updated_at: string };
+export type StudioCollection = { id: string; name: string; job_ids: string[]; version: number; created_at: string; updated_at: string };
 export class ImageStudioError extends Error {
   constructor(readonly code: "NOT_FOUND" | "INVALID_STUDIO_INPUT" | "CONFLICT" | "LIMIT_EXCEEDED" | "OWNER_DATA_FENCED" | "REFERENCE_IN_USE") { super(code); }
 }
@@ -132,15 +133,53 @@ export class ImageStudioStore {
     });
     return { profile,references };
   }
+  collections(owner:string): StudioCollection[] {
+    const rows=this.sql.prepare("SELECT id,name,job_ids_json,version,created_at,updated_at FROM image_studio_collections WHERE owner_id=? ORDER BY updated_at DESC,id").all(owner) as (Omit<StudioCollection,"job_ids">&{job_ids_json:string})[];
+    return rows.map(({job_ids_json,...row})=>{
+      const ids:unknown=JSON.parse(job_ids_json);
+      if(!Array.isArray(ids)||ids.length>100||ids.some((id:unknown)=>typeof id!=="string"||!uuid(id))||new Set(ids).size!==ids.length)throw new ImageStudioError("INVALID_STUDIO_INPUT");
+      return {...row,job_ids:ids as string[]};
+    });
+  }
+  saveCollection(owner:string,id:string|null,version:number,name:string,jobIds:readonly string[],verify:(jobId:string)=>boolean):StudioCollection {
+    if(typeof name!=="string"||!name.trim()||name.length>100||Array.from(name).some((c)=>c.charCodeAt(0)<32||c.charCodeAt(0)===127)||
+      !Array.isArray(jobIds)||jobIds.length>100||jobIds.some((job)=>typeof job!=="string"||!uuid(job))||new Set(jobIds).size!==jobIds.length)throw new ImageStudioError("INVALID_STUDIO_INPUT");
+    return this.transaction(owner,()=>{
+      const rows=this.collections(owner);
+      if(jobIds.some((job)=>!verify(job)))throw new ImageStudioError("NOT_FOUND");
+      const now=new Date().toISOString();
+      const collectionId=id??randomUUID();
+      if(id){
+        const previous=rows.find((item)=>item.id===id);
+        if(!previous)throw new ImageStudioError("NOT_FOUND");
+        if(previous.version!==version)throw new ImageStudioError("CONFLICT");
+        this.sql.prepare("UPDATE image_studio_collections SET name=?,job_ids_json=?,version=?,updated_at=? WHERE owner_id=? AND id=? AND version=?").run(name.trim(),JSON.stringify(jobIds),version+1,now,owner,id,version);
+      }else{
+        if(version!==0)throw new ImageStudioError("CONFLICT");
+        if(rows.length>=40)throw new ImageStudioError("LIMIT_EXCEEDED");
+        this.sql.prepare("INSERT INTO image_studio_collections(id,owner_id,name,job_ids_json,version,created_at,updated_at) VALUES(?,?,?,?,1,?,?)").run(collectionId,owner,name.trim(),JSON.stringify(jobIds),now,now);
+      }
+      return this.collections(owner).find((item)=>item.id===collectionId)!;
+    });
+  }
+  deleteCollection(owner:string,id:string,version:number):void{
+    this.transaction(owner,()=>{
+      const previous=this.collections(owner).find((item)=>item.id===id);
+      if(!previous)throw new ImageStudioError("NOT_FOUND");
+      if(previous.version!==version)throw new ImageStudioError("CONFLICT");
+      this.sql.prepare("DELETE FROM image_studio_collections WHERE owner_id=? AND id=?").run(owner,id);
+    });
+  }
   purge(owner: string,epoch: number): number {
     this.sql.exec("BEGIN IMMEDIATE");
     try {
       if (!this.sql.prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND epoch=? AND state='deleting'").get(owner,epoch)) throw new ImageStudioError("OWNER_DATA_FENCED");
+      const collections=this.sql.prepare("DELETE FROM image_studio_collections WHERE owner_id=?").run(owner);
       const links = this.sql.prepare("DELETE FROM image_studio_profile_references WHERE owner_id=?").run(owner);
       const profiles = this.sql.prepare("DELETE FROM image_studio_profiles WHERE owner_id=?").run(owner);
       const refs = this.sql.prepare("DELETE FROM image_studio_references WHERE owner_id=?").run(owner);
       this.sql.exec("COMMIT");
-      return Number(links.changes)+Number(profiles.changes)+Number(refs.changes);
+      return Number(collections.changes)+Number(links.changes)+Number(profiles.changes)+Number(refs.changes);
     } catch(error) { this.sql.exec("ROLLBACK"); throw error; }
   }
 }

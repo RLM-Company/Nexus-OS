@@ -21,9 +21,15 @@ it("isolates immutable references and versioned character/style/brand profiles",
     const updated=store.saveProfile("a",profile.id,1,{...data,description:"White suit with blue patches"});
     expect(updated.version).toBe(2);
     expect(()=>store.resolve("a",profile.id,1)).toThrow("CONFLICT");
+    const jobId="11111111-1111-4111-8111-111111111111";
+    const collection=store.saveCollection("a",null,0,"Campaign",[jobId],(id)=>id===jobId);
+    expect(store.collections("a")).toEqual([collection]);
+    expect(()=>store.saveCollection("b",null,0,"Wrong",[jobId],()=>false)).toThrow("NOT_FOUND");
+    expect(()=>store.saveCollection("a",collection.id,0,"Stale",[],()=>true)).toThrow("CONFLICT");
     db.sqlite.prepare("INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES('a',1,'deleting','op','now','now')").run();
     expect(()=>store.addReference("a",image)).toThrow("OWNER_DATA_FENCED");
-    expect(store.purge("a",1)).toBe(3);
+    expect(store.purge("a",1)).toBe(4);
+    expect(store.collections("a")).toEqual([]);
     expect(store.references("a")).toEqual([]);
     expect(store.profiles("a")).toEqual([]);
     expect(db.sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
