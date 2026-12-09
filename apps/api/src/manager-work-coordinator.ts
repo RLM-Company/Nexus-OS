@@ -407,10 +407,13 @@ export class ManagerWorkCoordinator {
       request.agent_id =
         "cosmora-org-" +
         createHash("sha256")
-          .update(JSON.stringify([
-            work.owner_id, org.team_scope,
-            work.dag_binding.organization_reassignment?.assignment_id ?? assigned.assignment_id
-          ]))
+          .update(
+            JSON.stringify([
+              work.owner_id,
+              org.team_scope,
+              work.dag_binding.organization_reassignment?.assignment_id ?? assigned.assignment_id
+            ])
+          )
           .digest("hex")
           .slice(0, 24);
     }
