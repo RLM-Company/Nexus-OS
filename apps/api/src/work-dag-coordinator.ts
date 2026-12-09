@@ -221,8 +221,13 @@ export class WorkDagCoordinator {
       new Set(recipientIds).size !== recipientIds.length ||
       recipientIds.some((id) => {
         const recipient = org.configuration.assignments.find((a) => a.id === id);
-        return id === position.id || !available.has(id) ||
-          !org.configuration.participants.some((p) => p.id === recipient?.participant_id && p.kind === "agent");
+        return (
+          id === position.id ||
+          !available.has(id) ||
+          !org.configuration.participants.some(
+            (p) => p.id === recipient?.participant_id && p.kind === "agent"
+          )
+        );
       })
     )
       throw new WorkDagConflict("ORGANIZATION_OUTBOX_INVALID");
@@ -230,7 +235,13 @@ export class WorkDagCoordinator {
       recipient_assignment_ids: [...recipientIds].sort(),
       inbox_sequences: [...inboxSequences].sort((a, b) => a - b)
     };
-    const inbox = this.works.organizationInbox(owner, org, position.id, participant.id, grant.inbox_sequences);
+    const inbox = this.works.organizationInbox(
+      owner,
+      org,
+      position.id,
+      participant.id,
+      grant.inbox_sequences
+    );
     if (node.attempts.length) {
       const prior = this.works.get(node.attempts[0]!.work_id, owner);
       if (!prior || !prior.dag_binding?.organization_dispatch || !prior.dag_binding.bound)
