@@ -705,9 +705,11 @@ export class ManagerWorkStore {
         .get(owner, org.team_scope, org.version, sequence) as { message_json: string } | undefined;
       if (!row) throw new ManagerWorkConflict("ORGANIZATION_INBOX_UNAVAILABLE");
       const message = JSON.parse(row.message_json) as Omit<OrganizationMessage, "sequence">;
-      if (!message.recipients.some(
-        (r) => r.assignment_id === assignmentId && r.participant_id === participantId
-      ))
+      if (
+        !message.recipients.some(
+          (r) => r.assignment_id === assignmentId && r.participant_id === participantId
+        )
+      )
         throw new ManagerWorkConflict("ORGANIZATION_INBOX_UNAVAILABLE");
       return { ...message, sequence };
     });
@@ -760,25 +762,32 @@ export class ManagerWorkStore {
     const graph = this.dag.get(work.dag_binding!.graph_id, work.owner_id);
     const stage = graph?.organization_stage;
     const source = stage?.assignments.find((a) => a.node_id === work.dag_binding!.node_id);
-    if (!graph || !stage || !source)
-      throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
+    if (!graph || !stage || !source) throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
     const row = this.sqlite
-      .prepare("SELECT state_json FROM stars_org_snapshots WHERE owner_id=? AND team_scope=? AND version=?")
+      .prepare(
+        "SELECT state_json FROM stars_org_snapshots WHERE owner_id=? AND team_scope=? AND version=?"
+      )
       .get(work.owner_id, stage.team_scope, stage.organization_version) as
-        | { state_json: string }
-        | undefined;
+      { state_json: string } | undefined;
     if (!row) throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
     const org = JSON.parse(row.state_json) as StarsOrganization;
     for (const entry of messages) {
       const assignment = org.configuration.assignments.find((a) => a.id === entry.assignment_id);
-      const participant = org.configuration.participants.find((p) => p.id === assignment?.participant_id);
+      const participant = org.configuration.participants.find(
+        (p) => p.id === assignment?.participant_id
+      );
       if (!assignment || participant?.kind !== "agent" || assignment.id === source.assignment_id)
         throw new ManagerWorkConflict("ORGANIZATION_OUTBOX_INVALID");
-      const requestId = "agent-msg-" + createHash("sha256")
-        .update(JSON.stringify([work.id, assignment.id])).digest("hex");
+      const requestId =
+        "agent-msg-" +
+        createHash("sha256")
+          .update(JSON.stringify([work.id, assignment.id]))
+          .digest("hex");
       const fingerprint = JSON.stringify([work.id, assignment.id, entry.text]);
       const prior = this.sqlite
-        .prepare("SELECT request_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND client_request_id=?")
+        .prepare(
+          "SELECT request_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND client_request_id=?"
+        )
         .get(work.owner_id, stage.team_scope, requestId) as { request_json: string } | undefined;
       if (prior) {
         if (prior.request_json !== fingerprint)
@@ -798,24 +807,33 @@ export class ManagerWorkStore {
           node_id: source.node_id
         },
         target: { kind: "direct", assignment_id: assignment.id },
-        recipients: [{
-          assignment_id: assignment.id,
-          participant_id: participant.id,
-          department_id: assignment.department_id,
-          title: assignment.title,
-          name: participant.name
-        }],
+        recipients: [
+          {
+            assignment_id: assignment.id,
+            participant_id: participant.id,
+            department_id: assignment.department_id,
+            title: assignment.title,
+            name: participant.name
+          }
+        ],
         text: entry.text,
         created_at: new Date().toISOString(),
         delivery_status: "recorded",
         execution_enabled: false
       };
-      this.sqlite.prepare(
-        "INSERT INTO stars_organization_messages(owner_id,team_scope,client_request_id,organization_version,request_json,message_json,created_at) VALUES(?,?,?,?,?,?,?)"
-      ).run(
-        work.owner_id, stage.team_scope, requestId, stage.organization_version,
-        fingerprint, JSON.stringify(message), message.created_at
-      );
+      this.sqlite
+        .prepare(
+          "INSERT INTO stars_organization_messages(owner_id,team_scope,client_request_id,organization_version,request_json,message_json,created_at) VALUES(?,?,?,?,?,?,?)"
+        )
+        .run(
+          work.owner_id,
+          stage.team_scope,
+          requestId,
+          stage.organization_version,
+          fingerprint,
+          JSON.stringify(message),
+          message.created_at
+        );
     }
   }
 
