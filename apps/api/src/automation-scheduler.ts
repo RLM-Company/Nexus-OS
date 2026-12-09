@@ -182,6 +182,14 @@ export class AutomationScheduler {
       }
     }
 
+    if (this.#organizationInitiatives) {
+      try {
+        summary.started += this.#coordinator.dag.advanceMeetingRounds(this.#organizationInitiatives, this.#now());
+      } catch (cause) {
+        record(cause, "Organization meeting rounds");
+      }
+    }
+
     if (this.#starsAutomation) {
       const { missions, ownerIds } = this.#starsAutomation;
       try {

@@ -19,12 +19,16 @@ import {
   OrganizationMeetingEventSchema,
   OrganizationMeetingTurnRequestSchema,
   OrganizationMeetingTurnApplySchema,
+  OrganizationMeetingRoundRequestSchema,
+  OrganizationMeetingRoundStopSchema,
   type OrganizationMeetingInput,
   type OrganizationMeetingEvent,
   type OrganizationMeetingTurnRequest,
-  type OrganizationMeetingTurnApply
+  type OrganizationMeetingTurnApply,
+  type OrganizationMeetingRoundRequest,
+  type OrganizationMeetingRoundStop
 } from "@cosmora/contracts";
-import { createOrganizationMeeting, applyOrganizationMeetingEvent } from "@cosmora/core";
+import { createOrganizationMeeting, applyOrganizationMeetingEvent, validateOrganizationMeetingRound } from "@cosmora/core";
 import {
   OrganizationTaskPlanInputSchema,
   OrganizationTaskUpdateSchema,
@@ -1455,6 +1459,26 @@ export function registerStarsOrganizationRoutes(
         request.params.meetingId, request.body,
         (meeting, org) => dag.acceptOrganizationMeetingTurn(identity.owner_id, meeting, org, request.body));
     })
+  );
+
+  app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingRoundRequest }>(
+    base + "/:teamScope/meetings/:meetingId/round",
+    { validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: meetingTurnParams, body: OrganizationMeetingRoundRequestSchema } },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag || !dag.meetingRoundAuthorized(request.body, identity.owner_id))
+        return reply.code(409).send({ error: "ORGANIZATION_MEETING_ROUND_AUTHORITY_REQUIRED" });
+      return store.armOrganizationMeetingRound(request.params.teamScope, identity.owner_id,
+        request.params.meetingId, request.body, validateOrganizationMeetingRound);
+    })
+  );
+  app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingRoundStop }>(
+    base + "/:teamScope/meetings/:meetingId/round/stop",
+    { validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: meetingTurnParams, body: OrganizationMeetingRoundStopSchema } },
+    (request, reply) => ownerOnly(request, reply, (identity) =>
+      store.stopOrganizationMeetingRound(request.params.teamScope, identity.owner_id,
+        request.params.meetingId, request.body))
   );
 
   const memberParams = Type.Object({

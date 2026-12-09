@@ -5,6 +5,7 @@ import type {
   OrganizationMeetingAgentTurn,
   OrganizationMeetingTurnOrigin,
   OrganizationMeetingTurnReport,
+  OrganizationMeetingRoundRequest,
   StarsOrganization
 } from "@cosmora/contracts";
 import { organizationAssignments, StarsOrganizationValidationError } from "./stars-organization.js";
@@ -93,6 +94,7 @@ export function applyOrganizationMeetingEvent(
     meeting.version !== event.expected_meeting_version ||
     org.version !== event.expected_organization_version ||
     meeting.protocol.status !== "open" ||
+    meeting.automatic_round?.status === "running" ||
     meeting.audit.length >= 128
   )
     return invalid();
@@ -169,7 +171,17 @@ export function organizationMeetingTurnOrigin(
     meeting.agent_turns?.some((t) => t.project_id !== project) ||
     context.length > 20000
   ) return invalid();
+  const round = meeting.automatic_round;
+  if (round?.status === "running" && (
+    round.input.project_id !== project ||
+    round.completed_turns >= round.input.assignment_ids.length * round.input.rounds ||
+    round.input.assignment_ids[round.completed_turns % round.input.assignment_ids.length] !== assignmentId ||
+    Number(assignment.effective_autonomy_ceiling.slice(1)) < 4
+  )) return invalid();
   return {
+    ...(round?.status === "running" ? { automatic_round: {
+      id: round.id, step: round.completed_turns, policy_version: round.input.expected_policy_version
+    }} : {}),
     meeting_id: meeting.id, meeting_version: meeting.version,
     protocol_digest: meeting.protocol.digest, project_id: project, assignment_id: assignmentId,
     participant_id: person.id, context, claim_ids: meeting.protocol.claims.map((c) => c.id)
@@ -186,7 +198,8 @@ export function applyOrganizationMeetingAgentTurn(
   const expected = organizationMeetingTurnOrigin(meeting, org, origin.project_id, origin.assignment_id);
   if (JSON.stringify(expected) !== JSON.stringify(origin) ||
     receipt.meeting_version !== meeting.version || receipt.project_id !== origin.project_id ||
-    receipt.assignment_id !== origin.assignment_id || receipt.participant_id !== origin.participant_id)
+    receipt.assignment_id !== origin.assignment_id || receipt.participant_id !== origin.participant_id ||
+    receipt.automatic_round_id !== origin.automatic_round?.id)
     return invalid();
   const participant = "position:" + origin.assignment_id;
   const before = {
@@ -211,4 +224,37 @@ export function applyOrganizationMeetingAgentTurn(
     ...meeting, version: meeting.version + 1, protocol,
     agent_turns: [...(meeting.agent_turns ?? []), receipt]
   };
+}
+
+/** A single finite, owner-authorized discussion; not authority to execute decisions. */
+export function validateOrganizationMeetingRound(
+  meeting: OrganizationMeeting,
+  org: StarsOrganization,
+  input: OrganizationMeetingRoundRequest,
+  now: string
+): void {
+  if (
+    meeting.automatic_round || meeting.protocol.status !== "open" ||
+    input.expected_meeting_version !== meeting.version ||
+    input.expected_organization_version !== org.version ||
+    meeting.organization_version !== org.version ||
+    input.confirm !== true || input.acknowledge_cost !== true ||
+    !Number.isSafeInteger(input.expected_policy_version) || input.expected_policy_version < 1 ||
+    !Number.isInteger(input.rounds) || input.rounds < 1 || input.rounds > 2 ||
+    input.assignment_ids.length < 2 || input.assignment_ids.length > 4 ||
+    new Set(input.assignment_ids).size !== input.assignment_ids.length ||
+    (meeting.agent_turns?.length ?? 0) + input.assignment_ids.length * input.rounds > 8 ||
+    !Number.isFinite(Date.parse(input.expires_at)) ||
+    new Date(input.expires_at).toISOString() !== input.expires_at ||
+    Date.parse(input.expires_at) <= Date.parse(now) ||
+    Date.parse(input.expires_at) > Date.parse(now) + 3600000
+  ) return invalid();
+  const ids = new Set<string>();
+  for (const id of input.assignment_ids) {
+    const origin = organizationMeetingTurnOrigin(meeting, org, input.project_id, id);
+    const assignment = organizationAssignments(org.team_scope, org.configuration).find((a) => a.assignment_id === id);
+    if (!assignment || Number(assignment.effective_autonomy_ceiling.slice(1)) < 4 ||
+      ids.has(origin.participant_id)) return invalid();
+    ids.add(origin.participant_id);
+  }
 }

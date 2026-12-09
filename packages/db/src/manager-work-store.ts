@@ -876,6 +876,23 @@ export class ManagerWorkStore {
         stage.organization_version) as { state_json: string } | undefined;
       if (!meetingRow) return false;
       const meeting = JSON.parse(meetingRow.state_json) as OrganizationMeeting;
+      const round = meeting.automatic_round;
+      if (meetingTurn.automatic_round) {
+        const auto = meetingTurn.automatic_round;
+        const policy = new PolicyStore(this.sqlite).getProfile(work.project_id);
+        if (!round || round.status !== "running" || round.id !== auto.id ||
+          round.authorized_by !== work.owner_id || round.completed_turns !== auto.step ||
+          round.input.project_id !== work.project_id ||
+          round.input.assignment_ids[auto.step % round.input.assignment_ids.length] !== meetingTurn.assignment_id ||
+          auto.step >= round.input.assignment_ids.length * round.input.rounds ||
+          Date.parse(round.input.expires_at) <= Date.now() ||
+          auto.policy_version !== round.input.expected_policy_version ||
+          policy?.version !== auto.policy_version || Number(policy.base_level.slice(1)) < 4 ||
+          !policy.grants.some((g) => g.capability_id === "agent.manage" && ["AUTONOMOUS", "FULL"].includes(g.mode)) ||
+          !stage.assignments.some((a) => a.node_id === node.id && Number(a.effective_autonomy_ceiling.slice(1)) >= 4) ||
+          (round.pending && (round.pending.work_id !== work.id || round.pending.graph_id !== graph.id ||
+            round.pending.plan_id !== stage.plan_id))) return false;
+      } else if (round?.status === "running") return false;
       return meeting.protocol.status === "open" && meeting.protocol.digest === meetingTurn.protocol_digest &&
         meeting.input.assignment_ids.includes(meetingTurn.assignment_id) &&
         (meeting.agent_turns?.length ?? 0) < 8 &&
