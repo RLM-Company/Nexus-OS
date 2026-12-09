@@ -2,6 +2,21 @@ import { Type, type Static } from "typebox";
 
 const Id = Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" });
 const Version = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 });
+export const StarsAutomaticEvaluationSchema = Type.Object({
+  project_id: Type.String({ minLength: 1, maxLength: 160 }),
+  context: Type.String({ maxLength: 8000 }),
+  expected_policy_version: Version,
+  expires_at: Type.String({ format: "date-time" }),
+  max_runs: Type.Integer({ minimum: 1, maximum: 7 }),
+  confirm: Type.Literal(true),
+  acknowledge_cost: Type.Literal(true)
+}, { additionalProperties: false });
+export type StarsAutomaticEvaluation = Static<typeof StarsAutomaticEvaluationSchema>;
+export type StarsAutomaticEvaluationReceipt = {
+  plan_id: string;
+  graph_id: string;
+  work_id: string;
+};
 export const StarsProactiveInputSchema = Type.Object(
   {
     client_request_id: Id,
@@ -10,7 +25,8 @@ export const StarsProactiveInputSchema = Type.Object(
     title: Type.String({ minLength: 1, maxLength: 160, pattern: "\\S" }),
     goal: Type.String({ minLength: 1, maxLength: 2000, pattern: "\\S" }),
     due_at: Type.String({ format: "date-time" }),
-    mode: Type.Union([Type.Literal("once"), Type.Literal("daily")])
+    mode: Type.Union([Type.Literal("once"), Type.Literal("daily")]),
+    automatic_evaluation: Type.Optional(StarsAutomaticEvaluationSchema)
   },
   { additionalProperties: false }
 );
@@ -36,6 +52,8 @@ export type StarsProactiveRule = {
   created_by: string;
   created_at: string;
   execution_enabled: false;
+  automatic_run?: StarsAutomaticEvaluationReceipt | null;
+  automatic_block_reason?: "AUTHORITY_CHANGED" | "ADMISSION_FAILED" | "RUN_FAILED";
 };
 export type OrganizationInitiativeOrigin = {
   rule_id: string;
@@ -43,6 +61,7 @@ export type OrganizationInitiativeOrigin = {
   due_at: string;
   project_id: string;
   context: string;
+  automatic_policy_version?: number;
 };
 export type OrganizationInitiativeReport = {
   decision: "NO_ACTION" | "PROPOSE" | "INSUFFICIENT_CONTEXT";

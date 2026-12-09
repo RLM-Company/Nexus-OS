@@ -11,7 +11,7 @@ import type {
   WorkDagNodeInput,
   WorkOwnerBudget
 } from "@cosmora/contracts";
-import { canProposeOrganizationInitiative, validateOrganizationTaskPlan } from "@cosmora/core";
+import { canAutoEvaluateOrganizationInitiative, canProposeOrganizationInitiative, validateOrganizationTaskPlan } from "@cosmora/core";
 import {
   AgentBlueprintStore,
   AgentInstanceStore,
@@ -2200,6 +2200,88 @@ it.each(["propose", "no action", "insufficient", "invalid report", "cancel befor
       expect(f.store.list(f.project.id, owner)).toHaveLength(1);
       expect(orgStore.organizationTaskPlans(org.team_scope, owner).items).toHaveLength(1);
     } finally { await app.close(); }
+  }
+);
+
+it.each(["repeat", "policy revoke", "cancel", "failed review", "expired"] as const)(
+  "honors a bounded scheduled organization evaluation grant: %s",
+  async (scenario) => {
+    const f = await fixture({
+      output: (request) => request.task_type === "manager_work_draft" ?
+        { files: [{ name: "organization_initiative.json", content: JSON.stringify({
+          decision: "NO_ACTION", summary: "No further action.", proposed_tasks: []
+        }) }] } : request.task_type === "manager_work_review" && scenario === "failed review" ?
+        { verdict: "FAIL", reason: "Insufficient review evidence" } : undefined
+    });
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const configuration: StarsOrganizationInput = {
+      name: "Scheduled team", autonomy: "A4",
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
+      participants: [{ id: "a", name: "Analyst", kind: "agent", autonomy: "A4" }],
+      assignments: [{ id: "a", participant_id: "a", department_id: "d",
+        manager_assignment_id: null, role: "executor", title: "Analyst", autonomy: "A4" }]
+    };
+    const org = orgStore.createOrganization(owner, owner, "scheduled-evaluation", configuration);
+    const currentPolicy = f.policy.getProfile(f.project.id)!;
+    const due = new Date(Date.now() + 3600000).toISOString();
+    const grant = { project_id: f.project.id, context: "Owner supplied context",
+      expected_policy_version: currentPolicy.version,
+      expires_at: new Date(Date.now() + 3 * 86400000).toISOString(), max_runs: 2,
+      confirm: true as const, acknowledge_cost: true as const };
+    expect(f.dag.automaticInitiativeAuthorized(grant, owner)).toBe(false);
+    f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A4", overrides: [],
+      expectedVersion: currentPolicy.version });
+    grant.expected_policy_version = f.policy.getProfile(f.project.id)!.version;
+    expect(f.dag.automaticInitiativeAuthorized(grant, owner)).toBe(true);
+    expect(f.dag.automaticInitiativeAuthorized(grant, "other-owner")).toBe(false);
+    const rule = orgStore.createProactiveRule(org.team_scope, owner, owner, {
+      client_request_id: "scheduled", expected_organization_version: org.version,
+      assignment_id: "a", title: "Research review", goal: "Evaluate current research needs",
+      due_at: due, mode: "daily", automatic_evaluation: grant
+    }, canAutoEvaluateOrganizationInitiative);
+    const tick = (now: string) => {
+      orgStore.collectProactiveRules(now, canProposeOrganizationInitiative);
+      f.dag.advanceScheduledInitiatives(orgStore, now);
+      return orgStore.listProactiveRules(org.team_scope, owner).items[0]!;
+    };
+    expect(tick(new Date().toISOString()).status).toBe("scheduled");
+    expect(f.store.list(f.project.id, owner)).toHaveLength(0);
+    if (scenario === "expired") {
+      expect(tick(grant.expires_at).status).toBe("blocked");
+      expect(f.store.list(f.project.id, owner)).toHaveLength(0);
+      return;
+    }
+    const first = tick(due);
+    expect(first.automatic_run?.work_id).toBeTruthy();
+    expect(tick(due).automatic_run).toEqual(first.automatic_run);
+    expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+    expect(f.calls).toHaveLength(0);
+    if (scenario === "policy revoke")
+      f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A2", overrides: [],
+        expectedVersion: grant.expected_policy_version });
+    if (scenario === "cancel")
+      orgStore.reviewProactiveRule(org.team_scope, owner, rule.id, {
+        expected_version: first.version, action: "cancel"
+      }, canProposeOrganizationInitiative, () => null);
+    await f.coordinator.execute(first.automatic_run!.work_id, owner);
+    const after = tick(due);
+    if (scenario !== "repeat") {
+      expect(after.status).toBe(scenario === "cancel" ? "cancelled" : "blocked");
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      if (scenario !== "failed review") expect(f.calls).toHaveLength(0);
+      return;
+    }
+    expect(after.status).toBe("scheduled");
+    expect(after.due_at > due).toBe(true);
+    expect(after.automatic_run).toEqual(first.automatic_run);
+    const second = tick(after.due_at);
+    expect(second.automatic_run?.work_id).not.toBe(first.automatic_run?.work_id);
+    expect(tick(after.due_at).automatic_run).toEqual(second.automatic_run);
+    await f.coordinator.execute(second.automatic_run!.work_id, owner);
+    expect(tick(after.due_at).status).toBe("completed");
+    expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+    expect(f.calls).toHaveLength(6);
+    expect(orgStore.organizationTaskPlans(org.team_scope, owner).items).toHaveLength(2);
   }
 );
 

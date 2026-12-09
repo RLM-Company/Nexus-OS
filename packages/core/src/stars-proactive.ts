@@ -19,3 +19,15 @@ export function canProposeOrganizationInitiative(
     view?.available_for_future_execution && Number(view.effective_autonomy_ceiling.slice(1)) >= 2
   );
 }
+
+/** A4 organization authority is necessary but not sufficient for scheduled model use. */
+export function canAutoEvaluateOrganizationInitiative(
+  org: StarsOrganization,
+  assignmentId: string
+): boolean {
+  return canProposeOrganizationInitiative(org, assignmentId) &&
+    organizationAssignments(org.team_scope, org.configuration).some(
+      (a) => a.assignment_id === assignmentId &&
+        Number(a.effective_autonomy_ceiling.slice(1)) >= 4
+    );
+}

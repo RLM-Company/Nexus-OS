@@ -1,4 +1,5 @@
 import type {
+  StarsAutomaticEvaluationReceipt,
   StarsProactiveAction,
   StarsProactiveInput,
   StarsProactivePage,
@@ -1156,6 +1157,20 @@ export class StarsOrgStore {
         !eligible(org, input.assignment_id)
       )
         throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      const automatic = input.automatic_evaluation;
+      if (automatic && (
+        automatic.confirm !== true || automatic.acknowledge_cost !== true ||
+        !automatic.project_id || automatic.project_id.length > 160 ||
+        typeof automatic.context !== "string" || automatic.context.length > 8000 ||
+        !Number.isSafeInteger(automatic.expected_policy_version) ||
+        automatic.expected_policy_version < 1 ||
+        !Number.isInteger(automatic.max_runs) || automatic.max_runs < 1 ||
+        automatic.max_runs > 7 || (input.mode === "once" && automatic.max_runs !== 1) ||
+        !Number.isFinite(Date.parse(automatic.expires_at)) ||
+        new Date(automatic.expires_at).toISOString() !== automatic.expires_at ||
+        Date.parse(automatic.expires_at) <= date ||
+        Date.parse(automatic.expires_at) > Date.parse(now) + 30 * 86400000
+      )) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
       const count = this.sqlite
         .prepare(
           "SELECT COUNT(*) AS n FROM stars_proactive_rules WHERE owner_id=? AND status IN ('scheduled','pending_review')"
@@ -1249,12 +1264,84 @@ export class StarsOrgStore {
           version: rule.version + 1,
           status: "pending_review",
           occurrence: { due_at: rule.due_at, recorded_at: now },
-          recorded_count: rule.recorded_count + 1
+          recorded_count: rule.recorded_count + 1,
+          ...(rule.input.automatic_evaluation ? { automatic_run: null } : {})
         });
         collected++;
       });
     }
     return collected;
+  }
+
+  /** Only the canonical scheduler calls this method. The pending occurrence,
+   * admission and durable receipt are checked under the same owner transaction.
+   * Failed admissions roll back their staged graph and never retry automatically. */
+  advanceAutomaticInitiatives(
+    now: string,
+    authorized: (rule: StarsProactiveRule, org: StarsOrganization, owner: string) => boolean,
+    admit: (rule: StarsProactiveRule, org: StarsOrganization, owner: string) => StarsAutomaticEvaluationReceipt,
+    settle: (rule: StarsProactiveRule, owner: string) => "pending" | "completed" | "failed",
+    nextDaily: (due: string, now: string) => string | null
+  ): number {
+    const rows = this.sqlite.prepare(
+      `SELECT id,owner_id,team_scope FROM stars_proactive_rules r
+       WHERE status='pending_review' AND json_type(state_json,'$.input.automatic_evaluation')='object'
+       AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle f WHERE f.owner_id=r.owner_id AND f.state<>'active')
+       AND NOT EXISTS(SELECT 1 FROM work_owner_fences f WHERE f.owner_id=r.owner_id AND f.fenced=1)
+       ORDER BY due_at,id LIMIT 50`
+    ).all() as Array<{ id: string; owner_id: string; team_scope: string }>;
+    let advanced = 0;
+    for (const row of rows) {
+      this.#organizationTransaction(row.owner_id, () => {
+        const rule = this.#proactiveRow(row.owner_id, row.team_scope, row.id);
+        const grant = rule.input.automatic_evaluation;
+        if (!grant || rule.status !== "pending_review") return;
+        const org = this.organization(row.team_scope, row.owner_id);
+        const block = (reason: NonNullable<StarsProactiveRule["automatic_block_reason"]>) => {
+          this.#saveProactive(row.owner_id, rule, {
+            ...rule, version: rule.version + 1, status: "blocked", automatic_block_reason: reason
+          });
+          advanced++;
+        };
+        if (!org || org.version !== rule.organization_version || !rule.occurrence ||
+          Date.parse(grant.expires_at) <= Date.parse(now) ||
+          rule.recorded_count > grant.max_runs || !authorized(rule, org, row.owner_id)) {
+          block("AUTHORITY_CHANGED");
+          return;
+        }
+        if (rule.automatic_run) {
+          const outcome = settle(rule, row.owner_id);
+          if (outcome === "pending") return;
+          if (outcome === "failed") {
+            block("RUN_FAILED");
+            return;
+          }
+          const next = rule.input.mode === "daily" && rule.recorded_count < grant.max_runs
+            ? nextDaily(rule.due_at, now) : null;
+          const continues = Boolean(next && next > now && next < grant.expires_at);
+          this.#saveProactive(row.owner_id, rule, {
+            ...rule, version: rule.version + 1,
+            status: continues ? "scheduled" : "completed",
+            due_at: continues ? next! : rule.due_at
+          });
+          advanced++;
+          return;
+        }
+        try {
+          automationTransaction(this.sqlite, () => {
+            const admitted = { ...rule, version: rule.version + 1 };
+            this.#saveProactive(row.owner_id, rule, admitted);
+            const receipt = admit(admitted, org, row.owner_id);
+            // The new occurrence version and its receipt become visible together.
+            this.#saveProactive(row.owner_id, admitted, { ...admitted, automatic_run: receipt });
+          });
+          advanced++;
+        } catch {
+          block("ADMISSION_FAILED");
+        }
+      });
+    }
+    return advanced;
   }
 
   withProactiveOccurrence<T>(
@@ -1294,7 +1381,8 @@ export class StarsOrgStore {
       if (
         rule.status === "cancelled" ||
         rule.status === "completed" ||
-        (input.action === "dismiss" && rule.status !== "pending_review")
+        (input.action === "dismiss" &&
+          (rule.status !== "pending_review" || Boolean(rule.input.automatic_evaluation)))
       )
         throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
       let status: StarsProactiveRule["status"] = "cancelled";
