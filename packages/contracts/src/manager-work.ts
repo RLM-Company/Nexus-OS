@@ -4,6 +4,15 @@ import { Type, type Static } from "typebox";
 import { EntityIdSchema } from "./primitives.js";
 import type { ModelOutputCheckpoint } from "./model-output-checkpoint.js";
 import type { OrganizationCommunicationGrant } from "./stars-organization-messages.js";
+import type { AutonomyLevel } from "./policy.js";
+
+export type OrganizationReassignment = {
+  previous_work_id: string;
+  assignment_id: string;
+  participant_id: string;
+  effective_autonomy_ceiling: AutonomyLevel;
+  reason: string;
+};
 
 export const DriveWorkSourceRefSchema = Type.Object(
   {
@@ -333,6 +342,7 @@ export interface ManagerWork {
     bound: boolean;
     task_only?: true;
     organization_dispatch?: true;
+    organization_reassignment?: OrganizationReassignment;
     organization_communication?: OrganizationCommunicationGrant;
     organization_management?: { target_node_ids: string[] };
     organization_delegated_by?: {
