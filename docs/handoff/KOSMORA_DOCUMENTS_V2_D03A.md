@@ -1,0 +1,5 @@
+# Documents V2 D03a — incremental extraction boundary
+
+D03a adds a bounded async page stream to the core layer. It accepts physical page numbers and extracted text or explicit unreadable/failed/blank states, preserves exact text and UTF-16 offsets, records extraction provenance (OCR vs native text), and sends one complete page at a time to an atomic sink. It never treats indexing as review.
+
+The 5,000-page synthetic test exercises streaming and a late-page quote. It does not demonstrate PDF parsing, actual OCR or durable source storage. D03b still requires owner-scoped immutable original-file upload and download, bounded chunk persistence, page checkpoints, an authenticated adapter to the existing native document reader/OCR, privacy handling and real PDF acceptance. Extractions must be bound to the verified original file revision; OCR text must be marked uncertain rather than represented as a verified transcription of the image. Chunk boundaries may split quotes; D09 must search across adjacent fragments with bounded context. No legacy limits are changed by D03a.
