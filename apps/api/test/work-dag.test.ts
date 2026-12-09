@@ -1238,6 +1238,122 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
   }
 );
 
+it.each(["complete", "corrupt evidence", "stop", "restart", "revoke policy"] as const)(
+  "runs bounded organization dependency waves: %s",
+  async (scenario) => {
+    const f = await fixture({ maxConcurrentWork: 2 });
+    f.policy.updateProfile({
+      projectId: f.project.id, baseLevel: "A4", overrides: [],
+      expectedVersion: f.policy.getProfile(f.project.id)!.version
+    });
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const configuration: StarsOrganizationInput = {
+      name: "Parallel team", autonomy: "A4",
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
+      participants: [
+        { id: "a", name: "Researcher", kind: "agent", autonomy: "A2" },
+        { id: "b", name: "Analyst", kind: "agent", autonomy: "A2" }
+      ],
+      assignments: [
+        { id: "a", participant_id: "a", department_id: "d", manager_assignment_id: null,
+          role: "executor", title: "Researcher", autonomy: "A2" },
+        { id: "b", participant_id: "b", department_id: "d", manager_assignment_id: null,
+          role: "executor", title: "Analyst", autonomy: "A2" }
+      ]
+    };
+    const org = orgStore.createOrganization(owner, owner, "parallel", configuration);
+    const plan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
+      client_request_id: "parallel-plan", expected_version: org.version, title: "Parallel research",
+      nodes: [
+        { id: "left", title: "Left", goal: "Gather evidence A", depends_on: [], assignment_id: "a" },
+        { id: "right", title: "Right", goal: "Gather evidence B", depends_on: [], assignment_id: "b" },
+        { id: "join", title: "Join", goal: "Combine both verified findings", depends_on: ["left", "right"], assignment_id: "a" }
+      ]
+    }, validateOrganizationTaskPlan);
+    const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, org);
+    const app = Fastify();
+    try {
+      registerStarsMissionRoutes({
+        app, store: new StarsMissionStore(f.db.sqlite), orgStore, dag: f.dag,
+        identityFor: () => ({
+          owner_id: owner, actor_id: owner, actor_kind: "owner", assurance: "local",
+          session_id: owner, authenticated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60_000).toISOString()
+        })
+      });
+      const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/task-plans/" + plan.id;
+      const body = {
+        project_id: f.project.id, graph_id: graph.id, expected_graph_version: graph.version,
+        expected_plan_version: plan.version, expected_organization_version: org.version,
+        node_ids: ["left", "right", "join"], max_parallel: 2, wait_minutes: 5,
+        acknowledge_cost: true, acknowledge_dependency_sharing: true, confirm: true
+      };
+      const arm = (payload: Record<string, unknown>) => app.inject({
+        method: "POST", url: base + "/run-parallel", payload
+      });
+      expect((await arm({ ...body, node_ids: ["join"] })).statusCode).toBe(409);
+      expect((await arm({ ...body, acknowledge_dependency_sharing: false })).statusCode).toBe(400);
+      expect((await arm(body)).statusCode).toBe(200);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(0);
+      f.dag.advance();
+      f.dag.advance();
+      const wave = f.dag.get(graph.id, owner)!;
+      const left = wave.nodes.find((n) => n.id === "left")!.attempts[0]!.work_id;
+      const right = wave.nodes.find((n) => n.id === "right")!.attempts[0]!.work_id;
+      expect(wave.nodes.find((n) => n.id === "join")?.attempts).toHaveLength(0);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+      expect(f.calls).toHaveLength(0);
+      if (scenario === "stop") {
+        const stopped = await app.inject({ method: "POST", url: base + "/stop-parallel",
+          payload: { graph_id: graph.id, expected_graph_version: wave.version } });
+        expect(stopped.statusCode).toBe(200);
+      } else if (scenario === "restart") {
+        f.dag.recoverAutomation();
+      } else if (scenario === "revoke policy") {
+        f.policy.updateProfile({
+          projectId: f.project.id, baseLevel: "A2", overrides: [],
+          expectedVersion: f.policy.getProfile(f.project.id)!.version
+        });
+      }
+      if (["stop", "restart", "revoke policy"].includes(scenario)) {
+        f.dag.advance();
+        await f.coordinator.execute(left, owner);
+        await f.coordinator.execute(right, owner);
+        expect(f.calls).toHaveLength(0);
+        expect(f.dag.get(graph.id, owner)?.nodes.find((n) => n.id === "join")?.attempts).toHaveLength(0);
+        return;
+      }
+      await f.coordinator.execute(left, owner);
+      f.dag.advance();
+      expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+      await f.coordinator.execute(right, owner);
+      const artifacts = [left, right].flatMap((id) =>
+        f.store.runtime.artifacts(f.project.id, owner, id).filter((a) => a.published));
+      expect(artifacts).toHaveLength(2);
+      if (scenario === "corrupt evidence") {
+        f.db.sqlite.prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
+          .run("Corrupted bytes", artifacts[0]!.id);
+        f.dag.advance();
+        expect(f.dag.get(graph.id, owner)?.organization_parallel?.status).toBe("stopped");
+        expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+        return;
+      }
+      f.dag.advance();
+      f.dag.advance();
+      const joined = f.dag.get(graph.id, owner)!.nodes.find((n) => n.id === "join")!;
+      expect(joined.attempts).toHaveLength(1);
+      expect(joined.attempts[0]!.source_artifact_ids.sort()).toEqual(artifacts.map((a) => a.id).sort());
+      const work = f.store.get(joined.attempts[0]!.work_id, owner)!;
+      expect(JSON.stringify(work.materials)).toContain("Dependency evidence in a real file");
+      await f.coordinator.execute(work.id, owner);
+      f.dag.advance();
+      expect(f.dag.get(graph.id, owner)?.organization_parallel?.status).toBe("completed");
+      expect(f.calls).toHaveLength(9);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+    } finally { await app.close(); }
+  }
+);
+
 it.each(["before admission", "during model execution"] as const)(
   "rejects a revoked Stars input %s while retaining completed files",
   async (timing) => {
