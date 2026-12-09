@@ -106,8 +106,6 @@ export function parseStudioProfile(input: unknown): StudioProfileInput {
   };
 }
 
-const isArray = (value: unknown): boolean => Array.isArray(value);
-
 export class ImageStudioStore {
   constructor(private readonly sql: DatabaseSync) {}
   private active(owner: string) {
@@ -339,7 +337,7 @@ export class ImageStudioStore {
       !name.trim() ||
       name.length > 100 ||
       Array.from(name).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) ||
-      !isArray(jobIds) ||
+      !Array.isArray(jobIds) ||
       jobIds.length > 100 ||
       jobIds.some((job) => typeof job !== "string" || !uuid(job)) ||
       new Set(jobIds).size !== jobIds.length
@@ -347,7 +345,7 @@ export class ImageStudioStore {
       throw new ImageStudioError("INVALID_STUDIO_INPUT");
     return this.transaction(owner, () => {
       const rows = this.collections(owner);
-      if (jobIds.some((job) => !verify(job))) throw new ImageStudioError("NOT_FOUND");
+      if (jobIds.some((job: unknown) => typeof job !== "string" || !verify(job))) throw new ImageStudioError("NOT_FOUND");
       const now = new Date().toISOString();
       const collectionId = id ?? randomUUID();
       if (id) {
