@@ -659,7 +659,8 @@ export class ManagerWorkStore {
     if (delegated?.policy_version !== undefined) {
       const coordination = graph.organization_coordination;
       const policy = new PolicyStore(this.sqlite).getProfile(work.project_id);
-      if (!coordination ||
+      if (
+        !coordination ||
         coordination.manager_work_id !== delegated.work_id ||
         coordination.policy_version !== delegated.policy_version ||
         !coordination.target_node_ids.includes(node.id) ||
@@ -668,8 +669,10 @@ export class ManagerWorkStore {
             coordination.artifact_sha256 !== delegated.artifact_sha256)) ||
         policy?.version !== delegated.policy_version ||
         Number(policy.base_level.slice(1)) < 4 ||
-        !policy.grants.some((g) => g.capability_id === "agent.manage" &&
-          ["AUTONOMOUS", "FULL"].includes(g.mode)))
+        !policy.grants.some(
+          (g) => g.capability_id === "agent.manage" && ["AUTONOMOUS", "FULL"].includes(g.mode)
+        )
+      )
         return false;
     }
     return Boolean(
