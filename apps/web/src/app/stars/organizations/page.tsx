@@ -18,6 +18,7 @@ import { OrganizationMemory } from "./organization-memory";
 import { OrganizationInitiatives } from "./organization-initiatives";
 import { OrganizationRuntime } from "./organization-runtime";
 import { OrganizationEditor, type AssignmentView } from "./organization-editor";
+import { OrganizationStarMap } from "./organization-star-map";
 import { newId } from "./organization-layout";
 import styles from "./organization.module.css";
 
@@ -478,6 +479,17 @@ export default function OrganizationsPage() {
               </p>
             </fieldset>
           </section>
+          <OrganizationStarMap
+            key={record.team_scope + ":" + record.version}
+            organization={record}
+            draft={draft}
+            change={setDraft}
+            disabled={busy || dirty || mustRefresh}
+            onAccessLost={() => {
+              clear();
+              setIssue("Доступ к организации недоступен. Данные в окне очищены.");
+            }}
+          />
           <ManagementPanel
             key={record.team_scope + ":" + record.version}
             configuration={record.configuration}

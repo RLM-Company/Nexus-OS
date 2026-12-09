@@ -12,7 +12,11 @@ import type {
   WorkDagNodeInput,
   WorkOwnerBudget
 } from "@cosmora/contracts";
-import { canAutoEvaluateOrganizationInitiative, canProposeOrganizationInitiative, validateOrganizationTaskPlan } from "@cosmora/core";
+import {
+  canAutoEvaluateOrganizationInitiative,
+  canProposeOrganizationInitiative,
+  validateOrganizationTaskPlan
+} from "@cosmora/core";
 import {
   AgentBlueprintStore,
   AgentInstanceStore,
@@ -2123,47 +2127,102 @@ it.each(["propose", "no action", "insufficient", "invalid report", "cancel befor
   async (scenario) => {
     const f = await fixture({
       output: (request) => {
-        if (request.task_type !== "manager_work_draft" ||
-          !JSON.stringify(request.messages).includes("Evaluate current research needs")) return undefined;
-        return { files: [{ name: "organization_initiative.json", content: JSON.stringify({
-          decision: scenario === "no action" ? "NO_ACTION" :
-            scenario === "insufficient" ? "INSUFFICIENT_CONTEXT" : "PROPOSE",
-          summary: "Evaluation of the supplied context.",
-          proposed_tasks: scenario === "no action" || scenario === "insufficient" || scenario === "invalid report"
-            ? [] : ["Review the research backlog"]
-        }) }] };
+        if (
+          request.task_type !== "manager_work_draft" ||
+          !JSON.stringify(request.messages).includes("Evaluate current research needs")
+        )
+          return undefined;
+        return {
+          files: [
+            {
+              name: "organization_initiative.json",
+              content: JSON.stringify({
+                decision:
+                  scenario === "no action"
+                    ? "NO_ACTION"
+                    : scenario === "insufficient"
+                      ? "INSUFFICIENT_CONTEXT"
+                      : "PROPOSE",
+                summary: "Evaluation of the supplied context.",
+                proposed_tasks:
+                  scenario === "no action" ||
+                  scenario === "insufficient" ||
+                  scenario === "invalid report"
+                    ? []
+                    : ["Review the research backlog"]
+              })
+            }
+          ]
+        };
       }
     });
     const orgStore = new StarsOrgStore(f.db.sqlite);
     const configuration: StarsOrganizationInput = {
-      name: "Initiative team", autonomy: "A2",
+      name: "Initiative team",
+      autonomy: "A2",
       departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A2" }],
       participants: [{ id: "a", name: "Analyst", kind: "agent", autonomy: "A2" }],
-      assignments: [{ id: "a", participant_id: "a", department_id: "d",
-        manager_assignment_id: null, role: "executor", title: "Analyst", autonomy: "A2" }]
+      assignments: [
+        {
+          id: "a",
+          participant_id: "a",
+          department_id: "d",
+          manager_assignment_id: null,
+          role: "executor",
+          title: "Analyst",
+          autonomy: "A2"
+        }
+      ]
     };
     const org = orgStore.createOrganization(owner, owner, "initiative-evaluation", configuration);
     const app = Fastify();
     try {
-      registerStarsMissionRoutes({ app, store: new StarsMissionStore(f.db.sqlite),
-        orgStore, dag: f.dag, identityFor: () => ({
-          owner_id: owner, actor_id: owner, actor_kind: "owner", assurance: "local",
-          session_id: owner, authenticated_at: new Date().toISOString(),
+      registerStarsMissionRoutes({
+        app,
+        store: new StarsMissionStore(f.db.sqlite),
+        orgStore,
+        dag: f.dag,
+        identityFor: () => ({
+          owner_id: owner,
+          actor_id: owner,
+          actor_kind: "owner",
+          assurance: "local",
+          session_id: owner,
+          authenticated_at: new Date().toISOString(),
           expires_at: new Date(Date.now() + 60_000).toISOString()
-        }) });
+        })
+      });
       const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope);
       const due = new Date(Date.now() + 3600000).toISOString();
-      const rule = orgStore.createProactiveRule(org.team_scope, owner, owner, {
-        client_request_id: "evaluation", expected_organization_version: org.version,
-        assignment_id: "a", title: "Research review", goal: "Evaluate current research needs",
-        due_at: due, mode: "once"
-      }, canProposeOrganizationInitiative);
-      const body = { project_id: f.project.id, expected_version: rule.version,
-        expected_organization_version: org.version, context: "Three research topics are waiting.",
-        confirm: true, acknowledge_cost: true };
-      const evaluate = (payload: Record<string, unknown>) => app.inject({
-        method: "POST", url: base + "/initiatives/" + rule.id + "/evaluate", payload
-      });
+      const rule = orgStore.createProactiveRule(
+        org.team_scope,
+        owner,
+        owner,
+        {
+          client_request_id: "evaluation",
+          expected_organization_version: org.version,
+          assignment_id: "a",
+          title: "Research review",
+          goal: "Evaluate current research needs",
+          due_at: due,
+          mode: "once"
+        },
+        canProposeOrganizationInitiative
+      );
+      const body = {
+        project_id: f.project.id,
+        expected_version: rule.version,
+        expected_organization_version: org.version,
+        context: "Three research topics are waiting.",
+        confirm: true,
+        acknowledge_cost: true
+      };
+      const evaluate = (payload: Record<string, unknown>) =>
+        app.inject({
+          method: "POST",
+          url: base + "/initiatives/" + rule.id + "/evaluate",
+          payload
+        });
       expect((await evaluate(body)).statusCode).toBe(409);
       expect(orgStore.collectProactiveRules(due, canProposeOrganizationInitiative)).toBe(1);
       expect(f.store.list(f.project.id, owner)).toHaveLength(0);
@@ -2171,7 +2230,12 @@ it.each(["propose", "no action", "insufficient", "invalid report", "cancel befor
       expect((await evaluate({ ...pending, acknowledge_cost: false })).statusCode).toBe(400);
       const admitted = await evaluate(pending);
       expect(admitted.statusCode).toBe(200);
-      const receipt = admitted.json<{ plan_id: string; graph_id: string; work_id: string; proposed_tasks_execution_enabled: boolean }>();
+      const receipt = admitted.json<{
+        plan_id: string;
+        graph_id: string;
+        work_id: string;
+        proposed_tasks_execution_enabled: boolean;
+      }>();
       expect(receipt.proposed_tasks_execution_enabled).toBe(false);
       expect((await evaluate(pending)).json()).toEqual(receipt);
       expect((await evaluate({ ...pending, context: "Altered context" })).statusCode).toBe(409);
@@ -2179,14 +2243,19 @@ it.each(["propose", "no action", "insufficient", "invalid report", "cancel befor
       const plan = orgStore.organizationTaskPlans(org.team_scope, owner).items[0]!;
       expect(plan.initiative_origin?.rule_id).toBe(rule.id);
       if (scenario === "cancel before claim") {
-        const cancel = await app.inject({ method: "POST", url: base + "/initiatives/" + rule.id + "/review",
-          payload: { expected_version: pending.expected_version, action: "cancel" } });
+        const cancel = await app.inject({
+          method: "POST",
+          url: base + "/initiatives/" + rule.id + "/review",
+          payload: { expected_version: pending.expected_version, action: "cancel" }
+        });
         expect(cancel.statusCode).toBe(200);
         expect((await evaluate(pending)).statusCode).toBe(409);
       }
       await f.coordinator.execute(receipt.work_id, owner);
       const result = f.store.get(receipt.work_id, owner)!;
-      const published = f.store.runtime.artifacts(f.project.id, owner, receipt.work_id).filter((a) => a.published);
+      const published = f.store.runtime
+        .artifacts(f.project.id, owner, receipt.work_id)
+        .filter((a) => a.published);
       if (scenario === "cancel before claim" || scenario === "invalid report") {
         expect(result.status).toBe("failed");
         expect(published).toHaveLength(0);
@@ -2200,168 +2269,316 @@ it.each(["propose", "no action", "insufficient", "invalid report", "cancel befor
       f.dag.advance();
       expect(f.store.list(f.project.id, owner)).toHaveLength(1);
       expect(orgStore.organizationTaskPlans(org.team_scope, owner).items).toHaveLength(1);
-    } finally { await app.close(); }
+    } finally {
+      await app.close();
+    }
   }
 );
 
-it.each(["repeat", "policy revoke", "cancel", "failed review", "expired", "restart", "restart after publication"] as const)(
-  "honors a bounded scheduled organization evaluation grant: %s",
-  async (scenario) => {
-    const f = await fixture({
-      output: (request) => request.task_type === "manager_work_draft" ?
-        { files: [{ name: "organization_initiative.json", content: JSON.stringify({
-          decision: "NO_ACTION", summary: "No further action.", proposed_tasks: []
-        }) }] } : request.task_type === "manager_work_review" && scenario === "failed review" ?
-        { verdict: "FAIL", reason: "Insufficient review evidence" } : undefined
-    });
-    const orgStore = new StarsOrgStore(f.db.sqlite);
-    const configuration: StarsOrganizationInput = {
-      name: "Scheduled team", autonomy: "A4",
-      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
-      participants: [{ id: "a", name: "Analyst", kind: "agent", autonomy: "A4" }],
-      assignments: [{ id: "a", participant_id: "a", department_id: "d",
-        manager_assignment_id: null, role: "executor", title: "Analyst", autonomy: "A4" }]
-    };
-    const org = orgStore.createOrganization(owner, owner, "scheduled-evaluation", configuration);
-    const currentPolicy = f.policy.getProfile(f.project.id)!;
-    const due = new Date(Date.now() + 3600000).toISOString();
-    const grant = { project_id: f.project.id, context: "Owner supplied context",
-      expected_policy_version: currentPolicy.version,
-      expires_at: new Date(Date.now() + 3 * 86400000).toISOString(), max_runs: 2,
-      confirm: true as const, acknowledge_cost: true as const };
-    expect(f.dag.automaticInitiativeAuthorized(grant, owner)).toBe(false);
-    f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A4", overrides: [],
-      expectedVersion: currentPolicy.version });
-    grant.expected_policy_version = f.policy.getProfile(f.project.id)!.version;
-    expect(f.dag.automaticInitiativeAuthorized(grant, owner)).toBe(true);
-    expect(f.dag.automaticInitiativeAuthorized(grant, "other-owner")).toBe(false);
-    const rule = orgStore.createProactiveRule(org.team_scope, owner, owner, {
-      client_request_id: "scheduled", expected_organization_version: org.version,
-      assignment_id: "a", title: "Research review", goal: "Evaluate current research needs",
-      due_at: due, mode: "daily", automatic_evaluation: grant
-    }, canAutoEvaluateOrganizationInitiative);
-    const tick = (now: string) => {
-      orgStore.collectProactiveRules(now, canProposeOrganizationInitiative);
-      f.dag.advanceScheduledInitiatives(orgStore, now);
-      return orgStore.listProactiveRules(org.team_scope, owner).items[0]!;
-    };
-    expect(tick(new Date().toISOString()).status).toBe("scheduled");
+it.each([
+  "repeat",
+  "policy revoke",
+  "cancel",
+  "failed review",
+  "expired",
+  "restart",
+  "restart after publication"
+] as const)("honors a bounded scheduled organization evaluation grant: %s", async (scenario) => {
+  const f = await fixture({
+    output: (request) =>
+      request.task_type === "manager_work_draft"
+        ? {
+            files: [
+              {
+                name: "organization_initiative.json",
+                content: JSON.stringify({
+                  decision: "NO_ACTION",
+                  summary: "No further action.",
+                  proposed_tasks: []
+                })
+              }
+            ]
+          }
+        : request.task_type === "manager_work_review" && scenario === "failed review"
+          ? { verdict: "FAIL", reason: "Insufficient review evidence" }
+          : undefined
+  });
+  const orgStore = new StarsOrgStore(f.db.sqlite);
+  const configuration: StarsOrganizationInput = {
+    name: "Scheduled team",
+    autonomy: "A4",
+    departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
+    participants: [{ id: "a", name: "Analyst", kind: "agent", autonomy: "A4" }],
+    assignments: [
+      {
+        id: "a",
+        participant_id: "a",
+        department_id: "d",
+        manager_assignment_id: null,
+        role: "executor",
+        title: "Analyst",
+        autonomy: "A4"
+      }
+    ]
+  };
+  const org = orgStore.createOrganization(owner, owner, "scheduled-evaluation", configuration);
+  const currentPolicy = f.policy.getProfile(f.project.id)!;
+  const due = new Date(Date.now() + 3600000).toISOString();
+  const grant = {
+    project_id: f.project.id,
+    context: "Owner supplied context",
+    expected_policy_version: currentPolicy.version,
+    expires_at: new Date(Date.now() + 3 * 86400000).toISOString(),
+    max_runs: 2,
+    confirm: true as const,
+    acknowledge_cost: true as const
+  };
+  expect(f.dag.automaticInitiativeAuthorized(grant, owner)).toBe(false);
+  f.policy.updateProfile({
+    projectId: f.project.id,
+    baseLevel: "A4",
+    overrides: [],
+    expectedVersion: currentPolicy.version
+  });
+  grant.expected_policy_version = f.policy.getProfile(f.project.id)!.version;
+  expect(f.dag.automaticInitiativeAuthorized(grant, owner)).toBe(true);
+  expect(f.dag.automaticInitiativeAuthorized(grant, "other-owner")).toBe(false);
+  const rule = orgStore.createProactiveRule(
+    org.team_scope,
+    owner,
+    owner,
+    {
+      client_request_id: "scheduled",
+      expected_organization_version: org.version,
+      assignment_id: "a",
+      title: "Research review",
+      goal: "Evaluate current research needs",
+      due_at: due,
+      mode: "daily",
+      automatic_evaluation: grant
+    },
+    canAutoEvaluateOrganizationInitiative
+  );
+  const tick = (now: string) => {
+    orgStore.collectProactiveRules(now, canProposeOrganizationInitiative);
+    f.dag.advanceScheduledInitiatives(orgStore, now);
+    return orgStore.listProactiveRules(org.team_scope, owner).items[0]!;
+  };
+  expect(tick(new Date().toISOString()).status).toBe("scheduled");
+  expect(f.store.list(f.project.id, owner)).toHaveLength(0);
+  if (scenario === "expired") {
+    expect(tick(grant.expires_at).status).toBe("blocked");
     expect(f.store.list(f.project.id, owner)).toHaveLength(0);
-    if (scenario === "expired") {
-      expect(tick(grant.expires_at).status).toBe("blocked");
-      expect(f.store.list(f.project.id, owner)).toHaveLength(0);
-      return;
-    }
-    const first = tick(due);
-    expect(first.automatic_run?.work_id).toBeTruthy();
-    expect(tick(due).automatic_run).toEqual(first.automatic_run);
-    expect(f.store.list(f.project.id, owner)).toHaveLength(1);
-    expect(f.calls).toHaveLength(0);
-    if (scenario === "policy revoke")
-      f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A2", overrides: [],
-        expectedVersion: grant.expected_policy_version });
-    if (scenario === "cancel")
-      orgStore.reviewProactiveRule(org.team_scope, owner, rule.id, {
-        expected_version: first.version, action: "cancel"
-      }, canProposeOrganizationInitiative, () => null);
-    if (scenario === "restart") {
-      const restarted = new ManagerWorkCoordinator(f.deps);
-      restarted.dag.recoverAutomation();
-      const recovered = tick(due);
-      expect(recovered.automatic_block_reason).toBe("RESTART_REQUIRES_NEW_GRANT");
-      expect(recovered.automatic_run).toEqual(first.automatic_run);
-      restarted.dag.recoverAutomation();
-      expect(tick(due)).toEqual(recovered);
-    }
-    await f.coordinator.execute(first.automatic_run!.work_id, owner);
-    if (scenario === "restart after publication") {
-      const files = f.store.runtime.artifacts(f.project.id, owner, first.automatic_run!.work_id);
-      expect(files.some((a) => a.published)).toBe(true);
-      new ManagerWorkCoordinator(f.deps).dag.recoverAutomation();
-      expect(tick(due).automatic_block_reason).toBe("RESTART_REQUIRES_NEW_GRANT");
-      expect(f.store.runtime.artifacts(f.project.id, owner, first.automatic_run!.work_id)).toEqual(files);
-      expect(f.store.get(first.automatic_run!.work_id, owner)?.status).toBe("completed");
-      expect(f.calls).toHaveLength(3);
-      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
-      return;
-    }
-    const after = tick(due);
-    if (scenario !== "repeat") {
-      expect(after.status).toBe(scenario === "cancel" ? "cancelled" : "blocked");
-      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
-      if (scenario !== "failed review") expect(f.calls).toHaveLength(0);
-      return;
-    }
-    expect(after.status).toBe("scheduled");
-    expect(after.due_at > due).toBe(true);
-    expect(after.automatic_run).toEqual(first.automatic_run);
-    const second = tick(after.due_at);
-    expect(second.automatic_run?.work_id).not.toBe(first.automatic_run?.work_id);
-    expect(tick(after.due_at).automatic_run).toEqual(second.automatic_run);
-    await f.coordinator.execute(second.automatic_run!.work_id, owner);
-    expect(tick(after.due_at).status).toBe("completed");
-    expect(f.store.list(f.project.id, owner)).toHaveLength(2);
-    expect(f.calls).toHaveLength(6);
-    expect(orgStore.organizationTaskPlans(org.team_scope, owner).items).toHaveLength(2);
+    return;
   }
-);
+  const first = tick(due);
+  expect(first.automatic_run?.work_id).toBeTruthy();
+  expect(tick(due).automatic_run).toEqual(first.automatic_run);
+  expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+  expect(f.calls).toHaveLength(0);
+  if (scenario === "policy revoke")
+    f.policy.updateProfile({
+      projectId: f.project.id,
+      baseLevel: "A2",
+      overrides: [],
+      expectedVersion: grant.expected_policy_version
+    });
+  if (scenario === "cancel")
+    orgStore.reviewProactiveRule(
+      org.team_scope,
+      owner,
+      rule.id,
+      {
+        expected_version: first.version,
+        action: "cancel"
+      },
+      canProposeOrganizationInitiative,
+      () => null
+    );
+  if (scenario === "restart") {
+    const restarted = new ManagerWorkCoordinator(f.deps);
+    restarted.dag.recoverAutomation();
+    const recovered = tick(due);
+    expect(recovered.automatic_block_reason).toBe("RESTART_REQUIRES_NEW_GRANT");
+    expect(recovered.automatic_run).toEqual(first.automatic_run);
+    restarted.dag.recoverAutomation();
+    expect(tick(due)).toEqual(recovered);
+  }
+  await f.coordinator.execute(first.automatic_run!.work_id, owner);
+  if (scenario === "restart after publication") {
+    const files = f.store.runtime.artifacts(f.project.id, owner, first.automatic_run!.work_id);
+    expect(files.some((a) => a.published)).toBe(true);
+    new ManagerWorkCoordinator(f.deps).dag.recoverAutomation();
+    expect(tick(due).automatic_block_reason).toBe("RESTART_REQUIRES_NEW_GRANT");
+    expect(f.store.runtime.artifacts(f.project.id, owner, first.automatic_run!.work_id)).toEqual(
+      files
+    );
+    expect(f.store.get(first.automatic_run!.work_id, owner)?.status).toBe("completed");
+    expect(f.calls).toHaveLength(3);
+    expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+    return;
+  }
+  const after = tick(due);
+  if (scenario !== "repeat") {
+    expect(after.status).toBe(scenario === "cancel" ? "cancelled" : "blocked");
+    expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+    if (scenario !== "failed review") expect(f.calls).toHaveLength(0);
+    return;
+  }
+  expect(after.status).toBe("scheduled");
+  expect(after.due_at > due).toBe(true);
+  expect(after.automatic_run).toEqual(first.automatic_run);
+  const second = tick(after.due_at);
+  expect(second.automatic_run?.work_id).not.toBe(first.automatic_run?.work_id);
+  expect(tick(after.due_at).automatic_run).toEqual(second.automatic_run);
+  await f.coordinator.execute(second.automatic_run!.work_id, owner);
+  expect(tick(after.due_at).status).toBe("completed");
+  expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+  expect(f.calls).toHaveLength(6);
+  expect(orgStore.organizationTaskPlans(org.team_scope, owner).items).toHaveLength(2);
+});
 
 it.each(["fresh evidence", "source changed", "forged reference"] as const)(
-  "evaluates only explicit dynamic initiative snapshots: %s", async (scenario) => {
+  "evaluates only explicit dynamic initiative snapshots: %s",
+  async (scenario) => {
     let evaluation = false;
     const f = await fixture({
-      output: (request) => evaluation && request.task_type === "manager_work_draft" ?
-        { files: [{ name: "organization_initiative.json", content: JSON.stringify({
-          decision: "PROPOSE", summary: "Review the selected task", proposed_tasks: ["Review selected result"],
-          evidence_refs: [scenario === "forged reference" ? "unselected" : "source-1"]
-        }) }] } : undefined
+      output: (request) =>
+        evaluation && request.task_type === "manager_work_draft"
+          ? {
+              files: [
+                {
+                  name: "organization_initiative.json",
+                  content: JSON.stringify({
+                    decision: "PROPOSE",
+                    summary: "Review the selected task",
+                    proposed_tasks: ["Review selected result"],
+                    evidence_refs: [scenario === "forged reference" ? "unselected" : "source-1"]
+                  })
+                }
+              ]
+            }
+          : undefined
     });
     const orgStore = new StarsOrgStore(f.db.sqlite);
     const config: StarsOrganizationInput = {
-      name: "Dynamic team", autonomy: "A4",
+      name: "Dynamic team",
+      autonomy: "A4",
       departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
       participants: [{ id: "a", name: "Analyst", kind: "agent", autonomy: "A4" }],
-      assignments: [{ id: "a", participant_id: "a", department_id: "d", manager_assignment_id: null,
-        role: "executor", title: "Analyst", autonomy: "A4" }]
+      assignments: [
+        {
+          id: "a",
+          participant_id: "a",
+          department_id: "d",
+          manager_assignment_id: null,
+          role: "executor",
+          title: "Analyst",
+          autonomy: "A4"
+        }
+      ]
     };
     const org = orgStore.createOrganization(owner, owner, "dynamic", config);
     const policy = f.policy.getProfile(f.project.id)!;
-    f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A4", overrides: [], expectedVersion: policy.version });
-    const sourcePlan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
-      client_request_id: "source", expected_version: org.version, title: "Source",
-      nodes: [{ id: "source", title: "Evidence", goal: "Create result.md", assignment_id: "a", depends_on: [] }]
-    }, validateOrganizationTaskPlan);
+    f.policy.updateProfile({
+      projectId: f.project.id,
+      baseLevel: "A4",
+      overrides: [],
+      expectedVersion: policy.version
+    });
+    const sourcePlan = orgStore.createOrganizationTaskPlan(
+      org.team_scope,
+      owner,
+      owner,
+      {
+        client_request_id: "source",
+        expected_version: org.version,
+        title: "Source",
+        nodes: [
+          {
+            id: "source",
+            title: "Evidence",
+            goal: "Create result.md",
+            assignment_id: "a",
+            depends_on: []
+          }
+        ]
+      },
+      validateOrganizationTaskPlan
+    );
     const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, sourcePlan, org);
     const due = new Date(Date.now() + 3600000).toISOString();
-    const grant = { project_id: f.project.id, context: "Evaluate selected evidence",
+    const grant = {
+      project_id: f.project.id,
+      context: "Evaluate selected evidence",
       expected_policy_version: f.policy.getProfile(f.project.id)!.version,
-      expires_at: new Date(Date.now() + 3 * 86400000).toISOString(), max_runs: 2,
-      confirm: true as const, acknowledge_cost: true as const,
-      dynamic_sources: [{ graph_id: graph.id, node_id: "source", artifact_names: ["result.md"] }] };
+      expires_at: new Date(Date.now() + 3 * 86400000).toISOString(),
+      max_runs: 2,
+      confirm: true as const,
+      acknowledge_cost: true as const,
+      dynamic_sources: [{ graph_id: graph.id, node_id: "source", artifact_names: ["result.md"] }]
+    };
     expect(f.dag.initiativeSourcesAuthorized(grant, owner, org.team_scope, org.version)).toBe(true);
-    expect(f.dag.initiativeSourcesAuthorized(grant, "other-owner", org.team_scope, org.version)).toBe(false);
-    expect(f.dag.initiativeSourcesAuthorized(grant, owner, "foreign-scope", org.version)).toBe(false);
-    expect(f.dag.initiativeSourcesAuthorized({ ...grant, dynamic_sources: [{ ...grant.dynamic_sources[0]!,
-      artifact_names: ["organization_initiative.json"] }] }, owner, org.team_scope, org.version)).toBe(false);
-    const rule = orgStore.createProactiveRule(org.team_scope, owner, owner, {
-      client_request_id: "dynamic", expected_organization_version: org.version, assignment_id: "a",
-      title: "Evaluate", goal: "Assess selected project evidence", due_at: due, mode: "daily",
-      automatic_evaluation: grant
-    }, canAutoEvaluateOrganizationInitiative);
+    expect(
+      f.dag.initiativeSourcesAuthorized(grant, "other-owner", org.team_scope, org.version)
+    ).toBe(false);
+    expect(f.dag.initiativeSourcesAuthorized(grant, owner, "foreign-scope", org.version)).toBe(
+      false
+    );
+    expect(
+      f.dag.initiativeSourcesAuthorized(
+        {
+          ...grant,
+          dynamic_sources: [
+            { ...grant.dynamic_sources[0]!, artifact_names: ["organization_initiative.json"] }
+          ]
+        },
+        owner,
+        org.team_scope,
+        org.version
+      )
+    ).toBe(false);
+    const rule = orgStore.createProactiveRule(
+      org.team_scope,
+      owner,
+      owner,
+      {
+        client_request_id: "dynamic",
+        expected_organization_version: org.version,
+        assignment_id: "a",
+        title: "Evaluate",
+        goal: "Assess selected project evidence",
+        due_at: due,
+        mode: "daily",
+        automatic_evaluation: grant
+      },
+      canAutoEvaluateOrganizationInitiative
+    );
     const tick = (now: string) => {
       orgStore.collectProactiveRules(now, canProposeOrganizationInitiative);
       f.dag.advanceScheduledInitiatives(orgStore, now);
-      return orgStore.listProactiveRules(org.team_scope, owner).items.find((r) => r.id === rule.id)!;
+      return orgStore
+        .listProactiveRules(org.team_scope, owner)
+        .items.find((r) => r.id === rule.id)!;
     };
     const first = tick(due);
     const firstId = first.automatic_run!.work_id;
-    const snapshot = f.store.get(firstId, owner)!.dag_binding!.organization_initiative!.dynamic_evidence!;
+    const snapshot = f.store.get(firstId, owner)!.dag_binding!.organization_initiative!
+      .dynamic_evidence!;
     expect(snapshot[0]?.work_id).toBeNull();
     expect(snapshot[0]?.artifacts).toEqual([]);
     if (scenario === "source changed") {
       const latest = f.dag.get(graph.id, owner)!;
-      f.dag.dispatchOrganizationNode(f.project.id, owner, owner, graph.id, latest.version,
-        "source", sourcePlan, org);
+      f.dag.dispatchOrganizationNode(
+        f.project.id,
+        owner,
+        owner,
+        graph.id,
+        latest.version,
+        "source",
+        sourcePlan,
+        org
+      );
       evaluation = true;
       await f.coordinator.execute(firstId, owner);
       expect(f.calls).toHaveLength(0);
@@ -2372,22 +2589,33 @@ it.each(["fresh evidence", "source changed", "forged reference"] as const)(
     await f.coordinator.execute(firstId, owner);
     if (scenario === "forged reference") {
       expect(tick(due).status).toBe("blocked");
-      expect(f.store.runtime.artifacts(f.project.id, owner, firstId).filter((a) => a.published)).toHaveLength(0);
+      expect(
+        f.store.runtime.artifacts(f.project.id, owner, firstId).filter((a) => a.published)
+      ).toHaveLength(0);
       return;
     }
     const after = tick(due);
     expect(after.status).toBe("scheduled");
     evaluation = false;
     const latest = f.dag.get(graph.id, owner)!;
-    const sourceWork = f.dag.dispatchOrganizationNode(f.project.id, owner, owner, graph.id, latest.version,
-      "source", sourcePlan, org);
+    const sourceWork = f.dag.dispatchOrganizationNode(
+      f.project.id,
+      owner,
+      owner,
+      graph.id,
+      latest.version,
+      "source",
+      sourcePlan,
+      org
+    );
     await f.coordinator.execute(sourceWork.id, owner);
     f.dag.advance();
     expect(f.store.get(sourceWork.id, owner)?.status).toBe("completed");
     evaluation = true;
     const second = tick(after.due_at);
     const secondId = second.automatic_run!.work_id;
-    const evidence = f.store.get(secondId, owner)!.dag_binding!.organization_initiative!.dynamic_evidence!;
+    const evidence = f.store.get(secondId, owner)!.dag_binding!.organization_initiative!
+      .dynamic_evidence!;
     expect(evidence[0]?.work_id).toBe(sourceWork.id);
     expect(evidence[0]?.reviewed).toBe(true);
     expect(evidence[0]?.artifacts[0]?.content).toContain("Dependency evidence in a real file");
@@ -2401,53 +2629,133 @@ it.each(["fresh evidence", "source changed", "forged reference"] as const)(
 );
 
 it.each(["accept", "reject", "foreign assignment", "forged index", "cancel", "automatic"] as const)(
-  "converts a reviewed initiative into a scoped owner-confirmed plan: %s", async (scenario) => {
+  "converts a reviewed initiative into a scoped owner-confirmed plan: %s",
+  async (scenario) => {
     let managerReview = false;
     const f = await fixture({
-      output: (request) => request.task_type === "manager_work_draft" ?
-        { files: [managerReview ? {
-          name: "organization_initiative_action.json", content: JSON.stringify({
-            decision: scenario === "reject" ? "REJECT" : "ACCEPT", rationale: "Consider the evidence.",
-            selections: scenario === "reject" ? [] : [{
-              proposal_index: scenario === "forged index" ? 9 : 0,
-              assignment_id: scenario === "foreign assignment" ? "m" : "a"
-            }]
-          })
-        } : { name: "organization_initiative.json", content: JSON.stringify({
-          decision: "PROPOSE", summary: "Review the backlog.", proposed_tasks: ["Review research backlog"]
-        }) }] } : undefined
+      output: (request) =>
+        request.task_type === "manager_work_draft"
+          ? {
+              files: [
+                managerReview
+                  ? {
+                      name: "organization_initiative_action.json",
+                      content: JSON.stringify({
+                        decision: scenario === "reject" ? "REJECT" : "ACCEPT",
+                        rationale: "Consider the evidence.",
+                        selections:
+                          scenario === "reject"
+                            ? []
+                            : [
+                                {
+                                  proposal_index: scenario === "forged index" ? 9 : 0,
+                                  assignment_id: scenario === "foreign assignment" ? "m" : "a"
+                                }
+                              ]
+                      })
+                    }
+                  : {
+                      name: "organization_initiative.json",
+                      content: JSON.stringify({
+                        decision: "PROPOSE",
+                        summary: "Review the backlog.",
+                        proposed_tasks: ["Review research backlog"]
+                      })
+                    }
+              ]
+            }
+          : undefined
     });
     const orgStore = new StarsOrgStore(f.db.sqlite);
     const org = orgStore.createOrganization(owner, owner, "initiative-action", {
-      name: "Action team", autonomy: "A4",
+      name: "Action team",
+      autonomy: "A4",
       departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
-      participants: [{ id: "m", name: "Manager", kind: "agent", autonomy: "A4" },
-        { id: "a", name: "Analyst", kind: "agent", autonomy: "A4" }],
-      assignments: [{ id: "m", participant_id: "m", department_id: "d", manager_assignment_id: null,
-        role: "chief", title: "Manager", autonomy: "A4" },
-        { id: "a", participant_id: "a", department_id: "d", manager_assignment_id: "m",
-          role: "executor", title: "Analyst", autonomy: "A4" }]
+      participants: [
+        { id: "m", name: "Manager", kind: "agent", autonomy: "A4" },
+        { id: "a", name: "Analyst", kind: "agent", autonomy: "A4" }
+      ],
+      assignments: [
+        {
+          id: "m",
+          participant_id: "m",
+          department_id: "d",
+          manager_assignment_id: null,
+          role: "chief",
+          title: "Manager",
+          autonomy: "A4"
+        },
+        {
+          id: "a",
+          participant_id: "a",
+          department_id: "d",
+          manager_assignment_id: "m",
+          role: "executor",
+          title: "Analyst",
+          autonomy: "A4"
+        }
+      ]
     });
     const app = Fastify();
     try {
-      registerStarsMissionRoutes({ app, store: new StarsMissionStore(f.db.sqlite), orgStore,
-        dag: f.dag, identityFor: () => ({ owner_id: owner, actor_id: owner, actor_kind: "owner",
-          assurance: "local", session_id: owner, authenticated_at: new Date().toISOString(),
-          expires_at: new Date(Date.now() + 60000).toISOString() }) });
+      registerStarsMissionRoutes({
+        app,
+        store: new StarsMissionStore(f.db.sqlite),
+        orgStore,
+        dag: f.dag,
+        identityFor: () => ({
+          owner_id: owner,
+          actor_id: owner,
+          actor_kind: "owner",
+          assurance: "local",
+          session_id: owner,
+          authenticated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60000).toISOString()
+        })
+      });
       const policy = f.policy.getProfile(f.project.id)!;
-      f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A4", overrides: [], expectedVersion: policy.version });
+      f.policy.updateProfile({
+        projectId: f.project.id,
+        baseLevel: "A4",
+        overrides: [],
+        expectedVersion: policy.version
+      });
       const due = new Date(Date.now() + 3600000).toISOString();
-      const rule = orgStore.createProactiveRule(org.team_scope, owner, owner, {
-        client_request_id: "action", expected_organization_version: org.version, assignment_id: "a",
-        title: "Research review", goal: "Assess the backlog", due_at: due, mode: "once",
-        ...(scenario === "automatic" ? { automatic_evaluation: {
-          project_id: f.project.id, context: "Backlog", expected_policy_version: f.policy.getProfile(f.project.id)!.version,
-          expires_at: new Date(Date.now() + 86400000).toISOString(), max_runs: 1,
-          confirm: true as const, acknowledge_cost: true as const
-        }} : {})
-      }, canProposeOrganizationInitiative);
-      const url = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/initiatives/" + rule.id;
-      const post = (suffix: string, payload: object) => app.inject({ method: "POST", url: url + suffix, payload });
+      const rule = orgStore.createProactiveRule(
+        org.team_scope,
+        owner,
+        owner,
+        {
+          client_request_id: "action",
+          expected_organization_version: org.version,
+          assignment_id: "a",
+          title: "Research review",
+          goal: "Assess the backlog",
+          due_at: due,
+          mode: "once",
+          ...(scenario === "automatic"
+            ? {
+                automatic_evaluation: {
+                  project_id: f.project.id,
+                  context: "Backlog",
+                  expected_policy_version: f.policy.getProfile(f.project.id)!.version,
+                  expires_at: new Date(Date.now() + 86400000).toISOString(),
+                  max_runs: 1,
+                  confirm: true as const,
+                  acknowledge_cost: true as const
+                }
+              }
+            : {})
+        },
+        canProposeOrganizationInitiative
+      );
+      const url =
+        "/api/v1/stars/organizations/" +
+        encodeURIComponent(org.team_scope) +
+        "/initiatives/" +
+        rule.id;
+      const post = (suffix: string, payload: object) =>
+        app.inject({ method: "POST", url: url + suffix, payload });
       const current = () => orgStore.listProactiveRules(org.team_scope, owner).items[0]!;
       orgStore.collectProactiveRules(due, canProposeOrganizationInitiative);
       let sourceId: string;
@@ -2455,14 +2763,26 @@ it.each(["accept", "reject", "foreign assignment", "forged index", "cancel", "au
         f.dag.advanceScheduledInitiatives(orgStore, due);
         sourceId = current().automatic_run!.work_id;
       } else {
-        const source = await post("/evaluate", { project_id: f.project.id, expected_version: current().version,
-          expected_organization_version: org.version, context: "Backlog", confirm: true, acknowledge_cost: true });
+        const source = await post("/evaluate", {
+          project_id: f.project.id,
+          expected_version: current().version,
+          expected_organization_version: org.version,
+          context: "Backlog",
+          confirm: true,
+          acknowledge_cost: true
+        });
         expect(source.statusCode).toBe(200);
         sourceId = source.json<{ work_id: string }>().work_id;
       }
-      const review = { project_id: f.project.id, expected_version: current().version,
-        expected_organization_version: org.version, work_id: sourceId,
-        artifact_sha256: "0".repeat(64), confirm: true, acknowledge_cost: true };
+      const review = {
+        project_id: f.project.id,
+        expected_version: current().version,
+        expected_organization_version: org.version,
+        work_id: sourceId,
+        artifact_sha256: "0".repeat(64),
+        confirm: true,
+        acknowledge_cost: true
+      };
       expect((await post("/manager-review", review)).statusCode).toBe(409);
       await f.coordinator.execute(sourceId, owner);
       if (scenario === "automatic") {
@@ -2470,40 +2790,63 @@ it.each(["accept", "reject", "foreign assignment", "forged index", "cancel", "au
         expect(current().status).toBe("completed");
       }
       review.expected_version = current().version;
-      const sourceFile = f.store.runtime.artifacts(f.project.id, owner, sourceId).find((a) => a.published)!;
+      const sourceFile = f.store.runtime
+        .artifacts(f.project.id, owner, sourceId)
+        .find((a) => a.published)!;
       expect((await post("/manager-review", review)).statusCode).toBe(409);
       review.artifact_sha256 = sourceFile.sha256;
-      expect((await post("/manager-review", { ...review, acknowledge_cost: false })).statusCode).toBe(400);
+      expect(
+        (await post("/manager-review", { ...review, acknowledge_cost: false })).statusCode
+      ).toBe(400);
       const admitted = await post("/manager-review", review);
       expect(admitted.statusCode).toBe(200);
       const workId = admitted.json<{ work_id: string }>().work_id;
       expect((await post("/manager-review", review)).json()).toEqual(admitted.json());
       managerReview = true;
       if (scenario === "cancel") {
-        expect((await post("/review", { expected_version: current().version, action: "cancel" })).statusCode).toBe(200);
+        expect(
+          (await post("/review", { expected_version: current().version, action: "cancel" }))
+            .statusCode
+        ).toBe(200);
       }
       await f.coordinator.execute(workId, owner);
       if (["cancel", "foreign assignment", "forged index"].includes(scenario)) {
         expect(f.store.get(workId, owner)?.status).toBe("failed");
-        expect(f.store.runtime.artifacts(f.project.id, owner, workId).filter((a) => a.published)).toHaveLength(0);
+        expect(
+          f.store.runtime.artifacts(f.project.id, owner, workId).filter((a) => a.published)
+        ).toHaveLength(0);
         expect(current().action_history).toBeUndefined();
         return;
       }
       expect(f.store.get(workId, owner)?.status).toBe("completed");
-      const artifact = f.store.runtime.artifacts(f.project.id, owner, workId).find((a) => a.published)!;
-      const accept = { project_id: f.project.id, expected_version: review.expected_version,
-        expected_organization_version: org.version, work_id: workId, artifact_sha256: "0".repeat(64), confirm: true };
+      const artifact = f.store.runtime
+        .artifacts(f.project.id, owner, workId)
+        .find((a) => a.published)!;
+      const accept = {
+        project_id: f.project.id,
+        expected_version: review.expected_version,
+        expected_organization_version: org.version,
+        work_id: workId,
+        artifact_sha256: "0".repeat(64),
+        confirm: true
+      };
       expect((await post("/action/accept", accept)).statusCode).toBe(409);
       accept.artifact_sha256 = artifact.sha256;
       const accepted = await post("/action/accept", accept);
       expect(accepted.statusCode).toBe(200);
-      const receipt = accepted.json<{ task_plan: { plan_id: string; graph_id: string } | null; execution_enabled: boolean }>();
+      const receipt = accepted.json<{
+        task_plan: { plan_id: string; graph_id: string } | null;
+        execution_enabled: boolean;
+      }>();
       expect(receipt.execution_enabled).toBe(false);
       expect(Boolean(receipt.task_plan)).toBe(scenario !== "reject");
       expect(current().action_history).toHaveLength(1);
       expect(current().status).toBe("completed");
       expect((await post("/action/accept", accept)).json()).toEqual(receipt);
-      expect((await post("/manager-review", { ...review, expected_version: current().version })).statusCode).toBe(409);
+      expect(
+        (await post("/manager-review", { ...review, expected_version: current().version }))
+          .statusCode
+      ).toBe(409);
       expect(f.store.list(f.project.id, owner)).toHaveLength(2);
       expect(f.calls).toHaveLength(6);
       if (receipt.task_plan) {
@@ -2512,148 +2855,326 @@ it.each(["accept", "reject", "foreign assignment", "forged index", "cancel", "au
         expect(staged.nodes[0]?.attempts).toHaveLength(0);
         expect(staged.organization_stage?.assignments[0]?.assignment_id).toBe("a");
       }
-    } finally { await app.close(); }
+    } finally {
+      await app.close();
+    }
   }
 );
 
-it.each(["stage", "execute", "reject", "no action", "cancel", "revoke", "restart", "restart before review"] as const)(
-  "runs one bounded autonomous organization cycle: %s", async (scenario) => {
-    let phase = "evaluate";
-    const f = await fixture({ output: (request) => {
+it.each([
+  "stage",
+  "execute",
+  "reject",
+  "no action",
+  "cancel",
+  "revoke",
+  "restart",
+  "restart before review"
+] as const)("runs one bounded autonomous organization cycle: %s", async (scenario) => {
+  let phase = "evaluate";
+  const f = await fixture({
+    output: (request) => {
       if (request.task_type !== "manager_work_draft") return undefined;
-      if (phase === "evaluate") return { files: [{ name: "organization_initiative.json", content: JSON.stringify({
-        decision: scenario === "no action" ? "NO_ACTION" : "PROPOSE", summary: "Backlog status",
-        proposed_tasks: scenario === "no action" ? [] : ["Review backlog"]
-      }) }] };
-      if (phase === "review") return { files: [{ name: "organization_initiative_action.json", content: JSON.stringify({
-        decision: scenario === "reject" ? "REJECT" : "ACCEPT", rationale: "Reviewed evidence",
-        selections: scenario === "reject" ? [] : [{ proposal_index: 0, assignment_id: "a" }]
-      }) }] };
+      if (phase === "evaluate")
+        return {
+          files: [
+            {
+              name: "organization_initiative.json",
+              content: JSON.stringify({
+                decision: scenario === "no action" ? "NO_ACTION" : "PROPOSE",
+                summary: "Backlog status",
+                proposed_tasks: scenario === "no action" ? [] : ["Review backlog"]
+              })
+            }
+          ]
+        };
+      if (phase === "review")
+        return {
+          files: [
+            {
+              name: "organization_initiative_action.json",
+              content: JSON.stringify({
+                decision: scenario === "reject" ? "REJECT" : "ACCEPT",
+                rationale: "Reviewed evidence",
+                selections: scenario === "reject" ? [] : [{ proposal_index: 0, assignment_id: "a" }]
+              })
+            }
+          ]
+        };
       return undefined;
-    }});
-    const orgStore = new StarsOrgStore(f.db.sqlite);
-    const org = orgStore.createOrganization(owner, owner, "autonomous-cycle", {
-      name: "Cycle", autonomy: "A4",
-      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
-      participants: [{ id: "m", name: "Manager", kind: "agent", autonomy: "A4" },
-        { id: "a", name: "Analyst", kind: "agent", autonomy: "A4" }],
-      assignments: [{ id: "m", participant_id: "m", department_id: "d", manager_assignment_id: null,
-        role: "chief", title: "Manager", autonomy: "A4" },
-        { id: "a", participant_id: "a", department_id: "d", manager_assignment_id: "m",
-          role: "executor", title: "Analyst", autonomy: "A4" }]
-    });
-    const policy = f.policy.getProfile(f.project.id)!;
-    f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A4", overrides: [], expectedVersion: policy.version });
-    const due = new Date(Date.now() + 3600000).toISOString();
-    const grant = { project_id: f.project.id, context: "Backlog",
-      expected_policy_version: f.policy.getProfile(f.project.id)!.version,
-      expires_at: new Date(Date.parse(due) + 3600000).toISOString(), max_runs: 1,
-      confirm: true as const, acknowledge_cost: true as const,
-      autonomous_cycle: { manager_assignment_id: "m", candidate_assignment_ids: ["a"],
-        max_tasks: 1, execute_tasks: scenario === "execute", confirm: true as const } };
-    const input = { client_request_id: "cycle", expected_organization_version: org.version,
-      assignment_id: "a", title: "Cycle", goal: "Review backlog", due_at: due, mode: "once" as const, automatic_evaluation: grant };
-    expect(f.dag.autonomousCycleEligible(input, org)).toBe(true);
-    expect(f.dag.autonomousCycleEligible({ ...input, automatic_evaluation: { ...grant,
-      autonomous_cycle: { ...grant.autonomous_cycle, candidate_assignment_ids: ["m"] } } }, org)).toBe(false);
-    const rule = orgStore.createProactiveRule(org.team_scope, owner, owner, input, canAutoEvaluateOrganizationInitiative);
-    const current = () => orgStore.listProactiveRules(org.team_scope, owner).items[0]!;
-    orgStore.collectProactiveRules(due, canProposeOrganizationInitiative);
-    f.dag.advanceScheduledInitiatives(orgStore, due);
-    await f.coordinator.execute(current().automatic_run!.work_id, owner);
-    f.dag.advanceScheduledInitiatives(orgStore, due);
-    expect(current().autonomous_cycle?.phase).toBe("awaiting_manager");
-    const tick = () => { f.dag.advanceAutonomousCycles(orgStore, due); return current(); };
-    if (scenario === "no action") {
-      expect(tick().autonomous_cycle?.phase).toBe("completed");
-      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
-      return;
     }
-    if (scenario === "restart before review") {
-      new ManagerWorkCoordinator(f.deps).dag.recoverAutomation();
-      expect(tick().autonomous_cycle).toMatchObject({ phase: "stopped", reason: "RESTART_REQUIRES_NEW_GRANT" });
-      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
-      expect(f.calls).toHaveLength(3);
-      return;
+  });
+  const orgStore = new StarsOrgStore(f.db.sqlite);
+  const org = orgStore.createOrganization(owner, owner, "autonomous-cycle", {
+    name: "Cycle",
+    autonomy: "A4",
+    departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
+    participants: [
+      { id: "m", name: "Manager", kind: "agent", autonomy: "A4" },
+      { id: "a", name: "Analyst", kind: "agent", autonomy: "A4" }
+    ],
+    assignments: [
+      {
+        id: "m",
+        participant_id: "m",
+        department_id: "d",
+        manager_assignment_id: null,
+        role: "chief",
+        title: "Manager",
+        autonomy: "A4"
+      },
+      {
+        id: "a",
+        participant_id: "a",
+        department_id: "d",
+        manager_assignment_id: "m",
+        role: "executor",
+        title: "Analyst",
+        autonomy: "A4"
+      }
+    ]
+  });
+  const policy = f.policy.getProfile(f.project.id)!;
+  f.policy.updateProfile({
+    projectId: f.project.id,
+    baseLevel: "A4",
+    overrides: [],
+    expectedVersion: policy.version
+  });
+  const due = new Date(Date.now() + 3600000).toISOString();
+  const grant = {
+    project_id: f.project.id,
+    context: "Backlog",
+    expected_policy_version: f.policy.getProfile(f.project.id)!.version,
+    expires_at: new Date(Date.parse(due) + 3600000).toISOString(),
+    max_runs: 1,
+    confirm: true as const,
+    acknowledge_cost: true as const,
+    autonomous_cycle: {
+      manager_assignment_id: "m",
+      candidate_assignment_ids: ["a"],
+      max_tasks: 1,
+      execute_tasks: scenario === "execute",
+      confirm: true as const
     }
-    phase = "review";
-    const reviewing = tick();
-    expect(reviewing.autonomous_cycle?.phase).toBe("reviewing");
-    const reviewId = reviewing.autonomous_cycle!.review!.work_id;
-    expect(tick().autonomous_cycle?.review?.work_id).toBe(reviewId);
-    if (scenario === "cancel") orgStore.reviewProactiveRule(org.team_scope, owner, rule.id,
-      { expected_version: reviewing.version, action: "cancel" }, canProposeOrganizationInitiative, () => null);
-    if (scenario === "revoke") f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A2",
-      overrides: [], expectedVersion: grant.expected_policy_version });
-    if (scenario === "restart") {
-      const restarted = new ManagerWorkCoordinator(f.deps);
-      restarted.dag.recoverAutomation();
-      const recovered = tick();
-      expect(recovered.autonomous_cycle?.reason).toBe("RESTART_REQUIRES_NEW_GRANT");
-      expect(recovered.autonomous_cycle?.review?.work_id).toBe(reviewId);
-      restarted.dag.recoverAutomation();
-      expect(tick()).toEqual(recovered);
-    }
-    await f.coordinator.execute(reviewId, owner);
-    const after = tick();
-    if (scenario === "cancel" || scenario === "revoke" || scenario === "restart") {
-      expect(after.autonomous_cycle?.phase).toBe("stopped");
-      expect(after.action_history).toBeUndefined();
-      expect(f.calls).toHaveLength(3);
-      return;
-    }
-    expect(after.action_history?.[0]?.accepted_by).toBe("system:organization-cycle");
-    expect(Boolean(after.action_history?.[0]?.task_plan)).toBe(scenario !== "reject");
-    if (scenario === "execute") {
-      expect(after.autonomous_cycle?.phase).toBe("executing");
-      const graphId = after.action_history![0]!.task_plan!.graph_id;
-      phase = "execute";
-      f.dag.advance();
-      const child = f.dag.get(graphId, owner)!.nodes[0]!.attempts[0]!;
-      await f.coordinator.execute(child.work_id, owner);
-      f.dag.advance();
-      expect(tick().autonomous_cycle?.phase).toBe("completed");
-      expect(f.calls).toHaveLength(9);
-    } else {
-      expect(after.autonomous_cycle?.phase).toBe("completed");
-      expect(f.store.list(f.project.id, owner)).toHaveLength(2);
-      expect(f.calls).toHaveLength(6);
-    }
-    expect(tick().action_history).toHaveLength(1);
+  };
+  const input = {
+    client_request_id: "cycle",
+    expected_organization_version: org.version,
+    assignment_id: "a",
+    title: "Cycle",
+    goal: "Review backlog",
+    due_at: due,
+    mode: "once" as const,
+    automatic_evaluation: grant
+  };
+  expect(f.dag.autonomousCycleEligible(input, org)).toBe(true);
+  expect(
+    f.dag.autonomousCycleEligible(
+      {
+        ...input,
+        automatic_evaluation: {
+          ...grant,
+          autonomous_cycle: { ...grant.autonomous_cycle, candidate_assignment_ids: ["m"] }
+        }
+      },
+      org
+    )
+  ).toBe(false);
+  const rule = orgStore.createProactiveRule(
+    org.team_scope,
+    owner,
+    owner,
+    input,
+    canAutoEvaluateOrganizationInitiative
+  );
+  const current = () => orgStore.listProactiveRules(org.team_scope, owner).items[0]!;
+  orgStore.collectProactiveRules(due, canProposeOrganizationInitiative);
+  f.dag.advanceScheduledInitiatives(orgStore, due);
+  await f.coordinator.execute(current().automatic_run!.work_id, owner);
+  f.dag.advanceScheduledInitiatives(orgStore, due);
+  expect(current().autonomous_cycle?.phase).toBe("awaiting_manager");
+  const tick = () => {
+    f.dag.advanceAutonomousCycles(orgStore, due);
+    return current();
+  };
+  if (scenario === "no action") {
+    expect(tick().autonomous_cycle?.phase).toBe("completed");
+    expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+    return;
   }
-);
+  if (scenario === "restart before review") {
+    new ManagerWorkCoordinator(f.deps).dag.recoverAutomation();
+    expect(tick().autonomous_cycle).toMatchObject({
+      phase: "stopped",
+      reason: "RESTART_REQUIRES_NEW_GRANT"
+    });
+    expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+    expect(f.calls).toHaveLength(3);
+    return;
+  }
+  phase = "review";
+  const reviewing = tick();
+  expect(reviewing.autonomous_cycle?.phase).toBe("reviewing");
+  const reviewId = reviewing.autonomous_cycle!.review!.work_id;
+  expect(tick().autonomous_cycle?.review?.work_id).toBe(reviewId);
+  if (scenario === "cancel")
+    orgStore.reviewProactiveRule(
+      org.team_scope,
+      owner,
+      rule.id,
+      { expected_version: reviewing.version, action: "cancel" },
+      canProposeOrganizationInitiative,
+      () => null
+    );
+  if (scenario === "revoke")
+    f.policy.updateProfile({
+      projectId: f.project.id,
+      baseLevel: "A2",
+      overrides: [],
+      expectedVersion: grant.expected_policy_version
+    });
+  if (scenario === "restart") {
+    const restarted = new ManagerWorkCoordinator(f.deps);
+    restarted.dag.recoverAutomation();
+    const recovered = tick();
+    expect(recovered.autonomous_cycle?.reason).toBe("RESTART_REQUIRES_NEW_GRANT");
+    expect(recovered.autonomous_cycle?.review?.work_id).toBe(reviewId);
+    restarted.dag.recoverAutomation();
+    expect(tick()).toEqual(recovered);
+  }
+  await f.coordinator.execute(reviewId, owner);
+  const after = tick();
+  if (scenario === "cancel" || scenario === "revoke" || scenario === "restart") {
+    expect(after.autonomous_cycle?.phase).toBe("stopped");
+    expect(after.action_history).toBeUndefined();
+    expect(f.calls).toHaveLength(3);
+    return;
+  }
+  expect(after.action_history?.[0]?.accepted_by).toBe("system:organization-cycle");
+  expect(Boolean(after.action_history?.[0]?.task_plan)).toBe(scenario !== "reject");
+  if (scenario === "execute") {
+    expect(after.autonomous_cycle?.phase).toBe("executing");
+    const graphId = after.action_history![0]!.task_plan!.graph_id;
+    phase = "execute";
+    f.dag.advance();
+    const child = f.dag.get(graphId, owner)!.nodes[0]!.attempts[0]!;
+    await f.coordinator.execute(child.work_id, owner);
+    f.dag.advance();
+    expect(tick().autonomous_cycle?.phase).toBe("completed");
+    expect(f.calls).toHaveLength(9);
+  } else {
+    expect(after.autonomous_cycle?.phase).toBe("completed");
+    expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+    expect(f.calls).toHaveLength(6);
+  }
+  expect(tick().action_history).toHaveLength(1);
+});
 
 it.each(["organization requests", "agent requests", "tokens", "concurrency"] as const)(
-  "enforces organization resources against durable Work counters: %s", async (scenario) => {
+  "enforces organization resources against durable Work counters: %s",
+  async (scenario) => {
     const f = await fixture({ maxConcurrentWork: 4 });
     const orgStore = new StarsOrgStore(f.db.sqlite);
     const configuration: StarsOrganizationInput = {
-      name: "Budget team", autonomy: "A4",
-      ...(scenario === "organization requests" ? { resource_limits: { max_model_requests: 3 } } :
-        scenario === "tokens" ? { resource_limits: { max_reserved_tokens: 0 } } :
-        scenario === "concurrency" ? { resource_limits: { max_concurrent_work: 1 } } : {}),
+      name: "Budget team",
+      autonomy: "A4",
+      ...(scenario === "organization requests"
+        ? { resource_limits: { max_model_requests: 3 } }
+        : scenario === "tokens"
+          ? { resource_limits: { max_reserved_tokens: 0 } }
+          : scenario === "concurrency"
+            ? { resource_limits: { max_concurrent_work: 1 } }
+            : {}),
       departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
-      participants: [{ id: "m", name: "Manager", kind: "agent", autonomy: "A4" },
-        { id: "a", name: "Analyst", kind: "agent", autonomy: "A4",
-          ...(scenario === "agent requests" ? { resource_limits: { max_model_requests: 3 } } : {}) },
-        { id: "b", name: "Peer", kind: "agent", autonomy: "A4" }],
-      assignments: [{ id: "m", participant_id: "m", department_id: "d", manager_assignment_id: null,
-        role: "chief", title: "Manager", autonomy: "A4" },
-        { id: "a", participant_id: "a", department_id: "d", manager_assignment_id: "m",
-          role: "executor", title: "Analyst", autonomy: "A4" },
-        { id: "b", participant_id: "b", department_id: "d", manager_assignment_id: "m",
-          role: "executor", title: "Peer", autonomy: "A4" }]
+      participants: [
+        { id: "m", name: "Manager", kind: "agent", autonomy: "A4" },
+        {
+          id: "a",
+          name: "Analyst",
+          kind: "agent",
+          autonomy: "A4",
+          ...(scenario === "agent requests" ? { resource_limits: { max_model_requests: 3 } } : {})
+        },
+        { id: "b", name: "Peer", kind: "agent", autonomy: "A4" }
+      ],
+      assignments: [
+        {
+          id: "m",
+          participant_id: "m",
+          department_id: "d",
+          manager_assignment_id: null,
+          role: "chief",
+          title: "Manager",
+          autonomy: "A4"
+        },
+        {
+          id: "a",
+          participant_id: "a",
+          department_id: "d",
+          manager_assignment_id: "m",
+          role: "executor",
+          title: "Analyst",
+          autonomy: "A4"
+        },
+        {
+          id: "b",
+          participant_id: "b",
+          department_id: "d",
+          manager_assignment_id: "m",
+          role: "executor",
+          title: "Peer",
+          autonomy: "A4"
+        }
+      ]
     };
     const org = orgStore.createOrganization(owner, owner, "resource-team", configuration);
-    const plan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
-      client_request_id: "resource-plan", expected_version: org.version, title: "Budget tasks",
-      nodes: [{ id: "first", title: "First", goal: "Create result.md", assignment_id: "a", depends_on: [] },
-        { id: "second", title: "Second", goal: "Create result.md", assignment_id: "a", depends_on: [] },
-        { id: "peer", title: "Peer", goal: "Create result.md", assignment_id: "b", depends_on: [] }]
-    }, validateOrganizationTaskPlan);
+    const plan = orgStore.createOrganizationTaskPlan(
+      org.team_scope,
+      owner,
+      owner,
+      {
+        client_request_id: "resource-plan",
+        expected_version: org.version,
+        title: "Budget tasks",
+        nodes: [
+          {
+            id: "first",
+            title: "First",
+            goal: "Create result.md",
+            assignment_id: "a",
+            depends_on: []
+          },
+          {
+            id: "second",
+            title: "Second",
+            goal: "Create result.md",
+            assignment_id: "a",
+            depends_on: []
+          },
+          {
+            id: "peer",
+            title: "Peer",
+            goal: "Create result.md",
+            assignment_id: "b",
+            depends_on: []
+          }
+        ]
+      },
+      validateOrganizationTaskPlan
+    );
     const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, org);
-    const launch = (id: string) => f.dag.dispatchOrganizationNode(f.project.id, owner, owner,
-      graph.id, f.dag.get(graph.id, owner)!.version, id, plan, org);
+    const launch = (id: string) =>
+      f.dag.dispatchOrganizationNode(
+        f.project.id,
+        owner,
+        owner,
+        graph.id,
+        f.dag.get(graph.id, owner)!.version,
+        id,
+        plan,
+        org
+      );
     const first = launch("first");
     if (scenario === "concurrency") {
       const second = launch("second");
@@ -2686,7 +3207,9 @@ it.each(["organization requests", "agent requests", "tokens", "concurrency"] as 
     expect(usage.usage.retained_work).toBe(3);
     expect(usage.usage.reserved_input_tokens).toBeGreaterThan(0);
     expect(usage.usage.reserved_output_tokens).toBeGreaterThan(0);
-    expect(f.store.get(peer.id, owner)?.status).toBe(scenario === "agent requests" ? "completed" : "failed");
+    expect(f.store.get(peer.id, owner)?.status).toBe(
+      scenario === "agent requests" ? "completed" : "failed"
+    );
   }
 );
 
@@ -2697,11 +3220,22 @@ it.each(["discussion", "forged author", "critic fail", "stale protocol"] as cons
     const f = await fixture({
       output: (request) => {
         if (request.task_type === "manager_work_draft") {
-          const content = secondClaim ?
-            { action: "object", target_claim_id: secondClaim, weak_point: "Time cost", proposal: "Smaller release" } :
-            { action: "claim", kind: "argument_for", text: "Release a small tested version",
-              ...(scenario === "forged author" ? { participant_id: "owner-moderator" } : {}) };
-          return { files: [{ name: "organization_meeting_turn.json", content: JSON.stringify(content) }] };
+          const content = secondClaim
+            ? {
+                action: "object",
+                target_claim_id: secondClaim,
+                weak_point: "Time cost",
+                proposal: "Smaller release"
+              }
+            : {
+                action: "claim",
+                kind: "argument_for",
+                text: "Release a small tested version",
+                ...(scenario === "forged author" ? { participant_id: "owner-moderator" } : {})
+              };
+          return {
+            files: [{ name: "organization_meeting_turn.json", content: JSON.stringify(content) }]
+          };
         }
         if (request.task_type === "manager_work_review" && scenario === "critic fail")
           return { verdict: "FAIL", reason: "Weak reasoning" };
@@ -2710,73 +3244,155 @@ it.each(["discussion", "forged author", "critic fail", "stale protocol"] as cons
     });
     const orgStore = new StarsOrgStore(f.db.sqlite);
     const org = orgStore.createOrganization(owner, owner, "agent-meeting", {
-      name: "Meeting team", autonomy: "A2",
+      name: "Meeting team",
+      autonomy: "A2",
       departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A2" }],
-      participants: [{ id: "a", name: "Chief", kind: "agent", autonomy: "A2" },
-        { id: "b", name: "Analyst", kind: "agent", autonomy: "A2" }],
-      assignments: [{ id: "a", participant_id: "a", department_id: "d",
-        manager_assignment_id: null, role: "chief", title: "Chief", autonomy: "A2" },
-        { id: "b", participant_id: "b", department_id: "d", manager_assignment_id: "a",
-          role: "executor", title: "Analyst", autonomy: "A2" }]
+      participants: [
+        { id: "a", name: "Chief", kind: "agent", autonomy: "A2" },
+        { id: "b", name: "Analyst", kind: "agent", autonomy: "A2" }
+      ],
+      assignments: [
+        {
+          id: "a",
+          participant_id: "a",
+          department_id: "d",
+          manager_assignment_id: null,
+          role: "chief",
+          title: "Chief",
+          autonomy: "A2"
+        },
+        {
+          id: "b",
+          participant_id: "b",
+          department_id: "d",
+          manager_assignment_id: "a",
+          role: "executor",
+          title: "Analyst",
+          autonomy: "A2"
+        }
+      ]
     });
     const app = Fastify();
     try {
-      registerStarsMissionRoutes({ app, store: new StarsMissionStore(f.db.sqlite), orgStore,
-        dag: f.dag, identityFor: () => ({ owner_id: owner, actor_id: owner, actor_kind: "owner",
-          assurance: "local", session_id: owner, authenticated_at: new Date().toISOString(),
-          expires_at: new Date(Date.now() + 60000).toISOString() }) });
-      const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/meetings";
+      registerStarsMissionRoutes({
+        app,
+        store: new StarsMissionStore(f.db.sqlite),
+        orgStore,
+        dag: f.dag,
+        identityFor: () => ({
+          owner_id: owner,
+          actor_id: owner,
+          actor_kind: "owner",
+          assurance: "local",
+          session_id: owner,
+          authenticated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60000).toISOString()
+        })
+      });
+      const base =
+        "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/meetings";
       const post = (url: string, payload: object) => app.inject({ method: "POST", url, payload });
-      const created = await post(base, { client_request_id: "discussion", expected_version: org.version,
-        title: "Release", agenda: ["Discuss release strategy"], assignment_ids: ["a", "b"],
-        report_to_assignment_id: "a" });
+      const created = await post(base, {
+        client_request_id: "discussion",
+        expected_version: org.version,
+        title: "Release",
+        agenda: ["Discuss release strategy"],
+        assignment_ids: ["a", "b"],
+        report_to_assignment_id: "a"
+      });
       expect(created.statusCode).toBe(200);
       const meeting = created.json<OrganizationMeeting>();
       const url = base + "/" + meeting.id;
-      const start = { project_id: f.project.id, expected_meeting_version: meeting.version,
-        expected_organization_version: org.version, assignment_id: "a", confirm: true, acknowledge_cost: true };
-      expect((await post(url + "/turns", { ...start, assignment_id: "foreign" })).statusCode).toBe(422);
-      expect((await post(url + "/turns", { ...start, acknowledge_cost: false })).statusCode).toBe(400);
+      const start = {
+        project_id: f.project.id,
+        expected_meeting_version: meeting.version,
+        expected_organization_version: org.version,
+        assignment_id: "a",
+        confirm: true,
+        acknowledge_cost: true
+      };
+      expect((await post(url + "/turns", { ...start, assignment_id: "foreign" })).statusCode).toBe(
+        422
+      );
+      expect((await post(url + "/turns", { ...start, acknowledge_cost: false })).statusCode).toBe(
+        400
+      );
       const admitted = await post(url + "/turns", start);
       expect(admitted.statusCode).toBe(200);
       const first = admitted.json<{ work_id: string }>();
       expect((await post(url + "/turns", start)).json()).toEqual(admitted.json());
       expect((await post(url + "/turns", { ...start, assignment_id: "b" })).statusCode).toBe(409);
-      const accept = { project_id: f.project.id, expected_meeting_version: meeting.version,
-        expected_organization_version: org.version, work_id: first.work_id,
-        artifact_sha256: "0".repeat(64), confirm: true };
+      const accept = {
+        project_id: f.project.id,
+        expected_meeting_version: meeting.version,
+        expected_organization_version: org.version,
+        work_id: first.work_id,
+        artifact_sha256: "0".repeat(64),
+        confirm: true
+      };
       expect((await post(url + "/turns/accept", accept)).statusCode).toBe(409);
       if (scenario === "stale protocol")
-        expect((await post(url + "/events", { client_request_id: "owner-change",
-          expected_meeting_version: meeting.version, expected_organization_version: org.version,
-          action: "claim", kind: "hypothesis", text: "New information" })).statusCode).toBe(200);
+        expect(
+          (
+            await post(url + "/events", {
+              client_request_id: "owner-change",
+              expected_meeting_version: meeting.version,
+              expected_organization_version: org.version,
+              action: "claim",
+              kind: "hypothesis",
+              text: "New information"
+            })
+          ).statusCode
+        ).toBe(200);
       await f.coordinator.execute(first.work_id, owner);
       if (scenario !== "discussion") {
         expect(f.store.get(first.work_id, owner)?.status).toBe("failed");
-        expect(f.store.runtime.artifacts(f.project.id, owner, first.work_id).filter((a) => a.published)).toHaveLength(0);
-        expect(orgStore.organizationMeetings(org.team_scope, owner).items[0]?.agent_turns).toBeUndefined();
+        expect(
+          f.store.runtime.artifacts(f.project.id, owner, first.work_id).filter((a) => a.published)
+        ).toHaveLength(0);
+        expect(
+          orgStore.organizationMeetings(org.team_scope, owner).items[0]?.agent_turns
+        ).toBeUndefined();
         if (scenario === "stale protocol") expect(f.calls).toHaveLength(0);
         return;
       }
       expect(f.store.get(first.work_id, owner)?.status).toBe("completed");
-      expect(orgStore.organizationMeetings(org.team_scope, owner).items[0]?.protocol.claims).toHaveLength(0);
-      const firstFile = f.store.runtime.artifacts(f.project.id, owner, first.work_id).find((a) => a.published)!;
+      expect(
+        orgStore.organizationMeetings(org.team_scope, owner).items[0]?.protocol.claims
+      ).toHaveLength(0);
+      const firstFile = f.store.runtime
+        .artifacts(f.project.id, owner, first.work_id)
+        .find((a) => a.published)!;
       expect((await post(url + "/turns/accept", accept)).statusCode).toBe(409);
-      const accepted = await post(url + "/turns/accept", { ...accept, artifact_sha256: firstFile.sha256 });
+      const accepted = await post(url + "/turns/accept", {
+        ...accept,
+        artifact_sha256: firstFile.sha256
+      });
       expect(accepted.statusCode).toBe(200);
       const claimed = accepted.json<OrganizationMeeting>();
       expect(claimed.protocol.claims[0]?.participant_id).toBe("position:a");
       expect(claimed.agent_turns?.[0]?.work_id).toBe(first.work_id);
-      expect((await post(url + "/turns/accept", { ...accept, artifact_sha256: firstFile.sha256 })).json()).toEqual(claimed);
+      expect(
+        (await post(url + "/turns/accept", { ...accept, artifact_sha256: firstFile.sha256 })).json()
+      ).toEqual(claimed);
       secondClaim = claimed.protocol.claims[0]!.id;
-      const second = await post(url + "/turns", { ...start, assignment_id: "b",
-        expected_meeting_version: claimed.version });
+      const second = await post(url + "/turns", {
+        ...start,
+        assignment_id: "b",
+        expected_meeting_version: claimed.version
+      });
       expect(second.statusCode).toBe(200);
       const secondWork = second.json<{ work_id: string }>().work_id;
       await f.coordinator.execute(secondWork, owner);
-      const secondFile = f.store.runtime.artifacts(f.project.id, owner, secondWork).find((a) => a.published)!;
-      const final = await post(url + "/turns/accept", { ...accept, work_id: secondWork,
-        expected_meeting_version: claimed.version, artifact_sha256: secondFile.sha256 });
+      const secondFile = f.store.runtime
+        .artifacts(f.project.id, owner, secondWork)
+        .find((a) => a.published)!;
+      const final = await post(url + "/turns/accept", {
+        ...accept,
+        work_id: secondWork,
+        expected_meeting_version: claimed.version,
+        artifact_sha256: secondFile.sha256
+      });
       expect(final.statusCode).toBe(200);
       const debated = final.json<OrganizationMeeting>();
       expect(debated.protocol.objections[0]?.participant_id).toBe("position:b");
@@ -2786,7 +3402,9 @@ it.each(["discussion", "forged author", "critic fail", "stale protocol"] as cons
       expect(f.calls).toHaveLength(6);
       expect(f.store.list(f.project.id, owner)).toHaveLength(2);
       expect(JSON.stringify(f.calls)).toContain("Release a small tested version");
-    } finally { await app.close(); }
+    } finally {
+      await app.close();
+    }
   }
 );
 
@@ -2797,9 +3415,18 @@ it.each(["two rounds", "stop", "policy revoke", "critic fail", "expiry", "restar
     const f = await fixture({
       output: (request) => {
         if (request.task_type === "manager_work_draft")
-          return { files: [{ name: "organization_meeting_turn.json", content: JSON.stringify({
-            action: "claim", kind: "hypothesis", text: "Discussion argument " + (++count)
-          }) }] };
+          return {
+            files: [
+              {
+                name: "organization_meeting_turn.json",
+                content: JSON.stringify({
+                  action: "claim",
+                  kind: "hypothesis",
+                  text: "Discussion argument " + ++count
+                })
+              }
+            ]
+          };
         if (request.task_type === "manager_work_review" && scenario === "critic fail")
           return { verdict: "FAIL", reason: "Weak reasoning" };
         return undefined;
@@ -2807,37 +3434,89 @@ it.each(["two rounds", "stop", "policy revoke", "critic fail", "expiry", "restar
     });
     const orgStore = new StarsOrgStore(f.db.sqlite);
     const org = orgStore.createOrganization(owner, owner, "automatic-meeting", {
-      name: "Round team", autonomy: "A4",
+      name: "Round team",
+      autonomy: "A4",
       departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
-      participants: [{ id: "a", name: "Chief", kind: "agent", autonomy: "A4" },
-        { id: "b", name: "Analyst", kind: "agent", autonomy: "A4" }],
-      assignments: [{ id: "a", participant_id: "a", department_id: "d",
-        manager_assignment_id: null, role: "chief", title: "Chief", autonomy: "A4" },
-        { id: "b", participant_id: "b", department_id: "d", manager_assignment_id: "a",
-          role: "executor", title: "Analyst", autonomy: "A4" }]
+      participants: [
+        { id: "a", name: "Chief", kind: "agent", autonomy: "A4" },
+        { id: "b", name: "Analyst", kind: "agent", autonomy: "A4" }
+      ],
+      assignments: [
+        {
+          id: "a",
+          participant_id: "a",
+          department_id: "d",
+          manager_assignment_id: null,
+          role: "chief",
+          title: "Chief",
+          autonomy: "A4"
+        },
+        {
+          id: "b",
+          participant_id: "b",
+          department_id: "d",
+          manager_assignment_id: "a",
+          role: "executor",
+          title: "Analyst",
+          autonomy: "A4"
+        }
+      ]
     });
     const app = Fastify();
     try {
-      registerStarsMissionRoutes({ app, store: new StarsMissionStore(f.db.sqlite), orgStore,
-        dag: f.dag, identityFor: () => ({ owner_id: owner, actor_id: owner, actor_kind: "owner",
-          assurance: "local", session_id: owner, authenticated_at: new Date().toISOString(),
-          expires_at: new Date(Date.now() + 60000).toISOString() }) });
-      const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/meetings";
+      registerStarsMissionRoutes({
+        app,
+        store: new StarsMissionStore(f.db.sqlite),
+        orgStore,
+        dag: f.dag,
+        identityFor: () => ({
+          owner_id: owner,
+          actor_id: owner,
+          actor_kind: "owner",
+          assurance: "local",
+          session_id: owner,
+          authenticated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60000).toISOString()
+        })
+      });
+      const base =
+        "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/meetings";
       const post = (url: string, payload: object) => app.inject({ method: "POST", url, payload });
-      const created = await post(base, { client_request_id: "round", expected_version: org.version,
-        title: "Release", agenda: ["Discuss options"], assignment_ids: ["a", "b"], report_to_assignment_id: "a" });
+      const created = await post(base, {
+        client_request_id: "round",
+        expected_version: org.version,
+        title: "Release",
+        agenda: ["Discuss options"],
+        assignment_ids: ["a", "b"],
+        report_to_assignment_id: "a"
+      });
       expect(created.statusCode).toBe(200);
       const meeting = created.json<OrganizationMeeting>();
       const url = base + "/" + meeting.id;
       const policy = f.policy.getProfile(f.project.id)!;
-      const grant = { project_id: f.project.id, expected_meeting_version: meeting.version,
-        expected_organization_version: org.version, client_request_id: "round",
-        assignment_ids: ["a", "b"], rounds: 2, confirm: true, acknowledge_cost: true,
-        expires_at: new Date(Date.now() + 30 * 60000).toISOString(), expected_policy_version: policy.version };
+      const grant = {
+        project_id: f.project.id,
+        expected_meeting_version: meeting.version,
+        expected_organization_version: org.version,
+        client_request_id: "round",
+        assignment_ids: ["a", "b"],
+        rounds: 2,
+        confirm: true,
+        acknowledge_cost: true,
+        expires_at: new Date(Date.now() + 30 * 60000).toISOString(),
+        expected_policy_version: policy.version
+      };
       expect((await post(url + "/round", grant)).statusCode).toBe(409);
-      f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A4", overrides: [], expectedVersion: policy.version });
+      f.policy.updateProfile({
+        projectId: f.project.id,
+        baseLevel: "A4",
+        overrides: [],
+        expectedVersion: policy.version
+      });
       grant.expected_policy_version = f.policy.getProfile(f.project.id)!.version;
-      expect((await post(url + "/round", { ...grant, assignment_ids: ["a", "foreign"] })).statusCode).toBe(422);
+      expect(
+        (await post(url + "/round", { ...grant, assignment_ids: ["a", "foreign"] })).statusCode
+      ).toBe(422);
       expect((await post(url + "/round", { ...grant, rounds: 3 })).statusCode).toBe(400);
       const armed = await post(url + "/round", grant);
       expect(armed.statusCode).toBe(200);
@@ -2845,8 +3524,18 @@ it.each(["two rounds", "stop", "policy revoke", "critic fail", "expiry", "restar
       expect(initial.automatic_round?.status).toBe("running");
       expect((await post(url + "/round", grant)).json()).toEqual(initial);
       expect(f.store.list(f.project.id, owner)).toHaveLength(0);
-      expect((await post(url + "/turns", { project_id: f.project.id, expected_meeting_version: initial.version,
-        expected_organization_version: org.version, assignment_id: "a", confirm: true, acknowledge_cost: true })).statusCode).toBe(409);
+      expect(
+        (
+          await post(url + "/turns", {
+            project_id: f.project.id,
+            expected_meeting_version: initial.version,
+            expected_organization_version: org.version,
+            assignment_id: "a",
+            confirm: true,
+            acknowledge_cost: true
+          })
+        ).statusCode
+      ).toBe(409);
       const tick = (at = new Date().toISOString()) => {
         f.dag.advanceMeetingRounds(orgStore, at);
         return orgStore.organizationMeetings(org.team_scope, owner).items[0]!;
@@ -2861,12 +3550,20 @@ it.each(["two rounds", "stop", "policy revoke", "critic fail", "expiry", "restar
       expect(tick().automatic_round?.pending).toEqual(first.automatic_round?.pending);
       expect(f.store.list(f.project.id, owner)).toHaveLength(1);
       if (scenario === "stop") {
-        const stopped = await post(url + "/round/stop", { round_id: first.automatic_round!.id,
-          expected_meeting_version: first.version, confirm: true });
+        const stopped = await post(url + "/round/stop", {
+          round_id: first.automatic_round!.id,
+          expected_meeting_version: first.version,
+          confirm: true
+        });
         expect(stopped.statusCode).toBe(200);
       }
       if (scenario === "policy revoke")
-        f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A2", overrides: [], expectedVersion: grant.expected_policy_version });
+        f.policy.updateProfile({
+          projectId: f.project.id,
+          baseLevel: "A2",
+          overrides: [],
+          expectedVersion: grant.expected_policy_version
+        });
       if (scenario === "restart") {
         const restarted = new ManagerWorkCoordinator(f.deps);
         restarted.dag.recoverAutomation();
@@ -2896,31 +3593,63 @@ it.each(["two rounds", "stop", "policy revoke", "critic fail", "expiry", "restar
         expect(current.automatic_round?.completed_turns).toBe(i + 1);
       }
       expect(current.automatic_round?.status).toBe("completed");
-      expect(current.protocol.claims.map((c) => c.participant_id)).toEqual(["position:a", "position:b", "position:a", "position:b"]);
-      expect(current.agent_turns?.every((t) => t.accepted_by === "system:meeting-round" &&
-        t.automatic_round_id === current.automatic_round!.id)).toBe(true);
+      expect(current.protocol.claims.map((c) => c.participant_id)).toEqual([
+        "position:a",
+        "position:b",
+        "position:a",
+        "position:b"
+      ]);
+      expect(
+        current.agent_turns?.every(
+          (t) =>
+            t.accepted_by === "system:meeting-round" &&
+            t.automatic_round_id === current.automatic_round!.id
+        )
+      ).toBe(true);
       expect(current.protocol.status).toBe("open");
       expect(current.protocol.decisions).toHaveLength(0);
       expect(current.report_status).toBe("not_delivered");
       expect(tick().automatic_round?.pending).toBeNull();
       expect(f.store.list(f.project.id, owner)).toHaveLength(4);
       expect(f.calls).toHaveLength(12);
-    } finally { await app.close(); }
+    } finally {
+      await app.close();
+    }
   }
 );
 
-it.each(["accepted", "decision only", "foreign basis", "foreign assignment", "critic fail"] as const)(
+it.each([
+  "accepted",
+  "decision only",
+  "foreign basis",
+  "foreign assignment",
+  "critic fail"
+] as const)(
   "resolves a meeting only through an owner-confirmed grounded manager report: %s",
   async (scenario) => {
     let claimId = "";
     const f = await fixture({
       output: (request) => {
-        if (request.task_type === "manager_work_draft") return { files: [{
-          name: "organization_meeting_turn.json", content: JSON.stringify({
-            action: "resolve", text: "Choose the small release", basis: [scenario === "foreign basis" ? "unknown" : claimId],
-            tasks: [{ title: "Test release", goal: "Run the existing release tests", assignment_id: scenario === "foreign assignment" ? "a" : "b" }]
-          })
-        }] };
+        if (request.task_type === "manager_work_draft")
+          return {
+            files: [
+              {
+                name: "organization_meeting_turn.json",
+                content: JSON.stringify({
+                  action: "resolve",
+                  text: "Choose the small release",
+                  basis: [scenario === "foreign basis" ? "unknown" : claimId],
+                  tasks: [
+                    {
+                      title: "Test release",
+                      goal: "Run the existing release tests",
+                      assignment_id: scenario === "foreign assignment" ? "a" : "b"
+                    }
+                  ]
+                })
+              }
+            ]
+          };
         if (request.task_type === "manager_work_review" && scenario === "critic fail")
           return { verdict: "FAIL", reason: "Unsupported recommendation" };
         return undefined;
@@ -2928,35 +3657,88 @@ it.each(["accepted", "decision only", "foreign basis", "foreign assignment", "cr
     });
     const orgStore = new StarsOrgStore(f.db.sqlite);
     const org = orgStore.createOrganization(owner, owner, "resolution-meeting", {
-      name: "Resolution team", autonomy: "A3",
+      name: "Resolution team",
+      autonomy: "A3",
       departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A3" }],
-      participants: [{ id: "a", name: "Chief", kind: "agent", autonomy: "A3" },
-        { id: "b", name: "Analyst", kind: "agent", autonomy: "A2" }],
-      assignments: [{ id: "a", participant_id: "a", department_id: "d",
-        manager_assignment_id: null, role: "chief", title: "Chief", autonomy: "A3" },
-        { id: "b", participant_id: "b", department_id: "d", manager_assignment_id: "a",
-          role: "executor", title: "Analyst", autonomy: "A2" }]
+      participants: [
+        { id: "a", name: "Chief", kind: "agent", autonomy: "A3" },
+        { id: "b", name: "Analyst", kind: "agent", autonomy: "A2" }
+      ],
+      assignments: [
+        {
+          id: "a",
+          participant_id: "a",
+          department_id: "d",
+          manager_assignment_id: null,
+          role: "chief",
+          title: "Chief",
+          autonomy: "A3"
+        },
+        {
+          id: "b",
+          participant_id: "b",
+          department_id: "d",
+          manager_assignment_id: "a",
+          role: "executor",
+          title: "Analyst",
+          autonomy: "A2"
+        }
+      ]
     });
     const app = Fastify();
     try {
-      registerStarsMissionRoutes({ app, store: new StarsMissionStore(f.db.sqlite), orgStore,
-        dag: f.dag, identityFor: () => ({ owner_id: owner, actor_id: owner, actor_kind: "owner",
-          assurance: "local", session_id: owner, authenticated_at: new Date().toISOString(),
-          expires_at: new Date(Date.now() + 60000).toISOString() }) });
-      const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/meetings";
+      registerStarsMissionRoutes({
+        app,
+        store: new StarsMissionStore(f.db.sqlite),
+        orgStore,
+        dag: f.dag,
+        identityFor: () => ({
+          owner_id: owner,
+          actor_id: owner,
+          actor_kind: "owner",
+          assurance: "local",
+          session_id: owner,
+          authenticated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60000).toISOString()
+        })
+      });
+      const base =
+        "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/meetings";
       const post = (url: string, payload: object) => app.inject({ method: "POST", url, payload });
-      const created = await post(base, { client_request_id: "resolve", expected_version: org.version,
-        title: "Release", agenda: ["Discuss options"], assignment_ids: ["b"], report_to_assignment_id: "a" });
+      const created = await post(base, {
+        client_request_id: "resolve",
+        expected_version: org.version,
+        title: "Release",
+        agenda: ["Discuss options"],
+        assignment_ids: ["b"],
+        report_to_assignment_id: "a"
+      });
       expect(created.statusCode).toBe(200);
       const meeting = created.json<OrganizationMeeting>();
       const url = base + "/" + meeting.id;
       const policy = f.policy.getProfile(f.project.id)!;
-      f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A3", overrides: [], expectedVersion: policy.version });
-      const versions = { project_id: f.project.id, expected_meeting_version: meeting.version,
-        expected_organization_version: org.version, confirm: true, acknowledge_cost: true };
+      f.policy.updateProfile({
+        projectId: f.project.id,
+        baseLevel: "A3",
+        overrides: [],
+        expectedVersion: policy.version
+      });
+      const versions = {
+        project_id: f.project.id,
+        expected_meeting_version: meeting.version,
+        expected_organization_version: org.version,
+        confirm: true,
+        acknowledge_cost: true
+      };
       expect((await post(url + "/resolution", versions)).statusCode).toBe(422);
-      const claim = await post(url + "/events", { client_request_id: "claim", expected_meeting_version: meeting.version,
-        expected_organization_version: org.version, action: "claim", kind: "hypothesis", text: "A small release reduces risk" });
+      const claim = await post(url + "/events", {
+        client_request_id: "claim",
+        expected_meeting_version: meeting.version,
+        expected_organization_version: org.version,
+        action: "claim",
+        kind: "hypothesis",
+        text: "A small release reduces risk"
+      });
       expect(claim.statusCode).toBe(200);
       const discussed = claim.json<OrganizationMeeting>();
       claimId = discussed.protocol.claims[0]!.id;
@@ -2964,12 +3746,20 @@ it.each(["accepted", "decision only", "foreign basis", "foreign assignment", "cr
       const admitted = await post(url + "/resolution", versions);
       expect(admitted.statusCode).toBe(200);
       const workId = admitted.json<{ work_id: string }>().work_id;
-      const accept = { project_id: f.project.id, expected_meeting_version: discussed.version,
-        expected_organization_version: org.version, confirm: true, work_id: workId,
-        artifact_sha256: "0".repeat(64), prepare_tasks: scenario !== "decision only" };
+      const accept = {
+        project_id: f.project.id,
+        expected_meeting_version: discussed.version,
+        expected_organization_version: org.version,
+        confirm: true,
+        work_id: workId,
+        artifact_sha256: "0".repeat(64),
+        prepare_tasks: scenario !== "decision only"
+      };
       expect((await post(url + "/resolution/accept", accept)).statusCode).toBe(409);
       await f.coordinator.execute(workId, owner);
-      expect(orgStore.organizationMeetings(org.team_scope, owner).items[0]?.protocol.status).toBe("open");
+      expect(orgStore.organizationMeetings(org.team_scope, owner).items[0]?.protocol.status).toBe(
+        "open"
+      );
       if (scenario !== "accepted" && scenario !== "decision only") {
         expect(f.store.get(workId, owner)?.status).toBe("failed");
         expect(orgStore.organizationMessages(org.team_scope, owner).items).toHaveLength(0);
@@ -2990,13 +3780,24 @@ it.each(["accepted", "decision only", "foreign basis", "foreign assignment", "cr
       expect(resolved.resolution?.receipt.assignment_id).toBe("a");
       expect(resolved.report_status).toBe("recorded_for_manager");
       expect(Boolean(resolved.resolution?.task_plan)).toBe(scenario === "accepted");
-      expect(orgStore.organizationMessages(org.team_scope, owner).items[0]?.recipients[0]?.assignment_id).toBe("a");
+      expect(
+        orgStore.organizationMessages(org.team_scope, owner).items[0]?.recipients[0]?.assignment_id
+      ).toBe("a");
       expect((await post(url + "/resolution/accept", accept)).json()).toEqual(resolved);
-      expect((await post(url + "/resolution/accept", { ...accept, prepare_tasks: !accept.prepare_tasks })).statusCode).toBe(409);
+      expect(
+        (
+          await post(url + "/resolution/accept", {
+            ...accept,
+            prepare_tasks: !accept.prepare_tasks
+          })
+        ).statusCode
+      ).toBe(409);
       expect(orgStore.organizationMessages(org.team_scope, owner).items).toHaveLength(1);
       expect(f.store.list(f.project.id, owner)).toHaveLength(1);
       expect(f.calls).toHaveLength(3);
-    } finally { await app.close(); }
+    } finally {
+      await app.close();
+    }
   }
 );
 

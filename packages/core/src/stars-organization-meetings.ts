@@ -163,30 +163,48 @@ export function organizationMeetingTurnOrigin(
   );
   const context = JSON.stringify({ agenda: meeting.input.agenda, protocol: meeting.protocol });
   if (
-    meeting.organization_version !== org.version || meeting.team_scope !== org.team_scope ||
+    meeting.organization_version !== org.version ||
+    meeting.team_scope !== org.team_scope ||
     meeting.protocol.status !== "open" ||
     !meeting.input.assignment_ids.includes(assignmentId) ||
     !meeting.protocol.participants.some((p) => p.id === "position:" + assignmentId) ||
-    !position || person?.kind !== "agent" || !assignment?.available_for_future_execution ||
+    !position ||
+    person?.kind !== "agent" ||
+    !assignment?.available_for_future_execution ||
     Number(assignment.effective_autonomy_ceiling.slice(1)) < 2 ||
     (meeting.agent_turns?.length ?? 0) >= 8 ||
     meeting.agent_turns?.some((t) => t.project_id !== project) ||
     context.length > 20000
-  ) return invalid();
+  )
+    return invalid();
   const round = meeting.automatic_round;
-  if (round?.status === "running" && (
-    round.input.project_id !== project ||
-    round.completed_turns >= round.input.assignment_ids.length * round.input.rounds ||
-    round.input.assignment_ids[round.completed_turns % round.input.assignment_ids.length] !== assignmentId ||
-    Number(assignment.effective_autonomy_ceiling.slice(1)) < 4
-  )) return invalid();
+  if (
+    round?.status === "running" &&
+    (round.input.project_id !== project ||
+      round.completed_turns >= round.input.assignment_ids.length * round.input.rounds ||
+      round.input.assignment_ids[round.completed_turns % round.input.assignment_ids.length] !==
+        assignmentId ||
+      Number(assignment.effective_autonomy_ceiling.slice(1)) < 4)
+  )
+    return invalid();
   return {
-    ...(round?.status === "running" ? { automatic_round: {
-      id: round.id, step: round.completed_turns, policy_version: round.input.expected_policy_version
-    }} : {}),
-    meeting_id: meeting.id, meeting_version: meeting.version,
-    protocol_digest: meeting.protocol.digest, project_id: project, assignment_id: assignmentId,
-    participant_id: person.id, context, claim_ids: meeting.protocol.claims.map((c) => c.id)
+    ...(round?.status === "running"
+      ? {
+          automatic_round: {
+            id: round.id,
+            step: round.completed_turns,
+            policy_version: round.input.expected_policy_version
+          }
+        }
+      : {}),
+    meeting_id: meeting.id,
+    meeting_version: meeting.version,
+    protocol_digest: meeting.protocol.digest,
+    project_id: project,
+    assignment_id: assignmentId,
+    participant_id: person.id,
+    context,
+    claim_ids: meeting.protocol.claims.map((c) => c.id)
   };
 }
 
@@ -198,33 +216,59 @@ export function applyOrganizationMeetingAgentTurn(
   receipt: OrganizationMeetingAgentTurn
 ): OrganizationMeeting {
   if (origin.resolution || report.action === "resolve") return invalid();
-  const expected = organizationMeetingTurnOrigin(meeting, org, origin.project_id, origin.assignment_id);
-  if (JSON.stringify(expected) !== JSON.stringify(origin) ||
-    receipt.meeting_version !== meeting.version || receipt.project_id !== origin.project_id ||
-    receipt.assignment_id !== origin.assignment_id || receipt.participant_id !== origin.participant_id ||
-    receipt.automatic_round_id !== origin.automatic_round?.id)
+  const expected = organizationMeetingTurnOrigin(
+    meeting,
+    org,
+    origin.project_id,
+    origin.assignment_id
+  );
+  if (
+    JSON.stringify(expected) !== JSON.stringify(origin) ||
+    receipt.meeting_version !== meeting.version ||
+    receipt.project_id !== origin.project_id ||
+    receipt.assignment_id !== origin.assignment_id ||
+    receipt.participant_id !== origin.participant_id ||
+    receipt.automatic_round_id !== origin.automatic_round?.id
+  )
     return invalid();
   const participant = "position:" + origin.assignment_id;
   const before = {
     ...meeting.protocol,
-    participants: meeting.protocol.participants.map((p) => p.id === participant
-      ? { ...p, role: "agent" as const, agent_id: origin.participant_id } : p)
+    participants: meeting.protocol.participants.map((p) =>
+      p.id === participant ? { ...p, role: "agent" as const, agent_id: origin.participant_id } : p
+    )
   };
   let protocol: OrganizationMeeting["protocol"];
   try {
-    protocol = report.action === "claim" ?
-      addClaim(before, { participant_id: participant, kind: report.kind, text: report.text, at: receipt.accepted_at }) :
-      addObjection(before, { participant_id: participant, target_claim_id: report.target_claim_id,
-        weak_point: report.weak_point, proposal: report.proposal, at: receipt.accepted_at });
+    protocol =
+      report.action === "claim"
+        ? addClaim(before, {
+            participant_id: participant,
+            kind: report.kind,
+            text: report.text,
+            at: receipt.accepted_at
+          })
+        : addObjection(before, {
+            participant_id: participant,
+            target_claim_id: report.target_claim_id,
+            weak_point: report.weak_point,
+            proposal: report.proposal,
+            at: receipt.accepted_at
+          });
   } catch (error) {
     if (error instanceof DeliberationError) return invalid();
     throw error;
   }
-  if (protocol.digest === before.digest ||
-    protocol.claims.length + protocol.objections.length !== before.claims.length + before.objections.length + 1)
+  if (
+    protocol.digest === before.digest ||
+    protocol.claims.length + protocol.objections.length !==
+      before.claims.length + before.objections.length + 1
+  )
     return invalid();
   return {
-    ...meeting, version: meeting.version + 1, protocol,
+    ...meeting,
+    version: meeting.version + 1,
+    protocol,
     agent_turns: [...(meeting.agent_turns ?? []), receipt]
   };
 }
@@ -237,27 +281,40 @@ export function validateOrganizationMeetingRound(
   now: string
 ): void {
   if (
-    meeting.automatic_round || meeting.protocol.status !== "open" ||
+    meeting.automatic_round ||
+    meeting.protocol.status !== "open" ||
     input.expected_meeting_version !== meeting.version ||
     input.expected_organization_version !== org.version ||
     meeting.organization_version !== org.version ||
-    input.confirm !== true || input.acknowledge_cost !== true ||
-    !Number.isSafeInteger(input.expected_policy_version) || input.expected_policy_version < 1 ||
-    !Number.isInteger(input.rounds) || input.rounds < 1 || input.rounds > 2 ||
-    input.assignment_ids.length < 2 || input.assignment_ids.length > 4 ||
+    input.confirm !== true ||
+    input.acknowledge_cost !== true ||
+    !Number.isSafeInteger(input.expected_policy_version) ||
+    input.expected_policy_version < 1 ||
+    !Number.isInteger(input.rounds) ||
+    input.rounds < 1 ||
+    input.rounds > 2 ||
+    input.assignment_ids.length < 2 ||
+    input.assignment_ids.length > 4 ||
     new Set(input.assignment_ids).size !== input.assignment_ids.length ||
     (meeting.agent_turns?.length ?? 0) + input.assignment_ids.length * input.rounds > 8 ||
     !Number.isFinite(Date.parse(input.expires_at)) ||
     new Date(input.expires_at).toISOString() !== input.expires_at ||
     Date.parse(input.expires_at) <= Date.parse(now) ||
     Date.parse(input.expires_at) > Date.parse(now) + 3600000
-  ) return invalid();
+  )
+    return invalid();
   const ids = new Set<string>();
   for (const id of input.assignment_ids) {
     const origin = organizationMeetingTurnOrigin(meeting, org, input.project_id, id);
-    const assignment = organizationAssignments(org.team_scope, org.configuration).find((a) => a.assignment_id === id);
-    if (!assignment || Number(assignment.effective_autonomy_ceiling.slice(1)) < 4 ||
-      ids.has(origin.participant_id)) return invalid();
+    const assignment = organizationAssignments(org.team_scope, org.configuration).find(
+      (a) => a.assignment_id === id
+    );
+    if (
+      !assignment ||
+      Number(assignment.effective_autonomy_ceiling.slice(1)) < 4 ||
+      ids.has(origin.participant_id)
+    )
+      return invalid();
     ids.add(origin.participant_id);
   }
 }
@@ -265,52 +322,99 @@ export function validateOrganizationMeetingRound(
 /** The pinned report recipient is the only synthesizer. Follow-up proposals are
  * limited to its active, direct subordinate agent executors. */
 export function organizationMeetingResolutionOrigin(
-  meeting: OrganizationMeeting, org: StarsOrganization, project: string
+  meeting: OrganizationMeeting,
+  org: StarsOrganization,
+  project: string
 ): OrganizationMeetingTurnOrigin {
   const assignmentId = meeting.input.report_to_assignment_id;
   const position = org.configuration.assignments.find((a) => a.id === assignmentId);
   const person = org.configuration.participants.find((p) => p.id === position?.participant_id);
-  const effective = new Map(organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a]));
+  const effective = new Map(
+    organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a])
+  );
   const authority = effective.get(assignmentId);
   const context = JSON.stringify({ agenda: meeting.input.agenda, protocol: meeting.protocol });
-  if (meeting.organization_version !== org.version || meeting.team_scope !== org.team_scope ||
-    meeting.protocol.status !== "open" || meeting.resolution || meeting.automatic_round?.status === "running" ||
-    !meeting.protocol.claims.length || !position || !["chief", "manager"].includes(position.role) ||
-    person?.kind !== "agent" || !authority?.available_for_future_execution ||
+  if (
+    meeting.organization_version !== org.version ||
+    meeting.team_scope !== org.team_scope ||
+    meeting.protocol.status !== "open" ||
+    meeting.resolution ||
+    meeting.automatic_round?.status === "running" ||
+    !meeting.protocol.claims.length ||
+    !position ||
+    !["chief", "manager"].includes(position.role) ||
+    person?.kind !== "agent" ||
+    !authority?.available_for_future_execution ||
     Number(authority.effective_autonomy_ceiling.slice(1)) < 3 ||
     meeting.agent_turns?.some((t) => t.project_id !== project) ||
     (meeting.automatic_round && meeting.automatic_round.input.project_id !== project) ||
-    context.length > 20000) return invalid();
-  const candidates = org.configuration.assignments.filter((a) => {
-    const p = org.configuration.participants.find((p) => p.id === a.participant_id);
-    const permission = effective.get(a.id);
-    return a.manager_assignment_id === assignmentId && a.role === "executor" &&
-      a.participant_id !== person.id && p?.kind === "agent" &&
-      permission?.available_for_future_execution &&
-      Number(permission.effective_autonomy_ceiling.slice(1)) >= 2 &&
-      meeting.input.assignment_ids.includes(a.id);
-  }).map((a) => a.id).sort();
-  return { meeting_id: meeting.id, meeting_version: meeting.version, protocol_digest: meeting.protocol.digest,
-    project_id: project, assignment_id: assignmentId, participant_id: person.id, context,
+    context.length > 20000
+  )
+    return invalid();
+  const candidates = org.configuration.assignments
+    .filter((a) => {
+      const p = org.configuration.participants.find((p) => p.id === a.participant_id);
+      const permission = effective.get(a.id);
+      return (
+        a.manager_assignment_id === assignmentId &&
+        a.role === "executor" &&
+        a.participant_id !== person.id &&
+        p?.kind === "agent" &&
+        permission?.available_for_future_execution &&
+        Number(permission.effective_autonomy_ceiling.slice(1)) >= 2 &&
+        meeting.input.assignment_ids.includes(a.id)
+      );
+    })
+    .map((a) => a.id)
+    .sort();
+  return {
+    meeting_id: meeting.id,
+    meeting_version: meeting.version,
+    protocol_digest: meeting.protocol.digest,
+    project_id: project,
+    assignment_id: assignmentId,
+    participant_id: person.id,
+    context,
     claim_ids: meeting.protocol.claims.map((c) => c.id),
-    resolution: { basis_ids: [...meeting.protocol.claims.map((c) => c.id), ...meeting.protocol.objections.map((o) => o.id)],
-      candidate_assignment_ids: candidates } };
+    resolution: {
+      basis_ids: [
+        ...meeting.protocol.claims.map((c) => c.id),
+        ...meeting.protocol.objections.map((o) => o.id)
+      ],
+      candidate_assignment_ids: candidates
+    }
+  };
 }
 
 export function concludeOrganizationMeetingWithResolution(
-  meeting: OrganizationMeeting, org: StarsOrganization, origin: OrganizationMeetingTurnOrigin,
-  report: OrganizationMeetingResolutionReport, receipt: OrganizationMeetingAgentTurn
+  meeting: OrganizationMeeting,
+  org: StarsOrganization,
+  origin: OrganizationMeetingTurnOrigin,
+  report: OrganizationMeetingResolutionReport,
+  receipt: OrganizationMeetingAgentTurn
 ): { protocol: OrganizationMeeting["protocol"]; decision_id: string } {
   const expected = organizationMeetingResolutionOrigin(meeting, org, origin.project_id);
-  if (!origin.resolution || JSON.stringify(expected) !== JSON.stringify(origin) ||
-    receipt.meeting_version !== meeting.version || receipt.project_id !== origin.project_id ||
-    receipt.assignment_id !== origin.assignment_id || receipt.participant_id !== origin.participant_id ||
-    !report.basis.length || report.basis.some((id) => !origin.resolution!.basis_ids.includes(id)) ||
-    report.tasks.some((task) => !origin.resolution!.candidate_assignment_ids.includes(task.assignment_id)))
+  if (
+    !origin.resolution ||
+    JSON.stringify(expected) !== JSON.stringify(origin) ||
+    receipt.meeting_version !== meeting.version ||
+    receipt.project_id !== origin.project_id ||
+    receipt.assignment_id !== origin.assignment_id ||
+    receipt.participant_id !== origin.participant_id ||
+    !report.basis.length ||
+    report.basis.some((id) => !origin.resolution!.basis_ids.includes(id)) ||
+    report.tasks.some(
+      (task) => !origin.resolution!.candidate_assignment_ids.includes(task.assignment_id)
+    )
+  )
     return invalid();
   try {
-    const decided = decide(meeting.protocol, { moderator_id: moderator, text: report.text,
-      basis: report.basis.join(" "), at: receipt.accepted_at });
+    const decided = decide(meeting.protocol, {
+      moderator_id: moderator,
+      text: report.text,
+      basis: report.basis.join(" "),
+      at: receipt.accepted_at
+    });
     const decision_id = decided.decisions.at(-1)!.id;
     return { protocol: conclude(decided, moderator), decision_id };
   } catch (error) {
@@ -320,7 +424,15 @@ export function concludeOrganizationMeetingWithResolution(
 }
 
 export function recordOrganizationMeetingResolution(
-  meeting: OrganizationMeeting, protocol: OrganizationMeeting["protocol"], resolution: OrganizationMeetingResolution
+  meeting: OrganizationMeeting,
+  protocol: OrganizationMeeting["protocol"],
+  resolution: OrganizationMeetingResolution
 ): OrganizationMeeting {
-  return { ...meeting, version: meeting.version + 1, protocol, resolution, report_status: "recorded_for_manager" };
+  return {
+    ...meeting,
+    version: meeting.version + 1,
+    protocol,
+    resolution,
+    report_status: "recorded_for_manager"
+  };
 }

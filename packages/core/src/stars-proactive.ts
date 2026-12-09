@@ -25,9 +25,10 @@ export function canAutoEvaluateOrganizationInitiative(
   org: StarsOrganization,
   assignmentId: string
 ): boolean {
-  return canProposeOrganizationInitiative(org, assignmentId) &&
+  return (
+    canProposeOrganizationInitiative(org, assignmentId) &&
     organizationAssignments(org.team_scope, org.configuration).some(
-      (a) => a.assignment_id === assignmentId &&
-        Number(a.effective_autonomy_ceiling.slice(1)) >= 4
-    );
+      (a) => a.assignment_id === assignmentId && Number(a.effective_autonomy_ceiling.slice(1)) >= 4
+    )
+  );
 }

@@ -2,11 +2,17 @@ import { Type, type Static } from "typebox";
 
 const Id = Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" });
 const Version = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 });
-export const StarsInitiativeSourceSchema = Type.Object({
-  graph_id: Type.String({ minLength: 1, maxLength: 160 }),
-  node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
-  artifact_names: Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { maxItems: 2, uniqueItems: true })
-}, { additionalProperties: false });
+export const StarsInitiativeSourceSchema = Type.Object(
+  {
+    graph_id: Type.String({ minLength: 1, maxLength: 160 }),
+    node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+    artifact_names: Type.Array(Type.String({ minLength: 1, maxLength: 160 }), {
+      maxItems: 2,
+      uniqueItems: true
+    })
+  },
+  { additionalProperties: false }
+);
 export type StarsInitiativeSource = Static<typeof StarsInitiativeSourceSchema>;
 export type StarsInitiativeEvidence = {
   source_id: string;
@@ -21,23 +27,33 @@ export type StarsInitiativeEvidence = {
   reviewed: boolean;
   artifacts: { id: string; name: string; sha256: string; content: string }[];
 };
-export const StarsAutomaticEvaluationSchema = Type.Object({
-  project_id: Type.String({ minLength: 1, maxLength: 160 }),
-  context: Type.String({ maxLength: 8000 }),
-  dynamic_sources: Type.Optional(Type.Array(StarsInitiativeSourceSchema, { minItems: 1, maxItems: 4 })),
-  autonomous_cycle: Type.Optional(Type.Object({
-    manager_assignment_id: Id,
-    candidate_assignment_ids: Type.Array(Id, { minItems: 1, maxItems: 4, uniqueItems: true }),
-    max_tasks: Type.Integer({ minimum: 1, maximum: 4 }),
-    execute_tasks: Type.Boolean(),
-    confirm: Type.Literal(true)
-  }, { additionalProperties: false })),
-  expected_policy_version: Version,
-  expires_at: Type.String({ format: "date-time" }),
-  max_runs: Type.Integer({ minimum: 1, maximum: 7 }),
-  confirm: Type.Literal(true),
-  acknowledge_cost: Type.Literal(true)
-}, { additionalProperties: false });
+export const StarsAutomaticEvaluationSchema = Type.Object(
+  {
+    project_id: Type.String({ minLength: 1, maxLength: 160 }),
+    context: Type.String({ maxLength: 8000 }),
+    dynamic_sources: Type.Optional(
+      Type.Array(StarsInitiativeSourceSchema, { minItems: 1, maxItems: 4 })
+    ),
+    autonomous_cycle: Type.Optional(
+      Type.Object(
+        {
+          manager_assignment_id: Id,
+          candidate_assignment_ids: Type.Array(Id, { minItems: 1, maxItems: 4, uniqueItems: true }),
+          max_tasks: Type.Integer({ minimum: 1, maximum: 4 }),
+          execute_tasks: Type.Boolean(),
+          confirm: Type.Literal(true)
+        },
+        { additionalProperties: false }
+      )
+    ),
+    expected_policy_version: Version,
+    expires_at: Type.String({ format: "date-time" }),
+    max_runs: Type.Integer({ minimum: 1, maximum: 7 }),
+    confirm: Type.Literal(true),
+    acknowledge_cost: Type.Literal(true)
+  },
+  { additionalProperties: false }
+);
 export type StarsAutomaticEvaluation = Static<typeof StarsAutomaticEvaluationSchema>;
 const actionVersions = {
   project_id: Type.String({ minLength: 1, maxLength: 160 }),
@@ -47,12 +63,22 @@ const actionVersions = {
   artifact_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
   confirm: Type.Literal(true)
 };
-export const OrganizationInitiativeReviewRequestSchema = Type.Object({
-  ...actionVersions, acknowledge_cost: Type.Literal(true)
-}, { additionalProperties: false });
-export type OrganizationInitiativeReviewRequest = Static<typeof OrganizationInitiativeReviewRequestSchema>;
-export const OrganizationInitiativeActionApplySchema = Type.Object(actionVersions, { additionalProperties: false });
-export type OrganizationInitiativeActionApply = Static<typeof OrganizationInitiativeActionApplySchema>;
+export const OrganizationInitiativeReviewRequestSchema = Type.Object(
+  {
+    ...actionVersions,
+    acknowledge_cost: Type.Literal(true)
+  },
+  { additionalProperties: false }
+);
+export type OrganizationInitiativeReviewRequest = Static<
+  typeof OrganizationInitiativeReviewRequestSchema
+>;
+export const OrganizationInitiativeActionApplySchema = Type.Object(actionVersions, {
+  additionalProperties: false
+});
+export type OrganizationInitiativeActionApply = Static<
+  typeof OrganizationInitiativeActionApplySchema
+>;
 export type OrganizationInitiativeActionReport = {
   decision: "ACCEPT" | "REJECT";
   rationale: string;
@@ -112,7 +138,8 @@ export type StarsProactiveRule = {
   created_at: string;
   execution_enabled: false;
   automatic_run?: StarsAutomaticEvaluationReceipt | null;
-  automatic_block_reason?: "AUTHORITY_CHANGED" | "ADMISSION_FAILED" | "RUN_FAILED" | "RESTART_REQUIRES_NEW_GRANT";
+  automatic_block_reason?:
+    "AUTHORITY_CHANGED" | "ADMISSION_FAILED" | "RUN_FAILED" | "RESTART_REQUIRES_NEW_GRANT";
   action_history?: OrganizationInitiativeActionReceipt[];
   autonomous_cycle?: {
     phase: "awaiting_manager" | "reviewing" | "executing" | "completed" | "stopped";
