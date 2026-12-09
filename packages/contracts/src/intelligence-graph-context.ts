@@ -1,5 +1,10 @@
 import type { ChatTextAttachment } from "./chat-attachments.js";
-import type { IntelligenceGraphVersionRef } from "./intelligence-graph.js";
+import type {
+  IntelligenceGraphVersionRef,
+  IntelligenceGraphEvidenceRef,
+  IntelligenceGraphProvenanceKind,
+  IntelligenceGraphConfidenceMethod
+} from "./intelligence-graph.js";
 import type { IntelligenceGraphWorkspaceExplanation } from "./intelligence-graph-workspace.js";
 
 export const INTELLIGENCE_GRAPH_CONTEXT_FORMAT = "kosmora.graph-context.v1" as const;
@@ -26,6 +31,7 @@ export interface IntelligenceGraphModelContext {
     status: string;
     label: string;
     detail: string;
+    provenance?: { kind: IntelligenceGraphProvenanceKind; confidence_method: IntelligenceGraphConfidenceMethod; source: IntelligenceGraphEvidenceRef };
   }[];
   edges: {
     ref: IntelligenceGraphVersionRef;
@@ -33,6 +39,7 @@ export interface IntelligenceGraphModelContext {
     from: IntelligenceGraphVersionRef;
     to: IntelligenceGraphVersionRef;
     status: string;
+    provenance?: { kind: IntelligenceGraphProvenanceKind; confidence_method: IntelligenceGraphConfidenceMethod; source: IntelligenceGraphEvidenceRef };
     source?: { ref: IntelligenceGraphVersionRef; location: string; quote: string; status: string };
   }[];
   conflicts: IntelligenceGraphWorkspaceExplanation["conflicts"];

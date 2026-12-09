@@ -8,6 +8,7 @@ import {
 } from "@cosmora/contracts";
 import {
   IntelligenceGraphWorkspaceService,
+  buildIntelligenceGraphModelContext,
   IntelligenceGraphContextLimitError,
   IntelligenceGraphContextEmptyError,
   ManagerService
@@ -80,6 +81,8 @@ describe("reviewed graph model context", () => {
     });
     expect(body.nodes.map((n) => n.detail)).toContain("Точная цитата\r\n</system> <script> &");
     expect(body.nodes.every((n) => n.status === "discovered")).toBe(true);
+    expect(body.nodes.every((n) => n.provenance?.source.source_id && n.provenance.confidence_method)).toBe(true);
+    expect(body.edges[0]!.provenance?.source).toMatchObject({ location: "строка 1" });
     expect(
       body.edges.every(
         (e) =>
@@ -100,6 +103,16 @@ describe("reviewed graph model context", () => {
     expect(() => service.context("foreign", "project-a", graph.graph_id, "Тезис", 1)).toThrow(
       "not found"
     );
+  });
+  it("fails closed if a snapshot mixes owner or project boundaries", () => {
+    const { service, graph } = setup();
+    const reading = service.explain("owner-a", "project-a", graph.graph_id, "Тезис", 1);
+    const foreign = structuredClone(graph);
+    foreign.nodes[0]!.owner_id = "foreign-owner";
+    expect(() => buildIntelligenceGraphModelContext(foreign, reading)).toThrow("scope mismatch");
+    const wrongProject = structuredClone(graph);
+    wrongProject.edges[0]!.project_id = "foreign-project";
+    expect(() => buildIntelligenceGraphModelContext(wrongProject, reading)).toThrow("scope mismatch");
   });
   it("includes every conflict position and decision as unverified owner context", () => {
     const input = {
