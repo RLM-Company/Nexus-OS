@@ -324,11 +324,12 @@ it.each(["complete", "revoke before claim", "revoke during model"] as const)(
   async (scenario) => {
     let revoke: (() => void) | undefined;
     const f = await fixture({
-      onCall: async () => {
+      onCall: () => {
         if (scenario === "revoke during model") {
           revoke?.();
           revoke = undefined;
         }
+        return Promise.resolve();
       }
     });
     const orgStore = new StarsOrgStore(f.db.sqlite);
