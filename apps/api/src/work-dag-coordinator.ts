@@ -241,6 +241,7 @@ export class WorkDagCoordinator {
       ? this.works.organizationQualityEvidence(graph, nodeId, quality)
       : [];
     const revisionEvidence = revision ? this.works.organizationRevisionEvidence(graph, nodeId, revision) : undefined;
+    const priorReview = quality ? this.works.organizationRevisionReviewContext(graph, quality) : undefined;
     const batch = graph.organization_parallel;
     if (batch || parallelPolicyVersion !== undefined) {
       if (
@@ -427,6 +428,7 @@ export class WorkDagCoordinator {
             ? { quality_criteria: quality.criteria, quality_source: qualityEvidence }
             : {}),
           ...(revisionEvidence ? { quality_revision: revisionEvidence } : {}),
+          ...(priorReview ? { prior_quality_review: priorReview } : {}),
           communication: {
             inbox: inbox.map(({ sequence, author, text, conversation }) => ({
               sequence,
