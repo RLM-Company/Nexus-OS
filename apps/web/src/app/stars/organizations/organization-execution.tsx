@@ -276,38 +276,45 @@ export function OrganizationExecution({
             </p>
             {current.nodes.map((n) => (
               <div key={n.id}>
-              <label>
-                <span>
-                  <input
-                    type="checkbox"
-                    checked={nodeIds.includes(n.id)}
-                    disabled={
-                      disabled ||
-                      !["pending", "blocked"].includes(n.status) ||
-                      n.attempts.length > 0
-                    }
-                    onChange={(e) => {
-                      setNodeIds((ids) =>
-                        e.target.checked ? [...ids, n.id] : ids.filter((id) => id !== n.id)
-                      );
-                      resetConfirmations();
-                    }}
-                  />
-                  {n.title} · {statuses[n.status]}
-                </span>
-                {n.blocked_reason && <small>{n.blocked_reason}</small>}
-                {n.attempts.at(-1) && <small>Work: {n.attempts.at(-1)!.work_id}</small>}
-                {n.result?.review && (
-                  <small>
-                    Критик: {n.result.review.verdict} · {n.result.review.reason}
-                  </small>
-                )}
-              </label>
-              {n.status === "completed" && n.result?.review?.verdict === "PASS" && n.artifacts.some((artifact) => artifact.published && artifact.name.endsWith(".json")) && n.attempts.at(-1) && (
-                <Link href={`/presentations?work_project=${enc(current.project_id)}&work_id=${enc(n.attempts.at(-1)!.work_id)}`}>
-                  Проверить артефакт в Presentations
-                </Link>
-              )}
+                <label>
+                  <span>
+                    <input
+                      type="checkbox"
+                      checked={nodeIds.includes(n.id)}
+                      disabled={
+                        disabled ||
+                        !["pending", "blocked"].includes(n.status) ||
+                        n.attempts.length > 0
+                      }
+                      onChange={(e) => {
+                        setNodeIds((ids) =>
+                          e.target.checked ? [...ids, n.id] : ids.filter((id) => id !== n.id)
+                        );
+                        resetConfirmations();
+                      }}
+                    />
+                    {n.title} · {statuses[n.status]}
+                  </span>
+                  {n.blocked_reason && <small>{n.blocked_reason}</small>}
+                  {n.attempts.at(-1) && <small>Work: {n.attempts.at(-1)!.work_id}</small>}
+                  {n.result?.review && (
+                    <small>
+                      Критик: {n.result.review.verdict} · {n.result.review.reason}
+                    </small>
+                  )}
+                </label>
+                {n.status === "completed" &&
+                  n.result?.review?.verdict === "PASS" &&
+                  n.artifacts.some(
+                    (artifact) => artifact.published && artifact.name.endsWith(".json")
+                  ) &&
+                  n.attempts.at(-1) && (
+                    <Link
+                      href={`/presentations?work_project=${enc(current.project_id)}&work_id=${enc(n.attempts.at(-1)!.work_id)}`}
+                    >
+                      Проверить артефакт в Presentations
+                    </Link>
+                  )}
               </div>
             ))}
             {current.organization_parallel && (
