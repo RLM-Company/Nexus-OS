@@ -147,6 +147,14 @@ export type OrganizationCoordination = {
   artifact_sha256?: string;
   reason?: string;
 };
+export type OrganizationParallelExecution = {
+  node_ids: string[];
+  policy_version: number;
+  max_parallel: number;
+  expires_at: string;
+  status: "running" | "paused" | "stopped" | "completed";
+  reason?: string;
+};
 export interface WorkDag {
   id: string;
   project_id: string;
@@ -171,6 +179,7 @@ export interface WorkDag {
     }>;
   };
   organization_coordination?: OrganizationCoordination;
+  organization_parallel?: OrganizationParallelExecution;
   copied_from?: { graph_id: string; version: number; skills: "source" | "project" };
   /** Project materials captured when the first step is admitted. */
   materials_snapshot?: NonNullable<ManagerWork["materials"]>;
