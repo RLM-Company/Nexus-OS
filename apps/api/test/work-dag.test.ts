@@ -462,7 +462,10 @@ it.each([
   "critic rejects",
   "forged artifact",
   "corrupt artifact",
-  "forged reply"
+  "forged reply",
+  "wait cancelled",
+  "wait restart",
+  "wait timeout"
 ] as const)(
   "publishes agent messages only with a reviewed and authorized outbox: %s",
   async (scenario) => {
@@ -663,7 +666,72 @@ it.each([
         expect(f.calls).toHaveLength(3);
         return;
       }
-      const received = await dispatch("independent", next.version, ["a"], [message.sequence]);
+      const waitPayload = {
+        project_id: f.project.id,
+        graph_id: graph.id,
+        expected_graph_version: next.version,
+        expected_plan_version: plan.version,
+        expected_organization_version: org.version,
+        node_id: "document",
+        request_sequence: message.sequence,
+        wait_minutes: 5,
+        acknowledge_cost: true,
+        confirm: true
+      };
+      const waitUrl = base + "/task-plans/" + plan.id + "/wait";
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: waitUrl,
+            payload: { ...waitPayload, node_id: "independent" }
+          })
+        ).statusCode
+      ).toBe(409);
+      const armed = await app.inject({ method: "POST", url: waitUrl, payload: waitPayload });
+      expect(armed.statusCode).toBe(200);
+      expect(armed.json<{ wait: { status: string } }>().wait.status).toBe("waiting");
+      f.dag.advance();
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      expect(f.calls).toHaveLength(3);
+      let waitingGraph = f.dag.get(graph.id, owner)!;
+      if (scenario === "wait cancelled") {
+        const cancelled = await app.inject({
+          method: "POST",
+          url: base + "/task-plans/" + plan.id + "/cancel-wait",
+          payload: {
+            graph_id: graph.id,
+            expected_graph_version: waitingGraph.version,
+            node_id: "document"
+          }
+        });
+        expect(cancelled.statusCode).toBe(200);
+        expect(cancelled.json<{ wait: { status: string } }>().wait.status).toBe("cancelled");
+      } else if (scenario === "wait restart") {
+        f.dag.recoverAutomation();
+        expect(
+          f.dag.get(graph.id, owner)?.nodes.find((n) => n.id === "document")?.organization_wait
+            ?.status
+        ).toBe("paused");
+      } else if (scenario === "wait timeout") {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6 * 60_000);
+        try {
+          f.dag.advance();
+        } finally {
+          clock.mockRestore();
+        }
+        expect(
+          f.dag.get(graph.id, owner)?.nodes.find((n) => n.id === "document")?.organization_wait
+            ?.reason
+        ).toBe("REPLY_TIMEOUT");
+      }
+      waitingGraph = f.dag.get(graph.id, owner)!;
+      const received = await dispatch(
+        "independent",
+        waitingGraph.version,
+        ["a"],
+        [message.sequence]
+      );
       expect(received.statusCode).toBe(200);
       const receiver = received.json<{ work_id: string }>().work_id;
       await f.coordinator.execute(receiver, owner);
@@ -681,6 +749,27 @@ it.each([
         expect(reply.conversation).toEqual({ kind: "reply", request_sequence: message.sequence });
         expect(reply.text).toBe("Answer from B");
         expect(reply.recipients.map((r) => r.assignment_id)).toEqual(["a"]);
+        const before = f.dag.get(graph.id, owner)!;
+        expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+        expect(before.nodes.find((n) => n.id === "document")?.attempts).toHaveLength(0);
+        f.dag.advance();
+        f.dag.advance();
+        const after = f.dag.get(graph.id, owner)!;
+        const continuation = after.nodes.find((n) => n.id === "document")!;
+        if (scenario === "deliver") {
+          expect(continuation.organization_wait?.status).toBe("dispatched");
+          expect(continuation.organization_wait?.reply_sequence).toBe(reply.sequence);
+          expect(continuation.attempts).toHaveLength(1);
+          expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+          expect(f.calls).toHaveLength(6);
+          await f.coordinator.execute(continuation.attempts[0]!.work_id, owner);
+          expect(f.store.get(continuation.attempts[0]!.work_id, owner)?.status).toBe("completed");
+          expect(JSON.stringify(f.calls.slice(6))).toContain("Answer from B");
+          expect(JSON.stringify(f.calls.slice(6))).not.toContain("Owner brief for A");
+        } else {
+          expect(continuation.attempts).toHaveLength(0);
+          expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+        }
       }
     } finally {
       await app.close();
