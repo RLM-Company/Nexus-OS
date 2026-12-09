@@ -4,7 +4,7 @@ import {
   type StarsProactiveInput,
   type StarsProactiveAction
 } from "@cosmora/contracts";
-import { canProposeOrganizationInitiative, nextDispatchAt } from "@cosmora/core";
+import { canAutoEvaluateOrganizationInitiative, canProposeOrganizationInitiative, nextDispatchAt } from "@cosmora/core";
 import {
   OrganizationMemoryCreateSchema,
   OrganizationMemoryUpdateSchema,
@@ -1631,15 +1631,18 @@ export function registerStarsOrganizationRoutes(
       schema: { params, body: StarsProactiveInputSchema }
     },
     (request, reply) =>
-      ownerOnly(request, reply, (identity) =>
-        store.createProactiveRule(
+      ownerOnly(request, reply, (identity) => {
+        const automatic = request.body.automatic_evaluation;
+        if (automatic && (!dag || !dag.automaticInitiativeAuthorized(automatic, identity.owner_id)))
+          return reply.code(409).send({ error: "ORGANIZATION_INITIATIVE_AUTHORITY_REQUIRED" });
+        return store.createProactiveRule(
           request.params.teamScope,
           identity.owner_id,
           identity.actor_id,
           request.body,
-          canProposeOrganizationInitiative
-        )
-      )
+          automatic ? canAutoEvaluateOrganizationInitiative : canProposeOrganizationInitiative
+        );
+      })
   );
   app.post<{
     Params: { teamScope: string; ruleId: string };

@@ -871,6 +871,21 @@ export class ManagerWorkStore {
       { state_json: string } | undefined;
     if (!ruleRow) return false;
     const rule = JSON.parse(ruleRow.state_json) as StarsProactiveRule;
+    const automatic = rule.input.automatic_evaluation;
+    if (automatic) {
+      const policy = new PolicyStore(this.sqlite).getProfile(work.project_id);
+      if (initiative.automatic_policy_version !== automatic.expected_policy_version ||
+        automatic.project_id !== work.project_id || initiative.context !== automatic.context ||
+        Date.parse(automatic.expires_at) <= Date.now() ||
+        rule.recorded_count > automatic.max_runs ||
+        !stage.assignments.some((a) => a.node_id === node.id &&
+          Number(a.effective_autonomy_ceiling.slice(1)) >= 4) ||
+        policy?.version !== automatic.expected_policy_version ||
+        Number(policy.base_level.slice(1)) < 4 ||
+        !policy.grants.some((g) =>
+          g.capability_id === "agent.manage" && ["AUTONOMOUS", "FULL"].includes(g.mode)))
+        return false;
+    } else if (initiative.automatic_policy_version !== undefined) return false;
     return rule.organization_version === stage.organization_version &&
       rule.occurrence?.due_at === initiative.due_at &&
       stage.assignments.some((a) => a.node_id === node.id && a.assignment_id === rule.input.assignment_id);

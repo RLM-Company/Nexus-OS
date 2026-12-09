@@ -19,10 +19,13 @@ import {
   type OrganizationQualityGrant,
   type OrganizationQualityRevision,
   type StarsOrganization,
+  type StarsAutomaticEvaluation,
   type StarsProactiveRule
 } from "@cosmora/contracts";
 import {
   organizationAssignments,
+  canAutoEvaluateOrganizationInitiative,
+  nextDispatchAt,
   organizationDelegationCandidates,
   organizationCreationCandidates,
   organizationReassignmentCandidates,
@@ -546,16 +549,75 @@ export class WorkDagCoordinator {
     return this.manager.control(bound.id, owner, bound.version, "resume")!;
   }
 
+  automaticInitiativeAuthorized(grant: StarsAutomaticEvaluation, owner: string): boolean {
+    return grant.confirm === true && grant.acknowledge_cost === true &&
+      Date.parse(grant.expires_at) > Date.now() &&
+      this.works.dag.projectMode(grant.project_id, owner) === "active" &&
+      this.manager.organizationCoordinationPolicyVersion(grant.project_id, owner) === grant.expected_policy_version;
+  }
+
+  advanceScheduledInitiatives(orgStore: StarsOrgStore, now: string): number {
+    return orgStore.advanceAutomaticInitiatives(
+      now,
+      (rule, org, owner) => canAutoEvaluateOrganizationInitiative(org, rule.input.assignment_id) &&
+        this.automaticInitiativeAuthorized(rule.input.automatic_evaluation!, owner),
+      (rule, org, owner) => {
+        const grant = rule.input.automatic_evaluation!;
+        return this.evaluateOrganizationInitiative(grant.project_id, owner, rule, org,
+          grant.context, orgStore, true);
+      },
+      (rule, owner) => {
+        const receipt = rule.automatic_run!;
+        const grant = rule.input.automatic_evaluation!;
+        const work = this.works.get(receipt.work_id, owner);
+        const binding = work?.dag_binding;
+        const origin = binding?.organization_initiative;
+        const graph = this.works.dag.get(receipt.graph_id, owner);
+        if (!work || !graph || work.project_id !== grant.project_id ||
+          graph.organization_stage?.plan_id !== receipt.plan_id ||
+          binding?.graph_id !== graph.id || binding.node_id !== "evaluate" ||
+          origin?.rule_id !== rule.id || origin.rule_version !== rule.version ||
+          origin.due_at !== rule.occurrence?.due_at ||
+          origin.automatic_policy_version !== grant.expected_policy_version)
+          return "failed";
+        if (work.status === "queued" || work.status === "running") return "pending";
+        if (work.status !== "completed" || work.stage !== "done" || work.review?.verdict !== "PASS")
+          return "failed";
+        const published = this.works.runtime.artifacts(grant.project_id, owner, work.id).filter((a) => a.published);
+        if (published.length !== 1 || published[0]!.name !== "organization_initiative.json")
+          return "failed";
+        const file = this.works.runtime.verifiedArtifact(grant.project_id, owner, published[0]!.id);
+        if (!file || file.metadata.work_id !== work.id) return "failed";
+        try {
+          return this.works.validateOrganizationInitiative(work, {
+            files: [{ name: file.metadata.name, content: file.content }]
+          }) ? "completed" : "failed";
+        } catch {
+          return "failed";
+        }
+      },
+      (due, at) => nextDispatchAt("daily", due, at)
+    );
+  }
+
   evaluateOrganizationInitiative(
     project: string, owner: string, rule: StarsProactiveRule, org: StarsOrganization,
-    context: string, orgStore: StarsOrgStore
+    context: string, orgStore: StarsOrgStore, automatic = false
   ) {
     this.works.assertWritable(owner);
     if (!rule.occurrence || rule.status !== "pending_review" ||
       context.length > 8000 || this.manager.schedulingBlock(project, owner))
       throw new WorkDagConflict("ORGANIZATION_INITIATIVE_INVALID");
+    const grant = rule.input.automatic_evaluation;
+    if (Boolean(grant) !== automatic || (grant && (
+      grant.project_id !== project || grant.context !== context ||
+      !canAutoEvaluateOrganizationInitiative(org, rule.input.assignment_id) ||
+      !this.automaticInitiativeAuthorized(grant, owner)
+    ))) throw new WorkDagConflict("ORGANIZATION_INITIATIVE_AUTHORITY_REQUIRED");
     const origin = { rule_id: rule.id, rule_version: rule.version, due_at: rule.occurrence.due_at,
-      project_id: project, context };
+      project_id: project, context,
+      ...(grant ? { automatic_policy_version: grant.expected_policy_version } : {})
+    };
     const plan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
       client_request_id: "initiative-plan-" + createHash("sha256")
         .update(JSON.stringify([rule.id, rule.occurrence.due_at])).digest("hex"),
