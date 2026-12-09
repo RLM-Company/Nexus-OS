@@ -9,7 +9,8 @@ import {
   type WorkDagClone
 } from "@cosmora/contracts";
 function organizationNodeDefinition(node: WorkDag["nodes"][number]) {
-  const { status, blocked_reason, attempts, artifacts, result, organization_wait, ...definition } = node;
+  const { status, blocked_reason, attempts, artifacts, result, organization_wait, ...definition } =
+    node;
   void organization_wait;
   void status;
   void blocked_reason;
@@ -254,11 +255,13 @@ export class WorkDagStore {
           if (
             !changeOrganizationWait &&
             JSON.stringify(prior.organization_wait) !== JSON.stringify(node.organization_wait)
-          ) return true;
+          )
+            return true;
           if (
             prior.organization_wait?.status === "dispatched" &&
             JSON.stringify(prior.organization_wait) !== JSON.stringify(node.organization_wait)
-          ) return true;
+          )
+            return true;
           if (JSON.stringify(prior.attempts) === JSON.stringify(node.attempts)) return false;
           return (
             !admitOrganizationDispatch ||
@@ -278,8 +281,10 @@ export class WorkDagStore {
         throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
       for (const node of next.nodes) {
         if (node.attempts.length) continue;
-        if (node.organization_wait?.status === "waiting" &&
-          (next.mode !== "active" || next.archived_at)) {
+        if (
+          node.organization_wait?.status === "waiting" &&
+          (next.mode !== "active" || next.archived_at)
+        ) {
           node.organization_wait.status = next.mode === "cancelled" ? "cancelled" : "paused";
           node.organization_wait.reason = "PLAN_INACTIVE";
         }
