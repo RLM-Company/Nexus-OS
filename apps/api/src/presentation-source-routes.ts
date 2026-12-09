@@ -123,6 +123,7 @@ export function registerPresentationSourceRoutes(
           aspect_ratio: previous?.aspect_ratio ?? "16:9",
           quality: previous?.quality ?? "standard",
           numbering: previous?.numbering ?? false,
+          ...(unchanged && previous?.plan ? { plan: previous.plan } : {}),
           slides: deck.slides.map((slide) => {
             const prior = previous?.slides.find((item) => item.slide_id === slide.id);
             return {

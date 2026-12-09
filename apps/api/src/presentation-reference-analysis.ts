@@ -204,8 +204,9 @@ export function registerPresentationReferenceAnalysisRoutes(options: {
           model: result.model,
           analysis: result.analysis
         };
-        const { design_passport: _oldPassport, ...draft } = saved.manifest;
+        const { design_passport: _oldPassport, plan: _oldPlan, ...draft } = saved.manifest;
         void _oldPassport;
+        void _oldPlan;
         const revision = manifests.save(owner, id, version, saved.deck_version, {
           ...draft,
           reference_analysis: approved,

@@ -246,6 +246,7 @@ import { registerPresentationReferenceAnalysisRoutes } from "./presentation-refe
 import { registerPresentationDesignRoutes } from "./presentation-design-routes.js";
 import { registerPresentationDesignAiRoutes } from "./presentation-design-ai-routes.js";
 import { registerPresentationPlanRoutes } from "./presentation-plan-routes.js";
+import { registerPresentationRenderRoutes } from "./presentation-render-routes.js";
 import { registerNotificationRoutes } from "./notification-routes.js";
 import { registerAdaptiveUIRoutes, type AdaptiveUIStore } from "./adaptive-ui-routes.js";
 import { registerScheduledDispatchRoutes } from "./scheduled-dispatch-routes.js";
@@ -263,6 +264,7 @@ import type {
   PresentationStore,
   PresentationManifestStore,
   PresentationReferenceStore,
+  PresentationRenderStore,
   NotificationStore,
   OwnerSkillStore
 } from "@cosmora/db";
@@ -304,6 +306,7 @@ export interface AppDependencies {
   presentationStore?: PresentationStore;
   presentationManifestStore?: PresentationManifestStore;
   presentationReferenceStore?: PresentationReferenceStore;
+  presentationRenderStore?: PresentationRenderStore;
   notificationStore?: NotificationStore;
   ownerSkillStore?: OwnerSkillStore;
   researchBudget?: ResearchOwnerBudget;
@@ -1134,6 +1137,16 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       decks: dependencies.presentationStore,
       manifests: dependencies.presentationManifestStore,
       chats: dependencies.generalChatStore,
+      identityFor
+    });
+  if (dependencies.presentationStore && dependencies.presentationManifestStore && dependencies.presentationReferenceStore && dependencies.presentationRenderStore && dependencies.mediaService)
+    registerPresentationRenderRoutes({
+      app,
+      decks: dependencies.presentationStore,
+      manifests: dependencies.presentationManifestStore,
+      refs: dependencies.presentationReferenceStore,
+      renders: dependencies.presentationRenderStore,
+      media: dependencies.mediaService,
       identityFor
     });
   if (dependencies.presentationStore && dependencies.managerWorkStore && dependencies.projectStore)
