@@ -441,6 +441,7 @@ export class WorkDagCoordinator {
       binding.graph_id !== graph.id || binding.node_id !== nodeId ||
       binding.attempt !== 1 || node.attempts[0]?.work_id !== prior.id ||
       prior.project_id !== project || prior.status !== "failed" || prior.inflight_run_id ||
+      this.manager.hasActiveExecution(prior.id) ||
       !["CRITIC_REJECTED", "INVALID_MODEL_OUTPUT", "INVALID_ARTIFACT_CONTENT"].includes(prior.error_code ?? "") ||
       node.depends_on.length || node.organization_wait || binding.organization_management ||
       binding.organization_communication?.inbox_sequences.length ||
