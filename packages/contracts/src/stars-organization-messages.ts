@@ -44,12 +44,26 @@ export type OrganizationMessage = {
   team_scope: string;
   organization_version: number;
   client_request_id: string;
-  author: { kind: "owner"; actor_id: string };
+  author:
+    | { kind: "owner"; actor_id: string }
+    | {
+        kind: "agent";
+        assignment_id: string;
+        participant_id: string;
+        work_id: string;
+        graph_id: string;
+        node_id: string;
+      };
   target: OrganizationMessageTarget;
   recipients: OrganizationMessageRecipient[];
   text: string;
   created_at: string;
   delivery_status: "recorded";
   execution_enabled: false;
+};
+/** Owner-selected inbox and direct outbound audience for one Work dispatch. */
+export type OrganizationCommunicationGrant = {
+  recipient_assignment_ids: string[];
+  inbox_sequences: number[];
 };
 export type OrganizationMessagePage = { items: OrganizationMessage[]; next_cursor: number | null };
