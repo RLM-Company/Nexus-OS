@@ -1,6 +1,11 @@
 /* eslint-disable @typescript-eslint/require-await -- PrivacyAdapter is asynchronous; fenced SQLite operations finish synchronously and errors must remain promise rejections. */
 import { Readable } from "node:stream";
-import { PresentationError, PresentationRenderStore, type PresentationRender } from "@cosmora/db";
+import {
+  PresentationError,
+  PresentationReferenceStore,
+  PresentationRenderStore,
+  type PresentationRender
+} from "@cosmora/db";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   BinaryStream,
@@ -9,7 +14,7 @@ import type {
   PrivacySection
 } from "./account-settings/privacy/coordinator.js";
 
-const original = (render: PresentationRender): OriginalBinary => ({
+const original = (render: Pick<PresentationRender, "id" | "mime" | "size_bytes" | "sha256">): OriginalBinary => ({
   id: render.id,
   filename: `${render.id}.${render.mime === "image/png" ? "png" : "jpg"}`,
   content_type: render.mime,
@@ -48,9 +53,12 @@ export class PresentationPrivacyAdapter implements PrivacyAdapter {
     const store = new PresentationRenderStore(this.sql);
     const renders = store.listOwner(ownerId);
     for (const render of renders) store.read(ownerId, render.id);
+    const referenceStore = new PresentationReferenceStore(this.sql);
+    const references = referenceStore.listOwner(ownerId);
+    for (const reference of references) referenceStore.read(ownerId, reference.id);
     return {
-      records: { decks, versions, work_sources, renders, manifests },
-      originals: renders.map(original),
+      records: { decks, versions, work_sources, renders, manifests, references },
+      originals: [...renders.map(original), ...references.map(original)],
       complete: true
     };
   }
@@ -58,6 +66,12 @@ export class PresentationPrivacyAdapter implements PrivacyAdapter {
     try {
       const { render, bytes } = new PresentationRenderStore(this.sql).read(ownerId, id);
       return { original: original(render), stream: Readable.from([bytes]) };
+    } catch (error) {
+      if (!(error instanceof PresentationError) || error.code !== "NOT_FOUND") throw error;
+    }
+    try {
+      const { reference, bytes } = new PresentationReferenceStore(this.sql).read(ownerId, id);
+      return { original: original(reference), stream: Readable.from([bytes]) };
     } catch (error) {
       if (error instanceof PresentationError && error.code === "NOT_FOUND") return null;
       throw error;
@@ -79,6 +93,9 @@ export class PresentationPrivacyAdapter implements PrivacyAdapter {
     const manifests = this.sql
       .prepare("SELECT COUNT(*) AS n FROM presentation_manifests WHERE owner_id=?")
       .get(ownerId)!;
+    const references = this.sql
+      .prepare("SELECT COUNT(*) AS n FROM presentation_references WHERE owner_id=?")
+      .get(ownerId)!;
     const sources = this.sql
       .prepare("DELETE FROM presentation_work_imports WHERE owner_id=?")
       .run(ownerId);
@@ -89,7 +106,8 @@ export class PresentationPrivacyAdapter implements PrivacyAdapter {
         Number(versions.n) +
         Number(sources.changes) +
         Number(renders.n) +
-        Number(manifests.n)
+        Number(manifests.n) +
+        Number(references.n)
     };
   }
 }
