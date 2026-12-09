@@ -23,6 +23,8 @@ import {
   type OrganizationQualityRevision,
   type OrganizationTaskPlan,
   type OrganizationTaskPlanInput,
+  type OrganizationInitiativeReport,
+  type StarsProactiveRule,
   type WorkDag,
   type StarsOrganization
 } from "@cosmora/contracts";
@@ -835,10 +837,9 @@ export class ManagerWorkStore {
       )
         return false;
     }
-    return Boolean(
-      this.sqlite
+    const planRow = this.sqlite
         .prepare(
-          `SELECT 1 FROM stars_organization_task_plans p
+          `SELECT p.state_json FROM stars_organization_task_plans p
            WHERE p.owner_id=? AND p.team_scope=? AND p.id=? AND p.version=?
            AND p.organization_version=?
            AND (SELECT MAX(s.version) FROM stars_org_snapshots s
@@ -851,8 +852,28 @@ export class ManagerWorkStore {
           stage.plan_version,
           stage.organization_version,
           stage.organization_version
-        )
-    );
+        ) as { state_json: string } | undefined;
+    if (!planRow) return false;
+    const plan = JSON.parse(planRow.state_json) as OrganizationTaskPlan;
+    const initiative = plan.initiative_origin;
+    if (JSON.stringify(initiative) !== JSON.stringify(binding.organization_initiative)) return false;
+    if (!initiative) return true;
+    if (initiative.project_id !== work.project_id || binding.attempt !== 1 ||
+      binding.organization_parallel || binding.organization_reassignment ||
+      binding.organization_quality || binding.organization_quality_revision ||
+      binding.organization_management || binding.organization_task_creation ||
+      binding.organization_delegated_by ||
+      binding.organization_communication?.inbox_sequences.length ||
+      binding.organization_communication?.recipient_assignment_ids.length) return false;
+    const ruleRow = this.sqlite.prepare(
+      "SELECT state_json FROM stars_proactive_rules WHERE owner_id=? AND team_scope=? AND id=? AND version=? AND status='pending_review'"
+    ).get(work.owner_id, stage.team_scope, initiative.rule_id, initiative.rule_version) as
+      { state_json: string } | undefined;
+    if (!ruleRow) return false;
+    const rule = JSON.parse(ruleRow.state_json) as StarsProactiveRule;
+    return rule.organization_version === stage.organization_version &&
+      rule.occurrence?.due_at === initiative.due_at &&
+      stage.assignments.some((a) => a.node_id === node.id && a.assignment_id === rule.input.assignment_id);
   }
 
   starsInputsAllowed(
@@ -1355,6 +1376,30 @@ export class ManagerWorkStore {
     return evidence;
   }
 
+  validateOrganizationInitiative(work: ManagerWork, files: ManagerWorkFiles): OrganizationInitiativeReport | null {
+    if (!work.dag_binding?.organization_dispatch) return null;
+    const grant = work.dag_binding.organization_initiative;
+    const file = files.files.find((f) => f.name.toLowerCase() === "organization_initiative.json");
+    const invalid = (): never => { throw new ManagerWorkConflict("ORGANIZATION_INITIATIVE_REPORT_INVALID"); };
+    if (!grant) {
+      if (file) return invalid();
+      return null;
+    }
+    if (!file || file.name !== "organization_initiative.json" || files.files.length !== 1) return invalid();
+    let value: unknown;
+    try { value = JSON.parse(file.content); } catch { return invalid(); }
+    if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
+    const { decision, summary, proposed_tasks } = value as Record<string, unknown>;
+    if (Object.keys(value).length !== 3 ||
+      (decision !== "NO_ACTION" && decision !== "PROPOSE" && decision !== "INSUFFICIENT_CONTEXT") ||
+      typeof summary !== "string" || !summary.trim() || summary.length > 2000 ||
+      !Array.isArray(proposed_tasks) || proposed_tasks.length > 4 ||
+      (decision === "PROPOSE" ? proposed_tasks.length === 0 : proposed_tasks.length !== 0) ||
+      proposed_tasks.some((t: unknown) => typeof t !== "string" || !t.trim() || t.length > 1000))
+      return invalid();
+    return { decision, summary, proposed_tasks: proposed_tasks as string[] };
+  }
+
   validateOrganizationTaskCreation(
     work: ManagerWork,
     files: ManagerWorkFiles
@@ -1716,6 +1761,9 @@ export class ManagerWorkStore {
       const quality = this.validateOrganizationQuality(state, files);
       if (quality && state.review?.verdict !== "PASS")
         throw new ManagerWorkConflict("ORGANIZATION_QUALITY_REVIEW_REQUIRED");
+      const initiative = this.validateOrganizationInitiative(state, files);
+      if (initiative && state.review?.verdict !== "PASS")
+        throw new ManagerWorkConflict("ORGANIZATION_INITIATIVE_REVIEW_REQUIRED");
       const created = this.validateOrganizationTaskCreation(state, files);
       if (created && state.review?.verdict !== "PASS")
         throw new ManagerWorkConflict("ORGANIZATION_TASK_CREATION_REVIEW_REQUIRED");
