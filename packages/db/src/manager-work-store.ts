@@ -861,6 +861,29 @@ export class ManagerWorkStore {
         ) as { state_json: string } | undefined;
     if (!planRow) return false;
     const plan = JSON.parse(planRow.state_json) as OrganizationTaskPlan;
+    const cycleRuleId = plan.manager_origin?.cycle_rule_id;
+    if (cycleRuleId) {
+      const row = this.sqlite.prepare(
+        "SELECT state_json FROM stars_proactive_rules WHERE owner_id=? AND team_scope=? AND id=? AND status='completed'"
+      ).get(work.owner_id, stage.team_scope, cycleRuleId) as { state_json: string } | undefined;
+      if (!row) return false;
+      const rule = JSON.parse(row.state_json) as StarsProactiveRule;
+      const grant = rule.input.automatic_evaluation;
+      const cycle = grant?.autonomous_cycle;
+      const receipt = rule.action_history?.at(-1);
+      const policy = new PolicyStore(this.sqlite).getProfile(work.project_id);
+      if (!grant || !cycle?.execute_tasks || rule.autonomous_cycle?.phase !== "executing" ||
+        rule.organization_version !== stage.organization_version || grant.project_id !== work.project_id ||
+        Date.parse(grant.expires_at) <= Date.now() ||
+        policy?.version !== grant.expected_policy_version || Number(policy.base_level.slice(1)) < 4 ||
+        !policy.grants.some((g) => g.capability_id === "agent.manage" && ["AUTONOMOUS","FULL"].includes(g.mode)) ||
+        !receipt?.automatic_cycle || receipt.task_plan?.plan_id !== plan.id ||
+        receipt.task_plan?.graph_id !== graph.id || receipt.request.work_id !== plan.manager_origin?.work_id ||
+        receipt.request.artifact_sha256 !== plan.manager_origin?.artifact_sha256 ||
+        !binding.organization_parallel || binding.organization_parallel.policy_version !== grant.expected_policy_version ||
+        !stage.assignments.some((a) => a.node_id === node.id && cycle.candidate_assignment_ids.includes(a.assignment_id)))
+        return false;
+    }
     const meetingTurn = plan.meeting_turn_origin;
     if (JSON.stringify(meetingTurn) !== JSON.stringify(binding.organization_meeting_turn)) return false;
     if (meetingTurn) {
@@ -932,6 +955,23 @@ export class ManagerWorkStore {
         { state_json: string } | undefined;
       if (!row) return false;
       const rule = JSON.parse(row.state_json) as StarsProactiveRule;
+      const auto = rule.input.automatic_evaluation;
+      const cycle = auto?.autonomous_cycle;
+      const review = initiative.manager_review;
+      if (cycle) {
+        const policy = new PolicyStore(this.sqlite).getProfile(work.project_id);
+        if (!auto || rule.status !== "completed" ||
+          !["awaiting_manager","reviewing"].includes(rule.autonomous_cycle?.phase ?? "") ||
+          (rule.autonomous_cycle?.review && rule.autonomous_cycle.review.work_id !== work.id) ||
+          review.automatic_policy_version !== auto.expected_policy_version ||
+          review.manager_assignment_id !== cycle.manager_assignment_id || review.max_tasks !== cycle.max_tasks ||
+          review.candidate_assignment_ids.some((id) => !cycle.candidate_assignment_ids.includes(id)) ||
+          Date.parse(auto.expires_at) <= Date.now() || policy?.version !== auto.expected_policy_version ||
+          Number(policy.base_level.slice(1)) < 4 ||
+          !policy.grants.some((g) => g.capability_id === "agent.manage" && ["AUTONOMOUS","FULL"].includes(g.mode)) ||
+          !stage.assignments.some((a) => a.node_id === node.id && Number(a.effective_autonomy_ceiling.slice(1)) >= 4))
+          return false;
+      } else if (review.automatic_policy_version !== undefined || review.max_tasks !== undefined) return false;
       try {
         const source = this.organizationInitiativeActionSource(work.project_id, work.owner_id, stage.team_scope,
           stage.organization_version, rule, initiative.manager_review.source_work_id,
@@ -1654,6 +1694,7 @@ export class ManagerWorkStore {
     if ((decision !== "ACCEPT" && decision !== "REJECT") || typeof rationale !== "string" ||
       !rationale.trim() || rationale.length > 2000 || !Array.isArray(selections) ||
       selections.length > grant.report.proposed_tasks.length ||
+      selections.length > (grant.max_tasks ?? 4) ||
       (decision === "ACCEPT" ? selections.length === 0 : selections.length !== 0)) return invalid();
     const checked: OrganizationInitiativeActionReport["selections"] = [];
     for (const raw of selections as unknown[]) {

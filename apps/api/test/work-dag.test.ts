@@ -2496,6 +2496,97 @@ it.each(["accept", "reject", "foreign assignment", "forged index", "cancel", "au
   }
 );
 
+it.each(["stage", "execute", "reject", "no action", "cancel", "revoke"] as const)(
+  "runs one bounded autonomous organization cycle: %s", async (scenario) => {
+    let phase = "evaluate";
+    const f = await fixture({ output: (request) => {
+      if (request.task_type !== "manager_work_draft") return undefined;
+      if (phase === "evaluate") return { files: [{ name: "organization_initiative.json", content: JSON.stringify({
+        decision: scenario === "no action" ? "NO_ACTION" : "PROPOSE", summary: "Backlog status",
+        proposed_tasks: scenario === "no action" ? [] : ["Review backlog"]
+      }) }] };
+      if (phase === "review") return { files: [{ name: "organization_initiative_action.json", content: JSON.stringify({
+        decision: scenario === "reject" ? "REJECT" : "ACCEPT", rationale: "Reviewed evidence",
+        selections: scenario === "reject" ? [] : [{ proposal_index: 0, assignment_id: "a" }]
+      }) }] };
+      return undefined;
+    }});
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const org = orgStore.createOrganization(owner, owner, "autonomous-cycle", {
+      name: "Cycle", autonomy: "A4",
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
+      participants: [{ id: "m", name: "Manager", kind: "agent", autonomy: "A4" },
+        { id: "a", name: "Analyst", kind: "agent", autonomy: "A4" }],
+      assignments: [{ id: "m", participant_id: "m", department_id: "d", manager_assignment_id: null,
+        role: "chief", title: "Manager", autonomy: "A4" },
+        { id: "a", participant_id: "a", department_id: "d", manager_assignment_id: "m",
+          role: "executor", title: "Analyst", autonomy: "A4" }]
+    });
+    const policy = f.policy.getProfile(f.project.id)!;
+    f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A4", overrides: [], expectedVersion: policy.version });
+    const due = new Date(Date.now() + 3600000).toISOString();
+    const grant = { project_id: f.project.id, context: "Backlog",
+      expected_policy_version: f.policy.getProfile(f.project.id)!.version,
+      expires_at: new Date(Date.parse(due) + 3600000).toISOString(), max_runs: 1,
+      confirm: true as const, acknowledge_cost: true as const,
+      autonomous_cycle: { manager_assignment_id: "m", candidate_assignment_ids: ["a"],
+        max_tasks: 1, execute_tasks: scenario === "execute", confirm: true as const } };
+    const input = { client_request_id: "cycle", expected_organization_version: org.version,
+      assignment_id: "a", title: "Cycle", goal: "Review backlog", due_at: due, mode: "once" as const, automatic_evaluation: grant };
+    expect(f.dag.autonomousCycleEligible(input, org)).toBe(true);
+    expect(f.dag.autonomousCycleEligible({ ...input, automatic_evaluation: { ...grant,
+      autonomous_cycle: { ...grant.autonomous_cycle, candidate_assignment_ids: ["m"] } } }, org)).toBe(false);
+    const rule = orgStore.createProactiveRule(org.team_scope, owner, owner, input, canAutoEvaluateOrganizationInitiative);
+    const current = () => orgStore.listProactiveRules(org.team_scope, owner).items[0]!;
+    orgStore.collectProactiveRules(due, canProposeOrganizationInitiative);
+    f.dag.advanceScheduledInitiatives(orgStore, due);
+    await f.coordinator.execute(current().automatic_run!.work_id, owner);
+    f.dag.advanceScheduledInitiatives(orgStore, due);
+    expect(current().autonomous_cycle?.phase).toBe("awaiting_manager");
+    const tick = () => { f.dag.advanceAutonomousCycles(orgStore, due); return current(); };
+    if (scenario === "no action") {
+      expect(tick().autonomous_cycle?.phase).toBe("completed");
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      return;
+    }
+    phase = "review";
+    const reviewing = tick();
+    expect(reviewing.autonomous_cycle?.phase).toBe("reviewing");
+    const reviewId = reviewing.autonomous_cycle!.review!.work_id;
+    expect(tick().autonomous_cycle?.review?.work_id).toBe(reviewId);
+    if (scenario === "cancel") orgStore.reviewProactiveRule(org.team_scope, owner, rule.id,
+      { expected_version: reviewing.version, action: "cancel" }, canProposeOrganizationInitiative, () => null);
+    if (scenario === "revoke") f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A2",
+      overrides: [], expectedVersion: grant.expected_policy_version });
+    await f.coordinator.execute(reviewId, owner);
+    const after = tick();
+    if (scenario === "cancel" || scenario === "revoke") {
+      expect(after.autonomous_cycle?.phase).toBe("stopped");
+      expect(after.action_history).toBeUndefined();
+      expect(f.calls).toHaveLength(3);
+      return;
+    }
+    expect(after.action_history?.[0]?.accepted_by).toBe("system:organization-cycle");
+    expect(Boolean(after.action_history?.[0]?.task_plan)).toBe(scenario !== "reject");
+    if (scenario === "execute") {
+      expect(after.autonomous_cycle?.phase).toBe("executing");
+      const graphId = after.action_history![0]!.task_plan!.graph_id;
+      phase = "execute";
+      f.dag.advance();
+      const child = f.dag.get(graphId, owner)!.nodes[0]!.attempts[0]!;
+      await f.coordinator.execute(child.work_id, owner);
+      f.dag.advance();
+      expect(tick().autonomous_cycle?.phase).toBe("completed");
+      expect(f.calls).toHaveLength(9);
+    } else {
+      expect(after.autonomous_cycle?.phase).toBe("completed");
+      expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+      expect(f.calls).toHaveLength(6);
+    }
+    expect(tick().action_history).toHaveLength(1);
+  }
+);
+
 it.each(["discussion", "forged author", "critic fail", "stale protocol"] as const)(
   "records only reviewed, scoped agent meeting turns: %s",
   async (scenario) => {

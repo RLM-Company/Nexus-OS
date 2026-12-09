@@ -1375,6 +1375,20 @@ export class StarsOrgStore {
             s.artifact_names.some((n) => typeof n !== "string" || !n.trim() || n.length > 160 ||
               n.toLowerCase().startsWith("organization_") || n.includes("/") || n.includes("\\")))
         )) ||
+        (automatic.autonomous_cycle !== undefined && (
+          input.mode !== "once" || automatic.max_runs !== 1 ||
+          automatic.autonomous_cycle.confirm !== true ||
+          typeof automatic.autonomous_cycle.execute_tasks !== "boolean" ||
+          !/^[A-Za-z0-9_-]{1,80}$/.test(automatic.autonomous_cycle.manager_assignment_id) ||
+          !Array.isArray(automatic.autonomous_cycle.candidate_assignment_ids) ||
+          automatic.autonomous_cycle.candidate_assignment_ids.length < 1 ||
+          automatic.autonomous_cycle.candidate_assignment_ids.length > 4 ||
+          new Set(automatic.autonomous_cycle.candidate_assignment_ids).size !== automatic.autonomous_cycle.candidate_assignment_ids.length ||
+          automatic.autonomous_cycle.candidate_assignment_ids.some((id) => !/^[A-Za-z0-9_-]{1,80}$/.test(id)) ||
+          !Number.isInteger(automatic.autonomous_cycle.max_tasks) ||
+          automatic.autonomous_cycle.max_tasks < 1 || automatic.autonomous_cycle.max_tasks > 4 ||
+          Date.parse(automatic.expires_at) > date + 3600000
+        )) ||
         !Number.isSafeInteger(automatic.expected_policy_version) ||
         automatic.expected_policy_version < 1 ||
         !Number.isInteger(automatic.max_runs) || automatic.max_runs < 1 ||
@@ -1535,7 +1549,8 @@ export class StarsOrgStore {
           this.#saveProactive(row.owner_id, rule, {
             ...rule, version: rule.version + 1,
             status: continues ? "scheduled" : "completed",
-            due_at: continues ? next! : rule.due_at
+            due_at: continues ? next! : rule.due_at,
+            ...(grant.autonomous_cycle ? { autonomous_cycle: { phase: "awaiting_manager" as const } } : {})
           });
           advanced++;
           return;
@@ -1552,6 +1567,49 @@ export class StarsOrgStore {
         } catch {
           block("ADMISSION_FAILED");
         }
+      });
+    }
+    return advanced;
+  }
+
+  /** One finite cycle, using the existing evaluation receipt and Work DAG.
+   * Each transition, including admission and plan arming, commits atomically. */
+  advanceAutonomousOrganizationCycles(
+    now: string,
+    authorized: (rule: StarsProactiveRule, org: StarsOrganization, owner: string) => boolean,
+    step: (rule: StarsProactiveRule, org: StarsOrganization, owner: string) => StarsProactiveRule | null
+  ): number {
+    const rows = this.sqlite.prepare(
+      `SELECT id,owner_id,team_scope FROM stars_proactive_rules r
+       WHERE status='completed' AND json_extract(state_json,'$.autonomous_cycle.phase') IN ('awaiting_manager','reviewing','executing')
+       AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle f WHERE f.owner_id=r.owner_id AND f.state<>'active')
+       AND NOT EXISTS(SELECT 1 FROM work_owner_fences f WHERE f.owner_id=r.owner_id AND f.fenced=1)
+       ORDER BY due_at,id LIMIT 50`
+    ).all() as Array<{ id: string; owner_id: string; team_scope: string }>;
+    let advanced = 0;
+    for (const row of rows) {
+      this.#organizationTransaction(row.owner_id, () => {
+        const rule = this.#proactiveRow(row.owner_id, row.team_scope, row.id);
+        const cycle = rule.autonomous_cycle;
+        const grant = rule.input.automatic_evaluation;
+        if (!cycle || !grant?.autonomous_cycle || rule.status !== "completed" ||
+          !["awaiting_manager", "reviewing", "executing"].includes(cycle.phase)) return;
+        const org = this.organization(row.team_scope, row.owner_id);
+        const stop = (reason: string) => {
+          this.#saveProactive(row.owner_id, rule, { ...rule, version: rule.version + 1,
+            autonomous_cycle: { ...cycle, phase: "stopped", reason } });
+          advanced++;
+        };
+        if (!org || org.version !== rule.organization_version || Date.parse(grant.expires_at) <= Date.parse(now) ||
+          !authorized(rule, org, row.owner_id)) { stop("AUTHORITY_CHANGED"); return; }
+        try {
+          automationTransaction(this.sqlite, () => {
+            const next = step(rule, org, row.owner_id);
+            if (!next) return;
+            this.#saveProactive(row.owner_id, rule, next);
+            advanced++;
+          });
+        } catch { stop("CYCLE_FAILED"); }
       });
     }
     return advanced;
@@ -1592,7 +1650,8 @@ export class StarsOrgStore {
   }
 
   #checkInitiativeActionOccurrence(rule: StarsProactiveRule): void {
-    if (!rule.occurrence || (rule.action_history?.length ?? 0) >= 32 ||
+    if (rule.input.automatic_evaluation?.autonomous_cycle ||
+      !rule.occurrence || (rule.action_history?.length ?? 0) >= 32 ||
       rule.action_history?.some((entry) => entry.due_at === rule.occurrence?.due_at) ||
       (rule.input.automatic_evaluation
         ? !["scheduled", "completed"].includes(rule.status) || !rule.automatic_run
@@ -1652,7 +1711,8 @@ export class StarsOrgStore {
         throw new StarsOrganizationStoreError("STALE_VERSION");
       if (
         rule.status === "cancelled" ||
-        rule.status === "completed" ||
+        (rule.status === "completed" && !(input.action === "cancel" && rule.autonomous_cycle &&
+          ["awaiting_manager","reviewing","executing"].includes(rule.autonomous_cycle.phase))) ||
         (input.action === "dismiss" &&
           (rule.status !== "pending_review" || Boolean(rule.input.automatic_evaluation)))
       )
@@ -1672,7 +1732,10 @@ export class StarsOrgStore {
           }
         }
       }
-      const next: StarsProactiveRule = { ...rule, version: rule.version + 1, status, due_at: due };
+      const next: StarsProactiveRule = { ...rule, version: rule.version + 1, status, due_at: due,
+        ...(input.action === "cancel" && rule.autonomous_cycle ? {
+          autonomous_cycle: { ...rule.autonomous_cycle, phase: "stopped", reason: "OWNER_STOPPED" }
+        } : {}) };
       this.#saveProactive(owner, rule, next);
       return next;
     });
