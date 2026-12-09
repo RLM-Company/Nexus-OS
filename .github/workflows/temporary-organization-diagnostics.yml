@@ -1,4 +1,4 @@
-name: Temporary agent studio diagnostics
+name: Temporary organization canvas diagnostics
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.head_ref == 'feature/kosmora-agent-studio-v2'
+    if: github.head_ref == 'feature/kosmora-organization-canvas'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -24,7 +24,7 @@ jobs:
       - name: Pinned formatter output
         run: |
           set -euo pipefail
-          for f in packages/contracts/src/{index,stars-organization}.ts packages/core/src/{index,stars-organization}.ts packages/core/test/stars-organization.test.ts packages/db/src/stars-org-store.ts apps/api/src/{stars-organization-routes,stars-mission-routes}.ts apps/api/test/stars-organization-api.test.ts docs/product/KOSMORA_ORGANIZATION_ENGINE_2026-12-09_RU.md docs/product/KOSMORA_AGENT_STUDIO_V2_2026-12-09_RU.md; do
+          for f in packages/contracts/src/{index,stars-organization}.ts packages/core/src/{index,stars-organization}.ts packages/core/test/stars-organization.test.ts packages/db/src/stars-org-store.ts apps/api/src/{stars-organization-routes,stars-mission-routes}.ts apps/api/test/stars-organization-api.test.ts docs/product/KOSMORA_ORGANIZATION_ENGINE_2026-12-09_RU.md docs/product/KOSMORA_AGENT_STUDIO_V2_2026-12-09_RU.md docs/product/KOSMORA_ORGANIZATION_CANVAS_2026-12-09_RU.md apps/web/src/app/stars/page.tsx apps/web/src/app/stars/organizations/* apps/web/e2e/organization-canvas.spec.ts; do
             pnpm exec prettier --write "$f"
             if ! git diff --quiet -- "$f"; then
               printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
@@ -37,6 +37,9 @@ jobs:
       - name: Targeted API tests
         if: always()
         run: pnpm --filter @cosmora/api exec vitest run test/stars-organization-api.test.ts test/stars-org-api.test.ts
+      - name: Targeted canvas tests
+        if: always()
+        run: pnpm --filter @cosmora/web exec vitest run src/app/stars/organizations/organization-layout.test.ts
       - name: Typecheck
         if: always()
         run: pnpm typecheck
