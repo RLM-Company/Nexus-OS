@@ -971,10 +971,7 @@ export class ContextMemoryStore {
       const entry = this.decode(row, sourceCache);
       if (
         !this.allowed(entry, settings, grants) ||
-        (entry.source &&
-          excluded.has(entry.source.message_id) &&
-          !entry.pinned &&
-          entry.kind !== "constraint")
+        (entry.source && excluded.has(entry.source.message_id))
       )
         continue;
       candidates.push({
@@ -1166,10 +1163,7 @@ export class ContextMemoryStore {
       const entry = this.decode(row);
       if (
         !this.allowed(entry, settings, grants) ||
-        (entry.source &&
-          excluded.has(entry.source.message_id) &&
-          !entry.pinned &&
-          entry.kind !== "constraint")
+        (entry.source && excluded.has(entry.source.message_id))
       )
         continue;
       if (memorySources.length >= 48) {
