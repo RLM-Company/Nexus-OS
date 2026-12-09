@@ -272,3 +272,20 @@ agent autonomous execution/back-publication, large archive streaming and
 garbage collection are known limitations; do not describe them as closed.
 Temporary diagnostics must be removed before promotion. No main merge or
 deployment is authorized by this document.
+
+## Live model smoke (operator-controlled)
+
+Run `node scripts/presentation-v2-live-acceptance.mjs --confirm-live-paid-presentations`
+only on an isolated, authenticated test instance of the acceptance branch. Set
+`KOSMORA_PRESENTATION_LIVE_CONFIRM=RUN_SIX_BOUNDED_REQUESTS`, `COSMORA_API_ORIGIN`
+(loopback only), `COSMORA_OWNER_SESSION_TOKEN` through the local secure session,
+and `COSMORA_ACCEPTANCE_DIR` to a new absolute private directory. Do not paste
+credentials into chat or logs. The script dispatches at most six planned requests,
+requires a real no-mock single-attempt runtime, verifies model/job receipts and
+image hashes, and stops without retries on failure. The synthetic two-slide deck,
+model proposals, images and critic reports remain for inspection. It does not
+claim human review, approve candidates, or publish a PPTX automatically. Open the
+created project in the browser, review both candidates and the critic results,
+then explicitly approve/export and verify in PowerPoint. A fresh test instance
+and actual provider spend are operator responsibilities. This is a new harness,
+not evidence of an executed live model run.
