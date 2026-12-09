@@ -116,10 +116,18 @@ export function registerMediaRoutes(
   });
 
   app.get("/api/v1/media/image-studio/capabilities", () => service.imageStudioCapability());
-  app.get<{ Params: Id }>("/api/v1/media/image-studio/handoff/:id", { schema: { params } }, (request, reply) => {
-    try { return studioAssetHandoff(service, identityFor(request).owner_id, request.params.id).descriptor; }
-    catch (error) { return mapMediaRouteError(reply, error, "MEDIA_FAILURE"); }
-  });
+  app.get<{ Params: Id }>(
+    "/api/v1/media/image-studio/handoff/:id",
+    { schema: { params } },
+    (request, reply) => {
+      try {
+        return studioAssetHandoff(service, identityFor(request).owner_id, request.params.id)
+          .descriptor;
+      } catch (error) {
+        return mapMediaRouteError(reply, error, "MEDIA_FAILURE");
+      }
+    }
+  );
 
   app.get("/api/v1/media/capabilities", () => ({
     capabilities: {

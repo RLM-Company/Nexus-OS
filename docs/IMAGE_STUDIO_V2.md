@@ -107,7 +107,6 @@ Create, edit, character/style library and gallery navigation; editor and profile
 
 Presentations can explicitly copy a verified owned PNG/JPEG Studio result of at most 1 MB into the presentation reference library, preserving bytes and checking SHA-256. Completed PASS-reviewed published Koswork text/Markdown artifacts can be opened from STARS as a previewable prompt draft with exact work, project, version and digest checks. No implicit model dispatch, agent spending authority or automatic publication.
 
-
 ## I15 — bounded spend and execution
 
 Batch consent is tied to exact current mode, prompts, options, references, mask and profile version. Changing any input invalidates prior consent. History and individual receipts are validated before dispatch or adoption; missing or ambiguous receipts stop further waves without a paid replay. Progress distinguishes accepted, completed and unsent items. Default concurrency remains one; raising it requires explicit server configuration and capacity/budget validation. This is not a measured cost reduction or a distributed durable scheduler.

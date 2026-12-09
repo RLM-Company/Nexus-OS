@@ -85,7 +85,9 @@ test("image variants require approval of exact current inputs and use distinct r
   expect(jobs).toHaveLength(0);
   await consent.check();
   await start.click();
-  await expect(page.getByText(/Принято сервером: 2\/2 · готово: 2 · неотправлено: 0/)).toBeVisible();
+  await expect(
+    page.getByText(/Принято сервером: 2\/2 · готово: 2 · неотправлено: 0/)
+  ).toBeVisible();
   expect(jobs).toHaveLength(2);
   expect(new Set(jobs.map((job) => job.client_request_id)).size).toBe(2);
 });

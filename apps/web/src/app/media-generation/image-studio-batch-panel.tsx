@@ -55,7 +55,18 @@ export function ImageStudioBatchPanel({
   const [lines, setLines] = useState("");
   const [slots, setSlots] = useState<Slot[]>([]);
   const [approved, setApproved] = useState<string | null>(null);
-  const consentKey = JSON.stringify({ mode, count, lines, prompt, options, references, sourceId, maskBase64, maskSourceHash, profile: profile && { id: profile.id, version: profile.version } });
+  const consentKey = JSON.stringify({
+    mode,
+    count,
+    lines,
+    prompt,
+    options,
+    references,
+    sourceId,
+    maskBase64,
+    maskSourceHash,
+    profile: profile && { id: profile.id, version: profile.version }
+  });
   const consent = approved === consentKey;
   const setConsent = (value: boolean) => setApproved(value ? consentKey : null);
   const [busy, setBusy] = useState(false);
@@ -345,35 +356,41 @@ export function ImageStudioBatchPanel({
       )}
       {error && <p role="alert">{error}</p>}
       <div aria-live="polite">
-        {slots.length > 0 && <p>Принято сервером: {slots.filter(slot => slot.job).length}/{slots.length} · готово: {slots.filter(slot => slot.status === "done").length} · неотправлено: {slots.filter(slot => slot.status === "waiting" || slot.status === "stopped").length}</p>}
+        {slots.length > 0 && (
+          <p>
+            Принято сервером: {slots.filter((slot) => slot.job).length}/{slots.length} · готово:{" "}
+            {slots.filter((slot) => slot.status === "done").length} · неотправлено:{" "}
+            {slots.filter((slot) => slot.status === "waiting" || slot.status === "stopped").length}
+          </p>
+        )}
         <div className={styles.batchGrid}>
-        {slots.map((slot, index) => (
-          <section key={slot.requestId}>
-            <p>
-              Изображение {index + 1} · {slot.status}
-            </p>
-            {slot.error && <p>{slot.error}</p>}
-            {slot.job?.status === "done" && (
-              <>
-                <img
-                  src={mediaAssetUrl(slot.job.id)}
-                  alt={`Вариант ${index + 1}`}
-                  loading="lazy"
-                  style={{ maxWidth: "100%" }}
-                />
-                <a href={mediaAssetUrl(slot.job.id) + "?download=1"}>Скачать</a>
-                <button type="button" disabled={busy} onClick={() => onUseResult(slot.job!)}>
-                  Использовать результат
+          {slots.map((slot, index) => (
+            <section key={slot.requestId}>
+              <p>
+                Изображение {index + 1} · {slot.status}
+              </p>
+              {slot.error && <p>{slot.error}</p>}
+              {slot.job?.status === "done" && (
+                <>
+                  <img
+                    src={mediaAssetUrl(slot.job.id)}
+                    alt={`Вариант ${index + 1}`}
+                    loading="lazy"
+                    style={{ maxWidth: "100%" }}
+                  />
+                  <a href={mediaAssetUrl(slot.job.id) + "?download=1"}>Скачать</a>
+                  <button type="button" disabled={busy} onClick={() => onUseResult(slot.job!)}>
+                    Использовать результат
+                  </button>
+                </>
+              )}
+              {slot.job && active(slot.job) && (
+                <button type="button" disabled={busy} onClick={() => void cancel(slot)}>
+                  Отменить задание
                 </button>
-              </>
-            )}
-            {slot.job && active(slot.job) && (
-              <button type="button" disabled={busy} onClick={() => void cancel(slot)}>
-                Отменить задание
-              </button>
-            )}
-          </section>
-        ))}
+              )}
+            </section>
+          ))}
         </div>
       </div>
       {slots.length > 0 && !unresolved && !busy && (

@@ -317,8 +317,34 @@
   cursor: crosshair;
 }
 
-.views { flex-wrap: wrap; max-width: 100%; }
-.batchGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; }
-.batchGrid > section { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-md); padding: 10px; }
-.batchGrid img { display: block; width: 100%; height: auto; border-radius: var(--radius-md); }
-@media (max-width: 640px) { .views { display: flex; width: 100%; } .views button { flex: 1 1 40%; justify-content: center; } }
+.views {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.batchGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
+}
+.batchGrid > section {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 10px;
+}
+.batchGrid img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+}
+@media (max-width: 640px) {
+  .views {
+    display: flex;
+    width: 100%;
+  }
+  .views button {
+    flex: 1 1 40%;
+    justify-content: center;
+  }
+}
