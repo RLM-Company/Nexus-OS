@@ -113,6 +113,9 @@ export function registerPresentationSourceRoutes(
           preserve_text,
           reference_mode: previous?.reference_mode ?? "automatic",
           ...(previous?.reference_ids ? { reference_ids: previous.reference_ids } : {}),
+          ...(unchanged && previous?.reference_analysis
+            ? { reference_analysis: previous.reference_analysis }
+            : {}),
           design: previous?.design ?? "",
           aspect_ratio: previous?.aspect_ratio ?? "16:9",
           quality: previous?.quality ?? "standard",

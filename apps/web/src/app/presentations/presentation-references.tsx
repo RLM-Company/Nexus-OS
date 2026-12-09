@@ -4,12 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { prepareChatImage } from "../prepare-chat-image";
 import { api, endpoint, json } from "./client";
 import { PresentationReferenceSearch } from "./presentation-reference-search";
+import { PresentationReferenceAnalysis, type ApprovedAnalysis } from "./presentation-reference-analysis";
 import styles from "./presentations.module.css";
 
 type Reference = { id: string; name: string; size_bytes: number };
 type Library = {
   items: Reference[];
   selected: string[];
+  approved: ApprovedAnalysis | null;
   mode: "automatic" | "upload" | "search";
   version: number;
   deck_version: number;
@@ -24,6 +26,7 @@ export function PresentationReferences({
 }) {
   const [library, setLibrary] = useState<Library | null>(null);
   const [busy, setBusy] = useState(false);
+  const [selectionDirty, setSelectionDirty] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const active = useRef<AbortController | null>(null);
@@ -57,7 +60,10 @@ export function PresentationReferences({
   const refresh = () =>
     run(async (signal) => {
       const current = await api<Library>(url, { signal });
-      if (!signal.aborted) setLibrary(current);
+      if (!signal.aborted) {
+        setLibrary(current);
+        setSelectionDirty(false);
+      }
     });
   const upload = (file: File) =>
     run(async (signal) => {
@@ -87,6 +93,7 @@ export function PresentationReferences({
       });
       if (!signal.aborted) {
         setLibrary(current);
+        setSelectionDirty(false);
         setStatus("Выбор сохранён. Генерация не запускалась.");
       }
     });
@@ -111,6 +118,7 @@ export function PresentationReferences({
               value={library.mode}
               onChange={(event) => {
                 const mode = event.target.value === "upload" ? "upload" : "automatic";
+                setSelectionDirty(true);
                 setLibrary({ ...library, mode, selected: mode === "automatic" ? [] : library.selected });
               }}
             >
@@ -142,15 +150,16 @@ export function PresentationReferences({
                 <input
                   type="checkbox"
                   checked={library.selected.includes(item.id)}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    setSelectionDirty(true);
                     setLibrary({
                       ...library,
                       mode: "upload",
                       selected: event.target.checked
                         ? [...library.selected, item.id]
                         : library.selected.filter((id) => id !== item.id)
-                    })
-                  }
+                    });
+                  }}
                 />
                 Использовать в дизайне
               </label>
@@ -161,6 +170,17 @@ export function PresentationReferences({
             Сохранить выбор референсов
           </button>
         </fieldset>
+      )}
+      {library && (
+        <PresentationReferenceAnalysis
+          key={library.version}
+          deckId={deckId}
+          version={library.version}
+          selectedCount={library.selected.length}
+          approved={library.approved}
+          disabled={disabled || busy || selectionDirty || library.mode === "automatic"}
+          onApproved={() => void refresh()}
+        />
       )}
     </details>
   );

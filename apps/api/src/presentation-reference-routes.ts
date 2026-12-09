@@ -38,6 +38,7 @@ export function registerPresentationReferenceRoutes(
     return {
       items: refs.list(owner, id),
       selected: saved?.manifest.reference_ids ?? [],
+      approved: saved?.deck_version === deck.version ? (saved.manifest.reference_analysis ?? null) : null,
       mode: saved?.manifest.reference_mode ?? "automatic",
       version: saved?.version ?? 0,
       deck_version: deck.version
@@ -156,6 +157,9 @@ export function registerPresentationReferenceRoutes(
           preserve_text: previous?.preserve_text ?? true,
           reference_mode: mode,
           reference_ids: selected,
+          ...(unchanged && previous?.reference_analysis
+            ? { reference_analysis: previous.reference_analysis }
+            : {}),
           design: previous?.design ?? "",
           aspect_ratio: previous?.aspect_ratio ?? "16:9",
           quality: previous?.quality ?? "standard",
