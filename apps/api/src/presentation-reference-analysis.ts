@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { sameChatAttachments, type ChatImageAttachment, type IdentityContext } from "@cosmora/contracts";
+import {
+  sameChatAttachments,
+  type ChatImageAttachment,
+  type IdentityContext
+} from "@cosmora/contracts";
 import {
   PresentationError,
   parseReferenceAnalysis,
@@ -57,7 +61,9 @@ export function registerPresentationReferenceAnalysisRoutes(options: {
       return entry;
     });
     const fingerprint = createHash("sha256")
-      .update(JSON.stringify([id, version, deck.version, entries.map((entry) => entry.reference.sha256)]))
+      .update(
+        JSON.stringify([id, version, deck.version, entries.map((entry) => entry.reference.sha256)])
+      )
       .digest("hex");
     const clientId = createHash("sha256")
       .update(JSON.stringify(["presentation-reference-analysis-v1", fingerprint, attempt]))
@@ -128,7 +134,13 @@ export function registerPresentationReferenceAnalysisRoutes(options: {
           request.body.version,
           request.body.attempt
         );
-        const accepted = chats.createChat(prompt(fingerprint), clientId, owner, attachments, "kosmora");
+        const accepted = chats.createChat(
+          prompt(fingerprint),
+          clientId,
+          owner,
+          attachments,
+          "kosmora"
+        );
         return reply.code(accepted.duplicate ? 200 : 201).send({
           run_id: accepted.run.id,
           chat_id: accepted.chat.id,
@@ -182,8 +194,7 @@ export function registerPresentationReferenceAnalysisRoutes(options: {
         const id = request.params.id;
         const { version, attempt } = request.body;
         const result = proposal(owner, id, version, attempt);
-        if (!("analysis" in result) || !result.analysis)
-          throw new PresentationError("CONFLICT");
+        if (!("analysis" in result) || !result.analysis) throw new PresentationError("CONFLICT");
         const saved = manifests.get(owner, id);
         if (!saved || saved.version !== version) throw new PresentationError("CONFLICT");
         const approved: ApprovedReferenceAnalysis = {

@@ -32,9 +32,15 @@ it("searches images through the configured engine and rejects foreign decks and 
         )
       );
     });
-    registerPresentationReferenceSearchRoutes(app, decks, search, (request) => ({
-      owner_id: request.headers["x-fixture-owner"] === "bob" ? "bob" : "alice"
-    }) as IdentityContext);
+    registerPresentationReferenceSearchRoutes(
+      app,
+      decks,
+      search,
+      (request) =>
+        ({
+          owner_id: request.headers["x-fixture-owner"] === "bob" ? "bob" : "alice"
+        }) as IdentityContext
+    );
     const url = `/api/v1/presentations/${deck.id}/references/search`;
     const payload = { query: "Swiss slides", platform: "pinterest" };
     expect(

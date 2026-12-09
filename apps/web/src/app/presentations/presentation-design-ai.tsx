@@ -37,7 +37,10 @@ export function PresentationDesignAi({
   const active = useRef<AbortController | null>(null);
   const url = `${endpoint}/${deckId}/design/proposal`;
   useEffect(() => () => active.current?.abort(), []);
-  const stale = Boolean(attempt && (attempt.version !== version || attempt.deck_version !== deckVersion || attempt.brief !== brief));
+  const stale = Boolean(
+    attempt &&
+    (attempt.version !== version || attempt.deck_version !== deckVersion || attempt.brief !== brief)
+  );
   const run = async (operation: (signal: AbortSignal) => Promise<void>) => {
     if (active.current) return;
     const controller = new AbortController();
@@ -66,17 +69,25 @@ export function PresentationDesignAi({
   const start = () =>
     run(async (signal) => {
       if (!consent || disabled || stale) return;
-      const input = attempt ?? { version, deck_version: deckVersion, attempt: crypto.randomUUID(), brief };
+      const input = attempt ?? {
+        version,
+        deck_version: deckVersion,
+        attempt: crypto.randomUUID(),
+        brief
+      };
       setAttempt(input);
       const accepted = await api<{ run_id: string }>(url, {
         method: "POST",
         signal,
         ...json({ ...input, consent: true })
       });
-      const response = await fetch(`/api/v1/chat-runs/${encodeURIComponent(accepted.run_id)}/events`, {
-        cache: "no-store",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)])
-      });
+      const response = await fetch(
+        `/api/v1/chat-runs/${encodeURIComponent(accepted.run_id)}/events`,
+        {
+          cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)])
+        }
+      );
       if (!response.ok || !response.body) throw Error("Не удалось подключиться к заданию дизайна.");
       const reader = response.body.getReader();
       try {
@@ -99,43 +110,92 @@ export function PresentationDesignAi({
   return (
     <section aria-label="Генерация концепции дизайна">
       <h3>Предложить дизайн с ИИ</h3>
-      <p>Модель получит тему, заголовки слайдов, до 6000 символов сохранённого текста, пожелания и утверждённые наблюдения о референсах. Изображения слайдов не генерируются.</p>
+      <p>
+        Модель получит тему, заголовки слайдов, до 6000 символов сохранённого текста, пожелания и
+        утверждённые наблюдения о референсах. Изображения слайдов не генерируются.
+      </p>
       <label>
-        <input type="checkbox" checked={consent} disabled={disabled || busy} onChange={(event) => setConsent(event.target.checked)} />
+        <input
+          type="checkbox"
+          checked={consent}
+          disabled={disabled || busy}
+          onChange={(event) => setConsent(event.target.checked)}
+        />
         Разрешаю передать эти данные модели и использовать лимит ИИ
       </label>
-      <button type="button" disabled={disabled || busy || !consent || stale || Boolean(result)} onClick={() => void start()}>
+      <button
+        type="button"
+        disabled={disabled || busy || !consent || stale || Boolean(result)}
+        onClick={() => void start()}
+      >
         {busy ? "Обработка…" : attempt ? "Подключиться к заданию" : "Предложить концепцию"}
       </button>
       {attempt && (
-        <button type="button" disabled={disabled || busy || stale} onClick={() => void run((signal) => lookup(attempt, signal))}>Проверить статус</button>
+        <button
+          type="button"
+          disabled={disabled || busy || stale}
+          onClick={() => void run((signal) => lookup(attempt, signal))}
+        >
+          Проверить статус
+        </button>
       )}
-      {attempt && !busy && (stale || proposal?.status === "failed" || proposal?.status === "cancelled" || proposal?.status === "invalid_result" || result) && (
-        <button type="button" disabled={disabled} onClick={() => {
-          setAttempt(null);
-          setProposal(null);
-          setConsent(false);
-          setError("");
-        }}>Подготовить новый запрос</button>
+      {attempt &&
+        !busy &&
+        (stale ||
+          proposal?.status === "failed" ||
+          proposal?.status === "cancelled" ||
+          proposal?.status === "invalid_result" ||
+          result) && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              setAttempt(null);
+              setProposal(null);
+              setConsent(false);
+              setError("");
+            }}
+          >
+            Подготовить новый запрос
+          </button>
+        )}
+      {stale && (
+        <p role="status">Входные настройки изменились. Старое предложение нельзя применить.</p>
       )}
-      {stale && <p role="status">Входные настройки изменились. Старое предложение нельзя применить.</p>}
       {error && <p role="alert">{error}</p>}
       {proposal && <p role="status">Статус: {proposal.status}</p>}
       {result && (
         <div>
-          <p>Модель: {proposal?.provider} / {proposal?.model}</p>
-          {proposal?.source_truncated && <p>Использован начальный фрагмент исходного текста, не весь документ.</p>}
+          <p>
+            Модель: {proposal?.provider} / {proposal?.model}
+          </p>
+          {proposal?.source_truncated && (
+            <p>Использован начальный фрагмент исходного текста, не весь документ.</p>
+          )}
           <p>Палитра: {result.palette.join(", ")}</p>
           <dl>
-            <dt>Стиль</dt><dd>{result.style}</dd>
-            <dt>Типографика</dt><dd>{result.typography}</dd>
-            <dt>Композиция</dt><dd>{result.composition}</dd>
-            <dt>Иллюстрации</dt><dd>{result.imagery}</dd>
-            <dt>Текстуры</dt><dd>{result.textures}</dd>
-            <dt>Плотность</dt><dd>{result.density}</dd>
-            <dt>Инструкции</dt><dd>{result.instructions}</dd>
+            <dt>Стиль</dt>
+            <dd>{result.style}</dd>
+            <dt>Типографика</dt>
+            <dd>{result.typography}</dd>
+            <dt>Композиция</dt>
+            <dd>{result.composition}</dd>
+            <dt>Иллюстрации</dt>
+            <dd>{result.imagery}</dd>
+            <dt>Текстуры</dt>
+            <dd>{result.textures}</dd>
+            <dt>Плотность</dt>
+            <dd>{result.density}</dd>
+            <dt>Инструкции</dt>
+            <dd>{result.instructions}</dd>
           </dl>
-          <button type="button" disabled={disabled || busy || stale} onClick={() => onApply(result)}>Применить к черновику дизайна</button>
+          <button
+            type="button"
+            disabled={disabled || busy || stale}
+            onClick={() => onApply(result)}
+          >
+            Применить к черновику дизайна
+          </button>
           <p>Проверьте и сохраните паспорт отдельно. Применение не запускает генерацию слайдов.</p>
         </div>
       )}

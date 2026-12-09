@@ -123,7 +123,9 @@ describe("presentation import and durable history", () => {
       const ref = upload.json<{ id: string }>();
       const preview = await f.request("GET", `${path}/${ref.id}/image`);
       expect(preview.rawPayload).toEqual(Buffer.from(image.data_base64, "base64"));
-      expect((await f.request("GET", `${path}/${ref.id}/image`, undefined, "owner-b")).statusCode).toBe(404);
+      expect(
+        (await f.request("GET", `${path}/${ref.id}/image`, undefined, "owner-b")).statusCode
+      ).toBe(404);
       const selection = { version: 0, deck_version: 1, mode: "upload", selected: [ref.id] };
       const saved = await f.request("PUT", `${path}/selection`, selection);
       expect(saved.statusCode).toBe(200);
@@ -180,7 +182,11 @@ describe("presentation import and durable history", () => {
         source_text: ""
       });
       expect(cleared.statusCode).toBe(200);
-      expect(cleared.json()).toMatchObject({ version: 2, source_mode: "generate", source_text: "" });
+      expect(cleared.json()).toMatchObject({
+        version: 2,
+        source_mode: "generate",
+        source_text: ""
+      });
     } finally {
       await f.close();
     }

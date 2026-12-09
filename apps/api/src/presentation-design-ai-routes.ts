@@ -12,7 +12,9 @@ import { Type } from "typebox";
 
 export function parseDesignProposal(raw: string) {
   if (raw.length > 16_000) throw Error("INVALID_PRESENTATION_DESIGN");
-  return parsePresentationDesign(JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gu, "")));
+  return parsePresentationDesign(
+    JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gu, ""))
+  );
 }
 
 type Input = { version: number; deck_version: number; attempt: string; brief: string };
@@ -59,7 +61,10 @@ export function registerPresentationDesignAiRoutes(options: {
     const source = manifest?.source_text ?? "";
     const context = {
       title: deck.title,
-      outline: deck.slides.map((slide) => slide.title).join("\n").slice(0, 3000),
+      outline: deck.slides
+        .map((slide) => slide.title)
+        .join("\n")
+        .slice(0, 3000),
       source_excerpt: source.slice(0, 6000),
       source_truncated: source.length > 6000,
       brief: input.brief,
@@ -92,7 +97,10 @@ export function registerPresentationDesignAiRoutes(options: {
       bodyLimit: 80_000,
       schema: {
         params,
-        body: Type.Object({ ...fields, consent: Type.Literal(true) }, { additionalProperties: false })
+        body: Type.Object(
+          { ...fields, consent: Type.Literal(true) },
+          { additionalProperties: false }
+        )
       }
     },
     (request, reply) => {
