@@ -546,7 +546,10 @@ export default function OrganizationsPage() {
               setIssue("Доступ к организации недоступен. Данные в окне очищены.");
             }}
           />
-          <OrganizationRuntime key={record.team_scope + ":" + record.version} organization={record} />
+          <OrganizationRuntime
+            key={record.team_scope + ":" + record.version}
+            organization={record}
+          />
           <OrganizationEditor
             key={record.team_scope}
             draft={draft}
