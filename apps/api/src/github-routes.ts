@@ -51,6 +51,18 @@ export function registerGithubRoutes(options: {
         .send({ error: { code: error.code, message: error.code, retryable: false } });
     }
   };
+  app.get<{ Params: { runId: string } }>(
+    "/api/v1/github/actions/runs/:runId",
+    {
+      schema: {
+        params: Type.Object(
+          { runId: Type.String({ pattern: "^[1-9][0-9]{0,15}$" }) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => handle(() => integration.workflowRun(Number(request.params.runId)), reply)
+  );
   app.get("/api/v1/github/status", (_request, reply) => handle(() => integration.status(), reply));
   app.get<{ Querystring: { page?: number } }>(
     "/api/v1/github/branches",

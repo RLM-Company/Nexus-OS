@@ -122,6 +122,7 @@ export class ManagerBackgroundRunCoordinator {
 
   #tryLaunch(queued: QueuedManagerRun): void {
     if (this.#activeRuns.has(queued.run_id)) return;
+    if ([...this.#activeRuns.values()].some((run) => run.projectId === queued.project_id)) return;
     if (!this.#store.claimQueuedManagerRun(queued.run_id)) return;
 
     const assistant = this.#store.startAssistantMessage(queued.run_id, queued.owner_id);
@@ -190,6 +191,7 @@ export class ManagerBackgroundRunCoordinator {
       }
 
       const baseRequest = this.#manager.buildRequest({
+        includeMessageTimes: true,
         projectId: queued.project_id,
         runId: queued.run_id,
         materials: this.#store.getMaterialsForRun(queued.run_id, queued.owner_id),

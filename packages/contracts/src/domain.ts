@@ -135,7 +135,8 @@ export const CreateMessageRequestSchema = Type.Object(
   {
     content: Type.String({ minLength: 1, maxLength: 100_000, pattern: "\\S" }),
     client_message_id: EntityIdSchema,
-    attachments: Type.Optional(ChatAttachmentsSchema)
+    attachments: Type.Optional(ChatAttachmentsSchema),
+    enqueue: Type.Optional(Type.Boolean())
   },
   { additionalProperties: false }
 );
@@ -285,7 +286,8 @@ export const CreateGeneralChatMessageRequestSchema = Type.Object(
     client_message_id: EntityIdSchema,
     attachments: Type.Optional(ChatAttachmentsSchema),
     web_search: Type.Optional(Type.Boolean()),
-    text_action: Type.Optional(ChatTextActionSchema)
+    text_action: Type.Optional(ChatTextActionSchema),
+    enqueue: Type.Optional(Type.Boolean())
   },
   { additionalProperties: false }
 );

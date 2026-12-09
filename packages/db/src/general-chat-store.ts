@@ -333,7 +333,12 @@ export class GeneralChatStore {
     return this.#sqlite
       .prepare(
         `SELECT ${MESSAGE_COLUMNS} FROM general_chat_messages
-         WHERE chat_id = ? ORDER BY created_at ASC, rowid ASC`
+         WHERE chat_id = ? ORDER BY
+           COALESCE((SELECT u.created_at FROM general_chat_messages u
+             WHERE u.run_id=general_chat_messages.run_id AND u.role='user' LIMIT 1), created_at),
+           COALESCE((SELECT u.rowid FROM general_chat_messages u
+             WHERE u.run_id=general_chat_messages.run_id AND u.role='user' LIMIT 1), rowid),
+           rowid ASC`
       )
       .all(chatId)
       .map((row) => asMessage(row as SqlRow));
@@ -689,7 +694,8 @@ export class GeneralChatStore {
     clientMessageId: string,
     ownerId = LOCAL_OWNER_ID,
     attachments: ChatAttachment[] = [],
-    action: GeneralChatAction = EMPTY_ACTION
+    action: GeneralChatAction = EMPTY_ACTION,
+    allowQueue = false
   ): AcceptedGeneralChatMessage | null {
     assertAttachments(attachments);
     const chat = this.getChat(chatId, ownerId);
@@ -706,16 +712,17 @@ export class GeneralChatStore {
       }
       return { ...existing, duplicate: true };
     }
-    const active = this.#sqlite
-      .prepare(
-        "SELECT 1 AS present FROM general_chat_runs WHERE chat_id = ? AND status IN ('queued', 'running') LIMIT 1"
-      )
-      .get(chatId) as { present?: number } | undefined;
-    if (active) throw new GeneralChatBusyError();
-
     const createdAt = timestamp();
     this.#sqlite.exec("BEGIN IMMEDIATE;");
     try {
+      const active = this.#sqlite
+        .prepare(
+          "SELECT COUNT(*) AS count FROM general_chat_runs WHERE chat_id=? AND status IN ('queued','running')"
+        )
+        .get(chatId) as { count: number };
+      // Existing callers retain the one-run contract. Explicit background
+      // enqueue requests can hold at most eight outstanding runs per chat.
+      if (active.count >= (allowQueue ? 8 : 1)) throw new GeneralChatBusyError();
       const accepted = this.#insertMessage(
         chatId,
         content,
@@ -832,11 +839,14 @@ export class GeneralChatStore {
     const messages = this.#sqlite
       .prepare(
         `SELECT ${MESSAGE_COLUMNS} FROM general_chat_messages
-         WHERE chat_id = ? AND rowid <= (
+         WHERE chat_id = ? AND (role<>'assistant' OR run_id IS NULL OR run_id<>?)
+           AND COALESCE((SELECT u.rowid FROM general_chat_messages u
+           WHERE u.run_id=general_chat_messages.run_id AND u.role='user' LIMIT 1), rowid) <= (
            SELECT rowid FROM general_chat_messages WHERE run_id = ? AND role = 'user' LIMIT 1
-         ) ORDER BY rowid ASC`
+         ) ORDER BY COALESCE((SELECT u.rowid FROM general_chat_messages u
+           WHERE u.run_id=general_chat_messages.run_id AND u.role='user' LIMIT 1), rowid), rowid ASC`
       )
-      .all(run.chat_id, runId)
+      .all(run.chat_id, runId, runId)
       .map((row) => asMessage(row as SqlRow));
     return this.workspace.applyContext(run.chat_id, ownerId, messages);
   }
@@ -1284,9 +1294,9 @@ export class GeneralChatStore {
         .prepare(
           `SELECT r.id, r.status FROM general_chat_runs r
          WHERE r.status IN ('running', 'failed')
-           AND r.id = (SELECT latest.run_id FROM general_chat_messages latest
+           AND (r.status='running' OR r.id = (SELECT latest.run_id FROM general_chat_messages latest
                        WHERE latest.chat_id = r.chat_id AND latest.role = 'user'
-                       ORDER BY latest.rowid DESC LIMIT 1)
+                       ORDER BY latest.rowid DESC LIMIT 1))
            AND r.id NOT IN (SELECT m.run_id FROM general_chat_messages m
                             WHERE m.role = 'assistant' AND m.run_id IS NOT NULL)`
         )

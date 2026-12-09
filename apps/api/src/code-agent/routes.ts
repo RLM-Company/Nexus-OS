@@ -387,6 +387,23 @@ export function registerCodeAgentRoutes(
       return view;
     }, reply)
   );
+  app.post<{ Params: Params; Body: { client_request_id: string; text: string } }>(
+    base + "/:id/clarify",
+    {
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            client_request_id: Type.String({ minLength: 1, maxLength: 128 }),
+            text: Type.String({ minLength: 1, maxLength: 2000 })
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      handle(() => service.clarify(request.params.id, owned(request).owner_id, request.body), reply)
+  );
   app.post<{ Params: Params }>(base + "/:id/cancel", { schema: { params } }, (request, reply) =>
     handle(() => service.cancel(request.params.id, owned(request).owner_id), reply)
   );

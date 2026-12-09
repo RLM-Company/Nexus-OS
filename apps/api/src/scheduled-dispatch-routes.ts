@@ -11,8 +11,9 @@ import {
   type StarsMissionStore,
   type ManagerWorkStore
 } from "@cosmora/db";
-import { nextDispatchAt, tickScheduledDispatches } from "@cosmora/core";
+import { isValidTimeZone, nextDispatchAt, tickScheduledDispatches } from "@cosmora/core";
 
+import type { GithubIntegration } from "./github-integration.js";
 import { dispatchScheduledStars, scheduledStarsMissionId } from "./scheduled-stars-dispatch.js";
 
 const body = Type.Object(
@@ -32,6 +33,14 @@ const body = Type.Object(
     ]),
     due_at: Type.String({ minLength: 24, maxLength: 24 }),
     text: Type.String({ minLength: 1, maxLength: 100_000 }),
+    automatic: Type.Optional(Type.Union([Type.Literal("chat"), Type.Literal("reminder")])),
+    interval_minutes: Type.Optional(Type.Integer({ minimum: 1, maximum: 43200 })),
+    until_at: Type.Optional(Type.String({ minLength: 24, maxLength: 24 })),
+    time_zone: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+    web_search: Type.Optional(Type.Boolean()),
+    github_run_id: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+    github_head_sha: Type.Optional(Type.String({ pattern: "^[a-f0-9]{40}$" })),
+    email_notify: Type.Optional(Type.Boolean()),
     title: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
     chat_id: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),
     project_id: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()]))
@@ -48,6 +57,7 @@ export function registerScheduledDispatchRoutes(options: {
   projects: ProjectStore;
   works?: ManagerWorkStore;
   stars?: StarsMissionStore;
+  github?: GithubIntegration;
   identityFor(request: FastifyRequest): IdentityContext;
 }): void {
   const typed = options.app.withTypeProvider<TypeBoxTypeProvider>();
@@ -68,6 +78,22 @@ export function registerScheduledDispatchRoutes(options: {
         return reply
           .code(400)
           .send(errorBody("INVALID_INPUT", "Цель Stars должна занимать до 4000 символов."));
+      if (
+        (request.body.automatic && request.body.kind !== "message") ||
+        (request.body.interval_minutes && !request.body.automatic) ||
+        (request.body.time_zone && !isValidTimeZone(request.body.time_zone)) ||
+        (request.body.automatic === "reminder" && request.body.web_search)
+      )
+        return reply
+          .code(400)
+          .send(errorBody("INVALID_INPUT", "Некорректное автоматическое расписание."));
+      if (
+        request.body.github_run_id !== undefined &&
+        (!options.github?.configured || options.github.ownerId !== ownerId)
+      )
+        return reply
+          .code(400)
+          .send(errorBody("GITHUB_UNAVAILABLE", "Подключение GitHub недоступно."));
       const chatId = request.body.chat_id ?? null;
       const projectId = request.body.project_id ?? null;
       if (chatId && !options.chats.getChat(chatId, ownerId))
@@ -84,9 +110,24 @@ export function registerScheduledDispatchRoutes(options: {
             kind: request.body.kind,
             mode: request.body.mode,
             dueAt: request.body.due_at,
+            requireFuture: Boolean(request.body.automatic),
             payload: {
               text: request.body.text,
-              ...(request.body.title ? { title: request.body.title } : {})
+              ...(request.body.title ? { title: request.body.title } : {}),
+              ...(request.body.automatic ? { automatic: request.body.automatic } : {}),
+              ...(request.body.interval_minutes
+                ? { interval_minutes: request.body.interval_minutes }
+                : {}),
+              ...(request.body.until_at ? { until_at: request.body.until_at } : {}),
+              ...(request.body.time_zone ? { time_zone: request.body.time_zone } : {}),
+              ...(request.body.web_search ? { web_search: true } : {}),
+              ...(request.body.github_run_id !== undefined
+                ? { github_run_id: request.body.github_run_id }
+                : {}),
+              ...(request.body.github_head_sha
+                ? { github_head_sha: request.body.github_head_sha }
+                : {}),
+              ...(request.body.email_notify ? { email_notify: true } : {})
             }
           })
         );
@@ -101,6 +142,12 @@ export function registerScheduledDispatchRoutes(options: {
   );
 
   typed.get("/api/v1/scheduled-dispatches", (request) => ({
+    occurrences: options.store.occurrences(owner(request)).map((entry) => ({
+      ...entry,
+      run_status: entry.run_id
+        ? (options.chats.getRun(entry.run_id, owner(request))?.status ?? null)
+        : null
+    })),
     items: options.store.list(owner(request)).map((item) => {
       if (item.kind !== "team_task" || item.status !== "dispatched") return item;
       const missionId = scheduledStarsMissionId(item);
@@ -109,6 +156,36 @@ export function registerScheduledDispatchRoutes(options: {
         : item;
     })
   }));
+
+  typed.post(
+    "/api/v1/scheduled-dispatches/:id/run-now",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({ id }, { additionalProperties: false }),
+        body: Type.Object(
+          { client_request_id: Type.String({ minLength: 1, maxLength: 128 }) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      try {
+        const child = options.store.queueRunNow(
+          request.params.id,
+          owner(request),
+          request.body.client_request_id
+        );
+        return reply.code(202).send(child);
+      } catch (error) {
+        if (error instanceof ScheduledDispatchError)
+          return reply
+            .code(error.code === "NOT_FOUND" ? 404 : error.code === "FORBIDDEN" ? 403 : 409)
+            .send(errorBody(error.code, "Внеплановый запуск недоступен."));
+        throw error;
+      }
+    }
+  );
 
   typed.post(
     "/api/v1/scheduled-dispatches/tick",
@@ -139,6 +216,10 @@ export function registerScheduledDispatchRoutes(options: {
       const { owner_id: ownerId, actor_id: actorId } = options.identityFor(request);
       const item = options.store.get(request.params.id, ownerId);
       if (!item) return reply.code(404).send(errorBody("NOT_FOUND", "Запись не найдена."));
+      if (item.payload.automatic)
+        return reply
+          .code(409)
+          .send(errorBody("AUTOMATIC_SCHEDULE", "Запись выполняется серверным планировщиком."));
       if (item.kind === "team_task") {
         if (!options.stars)
           return reply.code(503).send(errorBody("STARS_UNAVAILABLE", "Stars недоступен."));

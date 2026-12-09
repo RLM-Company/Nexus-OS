@@ -113,6 +113,7 @@ import { EmailChangePrivacyAdapter } from "./email-change-privacy.js";
 import { canvasPrivacyAdapter } from "./canvas/canvas-privacy.js";
 import { ProjectAutomationStore } from "@cosmora/db";
 import { AutomationScheduler } from "./automation-scheduler.js";
+import { ScheduledTaskEffects, configuredTaskMailer } from "./scheduled-task-effects.js";
 import { AutomationRunner } from "./automation-runner.js";
 import { PayStore } from "@cosmora/db";
 import { LocalMemoryRanker } from "./semantic-memory/local-ranker.js";
@@ -345,7 +346,22 @@ try {
   ownerPrivacy.register(new SemanticMemoryPrivacy(database.sqlite, semanticIndex));
   ownerPrivacy.register(canvasPrivacyAdapter(canvasStore));
   ownerPrivacy.register(intelligenceGraphPrivacyAdapter(graphRepository));
-  ownerPrivacy.register(new ProjectAutomationPrivacy(database.sqlite));
+  const taskMailer = configuredTaskMailer(
+    process.env.KOSMORA_SENDMAIL_PATH,
+    process.env.KOSMORA_EMAIL_FROM,
+    config.webOrigin
+  );
+  const taskEffects = new ScheduledTaskEffects({
+    sql: database.sqlite,
+    schedules: scheduledDispatchStore,
+    chats: generalChatStore,
+    github: githubIntegration,
+    stopped: () => emergencyStopStore.getProcessStop() !== null,
+    ...(taskMailer ? { mailer: taskMailer } : {})
+  });
+  ownerPrivacy.register(
+    new ProjectAutomationPrivacy(database.sqlite, (owner) => taskEffects.quiesce(owner))
+  );
   const googleDrive = configuredGoogleDrive(database.sqlite, config.webOrigin);
   const serviceAccounts = configuredServiceAccounts(database.sqlite, config.webOrigin);
   if (serviceAccounts) ownerPrivacy.register(serviceAccountsPrivacy(serviceAccounts));
@@ -565,6 +581,12 @@ try {
   automationScheduler = new AutomationScheduler({
     store: automationStore,
     scheduledStars: { schedules: scheduledDispatchStore, missions: starsMissionStore },
+    externalTick: (now) => taskEffects.tick(now),
+    scheduledChats: {
+      schedules: scheduledDispatchStore,
+      chats: generalChatStore,
+      stopped: () => emergencyStopStore.getProcessStop() !== null
+    },
     starsAutomation: {
       missions: starsMissionStore,
       ownerIds: starsMissionStore.listActiveOwnerIds()

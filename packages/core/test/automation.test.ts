@@ -62,3 +62,19 @@ describe("server-side automation scheduling", () => {
     );
   });
 });
+
+it("supports fixed intervals and an inclusive last occurrence without replaying missed runs", () => {
+  const spec = {
+    mode: "interval" as const,
+    time_zone: "Europe/Moscow",
+    local_time: "09:00",
+    due_at: "2026-12-08T06:00:00.000Z",
+    interval_minutes: 120,
+    until_at: "2026-12-08T12:00:00.000Z"
+  };
+  expect(isScheduleSpecValid(spec)).toBe(true);
+  expect(nextAutomationDueAt(spec, "2026-12-08T09:10:00.000Z")).toBe("2026-12-08T10:00:00.000Z");
+  expect(nextAutomationDueAt(spec, "2026-12-08T11:10:00.000Z")).toBe(spec.until_at);
+  expect(nextAutomationDueAt(spec, spec.until_at)).toBeNull();
+  expect(isScheduleSpecValid({ ...spec, interval_minutes: 0 })).toBe(false);
+});

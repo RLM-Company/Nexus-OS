@@ -8,6 +8,7 @@ import { LoadingDots } from "./ui/feedback";
 import styles from "./chat-code.module.css";
 import { CodeText } from "./ui/code-text";
 import { FormaWorkbench } from "./forma/forma-workbench";
+import { ChatScheduleProposal, ScheduleChatContext } from "./chat-schedule-proposal";
 
 export function downloadText(content: string, name: string, mimeType = "text/plain;charset=utf-8") {
   downloadBlob(new Blob([content], { type: mimeType }), name);
@@ -91,6 +92,7 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
   const removed = diff
     ? lines.filter((line) => line.startsWith("-") && !line.startsWith("---")).length
     : 0;
+  if (language === "language-kosmora-schedule") return <ChatScheduleProposal raw={content} />;
   if (["forma", "formapipe"].includes(name.toLowerCase()))
     return <FormaWorkbench initialSource={content} />;
   return (
@@ -196,12 +198,28 @@ const ResponseMarkdown = memo(function ResponseMarkdown({ content }: { content: 
   );
 });
 
+function MessageTime({ value }: { value?: string | undefined }) {
+  if (!value || !Number.isFinite(Date.parse(value))) return null;
+  const date = new Date(value);
+  return (
+    <time
+      className={styles.messageTime}
+      dateTime={value}
+      title={date.toLocaleString("ru-RU", { dateStyle: "medium", timeStyle: "short" })}
+    >
+      {date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
+    </time>
+  );
+}
+
 export function ChatResponse({
   content,
   assistant,
   complete = false,
   streaming = false,
   onFollowUp,
+  createdAt,
+  scheduleChatId,
   actions
 }: {
   content: string | null;
@@ -209,6 +227,8 @@ export function ChatResponse({
   complete?: boolean;
   streaming?: boolean;
   onFollowUp?: (prompt: string) => void;
+  createdAt?: string;
+  scheduleChatId?: string | undefined;
   actions?: ReactNode;
 }) {
   if (!content) return <LoadingDots label="Формирую ответ" />;
@@ -220,19 +240,26 @@ export function ChatResponse({
           <div className={styles.userActions}>
             <CopyButton content={content} label="Копировать запрос" iconOnly />
             {actions}
+            <MessageTime value={createdAt} />
           </div>
         )}
       </div>
     );
   return (
     <div className="chat-response" data-streaming={streaming || undefined}>
-      <ResponseMarkdown content={content} />
+      <ScheduleChatContext.Provider
+        value={{ ready: complete && !streaming, chatId: scheduleChatId }}
+      >
+        <ResponseMarkdown content={content} />
+      </ScheduleChatContext.Provider>
       {complete && (
         <div className="response-actions">
           <CopyButton content={content} label="Копировать ответ" iconOnly />
           {actions}
+          <MessageTime value={createdAt} />
         </div>
       )}
+      {!complete && !streaming && <MessageTime value={createdAt} />}
       {complete && onFollowUp && (
         <div className="response-followups" aria-label="Продолжить разговор">
           <button
