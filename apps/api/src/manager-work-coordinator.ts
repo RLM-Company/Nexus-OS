@@ -383,11 +383,19 @@ export class ManagerWorkCoordinator {
     });
     request.role =
       stage === "plan" ? "manager" : stage === "review" ? "critic" : work.request.worker_role;
-    request.agent_id = work.dag_binding?.organization_dispatch && stage === "draft"
-      ? "cosmora-org-" + createHash("sha256")
-          .update(JSON.stringify([work.owner_id, work.dag_binding.graph_id, work.dag_binding.node_id]))
-          .digest("hex").slice(0, 24)
-      : "cosmora-work-" + request.role;
+    request.agent_id = "cosmora-work-" + request.role;
+    if (work.dag_binding?.organization_dispatch && stage === "draft") {
+      const graph = this.dependencies.store.dag.get(work.dag_binding.graph_id, work.owner_id);
+      const org = graph?.organization_stage;
+      const assigned = org?.assignments.find((a) => a.node_id === work.dag_binding?.node_id);
+      if (!org || !assigned) throw new Error("ORGANIZATION_DISPATCH_REVOKED");
+      request.agent_id =
+        "cosmora-org-" +
+        createHash("sha256")
+          .update(JSON.stringify([work.owner_id, org.team_scope, assigned.assignment_id]))
+          .digest("hex")
+          .slice(0, 24);
+    }
     request.task_type = "manager_work_" + stage;
     const resolved = taskOnly
       ? undefined
@@ -971,7 +979,8 @@ export class ManagerWorkCoordinator {
           if (!profile) throw new Error("POLICY_UNAVAILABLE");
           if (
             ["A0", "A1"].includes(profile.base_level) ||
-            (profile.base_level === "A2" && value.complexity === "complex")
+            ((profile.base_level === "A2" || work.dag_binding?.organization_dispatch) &&
+              value.complexity === "complex")
           )
             work.status = "awaiting_approval";
           work = this.checkpoint(work, "План подготовлен");
