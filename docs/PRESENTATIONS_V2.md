@@ -77,3 +77,17 @@ Users open and check a reference before uploading it through P03b. Provider/engi
 availability and actual platform coverage require live deployment verification; search
 failure is explicit. Automated model query planning, source provenance persistence and
 safe remote image admission remain follow-up work.
+
+## P03d1 — model-backed reference analysis
+
+Adds an explicitly consented analysis start/status route using the existing GeneralChat
+execution and accounting path. The current manifest and ordered selected reference hashes
+bind an idempotent chat request; a changed manifest invalidates the status lookup. At most
+two prepared images per call, matching the existing vision attachment boundary. Analysis
+is a strict JSON proposal: approximate palette, typography, composition, imagery,
+textures, style and uncertainty. Only a successful persisted model run with provider/model
+provenance can yield a parsed result. A normal analysis chat and its attachments are
+retained under the existing account privacy lifecycle. No separate unmetered provider call.
+The caller must observe/start the existing chat run stream where inline execution is used.
+UI, reviewed design persistence, multi-batch analysis, live vision and route regression
+tests remain pending; this is not yet a complete Reference Engine.
