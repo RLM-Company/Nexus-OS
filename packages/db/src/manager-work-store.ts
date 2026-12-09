@@ -483,9 +483,13 @@ export class ManagerWorkStore {
   }
 
   liveWorkCount(): number {
-    return (this.sqlite.prepare(
-      "SELECT COUNT(*) AS count FROM manager_work WHERE json_extract(state_json, '$.status') IN ('queued','running','awaiting_approval')"
-    ).get() as { count: number }).count;
+    return (
+      this.sqlite
+        .prepare(
+          "SELECT COUNT(*) AS count FROM manager_work WHERE json_extract(state_json, '$.status') IN ('queued','running','awaiting_approval')"
+        )
+        .get() as { count: number }
+    ).count;
   }
 
   pending(): ManagerWork[] {
@@ -646,7 +650,8 @@ export class ManagerWorkStore {
         (assigned) =>
           assigned.node_id === node.id && Number(assigned.effective_autonomy_ceiling.slice(1)) >= 2
       ) ||
-      (node.depends_on.length && !binding.organization_parallel &&
+      (node.depends_on.length &&
+        !binding.organization_parallel &&
         (node.depends_on.length !== 1 ||
           node.organization_wait?.status !== "dispatched" ||
           !node.organization_wait.reply_sequence ||
@@ -666,19 +671,26 @@ export class ManagerWorkStore {
     if (batch) {
       const grant = graph.organization_parallel;
       const policy = new PolicyStore(this.sqlite).getProfile(work.project_id);
-      if (!grant || grant.status !== "running" ||
+      if (
+        !grant ||
+        grant.status !== "running" ||
         !grant.node_ids.includes(node.id) ||
         grant.policy_version !== batch.policy_version ||
         policy?.version !== batch.policy_version ||
         Number(policy.base_level.slice(1)) < 4 ||
-        !policy.grants.some((g) => g.capability_id === "agent.manage" &&
-          ["AUTONOMOUS", "FULL"].includes(g.mode)) ||
+        !policy.grants.some(
+          (g) => g.capability_id === "agent.manage" && ["AUTONOMOUS", "FULL"].includes(g.mode)
+        ) ||
         Date.parse(grant.expires_at) <= Date.now() ||
-        binding.attempt !== 1 || binding.organization_reassignment ||
-        binding.organization_management || binding.organization_delegated_by ||
+        binding.attempt !== 1 ||
+        binding.organization_reassignment ||
+        binding.organization_management ||
+        binding.organization_delegated_by ||
         binding.organization_communication?.inbox_sequences.length ||
         binding.organization_communication?.recipient_assignment_ids.length ||
-        JSON.stringify(node.attempts[0]?.source_artifact_ids) !== JSON.stringify(batch.dependency_artifact_ids))
+        JSON.stringify(node.attempts[0]?.source_artifact_ids) !==
+          JSON.stringify(batch.dependency_artifact_ids)
+      )
         return false;
       try {
         const ids = this.organizationParallelEvidence(graph, node.id).map((a) => a.artifact_id);
@@ -693,28 +705,55 @@ export class ManagerWorkStore {
       const first = node.attempts[0];
       const prior = first && this.get(first.work_id, work.owner_id);
       const original = stage.assignments.find((a) => a.node_id === node.id);
-      if (!reassignment || !original || !prior || prior.status !== "failed" ||
+      if (
+        !reassignment ||
+        !original ||
+        !prior ||
+        prior.status !== "failed" ||
         prior.dag_binding?.graph_id !== graph.id ||
-        prior.dag_binding.node_id !== node.id || prior.dag_binding.attempt !== 1 ||
+        prior.dag_binding.node_id !== node.id ||
+        prior.dag_binding.attempt !== 1 ||
         reassignment.previous_work_id !== prior.id ||
-        JSON.stringify(node.attempts[1]?.organization_reassignment) !== JSON.stringify(reassignment) ||
+        JSON.stringify(node.attempts[1]?.organization_reassignment) !==
+          JSON.stringify(reassignment) ||
         reassignment.participant_id === original.participant_id ||
         Number(reassignment.effective_autonomy_ceiling.slice(1)) < 2 ||
-        Number(reassignment.effective_autonomy_ceiling.slice(1)) > Number(original.effective_autonomy_ceiling.slice(1)) ||
-        node.depends_on.length || node.organization_wait || binding.organization_management ||
+        Number(reassignment.effective_autonomy_ceiling.slice(1)) >
+          Number(original.effective_autonomy_ceiling.slice(1)) ||
+        node.depends_on.length ||
+        node.organization_wait ||
+        binding.organization_management ||
         binding.organization_delegated_by ||
         binding.organization_communication?.inbox_sequences.length ||
-        binding.organization_communication?.recipient_assignment_ids.length)
+        binding.organization_communication?.recipient_assignment_ids.length
+      )
         return false;
-      const snapshot = new StarsOrgStore(this.sqlite).organization(stage.team_scope, work.owner_id, stage.organization_version);
+      const snapshot = new StarsOrgStore(this.sqlite).organization(
+        stage.team_scope,
+        work.owner_id,
+        stage.organization_version
+      );
       const from = snapshot?.configuration.assignments.find((a) => a.id === original.assignment_id);
-      const to = snapshot?.configuration.assignments.find((a) => a.id === reassignment.assignment_id);
-      const person = snapshot?.configuration.participants.find((p) => p.id === reassignment.participant_id);
-      if (!from || !to || !person || person.kind !== "agent" ||
-        to.participant_id !== person.id || from.role !== "executor" || to.role !== "executor" ||
-        !from.manager_assignment_id || from.manager_assignment_id !== to.manager_assignment_id ||
+      const to = snapshot?.configuration.assignments.find(
+        (a) => a.id === reassignment.assignment_id
+      );
+      const person = snapshot?.configuration.participants.find(
+        (p) => p.id === reassignment.participant_id
+      );
+      if (
+        !from ||
+        !to ||
+        !person ||
+        person.kind !== "agent" ||
+        to.participant_id !== person.id ||
+        from.role !== "executor" ||
+        to.role !== "executor" ||
+        !from.manager_assignment_id ||
+        from.manager_assignment_id !== to.manager_assignment_id ||
         from.department_id !== to.department_id ||
-        (to.status ?? "active") !== "active" || (person.status ?? "active") !== "active")
+        (to.status ?? "active") !== "active" ||
+        (person.status ?? "active") !== "active"
+      )
         return false;
     } else if (reassignment || node.attempts[0]?.organization_reassignment) return false;
     const delegated = binding.organization_delegated_by;
@@ -824,18 +863,36 @@ export class ManagerWorkStore {
       const sourceWork = this.get(attempt.work_id, graph.owner_id);
       if (sourceWork?.dag_binding?.organization_parallel?.policy_version !== grant.policy_version)
         throw new ManagerWorkConflict("ORGANIZATION_PARALLEL_INVALID");
-      const artifacts = this.runtime.artifacts(graph.project_id, graph.owner_id, attempt.work_id)
-        .filter((a) => a.published && !["organization_messages.json", "organization_delegation.json"].includes(a.name.toLowerCase()))
+      const artifacts = this.runtime
+        .artifacts(graph.project_id, graph.owner_id, attempt.work_id)
+        .filter(
+          (a) =>
+            a.published &&
+            !["organization_messages.json", "organization_delegation.json"].includes(
+              a.name.toLowerCase()
+            )
+        )
         .sort((a, b) => a.id.localeCompare(b.id));
       if (!artifacts.length) throw new ManagerWorkConflict("DEPENDENCY_ARTIFACT_MISSING");
       return artifacts.map((a) => {
         const file = this.runtime.verifiedArtifact(graph.project_id, graph.owner_id, a.id);
-        if (!file || file.metadata.work_id !== attempt.work_id ||
-          file.metadata.sha256 !== a.sha256 || file.metadata.bytes !== a.bytes)
+        if (
+          !file ||
+          file.metadata.work_id !== attempt.work_id ||
+          file.metadata.sha256 !== a.sha256 ||
+          file.metadata.bytes !== a.bytes
+        )
           throw new ManagerWorkConflict("DEPENDENCY_ARTIFACT_MISSING");
-        return { artifact_id: a.id, source_work_id: a.work_id, source_node_id: id,
-          name: a.name, version: a.version, sha256: a.sha256, bytes: a.bytes,
-          content: file.content };
+        return {
+          artifact_id: a.id,
+          source_work_id: a.work_id,
+          source_node_id: id,
+          name: a.name,
+          version: a.version,
+          sha256: a.sha256,
+          bytes: a.bytes,
+          content: file.content
+        };
       });
     });
     if (evidence.length > 8 || JSON.stringify(evidence).length > 24000)
