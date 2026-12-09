@@ -493,20 +493,39 @@ it.each(["deliver", "forged recipient", "critic rejects"] as const)(
         { id: "q", name: "Analyst", kind: "agent", autonomy: "A2" }
       ],
       assignments: [
-        { id: "a", participant_id: "p", department_id: "d", manager_assignment_id: null,
-          role: "executor", title: "Researcher", autonomy: "A2" },
-        { id: "b", participant_id: "q", department_id: "d", manager_assignment_id: null,
-          role: "executor", title: "Analyst", autonomy: "A2" }
+        {
+          id: "a",
+          participant_id: "p",
+          department_id: "d",
+          manager_assignment_id: null,
+          role: "executor",
+          title: "Researcher",
+          autonomy: "A2"
+        },
+        {
+          id: "b",
+          participant_id: "q",
+          department_id: "d",
+          manager_assignment_id: null,
+          role: "executor",
+          title: "Analyst",
+          autonomy: "A2"
+        }
       ]
     };
     const org = orgStore.createOrganization(owner, owner, "communication", configuration);
     const plan = orgStore.createOrganizationTaskPlan(
-      org.team_scope, owner, owner,
+      org.team_scope,
+      owner,
+      owner,
       {
         client_request_id: "communication-plan",
         expected_version: org.version,
         title: "Research exchange",
-        nodes: nodes.map((node) => ({ ...node, assignment_id: node.id === "independent" ? "b" : "a" }))
+        nodes: nodes.map((node) => ({
+          ...node,
+          assignment_id: node.id === "independent" ? "b" : "a"
+        }))
       },
       validateOrganizationTaskPlan
     );
@@ -514,19 +533,31 @@ it.each(["deliver", "forged recipient", "critic rejects"] as const)(
     const app = Fastify();
     try {
       registerStarsMissionRoutes({
-        app, store: new StarsMissionStore(f.db.sqlite), orgStore, dag: f.dag,
+        app,
+        store: new StarsMissionStore(f.db.sqlite),
+        orgStore,
+        dag: f.dag,
         identityFor: () => ({
-          owner_id: owner, actor_id: owner, actor_kind: "owner", assurance: "local",
-          session_id: owner, authenticated_at: new Date().toISOString(),
+          owner_id: owner,
+          actor_id: owner,
+          actor_kind: "owner",
+          assurance: "local",
+          session_id: owner,
+          authenticated_at: new Date().toISOString(),
           expires_at: new Date(Date.now() + 60_000).toISOString()
         })
       });
       const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope);
       const send = (id: string, assignment_id: string, text: string) =>
         app.inject({
-          method: "POST", url: base + "/messages",
-          payload: { client_request_id: id, expected_version: org.version,
-            target: { kind: "direct", assignment_id }, text }
+          method: "POST",
+          url: base + "/messages",
+          payload: {
+            client_request_id: id,
+            expected_version: org.version,
+            target: { kind: "direct", assignment_id },
+            text
+          }
         });
       const visible = await send("visible", "a", "Owner brief for A");
       const hidden = await send("hidden", "b", "Unselected private context for B");
@@ -535,11 +566,17 @@ it.each(["deliver", "forged recipient", "critic rejects"] as const)(
       expect((await send("agent-msg-forged", "b", "Impersonation")).statusCode).toBe(409);
       const dispatch = (node: string, version: number, recipients: string[], inbox: number[]) =>
         app.inject({
-          method: "POST", url: base + "/task-plans/" + plan.id + "/dispatch",
+          method: "POST",
+          url: base + "/task-plans/" + plan.id + "/dispatch",
           payload: {
-            project_id: f.project.id, graph_id: graph.id, expected_graph_version: version,
-            expected_plan_version: plan.version, expected_organization_version: org.version,
-            node_id: node, acknowledge_cost: true, confirm: true,
+            project_id: f.project.id,
+            graph_id: graph.id,
+            expected_graph_version: version,
+            expected_plan_version: plan.version,
+            expected_organization_version: org.version,
+            node_id: node,
+            acknowledge_cost: true,
+            confirm: true,
             communication: { recipient_assignment_ids: recipients, inbox_sequences: inbox }
           }
         });
@@ -564,8 +601,12 @@ it.each(["deliver", "forged recipient", "critic rejects"] as const)(
       expect(JSON.stringify(f.calls)).not.toContain("Unselected private context for B");
       const message = sent.find((m) => m.author.kind === "agent")!;
       expect(message.author).toEqual({
-        kind: "agent", assignment_id: "a", participant_id: "p",
-        work_id: source, graph_id: graph.id, node_id: "brief"
+        kind: "agent",
+        assignment_id: "a",
+        participant_id: "p",
+        work_id: source,
+        graph_id: graph.id,
+        node_id: "brief"
       });
       expect(message.recipients.map((r) => r.assignment_id)).toEqual(["b"]);
       expect(message.text).toBe("Research evidence from agent A");
