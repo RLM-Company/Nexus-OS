@@ -3909,6 +3909,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
           const baseRequest = manager.buildRequest({
             includeMessageTimes: true,
             adaptiveUI: true,
+            visualResponses: true,
             projectId: run.project_id,
             runId: run.id,
             materials: store.getMaterialsForRun(run.id, ownerId),

@@ -1,0 +1,324 @@
+.panel {
+  margin: 1rem 0;
+  padding: clamp(12px, 3vw, 20px);
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.panel .heading {
+  font-size: 1rem;
+  font-weight: 650;
+  margin: 0 0 14px;
+}
+.muted,
+.panel small {
+  font-size: 0.79em;
+  opacity: 0.75;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 10px;
+}
+.metric {
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.metric > span {
+  font-size: 0.82em;
+  opacity: 0.8;
+}
+.metric > strong {
+  font-size: clamp(1.15rem, 3vw, 1.65rem);
+  font-variant-numeric: tabular-nums;
+}
+.tableWrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.panel .table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+  font-size: 0.9em;
+}
+.panel .table th,
+.panel .table td {
+  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  text-align: start;
+  vertical-align: top;
+  padding: 9px 10px;
+}
+.panel .table th {
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+.chart {
+  width: 100%;
+  height: auto;
+  display: block;
+  min-height: 120px;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 0.83em;
+}
+.legend > span {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+}
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 3px;
+}
+.details {
+  margin-top: 12px;
+}
+.details summary {
+  cursor: pointer;
+  font-size: 0.85em;
+}
+.details .tableWrap {
+  margin-top: 10px;
+}
+.panel .flow,
+.panel .timeline {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.flow li,
+.timeline li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  margin: 0;
+}
+.flow li {
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  border-radius: 10px;
+  text-align: center;
+}
+.flow li:not(:last-child)::after {
+  content: "↓";
+  position: absolute;
+  bottom: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  opacity: 0.6;
+}
+.panel .timeline {
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  margin-inline-start: 6px;
+  gap: 6px;
+}
+.timeline li {
+  padding-inline-start: 18px;
+}
+.timeline li::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+  position: absolute;
+  inset-inline-start: -5px;
+  top: 20px;
+}
+.flow li > span,
+.timeline li > span {
+  font-size: 0.88em;
+  opacity: 0.8;
+}
+.calculator {
+  display: grid;
+  gap: 16px;
+}
+.control {
+  display: grid;
+  gap: 8px;
+}
+.control > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.control input {
+  width: 100%;
+  accent-color: currentColor;
+  cursor: pointer;
+}
+.control select {
+  width: 100%;
+  min-width: 0;
+  color: inherit;
+  background: transparent;
+  padding: 8px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+}
+.result {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.result output {
+  font-size: 1.55rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.checklist {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.checklist label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.checklist input {
+  margin-top: 0.3em;
+  accent-color: currentColor;
+}
+.reset {
+  justify-self: start;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.panel :is(button, input, select, summary):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+.fallback {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 0.76em;
+}
+
+.dashboard {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 12px;
+}
+.subpanel {
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  padding: 12px;
+  border-radius: 12px;
+}
+.subpanel h4 {
+  margin: 0 0 12px;
+  font-weight: 600;
+}
+
+.liveMap {
+  display: grid;
+  gap: 12px;
+}
+.mapToolbar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mapToolbar button {
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  background: transparent;
+  color: inherit;
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.mapToolbar button[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.mapViewport {
+  position: relative;
+  aspect-ratio: 620 / 340;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #dce6e9;
+  touch-action: none;
+  cursor: grab;
+  isolation: isolate;
+}
+.mapViewport:active {
+  cursor: grabbing;
+}
+.panel .mapTile {
+  position: absolute;
+  max-width: none;
+  margin: 0;
+  object-fit: fill;
+  border-radius: 0;
+  user-select: none;
+  pointer-events: none;
+}
+.mapOverlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.mapPin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  border: 2px solid #fff;
+  border-radius: 100%;
+  background: #1762bd;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: 0 1px 5px #0005;
+  cursor: pointer;
+}
+.mapPin[aria-pressed="true"] {
+  background: #111827;
+  z-index: 1;
+}
+.mapAttribution {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 3px 6px;
+  background: #fffe;
+  color: #1b2530;
+  font-size: 10px;
+  z-index: 2;
+}
+.mapAttribution a {
+  color: inherit;
+}

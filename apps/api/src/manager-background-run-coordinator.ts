@@ -193,6 +193,7 @@ export class ManagerBackgroundRunCoordinator {
       const baseRequest = this.#manager.buildRequest({
         includeMessageTimes: true,
         adaptiveUI: true,
+        visualResponses: true,
         projectId: queued.project_id,
         runId: queued.run_id,
         materials: this.#store.getMaterialsForRun(queued.run_id, queued.owner_id),

@@ -8,6 +8,8 @@ import { ResearchComparison, type ResearchSourceSnapshot } from "./research-comp
 import { ResearchSourceRecheck, type SourceRecheckResult } from "./research-source-recheck";
 import { ResearchReceipts, ResearchSourceExclusion } from "./research-receipts";
 import { ResearchWorkSnapshot } from "./research-work-snapshot";
+import { VisualResponse } from "../visual-response";
+import { researchVisualSummary } from "./research-visual-summary";
 import { ResearchSourceOriginControl } from "./research-source-origin";
 import type {
   ResearchRun,
@@ -29,12 +31,7 @@ type Source = ResearchSourceSnapshot & {
 };
 type Citation = { source_id: string; excerpt_id: string };
 type Claim = { text: string; citations: Citation[] };
-type Answer = {
-  summary: Claim[];
-  disagreements: Claim[];
-  gaps: string[];
-  follow_up_questions?: string[];
-};
+type Answer = NonNullable<ResearchRun["answer"]>;
 type Run = {
   id: string;
   project_id: string;
@@ -42,7 +39,7 @@ type Run = {
   search_mode?: ResearchSearchMode;
   search_queries?: string[];
   parent_run_id?: string;
-  activity?: ResearchRun["activity"];
+  activity?: NonNullable<ResearchRun["activity"]>;
   excluded_source_ids?: string[];
   status:
     | "queued"
@@ -699,6 +696,45 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 {current.next_index - sourceCount - duplicateCount} · не проверено из списка:{" "}
                 {current.candidates.length - current.next_index}
               </p>
+              <VisualResponse raw={JSON.stringify(researchVisualSummary(current))} />
+              {current.answer?.visuals?.map((chart, index) => (
+                <section key={index} aria-label={chart.title}>
+                  <VisualResponse
+                    raw={JSON.stringify({
+                      type: "chart",
+                      kind: "bar",
+                      title: chart.title,
+                      labels: chart.points.map((point) => point.label),
+                      series: [
+                        { label: chart.unit, values: chart.points.map((point) => point.value) }
+                      ],
+                      unit: chart.unit
+                    })}
+                  />
+                  <p className={styles.muted}>
+                    Числа из буквальных выдержек. Проверка сопоставимости и истинности остаётся
+                    необходимой.
+                  </p>
+                  <details>
+                    <summary>Источники числовых данных</summary>
+                    <ul>
+                      {chart.points.map((point, i) => (
+                        <li key={i}>
+                          {point.label}: {point.value} {chart.unit} ·{" "}
+                          {citationUrl(point) ? (
+                            <a href={citationUrl(point)!}>
+                              {point.source_id}:{point.excerpt_id}
+                            </a>
+                          ) : (
+                            <span>Выдержка недоступна</span>
+                          )}
+                          <blockquote>{point.quote}</blockquote>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                </section>
+              ))}
               <div className={styles.actions}>
                 {current.status === "completed" && (
                   <button

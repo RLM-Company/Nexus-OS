@@ -17,6 +17,8 @@ import { LoadingDots } from "./ui/feedback";
 import styles from "./chat-code.module.css";
 import { CodeText } from "./ui/code-text";
 import { FormaWorkbench } from "./forma/forma-workbench";
+import { VisualResponse } from "./visual-response";
+import { VisualChatContext } from "./visual-response-state";
 import { AdaptiveProposal, AdaptiveProposalContext } from "./adaptive-ui/proposal";
 import { ChatScheduleProposal, ScheduleChatContext } from "./chat-schedule-proposal";
 import { liveResponseLabel, type LiveResponseStatus } from "./chat-live-state";
@@ -95,6 +97,8 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
   const language = Array.isArray(classes)
     ? classes.find((item: unknown) => typeof item === "string" && item.startsWith("language-"))
     : undefined;
+  if (language === "language-kosmora-view")
+    return <VisualResponse raw={content} offset={node?.position?.start.offset} />;
   const name = language?.slice(9).replace(/[^a-z0-9]/gi, "") || "txt";
   const diff = name === "diff" || name === "patch";
   const lines = content.replace(/\n$/, "").split("\n");
@@ -236,6 +240,7 @@ export function ChatResponse({
   onFollowUp,
   createdAt,
   scheduleChatId,
+  messageId,
   actions
 }: {
   content: string | null;
@@ -246,6 +251,7 @@ export function ChatResponse({
   onFollowUp?: (prompt: string) => void;
   createdAt?: string;
   scheduleChatId?: string | undefined;
+  messageId?: string;
   actions?: ReactNode;
 }) {
   const status = responseStatus ?? (complete ? "completed" : streaming ? "streaming" : "pending");
@@ -276,7 +282,14 @@ export function ChatResponse({
         value={{ ready: complete && !streaming, chatId: scheduleChatId }}
       >
         <AdaptiveProposalContext.Provider value={complete && !streaming}>
-          <ResponseMarkdown content={content} />
+          <VisualChatContext.Provider
+            value={{
+              messageId: complete && !streaming ? messageId : undefined,
+              onFollowUp: complete && !streaming ? onFollowUp : undefined
+            }}
+          >
+            <ResponseMarkdown content={content} />
+          </VisualChatContext.Provider>
         </AdaptiveProposalContext.Provider>
       </ScheduleChatContext.Provider>
       {complete && (

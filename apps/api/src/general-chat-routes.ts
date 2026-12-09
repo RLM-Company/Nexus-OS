@@ -869,6 +869,7 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
         let modelRequest = options.chat.buildRequest({
           includeMessageTimes: true,
           adaptiveUI: true,
+          visualResponses: true,
           chatId: run.chat_id,
           runId: run.id,
           messages: await applyKosmoraActions(

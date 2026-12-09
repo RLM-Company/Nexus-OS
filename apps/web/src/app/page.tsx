@@ -3546,6 +3546,7 @@ export default function Home() {
                           </header>
                         )}
                         <ChatResponse
+                          messageId={message.id}
                           createdAt={message.created_at}
                           content={displayedContent(message)}
                           assistant={message.role === "assistant"}
@@ -3663,6 +3664,7 @@ export default function Home() {
                         ) &&
                         message.status === "completed" && <strong>Новая версия</strong>}
                       <ChatResponse
+                        messageId={message.id}
                         createdAt={message.created_at}
                         scheduleChatId={activeLocalChatId ?? undefined}
                         content={displayedGeneralContent(message)}
