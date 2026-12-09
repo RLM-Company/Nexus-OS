@@ -18,6 +18,8 @@ import { VideoStoryboard } from "./video-storyboard";
 import { ImageGallery } from "./image-gallery";
 import { ImageStudioBatchPanel } from "./image-studio-batch-panel";
 import { ImageStudioLibrary,type StudioProfile } from "./image-studio-library";
+import { ImageStudioPromptAssistant } from "./image-studio-prompt-assistant";
+import { ImageStudioMaskCanvas } from "./image-studio-mask-canvas";
 import styles from "./media-workbench.module.css";
 
 type Reference = ChatImageAttachment & { id: string; url: string };
@@ -334,6 +336,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                 onChange={(event) => setPrompt(event.target.value)}
               />
             </label>
+            {!video && <ImageStudioPromptAssistant prompt={prompt} disabled={!hydrated||reading} onApply={setPrompt}/>}
             {!video && (
               <div className={styles.presets} aria-label="Идеи для изображения">
                 {[
@@ -417,6 +420,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                       {activeMask ? "Заменить маску" : "Добавить маску"}
                       <small>PNG с альфа-каналом · размер как у первого PNG-референса</small>
                     </button>
+                    {maskSourceId && maskSourceMime === "image/png" && (sourceId || firstReference) && <ImageStudioMaskCanvas key={maskSourceId} src={sourceId ? mediaAssetUrl(sourceId) : firstReference!.url} disabled={reading||Boolean(studioProfile)} onMask={(file)=>void readMask(file)}/>}
                     {activeMask && (
                       <button type="button" onClick={() => setMask(undefined)}>
                         Убрать маску {activeMask.name}

@@ -295,3 +295,12 @@
   max-width: 100%;
   max-height: 12rem;
 }
+
+.maskCanvas {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.maskCanvas img { display: block; width: 100%; height: auto; }
+.maskCanvas canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .46; touch-action: none; cursor: crosshair; }
