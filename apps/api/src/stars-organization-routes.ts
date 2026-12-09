@@ -433,11 +433,18 @@ export function registerStarsOrganizationRoutes(
             node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
             acknowledge_cost: Type.Literal(true),
             confirm: Type.Literal(true),
-            management: Type.Optional(Type.Object({
-              target_node_ids: Type.Array(Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }), {
-                minItems: 1, maxItems: 4, uniqueItems: true
-              })
-            }, { additionalProperties: false })),
+            management: Type.Optional(
+              Type.Object(
+                {
+                  target_node_ids: Type.Array(Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }), {
+                    minItems: 1,
+                    maxItems: 4,
+                    uniqueItems: true
+                  })
+                },
+                { additionalProperties: false }
+              )
+            ),
             communication: Type.Optional(
               Type.Object(
                 {
@@ -510,32 +517,49 @@ export function registerStarsOrganizationRoutes(
     {
       validatorCompiler: TypeBoxValidatorCompiler,
       schema: {
-        params: Type.Object({ teamScope: Scope, planId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }),
-        body: Type.Object({
-          project_id: Type.String({ minLength: 1, maxLength: 160 }),
-          graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
-          expected_graph_version: Version,
-          expected_plan_version: Version,
-          expected_organization_version: Version,
-          manager_work_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
-          artifact_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
-          confirm: Type.Literal(true),
-          acknowledge_cost: Type.Literal(true)
-        }, { additionalProperties: false })
+        params: Type.Object({
+          teamScope: Scope,
+          planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: Type.Object(
+          {
+            project_id: Type.String({ minLength: 1, maxLength: 160 }),
+            graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+            expected_graph_version: Version,
+            expected_plan_version: Version,
+            expected_organization_version: Version,
+            manager_work_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+            artifact_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+            confirm: Type.Literal(true),
+            acknowledge_cost: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
       }
     },
-    (request, reply) => ownerOnly(request, reply, (identity) => {
-      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
-      const body = request.body;
-      return store.withOrganizationTaskPlan(
-        request.params.teamScope, identity.owner_id, request.params.planId,
-        body.expected_organization_version, body.expected_plan_version,
-        (plan, org) => dag.applyOrganizationDelegation(
-          body.project_id, identity.owner_id, body.graph_id, body.expected_graph_version,
-          body.manager_work_id, body.artifact_sha256, plan, org
-        )
-      );
-    })
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        const body = request.body;
+        return store.withOrganizationTaskPlan(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.planId,
+          body.expected_organization_version,
+          body.expected_plan_version,
+          (plan, org) =>
+            dag.applyOrganizationDelegation(
+              body.project_id,
+              identity.owner_id,
+              body.graph_id,
+              body.expected_graph_version,
+              body.manager_work_id,
+              body.artifact_sha256,
+              plan,
+              org
+            )
+        );
+      })
   );
   app.post<{
     Params: { teamScope: string; planId: string };
