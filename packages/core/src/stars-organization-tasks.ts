@@ -62,28 +62,44 @@ export function organizationDelegationCandidates(
   );
   const manager = positions.get(source?.assignment_id ?? "");
   const authority = effective.get(manager?.id ?? "");
-  if (!manager || !source || !authority?.available_for_future_execution ||
+  if (
+    !manager ||
+    !source ||
+    !authority?.available_for_future_execution ||
     !["chief", "manager"].includes(manager.role) ||
     people.get(manager.participant_id)?.kind !== "agent" ||
-    Number(authority.effective_autonomy_ceiling.slice(1)) < 3)
+    Number(authority.effective_autonomy_ceiling.slice(1)) < 3
+  )
     return [];
   return graph.nodes.flatMap((node) => {
     const target = stage.assignments.find((a) => a.node_id === node.id);
     const position = positions.get(target?.assignment_id ?? "");
     const permission = effective.get(position?.id ?? "");
-    if (!target || !position || !permission?.available_for_future_execution ||
-      position.id === manager.id || people.get(position.participant_id)?.kind !== "agent" ||
+    if (
+      !target ||
+      !position ||
+      !permission?.available_for_future_execution ||
+      position.id === manager.id ||
+      people.get(position.participant_id)?.kind !== "agent" ||
       Number(permission.effective_autonomy_ceiling.slice(1)) < 2 ||
-      node.depends_on.length || node.organization_wait || node.status === "cancelled")
+      node.depends_on.length ||
+      node.organization_wait ||
+      node.status === "cancelled"
+    )
       return [];
     let cursor = position.manager_assignment_id;
     const visited = new Set<string>();
     while (cursor && !visited.has(cursor)) {
       if (cursor === manager.id)
-        return [{
-          node_id: node.id, assignment_id: position.id, title: node.title, goal: node.goal,
-          effective_autonomy_ceiling: permission.effective_autonomy_ceiling
-        }];
+        return [
+          {
+            node_id: node.id,
+            assignment_id: position.id,
+            title: node.title,
+            goal: node.goal,
+            effective_autonomy_ceiling: permission.effective_autonomy_ceiling
+          }
+        ];
       visited.add(cursor);
       cursor = positions.get(cursor)?.manager_assignment_id ?? null;
     }
