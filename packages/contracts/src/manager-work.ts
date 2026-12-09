@@ -6,6 +6,17 @@ import type { ModelOutputCheckpoint } from "./model-output-checkpoint.js";
 import type { OrganizationCommunicationGrant } from "./stars-organization-messages.js";
 import type { AutonomyLevel } from "./policy.js";
 
+export type OrganizationQualityGrant = {
+  source_node_id: string;
+  source_work_id: string;
+  artifact_refs: { id: string; sha256: string }[];
+  criteria: string;
+};
+export type OrganizationQualityReport = {
+  verdict: "PASS" | "REVISE";
+  summary: string;
+  findings: { severity: "minor" | "major" | "critical"; text: string; artifact_id: string }[];
+};
 export type OrganizationReassignment = {
   previous_work_id: string;
   assignment_id: string;
@@ -342,6 +353,7 @@ export interface ManagerWork {
     bound: boolean;
     task_only?: true;
     organization_dispatch?: true;
+    organization_quality?: OrganizationQualityGrant;
     organization_parallel?: { policy_version: number; dependency_artifact_ids: string[] };
     organization_reassignment?: OrganizationReassignment;
     organization_communication?: OrganizationCommunicationGrant;
