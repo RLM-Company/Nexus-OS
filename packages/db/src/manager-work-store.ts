@@ -672,12 +672,19 @@ export class ManagerWorkStore {
       return false;
     const quality = binding.organization_quality;
     if (quality) {
-      if (binding.attempt !== 1 || graph.organization_parallel || node.organization_wait ||
-        binding.organization_reassignment || binding.organization_management || binding.organization_delegated_by ||
+      if (
+        binding.attempt !== 1 ||
+        graph.organization_parallel ||
+        node.organization_wait ||
+        binding.organization_reassignment ||
+        binding.organization_management ||
+        binding.organization_delegated_by ||
         binding.organization_communication?.inbox_sequences.length ||
         binding.organization_communication?.recipient_assignment_ids.length ||
         JSON.stringify(node.attempts[0]?.organization_quality) !== JSON.stringify(quality) ||
-        JSON.stringify(node.attempts[0]?.source_artifact_ids) !== JSON.stringify(quality.artifact_refs.map((a) => a.id)))
+        JSON.stringify(node.attempts[0]?.source_artifact_ids) !==
+          JSON.stringify(quality.artifact_refs.map((a) => a.id))
+      )
         return false;
       try {
         this.organizationQualityEvidence(graph, node.id, quality);
@@ -869,33 +876,58 @@ export class ManagerWorkStore {
     );
   }
 
-  organizationQualityEvidence(graph: WorkDag, reviewerNodeId: string, grant: OrganizationQualityGrant) {
+  organizationQualityEvidence(
+    graph: WorkDag,
+    reviewerNodeId: string,
+    grant: OrganizationQualityGrant
+  ) {
     const stage = graph.organization_stage;
     const node = graph.nodes.find((n) => n.id === reviewerNodeId);
     const source = graph.nodes.find((n) => n.id === grant.source_node_id);
     const reviewer = stage?.assignments.find((a) => a.node_id === reviewerNodeId);
     const author = stage?.assignments.find((a) => a.node_id === grant.source_node_id);
     const sourceWork = this.get(grant.source_work_id, graph.owner_id);
-    if (!stage || !node || !source || !reviewer || !author ||
+    if (
+      !stage ||
+      !node ||
+      !source ||
+      !reviewer ||
+      !author ||
       reviewer.participant_id === author.participant_id ||
       reviewer.assignment_id === author.assignment_id ||
-      node.depends_on.length !== 1 || node.depends_on[0] !== source.id ||
-      source.attempts.length !== 1 || source.attempts[0]?.work_id !== grant.source_work_id ||
+      node.depends_on.length !== 1 ||
+      node.depends_on[0] !== source.id ||
+      source.attempts.length !== 1 ||
+      source.attempts[0]?.work_id !== grant.source_work_id ||
       !this.organizationSourceCompleted(graph, source.id) ||
       sourceWork?.dag_binding?.organization_quality ||
-      !grant.criteria.trim() || grant.criteria.length > 2000 ||
-      !grant.artifact_refs.length || grant.artifact_refs.length > 8 ||
-      new Set(grant.artifact_refs.map((a) => a.id)).size !== grant.artifact_refs.length)
+      !grant.criteria.trim() ||
+      grant.criteria.length > 2000 ||
+      !grant.artifact_refs.length ||
+      grant.artifact_refs.length > 8 ||
+      new Set(grant.artifact_refs.map((a) => a.id)).size !== grant.artifact_refs.length
+    )
       throw new ManagerWorkConflict("ORGANIZATION_QUALITY_INVALID");
     const evidence = grant.artifact_refs.map((ref) => {
       const file = this.runtime.verifiedArtifact(graph.project_id, graph.owner_id, ref.id);
-      if (!file || file.metadata.work_id !== grant.source_work_id ||
+      if (
+        !file ||
+        file.metadata.work_id !== grant.source_work_id ||
         file.metadata.sha256 !== ref.sha256 ||
-        ["organization_messages.json", "organization_delegation.json", "organization_quality.json"].includes(file.metadata.name.toLowerCase()))
+        [
+          "organization_messages.json",
+          "organization_delegation.json",
+          "organization_quality.json"
+        ].includes(file.metadata.name.toLowerCase())
+      )
         throw new ManagerWorkConflict("ORGANIZATION_QUALITY_EVIDENCE_INVALID");
       return {
-        artifact_id: ref.id, sha256: ref.sha256, name: file.metadata.name,
-        bytes: file.metadata.bytes, version: file.metadata.version, content: file.content
+        artifact_id: ref.id,
+        sha256: ref.sha256,
+        name: file.metadata.name,
+        bytes: file.metadata.bytes,
+        version: file.metadata.version,
+        content: file.content
       };
     });
     if (JSON.stringify(evidence).length > 24000)
@@ -903,35 +935,55 @@ export class ManagerWorkStore {
     return evidence;
   }
 
-  validateOrganizationQuality(work: ManagerWork, files: ManagerWorkFiles): OrganizationQualityReport | null {
+  validateOrganizationQuality(
+    work: ManagerWork,
+    files: ManagerWorkFiles
+  ): OrganizationQualityReport | null {
     if (!work.dag_binding?.organization_dispatch) return null;
     const grant = work.dag_binding.organization_quality;
     const report = files.files.find((f) => f.name.toLowerCase() === "organization_quality.json");
-    const invalid = (): never => { throw new ManagerWorkConflict("ORGANIZATION_QUALITY_REPORT_INVALID"); };
+    const invalid = (): never => {
+      throw new ManagerWorkConflict("ORGANIZATION_QUALITY_REPORT_INVALID");
+    };
     if (!grant) {
       if (report) return invalid();
       return null;
     }
-    if (!report || report.name !== "organization_quality.json" || files.files.length !== 1) return invalid();
+    if (!report || report.name !== "organization_quality.json" || files.files.length !== 1)
+      return invalid();
     let value: unknown;
-    try { value = JSON.parse(report.content); } catch { return invalid(); }
+    try {
+      value = JSON.parse(report.content);
+    } catch {
+      return invalid();
+    }
     if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
     const { verdict, summary, findings } = value as Record<string, unknown>;
-    if (Object.keys(value).length !== 3 ||
+    if (
+      Object.keys(value).length !== 3 ||
       (verdict !== "PASS" && verdict !== "REVISE") ||
-      typeof summary !== "string" || !summary.trim() || summary.length > 2000 ||
-      !Array.isArray(findings) || findings.length > 12 ||
-      (verdict === "REVISE" && !findings.length))
+      typeof summary !== "string" ||
+      !summary.trim() ||
+      summary.length > 2000 ||
+      !Array.isArray(findings) ||
+      findings.length > 12 ||
+      (verdict === "REVISE" && !findings.length)
+    )
       return invalid();
     const checked: OrganizationQualityReport["findings"] = [];
     for (const raw of findings as unknown[]) {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return invalid();
       const { severity, text, artifact_id } = raw as Record<string, unknown>;
-      if (Object.keys(raw).length !== 3 ||
+      if (
+        Object.keys(raw).length !== 3 ||
         (severity !== "minor" && severity !== "major" && severity !== "critical") ||
         (verdict === "PASS" && severity !== "minor") ||
-        typeof text !== "string" || !text.trim() || text.length > 1000 ||
-        typeof artifact_id !== "string" || !grant.artifact_refs.some((a) => a.id === artifact_id))
+        typeof text !== "string" ||
+        !text.trim() ||
+        text.length > 1000 ||
+        typeof artifact_id !== "string" ||
+        !grant.artifact_refs.some((a) => a.id === artifact_id)
+      )
         return invalid();
       checked.push({ severity, text, artifact_id });
     }
