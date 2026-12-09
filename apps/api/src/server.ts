@@ -16,6 +16,7 @@ import {
   PresentationManifestStore,
   PresentationReferenceStore,
   PresentationRenderStore,
+  ImageStudioStore,
   NotificationStore,
   OwnerSkillStore,
   SqliteIntelligenceGraphWorkspaceRepository,
@@ -201,6 +202,7 @@ try {
   const presentationManifestStore = new PresentationManifestStore(database.sqlite);
   const presentationReferenceStore = new PresentationReferenceStore(database.sqlite);
   const presentationRenderStore = new PresentationRenderStore(database.sqlite);
+  const imageStudioStore = new ImageStudioStore(database.sqlite);
   const notificationStore = new NotificationStore(database.sqlite);
   const adaptiveUIStore = new AdaptiveUIStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
@@ -330,7 +332,7 @@ try {
   ownerPrivacy.register(
     new ResearchIntegratedPrivacyAdapter(database.sqlite, researchStore, () => researchCoordinator)
   );
-  ownerPrivacy.register(new MediaIntegratedPrivacyAdapter(mediaService));
+  ownerPrivacy.register(new MediaIntegratedPrivacyAdapter(mediaService,imageStudioStore));
   ownerPrivacy.register(
     new CodeIntegratedPrivacyAdapter(database.sqlite, codeAgentService, githubDraftStore)
   );
@@ -408,6 +410,7 @@ try {
     presentationManifestStore,
     presentationReferenceStore,
     presentationRenderStore,
+    imageStudioStore,
     notificationStore,
     adaptiveUIStore,
     ownerSkillStore,
