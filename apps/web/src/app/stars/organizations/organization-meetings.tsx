@@ -11,6 +11,8 @@ import type {
 import type { AssignmentView } from "./organization-editor";
 import { newId } from "./organization-layout";
 import styles from "./organization.module.css";
+import { MemberRequestError } from "./organization-members";
+import { OrganizationMeetingRuntime } from "./organization-meeting-runtime";
 
 type View = StarsOrganization & { assignments: AssignmentView[] };
 type EventAction = OrganizationMeetingEvent["action"];
@@ -95,8 +97,9 @@ export function OrganizationMeetings({
     } catch (error) {
       if (!signal.aborted) {
         if (
-          error instanceof MeetingRequestError &&
-          [401, 403, 404, 410, 423].includes(error.status)
+          (error instanceof MeetingRequestError &&
+            [401, 403, 404, 410, 423].includes(error.status)) ||
+          (error instanceof MemberRequestError && [401, 403, 410, 423].includes(error.status))
         )
           onAccessLost();
         else failure(error);
@@ -111,7 +114,8 @@ export function OrganizationMeetings({
   const valid = (m: OrganizationMeeting) =>
     m.team_scope === organization.team_scope &&
     m.execution_enabled === false &&
-    m.report_status === "not_delivered";
+    (m.report_status === "not_delivered" ||
+      (m.report_status === "recorded_for_manager" && Boolean(m.resolution)));
   const put = (m: OrganizationMeeting) => {
     if (!valid(m)) throw Error("SCOPE_MISMATCH");
     setPage((old) => ({ ...old, items: [m, ...old.items.filter((item) => item.id !== m.id)] }));
@@ -180,7 +184,12 @@ export function OrganizationMeetings({
     );
   };
   const submit = () => {
-    if (disabled || (!pendingEvent && (!meeting || !live))) return;
+    if (
+      disabled ||
+      meeting?.automatic_round?.status === "running" ||
+      (!pendingEvent && (!meeting || !live))
+    )
+      return;
     const common = {
       client_request_id: newId(),
       expected_meeting_version: meeting?.version ?? 1,
@@ -249,8 +258,8 @@ export function OrganizationMeetings({
     <section className={styles.panel} aria-label="Совещания организации">
       <h2>Совещания</h2>
       <p className={styles.muted}>
-        Ручной протокол владельца. Назначенные должности — наблюдатели в проекте совещания, а не
-        подключённые собеседники. Доставка отчёта и запуск агентов выключены.
+        Совещание с ручными записями владельца и проверенными репликами агентов. Модельные запросы и
+        автоматические раунды требуют отдельного допуска.
       </p>
       <fieldset className={styles.form} disabled={disabled || busy || Boolean(pendingEvent)}>
         <label>
@@ -347,8 +356,10 @@ export function OrganizationMeetings({
         <section className={styles.panel}>
           <h3>{meeting.input.title}</h3>
           <p>
-            Версия {meeting.version} · Состав версии {meeting.organization_version} · Протокол не
-            доставлен
+            Версия {meeting.version} · Состав версии {meeting.organization_version} ·{" "}
+            {meeting.report_status === "recorded_for_manager"
+              ? "Итог записан в журнал для руководителя (не подтверждение прочтения)"
+              : "Протокол пока не передан"}
           </p>
           <p>Руководитель: {label(meeting.input.report_to_assignment_id)}</p>
           <ol>
@@ -357,15 +368,23 @@ export function OrganizationMeetings({
             ))}
           </ol>
           <p>Назначенные участники: {meeting.input.assignment_ids.map(label).join(", ")}</p>
-          <h4>Аргументы, возражения и решения (записаны владельцем)</h4>
+          <h4>Аргументы, возражения и решения</h4>
           {meeting.protocol.claims.map((c) => (
             <p key={c.id}>
-              {c.id} · {c.kind}: {c.text}
+              {c.id} ·{" "}
+              {c.participant_id === meeting.protocol.moderator_id
+                ? "Владелец"
+                : label(c.participant_id.replace(/^position:/, ""))}{" "}
+              · {c.kind}: {c.text}
             </p>
           ))}
           {meeting.protocol.objections.map((o) => (
             <p key={o.id}>
-              {o.id} · Возражение к {o.target_claim_id}: {o.weak_point}. Альтернатива: {o.proposal}
+              {o.id} ·{" "}
+              {o.participant_id === meeting.protocol.moderator_id
+                ? "Владелец"
+                : label(o.participant_id.replace(/^position:/, ""))}{" "}
+              · Возражение к {o.target_claim_id}: {o.weak_point}. Альтернатива: {o.proposal}
             </p>
           ))}
           {meeting.protocol.decisions.map((d) => (
@@ -375,7 +394,21 @@ export function OrganizationMeetings({
             </p>
           ))}
           {!live && <p>Протокол закрыт для новых записей или состав организации изменился.</p>}
-          {(live || pendingEvent) && (
+          <OrganizationMeetingRuntime
+            key={meeting.id + ":" + meeting.version}
+            meeting={meeting}
+            organization={organization}
+            disabled={disabled || busy || Boolean(pendingCreate) || Boolean(pendingEvent)}
+            run={run}
+            put={put}
+            reload={() => load()}
+          />
+          {meeting.automatic_round?.status === "running" && (
+            <p className={styles.muted}>
+              Ручные записи недоступны, пока действует автоматический раунд.
+            </p>
+          )}
+          {(live || pendingEvent) && meeting.automatic_round?.status !== "running" && (
             <fieldset className={styles.form} disabled={disabled || busy || Boolean(pendingCreate)}>
               <label>
                 Действие
