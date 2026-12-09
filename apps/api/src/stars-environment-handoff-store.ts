@@ -2,7 +2,15 @@
  * filesystem lock. A crashed writer leaves a fence requiring reconciliation;
  * never infer source cancellation from a timeout or steal a stale lock. */
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
 import { join } from "node:path";
 import type { StarsEnvironmentHandoff } from "@cosmora/core";
 
@@ -20,7 +28,11 @@ function fileFor(root: string, taskId: string): string {
 function atomicWrite(path: string, value: StoredHandoff): void {
   const temporary = path + "." + randomUUID() + ".tmp";
   try {
-    writeFileSync(temporary, JSON.stringify(value, null, 2), { encoding: "utf8", flag: "wx", flush: true });
+    writeFileSync(temporary, JSON.stringify(value, null, 2), {
+      encoding: "utf8",
+      flag: "wx",
+      flush: true
+    });
     renameSync(temporary, path);
   } finally {
     rmSync(temporary, { force: true });
@@ -28,14 +40,25 @@ function atomicWrite(path: string, value: StoredHandoff): void {
 }
 function locked<T>(path: string, run: () => T): T {
   const lock = path + ".lock";
-  try { mkdirSync(lock); } catch { throw Error("HANDOFF_FENCED"); }
-  try { return run(); } finally { rmdirSync(lock); }
+  try {
+    mkdirSync(lock);
+  } catch {
+    throw Error("HANDOFF_FENCED");
+  }
+  try {
+    return run();
+  } finally {
+    rmdirSync(lock);
+  }
 }
 function read(path: string): StoredHandoff | null {
   if (!existsSync(path)) return null;
   // Corruption is not equivalent to a missing operation.
   const value = JSON.parse(readFileSync(path, "utf8")) as StoredHandoff;
-  if (!value.handoff || !["prepared","source_cancelled","target_active","failed"].includes(value.state))
+  if (
+    !value.handoff ||
+    !["prepared", "source_cancelled", "target_active", "failed"].includes(value.state)
+  )
     throw Error("HANDOFF_CORRUPT");
   return value;
 }
@@ -51,10 +74,16 @@ export function createHandoffStore(root: string) {
       return locked(path, () => {
         const previous = read(path);
         if (previous) {
-          if (fingerprint(previous.handoff) !== fingerprint(handoff)) throw Error("HANDOFF_CONFLICT");
+          if (fingerprint(previous.handoff) !== fingerprint(handoff))
+            throw Error("HANDOFF_CONFLICT");
           return previous;
         }
-        const stored: StoredHandoff = { handoff, state: "prepared", prepared_at: at, updated_at: at };
+        const stored: StoredHandoff = {
+          handoff,
+          state: "prepared",
+          prepared_at: at,
+          updated_at: at
+        };
         atomicWrite(path, stored);
         return stored;
       });
@@ -98,7 +127,10 @@ export function createHandoffStore(root: string) {
           ...stored,
           state: "failed",
           updated_at: new Date().toISOString(),
-          handoff: { ...stored.handoff, unfinished_operations: [...stored.handoff.unfinished_operations, reason] }
+          handoff: {
+            ...stored.handoff,
+            unfinished_operations: [...stored.handoff.unfinished_operations, reason]
+          }
         };
         atomicWrite(path, next);
         return next;
