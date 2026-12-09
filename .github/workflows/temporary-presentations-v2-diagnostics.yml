@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.head_ref == 'feature/presentations-v2-analysis-ui'
+    if: github.head_ref == 'feature/presentations-v2-design-ai'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -25,7 +25,7 @@ jobs:
       - name: Pinned formatter output
         run: |
           set -euo pipefail
-          pnpm exec prettier --write apps/api/src/presentation-privacy.ts apps/api/src/presentation-reference-analysis.ts apps/api/src/presentation-reference-routes.ts apps/api/src/presentation-reference-search-routes.ts apps/api/src/presentation-source-routes.ts apps/api/test/presentation-history.test.ts apps/api/test/presentation-manifests.test.ts apps/api/test/presentation-reference-analysis.test.ts apps/api/test/presentation-reference-search.test.ts apps/api/test/presentation-references.test.ts apps/api/test/presentation-renders.test.ts apps/web/src/app/presentations/presentation-reference-analysis.tsx apps/web/src/app/presentations/presentation-reference-search.tsx apps/web/src/app/presentations/presentation-references.tsx apps/web/src/app/presentations/presentation-source.tsx apps/web/src/app/presentations/presentations.module.css apps/web/src/app/presentations/workspace-content.tsx packages/db/src/presentation-manifest-store.ts packages/db/src/presentation-reference-analysis.ts packages/db/src/presentation-reference-store.ts packages/db/src/presentation-render-store.ts
+          pnpm exec prettier --write apps/api/src/presentation-*.ts apps/api/test/presentation-*.test.ts apps/web/src/app/presentations/*.tsx apps/web/src/app/presentations/presentations.module.css packages/db/src/presentation-*.ts
           git diff --name-only -z | while IFS= read -r -d '' f; do
             printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
             base64 -w 120 "$f"
@@ -34,5 +34,5 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
         if: always()
-      - run: pnpm --filter @cosmora/api exec vitest run test/presentation-history.test.ts test/presentation-renders.test.ts test/presentation-manifests.test.ts test/presentation-references.test.ts test/presentation-reference-search.test.ts test/presentation-reference-analysis.test.ts
+      - run: pnpm --filter @cosmora/api exec vitest run test/presentation-history.test.ts test/presentation-renders.test.ts test/presentation-manifests.test.ts test/presentation-references.test.ts test/presentation-reference-search.test.ts test/presentation-reference-analysis.test.ts test/presentation-design.test.ts test/presentation-design-ai.test.ts
         if: always()
