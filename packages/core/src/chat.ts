@@ -12,13 +12,9 @@ import { resolveSkillConflicts } from "./skill-conflict-resolution.js";
 import { estimateInputTokensUpperBound } from "./manager.js";
 import { assertEntityId, normalizeCommonModelServiceOptions } from "./model-service-options.js";
 import { messageWithMaterials } from "./message-materials.js";
-import { conversationWindow, modelInputContextBudget } from "./conversation-window.js";
-import {
-  CONTEXT_MEMORY_RULES,
-  assertContextMemoryComplete,
-  fitContextMemory
-} from "./context-memory.js";
-import { mergeContextMemory } from "./context-memory.js";
+import { modelInputContextBudget } from "./conversation-window.js";
+import { packConversationContext } from "./context-engine.js";
+import { assertContextMemoryComplete, mergeContextMemory } from "./context-memory.js";
 import { compactChatHistory } from "./history-compaction.js";
 import { tagContextMemoryRequest } from "./memory-usage.js";
 import { WRITING_QUALITY_RULES } from "./writing-quality.js";
@@ -118,6 +114,11 @@ export class ChatService {
       ? compactChatHistory(context.messages, context.historyCompaction)
       : undefined;
     const recalledMemory = mergeContextMemory(compacted?.memory, context.recalledMemory);
+    if (
+      recalledMemory &&
+      (recalledMemory.target.kind !== "chat" || recalledMemory.target.id !== context.chatId)
+    )
+      throw new Error("MEMORY_TARGET_MISMATCH");
     assertContextMemoryComplete(recalledMemory);
 
     const conversation: ModelMessage[] = (compacted?.messages ?? context.messages)
@@ -192,40 +193,13 @@ export class ChatService {
             : "")
       }
     ];
-    let includedMemory: ContextMemoryBundle | undefined;
-    if (recalledMemory?.items.length) {
-      const index = conversation.findLastIndex((message) => message.role === "user");
-      if (index >= 0) {
-        const original = conversation[index]!;
-        const available =
-          this.#contextBudget -
-          256 -
-          estimateInputTokensUpperBound(prefix) -
-          estimateInputTokensUpperBound(conversation.slice(index));
-        // If the question itself is too large, keep the existing ordinary input error.
-        if (available >= 0) {
-          const framing = CONTEXT_MEMORY_RULES + "\n\n\nТекущее сообщение:\n";
-          const fitted = fitContextMemory(
-            recalledMemory,
-            available - new TextEncoder().encode(framing).length,
-            context.messages.findLast((message) => message.role === "user")?.content
-          );
-          if (fitted) {
-            includedMemory = fitted;
-            conversation[index] = {
-              ...original,
-              content:
-                CONTEXT_MEMORY_RULES +
-                "\n" +
-                JSON.stringify(fitted) +
-                "\n\nТекущее сообщение:\n" +
-                original.content
-            };
-          }
-        }
-      }
-    }
-    const messages = conversationWindow(prefix, conversation, this.#contextBudget);
+    const { messages, memory: includedMemory } = packConversationContext({
+      prefix,
+      conversation,
+      memory: recalledMemory,
+      inputBudget: this.#contextBudget,
+      query: context.messages.findLast((message) => message.role === "user")?.content
+    });
 
     return tagContextMemoryRequest(
       {
