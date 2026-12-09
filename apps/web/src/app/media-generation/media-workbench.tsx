@@ -41,7 +41,12 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
   useEffect(() => {
     if (gallery || !navigation.current) return;
     navigation.current = false;
-    const target = section === "edit" ? editSection.current : section === "profiles" ? profileSection.current : null;
+    const target =
+      section === "edit"
+        ? editSection.current
+        : section === "profiles"
+          ? profileSection.current
+          : null;
     if (!target) return;
     const details = target.querySelector("details");
     if (details) details.open = true;
@@ -95,7 +100,17 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
           setRatio(value.ratio);
         if (
           typeof value.style === "string" &&
-          ["Авто", "Фотореализм", "Иллюстрация", "Кино", "Минимализм", "Аниме", "3D", "Акварель", "Редакционный"].includes(value.style)
+          [
+            "Авто",
+            "Фотореализм",
+            "Иллюстрация",
+            "Кино",
+            "Минимализм",
+            "Аниме",
+            "3D",
+            "Акварель",
+            "Редакционный"
+          ].includes(value.style)
         )
           setStyle(value.style);
         if (typeof value.duration === "string" && ["5", "10", "15"].includes(value.duration))
@@ -242,6 +257,8 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
     );
   };
   const selectSource = useCallback((job: MediaJob) => {
+    setStudioProfile(null);
+    setSection("edit");
     epoch.current++;
     refs.current.forEach((file) => URL.revokeObjectURL(file.url));
     refs.current = [];
@@ -346,11 +363,27 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
       </header>
       {!video && (
         <div className={styles.views} role="group" aria-label="Раздел изображений">
-          <button type="button" aria-pressed={!gallery && section === "create"} onClick={() => navigate("create")}>
+          <button
+            type="button"
+            aria-pressed={!gallery && section === "create"}
+            onClick={() => navigate("create")}
+          >
             <WorkspaceIcon name="plus" /> Создать
           </button>
-          <button type="button" aria-pressed={!gallery && section === "edit"} onClick={() => navigate("edit")}>Редактор</button>
-          <button type="button" aria-pressed={!gallery && section === "profiles"} onClick={() => navigate("profiles")}>Персонажи и стили</button>
+          <button
+            type="button"
+            aria-pressed={!gallery && section === "edit"}
+            onClick={() => navigate("edit")}
+          >
+            Редактор
+          </button>
+          <button
+            type="button"
+            aria-pressed={!gallery && section === "profiles"}
+            onClick={() => navigate("profiles")}
+          >
+            Персонажи и стили
+          </button>
           <button type="button" aria-pressed={gallery} onClick={() => setGallery(true)}>
             <WorkspaceIcon name="images" /> Галерея
           </button>
@@ -385,8 +418,17 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               />
             </label>
             {!video && <ImageStudioWorkBrief onApply={setPrompt} />}
-            {!video && studioProfile && <p role="status">Профиль: {studioProfile.name} · v{studioProfile.version}</p>}
-            {!video && capabilities?.image_generation && <p>Модель: {capabilities.image_generation.model ?? "не подключена"} · {capabilities.image_generation.ready ? "доступна" : "недоступна"}</p>}
+            {!video && studioProfile && (
+              <p role="status">
+                Профиль: {studioProfile.name} · v{studioProfile.version}
+              </p>
+            )}
+            {!video && capabilities?.image_generation && (
+              <p>
+                Модель: {capabilities.image_generation.model ?? "не подключена"} ·{" "}
+                {capabilities.image_generation.ready ? "доступна" : "недоступна"}
+              </p>
+            )}
             {!video && (
               <ImageStudioPromptAssistant
                 prompt={prompt}
@@ -615,7 +657,17 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                   value={style}
                   onChange={(event) => setStyle(event.target.value)}
                 >
-                  {["Авто", "Фотореализм", "Иллюстрация", "Кино", "Минимализм", "Аниме", "3D", "Акварель", "Редакционный"].map((value) => (
+                  {[
+                    "Авто",
+                    "Фотореализм",
+                    "Иллюстрация",
+                    "Кино",
+                    "Минимализм",
+                    "Аниме",
+                    "3D",
+                    "Акварель",
+                    "Редакционный"
+                  ].map((value) => (
                     <option key={value}>{value}</option>
                   ))}
                 </select>
@@ -689,12 +741,12 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
             ) : (
               <>
                 <div ref={profileSection} tabIndex={-1}>
-                <ImageStudioLibrary
-                  selected={studioProfile}
-                  onSelect={setStudioProfile}
-                  onUseReference={(file) => void read([file])}
-                  disabled={!hydrated || reading}
-                />
+                  <ImageStudioLibrary
+                    selected={studioProfile}
+                    onSelect={setStudioProfile}
+                    onUseReference={(file) => void read([file])}
+                    disabled={!hydrated || reading}
+                  />
                 </div>
                 <ImageStudioBatchPanel
                   profile={studioProfile}

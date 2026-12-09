@@ -1237,7 +1237,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.researchCoordinatorCreated?.(coordinator);
     app.addHook("onClose", () => coordinator.stop());
   }
-  if (dependencies.managerWorkStore && dependencies.projectStore) registerImageStudioWorkBriefRoutes(app, dependencies.managerWorkStore, dependencies.projectStore, identityFor);
+  if (dependencies.managerWorkStore && dependencies.projectStore)
+    registerImageStudioWorkBriefRoutes(
+      app,
+      dependencies.managerWorkStore,
+      dependencies.projectStore,
+      identityFor
+    );
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
   if (dependencies.imageStudioStore)
     registerImageStudioLibraryRoutes(

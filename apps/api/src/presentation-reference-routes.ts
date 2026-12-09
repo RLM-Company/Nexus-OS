@@ -92,26 +92,52 @@ export function registerPresentationReferenceRoutes(
       }
     }
   );
-  if (media) app.post<{ Params: { id: string }; Body: { source_id: string; sha256: string; reviewed: true } }>(
-    `${url}/from-studio`,
-    { schema: { params, body: Type.Object({ source_id: uuid, sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }), reviewed: Type.Literal(true) }, { additionalProperties: false }) } },
-    (request, reply) => {
-      reply.header("Cache-Control", "private, no-store");
-      try {
-        const owner = identityFor(request).owner_id;
-        decks.get(owner, request.params.id);
-        const job = media.get(request.body.source_id, owner);
-        const asset = job?.kind === "image" && job.status === "done" ? media.asset(job.id, owner) : null;
-        if (!asset || !job) throw new PresentationError("NOT_FOUND");
-        if (createHash("sha256").update(asset.bytes).digest("hex") !== request.body.sha256) throw new PresentationError("CONFLICT");
-        if (asset.bytes.length > 1_000_000) throw new PresentationError("LIMIT_EXCEEDED");
-        if (asset.mime !== "image/png" && asset.mime !== "image/jpeg") throw new PresentationError("INVALID_DECK");
-        return reply.code(201).send(refs.put(owner, request.params.id, {
-          kind: "image", name: `studio-${job.id}.${asset.extension}`, media_type: asset.mime, data_base64: asset.bytes.toString("base64")
-        }));
-      } catch (cause) { return error(reply, cause); }
-    }
-  );
+  if (media)
+    app.post<{
+      Params: { id: string };
+      Body: { source_id: string; sha256: string; reviewed: true };
+    }>(
+      `${url}/from-studio`,
+      {
+        schema: {
+          params,
+          body: Type.Object(
+            {
+              source_id: uuid,
+              sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+              reviewed: Type.Literal(true)
+            },
+            { additionalProperties: false }
+          )
+        }
+      },
+      (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        try {
+          const owner = identityFor(request).owner_id;
+          decks.get(owner, request.params.id);
+          const job = media.get(request.body.source_id, owner);
+          const asset =
+            job?.kind === "image" && job.status === "done" ? media.asset(job.id, owner) : null;
+          if (!asset || !job) throw new PresentationError("NOT_FOUND");
+          if (createHash("sha256").update(asset.bytes).digest("hex") !== request.body.sha256)
+            throw new PresentationError("CONFLICT");
+          if (asset.bytes.length > 1_000_000) throw new PresentationError("LIMIT_EXCEEDED");
+          if (asset.mime !== "image/png" && asset.mime !== "image/jpeg")
+            throw new PresentationError("INVALID_DECK");
+          return reply.code(201).send(
+            refs.put(owner, request.params.id, {
+              kind: "image",
+              name: `studio-${job.id}.${asset.extension}`,
+              media_type: asset.mime,
+              data_base64: asset.bytes.toString("base64")
+            })
+          );
+        } catch (cause) {
+          return error(reply, cause);
+        }
+      }
+    );
   app.get<{ Params: { id: string; referenceId: string } }>(
     `${url}/:referenceId/image`,
     { schema: { params: Type.Object({ id: uuid, referenceId: uuid }) } },
