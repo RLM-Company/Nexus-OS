@@ -323,9 +323,8 @@ export class GeneralChatBackgroundRunCoordinator {
             queued.run_id,
             modelRequest,
             controller.signal,
+            latestUser,
             this.#store.getChat(queued.chat_id, queued.owner_id)?.mode === "kosmora"
-              ? latestUser
-              : undefined
           )
         : { request: modelRequest, relay: false };
       modelRequest = prepared.request;

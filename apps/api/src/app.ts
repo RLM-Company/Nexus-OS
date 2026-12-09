@@ -1,3 +1,4 @@
+import { adaptProjectReasoningRequest } from "./account-settings/adaptive-reasoning.js";
 import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; // Harness 2 wiring (2 lines)
 import { registerDocumentWorkspaceRoutes } from "./document-workspace-routes.js";
 import { registerGithubIssueRoutes } from "./github-issue-routes.js";
@@ -3894,12 +3895,19 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         runtimeMetrics.runStarted();
         const accountHolds = new Map<number, string>();
         try {
-          const modelRequest = manager.buildRequest({
+          const baseRequest = manager.buildRequest({
             projectId: run.project_id,
             runId: run.id,
             materials: store.getMaterialsForRun(run.id, ownerId),
             messages: conversation
           });
+          const modelRequest = adaptProjectReasoningRequest(
+            baseRequest,
+            conversation.findLast((message) => message.role === "user"),
+            ownerId,
+            dependencies.accountStore,
+            modelGateway
+          );
           for await (const event of streamWithServices(
             modelGateway,
             modelRequest,

@@ -61,3 +61,4 @@ export * from "./business-scenarios.js";
 export { formaModelingInstruction } from "./forma-modeling.js";
 
 export * from "./ai-evaluation.js";
+export * from "./adaptive-reasoning.js";
