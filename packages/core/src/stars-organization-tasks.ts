@@ -5,6 +5,7 @@ import {
   type OrganizationTaskPlanView,
   type OrganizationTaskUpdate,
   type StarsOrganization,
+  type WorkDag,
   type WorkDagCreate
 } from "@cosmora/contracts";
 import { organizationAssignments, StarsOrganizationValidationError } from "./stars-organization.js";
@@ -41,6 +42,69 @@ export function validateOrganizationTaskPlan(
   );
   if (input.nodes.some((n) => !available.has(n.assignment_id) || !n.goal.trim() || !n.title.trim()))
     invalid();
+}
+
+/** A manager may select only already assigned independent tasks of active
+ * subordinate agents. The roster and task definitions remain immutable. */
+export function organizationDelegationCandidates(
+  org: StarsOrganization,
+  graph: WorkDag,
+  managerNodeId: string
+) {
+  const stage = graph.organization_stage;
+  if (!stage || stage.team_scope !== org.team_scope || stage.organization_version !== org.version)
+    return [];
+  const source = stage.assignments.find((a) => a.node_id === managerNodeId);
+  const positions = new Map(org.configuration.assignments.map((a) => [a.id, a]));
+  const people = new Map(org.configuration.participants.map((p) => [p.id, p]));
+  const effective = new Map(
+    organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a])
+  );
+  const manager = positions.get(source?.assignment_id ?? "");
+  const authority = effective.get(manager?.id ?? "");
+  if (
+    !manager ||
+    !source ||
+    !authority?.available_for_future_execution ||
+    !["chief", "manager"].includes(manager.role) ||
+    people.get(manager.participant_id)?.kind !== "agent" ||
+    Number(authority.effective_autonomy_ceiling.slice(1)) < 3
+  )
+    return [];
+  return graph.nodes.flatMap((node) => {
+    const target = stage.assignments.find((a) => a.node_id === node.id);
+    const position = positions.get(target?.assignment_id ?? "");
+    const permission = effective.get(position?.id ?? "");
+    if (
+      !target ||
+      !position ||
+      !permission?.available_for_future_execution ||
+      position.id === manager.id ||
+      people.get(position.participant_id)?.kind !== "agent" ||
+      Number(permission.effective_autonomy_ceiling.slice(1)) < 2 ||
+      node.depends_on.length ||
+      node.organization_wait ||
+      node.status === "cancelled"
+    )
+      return [];
+    let cursor = position.manager_assignment_id;
+    const visited = new Set<string>();
+    while (cursor && !visited.has(cursor)) {
+      if (cursor === manager.id)
+        return [
+          {
+            node_id: node.id,
+            assignment_id: position.id,
+            title: node.title,
+            goal: node.goal,
+            effective_autonomy_ceiling: permission.effective_autonomy_ceiling
+          }
+        ];
+      visited.add(cursor);
+      cursor = positions.get(cursor)?.manager_assignment_id ?? null;
+    }
+    return [];
+  });
 }
 
 /** Manual review state only. The existing Work DAG remains the sole execution engine. */

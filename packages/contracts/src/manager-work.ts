@@ -334,6 +334,8 @@ export interface ManagerWork {
     task_only?: true;
     organization_dispatch?: true;
     organization_communication?: OrganizationCommunicationGrant;
+    organization_management?: { target_node_ids: string[] };
+    organization_delegated_by?: { work_id: string; artifact_sha256: string };
     stars_input_grants?: StarsInputGrant[];
   };
   owner_budget_hold_id?: string | null;

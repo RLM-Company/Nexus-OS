@@ -880,6 +880,38 @@ export class ManagerWorkStore {
     return evidence;
   }
 
+  validateOrganizationDelegation(work: ManagerWork, files: ManagerWorkFiles): string[] {
+    if (!work.dag_binding?.organization_dispatch) return [];
+    const file = files.files.find((f) => f.name.toLowerCase() === "organization_delegation.json");
+    if (!file) return [];
+    const allowed = work.dag_binding.organization_management?.target_node_ids ?? [];
+    const invalid = (): never => {
+      throw new ManagerWorkConflict("ORGANIZATION_DELEGATION_INVALID");
+    };
+    if (!allowed.length || file.name !== "organization_delegation.json") return invalid();
+    let value: unknown;
+    try {
+      value = JSON.parse(file.content);
+    } catch {
+      return invalid();
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
+    const { node_ids, rationale } = value as Record<string, unknown>;
+    if (
+      Object.keys(value).length !== 2 ||
+      !Array.isArray(node_ids) ||
+      !node_ids.length ||
+      node_ids.length > 4 ||
+      new Set(node_ids).size !== node_ids.length ||
+      node_ids.some((id: unknown) => typeof id !== "string" || !allowed.includes(id)) ||
+      typeof rationale !== "string" ||
+      !rationale.trim() ||
+      rationale.length > 2000
+    )
+      return invalid();
+    return node_ids as string[];
+  }
+
   validateOrganizationOutbox(work: ManagerWork, files: ManagerWorkFiles) {
     if (!work.dag_binding?.organization_dispatch) return [];
     const file = files.files.find((f) => f.name.toLowerCase() === "organization_messages.json");
@@ -1141,6 +1173,9 @@ export class ManagerWorkStore {
         throw new ManagerWorkConflict("STARS_MESSAGE_ACCESS_REVOKED");
       if (!this.organizationWorkAllowed(state))
         throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
+      const delegated = this.validateOrganizationDelegation(state, files);
+      if (delegated.length && state.review?.verdict !== "PASS")
+        throw new ManagerWorkConflict("ORGANIZATION_DELEGATION_REVIEW_REQUIRED");
       for (const file of files.files) {
         const previous = this.sqlite
           .prepare("SELECT content FROM manager_work_files WHERE execution_id = ? AND name = ?")
