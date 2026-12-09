@@ -432,17 +432,27 @@ export function registerStarsOrganizationRoutes(
             node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
             acknowledge_cost: Type.Literal(true),
             confirm: Type.Literal(true),
-            communication: Type.Optional(Type.Object(
-              {
-                recipient_assignment_ids: Type.Array(Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" }), {
-                  maxItems: 4, uniqueItems: true
-                }),
-                inbox_sequences: Type.Array(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), {
-                  maxItems: 8, uniqueItems: true
-                })
-              },
-              { additionalProperties: false }
-            ))
+            communication: Type.Optional(
+              Type.Object(
+                {
+                  recipient_assignment_ids: Type.Array(
+                    Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" }),
+                    {
+                      maxItems: 4,
+                      uniqueItems: true
+                    }
+                  ),
+                  inbox_sequences: Type.Array(
+                    Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+                    {
+                      maxItems: 8,
+                      uniqueItems: true
+                    }
+                  )
+                },
+                { additionalProperties: false }
+              )
+            )
           },
           { additionalProperties: false }
         )
