@@ -456,25 +456,38 @@ it.each(["complete", "revoke before claim", "revoke during model"] as const)(
   }
 );
 
-it.each(["deliver", "forged recipient", "critic rejects", "forged artifact", "corrupt artifact", "forged reply"] as const)(
+it.each([
+  "deliver",
+  "forged recipient",
+  "critic rejects",
+  "forged artifact",
+  "corrupt artifact",
+  "forged reply"
+] as const)(
   "publishes agent messages only with a reviewed and authorized outbox: %s",
   async (scenario) => {
     let requestSequence = 0;
     const f = await fixture({
       output: (request) => {
         const input = JSON.stringify(request.messages);
-        if (input.includes("Create an independent file") && request.task_type === "manager_work_draft") {
+        if (
+          input.includes("Create an independent file") &&
+          request.task_type === "manager_work_draft"
+        ) {
           return {
             files: [
               { name: "result.md", content: "Analysis complete." },
               {
                 name: "organization_messages.json",
-                content: JSON.stringify([{
-                  assignment_id: "a",
-                  text: "Answer from B",
-                  kind: "reply",
-                  request_sequence: scenario === "forged reply" ? requestSequence + 1 : requestSequence
-                }])
+                content: JSON.stringify([
+                  {
+                    assignment_id: "a",
+                    text: "Answer from B",
+                    kind: "reply",
+                    request_sequence:
+                      scenario === "forged reply" ? requestSequence + 1 : requestSequence
+                  }
+                ])
               }
             ]
           };
@@ -641,9 +654,12 @@ it.each(["deliver", "forged recipient", "critic rejects", "forged artifact", "co
       const next = f.dag.get(graph.id, owner)!;
       requestSequence = message.sequence;
       if (scenario === "corrupt artifact") {
-        f.db.sqlite.prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
+        f.db.sqlite
+          .prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
           .run("Corrupted bytes", ref.artifact_id);
-        expect((await dispatch("independent", next.version, ["a"], [message.sequence])).statusCode).toBe(409);
+        expect(
+          (await dispatch("independent", next.version, ["a"], [message.sequence])).statusCode
+        ).toBe(409);
         expect(f.calls).toHaveLength(3);
         return;
       }
