@@ -29,6 +29,7 @@ import {
 } from "@cosmora/contracts";
 import {
   organizationTaskPlanView,
+  organizationReassignmentCandidates,
   validateOrganizationTaskPlan,
   validateOrganizationTaskUpdate
 } from "@cosmora/core";
@@ -787,6 +788,82 @@ export function registerStarsOrganizationRoutes(
           wait: saved.nodes.find((n) => n.id === request.body.node_id)?.organization_wait
         };
       })
+  );
+  app.post<{
+    Params: { teamScope: string; planId: string };
+    Body: {
+      project_id: string; graph_id: string; expected_graph_version: number;
+      expected_plan_version: number; expected_organization_version: number;
+      node_id: string; previous_work_id: string; replacement_assignment_id: string;
+      reason: string; confirm: true; acknowledge_cost: true;
+    };
+  }>(
+    base + "/:teamScope/task-plans/:planId/reassign",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({ teamScope: Scope, planId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }),
+        body: Type.Object({
+          project_id: Type.String({ minLength: 1, maxLength: 160 }),
+          graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+          expected_graph_version: Version, expected_plan_version: Version,
+          expected_organization_version: Version,
+          node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+          previous_work_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+          replacement_assignment_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" }),
+          reason: Type.String({ minLength: 1, maxLength: 2000, pattern: "\\S" }),
+          confirm: Type.Literal(true), acknowledge_cost: Type.Literal(true)
+        }, { additionalProperties: false })
+      }
+    },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      const body = request.body;
+      return store.withOrganizationTaskPlan(
+        request.params.teamScope, identity.owner_id, request.params.planId,
+        body.expected_organization_version, body.expected_plan_version,
+        (plan, org) => {
+          const work = dag.reassignOrganizationNode(body.project_id, identity.owner_id,
+            body.graph_id, body.expected_graph_version, body.node_id, body.previous_work_id,
+            body.replacement_assignment_id, body.reason, plan, org);
+          return { graph_id: body.graph_id, work_id: work.id, status: work.status };
+        }
+      );
+    })
+  );
+  app.get<{
+    Params: { teamScope: string; planId: string };
+    Querystring: { graph_id: string; node_id: string; expected_plan_version: number; expected_organization_version: number };
+  }>(
+    base + "/:teamScope/task-plans/:planId/reassignment-candidates",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({ teamScope: Scope, planId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }),
+        querystring: Type.Object({
+          graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+          node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+          expected_plan_version: Version, expected_organization_version: Version
+        }, { additionalProperties: false })
+      }
+    },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      const graph = dag.get(request.query.graph_id, identity.owner_id);
+      if (!graph?.organization_stage ||
+        graph.organization_stage.team_scope !== request.params.teamScope ||
+        graph.organization_stage.plan_id !== request.params.planId)
+        return reply.code(404).send({ error: "DAG_NOT_FOUND" });
+      return store.withOrganizationTaskPlan(request.params.teamScope, identity.owner_id,
+        request.params.planId, request.query.expected_organization_version, request.query.expected_plan_version,
+        (plan, org) => ({
+          graph_version: graph.version,
+          candidates: graph.organization_stage?.plan_version === plan.version &&
+            graph.nodes.some((n) => n.id === request.query.node_id && n.status === "failed" && n.attempts.length === 1)
+            ? organizationReassignmentCandidates(org, graph, request.query.node_id) : [],
+          authorized: false
+        }));
+    })
   );
   app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskUpdate }>(
     base + "/:teamScope/task-plans/:planId/report",
