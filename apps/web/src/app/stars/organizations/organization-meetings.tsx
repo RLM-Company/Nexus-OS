@@ -97,7 +97,8 @@ export function OrganizationMeetings({
     } catch (error) {
       if (!signal.aborted) {
         if (
-          (error instanceof MeetingRequestError && [401, 403, 404, 410, 423].includes(error.status)) ||
+          (error instanceof MeetingRequestError &&
+            [401, 403, 404, 410, 423].includes(error.status)) ||
           (error instanceof MemberRequestError && [401, 403, 410, 423].includes(error.status))
         )
           onAccessLost();
@@ -183,8 +184,12 @@ export function OrganizationMeetings({
     );
   };
   const submit = () => {
-    if (disabled || meeting?.automatic_round?.status === "running" ||
-      (!pendingEvent && (!meeting || !live))) return;
+    if (
+      disabled ||
+      meeting?.automatic_round?.status === "running" ||
+      (!pendingEvent && (!meeting || !live))
+    )
+      return;
     const common = {
       client_request_id: newId(),
       expected_meeting_version: meeting?.version ?? 1,
@@ -253,8 +258,8 @@ export function OrganizationMeetings({
     <section className={styles.panel} aria-label="Совещания организации">
       <h2>Совещания</h2>
       <p className={styles.muted}>
-        Совещание с ручными записями владельца и проверенными репликами агентов.
-        Модельные запросы и автоматические раунды требуют отдельного допуска.
+        Совещание с ручными записями владельца и проверенными репликами агентов. Модельные запросы и
+        автоматические раунды требуют отдельного допуска.
       </p>
       <fieldset className={styles.form} disabled={disabled || busy || Boolean(pendingEvent)}>
         <label>
@@ -366,16 +371,20 @@ export function OrganizationMeetings({
           <h4>Аргументы, возражения и решения</h4>
           {meeting.protocol.claims.map((c) => (
             <p key={c.id}>
-              {c.id} · {c.participant_id === meeting.protocol.moderator_id
+              {c.id} ·{" "}
+              {c.participant_id === meeting.protocol.moderator_id
                 ? "Владелец"
-                : label(c.participant_id.replace(/^position:/, ""))} · {c.kind}: {c.text}
+                : label(c.participant_id.replace(/^position:/, ""))}{" "}
+              · {c.kind}: {c.text}
             </p>
           ))}
           {meeting.protocol.objections.map((o) => (
             <p key={o.id}>
-              {o.id} · {o.participant_id === meeting.protocol.moderator_id
+              {o.id} ·{" "}
+              {o.participant_id === meeting.protocol.moderator_id
                 ? "Владелец"
-                : label(o.participant_id.replace(/^position:/, ""))} · Возражение к {o.target_claim_id}: {o.weak_point}. Альтернатива: {o.proposal}
+                : label(o.participant_id.replace(/^position:/, ""))}{" "}
+              · Возражение к {o.target_claim_id}: {o.weak_point}. Альтернатива: {o.proposal}
             </p>
           ))}
           {meeting.protocol.decisions.map((d) => (
@@ -395,7 +404,9 @@ export function OrganizationMeetings({
             reload={() => load()}
           />
           {meeting.automatic_round?.status === "running" && (
-            <p className={styles.muted}>Ручные записи недоступны, пока действует автоматический раунд.</p>
+            <p className={styles.muted}>
+              Ручные записи недоступны, пока действует автоматический раунд.
+            </p>
           )}
           {(live || pendingEvent) && meeting.automatic_round?.status !== "running" && (
             <fieldset className={styles.form} disabled={disabled || busy || Boolean(pendingCreate)}>
