@@ -1883,6 +1883,131 @@ it.each([
   }
 });
 
+it.each(["create", "outside assignment", "cycle", "critic rejects", "stale roster"] as const)(
+  "creates only an owner-confirmed reviewed manager plan: %s",
+  async (scenario) => {
+    const f = await fixture({
+      output: (request) => {
+        if (!JSON.stringify(request.messages).includes("Design a new research plan")) return undefined;
+        if (request.task_type === "manager_work_draft") {
+          return { files: [{ name: "organization_new_tasks.json", content: JSON.stringify({
+            title: "New research",
+            nodes: [
+              { id: "research", title: "Research", goal: "Gather new evidence",
+                assignment_id: scenario === "outside assignment" ? "outside" : "worker",
+                depends_on: scenario === "cycle" ? ["analysis"] : [] },
+              { id: "analysis", title: "Analysis", goal: "Synthesize evidence",
+                assignment_id: "worker", depends_on: ["research"] }
+            ]
+          }) }] };
+        }
+        if (request.task_type === "manager_work_review" && scenario === "critic rejects")
+          return { verdict: "FAIL", reason: "Proposal did not satisfy the goal." };
+        return undefined;
+      }
+    });
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const configuration: StarsOrganizationInput = {
+      name: "Planning team", autonomy: "A3",
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A3" }],
+      participants: [
+        { id: "m", name: "Manager", kind: "agent", autonomy: "A3" },
+        { id: "w", name: "Researcher", kind: "agent", autonomy: "A2" },
+        { id: "o", name: "Outside", kind: "agent", autonomy: "A2" }
+      ],
+      assignments: [
+        { id: "manager", participant_id: "m", department_id: "d", manager_assignment_id: null,
+          role: "manager", title: "Manager", autonomy: "A3" },
+        { id: "worker", participant_id: "w", department_id: "d", manager_assignment_id: "manager",
+          role: "executor", title: "Researcher", autonomy: "A2" },
+        { id: "outside", participant_id: "o", department_id: "d", manager_assignment_id: null,
+          role: "executor", title: "Outside", autonomy: "A2" }
+      ]
+    };
+    const org = orgStore.createOrganization(owner, owner, "new-tasks", configuration);
+    const plan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
+      client_request_id: "new-tasks-plan", expected_version: org.version, title: "Manager brief",
+      nodes: [{ id: "manager", title: "Planning", goal: "Design a new research plan",
+        depends_on: [], assignment_id: "manager" }]
+    }, validateOrganizationTaskPlan);
+    const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, org);
+    const app = Fastify();
+    let identity: IdentityContext = {
+      owner_id: owner, actor_id: owner, actor_kind: "owner", assurance: "local",
+      session_id: owner, authenticated_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 60_000).toISOString()
+    };
+    try {
+      registerStarsMissionRoutes({ app, store: new StarsMissionStore(f.db.sqlite),
+        orgStore, dag: f.dag, identityFor: () => identity });
+      const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope);
+      const endpoint = base + "/task-plans/" + plan.id;
+      const common = { project_id: f.project.id, graph_id: graph.id,
+        expected_graph_version: graph.version, expected_plan_version: plan.version,
+        expected_organization_version: org.version, confirm: true };
+      const dispatch = (assignment_ids: string[]) => app.inject({
+        method: "POST", url: endpoint + "/dispatch",
+        payload: { ...common, node_id: "manager", acknowledge_cost: true, creation: { assignment_ids } }
+      });
+      expect((await dispatch(["outside"])).statusCode).toBe(409);
+      const admitted = await dispatch(["worker"]);
+      expect(admitted.statusCode).toBe(200);
+      const source = admitted.json<{ work_id: string }>().work_id;
+      expect((await dispatch(["worker"])).json()).toEqual(admitted.json());
+      await f.coordinator.execute(source, owner);
+      expect(orgStore.organizationTaskPlans(org.team_scope, owner).items).toHaveLength(1);
+      const file = f.store.runtime.artifacts(f.project.id, owner, source)
+        .find((a) => a.name === "organization_new_tasks.json" && a.published);
+      if (["outside assignment", "cycle", "critic rejects"].includes(scenario)) {
+        expect(file).toBeUndefined();
+        expect(f.store.get(source, owner)?.status).toBe("failed");
+        return;
+      }
+      expect(file).toBeDefined();
+      const payload = { ...common, expected_graph_version: f.dag.get(graph.id, owner)!.version,
+        manager_work_id: source, artifact_sha256: file!.sha256 };
+      const apply = (body: Record<string, unknown> = payload) => app.inject({
+        method: "POST", url: endpoint + "/apply-task-creation", payload: body
+      });
+      expect((await apply({ ...payload, artifact_sha256: "0".repeat(64) })).statusCode).toBe(409);
+      identity = { ...identity, actor_id: "worker" };
+      expect((await apply()).statusCode).toBe(403);
+      identity = { ...identity, actor_id: owner };
+      if (scenario === "stale roster") {
+        orgStore.replaceOrganization(org.team_scope, owner, owner, org.version, {
+          ...configuration, participants: configuration.participants.map((p) =>
+            p.id === "w" ? { ...p, status: "paused" } : p)
+        });
+        expect((await apply()).statusCode).toBe(409);
+        expect(orgStore.organizationTaskPlans(org.team_scope, owner).items).toHaveLength(1);
+        return;
+      }
+      const result = await apply();
+      expect(result.statusCode).toBe(200);
+      const receipt = result.json<{ plan_id: string; graph_id: string; execution_enabled: boolean }>();
+      expect(receipt.execution_enabled).toBe(false);
+      expect((await apply()).json()).toEqual(receipt);
+      const child = orgStore.organizationTaskPlans(org.team_scope, owner).items.find((p) => p.id === receipt.plan_id)!;
+      expect(child.manager_origin).toEqual({ plan_id: plan.id, graph_id: graph.id,
+        work_id: source, artifact_sha256: file!.sha256 });
+      expect(child.input.nodes.map((n) => n.assignment_id)).toEqual(["worker", "worker"]);
+      expect(child.input.nodes[1]?.depends_on).toEqual(["research"]);
+      expect((await app.inject({ method: "POST", url: base + "/task-plans", payload: child.input })).statusCode).toBe(409);
+      const staged = f.dag.get(receipt.graph_id, owner)!;
+      expect(staged.nodes.every((n) => n.attempts.length === 0)).toBe(true);
+      f.dag.advance();
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      const launched = await app.inject({ method: "POST", url: base + "/task-plans/" + child.id + "/dispatch",
+        payload: { ...common, graph_id: staged.id, expected_graph_version: staged.version,
+          expected_plan_version: child.version, node_id: "research", acknowledge_cost: true } });
+      expect(launched.statusCode).toBe(200);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+      expect(f.calls).toHaveLength(3);
+      expect(orgStore.organizationTaskPlans(org.team_scope, owner).items).toHaveLength(2);
+    } finally { await app.close(); }
+  }
+);
+
 it.each(["before admission", "during model execution"] as const)(
   "rejects a revoked Stars input %s while retaining completed files",
   async (timing) => {
