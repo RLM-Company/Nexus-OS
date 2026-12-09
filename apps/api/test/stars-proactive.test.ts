@@ -69,12 +69,19 @@ it("collects one due proposal, waits for review, rejects stale scopes and never 
     const runtimeUrl = base.replace(/\/initiatives$/, "/runtime");
     const runtime = await app.inject(runtimeUrl);
     expect(runtime.statusCode).toBe(200);
-    expect(runtime.json<{
-      execution_enabled: boolean;
-      handoff_enabled: boolean;
-      local: { available: boolean };
-      cloud: { available: boolean };
-    }>()).toMatchObject({ execution_enabled: false, handoff_enabled: false, local: { available: false }, cloud: { available: false } });
+    expect(
+      runtime.json<{
+        execution_enabled: boolean;
+        handoff_enabled: boolean;
+        local: { available: boolean };
+        cloud: { available: boolean };
+      }>()
+    ).toMatchObject({
+      execution_enabled: false,
+      handoff_enabled: false,
+      local: { available: false },
+      cloud: { available: false }
+    });
 
     const due = new Date(Date.now() + 3600000).toISOString();
     const input = {
