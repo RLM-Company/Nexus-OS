@@ -6,7 +6,10 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { IdentityContext } from "@cosmora/contracts";
 import type { StarsEnvironmentHandoff } from "@cosmora/core";
 import { createHandoffStore } from "../src/stars-environment-handoff-store.js";
-import { ownerEnvironmentRoot, registerStarsEnvironmentRoutes } from "../src/stars-environment-routes.js";
+import {
+  ownerEnvironmentRoot,
+  registerStarsEnvironmentRoutes
+} from "../src/stars-environment-routes.js";
 
 const root = mkdtempSync(join(tmpdir(), "stars-env-routes-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -94,16 +97,21 @@ describe("Stars environment routes", () => {
     await app.close();
   });
 
-
   it("rejects client-asserted permission and isolates trusted recovery metadata", async () => {
     const app = appFor();
     const original = identity;
     try {
-      const first = await app.inject({ method: "POST", url: "/api/v1/stars/environments/handoff", payload: { task_id: handoff.task_id, handoff } });
+      const first = await app.inject({
+        method: "POST",
+        url: "/api/v1/stars/environments/handoff",
+        payload: { task_id: handoff.task_id, handoff }
+      });
       expect(first.statusCode).toBe(503);
       const url = "/api/v1/stars/environments/handoff/" + handoff.task_id;
       expect((await app.inject(url)).json<{ state: string }>().state).toBe("missing");
-      const store = createHandoffStore(ownerEnvironmentRoot(join(root, "handoff"), identity.owner_id));
+      const store = createHandoffStore(
+        ownerEnvironmentRoot(join(root, "handoff"), identity.owner_id)
+      );
       store.prepare(handoff, handoff.created_at);
       const recovered = (await app.inject(url)).json<{ state: string; handoff?: unknown }>();
       expect(recovered.state).toBe("prepared");
@@ -113,6 +121,9 @@ describe("Stars environment routes", () => {
       identity = { ...original, actor_id: "agent", actor_kind: "agent" };
       expect((await app.inject(url)).statusCode).toBe(403);
       expect((await app.inject("/api/v1/stars/environments")).statusCode).toBe(403);
-    } finally { identity = original; await app.close(); }
+    } finally {
+      identity = original;
+      await app.close();
+    }
   });
 });
