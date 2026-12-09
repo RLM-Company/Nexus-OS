@@ -233,7 +233,8 @@ export class WorkDagStore {
     admitOrganizationDispatch = false,
     changeOrganizationWait = false,
     changeOrganizationCoordination = false,
-    admitOrganizationReassignment = false
+    admitOrganizationReassignment = false,
+    changeOrganizationParallel = false
   ): WorkDag {
     this.writable(graph.owner_id);
     const next = structuredClone(graph);
@@ -250,6 +251,12 @@ export class WorkDagStore {
         JSON.stringify(stored.organization_stage) !== JSON.stringify(next.organization_stage) ||
         stored.project_id !== next.project_id ||
         next.execution ||
+        (!changeOrganizationParallel &&
+          JSON.stringify(stored.organization_parallel) !== JSON.stringify(next.organization_parallel)) ||
+        (stored.organization_parallel &&
+          (!next.organization_parallel ||
+            JSON.stringify({ ...stored.organization_parallel, status: null, reason: null }) !==
+              JSON.stringify({ ...next.organization_parallel, status: null, reason: null }))) ||
         (!changeOrganizationCoordination &&
           JSON.stringify(stored.organization_coordination) !==
             JSON.stringify(next.organization_coordination)) ||
@@ -286,6 +293,9 @@ export class WorkDagStore {
             node.attempts.length !== 1 ||
             node.attempts[0]?.number !== 1 ||
             (node.depends_on.length !== 0 &&
+              !(changeOrganizationParallel && stored.organization_parallel?.status === "running" &&
+                stored.organization_parallel.node_ids.includes(node.id) &&
+                node.depends_on.every((id) => stored.organization_parallel!.node_ids.includes(id))) &&
               (!changeOrganizationWait ||
                 prior.organization_wait?.status !== "waiting" ||
                 node.organization_wait?.status !== "dispatched" ||
@@ -296,6 +306,11 @@ export class WorkDagStore {
         })
       )
         throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
+      if (next.organization_parallel?.status === "running" &&
+        (next.mode !== "active" || next.archived_at)) {
+        next.organization_parallel.status = "paused";
+        next.organization_parallel.reason = "PLAN_INACTIVE";
+      }
       if (
         next.organization_coordination?.status === "armed" &&
         (next.mode !== "active" || next.archived_at)
@@ -313,9 +328,11 @@ export class WorkDagStore {
           node.organization_wait.reason = "PLAN_INACTIVE";
         }
         node.status = next.mode === "cancelled" ? "cancelled" : "blocked";
-        node.blocked_reason = node.organization_wait
-          ? "ORGANIZATION_REPLY_" + node.organization_wait.status.toUpperCase()
-          : "OWNER_DISPATCH_REQUIRED";
+        node.blocked_reason = next.organization_parallel?.node_ids.includes(node.id)
+          ? "ORGANIZATION_PARALLEL_" + next.organization_parallel.status.toUpperCase()
+          : node.organization_wait
+            ? "ORGANIZATION_REPLY_" + node.organization_wait.status.toUpperCase()
+            : "OWNER_DISPATCH_REQUIRED";
       }
     }
     next.version++;
@@ -364,6 +381,10 @@ export class WorkDagStore {
       if (g.execution && ["running", "waiting"].includes(g.execution.status)) {
         g.execution.status = "paused";
         g.execution.reason = "OWNER_QUIESCED";
+      }
+      if (g.organization_parallel?.status === "running") {
+        g.organization_parallel.status = "paused";
+        g.organization_parallel.reason = "OWNER_QUIESCED";
       }
       if (g.organization_coordination?.status === "armed") {
         g.organization_coordination.status = "paused";
