@@ -957,6 +957,7 @@ export class ManagerWorkStore {
         [
           "organization_messages.json",
           "organization_delegation.json",
+          "organization_new_tasks.json",
           "organization_quality.json"
         ].includes(file.metadata.name.toLowerCase())
       )
@@ -1167,7 +1168,7 @@ export class ManagerWorkStore {
         .filter(
           (a) =>
             a.published &&
-            !["organization_messages.json", "organization_delegation.json"].includes(
+            !["organization_messages.json", "organization_delegation.json", "organization_new_tasks.json", "organization_quality.json"].includes(
               a.name.toLowerCase()
             )
         )
