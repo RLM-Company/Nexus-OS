@@ -14,22 +14,39 @@ export const PLAN_BODY_LIMIT = 700;
 /** Excludes the selected render receipts, not the content that authorizes them. */
 export function presentationContentKey(manifest: PresentationManifest): string {
   const { slides, ...rest } = manifest;
-  return createHash("sha256").update(JSON.stringify([
-    rest,
-    slides.map(({ slide_id, direction }) => ({ slide_id, direction }))
-  ])).digest("hex");
+  return createHash("sha256")
+    .update(
+      JSON.stringify([rest, slides.map(({ slide_id, direction }) => ({ slide_id, direction }))])
+    )
+    .digest("hex");
 }
-export function parsePresentationPlan(input: unknown, ids: readonly string[], source?: string): PlannedSlide[] {
-  const fail = (): never => { throw Error("INVALID_PRESENTATION_PLAN"); };
+export function parsePresentationPlan(
+  input: unknown,
+  ids: readonly string[],
+  source?: string
+): PlannedSlide[] {
+  const fail = (): never => {
+    throw Error("INVALID_PRESENTATION_PLAN");
+  };
   if (!Array.isArray(input) || input.length !== ids.length || !ids.length || ids.length > 50)
     return fail();
   const read = (value: unknown, max: number, required = false): string => {
-    if (typeof value !== "string" || value.length > max || (required && !value.trim()) ||
+    if (
+      typeof value !== "string" ||
+      value.length > max ||
+      (required && !value.trim()) ||
       Array.from(value).some((c) => {
         const n = c.charCodeAt(0);
-        return (n < 32 && ![9, 10, 13].includes(n)) || n === 127 || n === 0xfffe || n === 0xffff ||
-          (n >= 0xd800 && n <= 0xdfff && c.length === 1);
-      })) return fail();
+        return (
+          (n < 32 && ![9, 10, 13].includes(n)) ||
+          n === 127 ||
+          n === 0xfffe ||
+          n === 0xffff ||
+          (n >= 0xd800 && n <= 0xdfff && c.length === 1)
+        );
+      })
+    )
+      return fail();
     return value;
   };
   const result = input.map((raw: unknown, i: number): PlannedSlide => {
@@ -44,14 +61,18 @@ export function parsePresentationPlan(input: unknown, ids: readonly string[], so
       direction: read(row.direction, 400, true)
     };
   });
-  if (source !== undefined && result.map((slide) => slide.body).join("") !== source)
-    return fail();
+  if (source !== undefined && result.map((slide) => slide.body).join("") !== source) return fail();
   return result;
 }
 
 /** Exact partition; never silently truncate the source or split a surrogate pair. */
 export function partitionPresentationSource(source: string, count: number): string[] {
-  if (!Number.isInteger(count) || count < 1 || count > 50 || source.length > count * PLAN_BODY_LIMIT)
+  if (
+    !Number.isInteger(count) ||
+    count < 1 ||
+    count > 50 ||
+    source.length > count * PLAN_BODY_LIMIT
+  )
     throw Error("SOURCE_REQUIRES_MORE_SLIDES");
   const parts: string[] = [];
   let remaining = source;

@@ -1139,7 +1139,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       chats: dependencies.generalChatStore,
       identityFor
     });
-  if (dependencies.presentationStore && dependencies.presentationManifestStore && dependencies.presentationReferenceStore && dependencies.presentationRenderStore && dependencies.mediaService)
+  if (
+    dependencies.presentationStore &&
+    dependencies.presentationManifestStore &&
+    dependencies.presentationReferenceStore &&
+    dependencies.presentationRenderStore &&
+    dependencies.mediaService
+  )
     registerPresentationRenderRoutes({
       app,
       decks: dependencies.presentationStore,

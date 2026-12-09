@@ -58,9 +58,13 @@ export function PresentationDesignAi({
   useEffect(() => () => active.current?.abort(), []);
   const stale = Boolean(
     attempt &&
-    (attempt.version !== version || attempt.deck_version !== deckVersion || attempt.brief !== brief ||
+    (attempt.version !== version ||
+      attempt.deck_version !== deckVersion ||
+      attempt.brief !== brief ||
       Boolean(attempt.revision) !== (mode === "revise") ||
-      (attempt.revision && (attempt.revision.instruction !== instruction || JSON.stringify(attempt.revision.current) !== JSON.stringify(current))))
+      (attempt.revision &&
+        (attempt.revision.instruction !== instruction ||
+          JSON.stringify(attempt.revision.current) !== JSON.stringify(current))))
   );
   const run = async (operation: (signal: AbortSignal) => Promise<void>) => {
     if (active.current) return;
@@ -129,16 +133,21 @@ export function PresentationDesignAi({
       await lookup(input, signal);
     });
   const revised = proposal?.status === "succeeded" ? proposal.revision : undefined;
-  const result = proposal?.status === "succeeded" ? (revised?.passport ?? proposal.passport) : undefined;
+  const result =
+    proposal?.status === "succeeded" ? (revised?.passport ?? proposal.passport) : undefined;
   return (
     <section aria-label="Генерация концепции дизайна">
       <h3>Art Director · диалог</h3>
       <label>
         Действие
-        <select value={mode} disabled={disabled || busy || Boolean(attempt)} onChange={(event) => {
-          setMode(event.target.value === "revise" ? "revise" : "original");
-          setConsent(false);
-        }}>
+        <select
+          value={mode}
+          disabled={disabled || busy || Boolean(attempt)}
+          onChange={(event) => {
+            setMode(event.target.value === "revise" ? "revise" : "original");
+            setConsent(false);
+          }}
+        >
           <option value="original">Предложить новый дизайн</option>
           <option value="revise">Изменить текущий дизайн</option>
         </select>
@@ -146,15 +155,23 @@ export function PresentationDesignAi({
       {mode === "revise" && (
         <label>
           Что изменить?
-          <textarea rows={3} maxLength={2000} value={instruction} disabled={disabled || busy || Boolean(attempt)} onChange={(event) => {
-            setInstruction(event.target.value);
-            setConsent(false);
-          }} placeholder="Сделай фон темнее, сохрани шрифты, убери нумерацию" />
+          <textarea
+            rows={3}
+            maxLength={2000}
+            value={instruction}
+            disabled={disabled || busy || Boolean(attempt)}
+            onChange={(event) => {
+              setInstruction(event.target.value);
+              setConsent(false);
+            }}
+            placeholder="Сделай фон темнее, сохрани шрифты, убери нумерацию"
+          />
         </label>
       )}
       <p>
         Модель получит тему, заголовки слайдов, до 6000 символов сохранённого текста, пожелания и
-        утверждённые наблюдения о референсах. При правке также передаются текущие настройки и ваша команда. Изображения слайдов не генерируются.
+        утверждённые наблюдения о референсах. При правке также передаются текущие настройки и ваша
+        команда. Изображения слайдов не генерируются.
       </p>
       <label>
         <input
@@ -167,7 +184,14 @@ export function PresentationDesignAi({
       </label>
       <button
         type="button"
-        disabled={disabled || busy || !consent || stale || Boolean(result) || (mode === "revise" && !instruction.trim())}
+        disabled={
+          disabled ||
+          busy ||
+          !consent ||
+          stale ||
+          Boolean(result) ||
+          (mode === "revise" && !instruction.trim())
+        }
         onClick={() => void start()}
       >
         {busy ? "Обработка…" : attempt ? "Подключиться к заданию" : "Предложить концепцию"}
@@ -206,7 +230,12 @@ export function PresentationDesignAi({
       )}
       {error && <p role="alert">{error}</p>}
       {proposal && <p role="status">Статус: {proposal.status}</p>}
-      {attempt && !busy && !result && !stale && <p>Подключение использует то же задание. Новый запрос создаётся только после завершения или изменения входных данных.</p>}
+      {attempt && !busy && !result && !stale && (
+        <p>
+          Подключение использует то же задание. Новый запрос создаётся только после завершения или
+          изменения входных данных.
+        </p>
+      )}
       {result && (
         <div>
           <p>
@@ -220,12 +249,37 @@ export function PresentationDesignAi({
             <div>
               <p>Изменения относительно отправленного черновика:</p>
               <ul>
-                {(["palette", "typography", "composition", "imagery", "textures", "style", "density", "instructions"] as const)
-                  .filter((key) => JSON.stringify(attempt.revision?.current.passport[key]) !== JSON.stringify(result[key]))
-                  .map((key) => <li key={key}>{key}: {String(result[key])}</li>)}
-                {revised.numbering !== attempt.revision.current.numbering && <li>Нумерация: {revised.numbering ? "включена" : "выключена"}</li>}
-                {revised.aspect_ratio !== attempt.revision.current.aspect_ratio && <li>Формат: {revised.aspect_ratio}</li>}
-                {revised.quality !== attempt.revision.current.quality && <li>Качество: {revised.quality}</li>}
+                {(
+                  [
+                    "palette",
+                    "typography",
+                    "composition",
+                    "imagery",
+                    "textures",
+                    "style",
+                    "density",
+                    "instructions"
+                  ] as const
+                )
+                  .filter(
+                    (key) =>
+                      JSON.stringify(attempt.revision?.current.passport[key]) !==
+                      JSON.stringify(result[key])
+                  )
+                  .map((key) => (
+                    <li key={key}>
+                      {key}: {String(result[key])}
+                    </li>
+                  ))}
+                {revised.numbering !== attempt.revision.current.numbering && (
+                  <li>Нумерация: {revised.numbering ? "включена" : "выключена"}</li>
+                )}
+                {revised.aspect_ratio !== attempt.revision.current.aspect_ratio && (
+                  <li>Формат: {revised.aspect_ratio}</li>
+                )}
+                {revised.quality !== attempt.revision.current.quality && (
+                  <li>Качество: {revised.quality}</li>
+                )}
               </ul>
             </div>
           )}

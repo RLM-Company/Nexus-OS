@@ -251,3 +251,41 @@ Stopping a batch prevents new requests; an already dispatched job may finish.
 Batch control is local to the mounted workspace, not a durable unattended job.
 Native size/provider quotas remain unchanged. Production performance/load tests,
 streaming large archives and storage garbage collection remain pending.
+
+## P12 — acceptance gate
+
+A synthetic provider integration test covers the actual persisted plan -> paid
+media admission -> idempotent job -> verified image -> model review receipt ->
+manual/model selection -> export descriptor -> selective invalidation path.
+It never uses live paid credentials. Browser acceptance exercises source,
+passport and plan persistence and blocks implicit dispatch/export of incomplete
+work. Existing editable export tests and image-first ZIP/byte tests remain.
+
+Release must not be declared complete until all of these are confirmed on the
+same final SHA: pinned formatter, monorepo typecheck/lint/tests, API identity
+boundary, browser acceptance, migration rehearsal/rollback, live provider
+render/vision acceptance with explicit account budget, actual PowerPoint
+opening (contain and crop), account export/deletion and performance checks.
+Current native aspect ratio mismatch, 1 MB vision limit, reference import and
+batching, independent panel navigation recovery, tool-free model isolation,
+agent autonomous execution/back-publication, large archive streaming and
+garbage collection are known limitations; do not describe them as closed.
+Temporary diagnostics must be removed before promotion. No main merge or
+deployment is authorized by this document.
+
+## Live model smoke (operator-controlled)
+
+Run `node scripts/presentation-v2-live-acceptance.mjs --confirm-live-paid-presentations`
+only on an isolated, authenticated test instance of the acceptance branch. Set
+`KOSMORA_PRESENTATION_LIVE_CONFIRM=RUN_SIX_BOUNDED_REQUESTS`, `COSMORA_API_ORIGIN`
+(loopback only), `COSMORA_OWNER_SESSION_TOKEN` through the local secure session,
+and `COSMORA_ACCEPTANCE_DIR` to a new absolute private directory. Do not paste
+credentials into chat or logs. The script dispatches at most six planned requests,
+requires a real no-mock single-attempt runtime, verifies model/job receipts and
+image hashes, and stops without retries on failure. The synthetic two-slide deck,
+model proposals, images and critic reports remain for inspection. It does not
+claim human review, approve candidates, or publish a PPTX automatically. Open the
+created project in the browser, review both candidates and the critic results,
+then explicitly approve/export and verify in PowerPoint. A fresh test instance
+and actual provider spend are operator responsibilities. This is a new harness,
+not evidence of an executed live model run.

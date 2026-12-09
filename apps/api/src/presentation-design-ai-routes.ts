@@ -66,7 +66,12 @@ export function registerPresentationDesignAiRoutes(options: {
     deck_version: Type.Integer({ minimum: 1 }),
     attempt: uuid,
     brief: Type.String({ maxLength: 8000 }),
-    revision: Type.Optional(Type.Object({ instruction: Type.String({ minLength: 1, maxLength: 2000 }), current: Type.Unknown() }, { additionalProperties: false }))
+    revision: Type.Optional(
+      Type.Object(
+        { instruction: Type.String({ minLength: 1, maxLength: 2000 }), current: Type.Unknown() },
+        { additionalProperties: false }
+      )
+    )
   };
   const fail = (reply: FastifyReply, cause: unknown) => {
     if (!(cause instanceof PresentationError)) throw cause;
@@ -134,7 +139,11 @@ export function registerPresentationDesignAiRoutes(options: {
       '{"palette":["#123456","#FFFFFF"],"typography":"...","composition":"...","imagery":"...","textures":"...","style":"...","density":"balanced","instructions":"..."}',
       "Палитра: 1–8 уникальных HEX-цветов, сначала фон, затем текст и акценты. Плотность: airy, balanced или dense.",
       "Каждое описание до 1200 символов, instructions до 3000. Пиши по-русски.",
-      ...(revision ? ["Для изменения верни полный JSON с полями passport (объект со всеми восемью полями выше), numbering (boolean), aspect_ratio (16:9, 4:3 или 9:16), quality (draft, standard или high). Не добавляй других полей."] : []),
+      ...(revision
+        ? [
+            "Для изменения верни полный JSON с полями passport (объект со всеми восемью полями выше), numbering (boolean), aspect_ratio (16:9, 4:3 или 9:16), quality (draft, standard или high). Не добавляй других полей."
+          ]
+        : []),
       JSON.stringify(context),
       `Идентификатор входа: ${fingerprint}`
     ].join("\n");
@@ -199,7 +208,17 @@ export function registerPresentationDesignAiRoutes(options: {
             model: run.model_resolved,
             source_truncated: bound.sourceTruncated,
             ...(request.body.revision
-              ? { revision: parseDesignRevision(JSON.parse(message.content.length <= 20_000 ? message.content.trim().replace(/^\\x60\\x60\\x60(?:json)?\\s*|\\s*\\x60\\x60\\x60$/gu, "") : "")) }
+              ? {
+                  revision: parseDesignRevision(
+                    JSON.parse(
+                      message.content.length <= 20_000
+                        ? message.content
+                            .trim()
+                            .replace(/^\\x60\\x60\\x60(?:json)?\\s*|\\s*\\x60\\x60\\x60$/gu, "")
+                        : ""
+                    )
+                  )
+                }
               : { passport: parseDesignProposal(message.content) })
           };
         } catch {
