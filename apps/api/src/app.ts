@@ -1236,10 +1236,22 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     app.addHook("onClose", () => coordinator.stop());
   }
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
-  if (dependencies.imageStudioStore) registerImageStudioLibraryRoutes(app, dependencies.imageStudioStore, identityFor,dependencies.mediaService);
+  if (dependencies.imageStudioStore)
+    registerImageStudioLibraryRoutes(
+      app,
+      dependencies.imageStudioStore,
+      identityFor,
+      dependencies.mediaService
+    );
   if (dependencies.mediaService && dependencies.generalChatStore) {
-    registerImageStudioAssistantRoutes(app,dependencies.generalChatStore,identityFor);
-    registerImageStudioCriticRoutes(app,dependencies.mediaService,dependencies.generalChatStore,identityFor,dependencies.imageStudioStore);
+    registerImageStudioAssistantRoutes(app, dependencies.generalChatStore, identityFor);
+    registerImageStudioCriticRoutes(
+      app,
+      dependencies.mediaService,
+      dependencies.generalChatStore,
+      identityFor,
+      dependencies.imageStudioStore
+    );
   }
   if (dependencies.canvasStore) registerCanvasRoutes(app, dependencies.canvasStore, identityFor);
   if (dependencies.canvasStore)

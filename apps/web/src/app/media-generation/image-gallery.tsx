@@ -153,8 +153,8 @@ export function ImageGallery({
           <WorkspaceIcon name="repeat" /> Обновить
         </button>
       </header>
-      <ImageStudioGalleryProjects editingReady={editingReady} onUseImage={onUseImage}/>
-      <ImageStudioCritic/>
+      <ImageStudioGalleryProjects editingReady={editingReady} onUseImage={onUseImage} />
+      <ImageStudioCritic />
       {loading && (
         <p className={styles.state} role="status">
           Загружаем галерею…
