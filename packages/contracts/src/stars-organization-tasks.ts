@@ -40,6 +40,7 @@ export type OrganizationTaskPlan = {
   version: number;
   input: OrganizationTaskPlanInput;
   created_by: string;
+  manager_origin?: { plan_id: string; graph_id: string; work_id: string; artifact_sha256: string };
   created_at: string;
   reports: Array<{
     node_id: string;
