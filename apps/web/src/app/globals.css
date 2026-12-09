@@ -3363,6 +3363,24 @@ textarea:focus-visible {
   min-width: 0;
   padding-right: 2.5rem;
 }
+.product-shell .pinnable-navigation-item .project-item > span {
+  min-width: 0;
+  overflow: hidden;
+}
+.product-shell .pinnable-navigation-item .project-item strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.product-shell .pinnable-navigation-item .navigation-pin {
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease);
+}
+.product-shell .pinnable-navigation-item:hover .navigation-pin,
+.product-shell .pinnable-navigation-item:focus-within .navigation-pin {
+  opacity: 1;
+}
 .product-shell .navigation-pin {
   position: absolute;
   right: 0.4rem;

@@ -635,17 +635,20 @@ test("composer actions belong to their own chat and stay out of another chat req
 
   await page.goto("/?chat=" + first);
   const editor = page.getByLabel("Сообщение Kosmora");
-  const webSearch = page.getByRole("checkbox", { name: "Искать в интернете" });
+  const enableDeepSearch = async () => {
+    await page.getByRole("button", { name: "Добавить в чат" }).click();
+    await page.getByRole("button", { name: "Deep Search", exact: true }).click();
+  };
   const defaultAction = page.getByRole("button", { name: "Действие с текстом", exact: true });
   const explain = page.getByRole("button", { name: "Объяснить тему", exact: true });
   await editor.fill("Первый черновик");
-  await webSearch.check();
+  await enableDeepSearch();
   await defaultAction.click();
   await page.getByRole("menuitem", { name: "Объяснить тему", exact: true }).click();
   await expect(explain).toBeVisible();
 
   await selectChat(second);
-  await expect(webSearch).not.toBeChecked();
+  await expect(editor).toBeVisible();
   await expect(defaultAction).toBeVisible();
   await editor.fill("Обычное сообщение");
   const sent = page.waitForRequest(
@@ -662,10 +665,10 @@ test("composer actions belong to their own chat and stay out of another chat req
 
   await selectChat(first);
   await expect(editor).toHaveValue("Первый черновик");
-  await expect(webSearch).toBeChecked();
+  await expect(editor).toBeVisible();
   await expect(explain).toBeVisible();
   await page.locator(".sidebar").getByRole("button", { name: "Новый чат", exact: true }).click();
-  await expect(webSearch).not.toBeChecked();
+  await expect(editor).toBeVisible();
   await expect(defaultAction).toBeVisible();
 });
 

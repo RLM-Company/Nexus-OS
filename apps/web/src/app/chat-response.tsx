@@ -1,5 +1,6 @@
 "use client";
 
+import { contextualFollowUps } from "./chat-followups";
 import {
   memo,
   useContext,
@@ -222,6 +223,8 @@ function MessageTime({ value }: { value?: string | undefined }) {
   );
 }
 
+export { contextualFollowUps } from "./chat-followups";
+
 export function ChatResponse({
   content,
   assistant,
@@ -287,40 +290,11 @@ export function ChatResponse({
       )}
       {complete && onFollowUp && (
         <div className="response-followups" aria-label="Продолжить разговор">
-          <button
-            type="button"
-            onClick={() =>
-              onFollowUp(
-                "Оформи содержание предыдущего ответа в понятную сравнительную таблицу. Сохрани важные факты и отметь отсутствующие данные."
-              )
-            }
-          >
-            В таблицу <span aria-hidden="true">↗</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onFollowUp(
-                "Преврати предыдущий ответ в рабочий план: шаги, результат каждого шага, зависимости и критерии готовности. Не выдумывай выполненных действий."
-              )
-            }
-          >
-            Собрать план <span aria-hidden="true">↗</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onFollowUp("Объясни предыдущий ответ проще и приведи пример.")}
-          >
-            Объяснить проще <span aria-hidden="true">↗</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onFollowUp("Разверни предыдущий ответ: предложи конкретные следующие шаги.")
-            }
-          >
-            Следующие шаги <span aria-hidden="true">↗</span>
-          </button>
+          {contextualFollowUps(content).map((item) => (
+            <button key={item.label} type="button" onClick={() => onFollowUp(item.prompt)}>
+              {item.label} <span aria-hidden="true">↗</span>
+            </button>
+          ))}
         </div>
       )}
     </div>

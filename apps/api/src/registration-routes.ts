@@ -12,7 +12,12 @@ import {
   type MicrosoftTransaction
 } from "./microsoft-identity.js";
 import type { TelegramIdentity } from "./telegram-identity.js";
-import { normalizedEmail, type RegistrationStore } from "./registration-store.js";
+import type { AccountStore } from "./account-settings/account-store.js";
+import {
+  normalizedDisplayName,
+  normalizedEmail,
+  type RegistrationStore
+} from "./registration-store.js";
 
 const SESSION_COOKIE = "__Host-kosmora-session";
 const OAUTH_COOKIE = "__Host-kosmora-oauth";
@@ -50,7 +55,7 @@ const formPage = (
     email
       ? `<form action="${action}" method="post"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="254">
     <label for="password">Пароль</label><input id="password" name="password" type="password" autocomplete="${register ? "new-password" : "current-password"}" minlength="12" maxlength="512" required>
-    ${register ? "<p>Минимум 12 символов. Для активации понадобится ссылка из письма.</p>" : '<label><input type="checkbox" name="remember" value="on" style="width:auto"> Запомнить на 30 дней</label>'}
+    ${register ? '<label for="name">Имя</label><input id="name" name="name" type="text" autocomplete="name" required maxlength="80"><p>Минимум 12 символов. Для активации понадобится ссылка из письма.</p>' : '<label><input type="checkbox" name="remember" value="on" style="width:auto"> Запомнить на 30 дней</label>'}
     <button type="submit">${register ? "Создать аккаунт" : "Войти"}</button></form>`
       : "<p>Вход по email пока не настроен.</p>"
   }
@@ -76,6 +81,7 @@ export interface RegistrationOptions {
   origin: string;
   store: RegistrationStore;
   identity: IdentityStore;
+  accounts?: AccountStore;
   google?: GoogleIdentity;
   microsoft?: MicrosoftIdentity;
   telegram?: TelegramIdentity;
@@ -306,13 +312,20 @@ export function registerRegistrationRoutes(
       !options.sendVerification ||
       !(form instanceof URLSearchParams) ||
       form.getAll("email").length !== 1 ||
-      form.getAll("password").length !== 1
+      form.getAll("password").length !== 1 ||
+      form.getAll("name").length !== 1
     )
       return reply.code(400).send();
     const email = normalizedEmail(form.get("email") ?? "");
-    if (!email) return reply.code(400).send();
+    const name = normalizedDisplayName(form.get("name") ?? "");
+    if (!email || !name) return reply.code(400).send();
     try {
-      const token = options.store.requestEmailVerification(email, form.get("password") ?? "");
+      const token = options.store.requestEmailVerification(
+        email,
+        form.get("password") ?? "",
+        false,
+        name
+      );
       if (token) {
         const link = `${options.origin}/auth/confirm?token=${encodeURIComponent(token)}`;
         await options.sendVerification(email, link);
@@ -395,7 +408,16 @@ export function registerRegistrationRoutes(
     const form = request.body as Form;
     const ownerId =
       form instanceof URLSearchParams && form.getAll("token").length === 1
-        ? options.store.confirmEmail(form.get("token") ?? "")
+        ? options.store.confirmEmail(form.get("token") ?? "", (ownerId, displayName) => {
+            if (displayName && options.accounts) {
+              const current = options.accounts.get(ownerId);
+              options.accounts.update(ownerId, {
+                ...current,
+                expected_version: current.version,
+                display_name: displayName
+              });
+            }
+          })
         : null;
     if (!ownerId)
       return reply

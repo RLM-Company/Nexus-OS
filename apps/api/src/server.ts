@@ -442,6 +442,7 @@ try {
             origin: config.webOrigin,
             store: new RegistrationStore(database.sqlite),
             identity: identityStore,
+            accounts: accountStore,
             ...(process.env.KOSMORA_GOOGLE_CLIENT_ID && process.env.KOSMORA_GOOGLE_CLIENT_SECRET
               ? {
                   google: new GoogleIdentity(

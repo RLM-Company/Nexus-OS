@@ -627,6 +627,16 @@ export default function Home() {
   }, []);
   const sidebarWidth = useSidebarWidth();
   const sidebarCollapse = useSidebarCollapse();
+  useEffect(() => {
+    const reopen = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        sidebarCollapse.toggle();
+      }
+    };
+    window.addEventListener("keydown", reopen);
+    return () => window.removeEventListener("keydown", reopen);
+  }, [sidebarCollapse.toggle]);
   const [surface, setSurface] = useState<WorkspaceSurface>("manager");
   const [chatMode, setChatMode] = useState<ChatMode>("kosmora");
   const [codeSpace, setCodeSpace] = useState(false);
@@ -4023,6 +4033,13 @@ export default function Home() {
                     draftStorageReadyKey !== attachmentScope
                   }
                   onOpenTool={selectSurface}
+                  onDeepSearch={() => {
+                    updateDraftActions(composerDraftKey, {
+                      ...composerActions,
+                      web_search: true
+                    });
+                    document.querySelector<HTMLTextAreaElement>(".composer-input")?.focus();
+                  }}
                   onAdd={(files) => void chatAttachments.add(files)}
                   onRemove={(index) =>
                     chatAttachments.replace(

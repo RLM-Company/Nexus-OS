@@ -44,15 +44,6 @@ export function KosmoraComposerActions({
         if (event.key === "Escape") setOpen(false);
       }}
     >
-      <label className="kosmora-action-toggle">
-        <input
-          type="checkbox"
-          checked={value.web_search}
-          disabled={disabled}
-          onChange={(event) => onChange({ ...value, web_search: event.target.checked })}
-        />
-        Искать в интернете
-      </label>
       <button
         type="button"
         className="kosmora-actions-trigger"
