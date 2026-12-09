@@ -1297,7 +1297,7 @@ export function registerStarsOrganizationRoutes(
       return store.withOrganizationTaskPlan(request.params.teamScope, identity.owner_id,
         request.params.planId, b.expected_organization_version, b.expected_plan_version,
         (plan, org) => dag.applyOrganizationTaskCreation(b.project_id, identity.owner_id,
-          b.graph_id, b.expected_graph_version, b.manager_work_id, b.artifact_sha256, plan, org));
+          b.graph_id, b.expected_graph_version, b.manager_work_id, b.artifact_sha256, plan, org, store));
     })
   );
   app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskUpdate }>(
