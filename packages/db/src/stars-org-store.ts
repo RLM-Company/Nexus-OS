@@ -373,6 +373,30 @@ export class StarsOrgStore {
     });
   }
 
+  withOrganizationTaskPlan<T>(
+    teamScope: string,
+    ownerId: string,
+    id: string,
+    expectedOrganizationVersion: number,
+    expectedPlanVersion: number,
+    action: (plan: OrganizationTaskPlan, org: StarsOrganization) => T
+  ): T {
+    return this.#organizationTransaction(ownerId, () => {
+      const org = this.organization(teamScope, ownerId);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const row = this.sqlite
+        .prepare(
+          "SELECT state_json FROM stars_organization_task_plans WHERE owner_id=? AND team_scope=? AND id=?"
+        )
+        .get(ownerId, teamScope, id) as { state_json: string } | undefined;
+      if (!row) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const plan = JSON.parse(row.state_json) as OrganizationTaskPlan;
+      if (org.version !== expectedOrganizationVersion || plan.version !== expectedPlanVersion)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      return action(plan, org);
+    });
+  }
+
   organizationTaskPlans(teamScope: string, ownerId: string, after = "") {
     if (!this.organization(teamScope, ownerId)) throw new StarsOrganizationStoreError("NOT_FOUND");
     const rows = this.sqlite
