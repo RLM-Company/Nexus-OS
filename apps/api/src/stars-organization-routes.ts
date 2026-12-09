@@ -118,9 +118,11 @@ export function registerStarsOrganizationRoutes(
       if (error instanceof StarsOrganizationValidationError)
         return reply.code(422).send({ error: error.message });
       if (error instanceof WorkDagConflict || error instanceof ManagerWorkConflict)
-        return reply.code(["PROJECT_NOT_FOUND", "DAG_NOT_FOUND"].includes(error.message) ? 404 : 409).send({
-          error: error.message
-        });
+        return reply
+          .code(["PROJECT_NOT_FOUND", "DAG_NOT_FOUND"].includes(error.message) ? 404 : 409)
+          .send({
+            error: error.message
+          });
       if (error instanceof StarsOrganizationStoreError) {
         const status =
           error.code === "NOT_FOUND" ? 404 : error.code === "OWNER_DATA_FENCED" ? 423 : 409;
@@ -789,16 +791,19 @@ export function registerStarsOrganizationRoutes(
   app.get<{ Params: { teamScope: string } }>(
     base + "/:teamScope/runtime",
     { validatorCompiler: TypeBoxValidatorCompiler, schema: { params } },
-    (request, reply) => ownerOnly(request, reply, (identity) => {
-      const org = store.organization(request.params.teamScope, identity.owner_id);
-      if (!org) return reply.code(404).send({ error: "NOT_FOUND" });
-      return {
-        team_scope: org.team_scope, organization_version: org.version,
-        local: { available: false, reason: "ORGANIZATION_RUNNER_NOT_CONNECTED" },
-        cloud: { available: false, reason: "REMOTE_NODE_NOT_CONFIGURED" },
-        handoff_enabled: false, execution_enabled: false,
-        scheduler_location: "api_server"
-      };
-    })
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        const org = store.organization(request.params.teamScope, identity.owner_id);
+        if (!org) return reply.code(404).send({ error: "NOT_FOUND" });
+        return {
+          team_scope: org.team_scope,
+          organization_version: org.version,
+          local: { available: false, reason: "ORGANIZATION_RUNNER_NOT_CONNECTED" },
+          cloud: { available: false, reason: "REMOTE_NODE_NOT_CONFIGURED" },
+          handoff_enabled: false,
+          execution_enabled: false,
+          scheduler_location: "api_server"
+        };
+      })
   );
 }
