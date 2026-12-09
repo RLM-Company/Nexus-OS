@@ -4,11 +4,24 @@ import { useEffect, useRef, useState } from "react";
 import { api, endpoint, json } from "./client";
 import type { Passport } from "./presentation-design";
 
-type Attempt = { version: number; deck_version: number; attempt: string; brief: string };
+export type DesignRevision = {
+  passport: Passport;
+  numbering: boolean;
+  aspect_ratio: "16:9" | "4:3" | "9:16";
+  quality: "draft" | "standard" | "high";
+};
+type Attempt = {
+  version: number;
+  deck_version: number;
+  attempt: string;
+  brief: string;
+  revision?: { instruction: string; current: DesignRevision };
+};
 type Proposal = {
   status: string;
   run_id: string;
   passport?: Passport;
+  revision?: DesignRevision;
   provider?: string;
   model?: string;
   source_truncated?: boolean;
@@ -19,17 +32,23 @@ export function PresentationDesignAi({
   version,
   deckVersion,
   brief,
+  current,
   disabled,
-  onApply
+  onApply,
+  onRevise
 }: {
   deckId: string;
   version: number;
   deckVersion: number;
   brief: string;
+  current: DesignRevision;
   disabled: boolean;
   onApply: (passport: Passport) => void;
+  onRevise: (revision: DesignRevision) => void;
 }) {
   const [consent, setConsent] = useState(false);
+  const [mode, setMode] = useState<"original" | "revise">("original");
+  const [instruction, setInstruction] = useState("");
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,7 +58,9 @@ export function PresentationDesignAi({
   useEffect(() => () => active.current?.abort(), []);
   const stale = Boolean(
     attempt &&
-    (attempt.version !== version || attempt.deck_version !== deckVersion || attempt.brief !== brief)
+    (attempt.version !== version || attempt.deck_version !== deckVersion || attempt.brief !== brief ||
+      Boolean(attempt.revision) !== (mode === "revise") ||
+      (attempt.revision && (attempt.revision.instruction !== instruction || JSON.stringify(attempt.revision.current) !== JSON.stringify(current))))
   );
   const run = async (operation: (signal: AbortSignal) => Promise<void>) => {
     if (active.current) return;
@@ -68,12 +89,13 @@ export function PresentationDesignAi({
   };
   const start = () =>
     run(async (signal) => {
-      if (!consent || disabled || stale) return;
+      if (!consent || disabled || stale || (mode === "revise" && !instruction.trim())) return;
       const input = attempt ?? {
         version,
         deck_version: deckVersion,
         attempt: crypto.randomUUID(),
-        brief
+        brief,
+        ...(mode === "revise" ? { revision: { instruction, current } } : {})
       };
       setAttempt(input);
       const accepted = await api<{ run_id: string }>(url, {
@@ -106,13 +128,33 @@ export function PresentationDesignAi({
       }
       await lookup(input, signal);
     });
-  const result = proposal?.status === "succeeded" ? proposal.passport : undefined;
+  const revised = proposal?.status === "succeeded" ? proposal.revision : undefined;
+  const result = proposal?.status === "succeeded" ? (revised?.passport ?? proposal.passport) : undefined;
   return (
     <section aria-label="Генерация концепции дизайна">
-      <h3>Предложить дизайн с ИИ</h3>
+      <h3>Art Director · диалог</h3>
+      <label>
+        Действие
+        <select value={mode} disabled={disabled || busy || Boolean(attempt)} onChange={(event) => {
+          setMode(event.target.value === "revise" ? "revise" : "original");
+          setConsent(false);
+        }}>
+          <option value="original">Предложить новый дизайн</option>
+          <option value="revise">Изменить текущий дизайн</option>
+        </select>
+      </label>
+      {mode === "revise" && (
+        <label>
+          Что изменить?
+          <textarea rows={3} maxLength={2000} value={instruction} disabled={disabled || busy || Boolean(attempt)} onChange={(event) => {
+            setInstruction(event.target.value);
+            setConsent(false);
+          }} placeholder="Сделай фон темнее, сохрани шрифты, убери нумерацию" />
+        </label>
+      )}
       <p>
         Модель получит тему, заголовки слайдов, до 6000 символов сохранённого текста, пожелания и
-        утверждённые наблюдения о референсах. Изображения слайдов не генерируются.
+        утверждённые наблюдения о референсах. При правке также передаются текущие настройки и ваша команда. Изображения слайдов не генерируются.
       </p>
       <label>
         <input
@@ -125,7 +167,7 @@ export function PresentationDesignAi({
       </label>
       <button
         type="button"
-        disabled={disabled || busy || !consent || stale || Boolean(result)}
+        disabled={disabled || busy || !consent || stale || Boolean(result) || (mode === "revise" && !instruction.trim())}
         onClick={() => void start()}
       >
         {busy ? "Обработка…" : attempt ? "Подключиться к заданию" : "Предложить концепцию"}
@@ -164,6 +206,7 @@ export function PresentationDesignAi({
       )}
       {error && <p role="alert">{error}</p>}
       {proposal && <p role="status">Статус: {proposal.status}</p>}
+      {attempt && !busy && !result && !stale && <p>Подключение использует то же задание. Новый запрос создаётся только после завершения или изменения входных данных.</p>}
       {result && (
         <div>
           <p>
@@ -173,6 +216,19 @@ export function PresentationDesignAi({
             <p>Использован начальный фрагмент исходного текста, не весь документ.</p>
           )}
           <p>Палитра: {result.palette.join(", ")}</p>
+          {revised && attempt?.revision && (
+            <div>
+              <p>Изменения относительно отправленного черновика:</p>
+              <ul>
+                {(["palette", "typography", "composition", "imagery", "textures", "style", "density", "instructions"] as const)
+                  .filter((key) => JSON.stringify(attempt.revision?.current.passport[key]) !== JSON.stringify(result[key]))
+                  .map((key) => <li key={key}>{key}: {String(result[key])}</li>)}
+                {revised.numbering !== attempt.revision.current.numbering && <li>Нумерация: {revised.numbering ? "включена" : "выключена"}</li>}
+                {revised.aspect_ratio !== attempt.revision.current.aspect_ratio && <li>Формат: {revised.aspect_ratio}</li>}
+                {revised.quality !== attempt.revision.current.quality && <li>Качество: {revised.quality}</li>}
+              </ul>
+            </div>
+          )}
           <dl>
             <dt>Стиль</dt>
             <dd>{result.style}</dd>
@@ -192,7 +248,14 @@ export function PresentationDesignAi({
           <button
             type="button"
             disabled={disabled || busy || stale}
-            onClick={() => onApply(result)}
+            onClick={() => {
+              if (revised) onRevise(revised);
+              else onApply(result);
+              setAttempt(null);
+              setProposal(null);
+              setConsent(false);
+              setInstruction("");
+            }}
           >
             Применить к черновику дизайна
           </button>

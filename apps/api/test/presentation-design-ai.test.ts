@@ -11,6 +11,7 @@ import Fastify from "fastify";
 import { expect, it } from "vitest";
 import {
   parseDesignProposal,
+  parseDesignRevision,
   registerPresentationDesignAiRoutes
 } from "../src/presentation-design-ai-routes.js";
 
@@ -78,6 +79,15 @@ it("requires consent, scopes the draft to its owner and reuses the same model-ru
     const assistant = chats.startAssistantMessage(runId, "alice");
     expect(assistant).not.toBeNull();
     chats.appendAssistantDelta(assistant!.id, JSON.stringify(proposePresentationDesign()));
+    chats.reserveModelUsage(runId, {
+      attempt: 0,
+      registry_version: "fixture-v1",
+      provider_id: "fixture",
+      model_id: "fixture-model",
+      estimated_input_tokens: 100,
+      max_output_tokens: 200,
+      estimated_cost: null
+    }, "alice");
     chats.completeRun(
       runId,
       "fixture",
@@ -93,6 +103,36 @@ it("requires consent, scopes the draft to its owner and reuses the same model-ru
       model: "fixture-model",
       passport: proposePresentationDesign()
     });
+    const revision = {
+      passport: proposePresentationDesign(),
+      numbering: true,
+      aspect_ratio: "16:9",
+      quality: "standard"
+    };
+    expect(parseDesignRevision(revision)).toEqual(revision);
+    expect(() => parseDesignRevision({ ...revision, numbering: "no" })).toThrow();
+    const updateInput = {
+      ...input,
+      revision: { instruction: "Убери нумерацию", current: revision }
+    };
+    const update = await app.inject({ method: "POST", url, payload: { ...updateInput, consent: true } });
+    expect(update.statusCode).toBe(201);
+    const updateRun = update.json<{ run_id: string }>().run_id;
+    expect(updateRun).not.toBe(runId);
+    const result = { ...revision, numbering: false };
+    const updateAssistant = chats.startAssistantMessage(updateRun, "alice");
+    chats.appendAssistantDelta(updateAssistant!.id, JSON.stringify(result));
+    chats.reserveModelUsage(updateRun, {
+      attempt: 0,
+      registry_version: "fixture-v1",
+      provider_id: "fixture",
+      model_id: "fixture-model",
+      estimated_input_tokens: 100,
+      max_output_tokens: 200,
+      estimated_cost: null
+    }, "alice");
+    chats.completeRun(updateRun, "fixture", "fixture-model", { inputTokens: 10, outputTokens: 20 }, { attempt: 0, calculatedCost: null });
+    expect((await app.inject({ method: "POST", url: `${url}/status`, payload: updateInput })).json()).toMatchObject({ status: "succeeded", revision: result });
     expect(manifests.get("alice", deck.id)).toBeNull();
     decks.save("alice", deck.id, 1, { ...deck, title: "Changed" });
     expect(
