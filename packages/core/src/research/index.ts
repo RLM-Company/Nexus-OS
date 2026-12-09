@@ -138,6 +138,9 @@ export interface ResearchRun {
       read_wall_ms: number;
       summed_read_ms: number;
       robots_cache_hits: number;
+      planning_cache_hits?: number;
+      prepared_pages?: number;
+      throttled_batches?: number;
     };
   };
   status: ResearchStatus;
@@ -246,6 +249,11 @@ export function extractResearchText(html: string): string {
 }
 
 export function researchPassages(text: string, question: string): string[] {
+  return createResearchPassageSelector(question)(text);
+}
+
+/** Prepare immutable question terms once per attempt; no global or cross-user cache. */
+export function createResearchPassageSelector(question: string): (text: string) => string[] {
   const terms = [
     ...new Set(
       (question.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter(
@@ -264,20 +272,25 @@ export function researchPassages(text: string, question: string): string[] {
       )
     )
   ].slice(0, 15);
-  const paragraphs = text
-    .split(/\n+/)
-    .map((part) => part.trim())
-    .filter((part) => part.length >= 45);
-  const ranked = paragraphs.map((paragraph, index) => ({
-    paragraph,
-    index,
-    score: terms.reduce((sum, word) => sum + (paragraph.toLowerCase().includes(word) ? 1 : 0), 0)
-  }));
-  ranked.sort((a, b) => b.score - a.score || a.index - b.index);
-  const excerpts = ranked
-    .filter((item) => item.score > 0 || terms.length === 0)
-    .map(({ paragraph }) => paragraph.slice(0, 460));
-  return [...new Set(excerpts)].slice(0, 3);
+  return (text) => {
+    const paragraphs = text
+      .split(/\n+/)
+      .map((part) => part.trim())
+      .filter((part) => part.length >= 45);
+    const ranked = paragraphs.map((paragraph, index) => {
+      const lower = paragraph.toLowerCase();
+      return {
+        paragraph,
+        index,
+        score: terms.reduce((sum, word) => sum + (lower.includes(word) ? 1 : 0), 0)
+      };
+    });
+    ranked.sort((a, b) => b.score - a.score || a.index - b.index);
+    const excerpts = ranked
+      .filter((item) => item.score > 0 || terms.length === 0)
+      .map(({ paragraph }) => paragraph.slice(0, 460));
+    return [...new Set(excerpts)].slice(0, 3);
+  };
 }
 
 /** The only source IDs a model is allowed to cite are provided here, not URLs from its output. */
