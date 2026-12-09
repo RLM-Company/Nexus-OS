@@ -110,6 +110,11 @@ it("records dependencies and owner reports without starting execution or crossin
       "ready_for_review"
     ]);
     expect(plan.execution_enabled).toBe(false);
+    expect(plan.nodes[0]?.execution_preflight).toEqual({
+      authorized: false,
+      blockers: ["RUNTIME_NOT_CONNECTED"]
+    });
+    expect(plan.nodes[1]?.execution_preflight.blockers).toContain("DEPENDENCIES");
     expect(plan.work_dag_preview.nodes[0]).not.toHaveProperty("assignment_id");
     expect((await create(input)).json<OrganizationTaskPlanView>()).toEqual(plan);
     expect((await create({ ...input, title: "Changed" })).statusCode).toBe(409);
@@ -131,6 +136,8 @@ it("records dependencies and owner reports without starting execution or crossin
       "ready_for_review",
       "ready_for_review"
     ]);
+    expect(accepted.json<OrganizationTaskPlanView>().nodes[0]?.execution_preflight.blockers)
+      .toContain("TERMINAL_NODE");
     expect((await report({ ...update, node_id: "design" })).statusCode).toBe(409);
     store.replaceOrganization(org.team_scope, "alice", "alice", 1, {
       ...config,
@@ -138,6 +145,15 @@ it("records dependencies and owner reports without starting execution or crossin
     });
     expect((await report({ ...update, expected_plan_version: 2 })).statusCode).toBe(409);
     const page = (await app.inject(base)).json<OrganizationTaskPlanPage>();
+    expect(page.items[0]?.nodes[1]?.execution_preflight).toEqual({
+      authorized: false,
+      blockers: [
+        "RUNTIME_NOT_CONNECTED",
+        "STALE_ORGANIZATION_VERSION",
+        "ASSIGNMENT_UNAVAILABLE",
+        "AUTONOMY_A0"
+      ]
+    });
     expect(page.items[0]?.nodes.map((n) => n.status)).toEqual([
       "owner_accepted",
       "blocked",
