@@ -172,9 +172,11 @@ export class ScheduledDispatchStore {
   queueRunNow(id: string, ownerId: string, requestId: string): ScheduledDispatch {
     if (!requestId || requestId.length > 128) throw new ScheduledDispatchError("INVALID_INPUT");
     if (!this.automaticWritable(ownerId)) throw new ScheduledDispatchError("FORBIDDEN");
-    const clientRequestId = "manual:" + createHash("sha256")
-      .update(JSON.stringify([id, requestId]))
-      .digest("hex");
+    const clientRequestId =
+      "manual:" +
+      createHash("sha256")
+        .update(JSON.stringify([id, requestId]))
+        .digest("hex");
     this.sql.exec("BEGIN IMMEDIATE");
     try {
       const source = this.get(id, ownerId);
@@ -199,8 +201,9 @@ export class ScheduledDispatchStore {
         (source.payload.until_at && source.payload.until_at < now)
       )
         throw new ScheduledDispatchError("CONFLICT");
-      const active = this.sql.prepare(
-        `SELECT 1 FROM scheduled_dispatches d
+      const active = this.sql
+        .prepare(
+          `SELECT 1 FROM scheduled_dispatches d
         WHERE d.owner_id=? AND (d.id=? OR json_extract(d.payload_json,'$.manual_parent_id')=?)
         AND ((d.id<>? AND d.status IN ('scheduled','ready'))
           OR EXISTS (SELECT 1 FROM scheduled_task_occurrences o
@@ -208,7 +211,8 @@ export class ScheduledDispatchStore {
             WHERE o.schedule_id=d.id AND o.owner_id=d.owner_id
             AND (o.state='pending' OR r.status IN ('queued','running'))))
         LIMIT 1`
-      ).get(ownerId, id, id, id);
+        )
+        .get(ownerId, id, id, id);
       if (active) throw new ScheduledDispatchError("CONFLICT");
       const child = this.create({
         ownerId,
@@ -380,13 +384,15 @@ export class ScheduledDispatchStore {
         return null;
       }
       const group = current.payload.manual_parent_id ?? current.id;
-      const runningSibling = this.sql.prepare(
-        `SELECT 1 FROM scheduled_task_occurrences o
+      const runningSibling = this.sql
+        .prepare(
+          `SELECT 1 FROM scheduled_task_occurrences o
         JOIN general_chat_runs r ON r.id=o.run_id
         JOIN scheduled_dispatches sibling ON sibling.id=o.schedule_id AND sibling.owner_id=o.owner_id
         WHERE o.owner_id=? AND sibling.id<>? AND r.status IN ('queued','running')
         AND COALESCE(json_extract(sibling.payload_json,'$.manual_parent_id'),sibling.id)=?`
-      ).get(item.owner_id, item.id, group);
+        )
+        .get(item.owner_id, item.id, group);
       if (runningSibling) {
         this.sql.exec("COMMIT");
         return null;

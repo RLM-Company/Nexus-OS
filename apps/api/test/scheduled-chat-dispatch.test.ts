@@ -120,9 +120,7 @@ describe("explicit run now", () => {
       expect(store.occurrences("owner")).toHaveLength(1);
       expect(chats.listChats("owner")).toEqual([]);
       store.cancel(source.id, "owner");
-      expect(() => store.queueRunNow(source.id, "owner", "new")).toThrow(
-        ScheduledDispatchError
-      );
+      expect(() => store.queueRunNow(source.id, "owner", "new")).toThrow(ScheduledDispatchError);
     } finally {
       db.close();
     }

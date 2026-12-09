@@ -429,7 +429,9 @@ export function ScheduledDispatches() {
                     timeStyle: "short"
                   })}{" "}
                   · {OCCURRENCE_LABEL[entry.state]}
-                  {entry.run_status ? " · " + (RUN_LABEL[entry.run_status] ?? entry.run_status) : ""}
+                  {entry.run_status
+                    ? " · " + (RUN_LABEL[entry.run_status] ?? entry.run_status)
+                    : ""}
                 </small>
                 {entry.error_code && <small>{entry.error_code}</small>}
                 {entry.mail_state && (

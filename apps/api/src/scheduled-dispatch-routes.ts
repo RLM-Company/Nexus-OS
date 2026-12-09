@@ -144,7 +144,9 @@ export function registerScheduledDispatchRoutes(options: {
   typed.get("/api/v1/scheduled-dispatches", (request) => ({
     occurrences: options.store.occurrences(owner(request)).map((entry) => ({
       ...entry,
-      run_status: entry.run_id ? options.chats.getRun(entry.run_id, owner(request))?.status ?? null : null
+      run_status: entry.run_id
+        ? (options.chats.getRun(entry.run_id, owner(request))?.status ?? null)
+        : null
     })),
     items: options.store.list(owner(request)).map((item) => {
       if (item.kind !== "team_task" || item.status !== "dispatched") return item;
