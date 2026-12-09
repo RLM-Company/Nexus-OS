@@ -456,25 +456,41 @@ it.each(["complete", "revoke before claim", "revoke during model"] as const)(
   }
 );
 
-it.each(["deliver", "forged recipient", "critic rejects", "forged artifact", "corrupt artifact", "forged reply", "wait cancelled", "wait restart", "wait timeout"] as const)(
+it.each([
+  "deliver",
+  "forged recipient",
+  "critic rejects",
+  "forged artifact",
+  "corrupt artifact",
+  "forged reply",
+  "wait cancelled",
+  "wait restart",
+  "wait timeout"
+] as const)(
   "publishes agent messages only with a reviewed and authorized outbox: %s",
   async (scenario) => {
     let requestSequence = 0;
     const f = await fixture({
       output: (request) => {
         const input = JSON.stringify(request.messages);
-        if (input.includes("Create an independent file") && request.task_type === "manager_work_draft") {
+        if (
+          input.includes("Create an independent file") &&
+          request.task_type === "manager_work_draft"
+        ) {
           return {
             files: [
               { name: "result.md", content: "Analysis complete." },
               {
                 name: "organization_messages.json",
-                content: JSON.stringify([{
-                  assignment_id: "a",
-                  text: "Answer from B",
-                  kind: "reply",
-                  request_sequence: scenario === "forged reply" ? requestSequence + 1 : requestSequence
-                }])
+                content: JSON.stringify([
+                  {
+                    assignment_id: "a",
+                    text: "Answer from B",
+                    kind: "reply",
+                    request_sequence:
+                      scenario === "forged reply" ? requestSequence + 1 : requestSequence
+                  }
+                ])
               }
             ]
           };
@@ -641,9 +657,12 @@ it.each(["deliver", "forged recipient", "critic rejects", "forged artifact", "co
       const next = f.dag.get(graph.id, owner)!;
       requestSequence = message.sequence;
       if (scenario === "corrupt artifact") {
-        f.db.sqlite.prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
+        f.db.sqlite
+          .prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
           .run("Corrupted bytes", ref.artifact_id);
-        expect((await dispatch("independent", next.version, ["a"], [message.sequence])).statusCode).toBe(409);
+        expect(
+          (await dispatch("independent", next.version, ["a"], [message.sequence])).statusCode
+        ).toBe(409);
         expect(f.calls).toHaveLength(3);
         return;
       }
@@ -660,26 +679,40 @@ it.each(["deliver", "forged recipient", "critic rejects", "forged artifact", "co
         confirm: true
       };
       const waitUrl = base + "/task-plans/" + plan.id + "/wait";
-      expect((await app.inject({ method: "POST", url: waitUrl,
-        payload: { ...waitPayload, node_id: "independent" } })).statusCode).toBe(409);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: waitUrl,
+            payload: { ...waitPayload, node_id: "independent" }
+          })
+        ).statusCode
+      ).toBe(409);
       const armed = await app.inject({ method: "POST", url: waitUrl, payload: waitPayload });
       expect(armed.statusCode).toBe(200);
-      expect(armed.json().wait.status).toBe("waiting");
+      expect(armed.json<{ wait: { status: string } }>().wait.status).toBe("waiting");
       f.dag.advance();
       expect(f.store.list(f.project.id, owner)).toHaveLength(1);
       expect(f.calls).toHaveLength(3);
       let waitingGraph = f.dag.get(graph.id, owner)!;
       if (scenario === "wait cancelled") {
         const cancelled = await app.inject({
-          method: "POST", url: base + "/task-plans/" + plan.id + "/cancel-wait",
-          payload: { graph_id: graph.id, expected_graph_version: waitingGraph.version, node_id: "document" }
+          method: "POST",
+          url: base + "/task-plans/" + plan.id + "/cancel-wait",
+          payload: {
+            graph_id: graph.id,
+            expected_graph_version: waitingGraph.version,
+            node_id: "document"
+          }
         });
         expect(cancelled.statusCode).toBe(200);
-        expect(cancelled.json().wait.status).toBe("cancelled");
+        expect(cancelled.json<{ wait: { status: string } }>().wait.status).toBe("cancelled");
       } else if (scenario === "wait restart") {
         f.dag.recoverAutomation();
-        expect(f.dag.get(graph.id, owner)?.nodes.find((n) => n.id === "document")?.organization_wait?.status)
-          .toBe("paused");
+        expect(
+          f.dag.get(graph.id, owner)?.nodes.find((n) => n.id === "document")?.organization_wait
+            ?.status
+        ).toBe("paused");
       } else if (scenario === "wait timeout") {
         const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6 * 60_000);
         try {
@@ -687,11 +720,18 @@ it.each(["deliver", "forged recipient", "critic rejects", "forged artifact", "co
         } finally {
           clock.mockRestore();
         }
-        expect(f.dag.get(graph.id, owner)?.nodes.find((n) => n.id === "document")?.organization_wait?.reason)
-          .toBe("REPLY_TIMEOUT");
+        expect(
+          f.dag.get(graph.id, owner)?.nodes.find((n) => n.id === "document")?.organization_wait
+            ?.reason
+        ).toBe("REPLY_TIMEOUT");
       }
       waitingGraph = f.dag.get(graph.id, owner)!;
-      const received = await dispatch("independent", waitingGraph.version, ["a"], [message.sequence]);
+      const received = await dispatch(
+        "independent",
+        waitingGraph.version,
+        ["a"],
+        [message.sequence]
+      );
       expect(received.statusCode).toBe(200);
       const receiver = received.json<{ work_id: string }>().work_id;
       await f.coordinator.execute(receiver, owner);
