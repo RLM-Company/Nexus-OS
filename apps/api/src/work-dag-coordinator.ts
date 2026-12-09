@@ -931,8 +931,8 @@ export class WorkDagCoordinator {
           }, orgStore, true);
           return { ...rule, version: rule.version + 1, action_history: [...(rule.action_history ?? []), receipt],
             autonomous_cycle: { ...cycle, phase: receipt.task_plan && grant.autonomous_cycle!.execute_tasks ? "executing" : "completed",
-              reason: receipt.report.decision === "REJECT" ? "MANAGER_REJECTED" :
-                grant.autonomous_cycle!.execute_tasks ? undefined : "PLAN_STAGED" } };
+              ...(receipt.report.decision === "REJECT" ? { reason: "MANAGER_REJECTED" } :
+                grant.autonomous_cycle!.execute_tasks ? {} : { reason: "PLAN_STAGED" }) } };
         }
         const receipt = rule.action_history?.at(-1);
         const graph = receipt?.task_plan && this.works.dag.get(receipt.task_plan.graph_id, owner);
