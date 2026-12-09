@@ -3,6 +3,7 @@
 Two lanes: editable Document Studio and read-only source Document Intelligence. Never mutate the original source through generated document edits. D01 introduces versioned structured content, stable block IDs, layout/style metadata, citations bound to a source revision, exact UTF-16 ranges, and explicit physical-page coverage. Existing library and Office routes stay unchanged.
 
 ## Extended acceptance plan
+
 - D02: tenant-scoped immutable revisions, optimistic concurrency, resumable checkpoints and recovery.
 - D03: streaming/chunked uploads and ingestion, per-page extraction/OCR, quotas, deduplication, source hashes and original page mapping.
 - D04–D08: templates, generation, editor, formatting enforcement, reviewable block-level diffs.
