@@ -1,0 +1,77 @@
+name: Temporary integration diagnostics
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  format:
+    if: github.head_ref == 'integration/kosmora-2026-12-09'
+    strategy:
+      fail-fast: false
+      matrix:
+        area: [api, web, core, other]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned formatter output
+        shell: bash
+        env:
+          AREA: ${{ matrix.area }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' f; do
+            case "$f" in
+              apps/api/*) area=api ;;
+              apps/web/*) area=web ;;
+              packages/core/*) area=core ;;
+              *) area=other ;;
+            esac
+            [ "$area" = "$AREA" ] || continue
+            case "$f" in
+              *.ts|*.tsx|*.css|*.md|*.mjs|*.json) ;;
+              *) continue ;;
+            esac
+            pnpm exec prettier --write "$f"
+            if ! git diff --quiet -- "$f"; then
+              printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+              base64 -w 120 "$f"
+              printf 'KOSMORA_FORMAT_END\n'
+            fi
+          done < <(git diff --name-only --diff-filter=ACM -z 8c79cda8337fbd466ff0f03974bc1f50d68a1632 HEAD)
+  verify:
+    if: github.head_ref == 'integration/kosmora-2026-12-09'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        if: always()
+        run: pnpm typecheck
+      - name: Tests
+        if: always()
+        run: pnpm test
