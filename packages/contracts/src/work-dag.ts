@@ -135,6 +135,19 @@ export interface WorkDag {
   title: string;
   mode: "active" | "paused" | "cancelled";
   archived_at?: string;
+  /** Immutable organization handoff; not an agent grant or execution authorization. */
+  organization_stage?: {
+    team_scope: string;
+    organization_version: number;
+    plan_id: string;
+    plan_version: number;
+    assignments: Array<{
+      node_id: string;
+      assignment_id: string;
+      participant_id: string;
+      effective_autonomy_ceiling: import("./policy.js").AutonomyLevel;
+    }>;
+  };
   copied_from?: { graph_id: string; version: number; skills: "source" | "project" };
   /** Project materials captured when the first step is admitted. */
   materials_snapshot?: NonNullable<ManagerWork["materials"]>;
