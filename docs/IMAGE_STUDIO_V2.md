@@ -98,3 +98,7 @@ report validation and explicit uncertain outcome. No real-person identity claim,
 automatic acceptance, or paid retry. Comparison is between results, not a fake
 multi-provider arena: only the registered image model is available. Model arena
 requires at least two verified routes and separate explicit cost admission.
+
+## I13 — workspace navigation
+
+Create, edit, character/style library and gallery navigation; editor and profile shortcuts focus the existing panels instead of creating a second stateful workspace. The active profile and actual provider readiness are visible. Added prompt style presets are descriptive instructions, not new model capabilities.
