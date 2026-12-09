@@ -241,13 +241,18 @@ export class WorkDagCoordinator {
       throw new WorkDagConflict("ORGANIZATION_REPLY_WAIT_RESERVED");
     }
     const candidateIds = management?.target_node_ids ?? [];
-    const candidates = organizationDelegationCandidates(org, graph, nodeId)
-      .filter((candidate) => candidateIds.includes(candidate.node_id));
-    if (management &&
-      (!candidateIds.length || candidateIds.length > 4 ||
+    const candidates = organizationDelegationCandidates(org, graph, nodeId).filter((candidate) =>
+      candidateIds.includes(candidate.node_id)
+    );
+    if (
+      management &&
+      (!candidateIds.length ||
+        candidateIds.length > 4 ||
         new Set(candidateIds).size !== candidateIds.length ||
-        candidates.length !== candidateIds.length || replySequence !== undefined ||
-        delegatedBy !== undefined))
+        candidates.length !== candidateIds.length ||
+        replySequence !== undefined ||
+        delegatedBy !== undefined)
+    )
       throw new WorkDagConflict("ORGANIZATION_DELEGATION_INVALID");
     const managementGrant = management ? { target_node_ids: [...candidateIds].sort() } : undefined;
     const recipientIds = communication.recipient_assignment_ids;
@@ -298,14 +303,21 @@ export class WorkDagCoordinator {
       };
       if (JSON.stringify(priorGrant) !== JSON.stringify(grant))
         throw new WorkDagConflict("ORGANIZATION_COMMUNICATION_CONFLICT");
-      if (JSON.stringify(prior.dag_binding.organization_management) !== JSON.stringify(managementGrant) ||
-        JSON.stringify(prior.dag_binding.organization_delegated_by) !== JSON.stringify(delegatedBy))
+      if (
+        JSON.stringify(prior.dag_binding.organization_management) !==
+          JSON.stringify(managementGrant) ||
+        JSON.stringify(prior.dag_binding.organization_delegated_by) !== JSON.stringify(delegatedBy)
+      )
         throw new WorkDagConflict("ORGANIZATION_DELEGATION_CONFLICT");
       return prior;
     }
     if (graph.version !== graphVersion) throw new WorkDagConflict("STALE_DAG");
-    if (management && candidates.some((candidate) =>
-      graph.nodes.find((n) => n.id === candidate.node_id)?.attempts.length))
+    if (
+      management &&
+      candidates.some(
+        (candidate) => graph.nodes.find((n) => n.id === candidate.node_id)?.attempts.length
+      )
+    )
       throw new WorkDagConflict("ORGANIZATION_DELEGATION_INVALID");
     const block = this.manager.schedulingBlock(project, owner);
     if (block) throw new WorkDagConflict(block);
@@ -418,26 +430,41 @@ export class WorkDagCoordinator {
     const stage = graph?.organization_stage;
     const source = this.works.get(managerWorkId, owner);
     const binding = source?.dag_binding;
-    if (!graph || !stage || graph.project_id !== project ||
-      stage.team_scope !== org.team_scope || stage.plan_id !== plan.id ||
-      !source || !binding?.organization_management || binding.graph_id !== graph.id ||
+    if (
+      !graph ||
+      !stage ||
+      graph.project_id !== project ||
+      stage.team_scope !== org.team_scope ||
+      stage.plan_id !== plan.id ||
+      !source ||
+      !binding?.organization_management ||
+      binding.graph_id !== graph.id ||
       !this.works.organizationSourceCompleted(graph, binding.node_id) ||
-      graph.nodes.find((n) => n.id === binding.node_id)?.attempts[0]?.work_id !== source.id)
+      graph.nodes.find((n) => n.id === binding.node_id)?.attempts[0]?.work_id !== source.id
+    )
       throw new WorkDagConflict("ORGANIZATION_DELEGATION_UNAVAILABLE");
-    if (stage.organization_version !== org.version || stage.plan_version !== plan.version ||
-      plan.reports.length || graph.archived_at || graph.mode !== "active")
+    if (
+      stage.organization_version !== org.version ||
+      stage.plan_version !== plan.version ||
+      plan.reports.length ||
+      graph.archived_at ||
+      graph.mode !== "active"
+    )
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
-    const meta = this.works.runtime.artifacts(project, owner, source.id)
+    const meta = this.works.runtime
+      .artifacts(project, owner, source.id)
       .find((a) => a.name === "organization_delegation.json" && a.published);
     const file = meta && this.works.runtime.verifiedArtifact(project, owner, meta.id);
-    if (!file || file.metadata.sha256 !== artifactSha256 ||
-      file.metadata.work_id !== source.id)
+    if (!file || file.metadata.sha256 !== artifactSha256 || file.metadata.work_id !== source.id)
       throw new WorkDagConflict("ORGANIZATION_DELEGATION_ARTIFACT_MISMATCH");
     const nodeIds = this.works.validateOrganizationDelegation(source, {
       files: [{ name: file.metadata.name, content: file.content }]
     });
-    const allowed = new Set(organizationDelegationCandidates(org, graph, binding.node_id)
-      .map((candidate) => candidate.node_id));
+    const allowed = new Set(
+      organizationDelegationCandidates(org, graph, binding.node_id).map(
+        (candidate) => candidate.node_id
+      )
+    );
     if (!nodeIds.length || nodeIds.some((id) => !allowed.has(id)))
       throw new WorkDagConflict("ORGANIZATION_DELEGATION_INVALID");
     const provenance = { work_id: source.id, artifact_sha256: artifactSha256 };
@@ -445,8 +472,13 @@ export class WorkDagCoordinator {
       const node = graph.nodes.find((n) => n.id === id)!;
       return node.attempts[0] && this.works.get(node.attempts[0].work_id, owner);
     });
-    if (prior.some((work) => work &&
-      JSON.stringify(work.dag_binding?.organization_delegated_by) !== JSON.stringify(provenance)))
+    if (
+      prior.some(
+        (work) =>
+          work &&
+          JSON.stringify(work.dag_binding?.organization_delegated_by) !== JSON.stringify(provenance)
+      )
+    )
       throw new WorkDagConflict("ORGANIZATION_DELEGATION_CONFLICT");
     if (prior.every(Boolean))
       return { graph_id: graph.id, work_ids: prior.map((work) => work!.id) };
@@ -456,8 +488,18 @@ export class WorkDagCoordinator {
     for (const id of nodeIds) {
       const latest = this.works.dag.get(graph.id, owner)!;
       const child = this.dispatchOrganizationNode(
-        project, owner, owner, graph.id, latest.version, id, plan, org,
-        undefined, undefined, undefined, provenance
+        project,
+        owner,
+        owner,
+        graph.id,
+        latest.version,
+        id,
+        plan,
+        org,
+        undefined,
+        undefined,
+        undefined,
+        provenance
       );
       workIds.push(child.id);
     }
