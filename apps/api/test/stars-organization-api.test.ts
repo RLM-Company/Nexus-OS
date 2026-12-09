@@ -56,17 +56,17 @@ it("persists separate owner-scoped revisions without granting runtime or human a
     });
     expect(second.statusCode).toBe(201);
     expect(second.json<StarsOrganization>().team_scope).not.toBe(saved.team_scope);
-    expect((await app.inject(base)).json().items).toHaveLength(2);
+    expect((await app.inject(base)).json<{ items: unknown[] }>().items).toHaveLength(2);
     expect(store.current(saved.team_scope, "alice")).toBeNull();
     expect(store.version(saved.team_scope, "alice", 1)).toBeNull();
 
     const update = { expected_version: 1, configuration: { ...configuration, name: "Updated" } };
-    expect((await app.inject({ method: "PUT", url, payload: update })).json().version).toBe(2);
+    expect((await app.inject({ method: "PUT", url, payload: update })).json<StarsOrganization>().version).toBe(2);
     expect((await app.inject({ method: "PUT", url, payload: update })).statusCode).toBe(409);
-    expect((await app.inject(url + "?version=1")).json().configuration.name).toBe(
+    expect((await app.inject(url + "?version=1")).json<StarsOrganization>().configuration.name).toBe(
       configuration.name
     );
-    expect((await app.inject(url)).json().configuration.name).toBe("Updated");
+    expect((await app.inject(url)).json<StarsOrganization>().configuration.name).toBe("Updated");
     expect(
       (
         await app.inject({
@@ -79,7 +79,7 @@ it("persists separate owner-scoped revisions without granting runtime or human a
 
     identity = { ...identity, owner_id: "bob", actor_id: "bob" };
     expect((await app.inject(url)).statusCode).toBe(404);
-    expect((await app.inject(base)).json().items).toEqual([]);
+    expect((await app.inject(base)).json<{ items: unknown[] }>().items).toEqual([]);
     expect((await app.inject({ method: "PUT", url, payload: update })).statusCode).toBe(404);
     identity = { ...identity, owner_id: "alice", actor_id: "other" };
     expect((await app.inject(base)).statusCode).toBe(403);
