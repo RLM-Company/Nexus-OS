@@ -671,6 +671,8 @@ export class ManagerWorkStore {
         grant.policy_version !== batch.policy_version ||
         policy?.version !== batch.policy_version ||
         Number(policy.base_level.slice(1)) < 4 ||
+        !policy.grants.some((g) => g.capability_id === "agent.manage" &&
+          ["AUTONOMOUS", "FULL"].includes(g.mode)) ||
         Date.parse(grant.expires_at) <= Date.now() ||
         binding.attempt !== 1 || binding.organization_reassignment ||
         binding.organization_management || binding.organization_delegated_by ||
