@@ -2708,7 +2708,6 @@ export default function Home() {
               </span>
               <span className="new-chat-label">Новый чат</span>
             </button>
-            <DesktopLink />
 
             <div className="navigation-search">
               <WorkspaceIcon name="search" />
@@ -3016,6 +3015,7 @@ export default function Home() {
                 </button>
               </div>
             </nav>
+            <DesktopLink />
           </>
         )}
 
