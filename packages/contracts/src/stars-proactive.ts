@@ -32,6 +32,37 @@ export const StarsAutomaticEvaluationSchema = Type.Object({
   acknowledge_cost: Type.Literal(true)
 }, { additionalProperties: false });
 export type StarsAutomaticEvaluation = Static<typeof StarsAutomaticEvaluationSchema>;
+const actionVersions = {
+  project_id: Type.String({ minLength: 1, maxLength: 160 }),
+  expected_version: Version,
+  expected_organization_version: Version,
+  work_id: Type.String({ minLength: 1, maxLength: 160 }),
+  artifact_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+  confirm: Type.Literal(true)
+};
+export const OrganizationInitiativeReviewRequestSchema = Type.Object({
+  ...actionVersions, acknowledge_cost: Type.Literal(true)
+}, { additionalProperties: false });
+export type OrganizationInitiativeReviewRequest = Static<typeof OrganizationInitiativeReviewRequestSchema>;
+export const OrganizationInitiativeActionApplySchema = Type.Object(actionVersions, { additionalProperties: false });
+export type OrganizationInitiativeActionApply = Static<typeof OrganizationInitiativeActionApplySchema>;
+export type OrganizationInitiativeActionReport = {
+  decision: "ACCEPT" | "REJECT";
+  rationale: string;
+  selections: { proposal_index: number; assignment_id: string }[];
+};
+export type OrganizationInitiativeActionReceipt = {
+  request: OrganizationInitiativeActionApply;
+  due_at: string;
+  source_work_id: string;
+  source_artifact_sha256: string;
+  manager_assignment_id: string;
+  report: OrganizationInitiativeActionReport;
+  task_plan: { plan_id: string; graph_id: string } | null;
+  accepted_by: string;
+  accepted_at: string;
+  execution_enabled: false;
+};
 export type StarsAutomaticEvaluationReceipt = {
   plan_id: string;
   graph_id: string;
@@ -74,6 +105,7 @@ export type StarsProactiveRule = {
   execution_enabled: false;
   automatic_run?: StarsAutomaticEvaluationReceipt | null;
   automatic_block_reason?: "AUTHORITY_CHANGED" | "ADMISSION_FAILED" | "RUN_FAILED";
+  action_history?: OrganizationInitiativeActionReceipt[];
 };
 export type OrganizationInitiativeOrigin = {
   rule_id: string;
@@ -83,6 +115,16 @@ export type OrganizationInitiativeOrigin = {
   context: string;
   automatic_policy_version?: number;
   dynamic_evidence?: StarsInitiativeEvidence[];
+  manager_review?: {
+    source_plan_id: string;
+    source_graph_id: string;
+    source_work_id: string;
+    source_artifact_sha256: string;
+    source_assignment_id: string;
+    manager_assignment_id: string;
+    report: OrganizationInitiativeReport;
+    candidate_assignment_ids: string[];
+  };
 };
 export type OrganizationInitiativeReport = {
   decision: "NO_ACTION" | "PROPOSE" | "INSUFFICIENT_CONTEXT";

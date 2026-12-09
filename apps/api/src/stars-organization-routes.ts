@@ -1,6 +1,10 @@
 import {
   StarsProactiveInputSchema,
   StarsProactiveActionSchema,
+  OrganizationInitiativeReviewRequestSchema,
+  OrganizationInitiativeActionApplySchema,
+  type OrganizationInitiativeReviewRequest,
+  type OrganizationInitiativeActionApply,
   type StarsProactiveInput,
   type StarsProactiveAction
 } from "@cosmora/contracts";
@@ -1756,6 +1760,31 @@ export function registerStarsOrganizationRoutes(
           dag.evaluateOrganizationInitiative(b.project_id, identity.owner_id, rule, org, b.context, store));
     })
   );
+  const initiativeActionParams = Type.Object({ teamScope: Scope, ruleId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) });
+  app.post<{ Params: { teamScope: string; ruleId: string }; Body: OrganizationInitiativeReviewRequest }>(
+    base + "/:teamScope/initiatives/:ruleId/manager-review",
+    { validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: initiativeActionParams, body: OrganizationInitiativeReviewRequestSchema } },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      const b = request.body;
+      return store.withInitiativeActionReview(request.params.teamScope, identity.owner_id, request.params.ruleId,
+        b.expected_version, b.expected_organization_version,
+        (rule, org) => dag.startInitiativeActionReview(identity.owner_id, rule, org, b, store));
+    })
+  );
+  app.post<{ Params: { teamScope: string; ruleId: string }; Body: OrganizationInitiativeActionApply }>(
+    base + "/:teamScope/initiatives/:ruleId/action/accept",
+    { validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: initiativeActionParams, body: OrganizationInitiativeActionApplySchema } },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      return store.applyInitiativeAction(request.params.teamScope, identity.owner_id, request.params.ruleId,
+        request.body, (rule, org) => dag.applyInitiativeActionReview(identity.owner_id, rule, org, request.body, store),
+        (due, now) => nextDispatchAt("daily", due, now));
+    })
+  );
+
   app.post<{ Params: { teamScope: string; ruleId: string }; Body: StarsProactiveAction }>(
     base + "/:teamScope/initiatives/:ruleId/review",
     {

@@ -3,7 +3,9 @@ import type {
   StarsProactiveAction,
   StarsProactiveInput,
   StarsProactivePage,
-  StarsProactiveRule
+  StarsProactiveRule,
+  OrganizationInitiativeActionApply,
+  OrganizationInitiativeActionReceipt
 } from "@cosmora/contracts";
 import {
   memoryContainsCredential,
@@ -1571,6 +1573,65 @@ export class StarsOrgStore {
         !eligible(org, rule.input.assignment_id))
         throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
       return action(rule, org);
+    });
+  }
+
+  withInitiativeActionReview<T>(
+    scope: string, owner: string, id: string, version: number, orgVersion: number,
+    action: (rule: StarsProactiveRule, org: StarsOrganization) => T
+  ): T {
+    return this.#organizationTransaction(owner, () => {
+      const org = this.organization(scope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const rule = this.#proactiveRow(owner, scope, id);
+      if (rule.version !== version || org.version !== orgVersion || rule.organization_version !== org.version)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      this.#checkInitiativeActionOccurrence(rule);
+      return action(rule, org);
+    });
+  }
+
+  #checkInitiativeActionOccurrence(rule: StarsProactiveRule): void {
+    if (!rule.occurrence || (rule.action_history?.length ?? 0) >= 32 ||
+      rule.action_history?.some((entry) => entry.due_at === rule.occurrence?.due_at) ||
+      (rule.input.automatic_evaluation
+        ? !["scheduled", "completed"].includes(rule.status) || !rule.automatic_run
+        : rule.status !== "pending_review"))
+      throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+  }
+
+  applyInitiativeAction(
+    scope: string, owner: string, id: string, input: OrganizationInitiativeActionApply,
+    apply: (rule: StarsProactiveRule, org: StarsOrganization) => OrganizationInitiativeActionReceipt,
+    nextDaily: (due: string, now: string) => string | null
+  ): OrganizationInitiativeActionReceipt {
+    return this.#organizationTransaction(owner, () => {
+      const org = this.organization(scope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const rule = this.#proactiveRow(owner, scope, id);
+      const prior = rule.action_history?.find((entry) => entry.request.work_id === input.work_id);
+      if (prior) {
+        if (JSON.stringify(prior.request) !== JSON.stringify(input))
+          throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        return prior;
+      }
+      if (rule.version !== input.expected_version || org.version !== input.expected_organization_version ||
+        rule.organization_version !== org.version) throw new StarsOrganizationStoreError("STALE_VERSION");
+      this.#checkInitiativeActionOccurrence(rule);
+      const receipt = apply(rule, org);
+      const next: StarsProactiveRule = { ...rule, version: rule.version + 1,
+        action_history: [...(rule.action_history ?? []), receipt] };
+      if (!rule.input.automatic_evaluation) {
+        next.status = "completed";
+        if (rule.input.mode === "daily") {
+          const due = nextDaily(rule.due_at, receipt.accepted_at);
+          if (!due || due <= receipt.accepted_at) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+          next.due_at = due;
+          next.status = "scheduled";
+        }
+      }
+      this.#saveProactive(owner, rule, next);
+      return receipt;
     });
   }
 
