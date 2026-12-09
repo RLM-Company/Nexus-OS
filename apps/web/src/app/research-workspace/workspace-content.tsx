@@ -32,7 +32,7 @@ type Run = {
   project_id: string;
   question: string;
   parent_run_id?: string;
-  activity?: ResearchRun["activity"];
+  activity?: NonNullable<ResearchRun["activity"]>;
   excluded_source_ids?: string[];
   status:
     | "queued"
