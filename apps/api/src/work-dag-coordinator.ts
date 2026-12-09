@@ -113,7 +113,9 @@ export class WorkDagCoordinator {
     );
     const bindings = plan.input.nodes.map((node) => {
       const position = org.configuration.assignments.find((a) => a.id === node.assignment_id);
-      const participant = org.configuration.participants.find((p) => p.id === position?.participant_id);
+      const participant = org.configuration.participants.find(
+        (p) => p.id === position?.participant_id
+      );
       const assignment = assignments.get(node.assignment_id);
       if (
         !position ||
@@ -136,9 +138,11 @@ export class WorkDagCoordinator {
       plan_version: plan.version,
       assignments: bindings
     };
-    const requestId = "org-stage:" + createHash("sha256")
-      .update(JSON.stringify([owner, org.team_scope, plan.id, plan.version, org.version]))
-      .digest("hex");
+    const requestId =
+      "org-stage:" +
+      createHash("sha256")
+        .update(JSON.stringify([owner, org.team_scope, plan.id, plan.version, org.version]))
+        .digest("hex");
     return this.works.dag.create(
       project,
       owner,
@@ -526,7 +530,10 @@ export class WorkDagCoordinator {
     const graph = this.works.dag.get(id, owner);
     if (!graph) throw new WorkDagConflict("DAG_NOT_FOUND");
     if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
-    if (!allowArchived && (graph.organization_stage || graph.client_request_id.startsWith("org-stage:")))
+    if (
+      !allowArchived &&
+      (graph.organization_stage || graph.client_request_id.startsWith("org-stage:"))
+    )
       throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
     if (graph.archived_at && !allowArchived) throw new WorkDagConflict("PLAN_ARCHIVED");
     return this.reconcile(graph);
