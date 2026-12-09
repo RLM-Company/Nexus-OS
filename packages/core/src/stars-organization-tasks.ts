@@ -68,8 +68,9 @@ export function organizationTaskPlanView(
       reason = "DEPENDENCIES";
     }
     // Diagnostic only: a roster position is never an execution grant.
-    const blockers: OrganizationTaskPlanView["nodes"][number]["execution_preflight"]["blockers"] =
-      ["RUNTIME_NOT_CONNECTED"];
+    const blockers: OrganizationTaskPlanView["nodes"][number]["execution_preflight"]["blockers"] = [
+      "RUNTIME_NOT_CONNECTED"
+    ];
     const assignment = assignments.get(node.assignment_id);
     const position = roster.get(node.assignment_id);
     if (plan.organization_version !== org.version) blockers.push("STALE_ORGANIZATION_VERSION");
