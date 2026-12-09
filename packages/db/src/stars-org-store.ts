@@ -539,6 +539,7 @@ export class StarsOrgStore {
   #memberView(row: OrganizationMembership): OrganizationMembership {
     return {
       id: row.id, team_scope: row.team_scope, account_id: row.account_id,
+      invited_by: row.invited_by, organization_name: row.organization_name, assignment_title: row.assignment_title,
       assignment_id: row.assignment_id, organization_version: row.organization_version,
       status: row.status, invited_at: row.invited_at, expires_at: row.expires_at,
       accepted_at: row.accepted_at, revoked_at: row.revoked_at
@@ -580,9 +581,9 @@ export class StarsOrgStore {
       if (prior) return this.#memberView(this.#memberById(prior.id)!);
       const id = randomUUID();
       this.sqlite.prepare(
-        "INSERT INTO stars_organization_members(id,owner_id,team_scope,account_id,assignment_id,participant_id,organization_version,status,invited_at,expires_at) VALUES(?,?,?,?,?,?,?,'invited',?,?)"
+        "INSERT INTO stars_organization_members(id,owner_id,team_scope,account_id,assignment_id,participant_id,invited_by,organization_name,assignment_title,organization_version,status,invited_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,'invited',?,?)"
       ).run(id, ownerId, teamScope, input.account_id, assignment.id, assignment.participant_id,
-        org.version, at, new Date(Date.parse(at) + 7 * 86400000).toISOString());
+        ownerId, org.configuration.name, assignment.title, org.version, at, new Date(Date.parse(at) + 7 * 86400000).toISOString());
       return this.#memberView(this.#memberById(id)!);
     });
   }

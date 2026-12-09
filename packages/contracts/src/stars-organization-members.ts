@@ -10,6 +10,9 @@ export type OrganizationMembership = {
   id: string;
   team_scope: string;
   account_id: string;
+  invited_by: string;
+  organization_name: string;
+  assignment_title: string;
   assignment_id: string;
   organization_version: number;
   status: "invited" | "active" | "revoked";
