@@ -68,3 +68,13 @@ PNG source, with brush size, bounded stroke history, undo and clear. Existing
 mask dimension/hash/alpha checks remain authoritative. No paid operation until
 separate generation consent. Canvas is single-mask editing, not a layered image
 editor. Real mask fidelity and dedicated tool-free model isolation are pending.
+
+## I10 — capability-gated expansion and local scaling
+
+Prepare an expanded native-format PNG and transparent outer mask in the browser,
+review the prepared draft, then apply it to the existing masked edit path. The
+original subject is fitted without stretching, but can be resampled. Preparation
+and local PNG scaling are free of model calls; only separate paid generation
+fills the margins. Native AI super-resolution is not exposed or simulated.
+Local 2x/4x interpolation is explicitly labeled and limited to 16 megapixels.
+Provider edit/mask availability and generated outpainting quality need acceptance.
