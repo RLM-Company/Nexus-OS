@@ -414,6 +414,7 @@ export function registerStarsOrganizationRoutes(
         inbox_sequences: number[];
       };
       management?: { target_node_ids: string[] };
+      creation?: { assignment_ids: string[] };
     };
   }>(
     base + "/:teamScope/task-plans/:planId/dispatch",
@@ -434,6 +435,11 @@ export function registerStarsOrganizationRoutes(
             node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
             acknowledge_cost: Type.Literal(true),
             confirm: Type.Literal(true),
+            creation: Type.Optional(Type.Object({
+              assignment_ids: Type.Array(Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" }), {
+                minItems: 1, maxItems: 8, uniqueItems: true
+              })
+            }, { additionalProperties: false })),
             management: Type.Optional(
               Type.Object(
                 {
@@ -493,7 +499,8 @@ export function registerStarsOrganizationRoutes(
               org,
               request.body.communication,
               undefined,
-              request.body.management
+              request.body.management,
+              undefined, undefined, undefined, undefined, request.body.creation
             );
             return { work_id: work.id, status: work.status, graph_id: request.body.graph_id };
           }
@@ -1259,6 +1266,39 @@ export function registerStarsOrganizationRoutes(
           }
         );
       })
+  );
+  app.post<{
+    Params: { teamScope: string; planId: string };
+    Body: {
+      project_id: string; graph_id: string; expected_graph_version: number;
+      expected_plan_version: number; expected_organization_version: number;
+      manager_work_id: string; artifact_sha256: string; confirm: true;
+    };
+  }>(
+    base + "/:teamScope/task-plans/:planId/apply-task-creation",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({ teamScope: Scope, planId: Type.String({ pattern: "^[a-f0-9-]{36}$" }) }),
+        body: Type.Object({
+          project_id: Type.String({ minLength: 1, maxLength: 160 }),
+          graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+          expected_graph_version: Version, expected_plan_version: Version,
+          expected_organization_version: Version,
+          manager_work_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+          artifact_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+          confirm: Type.Literal(true)
+        }, { additionalProperties: false })
+      }
+    },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      const b = request.body;
+      return store.withOrganizationTaskPlan(request.params.teamScope, identity.owner_id,
+        request.params.planId, b.expected_organization_version, b.expected_plan_version,
+        (plan, org) => dag.applyOrganizationTaskCreation(b.project_id, identity.owner_id,
+          b.graph_id, b.expected_graph_version, b.manager_work_id, b.artifact_sha256, plan, org));
+    })
   );
   app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskUpdate }>(
     base + "/:teamScope/task-plans/:planId/report",
