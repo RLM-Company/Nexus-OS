@@ -86,7 +86,13 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
     }));
     if (rows.manifest.length !== rows.files.length) throw Error("INCOMPLETE_DOCUMENT_ORIGINALS");
     return {
-      records: { files: rows.files, chunks: rows.chunks, answers: rows.answers },
+      records: {
+        files: rows.files, chunks: rows.chunks, answers: rows.answers,
+        documents_v2: owned(this.sql, "documents_v2", owner),
+        documents_v2_revisions: recordSet(this.sql,
+          "SELECT r.* FROM documents_v2_revisions r JOIN documents_v2 d ON d.id=r.document_id WHERE d.owner_id=?", owner),
+        documents_v2_checkpoints: owned(this.sql, "documents_v2_checkpoints", owner)
+      },
       originals,
       complete: true
     };
@@ -107,7 +113,10 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
   async delete(owner: string, epoch: number) {
     epochValid(this.sql, owner, epoch);
     const count = this.answers.deleteOwner(owner);
-    return { deleted_records: count.answers + count.originals };
+    const checkpoints = purge(this.sql, "documents_v2_checkpoints", owner);
+    const revisions = Number(this.sql.prepare("SELECT count(*) n FROM documents_v2_revisions r JOIN documents_v2 d ON d.id=r.document_id WHERE d.owner_id=?").get(owner)?.n);
+    const documents = purge(this.sql, "documents_v2", owner);
+    return { deleted_records: count.answers + count.originals + checkpoints + revisions + documents };
   }
 }
 
