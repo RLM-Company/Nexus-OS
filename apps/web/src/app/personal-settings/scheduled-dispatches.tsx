@@ -11,7 +11,32 @@ type Dispatch = {
   chat_id: string | null;
   project_id: string | null;
   mission_id?: string;
-  payload: { text: string; title?: string };
+  payload: {
+    text: string;
+    title?: string;
+    automatic?: "chat" | "reminder";
+    interval_minutes?: number;
+    until_at?: string;
+    time_zone?: string;
+    web_search?: boolean;
+    email_notify?: boolean;
+    github_run_id?: number;
+    github_head_sha?: string;
+  };
+};
+type Occurrence = {
+  id: string;
+  schedule_id: string;
+  due_at: string;
+  state: "pending" | "dispatched" | "reminded" | "failed";
+  error_code: string | null;
+  mail_state?: "submitting" | "submitted" | "uncertain" | "unavailable" | null;
+};
+const OCCURRENCE_LABEL: Record<Occurrence["state"], string> = {
+  pending: "Ожидает отправки",
+  dispatched: "Запрос передан в чат",
+  reminded: "Напоминание создано",
+  failed: "Не выполнено"
 };
 const KIND_LABEL: Record<Dispatch["kind"], string> = {
   message: "Сообщение в чат",
@@ -50,6 +75,16 @@ const toLocalInput = () => {
 
 export function ScheduledDispatches() {
   const [items, setItems] = useState<Dispatch[]>([]);
+  const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
+  const [automatic, setAutomatic] = useState<"manual" | "chat" | "reminder">("manual");
+  const [interval, setIntervalMinutes] = useState(60);
+  const [repeatInterval, setRepeatInterval] = useState(false);
+  const [until, setUntil] = useState("");
+  const [webSearch, setWebSearch] = useState(false);
+  const [email, setEmail] = useState(false);
+  const [watchCI, setWatchCI] = useState(false);
+  const [githubRun, setGithubRun] = useState("");
+  const [githubSha, setGithubSha] = useState("");
   const [text, setText] = useState("");
   const [kind, setKind] = useState<Dispatch["kind"]>("message");
   const [mode, setMode] = useState<Dispatch["mode"]>("once");
@@ -60,7 +95,9 @@ export function ScheduledDispatches() {
 
   const reload = useCallback(async () => {
     try {
-      setItems((await api<{ items: Dispatch[] }>("")).items);
+      const result = await api<{ items: Dispatch[]; occurrences?: Occurrence[] }>("");
+      setItems(result.items);
+      setOccurrences(result.occurrences ?? []);
     } catch {
       setNotice("Расписание недоступно.");
     }
@@ -84,13 +121,35 @@ export function ScheduledDispatches() {
   const create = () =>
     run(async () => {
       if (!text.trim() || !due) throw new Error("Укажите текст и время.");
+      const automaticMode = kind === "message" && automatic !== "manual";
+      if (
+        automaticMode &&
+        watchCI &&
+        (!/^[1-9][0-9]{0,15}$/.test(githubRun) || !/^[a-f0-9]{40}$/.test(githubSha) || !until)
+      )
+        throw Error("Укажите run ID, полный SHA и срок наблюдения.");
       const body = {
         client_request_id: crypto.randomUUID(),
         kind,
-        mode,
+        mode: automaticMode && (repeatInterval || watchCI) ? "once" : mode,
+        ...(automaticMode
+          ? {
+              automatic,
+              time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+              ...(repeatInterval && !watchCI ? { interval_minutes: interval } : {}),
+              ...(email ? { email_notify: true } : {}),
+              ...(watchCI ? { github_run_id: Number(githubRun), github_head_sha: githubSha } : {}),
+              ...(until ? { until_at: new Date(until).toISOString() } : {}),
+              ...(automatic === "chat" && webSearch ? { web_search: true } : {})
+            }
+          : {}),
         due_at: new Date(due).toISOString(),
         text: text.trim(),
-        ...(kind === "message" ? { chat_id: target } : { project_id: target })
+        ...(kind === "message"
+          ? automaticMode && automatic === "reminder"
+            ? {}
+            : { chat_id: target }
+          : { project_id: target })
       };
       await api("", { method: "POST", body: JSON.stringify(body) });
       setText("");
@@ -103,7 +162,8 @@ export function ScheduledDispatches() {
       <p className={styles.muted}>
         Расстановка задач для Koswork, Koscode и команды по дням, а также отправка сообщения в
         заданное время. Для команды по расписанию сохраняется черновик миссии Stars. Состав и запуск
-        подтверждаются отдельно. Для других типов используйте проверку времени и отправку.
+        подтверждаются отдельно. Автоматический запрос в чат может расходовать токены; обычное
+        напоминание не вызывает модель. Другие типы используют ручную отправку.
       </p>
       <div className={styles.scheduleForm}>
         <label>
@@ -116,9 +176,105 @@ export function ScheduledDispatches() {
             ))}
           </select>
         </label>
+        {kind === "message" && (
+          <label>
+            Исполнение
+            <select
+              value={automatic}
+              onChange={(e) => setAutomatic(e.target.value as typeof automatic)}
+            >
+              <option value="manual">Подготовить к ручной отправке</option>
+              <option value="chat">Автоматический запрос к ИИ</option>
+              <option value="reminder">Напоминание без ИИ</option>
+            </select>
+          </label>
+        )}
+        {kind === "message" && automatic !== "manual" && (
+          <>
+            <label>
+              <input type="checkbox" checked={email} onChange={(e) => setEmail(e.target.checked)} />
+              Уведомить также по подтверждённой почте
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={watchCI}
+                onChange={(e) => setWatchCI(e.target.checked)}
+              />
+              Только после успешного GitHub Actions
+            </label>
+            {watchCI && (
+              <>
+                <label>
+                  GitHub run ID
+                  <input
+                    value={githubRun}
+                    onChange={(e) => setGithubRun(e.target.value)}
+                    inputMode="numeric"
+                  />
+                </label>
+                <label>
+                  Ожидаемый полный SHA
+                  <input
+                    value={githubSha}
+                    onChange={(e) => setGithubSha(e.target.value)}
+                    maxLength={40}
+                  />
+                </label>
+                <small>
+                  Проверяется подключённый репозиторий. При неуспехе или другом SHA продолжение не
+                  запускается.
+                </small>
+              </>
+            )}
+            <label>
+              <input
+                type="checkbox"
+                disabled={watchCI}
+                checked={!watchCI && repeatInterval}
+                onChange={(e) => setRepeatInterval(e.target.checked)}
+              />
+              Повтор через интервал
+            </label>
+            {repeatInterval && !watchCI && (
+              <label>
+                Интервал, минут
+                <input
+                  type="number"
+                  min={1}
+                  max={43200}
+                  value={interval}
+                  onChange={(e) => setIntervalMinutes(Number(e.target.value))}
+                />
+              </label>
+            )}
+            <label>
+              Завершить расписание (необязательно)
+              <input
+                type="datetime-local"
+                value={until}
+                onChange={(e) => setUntil(e.target.value)}
+              />
+            </label>
+            {automatic === "chat" && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={webSearch}
+                  onChange={(e) => setWebSearch(e.target.checked)}
+                />
+                Искать в интернете
+              </label>
+            )}
+          </>
+        )}
         <label>
           Повтор
-          <select value={mode} onChange={(e) => setMode(e.target.value as Dispatch["mode"])}>
+          <select
+            disabled={kind === "message" && automatic !== "manual" && (repeatInterval || watchCI)}
+            value={mode}
+            onChange={(e) => setMode(e.target.value as Dispatch["mode"])}
+          >
             {(Object.keys(MODE_LABEL) as Dispatch["mode"][]).map((key) => (
               <option key={key} value={key}>
                 {MODE_LABEL[key]}
@@ -130,14 +286,16 @@ export function ScheduledDispatches() {
           Когда
           <input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} />
         </label>
-        <label>
-          {kind === "message" ? "ID чата" : "ID проекта"}
-          <input
-            value={target}
-            placeholder={kind === "message" ? "uuid чата" : "uuid проекта"}
-            onChange={(e) => setTarget(e.target.value)}
-          />
-        </label>
+        {!(kind === "message" && automatic === "reminder") && (
+          <label>
+            {kind === "message" ? "ID чата" : "ID проекта"}
+            <input
+              value={target}
+              placeholder={kind === "message" ? "uuid чата" : "uuid проекта"}
+              onChange={(e) => setTarget(e.target.value)}
+            />
+          </label>
+        )}
         <label className={styles.wide}>
           Текст сообщения или задачи
           <textarea
@@ -169,16 +327,35 @@ export function ScheduledDispatches() {
             <li key={item.id}>
               <strong>{item.payload.title ?? item.payload.text.slice(0, 60)}</strong>
               <small>
-                {KIND_LABEL[item.kind]} · {MODE_LABEL[item.mode]} ·{" "}
-                {new Date(item.due_at).toLocaleString()} · {STATUS_LABEL[item.status]}
+                {item.payload.automatic === "reminder"
+                  ? "Напоминание"
+                  : item.payload.automatic === "chat"
+                    ? "Автозапрос к ИИ"
+                    : KIND_LABEL[item.kind]}{" "}
+                ·{" "}
+                {item.payload.interval_minutes
+                  ? `Каждые ${item.payload.interval_minutes} мин`
+                  : MODE_LABEL[item.mode]}{" "}
+                ·{" "}
+                {new Date(item.due_at).toLocaleString("ru-RU", {
+                  dateStyle: "medium",
+                  timeStyle: "short"
+                })}{" "}
+                · {STATUS_LABEL[item.status]}
               </small>
+              {item.payload.github_run_id && (
+                <small>
+                  CI run {item.payload.github_run_id} · SHA{" "}
+                  {item.payload.github_head_sha?.slice(0, 12)}
+                </small>
+              )}
               <div>
                 {item.mission_id && (
                   <a href={"/stars?mission=" + encodeURIComponent(item.mission_id)}>
                     Открыть миссию Stars
                   </a>
                 )}
-                {item.status === "ready" && (
+                {item.status === "ready" && !item.payload.automatic && (
                   <button
                     type="button"
                     disabled={busy}
@@ -202,6 +379,39 @@ export function ScheduledDispatches() {
             </li>
           ))}
         </ul>
+      )}
+      {occurrences.length > 0 && (
+        <>
+          <h3>История срабатываний</h3>
+          <ul className={styles.scheduleList}>
+            {occurrences.map((entry) => (
+              <li key={entry.id}>
+                <strong>
+                  {items.find((item) => item.id === entry.schedule_id)?.payload.text.slice(0, 60) ??
+                    "Задача"}
+                </strong>
+                <small>
+                  {new Date(entry.due_at).toLocaleString("ru-RU", {
+                    dateStyle: "medium",
+                    timeStyle: "short"
+                  })}{" "}
+                  · {OCCURRENCE_LABEL[entry.state]}
+                </small>
+                {entry.error_code && <small>{entry.error_code}</small>}
+                {entry.mail_state && (
+                  <small>
+                    Почта:{" "}
+                    {entry.mail_state === "submitted"
+                      ? "передано почтовому серверу"
+                      : entry.mail_state === "unavailable"
+                        ? "недоступно"
+                        : "результат отправки не подтверждён"}
+                  </small>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );

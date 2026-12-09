@@ -156,6 +156,7 @@ import {
   type AgentTeamRunStore,
   DemoManagerStoreValidationError,
   IdempotencyConflictError,
+  ProjectChatQueueFullError,
   PatternLibraryConflictError,
   PatternLibraryNotFoundError,
   PatternLibraryValidationError,
@@ -1078,6 +1079,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       projects: dependencies.projectStore,
       ...(dependencies.managerWorkStore ? { works: dependencies.managerWorkStore } : {}),
       ...(dependencies.starsMissionStore ? { stars: dependencies.starsMissionStore } : {}),
+      ...(dependencies.githubIntegration ? { github: dependencies.githubIntegration } : {}),
       identityFor
     });
   if (
@@ -3525,12 +3527,17 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
             .status(400)
             .send(errorBody(request.id, "VALIDATION_ERROR", "Invalid attachments"));
         }
+        if (request.body.enqueue && !managerRunsExecuteInBackground)
+          return reply
+            .status(409)
+            .send(errorBody(request.id, "CONFLICT", "Background queue unavailable"));
         const accepted = store.createMessage(
           request.params.projectId,
           request.body.content,
           request.body.client_message_id,
           identityFor(request).owner_id,
-          request.body.attachments
+          request.body.attachments,
+          managerRunsExecuteInBackground ? 8 : undefined
         );
         if (!accepted) {
           return reply
@@ -3895,6 +3902,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         const accountHolds = new Map<number, string>();
         try {
           const modelRequest = manager.buildRequest({
+            includeMessageTimes: true,
             projectId: run.project_id,
             runId: run.id,
             materials: store.getMaterialsForRun(run.id, ownerId),
@@ -4145,6 +4153,11 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       return reply
         .status(413)
         .send(errorBody(request.id, "VALIDATION_ERROR", "Request body is too large"));
+    }
+    if (error instanceof ProjectChatQueueFullError) {
+      return reply
+        .status(409)
+        .send(errorBody(request.id, "CONFLICT", "Project chat queue is full"));
     }
     if (error instanceof IdempotencyConflictError) {
       return reply

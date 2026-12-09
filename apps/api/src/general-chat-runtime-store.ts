@@ -31,7 +31,9 @@ export class GeneralChatRuntimeStore extends GeneralChatStore {
          FROM general_chat_runs r
          JOIN general_chats c ON c.id = r.chat_id
          WHERE r.status = 'queued'
-         ORDER BY r.created_at ASC
+           AND NOT EXISTS (SELECT 1 FROM general_chat_runs prior WHERE prior.chat_id=r.chat_id
+             AND (prior.status='running' OR (prior.status='queued' AND prior.rowid<r.rowid)))
+         ORDER BY r.created_at ASC, r.rowid ASC
          LIMIT ?`
       )
       .all(limit) as unknown as QueuedGeneralChatRun[];
@@ -41,7 +43,10 @@ export class GeneralChatRuntimeStore extends GeneralChatStore {
     const result = this.#runtimeSqlite
       .prepare(
         `UPDATE general_chat_runs SET status = 'running', updated_at = ?
-         WHERE id = ? AND status = 'queued'`
+         WHERE id = ? AND status = 'queued'
+           AND NOT EXISTS (SELECT 1 FROM general_chat_runs prior
+             WHERE prior.chat_id=general_chat_runs.chat_id
+             AND (prior.status='running' OR (prior.status='queued' AND prior.rowid<general_chat_runs.rowid)))`
       )
       .run(new Date().toISOString(), runId);
     return Number(result.changes) === 1;

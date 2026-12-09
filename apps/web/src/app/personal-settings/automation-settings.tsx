@@ -12,7 +12,9 @@ type Trigger = {
   status: "enabled" | "paused" | "cancelled";
   inputs: Record<string, string | number | boolean>;
   schedule?: {
-    mode: "once" | "daily" | "weekdays" | "weekly";
+    mode: "once" | "daily" | "weekdays" | "weekly" | "interval";
+    interval_minutes?: number;
+    until_at?: string;
     time_zone: string;
     local_time: string;
     due_at: string;
@@ -61,7 +63,8 @@ const MODE_LABEL: Record<string, string> = {
   once: "Один раз",
   daily: "Каждый день",
   weekdays: "По будням",
-  weekly: "Раз в неделю"
+  weekly: "Раз в неделю",
+  interval: "Через заданный интервал"
 };
 const STATUS_LABEL: Record<string, string> = {
   queued: "В очереди",
@@ -104,6 +107,8 @@ export function AutomationSettings() {
   const [workflowId, setWorkflowId] = useState("");
   const [kind, setKind] = useState<"manual" | "event" | "schedule">("manual");
   const [mode, setMode] = useState("daily");
+  const [intervalMinutes, setIntervalMinutes] = useState(60);
+  const [until, setUntil] = useState("");
   const [zone, setZone] = useState("Europe/Moscow");
   const [localTime, setLocalTime] = useState("09:00");
   const [due, setDue] = useState(localInput);
@@ -195,6 +200,8 @@ export function AutomationSettings() {
           time_zone: zone,
           local_time: localTime,
           due_at: new Date(due).toISOString(),
+          ...(mode === "interval" ? { interval_minutes: intervalMinutes } : {}),
+          ...(until ? { until_at: new Date(until).toISOString() } : {}),
           enabled: true
         };
       if (kind === "event")
@@ -279,9 +286,30 @@ export function AutomationSettings() {
               Часовой пояс
               <input value={zone} onChange={(e) => setZone(e.target.value)} />
             </label>
+            {mode === "interval" ? (
+              <label>
+                Интервал в минутах
+                <input
+                  type="number"
+                  min={1}
+                  max={43200}
+                  value={intervalMinutes}
+                  onChange={(e) => setIntervalMinutes(Number(e.target.value))}
+                />
+              </label>
+            ) : (
+              <label>
+                Местное время
+                <input value={localTime} onChange={(e) => setLocalTime(e.target.value)} />
+              </label>
+            )}
             <label>
-              Местное время
-              <input value={localTime} onChange={(e) => setLocalTime(e.target.value)} />
+              Выполнять до (необязательно)
+              <input
+                type="datetime-local"
+                value={until}
+                onChange={(e) => setUntil(e.target.value)}
+              />
             </label>
             <label>
               Первый запуск
