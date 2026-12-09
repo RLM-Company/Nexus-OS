@@ -1,0 +1,37 @@
+name: Temporary scoped feature diagnostics
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  checks:
+    if: github.head_ref == 'feature/kosmora-knowledge-engine'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned format output
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in packages/contracts/src/intelligence-graph-context.ts packages/core/src/intelligence-graph-context.ts packages/core/test/intelligence-graph-context.test.ts; do
+            pnpm exec prettier --write "$f"
+            if ! git diff --quiet -- "$f"; then
+              printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+              base64 -w 120 "$f"
+              printf 'KOSMORA_FORMAT_END\n'
+            fi
+          done
+      - name: Targeted tests
+        run: pnpm --filter @cosmora/core exec vitest run test/intelligence-graph-context.test.ts
