@@ -4,6 +4,7 @@ import { WorkSkillStore } from "./work-skill-store.js";
 import { WorkflowStore } from "./workflow-store.js";
 import { WorkDagStore } from "./work-dag-store.js";
 import { StarsOrgStore } from "./stars-org-store.js";
+import { PolicyStore } from "./policy-store.js";
 import { automationTransaction } from "./project-automation-store.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -654,6 +655,26 @@ export class ManagerWorkStore {
       node.goal !== work.request.goal
     )
       return false;
+    const delegated = binding.organization_delegated_by;
+    if (delegated?.policy_version !== undefined) {
+      const coordination = graph.organization_coordination;
+      const policy = new PolicyStore(this.sqlite).getProfile(work.project_id);
+      if (
+        !coordination ||
+        coordination.manager_work_id !== delegated.work_id ||
+        coordination.policy_version !== delegated.policy_version ||
+        !coordination.target_node_ids.includes(node.id) ||
+        (coordination.status !== "armed" &&
+          (!coordination.work_ids?.includes(work.id) ||
+            coordination.artifact_sha256 !== delegated.artifact_sha256)) ||
+        policy?.version !== delegated.policy_version ||
+        Number(policy.base_level.slice(1)) < 4 ||
+        !policy.grants.some(
+          (g) => g.capability_id === "agent.manage" && ["AUTONOMOUS", "FULL"].includes(g.mode)
+        )
+      )
+        return false;
+    }
     return Boolean(
       this.sqlite
         .prepare(

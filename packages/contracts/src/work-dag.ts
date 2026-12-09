@@ -135,6 +135,17 @@ export interface WorkDagNode extends WorkDagNodeInput {
     };
   };
 }
+/** A one-shot owner grant to apply a reviewed manager proposal. */
+export type OrganizationCoordination = {
+  manager_work_id: string;
+  target_node_ids: string[];
+  policy_version: number;
+  expires_at: string;
+  status: "armed" | "paused" | "cancelled" | "monitoring" | "completed" | "attention";
+  work_ids?: string[];
+  artifact_sha256?: string;
+  reason?: string;
+};
 export interface WorkDag {
   id: string;
   project_id: string;
@@ -158,6 +169,7 @@ export interface WorkDag {
       effective_autonomy_ceiling: AutonomyLevel;
     }>;
   };
+  organization_coordination?: OrganizationCoordination;
   copied_from?: { graph_id: string; version: number; skills: "source" | "project" };
   /** Project materials captured when the first step is admitted. */
   materials_snapshot?: NonNullable<ManagerWork["materials"]>;
