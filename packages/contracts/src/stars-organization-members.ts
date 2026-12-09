@@ -1,10 +1,13 @@
 import { Type, type Static } from "typebox";
 
-export const OrganizationMemberInviteSchema = Type.Object({
-  account_id: Type.String({ minLength: 1, maxLength: 128 }),
-  assignment_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" }),
-  expected_version: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 })
-}, { additionalProperties: false });
+export const OrganizationMemberInviteSchema = Type.Object(
+  {
+    account_id: Type.String({ minLength: 1, maxLength: 128 }),
+    assignment_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" }),
+    expected_version: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 })
+  },
+  { additionalProperties: false }
+);
 export type OrganizationMemberInvite = Static<typeof OrganizationMemberInviteSchema>;
 export type OrganizationMembership = {
   id: string;
@@ -21,7 +24,10 @@ export type OrganizationMembership = {
   accepted_at: string | null;
   revoked_at: string | null;
 };
-export type OrganizationMemberPage = { items: OrganizationMembership[]; next_cursor: string | null };
+export type OrganizationMemberPage = {
+  items: OrganizationMembership[];
+  next_cursor: string | null;
+};
 export type OrganizationMemberWorkspace = {
   membership: OrganizationMembership;
   organization_name: string;

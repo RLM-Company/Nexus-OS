@@ -405,9 +405,12 @@ export function registerStarsOrganizationRoutes(
     memberId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
   });
   const ownMemberParams = Type.Object({ memberId: memberParams.properties.memberId });
-  const memberQuery = Type.Object({
-    after: Type.Optional(memberParams.properties.memberId)
-  }, { additionalProperties: false });
+  const memberQuery = Type.Object(
+    {
+      after: Type.Optional(memberParams.properties.memberId)
+    },
+    { additionalProperties: false }
+  );
   const available = (org: StarsOrganization, id: string) =>
     organizationAssignments(org.team_scope, org.configuration).some(
       (a) => a.assignment_id === id && a.available_for_future_execution
@@ -415,48 +418,95 @@ export function registerStarsOrganizationRoutes(
   app.get<{ Params: { teamScope: string }; Querystring: { after?: string } }>(
     base + "/:teamScope/members",
     { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, querystring: memberQuery } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.listOrganizationMembers(request.params.teamScope, identity.owner_id, request.query.after))
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.listOrganizationMembers(
+          request.params.teamScope,
+          identity.owner_id,
+          request.query.after
+        )
+      )
   );
   app.post<{ Params: { teamScope: string }; Body: OrganizationMemberInvite }>(
     base + "/:teamScope/members",
-    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, body: OrganizationMemberInviteSchema } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.inviteOrganizationMember(request.params.teamScope, identity.owner_id, request.body, available))
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: OrganizationMemberInviteSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.inviteOrganizationMember(
+          request.params.teamScope,
+          identity.owner_id,
+          request.body,
+          available
+        )
+      )
   );
   app.delete<{ Params: { teamScope: string; memberId: string } }>(
     base + "/:teamScope/members/:memberId",
     { validatorCompiler: TypeBoxValidatorCompiler, schema: { params: memberParams } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.revokeOrganizationMembership(request.params.memberId, identity.owner_id, request.params.teamScope))
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.revokeOrganizationMembership(
+          request.params.memberId,
+          identity.owner_id,
+          request.params.teamScope
+        )
+      )
   );
   // A member is authenticated as their own account, never the organization owner.
   const mine = "/api/v1/stars/organization-memberships";
   app.get<{ Querystring: { after?: string } }>(
     mine,
     { validatorCompiler: TypeBoxValidatorCompiler, schema: { querystring: memberQuery } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.myOrganizationMemberships(identity.owner_id, request.query.after))
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.myOrganizationMemberships(identity.owner_id, request.query.after)
+      )
   );
   app.post<{ Params: { memberId: string }; Body: { confirm: true } }>(
     mine + "/:memberId/accept",
-    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params: ownMemberParams,
-      body: Type.Object({ confirm: Type.Literal(true) }, { additionalProperties: false }) } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.acceptOrganizationMembership(request.params.memberId, identity.owner_id, available))
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: ownMemberParams,
+        body: Type.Object({ confirm: Type.Literal(true) }, { additionalProperties: false })
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.acceptOrganizationMembership(request.params.memberId, identity.owner_id, available)
+      )
   );
   app.delete<{ Params: { memberId: string } }>(
     mine + "/:memberId",
     { validatorCompiler: TypeBoxValidatorCompiler, schema: { params: ownMemberParams } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.revokeOrganizationMembership(request.params.memberId, identity.owner_id))
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.revokeOrganizationMembership(request.params.memberId, identity.owner_id)
+      )
   );
   app.get<{ Params: { memberId: string }; Querystring: { before?: string } }>(
     mine + "/:memberId/workspace",
-    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params: ownMemberParams,
-      querystring: Type.Object({ before: Type.Optional(Type.String({ pattern: "^[1-9][0-9]{0,14}$" })) }, { additionalProperties: false }) } },
-    (request, reply) => ownerOnly(request, reply, (identity) =>
-      store.organizationMemberWorkspace(request.params.memberId, identity.owner_id,
-        request.query.before === undefined ? undefined : Number(request.query.before), available))
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: ownMemberParams,
+        querystring: Type.Object(
+          { before: Type.Optional(Type.String({ pattern: "^[1-9][0-9]{0,14}$" })) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.organizationMemberWorkspace(
+          request.params.memberId,
+          identity.owner_id,
+          request.query.before === undefined ? undefined : Number(request.query.before),
+          available
+        )
+      )
   );
 }

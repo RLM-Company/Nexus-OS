@@ -328,7 +328,7 @@ export default function OrganizationsPage() {
       <header className={styles.header}>
         <div>
           <Link href="/stars">← Stars</Link>
-        <Link href="/stars/organizations/members">Мои приглашения и должности</Link>
+          <Link href="/stars/organizations/members">Мои приглашения и должности</Link>
           <h1>Организации</h1>
           <p className={styles.muted}>
             Organization Canvas · проектирование структуры без запуска агентов
