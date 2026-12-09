@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "./personal-settings.module.css";
 
 type Dispatch = {
@@ -22,6 +22,7 @@ type Dispatch = {
     email_notify?: boolean;
     github_run_id?: number;
     github_head_sha?: string;
+    manual_parent_id?: string;
   };
 };
 type Occurrence = {
@@ -30,6 +31,7 @@ type Occurrence = {
   due_at: string;
   state: "pending" | "dispatched" | "reminded" | "failed";
   error_code: string | null;
+  run_status?: string | null;
   mail_state?: "submitting" | "submitted" | "uncertain" | "unavailable" | null;
 };
 const OCCURRENCE_LABEL: Record<Occurrence["state"], string> = {
@@ -37,6 +39,13 @@ const OCCURRENCE_LABEL: Record<Occurrence["state"], string> = {
   dispatched: "Запрос передан в чат",
   reminded: "Напоминание создано",
   failed: "Не выполнено"
+};
+const RUN_LABEL: Record<string, string> = {
+  queued: "В очереди",
+  running: "Выполняется",
+  succeeded: "Завершено",
+  failed: "Ошибка выполнения",
+  cancelled: "Отменено"
 };
 const KIND_LABEL: Record<Dispatch["kind"], string> = {
   message: "Сообщение в чат",
@@ -92,6 +101,7 @@ export function ScheduledDispatches() {
   const [target, setTarget] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const requests = useRef(new Map<string, string>());
 
   const reload = useCallback(async () => {
     try {
@@ -118,6 +128,17 @@ export function ScheduledDispatches() {
       setBusy(false);
     }
   };
+  const runNow = (id: string) =>
+    run(async () => {
+      const key = requests.current.get(id) ?? crypto.randomUUID();
+      requests.current.set(id, key);
+      await api(`/${encodeURIComponent(id)}/run-now`, {
+        method: "POST",
+        body: JSON.stringify({ client_request_id: key })
+      });
+      requests.current.delete(id);
+      setNotice("Внеплановый запуск поставлен в очередь. Расписание не изменено.");
+    });
   const create = () =>
     run(async () => {
       if (!text.trim() || !due) throw new Error("Укажите текст и время.");
@@ -317,6 +338,9 @@ export function ScheduledDispatches() {
         >
           Проверить время
         </button>
+        <button type="button" disabled={busy} onClick={() => void reload()}>
+          Обновить статусы
+        </button>
       </div>
       {notice && <p role="status">{notice}</p>}
       {items.length === 0 ? (
@@ -342,6 +366,7 @@ export function ScheduledDispatches() {
                   timeStyle: "short"
                 })}{" "}
                 · {STATUS_LABEL[item.status]}
+                {item.payload.manual_parent_id ? " · Внеплановый запуск" : ""}
               </small>
               {item.payload.github_run_id && (
                 <small>
@@ -355,6 +380,14 @@ export function ScheduledDispatches() {
                     Открыть миссию Stars
                   </a>
                 )}
+                {item.status === "scheduled" &&
+                  item.payload.automatic &&
+                  !item.payload.manual_parent_id &&
+                  !item.payload.github_run_id && (
+                    <button type="button" disabled={busy} onClick={() => void runNow(item.id)}>
+                      Запустить сейчас
+                    </button>
+                  )}
                 {item.status === "ready" && !item.payload.automatic && (
                   <button
                     type="button"
@@ -396,6 +429,9 @@ export function ScheduledDispatches() {
                     timeStyle: "short"
                   })}{" "}
                   · {OCCURRENCE_LABEL[entry.state]}
+                  {entry.run_status
+                    ? " · " + (RUN_LABEL[entry.run_status] ?? entry.run_status)
+                    : ""}
                 </small>
                 {entry.error_code && <small>{entry.error_code}</small>}
                 {entry.mail_state && (
