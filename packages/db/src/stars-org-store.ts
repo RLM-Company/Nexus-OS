@@ -254,6 +254,8 @@ export class StarsOrgStore {
         { request_json: string; message_json: string; sequence: number } | undefined;
       // Build the request explicitly from schema-validated fields. The actor is
       // trusted session identity, never an address supplied by the requester.
+      if (input.client_request_id.startsWith("agent-msg-"))
+        throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
       const requestJson = JSON.stringify([
         actorId,
         input.expected_version,
