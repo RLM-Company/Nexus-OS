@@ -233,6 +233,37 @@ export function registerPresentationRenderRoutes(options: {
       }
     }
   );
+  app.get<{ Params: { id: string } }>(
+    "/api/v1/presentations/:id/image-export",
+    { schema: { params: Type.Object({ id: uuid }) } },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      try {
+        const owner = identityFor(request).owner_id;
+        const deck = decks.get(owner, request.params.id);
+        const saved = manifests.get(owner, deck.id);
+        if (!saved || saved.deck_version !== deck.version || !saved.manifest.plan || !saved.manifest.design_passport)
+          throw new PresentationError("CONFLICT");
+        const manifest = saved.manifest;
+        const plan = manifest.plan!;
+        let total = 0;
+        const slides = plan.map((slide, i) => {
+          const selected = manifest.slides[i];
+          if (!selected?.render_id || !selected.review || selected.slide_id !== slide.slide_id)
+            throw new PresentationError("CONFLICT");
+          const { render } = renders.read(owner, selected.render_id);
+          if (render.presentation_id !== deck.id || render.slide_id !== slide.slide_id || render.source_version !== deck.version)
+            throw new PresentationError("CONFLICT");
+          total += render.size_bytes;
+          if (total > 100 * 1024 * 1024) throw new PresentationError("LIMIT_EXCEEDED");
+          return { slide_id: slide.slide_id, title: slide.title, notes: slide.notes, render, review: selected.review };
+        });
+        return { version: saved.version, deck_version: deck.version, title: deck.title, aspect_ratio: manifest.aspect_ratio, background: manifest.design_passport.palette[0], slides, size_bytes: total };
+      } catch (cause) {
+        return fail(reply, cause);
+      }
+    }
+  );
   app.get<{ Params: { id: string; renderId: string } }>(
     `${url}/:renderId/image`,
     { schema: { params: Type.Object({ id: uuid, renderId: uuid }) } },

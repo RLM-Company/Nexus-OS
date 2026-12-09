@@ -195,3 +195,17 @@ or a guarantee of text fidelity. Images exceeding the existing 1 MB vision attac
 limit require explicit manual review until trusted normalization is implemented.
 No automatic paid regeneration; user can start another candidate after updating
 the plan. UI for review and correction follows. No production acceptance yet.
+
+## P08 — image-first PPTX assembly
+
+The owner-scoped export manifest requires all current slides to have selected,
+reviewed render bytes. It supplies notes, size/hash and exact export ratio.
+Browser assembly verifies each byte hash and rechecks the manifest version before
+building a PPTX. A separate image-first assembler reuses the existing OOXML
+skeleton and writes original image bytes without re-encoding, speaker notes and
+one picture per slide. Contain preserves the entire image with possible margins;
+crop fills the requested canvas by OOXML source cropping without stretching.
+Explicit fit choice is required in the future UI. Maximum aggregate source
+bytes 100 MiB; large exports need streaming optimization. Raster text is not
+editable in PowerPoint. Existing editable native PPTX export remains unchanged.
+Real Office/LibreOffice acceptance is pending.
