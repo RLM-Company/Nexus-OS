@@ -37,4 +37,16 @@ export type StarsProactiveRule = {
   created_at: string;
   execution_enabled: false;
 };
+export type OrganizationInitiativeOrigin = {
+  rule_id: string;
+  rule_version: number;
+  due_at: string;
+  project_id: string;
+  context: string;
+};
+export type OrganizationInitiativeReport = {
+  decision: "NO_ACTION" | "PROPOSE" | "INSUFFICIENT_CONTEXT";
+  summary: string;
+  proposed_tasks: string[];
+};
 export type StarsProactivePage = { items: StarsProactiveRule[]; next_cursor: string | null };
