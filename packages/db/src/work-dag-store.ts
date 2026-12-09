@@ -302,9 +302,13 @@ export class WorkDagStore {
             node.attempts[0]?.number !== 1 ||
             (node.attempts[0]?.organization_quality && !admitOrganizationQuality) ||
             (node.depends_on.length !== 0 &&
-              !(admitOrganizationQuality && node.depends_on.length === 1 &&
+              !(
+                admitOrganizationQuality &&
+                node.depends_on.length === 1 &&
                 node.attempts[0]?.organization_quality?.source_node_id === node.depends_on[0] &&
-                !node.organization_wait && !stored.organization_parallel) &&
+                !node.organization_wait &&
+                !stored.organization_parallel
+              ) &&
               !(
                 changeOrganizationParallel &&
                 stored.organization_parallel?.status === "running" &&
