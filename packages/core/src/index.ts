@@ -62,3 +62,15 @@ export { formaModelingInstruction } from "./forma-modeling.js";
 
 export * from "./ai-evaluation.js";
 export * from "./adaptive-reasoning.js";
+
+export * from "./stars-organization.js";
+
+export * from "./stars-management.js";
+
+export * from "./stars-organization-messages.js";
+
+export * from "./stars-organization-tasks.js";
+
+export * from "./stars-organization-meetings.js";
+
+export * from "./stars-proactive.js";

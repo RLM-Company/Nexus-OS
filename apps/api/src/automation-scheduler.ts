@@ -3,8 +3,10 @@ import type {
   AutomationStore,
   GeneralChatStore,
   ScheduledDispatchStore,
-  StarsMissionStore
+  StarsMissionStore,
+  StarsOrgStore
 } from "@cosmora/db";
+import { canProposeOrganizationInitiative } from "@cosmora/core";
 import { dispatchScheduledChat } from "./scheduled-chat-dispatch.js";
 import { dispatchScheduledStars } from "./scheduled-stars-dispatch.js";
 import { tickStarsAutomation } from "./stars-automation-ticker.js";
@@ -16,6 +18,7 @@ export interface AutomationSchedulerOptions {
   runner: AutomationRunner;
   coordinator: ManagerWorkCoordinator;
   scheduledStars?: { schedules: ScheduledDispatchStore; missions: StarsMissionStore };
+  organizationInitiatives?: StarsOrgStore;
   scheduledChats?: {
     schedules: ScheduledDispatchStore;
     chats: GeneralChatStore;
@@ -61,6 +64,7 @@ export class AutomationScheduler {
   readonly #externalTick: AutomationSchedulerOptions["externalTick"];
   readonly #scheduledChats: AutomationSchedulerOptions["scheduledChats"];
   readonly #scheduledStars: AutomationSchedulerOptions["scheduledStars"];
+  readonly #organizationInitiatives: AutomationSchedulerOptions["organizationInitiatives"];
   readonly #starsAutomation: AutomationSchedulerOptions["starsAutomation"];
   readonly #runner: AutomationRunner;
   readonly #coordinator: ManagerWorkCoordinator;
@@ -77,6 +81,7 @@ export class AutomationScheduler {
     this.#scheduledStars = options.scheduledStars;
     this.#scheduledChats = options.scheduledChats;
     this.#externalTick = options.externalTick;
+    this.#organizationInitiatives = options.organizationInitiatives;
     this.#starsAutomation = options.starsAutomation;
     this.#runner = options.runner;
     this.#coordinator = options.coordinator;
@@ -195,6 +200,36 @@ export class AutomationScheduler {
         } catch (cause) {
           record(cause, `scheduled Stars ${item.id}`);
         }
+      }
+    }
+
+    if (this.#organizationInitiatives) {
+      try {
+        summary.collected += this.#organizationInitiatives.collectProactiveRules(
+          this.#now(),
+          canProposeOrganizationInitiative
+        );
+        summary.started += this.#coordinator.dag.advanceScheduledInitiatives(
+          this.#organizationInitiatives,
+          this.#now()
+        );
+        summary.started += this.#coordinator.dag.advanceAutonomousCycles(
+          this.#organizationInitiatives,
+          this.#now()
+        );
+      } catch (cause) {
+        record(cause, "Organization initiatives");
+      }
+    }
+
+    if (this.#organizationInitiatives) {
+      try {
+        summary.started += this.#coordinator.dag.advanceMeetingRounds(
+          this.#organizationInitiatives,
+          this.#now()
+        );
+      } catch (cause) {
+        record(cause, "Organization meeting rounds");
       }
     }
 

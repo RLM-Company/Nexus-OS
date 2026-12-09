@@ -1,0 +1,271 @@
+import {
+  validateWorkDag,
+  type OrganizationTaskPlanInput,
+  type OrganizationTaskPlan,
+  type OrganizationTaskPlanView,
+  type OrganizationTaskUpdate,
+  type StarsOrganization,
+  type WorkDag,
+  type WorkDagCreate
+} from "@cosmora/contracts";
+import { organizationAssignments, StarsOrganizationValidationError } from "./stars-organization.js";
+
+const invalid = (): never => {
+  throw new StarsOrganizationValidationError();
+};
+
+export function organizationWorkDagPreview(input: OrganizationTaskPlanInput): WorkDagCreate {
+  // Explicit projection: no organization authority or assignment masquerades
+  // as a Work DAG execution grant or project membership.
+  const nodes = input.nodes.map(({ assignment_id, ...node }) => {
+    void assignment_id;
+    return node;
+  });
+  try {
+    validateWorkDag(nodes);
+  } catch {
+    return invalid();
+  }
+  return { client_request_id: input.client_request_id, title: input.title, nodes };
+}
+
+export function validateOrganizationTaskPlan(
+  org: StarsOrganization,
+  input: OrganizationTaskPlanInput
+): void {
+  if (input.expected_version !== org.version || !input.title.trim()) invalid();
+  organizationWorkDagPreview(input);
+  const available = new Set(
+    organizationAssignments(org.team_scope, org.configuration)
+      .filter((a) => a.available_for_future_execution)
+      .map((a) => a.assignment_id)
+  );
+  if (input.nodes.some((n) => !available.has(n.assignment_id) || !n.goal.trim() || !n.title.trim()))
+    invalid();
+}
+
+/** New tasks may be proposed only for active direct subordinate executors. */
+export function organizationCreationCandidates(
+  org: StarsOrganization,
+  graph: WorkDag,
+  nodeId: string
+) {
+  const stage = graph.organization_stage;
+  const source = stage?.assignments.find((a) => a.node_id === nodeId);
+  const position = org.configuration.assignments.find((a) => a.id === source?.assignment_id);
+  const effective = new Map(
+    organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a])
+  );
+  const authority = effective.get(position?.id ?? "");
+  if (
+    !stage ||
+    stage.team_scope !== org.team_scope ||
+    stage.organization_version !== org.version ||
+    !position ||
+    !source ||
+    !authority?.available_for_future_execution ||
+    !["chief", "manager"].includes(position.role) ||
+    Number(authority.effective_autonomy_ceiling.slice(1)) < 3
+  )
+    return [];
+  return org.configuration.assignments.flatMap((a) => {
+    const person = org.configuration.participants.find((p) => p.id === a.participant_id);
+    const permission = effective.get(a.id);
+    if (
+      a.manager_assignment_id !== position.id ||
+      a.role !== "executor" ||
+      a.participant_id === position.participant_id ||
+      person?.kind !== "agent" ||
+      !permission?.available_for_future_execution ||
+      Number(permission.effective_autonomy_ceiling.slice(1)) < 2
+    )
+      return [];
+    return [{ assignment_id: a.id, title: a.title, name: person.name }];
+  });
+}
+
+/** A manager may select only already assigned independent tasks of active
+ * subordinate agents. The roster and task definitions remain immutable. */
+export function organizationDelegationCandidates(
+  org: StarsOrganization,
+  graph: WorkDag,
+  managerNodeId: string
+) {
+  const stage = graph.organization_stage;
+  if (!stage || stage.team_scope !== org.team_scope || stage.organization_version !== org.version)
+    return [];
+  const source = stage.assignments.find((a) => a.node_id === managerNodeId);
+  const positions = new Map(org.configuration.assignments.map((a) => [a.id, a]));
+  const people = new Map(org.configuration.participants.map((p) => [p.id, p]));
+  const effective = new Map(
+    organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a])
+  );
+  const manager = positions.get(source?.assignment_id ?? "");
+  const authority = effective.get(manager?.id ?? "");
+  if (
+    !manager ||
+    !source ||
+    !authority?.available_for_future_execution ||
+    !["chief", "manager"].includes(manager.role) ||
+    people.get(manager.participant_id)?.kind !== "agent" ||
+    Number(authority.effective_autonomy_ceiling.slice(1)) < 3
+  )
+    return [];
+  return graph.nodes.flatMap((node) => {
+    const target = stage.assignments.find((a) => a.node_id === node.id);
+    const position = positions.get(target?.assignment_id ?? "");
+    const permission = effective.get(position?.id ?? "");
+    if (
+      !target ||
+      !position ||
+      !permission?.available_for_future_execution ||
+      position.id === manager.id ||
+      people.get(position.participant_id)?.kind !== "agent" ||
+      Number(permission.effective_autonomy_ceiling.slice(1)) < 2 ||
+      node.depends_on.length ||
+      node.organization_wait ||
+      node.status === "cancelled"
+    )
+      return [];
+    let cursor = position.manager_assignment_id;
+    const visited = new Set<string>();
+    while (cursor && !visited.has(cursor)) {
+      if (cursor === manager.id)
+        return [
+          {
+            node_id: node.id,
+            assignment_id: position.id,
+            title: node.title,
+            goal: node.goal,
+            effective_autonomy_ceiling: permission.effective_autonomy_ceiling
+          }
+        ];
+      visited.add(cursor);
+      cursor = positions.get(cursor)?.manager_assignment_id ?? null;
+    }
+    return [];
+  });
+}
+
+/** Conservative fallback: same active supervisor and department, different
+ * agent, no increase in effective authority. Never mutates the roster. */
+export function organizationReassignmentCandidates(
+  org: StarsOrganization,
+  graph: WorkDag,
+  nodeId: string
+) {
+  const stage = graph.organization_stage;
+  const source = stage?.assignments.find((a) => a.node_id === nodeId);
+  const position = org.configuration.assignments.find((a) => a.id === source?.assignment_id);
+  if (
+    !stage ||
+    stage.team_scope !== org.team_scope ||
+    stage.organization_version !== org.version ||
+    !source ||
+    !position ||
+    position.role !== "executor" ||
+    !position.manager_assignment_id
+  )
+    return [];
+  const effective = new Map(
+    organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a])
+  );
+  return org.configuration.assignments.flatMap((candidate) => {
+    const participant = org.configuration.participants.find(
+      (p) => p.id === candidate.participant_id
+    );
+    const permission = effective.get(candidate.id);
+    if (
+      candidate.id === position.id ||
+      candidate.participant_id === position.participant_id ||
+      candidate.department_id !== position.department_id ||
+      candidate.manager_assignment_id !== position.manager_assignment_id ||
+      candidate.role !== "executor" ||
+      participant?.kind !== "agent" ||
+      !permission?.available_for_future_execution ||
+      Number(permission.effective_autonomy_ceiling.slice(1)) < 2 ||
+      Number(permission.effective_autonomy_ceiling.slice(1)) >
+        Number(source.effective_autonomy_ceiling.slice(1))
+    )
+      return [];
+    return [
+      {
+        assignment_id: candidate.id,
+        participant_id: participant.id,
+        effective_autonomy_ceiling: permission.effective_autonomy_ceiling,
+        name: participant.name,
+        title: candidate.title
+      }
+    ];
+  });
+}
+
+/** Manual review state only. The existing Work DAG remains the sole execution engine. */
+export function organizationTaskPlanView(
+  plan: OrganizationTaskPlan,
+  org: StarsOrganization
+): OrganizationTaskPlanView {
+  if (plan.team_scope !== org.team_scope) return invalid();
+  const assignments = new Map(
+    organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a])
+  );
+  const roster = new Map(org.configuration.assignments.map((a) => [a.id, a]));
+  const participants = new Map(org.configuration.participants.map((p) => [p.id, p]));
+  const reports = new Map(plan.reports.map((r) => [r.node_id, r]));
+  const nodes: OrganizationTaskPlanView["nodes"] = plan.input.nodes.map((node) => {
+    const report = reports.get(node.id);
+    let status: OrganizationTaskPlanView["nodes"][number]["status"] = "ready_for_review";
+    let reason: string | null = null;
+    if (report) status = report.action === "accept_report" ? "owner_accepted" : "cancelled";
+    else if (!assignments.get(node.assignment_id)?.available_for_future_execution) {
+      status = "blocked";
+      reason = "ASSIGNMENT_UNAVAILABLE";
+    } else if (node.depends_on.some((id) => reports.get(id)?.action !== "accept_report")) {
+      status = "blocked";
+      reason = "DEPENDENCIES";
+    }
+    // Diagnostic only: a roster position is never an execution grant.
+    const blockers: OrganizationTaskPlanView["nodes"][number]["execution_preflight"]["blockers"] = [
+      "RUNTIME_NOT_CONNECTED"
+    ];
+    const assignment = assignments.get(node.assignment_id);
+    const position = roster.get(node.assignment_id);
+    if (plan.organization_version !== org.version) blockers.push("STALE_ORGANIZATION_VERSION");
+    if (!assignment?.available_for_future_execution) blockers.push("ASSIGNMENT_UNAVAILABLE");
+    if (position && participants.get(position.participant_id)?.kind === "human")
+      blockers.push("HUMAN_ASSIGNMENT");
+    if (assignment?.effective_autonomy_ceiling === "A0") blockers.push("AUTONOMY_A0");
+    if (node.depends_on.some((id) => reports.get(id)?.action !== "accept_report"))
+      blockers.push("DEPENDENCIES");
+    if (report) blockers.push("TERMINAL_NODE");
+    return {
+      node_id: node.id,
+      assignment_id: node.assignment_id,
+      status,
+      reason,
+      execution_preflight: { blockers, authorized: false }
+    };
+  });
+  return {
+    ...plan,
+    nodes,
+    work_dag_preview: organizationWorkDagPreview(plan.input),
+    execution_enabled: false
+  };
+}
+
+export function validateOrganizationTaskUpdate(
+  plan: OrganizationTaskPlan,
+  org: StarsOrganization,
+  update: OrganizationTaskUpdate
+): void {
+  if (
+    plan.version !== update.expected_plan_version ||
+    org.version !== update.expected_organization_version ||
+    !update.report.trim()
+  )
+    invalid();
+  const node = organizationTaskPlanView(plan, org).nodes.find((n) => n.node_id === update.node_id);
+  if (!node || node.status === "owner_accepted" || node.status === "cancelled") invalid();
+  if (update.action === "accept_report" && node?.status !== "ready_for_review") invalid();
+}

@@ -585,6 +585,7 @@ try {
   automationScheduler = new AutomationScheduler({
     store: automationStore,
     scheduledStars: { schedules: scheduledDispatchStore, missions: starsMissionStore },
+    organizationInitiatives: new StarsOrgStore(database.sqlite),
     externalTick: (now) => taskEffects.tick(now),
     scheduledChats: {
       schedules: scheduledDispatchStore,

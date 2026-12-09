@@ -1,0 +1,42 @@
+name: Temporary organization dispatch diagnostics
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.head_ref == 'feature/kosmora-agent-dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned formatter output
+        run: |
+          set -euo pipefail
+          for f in apps/api/src/{manager-work-coordinator,manager-work-routes,stars-organization-routes,work-dag-coordinator,work-dag-routes}.ts apps/api/test/{work-dag,stars-proactive}.test.ts apps/web/src/app/stars/organizations/{page,organization-runtime}.tsx packages/core/src/stars-organization-tasks.ts packages/db/src/{manager-work-store,work-dag-store}.ts packages/contracts/src/manager-work.ts; do
+            pnpm exec prettier --write "$f"
+            if ! git diff --quiet -- "$f"; then
+              printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+              base64 -w 120 "$f"
+              printf 'KOSMORA_FORMAT_END\n'
+            fi
+          done
+      - name: Work DAG and organization regressions
+        run: pnpm --filter @cosmora/api exec vitest run test/work-dag.test.ts test/stars-organization-tasks.test.ts
+      - name: Typecheck
+        if: always()
+        run: pnpm typecheck
+      - name: Lint
+        if: always()
+        run: pnpm lint

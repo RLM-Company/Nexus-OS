@@ -638,6 +638,48 @@
       "when": 1796649600004,
       "tag": "0094_adaptive_ui",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "6",
+      "when": 1796649600005,
+      "tag": "0095_stars_organization_messages",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "6",
+      "when": 1796649600006,
+      "tag": "0096_stars_organization_task_plans",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "6",
+      "when": 1796649600007,
+      "tag": "0097_stars_organization_meetings",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "6",
+      "when": 1796649600008,
+      "tag": "0098_stars_organization_members",
+      "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "6",
+      "when": 1796649600009,
+      "tag": "0099_stars_organization_memory",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "6",
+      "when": 1796649600010,
+      "tag": "0100_stars_proactive_rules",
+      "breakpoints": true
     }
   ]
 }

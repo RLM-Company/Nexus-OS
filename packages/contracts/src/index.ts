@@ -88,3 +88,19 @@ export * from "./research-claim-kind.js";
 export * from "./adaptive-ui.js";
 
 export * from "./mini-app.js";
+
+export * from "./stars-organization.js";
+
+export * from "./stars-management.js";
+
+export * from "./stars-organization-messages.js";
+
+export * from "./stars-organization-tasks.js";
+
+export * from "./stars-organization-meetings.js";
+
+export * from "./stars-organization-members.js";
+
+export * from "./stars-organization-memory.js";
+
+export * from "./stars-proactive.js";

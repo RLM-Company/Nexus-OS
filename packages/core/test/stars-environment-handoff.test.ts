@@ -130,4 +130,37 @@ describe("Stars environment handoff (PC ↔ cloud)", () => {
     expect(serialized).not.toContain("credentials");
     expect(serialized).not.toContain("access_token");
   });
+
+  it("requires a real source entry and distinct target identity", () => {
+    expect(() =>
+      verifyEnvironmentHandoff({ handoff: base, source, target, active: [target] })
+    ).toThrow("DOUBLE_LEASE");
+    expect(() =>
+      verifyEnvironmentHandoff({ handoff: base, source, target, active: [source, source, target] })
+    ).toThrow("DOUBLE_LEASE");
+    expect(() =>
+      verifyEnvironmentHandoff({
+        handoff: { ...base, target_lease_id: source.lease_id },
+        source,
+        target: { ...target, lease_id: source.lease_id },
+        active: [source]
+      })
+    ).toThrow("INVALID_HANDOFF");
+  });
+  it("rejects ambiguous file metadata and traversal names", () => {
+    expect(() =>
+      verifyEnvironmentHandoff({
+        handoff: { ...base, ready_files: [base.ready_files[0]!, base.ready_files[0]!] },
+        source,
+        target,
+        active: [source]
+      })
+    ).toThrow("CHECKSUM_MISMATCH");
+    expect(() => mergeReadyFiles(base, [{ ...base.ready_files[0]!, name: "../secret" }])).toThrow(
+      "CHECKSUM_MISMATCH"
+    );
+    expect(() => mergeReadyFiles(base, [{ ...base.ready_files[0]!, bytes: 999 }])).toThrow(
+      "CHECKSUM_MISMATCH"
+    );
+  });
 });

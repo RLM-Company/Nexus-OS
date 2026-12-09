@@ -3,6 +3,35 @@ import type { ChatTextAttachment } from "./chat-attachments.js";
 import { Type, type Static } from "typebox";
 import { EntityIdSchema } from "./primitives.js";
 import type { ModelOutputCheckpoint } from "./model-output-checkpoint.js";
+import type { OrganizationCommunicationGrant } from "./stars-organization-messages.js";
+import type { OrganizationInitiativeOrigin } from "./stars-proactive.js";
+import type { OrganizationMeetingTurnOrigin } from "./stars-organization-meetings.js";
+import type { AutonomyLevel } from "./policy.js";
+
+export type OrganizationQualityGrant = {
+  source_node_id: string;
+  source_work_id: string;
+  artifact_refs: { id: string; sha256: string }[];
+  criteria: string;
+};
+export type OrganizationQualityRevision = {
+  review_node_id: string;
+  review_work_id: string;
+  report_artifact_id: string;
+  report_sha256: string;
+};
+export type OrganizationQualityReport = {
+  verdict: "PASS" | "REVISE";
+  summary: string;
+  findings: { severity: "minor" | "major" | "critical"; text: string; artifact_id: string }[];
+};
+export type OrganizationReassignment = {
+  previous_work_id: string;
+  assignment_id: string;
+  participant_id: string;
+  effective_autonomy_ceiling: AutonomyLevel;
+  reason: string;
+};
 
 export const DriveWorkSourceRefSchema = Type.Object(
   {
@@ -331,6 +360,21 @@ export interface ManagerWork {
     attempt: number;
     bound: boolean;
     task_only?: true;
+    organization_dispatch?: true;
+    organization_quality?: OrganizationQualityGrant;
+    organization_quality_revision?: OrganizationQualityRevision;
+    organization_parallel?: { policy_version: number; dependency_artifact_ids: string[] };
+    organization_reassignment?: OrganizationReassignment;
+    organization_communication?: OrganizationCommunicationGrant;
+    organization_management?: { target_node_ids: string[] };
+    organization_task_creation?: { assignment_ids: string[] };
+    organization_initiative?: OrganizationInitiativeOrigin;
+    organization_meeting_turn?: OrganizationMeetingTurnOrigin;
+    organization_delegated_by?: {
+      work_id: string;
+      artifact_sha256: string;
+      policy_version?: number;
+    };
     stars_input_grants?: StarsInputGrant[];
   };
   owner_budget_hold_id?: string | null;
