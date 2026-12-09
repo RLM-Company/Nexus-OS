@@ -100,11 +100,13 @@ export function registerManagerWorkRoutes(options: {
     if (!owned(request)) return reply.code(404).send({ error: "PROJECT_NOT_FOUND" });
     const identity = identityFor(request);
     return {
-      items: store.list(request.params.projectId, identity.owner_id).filter(
-        (work) =>
-          !work.dag_binding?.organization_dispatch ||
-          (identity.actor_kind === "owner" && identity.actor_id === identity.owner_id)
-      )
+      items: store
+        .list(request.params.projectId, identity.owner_id)
+        .filter(
+          (work) =>
+            !work.dag_binding?.organization_dispatch ||
+            (identity.actor_kind === "owner" && identity.actor_id === identity.owner_id)
+        )
     };
   });
   const driveOwner = (identity: IdentityContext) =>
