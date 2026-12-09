@@ -1508,12 +1508,24 @@ it.each(["complete", "corrupt evidence", "stop", "restart", "revoke policy"] as 
   }
 );
 
-it.each(["pass", "revise", "forged finding", "self review", "corrupt source"] as const)(
+it.each(["pass", "revise", "forged finding", "self review", "corrupt source",
+  "correction cycle", "unchanged correction", "corrupt report"] as const)(
   "independently reviews pinned organization artifacts: %s",
   async (scenario) => {
     let sourceArtifact = "";
+    let originalName = "";
+    let originalContent = "";
     const f = await fixture({
       output: (request) => {
+        const input = JSON.stringify(request.messages);
+        if (request.task_type === "manager_work_draft" && input.includes("Recheck corrected evidence"))
+          return { files: [{ name: "organization_quality.json", content: JSON.stringify({
+            verdict: "PASS", summary: "Corrected evidence satisfies the criteria.", findings: []
+          }) }] };
+        if (request.task_type === "manager_work_draft" && input.includes("Correct the original report"))
+          return { files: [{ name: originalName,
+            content: scenario === "unchanged correction" ? originalContent : originalContent + "\nAdditional supporting evidence."
+          }] };
         if (
           request.task_type !== "manager_work_draft" ||
           !JSON.stringify(request.messages).includes("Evaluate the evidence independently")
@@ -1595,7 +1607,15 @@ it.each(["pass", "revise", "forged finding", "self review", "corrupt source"] as
             goal: "Evaluate the evidence independently",
             depends_on: ["source"],
             assignment_id: scenario === "self review" ? "a" : "b"
-          }
+          },
+          { id: "revision", title: "Correction", goal: "Correct the original report",
+            depends_on: ["review"], assignment_id: "a" },
+          { id: "wrong-reviser", title: "Wrong correction", goal: "Correct the original report",
+            depends_on: ["review"], assignment_id: "b" },
+          { id: "duplicate-revision", title: "Duplicate correction", goal: "Correct the original report",
+            depends_on: ["review"], assignment_id: "a" },
+          { id: "recheck", title: "Recheck", goal: "Recheck corrected evidence",
+            depends_on: ["revision"], assignment_id: "b" }
         ]
       },
       validateOrganizationTaskPlan
@@ -1647,6 +1667,8 @@ it.each(["pass", "revise", "forged finding", "self review", "corrupt source"] as
         .artifacts(f.project.id, owner, source)
         .find((a) => a.published)!;
       sourceArtifact = original.id;
+      originalName = original.name;
+      originalContent = f.store.runtime.verifiedArtifact(f.project.id, owner, original.id)!.content;
       const body = {
         ...common,
         expected_graph_version: f.dag.get(graph.id, owner)!.version,
@@ -1724,6 +1746,58 @@ it.each(["pass", "revise", "forged finding", "self review", "corrupt source"] as
       }
       expect(f.store.get(source, owner)?.status).toBe("completed");
       expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+      if (!value.report) return;
+      const report = f.store.runtime.artifacts(f.project.id, owner, reviewer).find((a) => a.published)!;
+      const correction = {
+        ...common, expected_graph_version: f.dag.get(graph.id, owner)!.version,
+        revision_node_id: "revision", review_node_id: "review", review_work_id: reviewer,
+        report_artifact_id: report.id, report_sha256: report.sha256, acknowledge_dependency_sharing: true
+      };
+      const revise = (payload: Record<string, unknown>) => app.inject({
+        method: "POST", url: base + "/revise-result", payload
+      });
+      expect((await revise({ ...correction, report_sha256: "0".repeat(64) })).statusCode).toBe(409);
+      expect((await revise({ ...correction, revision_node_id: "wrong-reviser" })).statusCode).toBe(409);
+      if (scenario === "pass") {
+        expect((await revise(correction)).statusCode).toBe(409);
+        return;
+      }
+      if (!["correction cycle", "unchanged correction", "corrupt report"].includes(scenario)) return;
+      const revised = await revise(correction);
+      expect(revised.statusCode).toBe(200);
+      const revisedId = revised.json<{ work_id: string }>().work_id;
+      expect((await revise(correction)).json()).toEqual(revised.json());
+      expect((await revise({ ...correction, revision_node_id: "duplicate-revision",
+        expected_graph_version: f.dag.get(graph.id, owner)!.version })).statusCode).toBe(409);
+      if (scenario === "corrupt report") {
+        f.db.sqlite.prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
+          .run("Corrupted report", report.id);
+      }
+      await f.coordinator.execute(revisedId, owner);
+      if (scenario !== "correction cycle") {
+        expect(f.store.get(revisedId, owner)?.status).toBe("failed");
+        if (scenario === "corrupt report") expect(f.calls).toHaveLength(6);
+        expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+        return;
+      }
+      expect(f.store.get(revisedId, owner)?.status).toBe("completed");
+      expect(f.store.runtime.verifiedArtifact(f.project.id, owner, original.id)?.content).toBe(originalContent);
+      const changed = f.store.runtime.artifacts(f.project.id, owner, revisedId).find((a) => a.published)!;
+      expect(changed.sha256).not.toBe(original.sha256);
+      const recheck = { ...body, expected_graph_version: f.dag.get(graph.id, owner)!.version,
+        reviewer_node_id: "recheck", source_node_id: "revision", source_work_id: revisedId,
+        artifact_refs: [{ id: changed.id, sha256: changed.sha256 }] };
+      expect((await review({ ...recheck, criteria: "Weaker criteria" })).statusCode).toBe(409);
+      const rechecked = await review(recheck);
+      expect(rechecked.statusCode).toBe(200);
+      await f.coordinator.execute(rechecked.json<{ work_id: string }>().work_id, owner);
+      qs.set("reviewer_node_id", "recheck");
+      const final = await app.inject({ method: "GET", url: base + "/quality-result?" + qs.toString() });
+      expect(final.statusCode).toBe(200);
+      expect(final.json<{ report: { verdict: string }; owner_accepted: boolean }>()).toMatchObject({
+        report: { verdict: "PASS" }, owner_accepted: false
+      });
+      expect(f.store.list(f.project.id, owner)).toHaveLength(4);
     } finally {
       await app.close();
     }
