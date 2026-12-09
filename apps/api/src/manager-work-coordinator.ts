@@ -228,6 +228,17 @@ export class ManagerWorkCoordinator {
       ? "EMERGENCY_STOP"
       : null;
   }
+  /** A4+ project authority and an unchanged policy revision are required for
+   * one-shot automatic manager dispatch, in addition to the organization grant. */
+  organizationCoordinationPolicyVersion(projectId: string, ownerId: string): number | null {
+    if (this.schedulingBlock(projectId, ownerId)) return null;
+    const profile = this.dependencies.policy.getProfile(projectId);
+    if (!profile || Number(profile.base_level.slice(1)) < 4 ||
+      !profile.grants.some((g) => g.capability_id === "agent.manage" &&
+        ["AUTONOMOUS", "FULL"].includes(g.mode)))
+      return null;
+    return profile.version;
+  }
   /** Single-process drain status; persisted inflight IDs may denote uncertain spend. */
   hasActiveExecution(workId: string): boolean {
     return this.active.has(workId);
