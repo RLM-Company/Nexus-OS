@@ -12,6 +12,7 @@ export type EvaluationObservation = {
 
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
 const tokens = (n: unknown) => n === null || (finite(n) && Number.isSafeInteger(n));
+const isArray = (value: unknown): boolean => Array.isArray(value);
 const quantile = (values: number[], fraction: number) => {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.ceil(sorted.length * fraction) - 1]!;
@@ -87,7 +88,7 @@ export function evaluatePairedAI(
   limits = { maxLatencyRatio: 1.1, maxCostRatio: 1.05 }
 ) {
   if (
-    !Array.isArray(observations) ||
+    !isArray(observations) ||
     observations.length < 2 ||
     observations.length > 2000 ||
     !finite(limits.maxLatencyRatio) ||
