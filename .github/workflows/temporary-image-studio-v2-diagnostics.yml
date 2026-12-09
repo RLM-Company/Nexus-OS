@@ -34,7 +34,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
         if: always()
-      - run: pnpm --filter @cosmora/api exec vitest run test/image-studio-admission.test.ts test/image-studio-library.test.ts test/image-studio-assistant.test.ts test/image-studio-critic.test.ts test/presentation-image-pipeline.test.ts test/studio-candidate.test.ts
+      - run: pnpm --filter @cosmora/api exec vitest run test/image-studio-admission.test.ts test/image-studio-library.test.ts test/image-studio-assistant.test.ts test/image-studio-critic.test.ts test/image-studio-handoff.test.ts test/presentation-image-pipeline.test.ts test/studio-candidate.test.ts
         if: always()
       - run: pnpm --filter @cosmora/web exec vitest run src/app/media-generation/image-studio-batch.test.ts src/app/media-generation/image-studio-transforms.test.ts src/app/media-generation/image-studio-lineage.test.ts
         if: always()

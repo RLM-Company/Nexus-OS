@@ -242,6 +242,8 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
     );
   };
   const selectSource = useCallback((job: MediaJob) => {
+    setStudioProfile(null);
+    setSection("edit");
     epoch.current++;
     refs.current.forEach((file) => URL.revokeObjectURL(file.url));
     refs.current = [];

@@ -117,3 +117,13 @@ Batch consent is tied to exact current mode, prompts, options, references, mask 
 Added deferred-fixture integration coverage for concurrent admission, per-job reservation, no-consent rejection, cap enforcement and idempotent replay. Presentation pipeline covers owner-scoped digest-verified Studio import without a second provider call. Diagnostic CI runs pinned formatting, typecheck, lint and targeted API/web tests. These fixtures never call a live provider.
 
 Release still requires full monorepo/browser checks on the final integrated commit, paid provider capability acceptance (including edits/masks, character/style consistency and critic), actual latency/spend/load measurement, restart and privacy deletion rehearsal, and review of stacked draft PRs. Native AI super-resolution, additional image-model routes, unattended durable scheduling, full layers, and autonomous agent dispatch/publication remain outside this slice. No production merge or deployment was performed.
+
+## Consolidated handoff
+
+The acceptance branch additionally includes a verified metadata-only image
+handoff card (owner session, exact original SHA-256, no public sharing and no
+automatic agent access to pixels), responsive result cards, and automatic
+profile detachment when starting a new edit from a gallery result. The incoming
+reviewed Work prompt flow and existing reviewed presentation import remain.
+The divergent workspace/handoff PRs are alternatives, not extra prerequisites;
+do not merge them independently. Full agent image context remains pending.

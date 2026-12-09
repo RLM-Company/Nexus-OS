@@ -346,6 +346,7 @@ export function ImageStudioBatchPanel({
       {error && <p role="alert">{error}</p>}
       <div aria-live="polite">
         {slots.length > 0 && <p>Принято сервером: {slots.filter(slot => slot.job).length}/{slots.length} · готово: {slots.filter(slot => slot.status === "done").length} · неотправлено: {slots.filter(slot => slot.status === "waiting" || slot.status === "stopped").length}</p>}
+        <div className={styles.batchGrid}>
         {slots.map((slot, index) => (
           <section key={slot.requestId}>
             <p>
@@ -373,6 +374,7 @@ export function ImageStudioBatchPanel({
             )}
           </section>
         ))}
+        </div>
       </div>
       {slots.length > 0 && !unresolved && !busy && (
         <button
