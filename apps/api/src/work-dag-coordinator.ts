@@ -223,13 +223,15 @@ export class WorkDagCoordinator {
       (node.depends_on.length &&
         replySequence === undefined &&
         parallelPolicyVersion === undefined &&
-        quality === undefined && revision === undefined) ||
+        quality === undefined &&
+        revision === undefined) ||
       node.status === "cancelled"
     )
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_NOT_READY");
     if (
       (quality || revision) &&
-      (graph.organization_parallel || (quality && revision) ||
+      (graph.organization_parallel ||
+        (quality && revision) ||
         replySequence !== undefined ||
         management ||
         delegatedBy ||
@@ -240,8 +242,12 @@ export class WorkDagCoordinator {
     const qualityEvidence = quality
       ? this.works.organizationQualityEvidence(graph, nodeId, quality)
       : [];
-    const revisionEvidence = revision ? this.works.organizationRevisionEvidence(graph, nodeId, revision) : undefined;
-    const priorReview = quality ? this.works.organizationRevisionReviewContext(graph, quality) : undefined;
+    const revisionEvidence = revision
+      ? this.works.organizationRevisionEvidence(graph, nodeId, revision)
+      : undefined;
+    const priorReview = quality
+      ? this.works.organizationRevisionReviewContext(graph, quality)
+      : undefined;
     const batch = graph.organization_parallel;
     if (batch || parallelPolicyVersion !== undefined) {
       if (
@@ -354,7 +360,9 @@ export class WorkDagCoordinator {
         JSON.stringify(prior.dag_binding.organization_parallel) !== JSON.stringify(parallelBinding)
       )
         throw new WorkDagConflict("ORGANIZATION_PARALLEL_RESERVED");
-      if (JSON.stringify(prior.dag_binding.organization_quality_revision) !== JSON.stringify(revision))
+      if (
+        JSON.stringify(prior.dag_binding.organization_quality_revision) !== JSON.stringify(revision)
+      )
         throw new WorkDagConflict("ORGANIZATION_REVISION_CONFLICT");
       if (JSON.stringify(prior.dag_binding.organization_quality) !== JSON.stringify(quality))
         throw new WorkDagConflict("ORGANIZATION_QUALITY_CONFLICT");
@@ -456,13 +464,14 @@ export class WorkDagCoordinator {
       number: 1,
       work_id: child.id,
       started_at: new Date().toISOString(),
-      source_artifact_ids: revision && revisionEvidence
-        ? [...revisionEvidence.original.map((a) => a.artifact_id), revision.report_artifact_id]
-        : quality
-        ? quality.artifact_refs.map((a) => a.id)
-        : parallelBinding
-          ? parallelBinding.dependency_artifact_ids
-          : [...new Set(evidence.map((file) => file.artifact_id))],
+      source_artifact_ids:
+        revision && revisionEvidence
+          ? [...revisionEvidence.original.map((a) => a.artifact_id), revision.report_artifact_id]
+          : quality
+            ? quality.artifact_refs.map((a) => a.id)
+            : parallelBinding
+              ? parallelBinding.dependency_artifact_ids
+              : [...new Set(evidence.map((file) => file.artifact_id))],
       ...(quality ? { organization_quality: quality } : {}),
       ...(revision ? { organization_quality_revision: revision } : {})
     });
@@ -526,12 +535,32 @@ export class WorkDagCoordinator {
   }
 
   reviseOrganizationResult(
-    project: string, owner: string, graphId: string, graphVersion: number,
-    revisionNodeId: string, revision: OrganizationQualityRevision,
-    plan: OrganizationTaskPlan, org: StarsOrganization
+    project: string,
+    owner: string,
+    graphId: string,
+    graphVersion: number,
+    revisionNodeId: string,
+    revision: OrganizationQualityRevision,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization
   ) {
-    return this.dispatchOrganizationNode(project, owner, owner, graphId, graphVersion,
-      revisionNodeId, plan, org, undefined, undefined, undefined, undefined, undefined, undefined, revision);
+    return this.dispatchOrganizationNode(
+      project,
+      owner,
+      owner,
+      graphId,
+      graphVersion,
+      revisionNodeId,
+      plan,
+      org,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      revision
+    );
   }
 
   organizationQualityResult(graphId: string, owner: string, reviewerNodeId: string) {
