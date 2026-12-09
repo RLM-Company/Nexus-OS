@@ -278,7 +278,7 @@ export class MediaIntegratedPrivacyAdapter implements PrivacyAdapter {
       const { bytes } = this.studio!.reference(owner,reference.id);
       originals.push(descriptor(reference.id,reference.name,reference.mime,bytes));
     }
-    return { records: { media_jobs: jobs, image_studio_references: references, image_studio_profiles: this.studio?.profiles(owner) ?? [] }, originals, complete: true };
+    return { records: { media_jobs: jobs, image_studio_references: references, image_studio_profiles: this.studio?.profiles(owner) ?? [], image_studio_collections: this.studio?.collections(owner) ?? [] }, originals, complete: true };
   }
   async readBinary(owner: string, id: string): Promise<BinaryStream | null> {
     const asset = this.service.asset(id, owner);
