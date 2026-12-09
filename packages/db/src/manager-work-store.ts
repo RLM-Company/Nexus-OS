@@ -3,6 +3,7 @@ import { ProjectSourceStore } from "./project-source-store.js";
 import { WorkSkillStore } from "./work-skill-store.js";
 import { WorkflowStore } from "./workflow-store.js";
 import { WorkDagStore } from "./work-dag-store.js";
+import { StarsOrgStore } from "./stars-org-store.js";
 import { automationTransaction } from "./project-automation-store.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -16,6 +17,8 @@ import {
   type ManagerWorkFiles,
   type OrganizationMessage,
   type OrganizationMessageArtifact,
+  type OrganizationTaskPlan,
+  type WorkDag,
   type StarsOrganization
 } from "@cosmora/contracts";
 import { ProjectMemoryStore } from "./project-memory-store.js";
@@ -636,7 +639,13 @@ export class ManagerWorkStore {
         (assigned) =>
           assigned.node_id === node.id && Number(assigned.effective_autonomy_ceiling.slice(1)) >= 2
       ) ||
-      node.depends_on.length ||
+      (node.depends_on.length &&
+        (node.depends_on.length !== 1 ||
+          node.organization_wait?.status !== "dispatched" ||
+          !node.organization_wait.reply_sequence ||
+          !binding.organization_communication?.inbox_sequences.includes(node.organization_wait.reply_sequence) ||
+          node.depends_on[0] !== node.organization_wait.source_node_id ||
+          !this.organizationSourceCompleted(graph, node.organization_wait.source_node_id))) ||
       node.attempts.length !== 1 ||
       node.attempts[0]?.work_id !== work.id ||
       node.status === "cancelled" ||
@@ -683,6 +692,70 @@ export class ManagerWorkStore {
     );
   }
 
+  withOrganizationPlan<T>(
+    graph: WorkDag,
+    action: (plan: OrganizationTaskPlan, org: StarsOrganization) => T
+  ): T {
+    const stage = graph.organization_stage;
+    if (!stage) throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
+    return new StarsOrgStore(this.sqlite).withOrganizationTaskPlan(
+      stage.team_scope, graph.owner_id, stage.plan_id,
+      stage.organization_version, stage.plan_version, action
+    );
+  }
+
+  organizationSourceCompleted(graph: WorkDag, nodeId: string): boolean {
+    const node = graph.nodes.find((n) => n.id === nodeId);
+    const attempt = node?.attempts[0];
+    const work = attempt && this.get(attempt.work_id, graph.owner_id);
+    return Boolean(
+      node?.attempts.length === 1 && work?.status === "completed" &&
+      work.stage === "done" && work.review?.verdict === "PASS" &&
+      work.project_id === graph.project_id && work.dag_binding?.organization_dispatch &&
+      work.dag_binding.bound && work.dag_binding.graph_id === graph.id &&
+      work.dag_binding.node_id === nodeId && work.dag_binding.attempt === attempt?.number
+    );
+  }
+
+  organizationMessage(graph: WorkDag, sequence: number): OrganizationMessage | null {
+    const stage = graph.organization_stage;
+    if (!stage) return null;
+    const row = this.sqlite.prepare(
+      "SELECT sequence,message_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND organization_version=? AND sequence=?"
+    ).get(graph.owner_id, stage.team_scope, stage.organization_version, sequence) as
+      { sequence: number; message_json: string } | undefined;
+    return row ? { ...(JSON.parse(row.message_json) as Omit<OrganizationMessage, "sequence">), sequence: row.sequence } : null;
+  }
+
+  organizationReply(graph: WorkDag, request: OrganizationMessage): OrganizationMessage | null {
+    const stage = graph.organization_stage;
+    const requestAuthor = request.author;
+    if (!stage || requestAuthor.kind !== "agent" || request.conversation?.kind !== "request")
+      return null;
+    const row = this.sqlite.prepare(
+      `SELECT sequence,message_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND organization_version=?
+       AND json_extract(message_json,'$.conversation.kind')='reply'
+       AND json_extract(message_json,'$.conversation.request_sequence')=? ORDER BY sequence LIMIT 1`
+    ).get(graph.owner_id, stage.team_scope, stage.organization_version, request.sequence) as
+      { sequence: number; message_json: string } | undefined;
+    if (!row) return null;
+    const reply = { ...(JSON.parse(row.message_json) as Omit<OrganizationMessage, "sequence">), sequence: row.sequence };
+    const author = reply.author;
+    if (author.kind !== "agent" || author.graph_id !== graph.id ||
+      !request.recipients.some((r) => r.assignment_id === author.assignment_id && r.participant_id === author.participant_id) ||
+      !reply.recipients.some((r) => r.assignment_id === requestAuthor.assignment_id &&
+        r.participant_id === requestAuthor.participant_id))
+      throw new ManagerWorkConflict("ORGANIZATION_REPLY_INVALID");
+    if (!this.organizationSourceCompleted(graph, author.node_id)) return null;
+    const node = graph.nodes.find((n) => n.id === author.node_id);
+    const assigned = stage.assignments.find((a) => a.node_id === author.node_id);
+    if (node?.attempts[0]?.work_id !== author.work_id ||
+      assigned?.assignment_id !== author.assignment_id ||
+      assigned.participant_id !== author.participant_id)
+      throw new ManagerWorkConflict("ORGANIZATION_REPLY_INVALID");
+    return reply;
+  }
+
   /** Only explicitly selected messages addressed to this exact active assignment
    * and roster revision may enter the immutable task-only context. */
   organizationInbox(
@@ -706,18 +779,20 @@ export class ManagerWorkStore {
         .get(owner, org.team_scope, org.version, sequence) as { message_json: string } | undefined;
       if (!row) throw new ManagerWorkConflict("ORGANIZATION_INBOX_UNAVAILABLE");
       const message = JSON.parse(row.message_json) as Omit<OrganizationMessage, "sequence">;
-      if (
-        !message.recipients.some(
-          (r) => r.assignment_id === assignmentId && r.participant_id === participantId
-        )
-      )
+      if (!message.recipients.some(
+        (r) => r.assignment_id === assignmentId && r.participant_id === participantId
+      ))
         throw new ManagerWorkConflict("ORGANIZATION_INBOX_UNAVAILABLE");
       return { ...message, sequence };
     });
   }
 
   /** Reconstruct only addressed, published, byte-verified evidence. */
-  organizationInboxArtifacts(owner: string, project: string, inbox: OrganizationMessage[]) {
+  organizationInboxArtifacts(
+    owner: string,
+    project: string,
+    inbox: OrganizationMessage[]
+  ) {
     const evidence = [];
     let total = 0;
     for (const message of inbox) {
@@ -740,10 +815,8 @@ export class ManagerWorkStore {
         !source.dag_binding.bound ||
         source.dag_binding.graph_id !== author.graph_id ||
         source.dag_binding.node_id !== author.node_id ||
-        !node?.attempts.some(
-          (attempt) =>
-            attempt.work_id === source.id && attempt.number === source.dag_binding?.attempt
-        ) ||
+        !node?.attempts.some((attempt) => attempt.work_id === source.id &&
+          attempt.number === source.dag_binding?.attempt) ||
         stage?.team_scope !== message.team_scope ||
         stage.organization_version !== message.organization_version ||
         assignment?.assignment_id !== author.assignment_id ||
@@ -798,14 +871,11 @@ export class ManagerWorkStore {
     }[] = [];
     for (const item of value as unknown[]) {
       if (!item || typeof item !== "object" || Array.isArray(item)) return invalid();
-      const { assignment_id, text, artifact_names, kind, request_sequence } = item as Record<
-        string,
-        unknown
-      >;
+      const { assignment_id, text, artifact_names, kind, request_sequence } =
+        item as Record<string, unknown>;
       if (
-        Object.keys(item).some(
-          (key) =>
-            !["assignment_id", "text", "artifact_names", "kind", "request_sequence"].includes(key)
+        Object.keys(item).some((key) =>
+          !["assignment_id", "text", "artifact_names", "kind", "request_sequence"].includes(key)
         ) ||
         typeof assignment_id !== "string" ||
         !allowed.includes(assignment_id) ||
@@ -820,69 +890,48 @@ export class ManagerWorkStore {
         !Array.isArray(names) ||
         names.length > 4 ||
         new Set(names).size !== names.length ||
-        names.some(
-          (name: unknown) =>
-            typeof name !== "string" ||
-            name.toLowerCase() === "organization_messages.json" ||
-            !files.files.some((f) => f.name === name)
+        names.some((name: unknown) =>
+          typeof name !== "string" ||
+          name.toLowerCase() === "organization_messages.json" ||
+          !files.files.some((f) => f.name === name)
         )
       )
         return invalid();
       const namesChecked = names as string[];
-      if (
-        namesChecked.reduce(
-          (sum, name) =>
-            sum + Buffer.byteLength(files.files.find((f) => f.name === name)!.content, "utf8"),
-          0
-        ) > 24000
-      )
+      if (namesChecked.reduce((sum, name) =>
+        sum + Buffer.byteLength(files.files.find((f) => f.name === name)!.content, "utf8"), 0
+      ) > 24000)
         return invalid();
       let conversation: OrganizationMessage["conversation"];
       if (kind === "request" && request_sequence === undefined) {
         conversation = { kind: "request" };
-      } else if (
-        kind === "reply" &&
-        typeof request_sequence === "number" &&
-        Number.isSafeInteger(request_sequence) &&
-        request_sequence > 0
-      ) {
-        if (
-          !work.dag_binding.organization_communication?.inbox_sequences.includes(request_sequence)
-        )
+      } else if (kind === "reply" && typeof request_sequence === "number" &&
+        Number.isSafeInteger(request_sequence) && request_sequence > 0) {
+        if (!work.dag_binding.organization_communication?.inbox_sequences.includes(request_sequence))
           return invalid();
         const graph = this.dag.get(work.dag_binding.graph_id, work.owner_id);
         const stage = graph?.organization_stage;
         const sender = stage?.assignments.find((a) => a.node_id === work.dag_binding?.node_id);
         if (!stage || !sender) return invalid();
-        const row = this.sqlite
-          .prepare(
-            "SELECT message_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND organization_version=? AND sequence=?"
-          )
-          .get(work.owner_id, stage.team_scope, stage.organization_version, request_sequence) as
+        const row = this.sqlite.prepare(
+          "SELECT message_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND organization_version=? AND sequence=?"
+        ).get(work.owner_id, stage.team_scope, stage.organization_version, request_sequence) as
           { message_json: string } | undefined;
         if (!row) return invalid();
         const original = JSON.parse(row.message_json) as OrganizationMessage;
-        if (
-          original.conversation?.kind !== "request" ||
+        if (original.conversation?.kind !== "request" ||
           original.author.kind !== "agent" ||
           original.author.assignment_id !== assignment_id ||
-          !original.recipients.some(
-            (r) =>
-              r.assignment_id === sender.assignment_id && r.participant_id === sender.participant_id
-          )
-        )
+          !original.recipients.some((r) =>
+            r.assignment_id === sender.assignment_id && r.participant_id === sender.participant_id
+          ))
           return invalid();
         conversation = { kind: "reply", request_sequence };
       } else if (kind !== undefined || request_sequence !== undefined) {
         return invalid();
       }
       seen.add(assignment_id);
-      messages.push({
-        assignment_id,
-        text,
-        artifact_names: namesChecked,
-        ...(conversation ? { conversation } : {})
-      });
+      messages.push({ assignment_id, text, artifact_names: namesChecked, ...(conversation ? { conversation } : {}) });
     }
     return messages;
   }
@@ -897,59 +946,40 @@ export class ManagerWorkStore {
     const graph = this.dag.get(work.dag_binding!.graph_id, work.owner_id);
     const stage = graph?.organization_stage;
     const source = stage?.assignments.find((a) => a.node_id === work.dag_binding!.node_id);
-    if (!graph || !stage || !source) throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
+    if (!graph || !stage || !source)
+      throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
     const row = this.sqlite
-      .prepare(
-        "SELECT state_json FROM stars_org_snapshots WHERE owner_id=? AND team_scope=? AND version=?"
-      )
+      .prepare("SELECT state_json FROM stars_org_snapshots WHERE owner_id=? AND team_scope=? AND version=?")
       .get(work.owner_id, stage.team_scope, stage.organization_version) as
-      { state_json: string } | undefined;
+        | { state_json: string }
+        | undefined;
     if (!row) throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");
     const org = JSON.parse(row.state_json) as StarsOrganization;
     for (const entry of messages) {
       const assignment = org.configuration.assignments.find((a) => a.id === entry.assignment_id);
-      const participant = org.configuration.participants.find(
-        (p) => p.id === assignment?.participant_id
-      );
+      const participant = org.configuration.participants.find((p) => p.id === assignment?.participant_id);
       if (!assignment || participant?.kind !== "agent" || assignment.id === source.assignment_id)
         throw new ManagerWorkConflict("ORGANIZATION_OUTBOX_INVALID");
-      const requestId =
-        "agent-msg-" +
-        createHash("sha256")
-          .update(JSON.stringify([work.id, assignment.id]))
-          .digest("hex");
+      const requestId = "agent-msg-" + createHash("sha256")
+        .update(JSON.stringify([work.id, assignment.id])).digest("hex");
       const artifacts: OrganizationMessageArtifact[] = entry.artifact_names.map((name) => {
-        const meta = this.runtime
-          .artifacts(work.project_id, work.owner_id, work.id)
+        const meta = this.runtime.artifacts(work.project_id, work.owner_id, work.id)
           .find((a) => a.name === name);
         const output = files.files.find((f) => f.name === name);
-        if (
-          !meta ||
-          !output ||
-          meta.bytes !== Buffer.byteLength(output.content, "utf8") ||
-          meta.sha256 !== createHash("sha256").update(output.content, "utf8").digest("hex")
-        )
+        if (!meta || !output || meta.bytes !== Buffer.byteLength(output.content, "utf8") ||
+          meta.sha256 !== createHash("sha256").update(output.content, "utf8").digest("hex"))
           throw new ManagerWorkConflict("ORGANIZATION_ARTIFACT_UNAVAILABLE");
         return {
-          artifact_id: meta.id,
-          project_id: meta.project_id,
-          work_id: meta.work_id,
-          name: meta.name,
-          version: meta.version,
-          bytes: meta.bytes,
-          sha256: meta.sha256
+          artifact_id: meta.id, project_id: meta.project_id, work_id: meta.work_id,
+          name: meta.name, version: meta.version, bytes: meta.bytes, sha256: meta.sha256
         };
       });
       const fingerprint = JSON.stringify([
-        work.id,
-        assignment.id,
-        entry.text,
+        work.id, assignment.id, entry.text,
         ...(artifacts.length || entry.conversation ? [artifacts, entry.conversation ?? null] : [])
       ]);
       const prior = this.sqlite
-        .prepare(
-          "SELECT request_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND client_request_id=?"
-        )
+        .prepare("SELECT request_json FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND client_request_id=?")
         .get(work.owner_id, stage.team_scope, requestId) as { request_json: string } | undefined;
       if (prior) {
         if (prior.request_json !== fingerprint)
@@ -957,18 +987,11 @@ export class ManagerWorkStore {
         continue;
       }
       if (entry.conversation?.kind === "reply") {
-        const answered = this.sqlite
-          .prepare(
-            `SELECT 1 FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND organization_version=?
+        const answered = this.sqlite.prepare(
+          `SELECT 1 FROM stars_organization_messages WHERE owner_id=? AND team_scope=? AND organization_version=?
            AND json_extract(message_json,'$.conversation.kind')='reply'
            AND json_extract(message_json,'$.conversation.request_sequence')=?`
-          )
-          .get(
-            work.owner_id,
-            stage.team_scope,
-            stage.organization_version,
-            entry.conversation.request_sequence
-          );
+        ).get(work.owner_id, stage.team_scope, stage.organization_version, entry.conversation.request_sequence);
         if (answered) throw new ManagerWorkConflict("ORGANIZATION_REQUEST_ALREADY_ANSWERED");
       }
       const message: Omit<OrganizationMessage, "sequence"> = {
@@ -984,15 +1007,13 @@ export class ManagerWorkStore {
           node_id: source.node_id
         },
         target: { kind: "direct", assignment_id: assignment.id },
-        recipients: [
-          {
-            assignment_id: assignment.id,
-            participant_id: participant.id,
-            department_id: assignment.department_id,
-            title: assignment.title,
-            name: participant.name
-          }
-        ],
+        recipients: [{
+          assignment_id: assignment.id,
+          participant_id: participant.id,
+          department_id: assignment.department_id,
+          title: assignment.title,
+          name: participant.name
+        }],
         text: entry.text,
         ...(artifacts.length ? { artifacts } : {}),
         ...(entry.conversation ? { conversation: entry.conversation } : {}),
@@ -1000,19 +1021,12 @@ export class ManagerWorkStore {
         delivery_status: "recorded",
         execution_enabled: false
       };
-      this.sqlite
-        .prepare(
-          "INSERT INTO stars_organization_messages(owner_id,team_scope,client_request_id,organization_version,request_json,message_json,created_at) VALUES(?,?,?,?,?,?,?)"
-        )
-        .run(
-          work.owner_id,
-          stage.team_scope,
-          requestId,
-          stage.organization_version,
-          fingerprint,
-          JSON.stringify(message),
-          message.created_at
-        );
+      this.sqlite.prepare(
+        "INSERT INTO stars_organization_messages(owner_id,team_scope,client_request_id,organization_version,request_json,message_json,created_at) VALUES(?,?,?,?,?,?,?)"
+      ).run(
+        work.owner_id, stage.team_scope, requestId, stage.organization_version,
+        fingerprint, JSON.stringify(message), message.created_at
+      );
     }
   }
 
