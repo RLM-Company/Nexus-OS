@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import type {
   OrganizationMembership,
   OrganizationMemberPage,
-  OrganizationMemberWorkspace
+  OrganizationMemberWorkspace,
+  SharedOrganizationMemoryPage
 } from "@cosmora/contracts";
 import { membershipRequest } from "../organization-members";
 import styles from "../organization.module.css";
@@ -14,6 +15,7 @@ const endpoint = "/api/v1/stars/organization-memberships";
 export default function MyMembershipsPage() {
   const [page, setPage] = useState<OrganizationMemberPage>({ items: [], next_cursor: null });
   const [workspace, setWorkspace] = useState<OrganizationMemberWorkspace | null>(null);
+  const [memory, setMemory] = useState<SharedOrganizationMemoryPage | null>(null);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState("");
   const controller = useRef<AbortController | null>(null);
@@ -34,6 +36,7 @@ export default function MyMembershipsPage() {
     } catch {
       if (!signal.aborted) {
         setWorkspace(null);
+        setMemory(null);
         setPage({ items: [], next_cursor: null });
         setIssue("Доступ или операция не подтверждены. Обновите список приглашений.");
       }
@@ -47,6 +50,7 @@ export default function MyMembershipsPage() {
   const load = (after?: string) =>
     void run(async (signal) => {
       setWorkspace(null);
+        setMemory(null);
       const next = await membershipRequest<OrganizationMemberPage>(
         endpoint + (after ? "?after=" + encodeURIComponent(after) : ""),
         signal
@@ -61,6 +65,7 @@ export default function MyMembershipsPage() {
     });
   const open = (m: OrganizationMembership, before?: number) =>
     void run(async (signal) => {
+      setMemory(null);
       const next = await membershipRequest<OrganizationMemberWorkspace>(
         endpoint +
           "/" +
@@ -82,6 +87,17 @@ export default function MyMembershipsPage() {
           before && old?.membership.id === m.id
             ? [...old.messages, ...next.messages]
             : next.messages
+      }));
+    });
+  const loadMemory = (m: OrganizationMembership, after?: string) =>
+    void run(async (signal) => {
+      const next = await membershipRequest<SharedOrganizationMemoryPage>(
+        endpoint + "/" + encodeURIComponent(m.id) + "/memory" + (after ? "?after=" + encodeURIComponent(after) : ""),
+        signal
+      );
+      if (!signal.aborted) setMemory((old) => ({
+        items: after && old ? [...old.items, ...next.items.filter((e) => !old.items.some((x) => x.id === e.id))] : next.items,
+        next_cursor: next.next_cursor
       }));
     });
   return (
@@ -155,6 +171,7 @@ export default function MyMembershipsPage() {
                 if (signal.aborted) return;
                 if (next.id !== m.id || next.status !== "revoked") throw Error("RECEIPT_MISMATCH");
                 setWorkspace(null);
+        setMemory(null);
                 setPage((old) => ({ ...old, items: old.items.filter((x) => x.id !== m.id) }));
               });
             }}
@@ -174,6 +191,17 @@ export default function MyMembershipsPage() {
             {workspace.organization_name} · {workspace.assignment_title}
           </h2>
           <p>{workspace.department_name}</p>
+          <h3>Доступные корпоративные знания</h3>
+          <button type="button" disabled={busy} onClick={() => loadMemory(workspace.membership)}>
+            Обновить доступные знания
+          </button>
+          {memory?.items.map((entry) => <div key={entry.id}>
+            <strong>{entry.title}</strong>
+            <p>{entry.content}</p>
+            <small>Запись владельца · v{entry.version}</small>
+          </div>)}
+          {memory && memory.next_cursor && <button type="button" disabled={busy} onClick={() => loadMemory(workspace.membership, memory.next_cursor!)}>Ещё знания</button>}
+
           <button type="button" disabled={busy} onClick={() => open(workspace.membership)}>
             Обновить входящие
           </button>

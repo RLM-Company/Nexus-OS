@@ -1,3 +1,13 @@
+import {
+  memoryContainsCredential,
+  type OrganizationMemoryCreate,
+  type OrganizationMemoryUpdate,
+  type OrganizationMemoryDelete,
+  type OrganizationMemoryEntry,
+  type OrganizationMemoryPage,
+  type OrganizationMemoryScope,
+  type SharedOrganizationMemoryPage
+} from "@cosmora/contracts";
 import type {
   OrganizationMembership,
   OrganizationMemberInvite,
@@ -776,6 +786,149 @@ export class StarsOrgStore {
         next_cursor: messages.length > 50 ? messages[49]!.sequence : null,
         execution_enabled: false
       };
+    });
+  }
+
+  #memoryView(row: { state_json: string }): OrganizationMemoryEntry {
+    const entry = JSON.parse(row.state_json) as Omit<OrganizationMemoryEntry, "shared_membership_ids">;
+    const grants = this.sqlite.prepare(
+      "SELECT g.membership_id FROM stars_organization_memory_grants g JOIN stars_organization_members m ON m.id=g.membership_id WHERE g.memory_id=? AND m.status='active' ORDER BY g.membership_id"
+    ).all(entry.id) as Array<{ membership_id: string }>;
+    return { ...entry, shared_membership_ids: grants.map((g) => g.membership_id) };
+  }
+
+  #memoryRow(teamScope: string, owner: string, id: string): { state_json: string } {
+    const row = this.sqlite.prepare(
+      "SELECT state_json FROM stars_organization_memory WHERE id=? AND owner_id=? AND team_scope=?"
+    ).get(id, owner, teamScope) as { state_json: string } | undefined;
+    if (!row) throw new StarsOrganizationStoreError("NOT_FOUND");
+    return row;
+  }
+
+  #memoryScopeAllows(org: StarsOrganization, scope: OrganizationMemoryScope, assignmentId: string): boolean {
+    const assignment = org.configuration.assignments.find((a) => a.id === assignmentId);
+    return Boolean(assignment && (scope.kind === "organization" ||
+      (scope.kind === "department" && assignment.department_id === scope.department_id) ||
+      (scope.kind === "assignment" && assignment.id === scope.assignment_id)));
+  }
+
+  #validateMemory(
+    org: StarsOrganization, owner: string, scope: OrganizationMemoryScope,
+    input: OrganizationMemoryCreate | OrganizationMemoryUpdate,
+    available: (org: StarsOrganization, assignment: string) => boolean
+  ): void {
+    if (org.version !== input.expected_organization_version)
+      throw new StarsOrganizationStoreError("STALE_VERSION");
+    if (!input.title.trim() || !input.content.trim() ||
+      memoryContainsCredential(input.title + "\n" + input.content) ||
+      (scope.kind === "department" && !org.configuration.departments.some((d) => d.id === scope.department_id)) ||
+      (scope.kind === "assignment" && !org.configuration.assignments.some((a) => a.id === scope.assignment_id)) ||
+      input.shared_membership_ids.length > 32 ||
+      new Set(input.shared_membership_ids).size !== input.shared_membership_ids.length)
+      throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+    for (const id of input.shared_membership_ids) {
+      const row = this.#memberById(id);
+      if (!row || row.owner_id !== owner || row.team_scope !== org.team_scope ||
+        row.organization_version !== org.version || row.status !== "active" ||
+        !available(org, row.assignment_id) || !this.#memoryScopeAllows(org, scope, row.assignment_id))
+        throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      this.#activeAccount(row.account_id);
+    }
+  }
+
+  #setMemoryGrants(id: string, owner: string, grants: string[]): void {
+    this.sqlite.prepare("DELETE FROM stars_organization_memory_grants WHERE memory_id=? AND owner_id=?").run(id, owner);
+    for (const member of grants)
+      this.sqlite.prepare(
+        "INSERT INTO stars_organization_memory_grants(memory_id,membership_id,owner_id) VALUES(?,?,?)"
+      ).run(id, member, owner);
+  }
+
+  createOrganizationMemory(teamScope: string, owner: string, actor: string, input: OrganizationMemoryCreate,
+    available: (org: StarsOrganization, assignment: string) => boolean): OrganizationMemoryEntry {
+    return this.#organizationTransaction(owner, () => {
+      const org = this.organization(teamScope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const fingerprint = createHash("sha256").update(JSON.stringify([actor, input])).digest("hex");
+      const prior = this.sqlite.prepare(
+        "SELECT request_json,state_json FROM stars_organization_memory WHERE owner_id=? AND team_scope=? AND client_request_id=?"
+      ).get(owner, teamScope, input.client_request_id) as { request_json: string; state_json: string } | undefined;
+      if (prior) {
+        if (prior.request_json !== JSON.stringify(fingerprint)) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        return this.#memoryView(prior);
+      }
+      this.#validateMemory(org, owner, input.scope, input, available);
+      const at = new Date().toISOString();
+      const entry: Omit<OrganizationMemoryEntry, "shared_membership_ids"> = {
+        id: randomUUID(), team_scope: teamScope, scope: input.scope, kind: input.kind,
+        title: input.title, content: input.content, version: 1, organization_version: org.version,
+        provenance: { kind: "owner_recorded", actor_id: actor, created_at: at }, updated_by: actor, updated_at: at
+      };
+      this.sqlite.prepare(
+        "INSERT INTO stars_organization_memory(id,owner_id,team_scope,organization_version,client_request_id,request_json,version,state_json) VALUES(?,?,?,?,?,?,?,?)"
+      ).run(entry.id, owner, teamScope, org.version, input.client_request_id, JSON.stringify(fingerprint), 1, JSON.stringify(entry));
+      this.#setMemoryGrants(entry.id, owner, input.shared_membership_ids);
+      return this.#memoryView({ state_json: JSON.stringify(entry) });
+    });
+  }
+
+  organizationMemory(teamScope: string, owner: string, after = ""): OrganizationMemoryPage {
+    if (!this.organization(teamScope, owner)) throw new StarsOrganizationStoreError("NOT_FOUND");
+    const rows = this.sqlite.prepare(
+      "SELECT id,state_json FROM stars_organization_memory WHERE owner_id=? AND team_scope=? AND id>? ORDER BY id LIMIT 51"
+    ).all(owner, teamScope, after) as Array<{ id: string; state_json: string }>;
+    return { items: rows.slice(0,50).map((r) => this.#memoryView(r)), next_cursor: rows.length > 50 ? rows[49]!.id : null };
+  }
+
+  updateOrganizationMemory(teamScope: string, owner: string, actor: string, id: string,
+    input: OrganizationMemoryUpdate, available: (org: StarsOrganization, assignment: string) => boolean): OrganizationMemoryEntry {
+    return this.#organizationTransaction(owner, () => {
+      const org = this.organization(teamScope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const prior = JSON.parse(this.#memoryRow(teamScope, owner, id).state_json) as Omit<OrganizationMemoryEntry, "shared_membership_ids">;
+      if (prior.version !== input.expected_version) throw new StarsOrganizationStoreError("STALE_VERSION");
+      this.#validateMemory(org, owner, prior.scope, input, available);
+      const next = { ...prior, version: prior.version + 1, organization_version: org.version,
+        kind: input.kind, title: input.title, content: input.content, updated_by: actor, updated_at: new Date().toISOString() };
+      const changed = this.sqlite.prepare(
+        "UPDATE stars_organization_memory SET version=?,state_json=?,organization_version=? WHERE owner_id=? AND team_scope=? AND id=? AND version=?"
+      ).run(next.version, JSON.stringify(next), org.version, owner, teamScope, id, prior.version);
+      if (Number(changed.changes) !== 1) throw new StarsOrganizationStoreError("STALE_VERSION");
+      this.#setMemoryGrants(id, owner, input.shared_membership_ids);
+      return this.#memoryView({ state_json: JSON.stringify(next) });
+    });
+  }
+
+  deleteOrganizationMemory(teamScope: string, owner: string, id: string, input: OrganizationMemoryDelete): void {
+    this.#organizationTransaction(owner, () => {
+      const org = this.organization(teamScope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      if (org.version !== input.expected_organization_version) throw new StarsOrganizationStoreError("STALE_VERSION");
+      const prior = this.#memoryView(this.#memoryRow(teamScope, owner, id));
+      if (prior.version !== input.expected_version) throw new StarsOrganizationStoreError("STALE_VERSION");
+      this.sqlite.prepare("DELETE FROM stars_organization_memory WHERE id=? AND owner_id=? AND team_scope=? AND version=?")
+        .run(id, owner, teamScope, input.expected_version);
+    });
+  }
+
+  sharedOrganizationMemory(memberId: string, account: string, after: string,
+    available: (org: StarsOrganization, assignment: string) => boolean): SharedOrganizationMemoryPage {
+    return this.#organizationTransaction(account, () => {
+      this.#activeAccount(account);
+      const member = this.#memberById(memberId);
+      if (!member || member.account_id !== account || member.status !== "active")
+        throw new StarsOrganizationStoreError("NOT_FOUND");
+      const org = this.organization(member.team_scope, member.owner_id);
+      if (!org || org.version !== member.organization_version || !available(org, member.assignment_id))
+        throw new StarsOrganizationStoreError("NOT_FOUND");
+      const rows = this.sqlite.prepare(
+        "SELECT e.id,e.state_json FROM stars_organization_memory e JOIN stars_organization_memory_grants g ON g.memory_id=e.id AND g.owner_id=e.owner_id WHERE g.membership_id=? AND e.owner_id=? AND e.team_scope=? AND e.organization_version=? AND e.id>? ORDER BY e.id LIMIT 51"
+      ).all(memberId, member.owner_id, member.team_scope, org.version, after) as Array<{ id: string; state_json: string }>;
+      const items = rows.slice(0,50).map((r) => JSON.parse(r.state_json) as OrganizationMemoryEntry)
+        .filter((e) => this.#memoryScopeAllows(org, e.scope, member.assignment_id))
+        .map((e) => ({ id: e.id, scope: e.scope, kind: e.kind, title: e.title, content: e.content,
+          version: e.version, updated_at: e.updated_at, provenance: "owner_recorded" as const }));
+      return { items, next_cursor: rows.length > 50 ? rows[49]!.id : null };
     });
   }
 
