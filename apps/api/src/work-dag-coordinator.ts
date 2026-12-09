@@ -16,6 +16,7 @@ import {
   type WorkPlanImport,
   type OrganizationTaskPlan,
   type OrganizationCommunicationGrant,
+  type OrganizationQualityGrant,
   type StarsOrganization
 } from "@cosmora/contracts";
 import {
@@ -176,7 +177,8 @@ export class WorkDagCoordinator {
     replySequence?: number,
     management?: { target_node_ids: string[] },
     delegatedBy?: { work_id: string; artifact_sha256: string; policy_version?: number },
-    parallelPolicyVersion?: number
+    parallelPolicyVersion?: number,
+    quality?: OrganizationQualityGrant
   ) {
     this.works.assertWritable(owner);
     const graph = this.works.dag.get(graphId, owner);
@@ -218,10 +220,15 @@ export class WorkDagCoordinator {
       Number(effective.effective_autonomy_ceiling.slice(1)) < 2 ||
       (node.depends_on.length &&
         replySequence === undefined &&
-        parallelPolicyVersion === undefined) ||
+        parallelPolicyVersion === undefined && quality === undefined) ||
       node.status === "cancelled"
     )
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_NOT_READY");
+    if (quality && (graph.organization_parallel || replySequence !== undefined ||
+      management || delegatedBy || communication.recipient_assignment_ids.length ||
+      communication.inbox_sequences.length))
+      throw new WorkDagConflict("ORGANIZATION_QUALITY_INVALID");
+    const qualityEvidence = quality ? this.works.organizationQualityEvidence(graph, nodeId, quality) : [];
     const batch = graph.organization_parallel;
     if (batch || parallelPolicyVersion !== undefined) {
       if (
@@ -334,6 +341,8 @@ export class WorkDagCoordinator {
         JSON.stringify(prior.dag_binding.organization_parallel) !== JSON.stringify(parallelBinding)
       )
         throw new WorkDagConflict("ORGANIZATION_PARALLEL_RESERVED");
+      if (JSON.stringify(prior.dag_binding.organization_quality) !== JSON.stringify(quality))
+        throw new WorkDagConflict("ORGANIZATION_QUALITY_CONFLICT");
       if (JSON.stringify(priorGrant) !== JSON.stringify(grant))
         throw new WorkDagConflict("ORGANIZATION_COMMUNICATION_CONFLICT");
       if (
@@ -382,6 +391,7 @@ export class WorkDagCoordinator {
         organization_dispatch: true,
         organization_communication: grant,
         ...(parallelBinding ? { organization_parallel: parallelBinding } : {}),
+        ...(quality ? { organization_quality: quality } : {}),
         ...(managementGrant ? { organization_management: managementGrant } : {}),
         ...(delegatedBy ? { organization_delegated_by: delegatedBy } : {})
       }
@@ -398,6 +408,7 @@ export class WorkDagCoordinator {
           ...(managementGrant ? { delegation_candidates: candidates } : {}),
           ...(delegatedBy ? { delegation_source: delegatedBy } : {}),
           ...(parallelBinding ? { verified_dependency_evidence: dependencyEvidence } : {}),
+          ...(quality ? { quality_criteria: quality.criteria, quality_source: qualityEvidence } : {}),
           communication: {
             inbox: inbox.map(({ sequence, author, text, conversation }) => ({
               sequence,
@@ -425,9 +436,10 @@ export class WorkDagCoordinator {
       number: 1,
       work_id: child.id,
       started_at: new Date().toISOString(),
-      source_artifact_ids: parallelBinding
+      source_artifact_ids: quality ? quality.artifact_refs.map((a) => a.id) : parallelBinding
         ? parallelBinding.dependency_artifact_ids
-        : [...new Set(evidence.map((file) => file.artifact_id))]
+        : [...new Set(evidence.map((file) => file.artifact_id))],
+      ...(quality ? { organization_quality: quality } : {})
     });
     node.status = "running";
     node.blocked_reason = "EXECUTOR_QUEUE";
@@ -444,7 +456,8 @@ export class WorkDagCoordinator {
       replySequence !== undefined,
       false,
       false,
-      parallelBinding !== undefined
+      parallelBinding !== undefined,
+      quality !== undefined
     );
     const bound = this.works.save({
       ...prepared,
@@ -453,6 +466,43 @@ export class WorkDagCoordinator {
     if (!this.works.organizationWorkAllowed(bound))
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
     return this.manager.control(bound.id, owner, bound.version, "resume")!;
+  }
+
+  reviewOrganizationResult(
+    project: string, owner: string, graphId: string, graphVersion: number,
+    reviewerNodeId: string, grant: OrganizationQualityGrant,
+    plan: OrganizationTaskPlan, org: StarsOrganization
+  ) {
+    const normalized = {
+      ...grant,
+      artifact_refs: [...grant.artifact_refs].sort((a, b) => a.id.localeCompare(b.id))
+    };
+    return this.dispatchOrganizationNode(project, owner, owner, graphId, graphVersion,
+      reviewerNodeId, plan, org, undefined, undefined, undefined, undefined, undefined, normalized);
+  }
+
+  organizationQualityResult(graphId: string, owner: string, reviewerNodeId: string) {
+    const graph = this.works.dag.get(graphId, owner);
+    const node = graph?.nodes.find((n) => n.id === reviewerNodeId);
+    const attempt = node?.attempts[0];
+    const grant = attempt?.organization_quality;
+    if (!graph?.organization_stage || !node || !attempt || !grant)
+      throw new WorkDagConflict("ORGANIZATION_QUALITY_INVALID");
+    const work = this.works.get(attempt.work_id, owner);
+    if (!work || JSON.stringify(work.dag_binding?.organization_quality) !== JSON.stringify(grant))
+      throw new WorkDagConflict("ORGANIZATION_QUALITY_INVALID");
+    if (!this.works.organizationSourceCompleted(graph, node.id))
+      return { work_id: work.id, status: work.status, report: null, owner_accepted: false };
+    this.works.organizationQualityEvidence(graph, node.id, grant);
+    const meta = this.works.runtime.artifacts(graph.project_id, owner, work.id)
+      .find((a) => a.published && a.name === "organization_quality.json");
+    const file = meta && this.works.runtime.verifiedArtifact(graph.project_id, owner, meta.id);
+    if (!file) throw new WorkDagConflict("ORGANIZATION_QUALITY_EVIDENCE_INVALID");
+    const report = this.works.validateOrganizationQuality(work, {
+      files: [{ name: file.metadata.name, content: file.content }]
+    });
+    return { work_id: work.id, status: work.status, source_work_id: grant.source_work_id,
+      report, artifact_sha256: file.metadata.sha256, owner_accepted: false };
   }
 
   armOrganizationParallel(
