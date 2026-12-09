@@ -10,8 +10,7 @@ import { assertEntityId, normalizeCommonModelServiceOptions } from "./model-serv
 
 import { messageWithMaterials } from "./message-materials.js";
 import {
-  latestUserMessageTime,
-  withMessageTime,
+  messageTimeContext,
   MESSAGE_TIME_RULE,
   SCHEDULE_PROPOSAL_RULE
 } from "./message-time-context.js";
@@ -120,12 +119,12 @@ export class ManagerService {
     assertEntityId(context.projectId, "projectId");
     assertEntityId(context.runId, "runId");
 
-    const latestUserTime = latestUserMessageTime(context.messages);
-    const conversation = context.messages.flatMap((message) => {
+    const sourceMessages = context.messages.filter(
+      (message) => message.role !== "system_event" && message.content.trim().length > 0
+    );
+    const conversation = sourceMessages.flatMap((message) => {
       const mapped = toModelMessage(message);
-      return mapped
-        ? [context.includeMessageTimes ? withMessageTime(mapped, message, latestUserTime) : mapped]
-        : [];
+      return mapped ? [mapped] : [];
     });
 
     const messages = conversationWindow(
@@ -135,7 +134,9 @@ export class ManagerService {
           content:
             this.#options.systemPrompt +
             (context.identityPrompt ? `\n${context.identityPrompt}` : "") +
-            (context.includeMessageTimes ? MESSAGE_TIME_RULE + SCHEDULE_PROPOSAL_RULE : "")
+            (context.includeMessageTimes
+              ? MESSAGE_TIME_RULE + messageTimeContext(sourceMessages) + SCHEDULE_PROPOSAL_RULE
+              : "")
         },
         ...(context.materials &&
         (context.materials.instructions || context.materials.attachments.length)

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isQuietTime, type NotificationPreferences } from "./quiet-hours";
+import { prioritizeNotifications } from "./notification-priority";
 import styles from "./notifications.module.css";
 
 type Item = {
@@ -14,6 +15,7 @@ type Item = {
   href: string;
   occurred_at: string;
   read: boolean;
+  priority?: "action_required" | "normal";
 };
 type Feed = { items: Item[]; unread: number };
 const base = "/api/v1/notifications";
@@ -50,6 +52,7 @@ export default function NotificationsPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [quiet, setQuiet] = useState(false);
+  const [actionOnly, setActionOnly] = useState(false);
   const seen = useRef<Set<string> | null>(null);
   const prefsRef = useRef(prefs);
   useEffect(() => {
@@ -68,8 +71,13 @@ export default function NotificationsPage() {
       prefsRef.current.in_app_enabled &&
       !isQuietTime(prefsRef.current, new Date())
     ) {
-      for (const item of next.items.filter((item) => !item.read && !old.has(item.id)).slice(0, 3))
-        new Notification("Kosmora", { body: item.title, tag: item.id });
+      for (const item of prioritizeNotifications(
+        next.items.filter((item) => !item.read && !old.has(item.id))
+      ).slice(0, 3))
+        new Notification("Kosmora", {
+          body: item.source === "task" ? "Есть новое событие запланированной задачи" : item.title,
+          tag: item.id
+        });
     }
     seen.current = new Set(next.items.map((item) => item.id));
     setFeed(next);
@@ -167,7 +175,7 @@ export default function NotificationsPage() {
           <Link href="/">← Kosmora</Link>
           <small>АККАУНТ / СОБЫТИЯ</small>
           <h1>Уведомления</h1>
-          <p>Важные состояния задач Work и исследований в одном месте.</p>
+          <p>Важные состояния Work, исследований и запланированных задач в одном месте.</p>
         </div>
         <span className={styles.counter}>{feed.unread} непрочитано</span>
       </header>
@@ -185,6 +193,14 @@ export default function NotificationsPage() {
         <section className={styles.feed} aria-label="Лента событий">
           <div className={styles.sectionHead}>
             <h2>Лента</h2>
+            <label>
+              <input
+                type="checkbox"
+                checked={actionOnly}
+                onChange={(event) => setActionOnly(event.target.checked)}
+              />{" "}
+              Требуют внимания
+            </label>
             <button
               type="button"
               onClick={() =>
@@ -207,27 +223,30 @@ export default function NotificationsPage() {
             </p>
           ) : (
             <ol>
-              {feed.items.map((item) => (
-                <li key={item.id} className={item.read ? styles.read : styles.unread}>
-                  <button type="button" onClick={() => void open(item)}>
-                    <span className={styles.dot} aria-hidden="true" />
-                    <span className={styles.itemText}>
-                      <small>
-                        {item.source === "work"
-                          ? "WORK"
-                          : item.source === "task"
-                            ? "ЗАДАЧА"
-                            : "ИССЛЕДОВАНИЕ"}
-                      </small>
-                      <strong>{item.title}</strong>
-                      <time dateTime={item.occurred_at}>
-                        {new Date(item.occurred_at).toLocaleString("ru-RU")}
-                      </time>
-                    </span>
-                    <span aria-hidden="true">↗</span>
-                  </button>
-                </li>
-              ))}
+              {prioritizeNotifications(feed.items)
+                .filter((item) => !actionOnly || item.priority === "action_required")
+                .map((item) => (
+                  <li key={item.id} className={item.read ? styles.read : styles.unread}>
+                    <button type="button" onClick={() => void open(item)}>
+                      <span className={styles.dot} aria-hidden="true" />
+                      <span className={styles.itemText}>
+                        <small>
+                          {item.source === "work"
+                            ? "WORK"
+                            : item.source === "task"
+                              ? "ЗАДАЧА"
+                              : "ИССЛЕДОВАНИЕ"}
+                        </small>
+                        <strong>{item.title}</strong>
+                        {item.priority === "action_required" && <small>Требует внимания</small>}
+                        <time dateTime={item.occurred_at}>
+                          {new Date(item.occurred_at).toLocaleString("ru-RU")}
+                        </time>
+                      </span>
+                      <span aria-hidden="true">↗</span>
+                    </button>
+                  </li>
+                ))}
             </ol>
           )}
         </section>
