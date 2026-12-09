@@ -18,6 +18,7 @@ import { VideoStoryboard } from "./video-storyboard";
 import { ImageGallery } from "./image-gallery";
 import { ImageStudioBatchPanel } from "./image-studio-batch-panel";
 import { ImageStudioLibrary, type StudioProfile } from "./image-studio-library";
+import { ImageStudioWorkBrief } from "./image-studio-work-brief";
 import { ImageStudioPromptAssistant } from "./image-studio-prompt-assistant";
 import { ImageStudioMaskCanvas } from "./image-studio-mask-canvas";
 import { ImageStudioTransformPanel, type ExpandedDraft } from "./image-studio-transform-panel";
@@ -383,6 +384,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                 onChange={(event) => setPrompt(event.target.value)}
               />
             </label>
+            {!video && <ImageStudioWorkBrief onApply={setPrompt} />}
             {!video && studioProfile && <p role="status">Профиль: {studioProfile.name} · v{studioProfile.version}</p>}
             {!video && capabilities?.image_generation && <p>Модель: {capabilities.image_generation.model ?? "не подключена"} · {capabilities.image_generation.ready ? "доступна" : "недоступна"}</p>}
             {!video && (
