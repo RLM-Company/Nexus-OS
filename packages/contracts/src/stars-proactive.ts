@@ -112,7 +112,7 @@ export type StarsProactiveRule = {
   created_at: string;
   execution_enabled: false;
   automatic_run?: StarsAutomaticEvaluationReceipt | null;
-  automatic_block_reason?: "AUTHORITY_CHANGED" | "ADMISSION_FAILED" | "RUN_FAILED";
+  automatic_block_reason?: "AUTHORITY_CHANGED" | "ADMISSION_FAILED" | "RUN_FAILED" | "RESTART_REQUIRES_NEW_GRANT";
   action_history?: OrganizationInitiativeActionReceipt[];
   autonomous_cycle?: {
     phase: "awaiting_manager" | "reviewing" | "executing" | "completed" | "stopped";

@@ -124,7 +124,7 @@ export type OrganizationMeetingRound = {
   status: "running" | "completed" | "stopped";
   completed_turns: number;
   pending: OrganizationMeetingRoundReceipt | null;
-  reason?: "OWNER_STOPPED" | "AUTHORITY_CHANGED" | "EXECUTION_FAILED";
+  reason?: "OWNER_STOPPED" | "AUTHORITY_CHANGED" | "EXECUTION_FAILED" | "RESTART_REQUIRES_NEW_GRANT";
 };
 export type OrganizationMeetingTurnOrigin = {
   meeting_id: string;

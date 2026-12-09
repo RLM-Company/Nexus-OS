@@ -2227,6 +2227,12 @@ export class ManagerWorkStore {
     return row.content;
   }
 
+  /** Revoke interrupted automatic organization grants before queue admission.
+   * Existing immutable results and uncertain accounting remain untouched. */
+  recoverOrganizationAutomation(): { initiatives: number; rounds: number; cycles: number } {
+    return new StarsOrgStore(this.sqlite).recoverOrganizationAutomation();
+  }
+
   recover(): number {
     const candidates = this.sqlite
       .prepare(

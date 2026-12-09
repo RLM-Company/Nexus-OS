@@ -2118,6 +2118,7 @@ export class WorkDagCoordinator {
   }
   /** A restart never silently re-arms future billable stages. */
   recoverAutomation(): void {
+    this.works.recoverOrganizationAutomation();
     for (const graph of this.works.dag.active()) {
       if (graph.organization_stage && this.works.ownerWritable(graph.owner_id)) {
         const waiting = graph.nodes.filter((n) => n.organization_wait?.status === "waiting");
