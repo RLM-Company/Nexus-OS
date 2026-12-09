@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { applyLiveDelta, liveResponseLabel, markLiveTerminal } from "./chat-live-state";
+import {
+  applyLiveDelta,
+  liveResponseLabel,
+  markLiveTerminal,
+  parseLiveProgress
+} from "./chat-live-state";
 
 const pending = {
   id: "assistant",
@@ -36,4 +41,15 @@ it("never labels an interrupted response completed or invents progress", () => {
   expect(liveResponseLabel("failed", true)).toContain("ошибка");
   expect(liveResponseLabel("cancelled", false)).toBe("Генерация остановлена");
   expect(liveResponseLabel("completed", true)).toBeNull();
+});
+
+it("accepts only scoped, known progress events and never claims successful reading", () => {
+  const raw = JSON.stringify({
+    type: "run.progress",
+    data: { run_id: "run", sequence: 2, stage: "source_read_settled" }
+  });
+  expect(parseLiveProgress(raw, "run")?.label).toBe("Получен статус чтения источника");
+  expect(parseLiveProgress(raw, "foreign")).toBeNull();
+  expect(parseLiveProgress(raw.replace("source_read_settled", "success"), "run")).toBeNull();
+  expect(parseLiveProgress("{", "run")).toBeNull();
 });

@@ -51,3 +51,32 @@ export function liveResponseLabel(status: LiveResponseStatus, hasText: boolean):
     return hasText ? "Незавершённый ответ · остановлен" : "Генерация остановлена";
   return null;
 }
+
+export type LiveProgress = { runId: string; sequence: number; label: string };
+export function parseLiveProgress(raw: string, runId: string): LiveProgress | null {
+  try {
+    const event = JSON.parse(raw) as {
+      type?: unknown;
+      data?: { run_id?: unknown; sequence?: unknown; stage?: unknown };
+    } | null;
+    const data = event?.data;
+    if (
+      event?.type !== "run.progress" ||
+      !data ||
+      data.run_id !== runId ||
+      typeof data.sequence !== "number" ||
+      !Number.isSafeInteger(data.sequence) ||
+      data.sequence < 1
+    )
+      return null;
+    const label =
+      data.stage === "source_read_started"
+        ? "Начато чтение источника"
+        : data.stage === "source_read_settled"
+          ? "Получен статус чтения источника"
+          : null;
+    return label ? { runId, sequence: data.sequence, label } : null;
+  } catch {
+    return null;
+  }
+}

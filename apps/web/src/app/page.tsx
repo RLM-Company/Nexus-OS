@@ -70,7 +70,12 @@ import { ProjectContextPanel } from "./project-context-panel";
 import { ProjectContextPreview } from "./project-context-preview";
 import { ManagerWorkPanel } from "./manager-work-panel";
 import { ChatWorkProgress } from "./chat-work-progress";
-import { applyLiveDelta, markLiveTerminal } from "./chat-live-state";
+import {
+  applyLiveDelta,
+  markLiveTerminal,
+  parseLiveProgress,
+  type LiveProgress
+} from "./chat-live-state";
 import { ChatWorkHandoff } from "./chat-work-handoff";
 import { canStartSupplierWork, SupplierWorkHandoff } from "./supplier-work-handoff";
 import { purgeLegacySupplierHandoffs } from "./supplier-office-draft";
@@ -610,6 +615,7 @@ export default function Home() {
   const [runtime, setRuntime] = useState<ModelRuntimeStatus | null>(null);
   const [, setLastCompletedRoute] = useState<CompletedRoute | null>(null);
   const [runPhase, setRunPhase] = useState<RunPhase>("idle");
+  const [liveProgress, setLiveProgress] = useState<LiveProgress | null>(null);
   const [projectView, setProjectView] = useState<ProjectView>("chat");
   /** Новый чат, который ещё не создан, но должен родиться в папке проекта. */
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
@@ -1765,6 +1771,14 @@ export default function Home() {
         source.close();
         if (streamRef.current === source) streamRef.current = null;
       };
+      source.addEventListener("run.progress", (raw) => {
+        if (!isCurrent()) return;
+        const next = parseLiveProgress(String(raw.data), accepted.run_id);
+        if (next)
+          setLiveProgress((current) =>
+            current?.runId === next.runId && current.sequence >= next.sequence ? current : next
+          );
+      });
       const updateMessages = (
         updater: (messages: LocalChatMessage[]) => LocalChatMessage[]
       ): void => {
@@ -3590,6 +3604,9 @@ export default function Home() {
               <div>
                 <strong>Kosmora</strong>
                 <small>Переписка</small>
+                {liveProgress && liveProgress.runId === activeRunId && (
+                  <small>Последнее действие: {liveProgress.label}</small>
+                )}
               </div>
               <span className={`live-badge ${runPhase}`} role="status" aria-live="polite">
                 <i /> {CHAT_RUN_PHASE_LABEL[runPhase]}

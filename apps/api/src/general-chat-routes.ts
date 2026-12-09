@@ -1,5 +1,6 @@
 import { registerChatSkillRoutes } from "./chat-skill-routes.js";
 import { startChatStreamHeartbeat } from "./chat-stream-heartbeat.js";
+import { readRunProgress } from "./chat-run-progress.js";
 import { registerChatWorkspaceRoutes } from "./chat-workspace-routes.js";
 import {
   ContextTooLargeError,
@@ -192,6 +193,7 @@ const observePersistedRun = async (
   let observedMessageId: string | null = null;
   let sentLength = 0;
   let sequence = 0;
+  let progressSequence = 0;
 
   const observeMessage = (run: StoredGeneralChatRun, message: StoredGeneralChatMessage): void => {
     if (observedMessageId !== message.id) {
@@ -275,6 +277,13 @@ const observePersistedRun = async (
       break;
     }
     if (run.status === "running" && message) observeMessage(run, message);
+    if (run.status === "running") {
+      const progress = readRunProgress(store, ownerId, run.id);
+      if (progress && progress.data.sequence > progressSequence) {
+        sendEvent(reply, progress);
+        progressSequence = progress.data.sequence;
+      }
+    }
 
     await waitForObserverPoll(signal);
   }
@@ -943,6 +952,7 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
             }
           );
         let pendingEnglish = "";
+        let progressSequence = 0;
         for await (const event of streamWithServices(
           options.modelGateway,
           modelRequest,
@@ -951,7 +961,12 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
           (request) => {
             modelRequest = request;
             usageSnapshot = contextMemoryUsage(request, originalMemoryRequest);
-          }
+          },
+          (stage) =>
+            sendEvent(reply, {
+              type: "run.progress",
+              data: { run_id: run.id, sequence: ++progressSequence, stage }
+            })
         )) {
           if (event.type === "route.selected") {
             options.runtimeMetrics.routeSelected();
