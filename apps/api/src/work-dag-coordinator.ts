@@ -18,6 +18,7 @@ import {
   type OrganizationMeeting,
   type OrganizationMeetingTurnApply,
   type OrganizationMeetingRoundRequest,
+  type OrganizationMeetingResolutionApply,
   type OrganizationCommunicationGrant,
   type OrganizationQualityGrant,
   type OrganizationQualityRevision,
@@ -28,6 +29,10 @@ import {
 import {
   organizationAssignments,
   organizationMeetingTurnOrigin,
+  organizationMeetingResolutionOrigin,
+  concludeOrganizationMeetingWithResolution,
+  recordOrganizationMeetingResolution,
+  resolveOrganizationRecipients,
   applyOrganizationMeetingAgentTurn,
   canAutoEvaluateOrganizationInitiative,
   nextDispatchAt,
@@ -310,7 +315,7 @@ export class WorkDagCoordinator {
       throw new WorkDagConflict("ORGANIZATION_REPLY_WAIT_RESERVED");
     }
     const meetingTurn = plan.meeting_turn_origin;
-    if (meetingTurn && (meetingTurn.project_id !== project || nodeId !== "speak" ||
+    if (meetingTurn && (meetingTurn.project_id !== project || nodeId !== (meetingTurn.resolution ? "resolve" : "speak") ||
       meetingTurn.assignment_id !== position.id || meetingTurn.participant_id !== participant.id ||
       batch || management || delegatedBy || creation || quality || revision || plan.initiative_origin ||
       replySequence !== undefined || communication.inbox_sequences.length ||
@@ -491,7 +496,9 @@ export class WorkDagCoordinator {
           ...(managementGrant ? { delegation_candidates: candidates } : {}),
           ...(creationGrant ? { creation_candidates: creationCandidates } : {}),
           ...(initiative ? { initiative_context: initiative.context, occurrence_due_at: initiative.due_at } : {}),
-          ...(meetingTurn ? { meeting_context: JSON.parse(meetingTurn.context) as unknown } : {}),
+          ...(meetingTurn ? { meeting_context: JSON.parse(meetingTurn.context) as unknown,
+            ...(meetingTurn.resolution ? { resolution_candidates: meetingTurn.resolution.candidate_assignment_ids } : {})
+          } : {}),
           ...(delegatedBy ? { delegation_source: delegatedBy } : {}),
           ...(parallelBinding ? { verified_dependency_evidence: dependencyEvidence } : {}),
           ...(quality
@@ -605,7 +612,7 @@ export class WorkDagCoordinator {
     if (!work || !graph || !stage || !origin || work.project_id !== input.project_id ||
       work.status !== "completed" || work.stage !== "done" || work.review?.verdict !== "PASS" ||
       origin.meeting_id !== meeting.id || origin.meeting_version !== meeting.version ||
-      automatic !== Boolean(origin.automatic_round) ||
+      origin.resolution || automatic !== Boolean(origin.automatic_round) ||
       (automatic && (meeting.automatic_round?.status !== "running" ||
         meeting.automatic_round.pending?.work_id !== work.id ||
         !this.meetingRoundAuthorized(meeting.automatic_round.input, owner))) ||
@@ -621,7 +628,7 @@ export class WorkDagCoordinator {
     const report = this.works.validateOrganizationMeetingTurn(work, {
       files: [{ name: file.metadata.name, content: file.content }]
     });
-    if (!report) throw new WorkDagConflict("ORGANIZATION_MEETING_TURN_INVALID");
+    if (!report || report.action === "resolve") throw new WorkDagConflict("ORGANIZATION_MEETING_TURN_INVALID");
     return applyOrganizationMeetingAgentTurn(meeting, org, origin, report, {
       meeting_version: meeting.version, project_id: input.project_id,
       plan_id: stage.plan_id, graph_id: graph.id, work_id: work.id,
@@ -629,6 +636,80 @@ export class WorkDagCoordinator {
       artifact_sha256: file.metadata.sha256, accepted_by: automatic ? "system:meeting-round" : owner,
       accepted_at: new Date().toISOString(),
       ...(origin.automatic_round ? { automatic_round_id: origin.automatic_round.id } : {})
+    });
+  }
+
+  startOrganizationMeetingResolution(
+    project: string, owner: string, meeting: OrganizationMeeting, org: StarsOrganization,
+    orgStore: StarsOrgStore
+  ) {
+    this.works.assertWritable(owner);
+    if (this.manager.schedulingBlock(project, owner))
+      throw new WorkDagConflict("ORGANIZATION_MEETING_TURN_INVALID");
+    const origin = organizationMeetingResolutionOrigin(meeting, org, project);
+    const plan = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
+      client_request_id: "meeting-plan-" + createHash("sha256")
+        .update(JSON.stringify([meeting.id, meeting.version])).digest("hex"),
+      expected_version: org.version, title: meeting.input.title,
+      nodes: [{ id: "resolve", title: "Meeting resolution", goal: "Synthesize the supplied meeting discussion into a grounded recommendation and optional scoped tasks.",
+        assignment_id: origin.assignment_id, depends_on: [] }]
+    }, validateOrganizationTaskPlan, undefined, undefined, origin);
+    const graph = this.stageOrganizationPlan(project, owner, owner, plan, org);
+    const work = this.dispatchOrganizationNode(project, owner, owner, graph.id, graph.version, "resolve", plan, org);
+    return { plan_id: plan.id, graph_id: graph.id, work_id: work.id, status: work.status,
+      protocol_updated: false as const };
+  }
+
+  acceptOrganizationMeetingResolution(
+    owner: string, meeting: OrganizationMeeting, org: StarsOrganization,
+    input: OrganizationMeetingResolutionApply, orgStore: StarsOrgStore
+  ): OrganizationMeeting {
+    this.works.assertWritable(owner);
+    const work = this.works.get(input.work_id, owner);
+    const binding = work?.dag_binding;
+    const origin = binding?.organization_meeting_turn;
+    const graph = binding && this.works.dag.get(binding.graph_id, owner);
+    const stage = graph?.organization_stage;
+    if (!work || !graph || !stage || !origin?.resolution || origin.automatic_round ||
+      work.project_id !== input.project_id || work.status !== "completed" || work.stage !== "done" ||
+      work.review?.verdict !== "PASS" || origin.meeting_id !== meeting.id ||
+      origin.meeting_version !== meeting.version || stage.team_scope !== org.team_scope ||
+      stage.organization_version !== org.version || this.manager.schedulingBlock(input.project_id, owner) ||
+      !this.works.organizationWorkAllowed(work))
+      throw new WorkDagConflict("ORGANIZATION_MEETING_TURN_INVALID");
+    const artifacts = this.works.runtime.artifacts(input.project_id, owner, work.id).filter((a) => a.published);
+    if (artifacts.length !== 1 || artifacts[0]!.name !== "organization_meeting_turn.json")
+      throw new WorkDagConflict("ORGANIZATION_MEETING_TURN_INVALID");
+    const file = this.works.runtime.verifiedArtifact(input.project_id, owner, artifacts[0]!.id);
+    if (!file || file.metadata.work_id !== work.id || file.metadata.sha256 !== input.artifact_sha256)
+      throw new WorkDagConflict("ORGANIZATION_MEETING_TURN_INVALID");
+    const report = this.works.validateOrganizationMeetingTurn(work, { files: [{ name: file.metadata.name, content: file.content }] });
+    if (!report || report.action !== "resolve") throw new WorkDagConflict("ORGANIZATION_MEETING_TURN_INVALID");
+    const receipt = { meeting_version: meeting.version, project_id: input.project_id, plan_id: stage.plan_id,
+      graph_id: graph.id, work_id: work.id, assignment_id: origin.assignment_id, participant_id: origin.participant_id,
+      artifact_sha256: file.metadata.sha256, accepted_by: owner, accepted_at: new Date().toISOString() };
+    const { protocol, decision_id } = concludeOrganizationMeetingWithResolution(meeting, org, origin, report, receipt);
+    let taskPlan: { plan_id: string; graph_id: string } | null = null;
+    if (input.prepare_tasks && report.tasks.length) {
+      const child = orgStore.createOrganizationTaskPlan(org.team_scope, owner, owner, {
+        client_request_id: "manager-plan-" + createHash("sha256").update(work.id).digest("hex"),
+        expected_version: org.version, title: meeting.input.title,
+        nodes: report.tasks.map((t, i) => ({ id: "task-" + (i + 1), title: t.title,
+          goal: t.goal, assignment_id: t.assignment_id, depends_on: [], requires_critic: true }))
+      }, validateOrganizationTaskPlan, { plan_id: stage.plan_id, graph_id: graph.id, work_id: work.id, artifact_sha256: file.metadata.sha256 });
+      const staged = this.stageOrganizationPlan(input.project_id, owner, owner, child, org);
+      taskPlan = { plan_id: child.id, graph_id: staged.id };
+    }
+    const message = orgStore.recordOrganizationMessage(org.team_scope, owner, owner, {
+      client_request_id: "meeting-resolution-msg-" + createHash("sha256").update(meeting.id).digest("hex").slice(0, 56),
+      expected_version: org.version, target: { kind: "direct", assignment_id: origin.assignment_id },
+      text: "Owner-approved meeting resolution [" + meeting.id + " / " + decision_id + "]: " +
+        report.text + "\\nProtocol digest: " + protocol.digest + "\\nReviewed artifact: " + receipt.artifact_sha256 +
+        (taskPlan ? "\\nStaged task plan: " + taskPlan.plan_id + " (execution not authorized)" : "")
+    }, resolveOrganizationRecipients, true);
+    return recordOrganizationMeetingResolution(meeting, protocol, {
+      receipt, report, decision_id, message_sequence: message.sequence,
+      prepare_tasks: input.prepare_tasks, task_plan: taskPlan
     });
   }
 

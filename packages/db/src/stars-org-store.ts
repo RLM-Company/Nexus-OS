@@ -29,6 +29,7 @@ import type {
   OrganizationMeetingRoundRequest,
   OrganizationMeetingRoundStop,
   OrganizationMeetingRoundReceipt,
+  OrganizationMeetingResolutionApply,
   OrganizationMeetingPage
 } from "@cosmora/contracts";
 import type {
@@ -247,9 +248,11 @@ export class StarsOrgStore {
     resolve: (
       organization: StarsOrganization,
       input: OrganizationMessageInput
-    ) => OrganizationMessageRecipient[]
+    ) => OrganizationMessageRecipient[],
+    internalMeetingResolution = false
   ): OrganizationMessage {
-    return this.#organizationTransaction(ownerId, () => {
+    return automationTransaction(this.sqlite, () => {
+      this.#checkOrganizationFence(ownerId);
       const current = this.organization(teamScope, ownerId);
       if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
       const prior = this.sqlite
@@ -260,7 +263,8 @@ export class StarsOrgStore {
         { request_json: string; message_json: string; sequence: number } | undefined;
       // Build the request explicitly from schema-validated fields. The actor is
       // trusted session identity, never an address supplied by the requester.
-      if (input.client_request_id.startsWith("agent-msg-"))
+      if (input.client_request_id.startsWith("agent-msg-") ||
+        input.client_request_id.startsWith("meeting-resolution-msg-") !== internalMeetingResolution)
         throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
       const requestJson = JSON.stringify([
         actorId,
@@ -675,6 +679,33 @@ export class StarsOrgStore {
       if (meeting.protocol.status !== "open" || meeting.automatic_round?.status === "running")
         throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
       return action(meeting, org);
+    });
+  }
+
+  applyReviewedMeetingResolution(
+    scope: string, owner: string, id: string, input: OrganizationMeetingResolutionApply,
+    apply: (meeting: OrganizationMeeting, org: StarsOrganization) => OrganizationMeeting
+  ): OrganizationMeeting {
+    return this.#organizationTransaction(owner, () => {
+      const org = this.organization(scope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      const meeting = this.#organizationMeeting(scope, owner, id);
+      if (org.version !== input.expected_organization_version || meeting.organization_version !== org.version)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      if (meeting.resolution) {
+        const { receipt, prepare_tasks } = meeting.resolution;
+        if (receipt.work_id !== input.work_id || receipt.artifact_sha256 !== input.artifact_sha256 ||
+          receipt.project_id !== input.project_id || receipt.meeting_version !== input.expected_meeting_version ||
+          prepare_tasks !== input.prepare_tasks) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        return meeting;
+      }
+      if (meeting.version !== input.expected_meeting_version)
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      if (meeting.protocol.status !== "open" || meeting.automatic_round?.status === "running")
+        throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      const next = apply(meeting, org);
+      this.#saveMeeting(owner, meeting, next);
+      return next;
     });
   }
 

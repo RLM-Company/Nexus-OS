@@ -2496,6 +2496,97 @@ it.each(["two rounds", "stop", "policy revoke", "critic fail", "expiry"] as cons
   }
 );
 
+it.each(["accepted", "decision only", "foreign basis", "foreign assignment", "critic fail"] as const)(
+  "resolves a meeting only through an owner-confirmed grounded manager report: %s",
+  async (scenario) => {
+    let claimId = "";
+    const f = await fixture({
+      output: (request) => {
+        if (request.task_type === "manager_work_draft") return { files: [{
+          name: "organization_meeting_turn.json", content: JSON.stringify({
+            action: "resolve", text: "Choose the small release", basis: [scenario === "foreign basis" ? "unknown" : claimId],
+            tasks: [{ title: "Test release", goal: "Run the existing release tests", assignment_id: scenario === "foreign assignment" ? "a" : "b" }]
+          })
+        }] };
+        if (request.task_type === "manager_work_review" && scenario === "critic fail")
+          return { verdict: "FAIL", reason: "Unsupported recommendation" };
+        return undefined;
+      }
+    });
+    const orgStore = new StarsOrgStore(f.db.sqlite);
+    const org = orgStore.createOrganization(owner, owner, "resolution-meeting", {
+      name: "Resolution team", autonomy: "A3",
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A3" }],
+      participants: [{ id: "a", name: "Chief", kind: "agent", autonomy: "A3" },
+        { id: "b", name: "Analyst", kind: "agent", autonomy: "A2" }],
+      assignments: [{ id: "a", participant_id: "a", department_id: "d",
+        manager_assignment_id: null, role: "chief", title: "Chief", autonomy: "A3" },
+        { id: "b", participant_id: "b", department_id: "d", manager_assignment_id: "a",
+          role: "executor", title: "Analyst", autonomy: "A2" }]
+    });
+    const app = Fastify();
+    try {
+      registerStarsMissionRoutes({ app, store: new StarsMissionStore(f.db.sqlite), orgStore,
+        dag: f.dag, identityFor: () => ({ owner_id: owner, actor_id: owner, actor_kind: "owner",
+          assurance: "local", session_id: owner, authenticated_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 60000).toISOString() }) });
+      const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/meetings";
+      const post = (url: string, payload: object) => app.inject({ method: "POST", url, payload });
+      const created = await post(base, { client_request_id: "resolve", expected_version: org.version,
+        title: "Release", agenda: ["Discuss options"], assignment_ids: ["b"], report_to_assignment_id: "a" });
+      expect(created.statusCode).toBe(200);
+      const meeting = created.json<OrganizationMeeting>();
+      const url = base + "/" + meeting.id;
+      const policy = f.policy.getProfile(f.project.id)!;
+      f.policy.updateProfile({ projectId: f.project.id, baseLevel: "A3", overrides: [], expectedVersion: policy.version });
+      const versions = { project_id: f.project.id, expected_meeting_version: meeting.version,
+        expected_organization_version: org.version, confirm: true, acknowledge_cost: true };
+      expect((await post(url + "/resolution", versions)).statusCode).toBe(422);
+      const claim = await post(url + "/events", { client_request_id: "claim", expected_meeting_version: meeting.version,
+        expected_organization_version: org.version, action: "claim", kind: "hypothesis", text: "A small release reduces risk" });
+      expect(claim.statusCode).toBe(200);
+      const discussed = claim.json<OrganizationMeeting>();
+      claimId = discussed.protocol.claims[0]!.id;
+      versions.expected_meeting_version = discussed.version;
+      const admitted = await post(url + "/resolution", versions);
+      expect(admitted.statusCode).toBe(200);
+      const workId = admitted.json<{ work_id: string }>().work_id;
+      const accept = { project_id: f.project.id, expected_meeting_version: discussed.version,
+        expected_organization_version: org.version, confirm: true, work_id: workId,
+        artifact_sha256: "0".repeat(64), prepare_tasks: scenario !== "decision only" };
+      expect((await post(url + "/resolution/accept", accept)).statusCode).toBe(409);
+      await f.coordinator.execute(workId, owner);
+      expect(orgStore.organizationMeetings(org.team_scope, owner).items[0]?.protocol.status).toBe("open");
+      if (scenario !== "accepted" && scenario !== "decision only") {
+        expect(f.store.get(workId, owner)?.status).toBe("failed");
+        expect(orgStore.organizationMessages(org.team_scope, owner).items).toHaveLength(0);
+        return;
+      }
+      expect(f.store.get(workId, owner)?.status).toBe("completed");
+      const file = f.store.runtime.artifacts(f.project.id, owner, workId).find((a) => a.published)!;
+      expect((await post(url + "/resolution/accept", accept)).statusCode).toBe(409);
+      accept.artifact_sha256 = file.sha256;
+      const { prepare_tasks: _prepare, ...turnAccept } = accept;
+      void _prepare;
+      expect((await post(url + "/turns/accept", turnAccept)).statusCode).toBe(409);
+      const accepted = await post(url + "/resolution/accept", accept);
+      expect(accepted.statusCode).toBe(200);
+      const resolved = accepted.json<OrganizationMeeting>();
+      expect(resolved.protocol.status).toBe("concluded");
+      expect(resolved.protocol.decisions[0]?.basis).toBe(claimId);
+      expect(resolved.resolution?.receipt.assignment_id).toBe("a");
+      expect(resolved.report_status).toBe("recorded_for_manager");
+      expect(Boolean(resolved.resolution?.task_plan)).toBe(scenario === "accepted");
+      expect(orgStore.organizationMessages(org.team_scope, owner).items[0]?.recipients[0]?.assignment_id).toBe("a");
+      expect((await post(url + "/resolution/accept", accept)).json()).toEqual(resolved);
+      expect((await post(url + "/resolution/accept", { ...accept, prepare_tasks: !accept.prepare_tasks })).statusCode).toBe(409);
+      expect(orgStore.organizationMessages(org.team_scope, owner).items).toHaveLength(1);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(1);
+      expect(f.calls).toHaveLength(3);
+    } finally { await app.close(); }
+  }
+);
+
 it.each(["before admission", "during model execution"] as const)(
   "rejects a revoked Stars input %s while retaining completed files",
   async (timing) => {

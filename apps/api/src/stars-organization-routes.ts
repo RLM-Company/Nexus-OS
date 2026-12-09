@@ -21,12 +21,16 @@ import {
   OrganizationMeetingTurnApplySchema,
   OrganizationMeetingRoundRequestSchema,
   OrganizationMeetingRoundStopSchema,
+  OrganizationMeetingResolutionRequestSchema,
+  OrganizationMeetingResolutionApplySchema,
   type OrganizationMeetingInput,
   type OrganizationMeetingEvent,
   type OrganizationMeetingTurnRequest,
   type OrganizationMeetingTurnApply,
   type OrganizationMeetingRoundRequest,
-  type OrganizationMeetingRoundStop
+  type OrganizationMeetingRoundStop,
+  type OrganizationMeetingResolutionRequest,
+  type OrganizationMeetingResolutionApply
 } from "@cosmora/contracts";
 import { createOrganizationMeeting, applyOrganizationMeetingEvent, validateOrganizationMeetingRound } from "@cosmora/core";
 import {
@@ -1479,6 +1483,29 @@ export function registerStarsOrganizationRoutes(
     (request, reply) => ownerOnly(request, reply, (identity) =>
       store.stopOrganizationMeetingRound(request.params.teamScope, identity.owner_id,
         request.params.meetingId, request.body))
+  );
+
+  app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingResolutionRequest }>(
+    base + "/:teamScope/meetings/:meetingId/resolution",
+    { validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: meetingTurnParams, body: OrganizationMeetingResolutionRequestSchema } },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      const b = request.body;
+      return store.withOrganizationMeeting(request.params.teamScope, identity.owner_id, request.params.meetingId,
+        b.expected_meeting_version, b.expected_organization_version,
+        (meeting, org) => dag.startOrganizationMeetingResolution(b.project_id, identity.owner_id, meeting, org, store));
+    })
+  );
+  app.post<{ Params: { teamScope: string; meetingId: string }; Body: OrganizationMeetingResolutionApply }>(
+    base + "/:teamScope/meetings/:meetingId/resolution/accept",
+    { validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params: meetingTurnParams, body: OrganizationMeetingResolutionApplySchema } },
+    (request, reply) => ownerOnly(request, reply, (identity) => {
+      if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+      return store.applyReviewedMeetingResolution(request.params.teamScope, identity.owner_id, request.params.meetingId,
+        request.body, (meeting, org) => dag.acceptOrganizationMeetingResolution(identity.owner_id, meeting, org, request.body, store));
+    })
   );
 
   const memberParams = Type.Object({
