@@ -20,7 +20,7 @@ async function measure(concurrency) {
   const start = performance.now();
   const digests = [];
   let reads = 0;
-  for (let index = 0; index < candidates.length; ) {
+  for (let index = 0; index < candidates.length;) {
     const batch = planWarpBatch(
       candidates,
       index,

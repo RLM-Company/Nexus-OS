@@ -280,8 +280,7 @@ export class ResearchCoordinator {
               if (excluded.size) state.excluded_source_ids = [...excluded].sort();
               const known = new Set(state.candidates.map((candidate) => candidate.url));
               const fresh = deduplicateCandidates(result.items, profile.maxCandidates).filter(
-                ({ url }) =>
-                  !known.has(url) && !excluded.has(identities.get(url))
+                ({ url }) => !known.has(url) && !excluded.has(identities.get(url))
               );
               if (deep) {
                 state.candidates.push(
@@ -457,7 +456,8 @@ export class ResearchCoordinator {
                 (warp.planning_cache_hits ?? 0) + identities.hitCount - previousIdentityHits;
               warp.prepared_pages =
                 (warp.prepared_pages ?? 0) +
-                [...measured.outcomes.values()].filter((item) => item.status === "fulfilled").length;
+                [...measured.outcomes.values()].filter((item) => item.status === "fulfilled")
+                  .length;
               warp.throttled_batches = (warp.throttled_batches ?? 0) + Number(concurrency < 3);
               state.activity.warp = warp;
             });
