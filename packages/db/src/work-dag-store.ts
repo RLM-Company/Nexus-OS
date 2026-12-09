@@ -250,7 +250,8 @@ export class WorkDagStore {
         stored.project_id !== next.project_id ||
         next.execution ||
         (!changeOrganizationCoordination &&
-          JSON.stringify(stored.organization_coordination) !== JSON.stringify(next.organization_coordination)) ||
+          JSON.stringify(stored.organization_coordination) !==
+            JSON.stringify(next.organization_coordination)) ||
         (stored.organization_coordination?.work_ids &&
           JSON.stringify(stored.organization_coordination.work_ids) !==
             JSON.stringify(next.organization_coordination?.work_ids)) ||
@@ -285,8 +286,10 @@ export class WorkDagStore {
         })
       )
         throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
-      if (next.organization_coordination?.status === "armed" &&
-        (next.mode !== "active" || next.archived_at)) {
+      if (
+        next.organization_coordination?.status === "armed" &&
+        (next.mode !== "active" || next.archived_at)
+      ) {
         next.organization_coordination.status = next.mode === "cancelled" ? "cancelled" : "paused";
         next.organization_coordination.reason = "PLAN_INACTIVE";
       }
