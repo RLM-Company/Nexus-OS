@@ -86,7 +86,7 @@ export function registerPresentationPlanRoutes(options: {
         const next = manifests.save(owner, id, bound.saved.version, bound.deck.version, {
           ...manifest,
           plan,
-          slides: manifest.slides.map((slide, i) => ({ ...slide, direction: plan[i]!.direction, render_id: unchanged ? slide.render_id : null }))
+          slides: manifest.slides.map((slide, i) => ({ slide_id: slide.slide_id, direction: plan[i]!.direction, render_id: unchanged ? slide.render_id : null, ...(unchanged && slide.review ? { review: slide.review } : {}) }))
         });
         return { version: next.version, deck_version: next.deck_version, plan: next.manifest.plan };
       } catch (cause) {

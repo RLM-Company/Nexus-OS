@@ -210,7 +210,7 @@ export function registerPresentationReferenceAnalysisRoutes(options: {
         const revision = manifests.save(owner, id, version, saved.deck_version, {
           ...draft,
           reference_analysis: approved,
-          slides: saved.manifest.slides.map((slide) => ({ ...slide, render_id: null }))
+          slides: saved.manifest.slides.map((slide) => ({ slide_id: slide.slide_id, direction: slide.direction, render_id: null }))
         });
         return { version: revision.version, approved };
       } catch (cause) {

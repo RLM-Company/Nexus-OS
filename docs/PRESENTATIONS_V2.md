@@ -182,3 +182,16 @@ export fit/crop are subsequent work. The original source plan is not evidence th
 the model rendered its text correctly. Candidate receipts remain in the Media
 gallery; duplicate byte storage and orphan candidates after a failed save are
 bounded by existing quotas, with cleanup still pending.
+
+## P07 — visual review gate
+
+A consented, idempotent critic request attaches the exact verified candidate image
+and the generation requirements to the existing vision runtime. Strict JSON verdict
+requires text match, no issues and empty corrections for PASS; REVISE gives concrete
+issues and corrective directions. Approval checks the saved critic receipt, model
+provenance and current render binding, or requires an explicit manual review reason.
+Review provenance is stored with selected renders. Model PASS is not deterministic OCR
+or a guarantee of text fidelity. Images exceeding the existing 1 MB vision attachment
+limit require explicit manual review until trusted normalization is implemented.
+No automatic paid regeneration; user can start another candidate after updating
+the plan. UI for review and correction follows. No production acceptance yet.
