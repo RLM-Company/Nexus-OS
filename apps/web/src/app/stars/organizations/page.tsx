@@ -13,6 +13,7 @@ import { ManagementPanel } from "./management-panel";
 import { OrganizationMessages } from "./organization-messages";
 import { OrganizationTasks } from "./organization-tasks";
 import { OrganizationMeetings } from "./organization-meetings";
+import { OrganizationMembers } from "./organization-members";
 import { OrganizationEditor, type AssignmentView } from "./organization-editor";
 import { newId } from "./organization-layout";
 import styles from "./organization.module.css";
@@ -327,6 +328,7 @@ export default function OrganizationsPage() {
       <header className={styles.header}>
         <div>
           <Link href="/stars">← Stars</Link>
+          <Link href="/stars/organizations/members">Мои приглашения и должности</Link>
           <h1>Организации</h1>
           <p className={styles.muted}>
             Organization Canvas · проектирование структуры без запуска агентов
@@ -506,6 +508,15 @@ export default function OrganizationsPage() {
             }}
           />
           <OrganizationMeetings
+            key={record.team_scope + ":" + record.version}
+            organization={record}
+            disabled={busy || dirty || mustRefresh}
+            onAccessLost={() => {
+              clear();
+              setIssue("Доступ к организации недоступен. Данные в окне очищены.");
+            }}
+          />
+          <OrganizationMembers
             key={record.team_scope + ":" + record.version}
             organization={record}
             disabled={busy || dirty || mustRefresh}

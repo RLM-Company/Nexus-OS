@@ -40,7 +40,15 @@ export class ProjectAutomationPrivacy implements PrivacyAdapter {
       ])
     );
     return Promise.resolve({
-      records: { automation: records, ...stars },
+      records: {
+        automation: records,
+        ...stars,
+        stars_organization_members: this.sql
+          .prepare(
+            "SELECT * FROM stars_organization_members WHERE owner_id=? OR account_id=? ORDER BY id"
+          )
+          .all(owner, owner)
+      },
       originals: [],
       complete: true
     });
@@ -49,13 +57,18 @@ export class ProjectAutomationPrivacy implements PrivacyAdapter {
     return Promise.resolve(
       automationTransaction(this.sql, () => {
         this.fence(owner, "deleting", epoch);
+        const memberships = Number(
+          this.sql
+            .prepare("DELETE FROM stars_organization_members WHERE owner_id=? OR account_id=?")
+            .run(owner, owner).changes
+        );
         const count = (["kosmora_automation_records", ...starsTables] as const).reduce(
           (sum, table) =>
             sum +
             Number(this.sql.prepare(`DELETE FROM ${table} WHERE owner_id=?`).run(owner).changes),
           0
         );
-        return { deleted_records: count };
+        return { deleted_records: count + memberships };
       })
     );
   }
