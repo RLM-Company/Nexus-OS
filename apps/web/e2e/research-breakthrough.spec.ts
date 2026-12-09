@@ -79,8 +79,8 @@ test("compares dated Orion reports and traces an accepted Work field to its save
   }
   const route = (id: string) => "/research-workspace?run_id=" + id;
   await page.goto(route(before.id));
-  await expect(page.getByText("Вывод модели", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText("Противоречие", { exact: true }).first()).toBeVisible();
+  await expect(page.locator("li small").filter({ hasText: /^Вывод модели$/ }).first()).toBeVisible();
+  await expect(page.locator("li small").filter({ hasText: /^Противоречие$/ }).first()).toBeVisible();
 
   const save = async (name: string, id: string) => {
     let markdown = "";

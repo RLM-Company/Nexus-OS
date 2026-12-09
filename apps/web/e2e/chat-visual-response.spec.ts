@@ -6,7 +6,7 @@ test("renders visual replies in chat, recalculates locally and restores the save
   await page.goto("/");
   await page.getByLabel("Сообщение Kosmora").fill("Покажи тестовые визуальные блоки");
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
-  await expect(page.getByRole("status")).toHaveText(/Ответ получен/);
+  await expect(page.locator(".live-badge[role=status]")).toHaveText(/Ответ получен/);
   const reply = page.locator(".message.assistant");
   await expect(reply.getByRole("img", { name: "Тренд", exact: true })).toBeVisible();
   await reply.getByText("Данные графика", { exact: true }).click();
