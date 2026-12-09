@@ -51,7 +51,12 @@ import {
   StarsOrganizationValidationError,
   validateOrganizationRevision
 } from "@cosmora/core";
-import { StarsOrganizationStoreError, WorkDagConflict, type StarsOrgStore } from "@cosmora/db";
+import {
+  ManagerWorkConflict,
+  StarsOrganizationStoreError,
+  WorkDagConflict,
+  type StarsOrgStore
+} from "@cosmora/db";
 import type { WorkDagCoordinator } from "./work-dag-coordinator.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
@@ -112,8 +117,8 @@ export function registerStarsOrganizationRoutes(
     } catch (error) {
       if (error instanceof StarsOrganizationValidationError)
         return reply.code(422).send({ error: error.message });
-      if (error instanceof WorkDagConflict)
-        return reply.code(error.message === "PROJECT_NOT_FOUND" ? 404 : 409).send({
+      if (error instanceof WorkDagConflict || error instanceof ManagerWorkConflict)
+        return reply.code(["PROJECT_NOT_FOUND", "DAG_NOT_FOUND"].includes(error.message) ? 404 : 409).send({
           error: error.message
         });
       if (error instanceof StarsOrganizationStoreError) {
@@ -386,6 +391,67 @@ export function registerStarsOrganizationRoutes(
               status: "staged_not_executable",
               execution_enabled: false
             };
+          }
+        );
+      })
+  );
+  app.post<{
+    Params: { teamScope: string; planId: string };
+    Body: {
+      project_id: string;
+      graph_id: string;
+      expected_graph_version: number;
+      expected_plan_version: number;
+      expected_organization_version: number;
+      node_id: string;
+      acknowledge_cost: true;
+      confirm: true;
+    };
+  }>(
+    base + "/:teamScope/task-plans/:planId/dispatch",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: Type.Object(
+          {
+            project_id: Type.String({ minLength: 1, maxLength: 160 }),
+            graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+            expected_graph_version: Version,
+            expected_plan_version: Version,
+            expected_organization_version: Version,
+            node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+            acknowledge_cost: Type.Literal(true),
+            confirm: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        return store.withOrganizationTaskPlan(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.planId,
+          request.body.expected_organization_version,
+          request.body.expected_plan_version,
+          (plan, org) => {
+            const work = dag.dispatchOrganizationNode(
+              request.body.project_id,
+              identity.owner_id,
+              identity.actor_id,
+              request.body.graph_id,
+              request.body.expected_graph_version,
+              request.body.node_id,
+              plan,
+              org
+            );
+            return { work_id: work.id, status: work.status, graph_id: request.body.graph_id };
           }
         );
       })
