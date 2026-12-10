@@ -6,7 +6,8 @@ import { applyV2FieldEdit, readV2Editable } from "./game-project-v2-edits";
 import { importObjModel } from "./game-model-import";
 import { GameWorldEditor } from "./game-world-editor";
 import { SiteMediaPicker } from "../sites/site-media-picker";
-import { siteResourceFromBytes } from "../sites/site-resource-upload";
+import { gameAssetFromBytes } from "./game-asset-import";
+import { GameSceneLayout } from "./game-scene-layout";
 import { FormaWorkbench } from "../forma/forma-workbench";
 import styles from "./game-source.module.css";
 
@@ -113,6 +114,7 @@ export function V2ScenePanel({
       </label>
       {current && (
         <div>
+          <GameSceneLayout content={content} sceneId={current.id} disabled={disabled} onChange={onChange}/>
           <label>
             Сцена
             <select
@@ -305,7 +307,7 @@ export function V2ScenePanel({
       )}
       <div>
         <p>Связанные ресурсы проекта ({assets.length})</p>
-        <label>Загрузить ресурс<input type="file" accept=".png,.jpg,.jpeg,.webp,.txt,.md" disabled={disabled||importing} onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(!file)return;if(file.size>65536){setError("Лимит загрузки 64 КиБ");return;}const before=content;setImporting(true);void file.arrayBuffer().then(buffer=>{if(latest.current!==before)throw Error("Проект изменился");apply({field:"asset_add",value:siteResourceFromBytes(file.name,new Uint8Array(buffer))});}).catch(()=>setError("Ресурс отклонён")).finally(()=>setImporting(false));}}/></label>
+        <label>Загрузить ресурс<input type="file" accept=".png,.jpg,.jpeg,.webp,.txt,.md,.wav" disabled={disabled||importing} onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(!file)return;if(file.size>65536){setError("Лимит загрузки 64 КиБ");return;}const before=content;setImporting(true);void file.arrayBuffer().then(buffer=>{if(latest.current!==before)throw Error("Проект изменился");apply({field:"asset_add",value:gameAssetFromBytes(file.name,new Uint8Array(buffer))});}).catch(()=>setError("Ресурс отклонён")).finally(()=>setImporting(false));}}/></label>
         <SiteMediaPicker content={content} disabled={disabled||importing} onImport={resource=>apply({field:"asset_add",value:resource})}/>
         {assets.map((asset) => (
           <div key={asset.name} className={styles.assetRow}>
@@ -322,7 +324,7 @@ export function V2ScenePanel({
           </div>
         ))}
         <label>
-          Имя ресурса (png/jpg/webp/txt)
+          Имя ресурса (png/jpg/webp/txt/wav)
           <input
             value={assetName}
             disabled={disabled}
@@ -341,7 +343,7 @@ export function V2ScenePanel({
           type="button"
           disabled={disabled || !assetName || !assetData}
           onClick={() => {
-            const media_type = assetName.toLowerCase().endsWith(".txt")
+            const media_type = assetName.toLowerCase().endsWith(".wav") ? "audio/wav" : assetName.toLowerCase().endsWith(".txt")
               ? "text/plain"
               : assetName.toLowerCase().endsWith(".jpg")
                 ? "image/jpeg"

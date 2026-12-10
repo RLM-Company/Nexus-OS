@@ -30,6 +30,8 @@ export function gameProjectResources(doc: Document, project: GameProjectV2): HTM
         Uint8Array.from(atob(asset.data_base64), (part) => part.charCodeAt(0))
       );
       figure.append(text);
+    } else if (asset.media_type === "audio/wav") {
+      const note=doc.createElement("p");note.textContent="Локальный звук WAV; воспроизведение только в игровом runtime после включения звука.";figure.append(note);
     } else {
       const image = doc.createElement("img");
       image.src = `data:${asset.media_type};base64,${asset.data_base64}`;

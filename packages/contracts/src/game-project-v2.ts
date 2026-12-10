@@ -24,7 +24,8 @@ const asset = Type.Object(
       Type.Literal("image/png"),
       Type.Literal("image/jpeg"),
       Type.Literal("image/webp"),
-      Type.Literal("text/plain")
+      Type.Literal("text/plain"),
+      Type.Literal("audio/wav")
     ]),
     // Base64 only. No external URLs, no data fetched at runtime.
     data_base64: Type.String({
@@ -45,6 +46,8 @@ export const GameWorldSchema = Type.Object({
 }, {additionalProperties:false});
 export type GameWorld = Static<typeof GameWorldSchema>;
 
+export const GameEntity2DSchema=Type.Object({id:Type.String({pattern:"^[a-zA-Z0-9_-]{1,60}$"}),x:Type.Integer({minimum:0,maximum:799}),y:Type.Integer({minimum:0,maximum:499}),width:Type.Integer({minimum:4,maximum:800}),height:Type.Integer({minimum:4,maximum:500}),color:Type.String({pattern:"^#[a-fA-F0-9]{6}$"}),kind:Type.Union([Type.Literal("player"),Type.Literal("obstacle"),Type.Literal("goal"),Type.Literal("decor")])},{additionalProperties:false});
+export type GameEntity2D=Static<typeof GameEntity2DSchema>;
 export const GameProjectV2Schema = Type.Object(
   {
     format: Type.Literal(GAME_PROJECT_V2_FORMAT),
@@ -73,7 +76,8 @@ export const GameProjectV2Schema = Type.Object(
         {
           id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
           title: boundedString(120),
-          html: boundedString(16000)
+          html: boundedString(16000),
+          entities:Type.Optional(Type.Array(GameEntity2DSchema,{maxItems:64}))
         },
         { additionalProperties: false }
       ),
@@ -118,6 +122,7 @@ export function parseGameProjectV2(source: string): GameProjectV2 {
     new Set(project.scenes.map(({ id }) => id)).size !== project.scenes.length
   )
     throw Error("INVALID_GAME_PROJECT_V2");
+  for(const scene of project.scenes){const entities=scene.entities??[];if(new Set(entities.map(e=>e.id)).size!==entities.length||entities.some(e=>e.x+e.width>800||e.y+e.height>500))throw Error("INVALID_GAME_SCENE");}
   for (const a of project.assets) {
     if (a.name === "." || a.name === "..") throw Error("INVALID_GAME_PROJECT_V2");
     const data = a.data_base64;
@@ -161,7 +166,7 @@ export function validateGeneratedGameV2(files:readonly {name:string;content:stri
 }
 export function gameV2Instruction(runtime:"canvas2d_worker"|"web3d_sandbox"):string{
   return GAME_PROJECT_V2_INSTRUCTION+" Return exactly one file game.json containing that JSON, not separate files. All three source strings must be nonempty; combined UTF-8 <=128KiB. launch.runtime must be "+runtime+". launch.auto_start=false. "+
-  (runtime==="canvas2d_worker"?"Create actual custom playable game.js using game.ctx, game.keys, game.pointer, game.onUpdate(dt), game.onKey(key,down), game.onPointer(pointer). Canvas 800x500. No DOM/network/imports. Omit world. Optional game.getSprite(name) returns a decoded ImageBitmap or undefined; game.getScene(id) returns scene id/title or undefined.":"Create a data-only playable 3D maze: world={player:{x,z},goal:{x,z},speed:3,floor:'#26313c',obstacles:[{id,x,z,width,depth,height,color:'#65758c'}]}. Coordinates -9..9, dimensions .5..6, height .5..4, max32 obstacles, unique IDs, unobstructed player and goal, reachable goal, movement WASD/arrows. Fixed trusted renderer, game_js is a nonempty explanatory comment, not executed. model:null is supported. Do not claim arbitrary 3D code or physics.");
+  (runtime==="canvas2d_worker"?"Create actual custom playable game.js using game.ctx, game.keys, game.pointer, game.onUpdate(dt), game.onKey(key,down), game.onPointer(pointer). Canvas 800x500. No DOM/network/imports. Omit world. Optional game.getSprite(name) returns a decoded ImageBitmap or undefined; game.getScene(id) returns scene id/title/entities (rectangles x/y/width/height/color/kind) or undefined. game.playSound(name) requests a local WAV sound after user enables audio. Define game logic to consume entities; scene metadata alone is not a game.":"Create a data-only playable 3D maze: world={player:{x,z},goal:{x,z},speed:3,floor:'#26313c',obstacles:[{id,x,z,width,depth,height,color:'#65758c'}]}. Coordinates -9..9, dimensions .5..6, height .5..4, max32 obstacles, unique IDs, unobstructed player and goal, reachable goal, movement WASD/arrows. Fixed trusted renderer, game_js is a nonempty explanatory comment, not executed. model:null is supported. Do not claim arbitrary 3D code or physics.");
 }
 
 /** Conservative grid reachability diagnostic, not a proof of continuous path existence. */
