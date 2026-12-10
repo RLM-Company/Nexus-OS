@@ -1,4 +1,4 @@
-import { DocumentPageStore, DocumentSourceStore } from "@cosmora/db";
+import type { DocumentPageStore, DocumentSourceStore } from "@cosmora/db";
 import type { ExtractedPage } from "@cosmora/core";
 import { persistDocumentExtraction } from "./documents-v2-extraction.js";
 import { UnconfirmedReaderCleanup, type IsolatedDocumentReader } from "./documents-v2-worker.js";

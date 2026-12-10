@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { INGESTION_LIMITS, type ExtractedPage } from "@cosmora/core";
-import { DocumentPageStore, DocumentSourceStore, type DocumentSourceScope } from "@cosmora/db";
+import type { DocumentPageStore, DocumentSourceStore, DocumentSourceScope } from "@cosmora/db";
 import { persistDocumentExtraction } from "./documents-v2-extraction.js";
 
 const MAX_PDF_BYTES = 20_000_000;

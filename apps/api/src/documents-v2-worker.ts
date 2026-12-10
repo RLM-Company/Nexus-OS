@@ -1,8 +1,8 @@
-import {
+import type {
   DocumentJobStore,
   DocumentPageStore,
-  type DocumentJobClaim,
-  type DocumentSourceScope
+  DocumentJobClaim,
+  DocumentSourceScope
 } from "@cosmora/db";
 
 /** The caller must supply an isolated reader that honors cancellation and drains all child work. */
