@@ -73,13 +73,11 @@ test("Documents 2.0 creates, edits, reloads, exports and reviews evidence with a
   await editor
     .getByText("Document Intelligence · сравнение источников и ИИ-критик", { exact: true })
     .click();
-  const review = editor
-    .locator("details")
-    .filter({
-      has: editor.getByText("Document Intelligence · сравнение источников и ИИ-критик", {
-        exact: true
-      })
-    });
+  const review = editor.locator("details").filter({
+    has: editor.getByText("Document Intelligence · сравнение источников и ИИ-критик", {
+      exact: true
+    })
+  });
   await review.getByLabel("Режим", { exact: true }).selectOption("semantic");
   await review.getByRole("button", { name: "Добавить диапазон источника", exact: true }).click();
   await review.getByLabel("Источник", { exact: true }).selectOption(source);

@@ -46,7 +46,11 @@ it("exports full sheets with shared styles and optional safe formulas", async ()
     loaded = importXlsxSheet(archive, index, 1, 1);
   expect(index.sheets.map((s) => s.name)).toEqual(["Данные", "Итог"]);
   expect(loaded.table.rows[0]).toEqual(["6", "0.25"]);
-  expect(loaded.styles.find((cell) => cell.row === 0 && cell.column === 1)?.style).toMatchObject({background: "#ABCDEF", bold: true, numberFormat: "percent"});
+  expect(loaded.styles.find((cell) => cell.row === 0 && cell.column === 1)?.style).toMatchObject({
+    background: "#ABCDEF",
+    bold: true,
+    numberFormat: "percent"
+  });
   expect(loaded.numericColumns).toEqual([0, 1]);
   const values = unzipSync(
     new Uint8Array(await (await exportWorkbookXlsx(b, "values", signal)).arrayBuffer())
