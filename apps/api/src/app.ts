@@ -233,8 +233,8 @@ import { projectAccess } from "./project-access.js";
 import { registerAccountRoutes } from "./account-settings/routes.js";
 import { registerPrivacyRoutes } from "./account-settings/privacy/routes.js";
 import type { OwnerPrivacyCoordinator } from "./account-settings/privacy/coordinator.js";
-import {registerTableGenerationRoutes} from "./table-generation-routes.js";
-import type {TableGenerationService} from "./table-generation-service.js";
+import { registerTableGenerationRoutes } from "./table-generation-routes.js";
+import type { TableGenerationService } from "./table-generation-service.js";
 import { registerDocumentLibraryRoutes } from "./document-library-routes.js";
 import {
   registerDocumentsV2Routes,
@@ -313,7 +313,7 @@ export interface AppDependencies {
   ownerPrivacy?: OwnerPrivacyCoordinator;
   documentLibrary?: DocumentLibraryStore;
   documentsV2?: DocumentsV2RouteDependencies;
-  tableGeneration?:TableGenerationService;
+  tableGeneration?: TableGenerationService;
   documentAnswerService?: DocumentAnswerService;
   chatHistorySearchStore?: ChatHistorySearchStore;
   presentationStore?: PresentationStore;
@@ -1067,7 +1067,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     app.addHook("preClose", () => code.stop());
   }
   registerDocumentWorkspaceRoutes(app, identityFor);
-  if(dependencies.tableGeneration)registerTableGenerationRoutes(app,dependencies.tableGeneration,identityFor);
+  if (dependencies.tableGeneration)
+    registerTableGenerationRoutes(app, dependencies.tableGeneration, identityFor);
   if (dependencies.documentsV2)
     registerDocumentsV2Routes(
       app,

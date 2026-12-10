@@ -15,7 +15,7 @@ import {
   WORKBOOK_SHEETS,
   type DataWorkbook
 } from "@cosmora/contracts/data-workbook";
-import {TableGenerationPanel} from "./studio-data-generation-panel";
+import { TableGenerationPanel } from "./studio-data-generation-panel";
 import { WorkbookPanel } from "./studio-data-workbook-panel";
 import {
   formattedCell,
@@ -797,7 +797,29 @@ export function DataWorkbench({
             <p>Фильтруйте данные, сравнивайте значения и сохраняйте результаты.</p>
           </div>
         </header>
-        <TableGenerationPanel projectId={projectId} disabled={busy||exporting||serverBusy||!!cellEdit} onApply={next=>{if((table||xlsxSheets)&&!window.confirm("Открыть новую книгу? Несохранённые изменения текущей таблицы будут потеряны."))return;try{activateWorkbook(next);setSourceEpoch(epoch=>epoch+1);setXlsxSheets(null);setXlsxSheet(-1);setEditing(true);setNotice("Черновик ИИ открыт. Проверьте значения и сохраните книгу явно.");}catch(reason){setError(reason instanceof Error?reason.message:"Ошибка черновика.");}}}/>
+        <TableGenerationPanel
+          projectId={projectId}
+          disabled={busy || exporting || serverBusy || !!cellEdit}
+          onApply={(next) => {
+            if (
+              (table || xlsxSheets) &&
+              !window.confirm(
+                "Открыть новую книгу? Несохранённые изменения текущей таблицы будут потеряны."
+              )
+            )
+              return;
+            try {
+              activateWorkbook(next);
+              setSourceEpoch((epoch) => epoch + 1);
+              setXlsxSheets(null);
+              setXlsxSheet(-1);
+              setEditing(true);
+              setNotice("Черновик ИИ открыт. Проверьте значения и сохраните книгу явно.");
+            } catch (reason) {
+              setError(reason instanceof Error ? reason.message : "Ошибка черновика.");
+            }
+          }}
+        />
         <TableCreatePanel disabled={busy || exporting || serverBusy} onCreate={createTable} />
         {table && settings && (
           <WorkbookPanel
