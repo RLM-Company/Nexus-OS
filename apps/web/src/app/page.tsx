@@ -233,7 +233,7 @@ const SURFACE_TITLE: Record<WorkspaceSurface, string> = {
   video: "Видео",
   sound: "Sound",
   music: "Music",
-  "multi-agent": "Multi-Agent",
+  "multi-agent": "Stars",
   apps: "Интеграции",
   features: "Возможности",
   settings: "Настройки"
