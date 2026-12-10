@@ -1,3 +1,4 @@
+import { validateAdvancedChart, type AdvancedChart } from "./data-chart.js";
 import { validateStyleCells, type StyledCell } from "./data-cell-styles.js";
 import { FORMULA_LIMIT, validateFormulaCells, type FormulaCell } from "./data-formulas.js";
 
@@ -29,6 +30,7 @@ export type DataSettings = {
   chart: DataChart;
   formula_cells?: FormulaCell[];
   cell_styles?: StyledCell[];
+  advanced_chart?: AdvancedChart;
 };
 export type DataWorkspace = {
   schema: "kosmora.studio.data";
@@ -109,6 +111,7 @@ export function validateDataSettings(value: unknown, width: number): asserts val
   )
     throw Error("Некорректный список формул.");
   validateStyleCells(value.cell_styles, width);
+  validateAdvancedChart(value.advanced_chart, width);
   const sort = value.sort;
   if (
     sort !== null &&

@@ -16,8 +16,15 @@ import {
   type DataWorkbook
 } from "@cosmora/contracts/data-workbook";
 import { WorkbookPanel } from "./studio-data-workbook-panel";
-import { formattedCell, styleMap, styleKey, type CellStyle } from "@cosmora/contracts/data-cell-styles";
+import {
+  formattedCell,
+  styleMap,
+  styleKey,
+  type CellStyle
+} from "@cosmora/contracts/data-cell-styles";
 import { TableFormatPanel, cellCss } from "./studio-data-format-panel";
+import { AdvancedChartPanel } from "./studio-data-advanced-chart-panel";
+import type { AdvancedChartResult } from "./studio-data-advanced-chart";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import type { CsvTable } from "./studio-csv";
 import type { DataCellEdit } from "./studio-data-edit";
@@ -68,7 +75,13 @@ type Response =
       book?: DataWorkbook;
     }
   | { id: number; kind: "xlsx-index"; sheets: XlsxSheet[] }
-  | { id: number; kind: "result"; result: DataResult; formulas: FormulaValue[] }
+  | {
+      id: number;
+      kind: "result";
+      result: DataResult;
+      formulas: FormulaValue[];
+      advanced: AdvancedChartResult | null;
+    }
   | { id: number; kind: "restored" }
   | { id: number; kind: "progress"; message: string }
   | { id: number; kind: "error"; message: string };
@@ -155,6 +168,7 @@ export function DataWorkbench({
   const currentBook =
     book && table && settings ? replaceWorkbookSheet(book, table, settings) : null;
   const [result, setResult] = useState<DataResult | null>(null);
+  const [advanced, setAdvanced] = useState<AdvancedChartResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState("");
@@ -168,7 +182,10 @@ export function DataWorkbench({
   const [cellEdit, setCellEdit] = useState<DataCellEdit | null>(null);
   const [formulaEnabled, setFormulaEnabled] = useState(false);
   const [formulaValues, setFormulaValues] = useState<FormulaValue[]>([]);
-  const cellStyles = useMemo(() => (settings ? styleMap(settings) : new Map<string, CellStyle>()), [settings]);
+  const cellStyles = useMemo(
+    () => (settings ? styleMap(settings) : new Map<string, CellStyle>()),
+    [settings]
+  );
   const calculated = useMemo(
     () =>
       table
@@ -250,6 +267,7 @@ export function DataWorkbench({
         setPage(0);
       } else if (response.kind === "result" && response.id === queryId.current) {
         setFormulaValues(response.formulas);
+        setAdvanced(response.advanced);
         setResult(response.result);
         setBusy(false);
         setProgress("");
@@ -1167,90 +1185,108 @@ export function DataWorkbench({
             </div>
             <div className={styles.box}>
               <h3>Диаграмма</h3>
-              <div className={styles.controls}>
-                <label>
-                  Вид{" "}
-                  <select
-                    value={settings.chart.kind}
-                    onChange={(e) =>
-                      update((s) => ({
-                        ...s,
-                        chart: { ...s.chart, kind: e.target.value as DataChart["kind"] }
-                      }))
-                    }
-                  >
-                    <option value="bar">Столбчатая</option>
-                    <option value="line">Линейная</option>
-                    <option value="scatter">Точечная (scatter)</option>
-                  </select>
-                </label>
-                {(["x", "y"] as const).map((axis) => (
-                  <label key={axis}>
-                    Ось {axis.toUpperCase()}{" "}
-                    <select
-                      value={
-                        settings.columns.includes(settings.chart[axis]) &&
-                        numericColumns.includes(settings.chart[axis])
-                          ? settings.chart[axis]
-                          : ""
-                      }
-                      onChange={(e) => {
-                        if (e.target.value !== "")
+              <AdvancedChartPanel
+                settings={settings}
+                headers={columns}
+                result={result ? advanced : null}
+                disabled={busy || exporting || serverBusy}
+                onChange={(chart) =>
+                  update((s) => {
+                    const { advanced_chart: previous, ...rest } = s;
+                    void previous;
+                    return chart ? { ...rest, advanced_chart: chart } : rest;
+                  })
+                }
+              />
+              {!settings.advanced_chart && (
+                <>
+                  <div className={styles.controls}>
+                    <label>
+                      Вид{" "}
+                      <select
+                        value={settings.chart.kind}
+                        onChange={(e) =>
                           update((s) => ({
                             ...s,
-                            chart: { ...s.chart, [axis]: Number(e.target.value) }
-                          }));
-                      }}
-                    >
-                      <option value="">Выберите числовую колонку</option>
-                      {settings.columns
-                        .filter((col) => numericColumns.includes(col))
-                        .map((i) => (
-                          <option key={i} value={i}>
-                            {i + 1}. {columns[i]}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                ))}
-              </div>
-              {!chartReady ? (
-                <p role="status">
-                  Выберите две числовые колонки среди отмеченных и укажите оси X и Y.
-                </p>
-              ) : (
-                chartText && (
-                  <>
-                    <div
-                      className={styles.chart}
-                      role="img"
-                      aria-label={`${settings.chart.kind}: ${columns[settings.chart.x]} по X, ${columns[settings.chart.y]} по Y`}
-                      dangerouslySetInnerHTML={{
-                        __html: chartText.replace(/^<\?xml[^>]*>\s*/u, "")
-                      }}
-                    />
-                    <p>
-                      Числовых пар: {result?.plot.valid}; пропусков: {result?.plot.missing}; ошибок:{" "}
-                      {result?.plot.invalid}; точек на графике: {result?.plot.points.length}
-                      {result?.plot.sampled
-                        ? " (визуальная выборка, полный экспорт не ограничен)"
-                        : ""}
-                      . Линия упорядочена по X.
+                            chart: { ...s.chart, kind: e.target.value as DataChart["kind"] }
+                          }))
+                        }
+                      >
+                        <option value="bar">Столбчатая</option>
+                        <option value="line">Линейная</option>
+                        <option value="scatter">Точечная (scatter)</option>
+                      </select>
+                    </label>
+                    {(["x", "y"] as const).map((axis) => (
+                      <label key={axis}>
+                        Ось {axis.toUpperCase()}{" "}
+                        <select
+                          value={
+                            settings.columns.includes(settings.chart[axis]) &&
+                            numericColumns.includes(settings.chart[axis])
+                              ? settings.chart[axis]
+                              : ""
+                          }
+                          onChange={(e) => {
+                            if (e.target.value !== "")
+                              update((s) => ({
+                                ...s,
+                                chart: { ...s.chart, [axis]: Number(e.target.value) }
+                              }));
+                          }}
+                        >
+                          <option value="">Выберите числовую колонку</option>
+                          {settings.columns
+                            .filter((col) => numericColumns.includes(col))
+                            .map((i) => (
+                              <option key={i} value={i}>
+                                {i + 1}. {columns[i]}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                  {!chartReady ? (
+                    <p role="status">
+                      Выберите две числовые колонки среди отмеченных и укажите оси X и Y.
                     </p>
-                    <button
-                      type="button"
-                      disabled={busy || exporting}
-                      onClick={() =>
-                        download(
-                          new Blob([chartText], { type: "image/svg+xml" }),
-                          `${cleanFilename(name)}-chart.svg`
-                        )
-                      }
-                    >
-                      Скачать SVG
-                    </button>
-                  </>
-                )
+                  ) : (
+                    chartText && (
+                      <>
+                        <div
+                          className={styles.chart}
+                          role="img"
+                          aria-label={`${settings.chart.kind}: ${columns[settings.chart.x]} по X, ${columns[settings.chart.y]} по Y`}
+                          dangerouslySetInnerHTML={{
+                            __html: chartText.replace(/^<\?xml[^>]*>\s*/u, "")
+                          }}
+                        />
+                        <p>
+                          Числовых пар: {result?.plot.valid}; пропусков: {result?.plot.missing};
+                          ошибок: {result?.plot.invalid}; точек на графике:{" "}
+                          {result?.plot.points.length}
+                          {result?.plot.sampled
+                            ? " (визуальная выборка, полный экспорт не ограничен)"
+                            : ""}
+                          . Линия упорядочена по X.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={busy || exporting}
+                          onClick={() =>
+                            download(
+                              new Blob([chartText], { type: "image/svg+xml" }),
+                              `${cleanFilename(name)}-chart.svg`
+                            )
+                          }
+                        >
+                          Скачать SVG
+                        </button>
+                      </>
+                    )
+                  )}
+                </>
               )}
             </div>
             <div className={styles.box}>

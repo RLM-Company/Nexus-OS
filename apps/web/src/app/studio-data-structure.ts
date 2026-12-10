@@ -18,6 +18,7 @@ import {
   type CellStyle,
   type StyleRange
 } from "@cosmora/contracts/data-cell-styles";
+import { remapAdvancedChart } from "@cosmora/contracts/data-chart";
 import { initialDataSettings } from "./studio-data-core";
 import { applyDataCellEdit, type DataCellEdit, DATA_EDIT_HISTORY_LIMIT } from "./studio-data-edit";
 
@@ -102,8 +103,10 @@ function remapSettings(settings: DataSettings, index: number, insert: boolean): 
   if (!columns.length) columns.push(Math.min(index, width - 1));
   columns.sort((a, b) => a - b);
   const sortColumn = settings.sort === null ? null : map(settings.sort.column);
+  const advancedChart = remapAdvancedChart(settings.advanced_chart, index, insert, width);
   return {
     ...settings,
+    ...(advancedChart ? { advanced_chart: advancedChart } : {}),
     types,
     columns,
     filters: settings.filters.flatMap((filter) => {

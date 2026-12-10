@@ -143,6 +143,11 @@
       "development": "./src/data-cell-styles.ts",
       "types": "./src/data-cell-styles.ts",
       "default": "./dist/data-cell-styles.js"
+    },
+    "./data-chart": {
+      "development": "./src/data-chart.ts",
+      "types": "./src/data-chart.ts",
+      "default": "./dist/data-chart.js"
     }
   },
   "files": [
