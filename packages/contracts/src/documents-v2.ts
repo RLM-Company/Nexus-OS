@@ -39,26 +39,37 @@ export const DocumentsV2AnchorSchema = Type.Object(
 export type DocumentsV2Anchor = Static<typeof DocumentsV2AnchorSchema>;
 
 const base = { id, style_id: Type.Optional(id) };
-export const DocumentInlineStyleSchema = Type.Object({
-  bold: Type.Optional(Type.Boolean()),
-  italic: Type.Optional(Type.Boolean()),
-  underline: Type.Optional(Type.Boolean()),
-  color: Type.Optional(Type.String({ pattern: "^#[0-9a-fA-F]{6}$" })),
-  font_family: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
-  font_pt: Type.Optional(Type.Number({ minimum: 4, maximum: 144 }))
-}, { additionalProperties: false });
+export const DocumentInlineStyleSchema = Type.Object(
+  {
+    bold: Type.Optional(Type.Boolean()),
+    italic: Type.Optional(Type.Boolean()),
+    underline: Type.Optional(Type.Boolean()),
+    color: Type.Optional(Type.String({ pattern: "^#[0-9a-fA-F]{6}$" })),
+    font_family: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+    font_pt: Type.Optional(Type.Number({ minimum: 4, maximum: 144 }))
+  },
+  { additionalProperties: false }
+);
 export type DocumentInlineStyle = Static<typeof DocumentInlineStyleSchema>;
-export const DocumentTextSpanSchema = Type.Object({
-  start_utf16: offset, end_utf16: offset, style: DocumentInlineStyleSchema
-}, { additionalProperties: false });
+export const DocumentTextSpanSchema = Type.Object(
+  {
+    start_utf16: offset,
+    end_utf16: offset,
+    style: DocumentInlineStyleSchema
+  },
+  { additionalProperties: false }
+);
 export type DocumentTextSpan = Static<typeof DocumentTextSpanSchema>;
 const spans = Type.Optional(Type.Array(DocumentTextSpanSchema, { maxItems: 1000 }));
-const list_kind = Type.Optional(Type.Union([Type.Literal("bullet"),Type.Literal("number")]));
+const list_kind = Type.Optional(Type.Union([Type.Literal("bullet"), Type.Literal("number")]));
 const cell = Type.Array(text, { minItems: 1, maxItems: 100 });
 const headingLevel = Type.Integer({ minimum: 1, maximum: 6 });
 const tableRows = Type.Array(cell, { minItems: 1, maxItems: 1000 });
 export const DocumentsV2BlockSchema = Type.Union([
-  Type.Object({ ...base, kind: Type.Literal("paragraph"), text, spans, list_kind }, { additionalProperties: false }),
+  Type.Object(
+    { ...base, kind: Type.Literal("paragraph"), text, spans, list_kind },
+    { additionalProperties: false }
+  ),
   Type.Object(
     { ...base, kind: Type.Literal("heading"), level: headingLevel, text, spans },
     { additionalProperties: false }
@@ -68,11 +79,17 @@ export const DocumentsV2BlockSchema = Type.Union([
     { additionalProperties: false }
   ),
   Type.Object(
-    { ...base, kind: Type.Literal("image"), asset_id: id, alt: text,
+    {
+      ...base,
+      kind: Type.Literal("image"),
+      asset_id: id,
+      alt: text,
       caption: Type.Optional(Type.String({ maxLength: 1000 })),
       width_percent: Type.Optional(Type.Number({ minimum: 10, maximum: 100 })),
-      placement: Type.Optional(Type.Union([Type.Literal("left"),Type.Literal("center"),Type.Literal("right")])),
-      wrap: Type.Optional(Type.Union([Type.Literal("block"),Type.Literal("around")]))
+      placement: Type.Optional(
+        Type.Union([Type.Literal("left"), Type.Literal("center"), Type.Literal("right")])
+      ),
+      wrap: Type.Optional(Type.Union([Type.Literal("block"), Type.Literal("around")]))
     },
     { additionalProperties: false }
   ),
@@ -102,11 +119,16 @@ export const DocumentsV2Schema = Type.Object(
       { additionalProperties: false }
     ),
     default_style: style,
-    page_chrome: Type.Optional(Type.Object({
-      header: Type.String({ maxLength: 120 }),
-      footer: Type.String({ maxLength: 120 }),
-      page_numbers: Type.Boolean()
-    }, { additionalProperties: false })),
+    page_chrome: Type.Optional(
+      Type.Object(
+        {
+          header: Type.String({ maxLength: 120 }),
+          footer: Type.String({ maxLength: 120 }),
+          page_numbers: Type.Boolean()
+        },
+        { additionalProperties: false }
+      )
+    ),
     formatting_locked: Type.Boolean(),
     styles: Type.Array(Type.Object({ id, value: style }, { additionalProperties: false }), {
       maxItems: 1000

@@ -2,7 +2,11 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { DocumentsV2Schema, type DocumentsV2, type IdentityContext } from "@cosmora/contracts";
 import { prepareManualDocumentEdit } from "@cosmora/core";
-import { DocumentsV2StorageError, type DocumentsV2Store, type DocumentImageStore } from "@cosmora/db";
+import {
+  DocumentsV2StorageError,
+  type DocumentsV2Store,
+  type DocumentImageStore
+} from "@cosmora/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
 type Params = { projectId: string; documentId: string };
@@ -41,41 +45,71 @@ export function registerDocumentEditorRoutes(
     project_id: req.params.projectId,
     owner_id: identityFor(req).owner_id
   });
-  const validate = (owner: ReturnType<typeof scope>, current: DocumentsV2, candidate: DocumentsV2) => {
+  const validate = (
+    owner: ReturnType<typeof scope>,
+    current: DocumentsV2,
+    candidate: DocumentsV2
+  ) => {
     const verified = new Set<string>();
     return prepareManualDocumentEdit(current, candidate, (assetId) => {
       if (!images) return false;
-      if (!verified.has(assetId)) { images.get(owner,current.id,assetId); verified.add(assetId); }
+      if (!verified.has(assetId)) {
+        images.get(owner, current.id, assetId);
+        verified.add(assetId);
+      }
       return true;
     });
   };
   const draftToken = Type.String({ pattern: "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$" });
-  app.get<{Params: Params}>(base + "/draft", {schema:{params:Type.Object(params)}}, (req,reply) => {
-    reply.header("Cache-Control","private, no-store");
-    try { return {draft:documents.readDraft(scope(req),req.params.documentId)}; }
-    catch (cause) { return error(reply,cause); }
-  });
-  const recoveryInput=Type.Object({document:DocumentsV2Schema,expected_token:Type.Union([Type.Null(),draftToken])},{additionalProperties:false});
-  app.put<{Params: Params; Body:unknown}>(
+  app.get<{ Params: Params }>(
     base + "/draft",
-    {bodyLimit:20_001_024,schema:{params:Type.Object(params)}},
-    (req,reply) => {
-      reply.header("Cache-Control","private, no-store");
+    { schema: { params: Type.Object(params) } },
+    (req, reply) => {
+      reply.header("Cache-Control", "private, no-store");
       try {
-        if (!Value.Check(recoveryInput,req.body)) throw new DocumentsV2StorageError("INVALID_DOCUMENT");
-        const owner=scope(req), current=documents.get(owner,req.params.documentId);
-        validate(owner,current,req.body.document);
-        return documents.writeDraft(owner,current.id,req.body.document,req.body.expected_token);
-      } catch(cause) { return error(reply,cause); }
+        return { draft: documents.readDraft(scope(req), req.params.documentId) };
+      } catch (cause) {
+        return error(reply, cause);
+      }
     }
   );
-  app.delete<{Params: Params; Querystring:{token:string}}>(
+  const recoveryInput = Type.Object(
+    { document: DocumentsV2Schema, expected_token: Type.Union([Type.Null(), draftToken]) },
+    { additionalProperties: false }
+  );
+  app.put<{ Params: Params; Body: unknown }>(
     base + "/draft",
-    {schema:{params:Type.Object(params),querystring:Type.Object({token:draftToken},{additionalProperties:false})}},
-    (req,reply) => {
-      reply.header("Cache-Control","private, no-store");
-      try { documents.discardDraft(scope(req),req.params.documentId,req.query.token); return {discarded:true}; }
-      catch(cause) { return error(reply,cause); }
+    { bodyLimit: 20_001_024, schema: { params: Type.Object(params) } },
+    (req, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      try {
+        if (!Value.Check(recoveryInput, req.body))
+          throw new DocumentsV2StorageError("INVALID_DOCUMENT");
+        const owner = scope(req),
+          current = documents.get(owner, req.params.documentId);
+        validate(owner, current, req.body.document);
+        return documents.writeDraft(owner, current.id, req.body.document, req.body.expected_token);
+      } catch (cause) {
+        return error(reply, cause);
+      }
+    }
+  );
+  app.delete<{ Params: Params; Querystring: { token: string } }>(
+    base + "/draft",
+    {
+      schema: {
+        params: Type.Object(params),
+        querystring: Type.Object({ token: draftToken }, { additionalProperties: false })
+      }
+    },
+    (req, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      try {
+        documents.discardDraft(scope(req), req.params.documentId, req.query.token);
+        return { discarded: true };
+      } catch (cause) {
+        return error(reply, cause);
+      }
     }
   );
   app.put<{ Params: Params; Body: unknown }>(
@@ -89,10 +123,15 @@ export function registerDocumentEditorRoutes(
       try {
         const owner = scope(req);
         const current = documents.get(owner, req.params.documentId);
-        if (!Value.Check(DocumentsV2Schema,req.body)) throw new DocumentsV2StorageError("INVALID_DOCUMENT");
-        const draft = validate(owner,current,req.body);
+        if (!Value.Check(DocumentsV2Schema, req.body))
+          throw new DocumentsV2StorageError("INVALID_DOCUMENT");
+        const draft = validate(owner, current, req.body);
         const token = req.headers["x-kosmora-draft-token"];
-        if (token !== undefined && (typeof token !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(token)))
+        if (
+          token !== undefined &&
+          (typeof token !== "string" ||
+            !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(token))
+        )
           throw new DocumentsV2StorageError("INVALID_DOCUMENT");
         return documents.save(owner, current.id, current.revision, draft, token);
       } catch (cause) {

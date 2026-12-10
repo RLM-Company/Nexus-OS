@@ -53,27 +53,38 @@ export function paginateMeasured(
         append(full, fullHeight);
         break;
       }
-      let low = start + 1, high = unit.length, best = start, bestHeight = 0;
+      let low = start + 1,
+        high = unit.length,
+        best = start,
+        bestHeight = 0;
       while (low <= high) {
         const mid = Math.floor((low + high) / 2);
         let end = mid;
         while (end > start && unit.boundary && !unit.boundary(end)) end--;
-        if (end === start) { low = mid + 1; continue; }
-        const measured = height({key: unit.key,start,end});
+        if (end === start) {
+          low = mid + 1;
+          continue;
+        }
+        const measured = height({ key: unit.key, start, end });
         if (measured <= room + 0.1) {
-          best = end; bestHeight = measured; low = mid + 1;
+          best = end;
+          bestHeight = measured;
+          low = mid + 1;
         } else high = mid - 1;
       }
       if (best === start) {
-        if (current().fragments.length) { next(); continue; }
+        if (current().fragments.length) {
+          next();
+          continue;
+        }
         // Never silently lose a too-large row or Unicode character.
         let end = start + 1;
         while (end < unit.length && unit.boundary && !unit.boundary(end)) end++;
-        const fragment = {key: unit.key,start,end};
-        append(fragment,height(fragment));
+        const fragment = { key: unit.key, start, end };
+        append(fragment, height(fragment));
         start = end;
       } else {
-        append({key:unit.key,start,end:best},bestHeight);
+        append({ key: unit.key, start, end: best }, bestHeight);
         start = best;
       }
       if (start < unit.length) next();

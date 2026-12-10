@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/documents-v2-d07-export'
+    if: github.head_ref == 'feat/documents-v2-d08-evidence'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

@@ -8,7 +8,9 @@ import {
   generationTargets,
   parseDocumentGenerationPlan,
   parseDocumentSectionProposal,
-  buildDocumentSelectionPrompt,parseDocumentSelectionProposal,applyDocumentSelectionProposal
+  buildDocumentSelectionPrompt,
+  parseDocumentSelectionProposal,
+  applyDocumentSelectionProposal
 } from "../src/documents-v2-generation.js";
 
 const document: DocumentsV2 = {
@@ -92,14 +94,33 @@ describe("Documents V2 generation boundary", () => {
   });
 });
 
-it("edits exactly a selected range and rejects stale or invalid proposals",()=>{
-  const doc={...document,blocks:document.blocks.map(block=>block.id===blockId&&block.kind==="paragraph"?{...block,text:"До 😀 текста после"}:block)};
-  const selection={block_id:blockId,start_utf16:3,end_utf16:5};
-  expect(JSON.parse(buildDocumentSelectionPrompt(doc,selection,"Замени").input)).toMatchObject({original:"😀"});
-  const proposal=parseDocumentSelectionProposal(doc,selection,{replacement:"новое"});
-  expect(applyDocumentSelectionProposal(doc,proposal).blocks.find(block=>block.id===blockId)).toMatchObject({text:"До новое текста после"});
-  expect(()=>buildDocumentSelectionPrompt(doc,{...selection,start_utf16:4},"Замени")).toThrow("DOCUMENT_GENERATION_INVALID_SELECTION");
-  expect(()=>applyDocumentSelectionProposal({...doc,revision:2},proposal)).toThrow("DOCUMENT_GENERATION_STALE");
-  expect(()=>applyDocumentSelectionProposal(doc,{...proposal,original:"other"})).toThrow("DOCUMENT_GENERATION_STALE");
-  expect(()=>parseDocumentSelectionProposal(doc,selection,{replacement:"x",tool:"execute"})).toThrow();
+it("edits exactly a selected range and rejects stale or invalid proposals", () => {
+  const doc = {
+    ...document,
+    blocks: document.blocks.map((block) =>
+      block.id === blockId && block.kind === "paragraph"
+        ? { ...block, text: "До 😀 текста после" }
+        : block
+    )
+  };
+  const selection = { block_id: blockId, start_utf16: 3, end_utf16: 5 };
+  expect(JSON.parse(buildDocumentSelectionPrompt(doc, selection, "Замени").input)).toMatchObject({
+    original: "😀"
+  });
+  const proposal = parseDocumentSelectionProposal(doc, selection, { replacement: "новое" });
+  expect(
+    applyDocumentSelectionProposal(doc, proposal).blocks.find((block) => block.id === blockId)
+  ).toMatchObject({ text: "До новое текста после" });
+  expect(() =>
+    buildDocumentSelectionPrompt(doc, { ...selection, start_utf16: 4 }, "Замени")
+  ).toThrow("DOCUMENT_GENERATION_INVALID_SELECTION");
+  expect(() => applyDocumentSelectionProposal({ ...doc, revision: 2 }, proposal)).toThrow(
+    "DOCUMENT_GENERATION_STALE"
+  );
+  expect(() => applyDocumentSelectionProposal(doc, { ...proposal, original: "other" })).toThrow(
+    "DOCUMENT_GENERATION_STALE"
+  );
+  expect(() =>
+    parseDocumentSelectionProposal(doc, selection, { replacement: "x", tool: "execute" })
+  ).toThrow();
 });

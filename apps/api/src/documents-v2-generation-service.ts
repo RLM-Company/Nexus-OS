@@ -98,23 +98,37 @@ export class DocumentsV2GenerationService {
       prompt
     );
   }
-  startSelection(scope:DocumentSourceScope,input:Base & DocumentSelection) {
-    if(input.consent!==true)throw Error("GENERATION_CONSENT_REQUIRED");
+  startSelection(scope: DocumentSourceScope, input: Base & DocumentSelection) {
+    if (input.consent !== true) throw Error("GENERATION_CONSENT_REQUIRED");
     this.assertAllowed(scope);
-    const document=this.documents.get(scope,input.document_id,input.revision);
-    const selection={block_id:input.block_id,start_utf16:input.start_utf16,end_utf16:input.end_utf16};
-    const prompt=buildDocumentSelectionPrompt(document,selection,input.brief);
-    return this.start(scope,document,{
-      id:input.id,document_id:document.id,revision:document.revision,kind:"selection",block_id:selection.block_id,
-      input_sha256:documentGenerationFingerprint(prompt)
-    },prompt,(raw)=>parseDocumentSelectionProposal(document,selection,raw));
+    const document = this.documents.get(scope, input.document_id, input.revision);
+    const selection = {
+      block_id: input.block_id,
+      start_utf16: input.start_utf16,
+      end_utf16: input.end_utf16
+    };
+    const prompt = buildDocumentSelectionPrompt(document, selection, input.brief);
+    return this.start(
+      scope,
+      document,
+      {
+        id: input.id,
+        document_id: document.id,
+        revision: document.revision,
+        kind: "selection",
+        block_id: selection.block_id,
+        input_sha256: documentGenerationFingerprint(prompt)
+      },
+      prompt,
+      (raw) => parseDocumentSelectionProposal(document, selection, raw)
+    );
   }
   private start(
     scope: DocumentSourceScope,
     document: DocumentsV2,
     input: DocumentGenerationInput,
     prompt: GenerationPrompt,
-    parseSelection?: (raw: unknown)=>unknown
+    parseSelection?: (raw: unknown) => unknown
   ) {
     const accepted = this.jobs.begin(scope, input);
     if (accepted.duplicate) return accepted.job;
@@ -150,8 +164,9 @@ export class DocumentsV2GenerationService {
         ensure();
         if (raw.length > 64000) throw Error("GENERATION_OUTPUT_LIMIT");
         const parsed: unknown = JSON.parse(raw.trim());
-        const result = parseSelection ? parseSelection(parsed) :
-          input.kind === "plan"
+        const result = parseSelection
+          ? parseSelection(parsed)
+          : input.kind === "plan"
             ? parseDocumentGenerationPlan(document, parsed)
             : parseDocumentSectionProposal(document, input.block_id!, parsed);
         ensure();

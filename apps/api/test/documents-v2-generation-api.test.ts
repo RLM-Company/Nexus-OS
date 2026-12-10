@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { loadServerConfig } from "@cosmora/config";
-import type { DocumentsV2 } from "@cosmora/contracts";
+import type { DocumentsV2, DocumentsV2Anchor } from "@cosmora/contracts";
 import {
   DocumentGenerationStore,
   DocumentsV2Store,
@@ -38,18 +38,20 @@ describe("Documents V2 generation API", () => {
         calls++;
         const input = JSON.parse(prompt.input) as {
           targets?: { block_id: string; heading: string }[];
-          selection?: {block_id:string};
+          selection?: { block_id: string };
           target?: { block_id: string };
         };
         return Promise.resolve(
           JSON.stringify(
-            input.selection ? {replacement:"Новый текст"} : input.targets
-              ? input.targets.map((target) => ({
-                  block_id: target.block_id,
-                  heading: target.heading,
-                  instruction: "Черновик"
-                }))
-              : { block_id: input.target?.block_id, paragraphs: ["Сгенерированный черновик"] }
+            input.selection
+              ? { replacement: "Новый текст" }
+              : input.targets
+                ? input.targets.map((target) => ({
+                    block_id: target.block_id,
+                    heading: target.heading,
+                    instruction: "Черновик"
+                  }))
+                : { block_id: input.target?.block_id, paragraphs: ["Сгенерированный черновик"] }
           )
         );
       },
@@ -73,39 +75,190 @@ describe("Documents V2 generation API", () => {
     await app.close();
     db.close();
   });
-  it("recovers a revision-bound autosave without advancing the document", async()=>{
-    const created=await app.inject({method:"POST",url:base+"/documents",payload:{
-      template_id:"academic-essay",template_revision:1,title:"Initial",formatting_locked:true
-    }});
+  it("recovers a revision-bound autosave without advancing the document", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: base + "/documents",
+      payload: {
+        template_id: "academic-essay",
+        template_revision: 1,
+        title: "Initial",
+        formatting_locked: true
+      }
+    });
     expect(created.statusCode).toBe(201);
-    const doc=created.json<DocumentsV2>(), path=base+"/documents/"+doc.id;
-    const candidate={...doc,title:"Recovered"};
-    const write=()=>app.inject({method:"PUT",url:path+"/draft",payload:{document:candidate,expected_token:null}});
-    const first=await write();
-    expect(first.statusCode,first.body).toBe(200);
-    const saved=first.json<{token:string;document:DocumentsV2}>();
+    const doc = created.json<DocumentsV2>(),
+      path = base + "/documents/" + doc.id;
+    const candidate = { ...doc, title: "Recovered" };
+    const write = () =>
+      app.inject({
+        method: "PUT",
+        url: path + "/draft",
+        payload: { document: candidate, expected_token: null }
+      });
+    const first = await write();
+    expect(first.statusCode, first.body).toBe(200);
+    const saved = first.json<{ token: string; document: DocumentsV2 }>();
     expect((await write()).statusCode).toBe(409);
-    expect((await app.inject({method:"GET",url:path+"/draft"})).json()).toMatchObject({draft:saved});
-    expect((await app.inject({method:"GET",url:path})).json<DocumentsV2>().revision).toBe(1);
-    const result=await app.inject({method:"PUT",url:path,payload:candidate,headers:{"x-kosmora-draft-token":saved.token}});
-    expect(result.statusCode,result.body).toBe(200);
+    expect((await app.inject({ method: "GET", url: path + "/draft" })).json()).toMatchObject({
+      draft: saved
+    });
+    expect((await app.inject({ method: "GET", url: path })).json<DocumentsV2>().revision).toBe(1);
+    const result = await app.inject({
+      method: "PUT",
+      url: path,
+      payload: candidate,
+      headers: { "x-kosmora-draft-token": saved.token }
+    });
+    expect(result.statusCode, result.body).toBe(200);
     expect(result.json<DocumentsV2>().revision).toBe(2);
-    expect((await app.inject({method:"GET",url:path+"/draft"})).json()).toEqual({draft:null});
+    expect((await app.inject({ method: "GET", url: path + "/draft" })).json()).toEqual({
+      draft: null
+    });
   });
-  it("generates a selection proposal without mutating a saved revision",async()=>{
-    const created=await app.inject({method:"POST",url:base+"/documents",payload:{
-      template_id:"academic-essay",template_revision:1,title:"Initial",formatting_locked:true
-    }});
+  it("generates a selection proposal without mutating a saved revision", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: base + "/documents",
+      payload: {
+        template_id: "academic-essay",
+        template_revision: 1,
+        title: "Initial",
+        formatting_locked: true
+      }
+    });
     expect(created.statusCode).toBe(201);
-    const doc=created.json<DocumentsV2>(),path=base+"/documents/"+doc.id;
-    const block=doc.blocks.find(item=>item.kind==="heading")!;
-    const id=randomUUID(), payload={id,revision:doc.revision,brief:"Уточни",consent:true,block_id:block.id,start_utf16:0,end_utf16:4};
-    const result=await app.inject({method:"POST",url:path+"/generation/selection",payload});
-    expect(result.statusCode,result.body).toBe(202);
-    await expect.poll(async()=> (await app.inject({method:"GET",url:path+"/generation/jobs/"+id})).json<{status:string}>().status).toBe("succeeded");
-    expect((await app.inject({method:"GET",url:path+"/generation/jobs/"+id})).json()).toMatchObject({kind:"selection",result:{replacement:"Новый текст",start_utf16:0,end_utf16:4}});
-    expect((await app.inject({method:"GET",url:path})).json()).toEqual(doc);
-    expect((await app.inject({method:"POST",url:path+"/generation/apply",payload:{revision:1,job_ids:[id],replace_existing:true,approved:true}})).statusCode).toBe(409);
+    const doc = created.json<DocumentsV2>(),
+      path = base + "/documents/" + doc.id;
+    const block = doc.blocks.find((item) => item.kind === "heading")!;
+    const id = randomUUID(),
+      payload = {
+        id,
+        revision: doc.revision,
+        brief: "Уточни",
+        consent: true,
+        block_id: block.id,
+        start_utf16: 0,
+        end_utf16: 4
+      };
+    const result = await app.inject({
+      method: "POST",
+      url: path + "/generation/selection",
+      payload
+    });
+    expect(result.statusCode, result.body).toBe(202);
+    await expect
+      .poll(
+        async () =>
+          (await app.inject({ method: "GET", url: path + "/generation/jobs/" + id })).json<{
+            status: string;
+          }>().status
+      )
+      .toBe("succeeded");
+    expect(
+      (await app.inject({ method: "GET", url: path + "/generation/jobs/" + id })).json()
+    ).toMatchObject({
+      kind: "selection",
+      result: { replacement: "Новый текст", start_utf16: 0, end_utf16: 4 }
+    });
+    expect((await app.inject({ method: "GET", url: path })).json()).toEqual(doc);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: path + "/generation/apply",
+          payload: { revision: 1, job_ids: [id], replace_existing: true, approved: true }
+        })
+      ).statusCode
+    ).toBe(409);
+  });
+  it("binds a citation to trusted immutable extraction and protects it from forged evidence", async () => {
+    const source = randomUUID(),
+      bytes = Buffer.from("Источник содержит факт.");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const path = base + "/sources/" + source;
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: base + "/sources",
+          payload: { id: source, name: "source.txt", bytes: bytes.length, sha256 }
+        })
+      ).statusCode
+    ).toBe(201);
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: path + "/chunks/0",
+          headers: {
+            "content-type": "application/vnd.kosmora.document-chunk",
+            "x-kosmora-chunk-sha256": sha256
+          },
+          payload: bytes
+        })
+      ).statusCode
+    ).toBe(200);
+    expect((await app.inject({ method: "POST", url: path + "/seal" })).statusCode).toBe(200);
+    expect((await app.inject({ method: "POST", url: path + "/extract" })).statusCode).toBe(200);
+    const search = await app.inject({
+      method: "POST",
+      url: path + "/search",
+      payload: { query: "факт", cursor: { page: 1, fragment: 0, offset: 0 }, page_limit: 10 }
+    });
+    expect(search.statusCode, search.body).toBe(200);
+    const anchor = search.json<{
+      hits: { anchor: DocumentsV2Anchor }[];
+    }>().hits[0]!.anchor;
+    const created = await app.inject({
+      method: "POST",
+      url: base + "/documents",
+      payload: { template_id: "blank", template_revision: 1, title: "Evidence" }
+    });
+    expect(created.statusCode).toBe(201);
+    const doc = created.json<DocumentsV2>(),
+      docPath = base + "/documents/" + doc.id;
+    const request = {
+      revision: doc.revision,
+      block_id: doc.blocks[0]!.id,
+      anchor,
+      approved: true,
+      acknowledge_ocr: false
+    };
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: docPath + "/citations",
+          payload: { ...request, anchor: { ...anchor, quote: "ложь" } }
+        })
+      ).statusCode
+    ).toBe(409);
+    const attached = await app.inject({
+      method: "POST",
+      url: docPath + "/citations",
+      payload: request
+    });
+    expect(attached.statusCode, attached.body).toBe(200);
+    const saved = attached.json<DocumentsV2>();
+    expect(saved.revision).toBe(2);
+    expect(
+      (
+        await app.inject({ method: "GET", url: docPath + "/citations/verify?revision=2&offset=0" })
+      ).json()
+    ).toMatchObject({ checks: [{ verified: true, extraction: "text" }], next: null });
+    expect(
+      (await app.inject({ method: "PUT", url: docPath, payload: { ...saved, citations: [] } }))
+        .statusCode
+    ).toBe(409);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: docPath + "/citations/" + saved.citations[0]!.id + "?revision=2&approved=true"
+        })
+      ).statusCode
+    ).toBe(200);
   });
   it("applies approved proposals together, rejects stale revisions, and never redispatches a repeated request", async () => {
     const created = await app.inject({

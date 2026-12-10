@@ -2,24 +2,48 @@ import type { DocumentsV2 } from "@cosmora/contracts";
 import { documentRequest, jsonRequest } from "./documents-v2-template-client";
 import { documentUrl, readDocument } from "./documents-v2-generation-client";
 
-export type RecoveryDraft = { token:string; updated_at:string; document:DocumentsV2 };
-const recoveryUrl = (projectId:string,id:string) => documentUrl(projectId,id)+"/draft";
-export const readRecoveryDraft = (projectId:string,id:string,signal:AbortSignal) =>
-  documentRequest<{draft:RecoveryDraft|null}>(recoveryUrl(projectId,id),{signal});
-export const writeRecoveryDraft = (projectId:string,document:DocumentsV2,token:string|null,signal:AbortSignal) =>
-  documentRequest<RecoveryDraft>(recoveryUrl(projectId,document.id),jsonRequest("PUT",{document,expected_token:token},signal));
-export const discardRecoveryDraft = (projectId:string,id:string,token:string,signal:AbortSignal) =>
-  documentRequest<{discarded:true}>(recoveryUrl(projectId,id)+"?token="+encodeURIComponent(token),{method:"DELETE",signal});
+export type RecoveryDraft = { token: string; updated_at: string; document: DocumentsV2 };
+const recoveryUrl = (projectId: string, id: string) => documentUrl(projectId, id) + "/draft";
+export const readRecoveryDraft = (projectId: string, id: string, signal: AbortSignal) =>
+  documentRequest<{ draft: RecoveryDraft | null }>(recoveryUrl(projectId, id), { signal });
+export const writeRecoveryDraft = (
+  projectId: string,
+  document: DocumentsV2,
+  token: string | null,
+  signal: AbortSignal
+) =>
+  documentRequest<RecoveryDraft>(
+    recoveryUrl(projectId, document.id),
+    jsonRequest("PUT", { document, expected_token: token }, signal)
+  );
+export const discardRecoveryDraft = (
+  projectId: string,
+  id: string,
+  token: string,
+  signal: AbortSignal
+) =>
+  documentRequest<{ discarded: true }>(
+    recoveryUrl(projectId, id) + "?token=" + encodeURIComponent(token),
+    { method: "DELETE", signal }
+  );
 /** Compare JSON objects independent of property insertion order. */
-export function equalDocumentJson(left:unknown,right:unknown):boolean {
-  if (left===right) return true;
+export function equalDocumentJson(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
   if (Array.isArray(left) || Array.isArray(right))
-    return Array.isArray(left) && Array.isArray(right) && left.length===right.length && left.every((value,index)=>equalDocumentJson(value,right[index]));
-  if (!left || !right || typeof left!=="object" || typeof right!=="object") return false;
-  const a=left as Record<string,unknown>, b=right as Record<string,unknown>;
-  const keys=Object.keys(a).filter(key=>a[key]!==undefined);
-  return keys.length===Object.keys(b).filter(key=>b[key]!==undefined).length &&
-    keys.every(key=>Object.hasOwn(b,key)&&equalDocumentJson(a[key],b[key]));
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => equalDocumentJson(value, right[index]))
+    );
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  const a = left as Record<string, unknown>,
+    b = right as Record<string, unknown>;
+  const keys = Object.keys(a).filter((key) => a[key] !== undefined);
+  return (
+    keys.length === Object.keys(b).filter((key) => b[key] !== undefined).length &&
+    keys.every((key) => Object.hasOwn(b, key) && equalDocumentJson(a[key], b[key]))
+  );
 }
 export type RevisionSummary = {
   revision: number;
@@ -30,16 +54,26 @@ export type RevisionSummary = {
 };
 /** Resolve an uncertain response only when the exact candidate became the next server revision. */
 export function confirmsDocumentSave(candidate: DocumentsV2, latest: DocumentsV2): boolean {
-  return latest.id === candidate.id &&
+  return (
+    latest.id === candidate.id &&
     latest.revision === candidate.revision + 1 &&
-    equalDocumentJson(latest, {...candidate, revision: latest.revision});
+    equalDocumentJson(latest, { ...candidate, revision: latest.revision })
+  );
 }
-export async function saveEditedDocument(projectId: string, document: DocumentsV2, signal: AbortSignal, draftToken?: string) {
+export async function saveEditedDocument(
+  projectId: string,
+  document: DocumentsV2,
+  signal: AbortSignal,
+  draftToken?: string
+) {
   try {
     const init = jsonRequest("PUT", document, signal);
     const headers = new Headers(init.headers);
-    if (draftToken) headers.set("x-kosmora-draft-token",draftToken);
-    return await documentRequest<DocumentsV2>(documentUrl(projectId, document.id), {...init,headers});
+    if (draftToken) headers.set("x-kosmora-draft-token", draftToken);
+    return await documentRequest<DocumentsV2>(documentUrl(projectId, document.id), {
+      ...init,
+      headers
+    });
   } catch (cause) {
     signal.throwIfAborted();
     // A disconnected request may have committed; never blindly overwrite a newer revision.
@@ -47,7 +81,10 @@ export async function saveEditedDocument(projectId: string, document: DocumentsV
     signal.throwIfAborted();
     if (latest && confirmsDocumentSave(document, latest)) return latest;
     if (latest && latest.revision !== document.revision)
-      throw new Error("Конфликт версий: на сервере есть другая версия. Ваш черновик не перезаписан.", { cause });
+      throw new Error(
+        "Конфликт версий: на сервере есть другая версия. Ваш черновик не перезаписан.",
+        { cause }
+      );
     throw cause;
   }
 }
