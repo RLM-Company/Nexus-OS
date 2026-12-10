@@ -43,6 +43,7 @@ export function prepareManualDocumentEdit(
     if (!candidate.formatting_locked ||
       !equal(current.page_layout, candidate.page_layout) ||
       !equal(current.default_style, candidate.default_style) ||
+      !equal(current.page_chrome, candidate.page_chrome) ||
       !equal(current.styles, candidate.styles) ||
       candidate.blocks.some((block) => {
         const old = existing.get(block.id);

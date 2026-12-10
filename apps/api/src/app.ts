@@ -1065,7 +1065,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   }
   registerDocumentWorkspaceRoutes(app, identityFor);
   if (dependencies.documentsV2)
-    registerDocumentsV2Routes(app, dependencies.documentsV2, identityFor, dependencies.mediaService);
+    registerDocumentsV2Routes(
+      app,
+      dependencies.documentsV2,
+      identityFor,
+      dependencies.mediaService
+    );
   if (dependencies.documentLibrary)
     registerDocumentLibraryRoutes(
       app,

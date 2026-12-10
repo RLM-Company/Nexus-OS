@@ -122,12 +122,21 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
         sha256: String(chunk.sha256)
       });
     }
-    const imageAssets = recordSet(this.sql,
-      "SELECT id,document_id,project_id,owner_id,mime,width,height,bytes,sha256,created_at FROM documents_v2_image_assets WHERE owner_id=?",owner);
-    for(const asset of imageAssets){
-      const id="v2img-"+String(asset.id);
-      const ext=asset.mime==="image/png"?"png":asset.mime==="image/jpeg"?"jpg":"webp";
-      originals.push({id,filename:id+"."+ext,content_type:String(asset.mime),size_bytes:Number(asset.bytes),sha256:String(asset.sha256)});
+    const imageAssets = recordSet(
+      this.sql,
+      "SELECT id,document_id,project_id,owner_id,mime,width,height,bytes,sha256,created_at FROM documents_v2_image_assets WHERE owner_id=?",
+      owner
+    );
+    for (const asset of imageAssets) {
+      const id = "v2img-" + String(asset.id);
+      const ext = asset.mime === "image/png" ? "png" : asset.mime === "image/jpeg" ? "jpg" : "webp";
+      originals.push({
+        id,
+        filename: id + "." + ext,
+        content_type: String(asset.mime),
+        size_bytes: Number(asset.bytes),
+        sha256: String(asset.sha256)
+      });
     }
     return {
       records: {
@@ -173,14 +182,16 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
   }
   async readBinary(owner: string, id: string): Promise<BinaryStream | null> {
     const imageId = /^v2img-([a-f0-9-]{36})$/u.exec(id);
-    if(imageId){
-      const asset=this.sql.prepare("SELECT mime,data,sha256 FROM documents_v2_image_assets WHERE id=? AND owner_id=?").get(imageId[1]!,owner);
-      if(!asset)return null;
-      const data=Buffer.from(asset.data as Uint8Array);
-      const ext=asset.mime==="image/png"?"png":asset.mime==="image/jpeg"?"jpg":"webp";
-      const original=descriptor(id,id+"."+ext,String(asset.mime),data);
-      if(original.sha256!==asset.sha256)throw Error("CORRUPT_DOCUMENT_IMAGE");
-      return {stream:Readable.from([data]),original};
+    if (imageId) {
+      const asset = this.sql
+        .prepare("SELECT mime,data,sha256 FROM documents_v2_image_assets WHERE id=? AND owner_id=?")
+        .get(imageId[1]!, owner);
+      if (!asset) return null;
+      const data = Buffer.from(asset.data as Uint8Array);
+      const ext = asset.mime === "image/png" ? "png" : asset.mime === "image/jpeg" ? "jpg" : "webp";
+      const original = descriptor(id, id + "." + ext, String(asset.mime), data);
+      if (original.sha256 !== asset.sha256) throw Error("CORRUPT_DOCUMENT_IMAGE");
+      return { stream: Readable.from([data]), original };
     }
     const chunkId = /^v2-([a-f0-9-]{36})-(0|[1-9][0-9]{0,8})$/iu.exec(id);
     if (chunkId) {
@@ -246,7 +257,8 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
         sources +
         sourceRecords +
         templates +
-        generationJobs + images
+        generationJobs +
+        images
     };
   }
 }

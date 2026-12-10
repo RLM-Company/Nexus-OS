@@ -122,7 +122,8 @@ export function registerDocumentEditorRoutes(
           (!target.formatting_locked ||
             JSON.stringify(current.page_layout) !== JSON.stringify(target.page_layout) ||
             JSON.stringify(current.default_style) !== JSON.stringify(target.default_style) ||
-            JSON.stringify(current.styles) !== JSON.stringify(target.styles))
+            JSON.stringify(current.styles) !== JSON.stringify(target.styles) ||
+            JSON.stringify(current.page_chrome) !== JSON.stringify(target.page_chrome))
         )
           throw Error("DOCUMENT_EDIT_FORMAT_LOCKED");
         return documents.restore(owner, current.id, current.revision, target.revision);
