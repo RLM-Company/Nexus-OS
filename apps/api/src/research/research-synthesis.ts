@@ -185,7 +185,10 @@ export class ResearchSynthesis {
     request.role = "researcher";
     request.task_type = "research_synthesis";
     request.messages = [
-      { role: "system", content: run.search_mode === "deep_research" ? system + deepResearchGuidance : system },
+      {
+        role: "system",
+        content: run.search_mode === "deep_research" ? system + deepResearchGuidance : system
+      },
       { role: "user", content }
     ];
     request.routing.required_features = [];
