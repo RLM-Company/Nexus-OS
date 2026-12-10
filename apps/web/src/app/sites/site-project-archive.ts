@@ -1,5 +1,5 @@
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { parseSiteProject } from "./site-project";
+import { parseSiteProject, siteProjectFiles } from "./site-project";
 
 export const SITE_ARCHIVE_MAX_BYTES = 1024 * 1024;
 const PROJECT_ENTRY = "project.json";
@@ -32,7 +32,6 @@ export function createSiteProjectArchive(source: string): Uint8Array {
   };
   const entries: Record<string, Uint8Array> = {
     [PROJECT_ENTRY]: strToU8(source),
-    "index.html": strToU8(pageHtml(project.html, "index")),
     "README.txt": strToU8(
       "Kosmora Sites — проект сайта\n" +
         "Распакуйте архив и откройте index.html. Дополнительные страницы находятся рядом.\n" +
@@ -41,13 +40,11 @@ export function createSiteProjectArchive(source: string): Uint8Array {
         "Статический хост не обрабатывает заявки. Для записи данных формы требуется настроенный обработчик.\n"
     )
   };
-  for (const page of project.pages ?? [])
-    entries[page.slug + ".html"] = strToU8(pageHtml(page.html, page.slug));
-  for (const resource of project.resources) {
-    entries["resources/" + resource.name] = Uint8Array.from(
-      atob(resource.data_base64),
-      (character) => character.charCodeAt(0)
-    );
+  for (const file of siteProjectFiles(project)) {
+    entries[file.path] =
+      file.kind === "page"
+        ? strToU8(pageHtml(file.content, file.path.slice(0, -5)))
+        : Uint8Array.from(atob(file.content), (character) => character.charCodeAt(0));
   }
   return zipSync(entries, { level: 6 });
 }
