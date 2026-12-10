@@ -869,10 +869,14 @@ export function researchMarkdown(run: ResearchRun): string {
       overview.push(`<a id="report-${section.id}"></a>`, "", "### " + section.title, "");
       for (const item of section.items)
         overview.push(
-          "- " + safeMarkdown(item.text) +
-          (item.references.length
-            ? " " + item.references.map((ref) => `[${ref}](#excerpt-${ref.replace(":", "-")})`).join(" ")
-            : "")
+          "- " +
+            safeMarkdown(item.text) +
+            (item.references.length
+              ? " " +
+                item.references
+                  .map((ref) => `[${ref}](#excerpt-${ref.replace(":", "-")})`)
+                  .join(" ")
+              : "")
         );
       overview.push("");
     }
