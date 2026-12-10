@@ -10,6 +10,7 @@ import { ResearchReceipts, ResearchSourceExclusion } from "./research-receipts";
 import { ResearchWorkSnapshot } from "./research-work-snapshot";
 import { VisualResponse } from "../visual-response";
 import { researchVisualSummary } from "./research-visual-summary";
+import { ResearchClaimAuditPanel } from "./research-claim-audit";
 import { ResearchSourceReviewPanel } from "./research-source-review";
 import { ResearchSourceOriginControl } from "./research-source-origin";
 import type {
@@ -993,6 +994,13 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               )}
               {current.search_mode && current.search_mode !== "search" && (
                 <ResearchSourceReviewPanel sources={current.sources} runId={current.id} />
+              )}
+              {current.search_mode === "deep_research" && current.answer && (
+                <ResearchClaimAuditPanel
+                  sources={current.sources}
+                  answer={current.answer}
+                  runId={current.id}
+                />
               )}
               {current.answer?.visuals?.map((chart, index) => (
                 <section key={index} aria-label={chart.title}>

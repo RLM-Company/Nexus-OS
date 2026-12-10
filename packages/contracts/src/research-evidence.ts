@@ -293,28 +293,24 @@ function numericTemplate(quote: string) {
 }
 /** A conservative review of saved evidence, not a publisher reputation rating or fact check. */
 export function reviewResearchSources(input: readonly ReviewSource[]): ResearchSourceReview {
-  const read = input
-    .slice(0, 30)
-    .flatMap((source, index) =>
-      source.status === "read"
-        ? [
-            {
-              source,
-              id: "S" + (index + 1),
-              host: hostOf(source.url),
-              excerpts: source.passages
-                .slice(0, 3)
-                .map((text, i) => ({
-                  text,
-                  id: "S" + (index + 1) + ":E" + (i + 1),
-                  normalized: exactText(text),
-                  shingles: shingles(text),
-                  numeric: numericTemplate(text)
-                }))
-            }
-          ]
-        : []
-    );
+  const read = input.slice(0, 30).flatMap((source, index) =>
+    source.status === "read"
+      ? [
+          {
+            source,
+            id: "S" + (index + 1),
+            host: hostOf(source.url),
+            excerpts: source.passages.slice(0, 3).map((text, i) => ({
+              text,
+              id: "S" + (index + 1) + ":E" + (i + 1),
+              normalized: exactText(text),
+              shingles: shingles(text),
+              numeric: numericTemplate(text)
+            }))
+          }
+        ]
+      : []
+  );
   const parents = read.map((_, i) => i);
   const root = (i: number): number => {
     while (parents[i] !== i) i = parents[i]!;
@@ -460,4 +456,128 @@ export function sourceReviewLines(review: ResearchSourceReview): string[] {
       review.differenceCount +
       ". Группы, HTTPS и отметки владельца не доказывают достоверность или независимость. Отсутствие сигнала не доказывает согласие."
   ];
+}
+
+export type AuditedResearchClaim = {
+  text: string;
+  citations: readonly { source_id: string; excerpt_id: string }[];
+};
+export type ResearchClaimAudit = {
+  id: string;
+  text: string;
+  references: string[];
+  unavailable: number;
+  repeated: number;
+  sourceCount: number;
+  groupCount: number;
+  matched: number;
+  total: number;
+  conflicts: { cited: string; other: string }[];
+  conflictCount: number;
+};
+export const CLAIM_AUDIT_NOTICE =
+  "Существование ссылок, лексический охват и группы сходства не подтверждают истинность вывода или независимость источников. Числовые сигналы требуют проверки контекста.";
+
+/** Inspect saved excerpts only. Never assign a truth probability or call a provider. */
+export function auditResearchClaims(
+  sources: readonly ReviewSource[],
+  answer: {
+    summary: readonly AuditedResearchClaim[];
+    disagreements: readonly AuditedResearchClaim[];
+  }
+): ResearchClaimAudit[] {
+  const groups = new Map(reviewResearchSources(sources).sources.map((s) => [s.id, s.group]));
+  const excerpts = sources.slice(0, 30).flatMap((source, i) =>
+    source.status === "read"
+      ? source.passages.slice(0, 3).map((text, j) => ({
+          source: "S" + (i + 1),
+          ref: "S" + (i + 1) + ":E" + (j + 1),
+          terms: evidenceTerms(text),
+          numeric: numericTemplate(text)
+        }))
+      : []
+  );
+  const byRef = new Map(excerpts.map((excerpt) => [excerpt.ref, excerpt]));
+  return [
+    ...answer.summary.slice(0, 8).map((claim, i) => ({ claim, id: "C" + (i + 1) })),
+    ...answer.disagreements.slice(0, 5).map((claim, i) => ({ claim, id: "D" + (i + 1) }))
+  ].map(({ claim, id }) => {
+    const seen = new Set<string>();
+    const references: string[] = [];
+    const citedSources = new Set<string>();
+    const citedGroups = new Set<string>();
+    const terms = evidenceTerms(claim.text);
+    const conflicts: ResearchClaimAudit["conflicts"] = [];
+    const conflictKeys = new Set<string>();
+    let unavailable = 0,
+      repeated = 0,
+      best = 0;
+    for (const citation of claim.citations) {
+      const ref = citation.source_id + ":" + citation.excerpt_id;
+      if (seen.has(ref)) {
+        repeated++;
+        continue;
+      }
+      seen.add(ref);
+      const excerpt = byRef.get(ref);
+      if (!excerpt) {
+        unavailable++;
+        continue;
+      }
+      references.push(ref);
+      citedSources.add(excerpt.source);
+      const group = groups.get(excerpt.source);
+      if (group) citedGroups.add(group);
+      best = Math.max(best, matches(terms, excerpt.terms).length);
+      for (const other of excerpts) {
+        if (
+          excerpt.source === other.source ||
+          !excerpt.numeric ||
+          !other.numeric ||
+          excerpt.numeric.key !== other.numeric.key ||
+          excerpt.numeric.value === other.numeric.value
+        )
+          continue;
+        const key = [ref, other.ref].sort().join("/");
+        if (conflictKeys.has(key)) continue;
+        conflictKeys.add(key);
+        if (conflicts.length < 12) conflicts.push({ cited: ref, other: other.ref });
+      }
+    }
+    return {
+      id,
+      text: claim.text,
+      references,
+      unavailable,
+      repeated,
+      sourceCount: citedSources.size,
+      groupCount: citedGroups.size,
+      matched: best,
+      total: terms.length,
+      conflicts,
+      conflictCount: conflictKeys.size
+    };
+  });
+}
+
+export function claimAuditDetail(row: ResearchClaimAudit): string {
+  return (
+    "Выдержек: " +
+    row.references.length +
+    "; источников: " +
+    row.sourceCount +
+    "; групп сходства: " +
+    row.groupCount +
+    "; совпадение терминов в одной выдержке: " +
+    row.matched +
+    "/" +
+    row.total +
+    "; недоступных ссылок: " +
+    row.unavailable +
+    "; повторов: " +
+    row.repeated +
+    "; возможных числовых расхождений: " +
+    row.conflictCount +
+    "."
+  );
 }
