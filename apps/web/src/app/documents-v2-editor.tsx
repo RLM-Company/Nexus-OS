@@ -1,5 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { DocumentSelection } from "@cosmora/core";
+import { DocumentSelectionPanel } from "./documents-v2-selection-panel";
 import type { DocumentsV2, DocumentsV2Block } from "@cosmora/contracts";
 import {
   editHistory, pushEdit, undoEdit, redoEdit, saveEditedDocument, readDocumentHistory,
@@ -20,6 +22,7 @@ type Props = {
   onBusy: (busy: boolean) => void;
 };
 export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,onAutosave,onBusy}: Props) {
+  const [selection,setSelection]=useState<DocumentSelection|null>(null);
   const [history,setHistory] = useState(() => editHistory(document));
   const [printSnapshot,setPrintSnapshot]=useState<DocumentsV2|null>(null);
   const [versions,setVersions] = useState<RevisionSummary[]|null>(null);
@@ -60,6 +63,7 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,o
   },[dirty]);
   const update = (next: EditHistory) => {
     setHistory(next);
+    setSelection(null);
     setPrintSnapshot(null);
     onDirty(next.present !== document);
     setError("");
@@ -164,6 +168,7 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,o
         signal.throwIfAborted();setRecovery(null);setRecoveryAccepted(true);setRecoveryError("");setCheckpointed(null);
       })}>Удалить черновик</button>
     </section>}
+    <DocumentSelectionPanel projectId={projectId} document={document} selection={selection} disabled={busy||dirty} onAccept={(next)=>change(next)}/>
     <fieldset className={styles.toolbar} disabled={busy}>
       <legend>Добавить блок в конец документа</legend>
       <button type="button" onClick={()=>insert("heading")}>Заголовок</button>
@@ -212,7 +217,7 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,o
             const value=event.target.value;
             changeBlock(index,value==="bullet"||value==="number"?{...rest,list_kind:value}:rest);
           }}><option value="">Обычный абзац</option><option value="bullet">Маркированный</option><option value="number">Нумерованный</option></select></label>}
-          {(block.kind==="heading"||block.kind==="paragraph")&&<StyledTextEditor block={block} listNumber={listNumber} label={(block.kind==="heading"?"Заголовок ":"Абзац ")+(index+1)} disabled={busy||cited} locked={draft.formatting_locked} onChange={(next)=>changeBlock(index,next)} onError={setError}/>}
+          {(block.kind==="heading"||block.kind==="paragraph")&&<StyledTextEditor block={block} listNumber={listNumber} label={(block.kind==="heading"?"Заголовок ":"Абзац ")+(index+1)} disabled={busy||cited} locked={draft.formatting_locked} onChange={(next)=>changeBlock(index,next)} onError={setError} onSelection={cited?undefined:setSelection}/>}
 
           {block.kind==="table"&&(block.rows.length*(block.rows[0]?.length??0)<=1000?
             <><div className={styles.table}><table><tbody>{block.rows.map((row,ri)=><tr key={ri}>{row.map((cell,ci)=><td key={ci}><textarea

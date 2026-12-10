@@ -38,11 +38,12 @@ describe("Documents V2 generation API", () => {
         calls++;
         const input = JSON.parse(prompt.input) as {
           targets?: { block_id: string; heading: string }[];
+          selection?: {block_id:string};
           target?: { block_id: string };
         };
         return Promise.resolve(
           JSON.stringify(
-            input.targets
+            input.selection ? {replacement:"Новый текст"} : input.targets
               ? input.targets.map((target) => ({
                   block_id: target.block_id,
                   heading: target.heading,
@@ -90,6 +91,21 @@ describe("Documents V2 generation API", () => {
     expect(result.statusCode,result.body).toBe(200);
     expect(result.json<DocumentsV2>().revision).toBe(2);
     expect((await app.inject({method:"GET",url:path+"/draft"})).json()).toEqual({draft:null});
+  });
+  it("generates a selection proposal without mutating a saved revision",async()=>{
+    const created=await app.inject({method:"POST",url:base+"/documents",payload:{
+      template_id:"academic-essay",template_revision:1,title:"Initial",formatting_locked:true
+    }});
+    expect(created.statusCode).toBe(201);
+    const doc=created.json<DocumentsV2>(),path=base+"/documents/"+doc.id;
+    const block=doc.blocks.find(item=>item.kind==="heading")!;
+    const id=randomUUID(), payload={id,revision:doc.revision,brief:"Уточни",consent:true,block_id:block.id,start_utf16:0,end_utf16:4};
+    const result=await app.inject({method:"POST",url:path+"/generation/selection",payload});
+    expect(result.statusCode,result.body).toBe(202);
+    await expect.poll(async()=> (await app.inject({method:"GET",url:path+"/generation/jobs/"+id})).json<{status:string}>().status).toBe("succeeded");
+    expect((await app.inject({method:"GET",url:path+"/generation/jobs/"+id})).json()).toMatchObject({kind:"selection",result:{replacement:"Новый текст",start_utf16:0,end_utf16:4}});
+    expect((await app.inject({method:"GET",url:path})).json()).toEqual(doc);
+    expect((await app.inject({method:"POST",url:path+"/generation/apply",payload:{revision:1,job_ids:[id],replace_existing:true,approved:true}})).statusCode).toBe(409);
   });
   it("applies approved proposals together, rejects stale revisions, and never redispatches a repeated request", async () => {
     const created = await app.inject({

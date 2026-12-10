@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { IdentityContext } from "@cosmora/contracts";
 import { DocumentsV2StorageError, type DocumentsV2Store } from "@cosmora/db";
-import { applyDocumentSectionProposal, parseDocumentSectionProposal } from "@cosmora/core";
+import { applyDocumentSectionProposal, parseDocumentSectionProposal, type DocumentSelection } from "@cosmora/core";
 import { Type } from "typebox";
 import type { DocumentsV2GenerationService } from "./documents-v2-generation-service.js";
 
@@ -144,6 +144,19 @@ export function registerDocumentGenerationRoutes(
       } catch (error) {
         return errors(reply, error);
       }
+    }
+  );
+  app.post<{Params:Document;Body:Start & DocumentSelection}>(
+    generation+"/selection",
+    {bodyLimit:32000,schema:{params:docParams,body:Type.Object({
+      ...start,block_id:entity,start_utf16:Type.Integer({minimum:0,maximum:100000}),
+      end_utf16:Type.Integer({minimum:1,maximum:100000})
+    },{additionalProperties:false})}},
+    (req,reply)=>{
+      reply.header("Cache-Control","private, no-store");
+      if(!service)return unavailable(reply);
+      try{return reply.code(202).send(service.startSelection(scope(req),{...req.body,document_id:req.params.documentId}));}
+      catch(cause){return errors(reply,cause);}
     }
   );
   app.get<{ Params: Job }>(

@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/documents-v2-d06e2-draft-recovery'
+    if: github.head_ref == 'feat/documents-v2-d06f-selection'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

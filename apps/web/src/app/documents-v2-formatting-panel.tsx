@@ -13,6 +13,7 @@ type TextProps = {
   label: string;
   onChange: (block: StyledTextBlock) => void;
   onError: (message: string) => void;
+  onSelection?: (range:{block_id:string;start_utf16:number;end_utf16:number})=>void;
 };
 function inlineCss(style: DocumentInlineStyle): CSSProperties {
   return {
@@ -59,7 +60,8 @@ export function StyledTextEditor({
   listNumber,
   label,
   onChange,
-  onError
+  onError,
+  onSelection
 }: TextProps) {
   const [range, setRange] = useState<{ start: number; end: number; text: string } | null>(null);
   const selected = range && range.text === block.text && range.start < range.end ? range : null;
@@ -86,13 +88,11 @@ export function StyledTextEditor({
         value={block.text}
         maxLength={100000}
         disabled={disabled}
-        onSelect={(event) =>
-          setRange({
-            start: event.currentTarget.selectionStart,
-            end: event.currentTarget.selectionEnd,
-            text: block.text
-          })
-        }
+        onSelect={(event) => {
+          const start=event.currentTarget.selectionStart,end=event.currentTarget.selectionEnd;
+          setRange({start,end,text:block.text});
+          if(start<end)onSelection?.({block_id:block.id,start_utf16:start,end_utf16:end});
+        }}
         onChange={(event) => {
           try {
             onChange(replaceStyledText(block, event.target.value));
