@@ -20,6 +20,7 @@ import { createDocxReport, createPdfReport, downloadReport } from "../studio-fil
 import { MarkdownToolbar } from "./markdown-toolbar";
 import { CanvasSearch } from "./canvas-search";
 import { SitePreview } from "../sites/site-preview";
+import { SiteInteractivePreview } from "../sites/site-interactive-preview";
 import { editVisualElement, moveVisualElement } from "../sites/site-visual-edit";
 import { siteHtmlForPreview } from "../sites/site-preview-source";
 import { SiteImageImport } from "../sites/site-image-import";
@@ -1321,6 +1322,12 @@ function ScopedCanvasEditor({
             </p>
           )}
           </div>
+          {sitePreview && !revisionPreview && activeSitePreview !== null && siteMode === "preview" && (
+            <SiteInteractivePreview content={activeSitePreview} pages={(() => {
+              try { return draft.format === "code" ? siteProjectFiles(parseSiteProject(draft.content)).filter((file) => file.kind === "page").map((file) => file.path) : ["index.html"]; }
+              catch { return ["index.html"]; }
+            })()} onNavigate={(path) => { setSiteFileSelection({ scope: siteFileScope, path }); }} />
+          )}
           {sitePreview && siteMode === "diff" && !loaded && <p>Сохраните первую версию сайта, чтобы сравнить изменения.</p>}
           {loaded && (
             <section className={styles.history} hidden={sitePreview && (siteMode === "preview" || siteMode === "code")}>
