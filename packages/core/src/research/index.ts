@@ -903,10 +903,14 @@ export function researchMarkdown(run: ResearchRun): string {
     for (const row of auditResearchClaims(run.sources, run.answer)) {
       lines.push(
         `- **${row.id}** · ${safeMarkdown(row.text)} — ${safeMarkdown(claimAuditDetail(row))}`,
-        "  " + (row.references.map((ref) => `[${ref}](#excerpt-${ref.replace(":", "-")})`).join(" ") || "Нет доступных ссылок.")
+        "  " +
+          (row.references.map((ref) => `[${ref}](#excerpt-${ref.replace(":", "-")})`).join(" ") ||
+            "Нет доступных ссылок.")
       );
       for (const pair of row.conflicts)
-        lines.push(`  - Возможное расхождение: [${pair.cited}](#excerpt-${pair.cited.replace(":", "-")}) / [${pair.other}](#excerpt-${pair.other.replace(":", "-")})`);
+        lines.push(
+          `  - Возможное расхождение: [${pair.cited}](#excerpt-${pair.cited.replace(":", "-")}) / [${pair.other}](#excerpt-${pair.other.replace(":", "-")})`
+        );
       if (row.conflicts.length < row.conflictCount)
         lines.push(`  - Показано ${row.conflicts.length} из ${row.conflictCount} пар.`);
     }
@@ -1134,9 +1138,13 @@ export function researchHtml(run: ResearchRun): string {
       : "";
   const claimAuditHtml =
     run.search_mode === "deep_research" && run.answer
-      ? `<h2>Аудит выводов и свидетельств</h2><p>${h(CLAIM_AUDIT_NOTICE)}</p><ol>${auditResearchClaims(run.sources, run.answer)
+      ? `<h2>Аудит выводов и свидетельств</h2><p>${h(CLAIM_AUDIT_NOTICE)}</p><ol>${auditResearchClaims(
+          run.sources,
+          run.answer
+        )
           .map((row) => {
-            const link = (ref: string) => `<a href="#excerpt-${h(ref.replace(":", "-"))}">${h(ref)}</a>`;
+            const link = (ref: string) =>
+              `<a href="#excerpt-${h(ref.replace(":", "-"))}">${h(ref)}</a>`;
             return `<li><strong>${h(row.id)}</strong> · ${h(row.text)}<p>${h(claimAuditDetail(row))}</p><p>${row.references.map(link).join(" ") || "Нет доступных ссылок."}</p>${row.conflicts.length ? `<ul>${row.conflicts.map((pair) => `<li>Возможное расхождение: ${link(pair.cited)} / ${link(pair.other)}</li>`).join("")}</ul><p>Показано ${row.conflicts.length} из ${row.conflictCount} пар.</p>` : ""}</li>`;
           })
           .join("")}</ol>`
