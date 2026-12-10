@@ -433,21 +433,21 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
       <PresentationWork busy={busy} onImport={importWork} />
       {deck && (
         <PresentationSource
-          key={`${deck.id}:${deck.version}`}
+          key={`source:${deck.id}:${deck.version}`}
           deckId={deck.id}
           disabled={busy || dirty}
         />
       )}
       {deck && (
         <PresentationReferences
-          key={`${deck.id}:${deck.version}`}
+          key={`refs:${deck.id}:${deck.version}`}
           deckId={deck.id}
           disabled={busy || dirty}
         />
       )}
       {deck && (
         <PresentationDesign
-          key={`${deck.id}:${deck.version}`}
+          key={`design:${deck.id}:${deck.version}`}
           deckId={deck.id}
           title={deck.title}
           disabled={busy || dirty}
@@ -455,7 +455,7 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
       )}
       {deck && (
         <PresentationImageWorkspace
-          key={`${deck.id}:${deck.version}`}
+          key={`images:${deck.id}:${deck.version}`}
           deck={deck}
           disabled={busy || dirty}
         />

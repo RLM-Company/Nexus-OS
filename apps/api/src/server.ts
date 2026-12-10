@@ -1,3 +1,4 @@
+import { configuredDocumentsV2 } from "./documents-v2-runtime.js";
 import { meetingPrivacy } from "./meeting-privacy.js";
 import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
 import { configuredMcpDiscovery } from "./mcp-discovery.js";
@@ -9,8 +10,6 @@ import { ElevenLabsMediaAdapter, RuntimeClock } from "@cosmora/model-gateway";
 import {
   AgentBlueprintStore,
   DocumentLibraryStore,
-  DocumentSourceStore,
-  DocumentPageStore,
   CanvasArtifactStore,
   DocumentAnswerStore,
   ChatHistorySearchStore,
@@ -142,6 +141,7 @@ const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
   shuttingDown = true;
 
   if (!app) {
+    await documentsV2?.stop();
     await semanticIndex?.stop();
     await semanticRanker?.close();
     database.close();
@@ -187,6 +187,7 @@ try {
   generalChatStore.contextMemory.indexedRecall = semanticIndex;
   const sharedBudget = new SharedOwnerBudget(accountStore, projectStore);
   const documentLibrary = new DocumentLibraryStore(database.sqlite);
+  const documentsV2 = configuredDocumentsV2(database.sqlite);
   const projectMembershipStore = new ProjectMembershipStore(database.sqlite);
   const starsCollaborationStore = new StarsCollaborationStore(database.sqlite);
   const canvasStore = new CanvasArtifactStore(database.sqlite);
@@ -329,7 +330,8 @@ try {
       database.sqlite,
       documentLibrary,
       documentAnswerStore,
-      documentAnswerService
+      documentAnswerService,
+      documentsV2?.worker
     )
   );
   ownerPrivacy.register(new WorkPrivacyAdapter(database.sqlite, managerWorkCoordinator));
@@ -406,9 +408,7 @@ try {
       researchCoordinator = coordinator;
     },
     documentLibrary,
-    ...(process.env.KOSMORA_DOCUMENTS_V2_ENABLED === "true"
-      ? { documentsV2: { sources: new DocumentSourceStore(database.sqlite), pages: new DocumentPageStore(database.sqlite) } }
-      : {}),
+    ...(documentsV2 ? { documentsV2: documentsV2.routes } : {}),
     documentAnswerService,
     projectMembershipStore,
     starsCollaborationStore,
@@ -586,6 +586,7 @@ try {
     app.log.warn({ recoveredChatRuns }, "Recovered interrupted ordinary-chat runs after restart");
   }
   await app.listen({ host: config.apiHost, port: config.apiPort });
+  documentsV2?.start(() => app?.log.error("Documents V2 queue stopped after internal failure"));
   semanticIndex?.start();
   managerWorkCoordinator.start();
   managerBackgroundCoordinator.start();

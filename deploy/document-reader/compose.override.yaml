@@ -1,0 +1,38 @@
+# Opt-in staging only; merge with deploy/alpha/compose.yaml.
+services:
+  api:
+    environment:
+      KOSMORA_DOCUMENTS_V2_ENABLED: "true"
+      DOCUMENT_READER_URL: http://document-reader:3220
+      DOCUMENT_READER_TOKEN_FILE: /run/secrets/document_reader_token
+      DOCUMENT_READER_IMAGE: ${DOCUMENT_READER_IMAGE:?Set immutable local reader image ID}
+    secrets: [document_reader_token]
+    networks: [internal, document_reader]
+  document-reader:
+    image: kosmora-document-reader-sidecar:local
+    build:
+      context: ../..
+      dockerfile: deploy/document-reader/sidecar.Dockerfile
+      args:
+        OCI_CLI_IMAGE: ${DOCUMENT_READER_OCI_CLI_IMAGE:?Set immutable CLI image}
+        NODE_IMAGE: ${DOCUMENT_READER_NODE_IMAGE:?Set immutable Node image}
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 128
+    stop_grace_period: 180s
+    environment:
+      DOCUMENT_READER_IMAGE: ${DOCUMENT_READER_IMAGE:?Set immutable local reader image ID}
+    secrets: [document_reader_token]
+    volumes:
+      - "${DOCUMENT_READER_DEDICATED_DOCKER_SOCKET:?Set dedicated reader-only daemon socket}:/var/run/docker.sock"
+    networks: [document_reader]
+networks:
+  document_reader:
+    internal: true
+secrets:
+  document_reader_token:
+    file: ./private/document-reader-token

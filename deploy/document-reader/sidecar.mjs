@@ -1,15 +1,17 @@
 import { createServer } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { runReader } from "./runner.mjs";
+import { runReader, removeOrphanReaders } from "./runner.mjs";
 
 const image = process.env.DOCUMENT_READER_IMAGE;
 const token = readFileSync("/run/secrets/document_reader_token", "utf8").trim();
 if (!/^sha256:[a-f0-9]{64}$/.test(image ?? "") || !/^[A-Za-z0-9_-]{32,256}$/.test(token))
   throw Error("READER_CONFIGURATION_REQUIRED");
+await removeOrphanReaders();
 const auth = Buffer.from("Bearer " + token);
 let active = 0;
 let blocked = false;
+let closing = false;
 const server = createServer((req, res) => {
   const send = (status, data) => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -26,7 +28,7 @@ const server = createServer((req, res) => {
     req.resume();
     return send(400, { cleanup_verified: true, ok: false });
   }
-  if (blocked || active >= 2) {
+  if (closing || blocked || active >= 2) {
     req.resume();
     return send(503, { cleanup_verified: true, ok: false });
   }
@@ -62,3 +64,14 @@ server.requestTimeout = 30000;
 server.headersTimeout = 5000;
 server.maxConnections = 8;
 server.listen(3220, "0.0.0.0");
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.on(signal, () => {
+    if (closing) return;
+    closing = true;
+    server.close(() => {
+      process.exitCode = blocked ? 1 : 0;
+    });
+    server.closeIdleConnections();
+  });
+}
+
