@@ -158,6 +158,11 @@
       "development": "./src/data-table-generation.ts",
       "types": "./src/data-table-generation.ts",
       "default": "./dist/data-table-generation.js"
+    },
+    "./data-table-ai-edit": {
+      "development": "./src/data-table-ai-edit.ts",
+      "types": "./src/data-table-ai-edit.ts",
+      "default": "./dist/data-table-ai-edit.js"
     }
   },
   "files": [

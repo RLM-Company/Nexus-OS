@@ -46,10 +46,10 @@ it("blocks concurrent calls and drains pending generation on owner quiesce", asy
     ({ signal }) =>
       new Promise((resolve, reject) => {
         if (signal.aborted) {
-          reject(signal.reason);
+          reject(new Error("Cancelled"));
           return;
         }
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        signal.addEventListener("abort", () => reject(new Error("Cancelled")), { once: true });
         void resolve;
       }),
     () => 0,
