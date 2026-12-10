@@ -148,7 +148,7 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
     return () => window.removeEventListener("keydown", close);
   }, [controlsOpen]);
   const run = async (
-    action: (signal: AbortSignal) => Promise<void>,
+    action: (signal: AbortSignal) => Promise<unknown>,
     failure: (error: unknown) => void
   ) => {
     const signal = lifetime.current?.signal;
