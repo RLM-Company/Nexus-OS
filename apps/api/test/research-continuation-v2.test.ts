@@ -45,7 +45,9 @@ it("bounds long drafts without broken Unicode and does not invent a missing mode
     question: "А".repeat(1099) + "😀",
     answer: null
   });
-  expect(drafts.every((item) => item.question.length <= 2000 && item.question.isWellFormed())).toBe(true);
+  expect(drafts.every((item) => item.question.length <= 2000 && item.question.isWellFormed())).toBe(
+    true
+  );
   expect(drafts.some((item) => item.kind === "question" || item.kind === "gap")).toBe(false);
 });
 
