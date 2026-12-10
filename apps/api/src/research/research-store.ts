@@ -79,7 +79,7 @@ export class ResearchStore {
       question,
       ...(searchMode ? { search_mode: searchMode, search_queries: [] } : {}),
       ...(plannedQueries ? { planned_queries: [...plannedQueries] } : {}),
-      ...(scope?{scope:structuredClone(scope)}:{}),
+      ...(scope ? { scope: structuredClone(scope) } : {}),
       ...(parentRunId ? { parent_run_id: parentRunId } : {}),
       ...(reuseParentEvidence ? { reuse_parent_evidence: true } : {}),
       activity: { searches: 0, read_attempts: 0, reused: 0, model_dispatches: 0 },
