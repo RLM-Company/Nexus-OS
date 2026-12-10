@@ -40,14 +40,16 @@ export type DocumentsV2Anchor = Static<typeof DocumentsV2AnchorSchema>;
 
 const base = { id, style_id: Type.Optional(id) };
 const cell = Type.Array(text, { minItems: 1, maxItems: 100 });
+const headingLevel = Type.Integer({ minimum: 1, maximum: 6 });
+const tableRows = Type.Array(cell, { minItems: 1, maxItems: 1000 });
 export const DocumentsV2BlockSchema = Type.Union([
   Type.Object({ ...base, kind: Type.Literal("paragraph"), text }, { additionalProperties: false }),
   Type.Object(
-    { ...base, kind: Type.Literal("heading"), level: Type.Integer({ minimum: 1, maximum: 6 }), text },
+    { ...base, kind: Type.Literal("heading"), level: headingLevel, text },
     { additionalProperties: false }
   ),
   Type.Object(
-    { ...base, kind: Type.Literal("table"), rows: Type.Array(cell, { minItems: 1, maxItems: 1000 }) },
+    { ...base, kind: Type.Literal("table"), rows: tableRows },
     { additionalProperties: false }
   ),
   Type.Object(
@@ -57,6 +59,9 @@ export const DocumentsV2BlockSchema = Type.Union([
   Type.Object({ ...base, kind: Type.Literal("page_break") }, { additionalProperties: false })
 ]);
 export type DocumentsV2Block = Static<typeof DocumentsV2BlockSchema>;
+
+const citationFields = { id, block_id: id, anchor: DocumentsV2AnchorSchema };
+const citationSchema = Type.Object(citationFields, { additionalProperties: false });
 
 export const DocumentsV2Schema = Type.Object(
   {
@@ -81,13 +86,7 @@ export const DocumentsV2Schema = Type.Object(
       maxItems: 1000
     }),
     blocks: Type.Array(DocumentsV2BlockSchema, { maxItems: 100_000 }),
-    citations: Type.Array(
-      Type.Object(
-        { id, block_id: id, anchor: DocumentsV2AnchorSchema },
-        { additionalProperties: false }
-      ),
-      { maxItems: 100_000 }
-    )
+    citations: Type.Array(citationSchema, { maxItems: 100_000 })
   },
   { additionalProperties: false }
 );
