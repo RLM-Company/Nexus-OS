@@ -22,3 +22,14 @@ describe("Sites design brief contract", () => {
     expect(Value.Check(SiteDesignBriefSchema, { ...brief, references: [{ kind: "link", label: "bad", note: "bad", url: "javascript:alert(1)" }] })).toBe(false);
   });
 });
+
+
+describe("Sites revision scope", () => {
+  it("accepts a pinned HTML/CSS source and rejects traversal or arbitrary scripts", () => {
+    const request = { client_request_id: "sites-revision-1", goal: "Change title", worker_role: "architect" };
+    for (const path of ["index.html", "about.html", "styles.css"])
+      expect(Value.Check(CreateManagerWorkSchema, { ...request, output_contract: { kind: "website", edit_file: { path, input: "p{}" } } })).toBe(true);
+    for (const path of ["../index.html", "app.js", "resources/x.txt"])
+      expect(Value.Check(CreateManagerWorkSchema, { ...request, output_contract: { kind: "website", edit_file: { path, input: "p{}" } } })).toBe(false);
+  });
+});
