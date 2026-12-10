@@ -14,6 +14,7 @@ import {
   type DocumentAnswerStore,
   type DocumentLibraryStore
 } from "@cosmora/db";
+import type { DocumentsV2GenerationService } from "../../documents-v2-generation-service.js";
 import type { DocumentsV2Worker } from "../../documents-v2-worker.js";
 import type { DocumentAnswerService } from "../../document-answer-service.js";
 import type { ManagerWorkCoordinator } from "../../manager-work-coordinator.js";
@@ -68,11 +69,14 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
     private readonly library: DocumentLibraryStore,
     private readonly answers: DocumentAnswerStore,
     private readonly worker: DocumentAnswerService,
-    private readonly documentsV2Worker?: DocumentsV2Worker
+    private readonly documentsV2Worker?: DocumentsV2Worker,
+    private readonly generation?: DocumentsV2GenerationService
   ) {}
   async quiesce(owner: string, epoch: number) {
     await this.worker.quiesce(owner);
     await this.documentsV2Worker?.quiesce(owner);
+    await this.generation?.quiesce(owner);
+    if (this.sql.prepare("SELECT 1 FROM documents_v2_generation_jobs WHERE owner_id=? AND status IN ('running','cancelling') LIMIT 1").get(owner)) throw Error("GENERATION_DRAIN_UNCONFIRMED");
     if (
       this.sql
         .prepare(
@@ -123,6 +127,7 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
           owner
         ),
         documents_v2_checkpoints: owned(this.sql, "documents_v2_checkpoints", owner),
+        documents_v2_generation_jobs: owned(this.sql, "documents_v2_generation_jobs", owner),
         documents_v2_sources: owned(this.sql, "documents_v2_sources", owner),
         documents_v2_templates: owned(this.sql, "documents_v2_templates", owner),
         documents_v2_layout_samples: recordSet(this.sql, "SELECT l.* FROM documents_v2_layout_samples l JOIN documents_v2_sources s ON s.id=l.source_id WHERE s.owner_id=?", owner),
@@ -185,6 +190,7 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
         )
         .get(owner)?.n
     );
+    const generationJobs = purge(this.sql, "documents_v2_generation_jobs", owner);
     const documents = purge(this.sql, "documents_v2", owner);
     const templates = purge(this.sql, "documents_v2_templates", owner);
     const sourceRecords = Number(
@@ -209,7 +215,8 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
         documents +
         sources +
         sourceRecords +
-        templates
+        templates +
+        generationJobs
     };
   }
 }
