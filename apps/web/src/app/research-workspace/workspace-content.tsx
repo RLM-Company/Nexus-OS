@@ -996,7 +996,11 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 <ResearchSourceReviewPanel sources={current.sources} runId={current.id} />
               )}
               {current.search_mode === "deep_research" && current.answer && (
-                <ResearchClaimAuditPanel sources={current.sources} answer={current.answer} runId={current.id} />
+                <ResearchClaimAuditPanel
+                  sources={current.sources}
+                  answer={current.answer}
+                  runId={current.id}
+                />
               )}
               {current.answer?.visuals?.map((chart, index) => (
                 <section key={index} aria-label={chart.title}>
