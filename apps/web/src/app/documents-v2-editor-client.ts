@@ -47,7 +47,7 @@ export async function saveEditedDocument(projectId: string, document: DocumentsV
     signal.throwIfAborted();
     if (latest && confirmsDocumentSave(document, latest)) return latest;
     if (latest && latest.revision !== document.revision)
-      throw Error("Конфликт версий: на сервере есть другая версия. Ваш черновик не перезаписан.");
+      throw new Error("Конфликт версий: на сервере есть другая версия. Ваш черновик не перезаписан.", { cause });
     throw cause;
   }
 }
