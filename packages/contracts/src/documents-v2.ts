@@ -69,6 +69,7 @@ export const DocumentsV2Schema = Type.Object(
     id,
     revision,
     title: Type.String({ minLength: 1, maxLength: 500 }),
+    template_ref: Type.Optional(Type.Object({ id, revision }, { additionalProperties: false })),
     page_layout: Type.Object(
       {
         width_mm: Type.Number({ minimum: 50, maximum: 500 }),
