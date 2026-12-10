@@ -135,7 +135,8 @@ function picture(
   id: number,
   rid: string,
   availableWidth: number,
-  availableHeight: number
+  availableHeight: number,
+  wrap: boolean
 ) {
   const scale = Math.min(
     (availableWidth * (block.width_percent ?? 100)) / 100 / asset.width,
@@ -145,12 +146,14 @@ function picture(
     cy = emu(asset.height * scale);
   const name = esc("Image " + id),
     alt = esc(block.alt);
+  const opening = wrap ? '<wp:anchor distT="0" distB="0" distL="108000" distR="108000" simplePos="0" relativeHeight="251658240" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="0"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:align>'+block.placement+'</wp:align></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>' : '<wp:inline distT="0" distB="0" distL="0" distR="0">';
   const drawing =
-    '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' +
+    '<w:r><w:drawing>'+opening+'<wp:extent cx="' +
     cx +
     '" cy="' +
     cy +
     '"/>' +
+    (wrap?'<wp:wrapSquare wrapText="bothSides"/>':"")+
     '<wp:docPr id="' +
     id +
     '" name="' +
@@ -171,7 +174,7 @@ function picture(
     '" cy="' +
     cy +
     '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>' +
-    "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>";
+    "</pic:pic></a:graphicData></a:graphic>"+(wrap?"</wp:anchor>":"</wp:inline>")+"</w:drawing></w:r>";
   return (
     '<w:p><w:pPr><w:jc w:val="' + (block.placement ?? "center") + '"/></w:pPr>' + drawing + "</w:p>"
   );
@@ -189,9 +192,7 @@ export function documentPlainText(doc: DocumentsV2): string {
   checkDocument(doc);
   let number = 0;
   const citations = new Map<string, number[]>();
-  doc.citations.forEach((citation, index) =>
-    citations.set(citation.block_id, [...(citations.get(citation.block_id) ?? []), index + 1])
-  );
+  doc.citations.forEach((citation,index)=>{const marks=citations.get(citation.block_id)??[];marks.push(index+1);citations.set(citation.block_id,marks);});
   const body = doc.blocks
     .map((block) => {
       number = block.kind === "paragraph" && block.list_kind === "number" ? number + 1 : 0;
@@ -268,10 +269,8 @@ export function buildDocumentDocx(
     totalMedia = 0;
   const media = new Map<string, string>();
   const citeMap = new Map<string, number[]>();
-  doc.citations.forEach((citation, index) =>
-    citeMap.set(citation.block_id, [...(citeMap.get(citation.block_id) ?? []), index + 1])
-  );
-  for (const block of doc.blocks) {
+  doc.citations.forEach((citation,index)=>{const marks=citeMap.get(citation.block_id)??[];marks.push(index+1);citeMap.set(citation.block_id,marks);});
+  for (const [index,block] of doc.blocks.entries()) {
     const style = styleMap.get(block.style_id ?? "") ?? doc.default_style;
     const list = block.kind === "paragraph" ? (block.list_kind ?? "") : "";
     if (list && list !== previousList) {
@@ -342,7 +341,9 @@ export function buildDocumentDocx(
         relationships += rel(rid, "image", "media/" + file);
         media.set(block.asset_id, rid);
       }
-      body += picture(block, asset, ++pictureId, rid, width, height);
+      const following=doc.blocks[index+1];
+      const wrap=block.wrap==="around"&&(block.placement==="left"||block.placement==="right")&&(block.width_percent??100)<=65&&!block.caption&&following?.kind==="paragraph"&&!following.list_kind;
+      body += picture(block, asset, ++pictureId, rid, width, height,wrap);
       if (block.caption) body += paragraph(block.caption, { ...style, alignment: "center" });
     }
     const marks = citeMap.get(block.id);

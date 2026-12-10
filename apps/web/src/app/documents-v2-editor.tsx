@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentSelection } from "@cosmora/core/documents-browser";
+import { DocumentFindPanel } from "./documents-v2-find-panel";
 import { DocumentReviewPanel } from "./documents-v2-review-panel";
 import { DocumentEvidencePanel } from "./documents-v2-evidence-panel";
 import { DocumentSelectionPanel } from "./documents-v2-selection-panel";
@@ -328,6 +329,11 @@ export function DocumentsV2Editor({
         >
           Сохранить черновик
         </button>
+        <button type="button" disabled={busy} onClick={()=>{
+          const url=URL.createObjectURL(new Blob([JSON.stringify(draft,null,2)],{type:"application/json"}));
+          const link=window.document.createElement("a");link.href=url;link.download="kosmora-local-draft.json";link.click();
+          window.setTimeout(()=>URL.revokeObjectURL(url),2000);
+        }}>Скачать локальную копию черновика</button>
         {checkpointed === draft && (
           <small role="status">Черновик сохранён на сервере, версия ещё не создана.</small>
         )}
@@ -388,6 +394,7 @@ export function DocumentsV2Editor({
           </button>
         </section>
       )}
+      <DocumentFindPanel document={draft} disabled={busy} onChange={change} onError={setError}/>
       <DocumentEvidencePanel
         projectId={projectId}
         document={document}
@@ -527,7 +534,7 @@ export function DocumentsV2Editor({
         </button>
         <small>
           Экспорт текущего черновика. DOCX сохраняет редактируемый текст, таблицы и изображения;
-          обтекание упрощается до отдельных блоков.
+          обтекание поддерживается для боковых изображений без подписи перед обычным абзацем; в других случаях используется отдельный блок.
         </small>
       </div>
       {printSnapshot && (
@@ -568,7 +575,7 @@ export function DocumentsV2Editor({
           const protectedBlock = cited;
           const listNumber = listNumbers[index] || 1;
           return (
-            <article className={styles.block} key={block.id}>
+            <article className={styles.block} key={block.id} id={"doc-block-"+block.id}>
               <div className={styles.toolbar}>
                 <small>
                   {block.kind === "heading"
