@@ -101,7 +101,8 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
         documents_v2_sources: owned(this.sql, "documents_v2_sources", owner),
         documents_v2_source_chunks: sourceChunks,
         documents_v2_extractions: recordSet(this.sql, "SELECT e.* FROM documents_v2_extractions e JOIN documents_v2_sources s ON s.id=e.source_id WHERE s.owner_id=?", owner),
-        documents_v2_pages: recordSet(this.sql, "SELECT p.* FROM documents_v2_pages p JOIN documents_v2_sources s ON s.id=p.source_id WHERE s.owner_id=?", owner)
+        documents_v2_pages: recordSet(this.sql, "SELECT p.* FROM documents_v2_pages p JOIN documents_v2_sources s ON s.id=p.source_id WHERE s.owner_id=?", owner),
+        documents_v2_jobs: recordSet(this.sql, "SELECT j.source_id,j.status,j.attempt,j.error_code,j.created_at,j.updated_at FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=?", owner)
       },
       originals,
       complete: true
@@ -139,7 +140,8 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
     const sourceRecords = Number(this.sql.prepare(`SELECT
       (SELECT count(*) FROM documents_v2_source_chunks c JOIN documents_v2_sources s ON s.id=c.source_id WHERE s.owner_id=?) +
       (SELECT count(*) FROM documents_v2_extractions e JOIN documents_v2_sources s ON s.id=e.source_id WHERE s.owner_id=?) +
-      (SELECT count(*) FROM documents_v2_pages p JOIN documents_v2_sources s ON s.id=p.source_id WHERE s.owner_id=?) n`).get(owner,owner,owner)?.n);
+      (SELECT count(*) FROM documents_v2_pages p JOIN documents_v2_sources s ON s.id=p.source_id WHERE s.owner_id=?) +
+      (SELECT count(*) FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=?) n`).get(owner,owner,owner,owner)?.n);
     const sources = purge(this.sql, "documents_v2_sources", owner);
     return { deleted_records: count.answers + count.originals + checkpoints + revisions + documents + sources + sourceRecords };
   }
