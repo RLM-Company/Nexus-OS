@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { DocumentsV2 } from "@cosmora/contracts";
 import type { DocumentReview, ReviewMode, ReviewRange } from "@cosmora/core";
+import { combineDocumentReviews } from "@cosmora/core/documents-browser";
 import {
   activeGeneration,
   cancelGeneration,
@@ -12,7 +13,11 @@ import {
   type GenerationStatus,
   type GenerationSubmission
 } from "./documents-v2-generation-client";
-import { documentRequest, documentsBase } from "./documents-v2-template-client";
+import {
+  DocumentRequestError,
+  documentRequest,
+  documentsBase
+} from "./documents-v2-template-client";
 import styles from "./documents-v2-editor.module.css";
 
 type Source = { id: string; name: string; sealed: number };
@@ -41,6 +46,10 @@ export function DocumentReviewPanel({
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState<GenerationSubmission | null>(null);
   const [result, setResult] = useState<DocumentReview | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [collection, setCollection] = useState<ReturnType<typeof combineDocumentReviews> | null>(
+    null
+  );
   const pending = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!opened) return;
@@ -95,7 +104,20 @@ export function DocumentReviewPanel({
   const submit = (input: GenerationSubmission) =>
     run(async (signal) => {
       setUncertain(input);
-      await submitGeneration(url, input, signal);
+      try {
+        await submitGeneration(url, input, signal);
+      } catch (cause) {
+        // Definite pre-dispatch validation denials may be corrected. Unknown transport
+        // failures retain the original idempotency key and explicit retry.
+        if (
+          cause instanceof DocumentRequestError &&
+          [400, 403, 404, 413, 423].includes(cause.status)
+        ) {
+          setUncertain(null);
+          setConsent(false);
+        }
+        throw cause;
+      }
       signal.throwIfAborted();
       setUncertain(null);
       setConsent(false);
@@ -116,7 +138,9 @@ export function DocumentReviewPanel({
         r.first_page > 0 &&
         r.last_page >= r.first_page &&
         r.last_page <= 10000
-    ) && ranges.reduce((n, r) => n + r.last_page - r.first_page + 1, 0) <= 12;
+    ) &&
+    ranges.reduce((n, r) => n + r.last_page - r.first_page + 1, 0) <=
+      (mode === "search" || mode === "semantic" ? 100 : 12);
   const validBlocks =
     Number.isSafeInteger(offset) &&
     Number.isSafeInteger(count) &&
@@ -134,7 +158,11 @@ export function DocumentReviewPanel({
     brief.trim() &&
     validRanges &&
     validBlocks &&
-    (mode === "compare" ? new Set(ranges.map((r) => r.source_id)).size >= 2 : count > 0);
+    (mode === "compare"
+      ? new Set(ranges.map((r) => r.source_id)).size >= 2
+      : mode === "search" || mode === "semantic"
+        ? ranges.length > 0 && count === 0
+        : count > 0);
   const updateRange = (i: number, patch: Partial<ReviewRange>) => {
     setRanges((old) => old.map((r, j) => (i === j ? { ...r, ...patch } : r)));
     setConsent(false);
@@ -154,12 +182,23 @@ export function DocumentReviewPanel({
           <select
             value={mode}
             onChange={(event) => {
-              setMode(event.target.value as ReviewMode);
+              const next = event.target.value as ReviewMode;
+              setMode(next);
+              if (next === "search" || next === "semantic") {
+                setCount(0);
+                setOffset(0);
+                setBrief("");
+              } else if (mode === "search" || mode === "semantic") {
+                setCount(Math.min(20, doc.blocks.length));
+                setBrief("");
+              }
               setConsent(false);
             }}
           >
             <option value="critique">Проверить документ</option>
             <option value="compare">Сравнить источники</option>
+            <option value="search">Поиск ответа по источникам с ИИ</option>
+            <option value="semantic">Локальный семантический поиск</option>
           </select>
         </label>
         <label>
@@ -250,8 +289,12 @@ export function DocumentReviewPanel({
           Добавить диапазон источника
         </button>
         <small>
-          До 12 страниц и 24 000 символов извлечённого текста за запрос. Если объём превышен, сузьте
-          диапазон. Неизвлечённые страницы явно отмечаются.
+          {mode === "semantic"
+            ? "Семантический поиск: до 96 отрывков по 600 символов, с перекрытием. Если локальный энкодер недоступен, используется лексический отбор. Большой диапазон разбейте на части."
+            : mode === "search"
+              ? "До 100 страниц и 8 МБ текста: локальный поиск по словам, затем ИИ анализирует до 12 найденных фрагментов. Это не полный смысловой индекс. При отсутствии результатов измените запрос."
+              : "До 12 страниц и 24 000 символов извлечённого текста за запрос. Если объём превышен, сузьте диапазон."}{" "}
+          Неизвлечённые страницы явно отмечаются.
         </small>
         <label>
           Задание
@@ -304,10 +347,104 @@ export function DocumentReviewPanel({
           Повторить тот же запрос
         </button>
       )}
+      {reviewJobs.some((job) => job.status === "succeeded") && (
+        <fieldset disabled={busy}>
+          <legend>Сводка нескольких порций анализа</legend>
+          <small>
+            Выберите до 20 готовых отчётов текущей версии. Объединение локальное, без нового запроса
+            модели.
+          </small>
+          {reviewJobs
+            .filter((job) => job.status === "succeeded")
+            .map((job) => (
+              <label key={job.id}>
+                <input
+                  type="checkbox"
+                  checked={picked.includes(job.id)}
+                  disabled={!picked.includes(job.id) && picked.length >= 20}
+                  onChange={(event) => {
+                    setPicked((old) =>
+                      event.target.checked ? [...old, job.id] : old.filter((id) => id !== job.id)
+                    );
+                    setCollection(null);
+                  }}
+                />
+                Отчёт {job.created_at.slice(0, 19)} UTC · {job.id.slice(0, 8)}
+              </label>
+            ))}
+          <button
+            type="button"
+            disabled={!picked.length}
+            onClick={() =>
+              void run(async (signal) => {
+                const batches = [];
+                for (const id of picked) {
+                  const detail = await readGenerationJob(url, id, signal);
+                  signal.throwIfAborted();
+                  if (detail.kind !== "review" || detail.status !== "succeeded" || !detail.result)
+                    throw Error("Отчёт недоступен.");
+                  batches.push({ job_id: id, report: detail.result as DocumentReview });
+                }
+                setCollection(combineDocumentReviews(doc.id, doc.revision, batches));
+              })
+            }
+          >
+            Собрать сводку
+          </button>
+          {collection && (
+            <section aria-label="Сводка анализа">
+              <p>
+                Объединено отчётов: {collection.reports.length}. Уникальных блоков:{" "}
+                {collection.block_count}.
+              </p>
+              {collection.sources.map((source) => (
+                <p key={source.source_id}>
+                  {sources.find((item) => item.id === source.source_id)?.name ?? source.source_id}:
+                  охвачено диапазонами {source.encountered_pages} из {source.total_pages}, с
+                  читаемым текстом {source.readable_pages}, фрагменты переданы модели с{" "}
+                  {source.supplied_pages} страниц, вне диапазонов {source.unvisited_pages}.
+                </p>
+              ))}
+              {collection.reports.map((batch) => (
+                <details key={batch.job_id}>
+                  <summary>Отчёт {batch.job_id.slice(0, 8)}</summary>
+                  <p>{batch.report.summary}</p>
+                  {batch.report.limitations.map((item, index) => (
+                    <p key={index}>{item}</p>
+                  ))}
+                </details>
+              ))}
+              <small>
+                Это объединение отдельных отчётов, не повторная проверка выводов и не полный анализ
+                всех страниц.
+              </small>
+              <button
+                type="button"
+                onClick={() => {
+                  const blob = new Blob([JSON.stringify(collection, null, 2)], {
+                    type: "application/json"
+                  });
+                  const objectUrl = URL.createObjectURL(blob),
+                    link = window.document.createElement("a");
+                  link.href = objectUrl;
+                  link.download = "kosmora-review-collection.json";
+                  link.click();
+                  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
+                }}
+              >
+                Скачать сводку с цитатами JSON
+              </button>
+            </section>
+          )}
+        </fieldset>
+      )}
       {reviewJobs.map((job) => (
         <div key={job.id} className={styles.toolbar}>
           <small>
             {job.created_at.slice(0, 19)} UTC · {job.status}
+            {job.error_code === "GENERATION_SEMANTIC_UNAVAILABLE"
+              ? " — локальная модель недоступна, лексических совпадений нет"
+              : ""}
           </small>
           <button
             type="button"
@@ -343,9 +480,27 @@ export function DocumentReviewPanel({
         <section aria-label="Отчёт рецензента">
           <strong>
             Отчёт по версии {result.revision} ·{" "}
-            {result.mode === "compare" ? "сравнение" : "критика"}
+            {result.mode === "compare"
+              ? "сравнение"
+              : result.mode === "search" || result.mode === "semantic"
+                ? "поиск ответа"
+                : "критика"}
           </strong>
           <p>{result.summary}</p>
+          {result.retrieval && (
+            <small>
+              Просмотрено локальным поиском фрагментов: {result.retrieval.scanned_fragments};
+              передано модели: {result.retrieval.selected_fragments}. Метод:{" "}
+              {result.retrieval.method === "semantic_local"
+                ? "локальная модель"
+                : result.retrieval.method === "ranked_keywords_fallback"
+                  ? "лексический резервный режим (семантическая модель недоступна)"
+                  : "лексический поиск"}
+              .{" "}
+              {result.retrieval.method !== "semantic_local" &&
+                "Смысловые совпадения без общих ключевых слов могут быть пропущены."}
+            </small>
+          )}
           <small>
             Передано блоков: {result.supplied_blocks.length} из {result.total_blocks}. Это область
             входных данных, не доказательство полного прочтения моделью.

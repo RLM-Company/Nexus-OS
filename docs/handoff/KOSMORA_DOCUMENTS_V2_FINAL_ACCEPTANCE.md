@@ -1,0 +1,3 @@
+# Documents 2.0 acceptance with no paid API
+
+The HTTP browser fixture enables Documents only in the synthetic integration server, strips inherited reader/model credentials, and uses the existing mock gateway. The test creates a document, edits and saves it, reloads, exports DOCX, then performs an evidence-bound semantic request with an explicitly labeled lexical fallback and synthetic model response. A separate CI workflow checks that actual LibreOffice opens and converts native DOCX, with Cyrillic, table and page content assertions. Microsoft Word visual parity and real model quality remain external acceptance gates. Existing production feature flags and policy gates are unchanged.
