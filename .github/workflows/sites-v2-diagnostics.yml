@@ -2,7 +2,7 @@ name: Sites v2 CI diagnostics
 
 on:
   push:
-    branches: [feat/sites-v2-s06-visual-editor]
+    branches: [feat/sites-v2-s07-file-editor]
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/sites-v2-s06-visual-editor' || github.ref_name == 'feat/sites-v2-s06-visual-editor'
+    if: github.head_ref == 'feat/sites-v2-s07-file-editor' || github.ref_name == 'feat/sites-v2-s07-file-editor'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
