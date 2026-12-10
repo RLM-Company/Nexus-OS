@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { editSiteBlock, editSiteResource, parseSiteProject } from "./site-project";
 
-const html = "<html><body><h1>Космический курьер</h1><p>Игра про доставку.</p></body></html>";
+const html = "<html><body><h1>Космический курьер</h1><p>Доставь груз за 60 секунд</p></body></html>";
 const source = JSON.stringify({
   format: "kosmora.site-project.v1",
   title: "Сайт игры",
@@ -14,7 +14,7 @@ const source = JSON.stringify({
 });
 
 describe("addressable site project", () => {
-  it("changes one block and preserves all other blocks, resources and html", () => {
+  it("changes one block and updates the document and preserves other blocks and resources", () => {
     const result = editSiteBlock(source, "features", {
       title: "Новая механика",
       html: "<p>Доставь груз за 45 секунд</p>"
@@ -28,7 +28,7 @@ describe("addressable site project", () => {
     });
     expect(result.project.blocks[1]?.title).toBe("Новая механика");
     expect(result.project.resources[0]?.name).toBe("poster.png");
-    expect(result.project.html).toBe(html);
+    expect(result.project.html).toBe(html.replace("60 секунд", "45 секунд"));
   });
 
   it("adds a linked resource without changing blocks", () => {
