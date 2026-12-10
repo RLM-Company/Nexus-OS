@@ -3,6 +3,21 @@ import { parseSiteProject, siteProjectFiles } from "./site-project";
 
 export const SITE_ARCHIVE_MAX_BYTES = 1024 * 1024;
 const PROJECT_ENTRY = "project.json";
+const RUNTIME_ENTRY = "site-runtime.js";
+// Only the fixed, reviewed controller is exported; project-provided JavaScript
+// is never inserted into this file.
+const RUNTIME_SOURCE = `"use strict";
+document.addEventListener("click", event => {
+  const button = event.target.closest?.("button[data-site-action],a[data-site-action]");
+  if (!button) return;
+  event.preventDefault();
+  const match = /^(toggle|show|hide):([A-Za-z][A-Za-z0-9_-]{0,59})$/.exec(button.getAttribute("data-site-action") || "");
+  if (!match) return;
+  const target = document.getElementById(match[2]);
+  if (!target) return;
+  target.hidden = match[1] === "hide" || (match[1] === "toggle" && !target.hidden);
+});`;
+const hasRuntime = (html: string) => /\bdata-site-action\s*=\s*["'](?:toggle|show|hide):[A-Za-z][A-Za-z0-9_-]{0,59}["']/u.test(html);
 
 /**
  * Publishable export of an addressable site project. `index.html` is the
@@ -18,6 +33,7 @@ export function createSiteProjectArchive(source: string): Uint8Array {
     ? [{ slug: "index", title: project.title || "Главная" }, ...project.pages]
     : [];
   const pageHtml = (html: string, slug: string) => {
+    if (hasRuntime(html)) html = html.replace(/<\/body\s*>/iu, (close) => '<script src="site-runtime.js" defer></script>' + close);
     if (project.stylesheet) html = html.replace(/<\/head\s*>/iu, (close) => '<link rel="stylesheet" href="styles.css">' + close);
     if (!links.length) return html;
     const nav =
@@ -41,6 +57,7 @@ export function createSiteProjectArchive(source: string): Uint8Array {
         "Статический хост не обрабатывает заявки. Для записи данных формы требуется настроенный обработчик.\n"
     )
   };
+  if ([project.html, ...(project.pages ?? []).map((page) => page.html)].some(hasRuntime)) entries[RUNTIME_ENTRY] = strToU8(RUNTIME_SOURCE);
   for (const file of siteProjectFiles(project)) {
     entries[file.path] =
       file.kind === "page"
@@ -61,14 +78,14 @@ export function readSiteProjectArchive(archive: Uint8Array): string {
     const entries = unzipSync(archive, {
       filter(info) {
         const name = info.name;
-        if (!/^(?:project\.json|README\.txt|[a-z][a-z0-9-]{0,39}\.html|styles\.css|resources\/[A-Za-z0-9._-]{1,80})$/u.test(name) ||
+        if (!/^(?:project\.json|README\.txt|[a-z][a-z0-9-]{0,39}\.html|styles\.css|site-runtime\.js|resources\/[A-Za-z0-9._-]{1,80})$/u.test(name) ||
           name.endsWith("/.") || name.endsWith("/..") || names.has(name.toLowerCase()) ||
           !Number.isSafeInteger(info.originalSize) || info.originalSize < 0 ||
           !Number.isSafeInteger(info.size) || info.size < 0 || info.size > SITE_ARCHIVE_MAX_BYTES ||
           (info.compression !== 0 && info.compression !== 8)) return invalid();
         names.add(name.toLowerCase());
         total += info.originalSize;
-        if (names.size > 44 || total > 2 * SITE_ARCHIVE_MAX_BYTES) return invalid();
+        if (names.size > 45 || total > 2 * SITE_ARCHIVE_MAX_BYTES) return invalid();
         return true;
       }
     });
