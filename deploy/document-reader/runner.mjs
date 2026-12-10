@@ -74,7 +74,10 @@ export async function runReader(image, operation, page, sha256, input) {
   if (!cleanup) return { cleanup_verified: false, ok: false };
   if (!result?.ok) return { cleanup_verified: true, ok: false };
   try {
-    return { cleanup_verified: true, ok: true, result: JSON.parse(result.output.toString("utf8")) };
+    const parsed = JSON.parse(result.output.toString("utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      return { cleanup_verified: true, ok: false };
+    return { cleanup_verified: true, ok: true, result: { ...parsed, image } };
   } catch {
     return { cleanup_verified: true, ok: false };
   }
