@@ -12,6 +12,7 @@ import {
   type ResearchStatus,
   type ResearchSource
 } from "@cosmora/core";
+import {createEvidenceSelector} from "@cosmora/contracts/research-evidence";
 import type { WebSearch } from "../web-search.js";
 import { ResearchNetworkError, ResearchPageReader, ResearchRobotsCache } from "./page-reader.js";
 import {
@@ -141,7 +142,7 @@ export class ResearchCoordinator {
         missing_excerpts: source.passages.flatMap((passage, index) =>
           text.includes(passage) ? [] : [`E${index + 1}`]
         ),
-        new_passages: researchPassages(text, run.question)
+        new_passages: run.search_mode&&run.search_mode!=="search"?createEvidenceSelector(run.question,run.planned_queries)(text):researchPassages(text, run.question)
       };
     })();
     this.tasks.add(task);
@@ -242,7 +243,7 @@ export class ResearchCoordinator {
     const deep = researchProfile(initial.search_mode).maxQueries > 1;
     const robotsCache = deep ? new ResearchRobotsCache() : undefined;
     const identities = new WarpSourceIdentityCache();
-    const selectPassages = createResearchPassageSelector(initial.question);
+    const selectPassages = deep?createEvidenceSelector(initial.question,initial.planned_queries):createResearchPassageSelector(initial.question);
     let readOutcomes = new Map<string, ReadOutcome<PreparedWarpPage>>();
     const deadline = this.clock() + profile.maxRunMilliseconds;
     const timed = AbortSignal.any([outer, AbortSignal.timeout(profile.maxRunMilliseconds)]);

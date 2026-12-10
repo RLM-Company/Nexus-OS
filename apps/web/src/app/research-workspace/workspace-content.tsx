@@ -18,6 +18,7 @@ import type {
   ResearchSource,
   ResearchSourceReceipt
 } from "@cosmora/core";
+import {researchCoverage,COVERAGE_LABELS} from "@cosmora/contracts/research-evidence";
 import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
 
 type Project = { id: string; title: string };
@@ -803,6 +804,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 {current.candidates.length - current.next_index}
               </p>
               <VisualResponse raw={JSON.stringify(researchVisualSummary(current))} />
+              {current.search_mode&&current.search_mode!=="search"&&<section aria-label="Лексический охват исследования"><h3>Охват аспектов</h3><p className={styles.muted}>Локальная проверка терминов в сохранённых выдержках. Совпадения не доказывают истинность утверждений; отсутствие совпадений не означает отсутствие сведений.</p><div style={{overflowX:"auto"}}><table><thead><tr><th>Аспект</th><th>Охват</th><th>Выдержки</th></tr></thead><tbody>{researchCoverage(current).map((row,i)=><tr key={i}><th scope="row">{row.label}</th><td>{COVERAGE_LABELS[row.state]} ({row.matched}/{row.total})</td><td>{row.references.length?row.references.map(ref=>ref.sourceId+":"+ref.excerptId).join(", "):"—"}</td></tr>)}</tbody></table></div></section>}
               {current.answer?.visuals?.map((chart, index) => (
                 <section key={index} aria-label={chart.title}>
                   <VisualResponse
