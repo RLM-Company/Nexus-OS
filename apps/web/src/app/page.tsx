@@ -3677,9 +3677,9 @@ export default function Home() {
                         responseStatus={message.status}
                         actions={
                           <>
-                            {chatMode === "work" &&
+                            {(chatMode === "kosmora" ||
+                              (chatMode === "work" && !activeLocalChat?.confidential)) &&
                               activeLocalChatId &&
-                              !activeLocalChat?.confidential &&
                               message.role === "user" &&
                               message.status === "completed" && (
                                 <details className="user-message-menu">
@@ -3690,12 +3690,24 @@ export default function Home() {
                                     <WorkspaceIcon name="more" />
                                   </summary>
                                   <div className="user-message-menu-panel">
-                                    <ChatWorkHandoff
-                                      key={`${draftOwnerScope}:${message.id}`}
-                                      chatId={activeLocalChatId}
-                                      messageId={message.id}
-                                      disabled={loading || executionGate !== "clear"}
-                                    />
+                                    {chatMode === "kosmora" ? (
+                                      <button
+                                        type="button"
+                                        disabled={sending || loading || executionGate !== "clear"}
+                                        onClick={() =>
+                                          void submit(undefined, undefined, message.content)
+                                        }
+                                      >
+                                        <WorkspaceIcon name="search" /> Искать в интернете
+                                      </button>
+                                    ) : (
+                                      <ChatWorkHandoff
+                                        key={`${draftOwnerScope}:${message.id}`}
+                                        chatId={activeLocalChatId}
+                                        messageId={message.id}
+                                        disabled={loading || executionGate !== "clear"}
+                                      />
+                                    )}
                                   </div>
                                 </details>
                               )}
