@@ -197,7 +197,7 @@ export function editSiteBlock(
 function nextSiteBlockNumber(project: SiteProject): number {
   let next = project.next_block_id ?? 1;
   for (const block of project.blocks) {
-    const number = Number(/^section-(\\d+)$/u.exec(block.id)?.[1]);
+    const number = Number(/^section-(\d+)$/u.exec(block.id)?.[1]);
     if (Number.isSafeInteger(number) && number >= next) next = number + 1;
   }
   return next;
@@ -216,7 +216,7 @@ export function addSiteBlock(source: string): SiteEditResult {
   const id = "section-" + number;
   const title = "Раздел " + number;
   const fragment = '<section data-kosmora-block="' + id + '"><h2>' + title + '</h2><p>Новый раздел сайта.</p></section>';
-  const marker = /<\\/body\\s*>\\s*<\\/html\\s*>\\s*$/i;
+  const marker = /<\/body\s*>\s*<\/html\s*>\s*$/i;
   if (!marker.test(project.html)) return { ok: false, error: "RESULT_INVALID" };
   return saveSiteProject({
     ...project,
