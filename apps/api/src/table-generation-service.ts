@@ -1,3 +1,5 @@
+import {tableAiEditPrompt,parseTableAiEditProposal,type TableAiEditInput} from "@cosmora/contracts/data-table-ai-edit";
+import type {GenerationPrompt} from "./documents-v2-generation-transport.js";
 import { randomUUID } from "node:crypto";
 import type { DocumentSourceScope } from "@cosmora/db";
 import type { PrivacyAdapter } from "./account-settings/privacy/coordinator.js";
@@ -5,8 +7,7 @@ import type { DocumentGenerationTransport } from "./documents-v2-generation-tran
 import {
   tableGenerationPrompt,
   parseTableGenerationProposal,
-  type TableGenerationInput,
-  type TableGenerationProposal
+  type TableGenerationInput
 } from "@cosmora/contracts/data-table-generation";
 
 export class TableGenerationError extends Error {
@@ -25,7 +26,7 @@ export class TableGenerationError extends Error {
 export class TableGenerationService {
   private readonly active = new Map<
     string,
-    { controller: AbortController; done: Promise<TableGenerationProposal> }
+    { controller: AbortController; done: Promise<unknown> }
   >();
   private stopped = false;
   constructor(
@@ -47,15 +48,16 @@ export class TableGenerationService {
     consent: boolean,
     requestSignal: AbortSignal
   ) {
-    if (consent !== true || !this.available(scope))
-      throw new TableGenerationError("TABLE_GENERATION_DENIED");
-    if (this.active.has(scope.owner_id)) throw new TableGenerationError("TABLE_GENERATION_BUSY");
+    return this.run(scope,consent,requestSignal,()=>tableGenerationPrompt(input),raw=>parseTableGenerationProposal(raw,input));
+  }
+  async edit(scope:DocumentSourceScope,input:TableAiEditInput,consent:boolean,requestSignal:AbortSignal){
+    return this.run(scope,consent,requestSignal,()=>tableAiEditPrompt(input),raw=>parseTableAiEditProposal(raw,input));
+  }
+  private async run<T>(scope:DocumentSourceScope,consent:boolean,requestSignal:AbortSignal,buildPrompt:()=>GenerationPrompt,parse:(raw:unknown)=>T){
+    if(consent!==true||!this.available(scope))throw new TableGenerationError("TABLE_GENERATION_DENIED");
+    if(this.active.has(scope.owner_id))throw new TableGenerationError("TABLE_GENERATION_BUSY");
     let prompt;
-    try {
-      prompt = tableGenerationPrompt(input);
-    } catch {
-      throw new TableGenerationError("TABLE_GENERATION_INVALID");
-    }
+    try{prompt=buildPrompt();}catch{throw new TableGenerationError("TABLE_GENERATION_INVALID");}
     const epoch = this.epoch(scope.owner_id),
       controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, requestSignal, AbortSignal.timeout(90000)]);
@@ -85,7 +87,7 @@ export class TableGenerationService {
         ensure();
         if (raw.length > 64000) throw Error("Output limit");
         const parsed: unknown = JSON.parse(raw.trim());
-        const proposal = parseTableGenerationProposal(parsed, input);
+        const proposal = parse(parsed);
         ensure();
         return proposal;
       } catch (error) {
