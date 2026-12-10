@@ -141,7 +141,6 @@ const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
   shuttingDown = true;
 
   if (!app) {
-    await documentsV2?.stop();
     await semanticIndex?.stop();
     await semanticRanker?.close();
     database.close();

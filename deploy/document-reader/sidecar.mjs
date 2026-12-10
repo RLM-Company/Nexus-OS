@@ -74,4 +74,3 @@ for (const signal of ["SIGTERM", "SIGINT"]) {
     server.closeIdleConnections();
   });
 }
-

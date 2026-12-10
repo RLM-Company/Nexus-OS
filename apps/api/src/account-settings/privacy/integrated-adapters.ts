@@ -73,7 +73,14 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
   async quiesce(owner: string, epoch: number) {
     await this.worker.quiesce(owner);
     await this.documentsV2Worker?.quiesce(owner);
-    if (this.sql.prepare("SELECT 1 FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=? AND j.status IN ('running','cancelling') LIMIT 1").get(owner)) throw Error("READER_CLEANUP_UNCONFIRMED");
+    if (
+      this.sql
+        .prepare(
+          "SELECT 1 FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=? AND j.status IN ('running','cancelling') LIMIT 1"
+        )
+        .get(owner)
+    )
+      throw Error("READER_CLEANUP_UNCONFIRMED");
     return finish(epoch);
   }
   async resume(owner: string) {
@@ -89,24 +96,50 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
       sha256: String(row.sha256)
     }));
     if (rows.manifest.length !== rows.files.length) throw Error("INCOMPLETE_DOCUMENT_ORIGINALS");
-    const sourceChunks = recordSet(this.sql,
-      "SELECT c.source_id,c.offset_bytes,c.sha256,length(c.data) bytes FROM documents_v2_source_chunks c JOIN documents_v2_sources s ON s.id=c.source_id WHERE s.owner_id=? ORDER BY c.source_id,c.offset_bytes", owner);
+    const sourceChunks = recordSet(
+      this.sql,
+      "SELECT c.source_id,c.offset_bytes,c.sha256,length(c.data) bytes FROM documents_v2_source_chunks c JOIN documents_v2_sources s ON s.id=c.source_id WHERE s.owner_id=? ORDER BY c.source_id,c.offset_bytes",
+      owner
+    );
     for (const chunk of sourceChunks) {
       const id = `v2-${String(chunk.source_id)}-${Number(chunk.offset_bytes)}`;
-      originals.push({ id, filename: id + ".bin", content_type: "application/octet-stream", size_bytes: Number(chunk.bytes), sha256: String(chunk.sha256) });
+      originals.push({
+        id,
+        filename: id + ".bin",
+        content_type: "application/octet-stream",
+        size_bytes: Number(chunk.bytes),
+        sha256: String(chunk.sha256)
+      });
     }
     return {
       records: {
-        files: rows.files, chunks: rows.chunks, answers: rows.answers,
+        files: rows.files,
+        chunks: rows.chunks,
+        answers: rows.answers,
         documents_v2: owned(this.sql, "documents_v2", owner),
-        documents_v2_revisions: recordSet(this.sql,
-          "SELECT r.* FROM documents_v2_revisions r JOIN documents_v2 d ON d.id=r.document_id WHERE d.owner_id=?", owner),
+        documents_v2_revisions: recordSet(
+          this.sql,
+          "SELECT r.* FROM documents_v2_revisions r JOIN documents_v2 d ON d.id=r.document_id WHERE d.owner_id=?",
+          owner
+        ),
         documents_v2_checkpoints: owned(this.sql, "documents_v2_checkpoints", owner),
         documents_v2_sources: owned(this.sql, "documents_v2_sources", owner),
         documents_v2_source_chunks: sourceChunks,
-        documents_v2_extractions: recordSet(this.sql, "SELECT e.* FROM documents_v2_extractions e JOIN documents_v2_sources s ON s.id=e.source_id WHERE s.owner_id=?", owner),
-        documents_v2_pages: recordSet(this.sql, "SELECT p.* FROM documents_v2_pages p JOIN documents_v2_sources s ON s.id=p.source_id WHERE s.owner_id=?", owner),
-        documents_v2_jobs: recordSet(this.sql, "SELECT j.source_id,j.status,j.attempt,j.error_code,j.created_at,j.updated_at FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=?", owner)
+        documents_v2_extractions: recordSet(
+          this.sql,
+          "SELECT e.* FROM documents_v2_extractions e JOIN documents_v2_sources s ON s.id=e.source_id WHERE s.owner_id=?",
+          owner
+        ),
+        documents_v2_pages: recordSet(
+          this.sql,
+          "SELECT p.* FROM documents_v2_pages p JOIN documents_v2_sources s ON s.id=p.source_id WHERE s.owner_id=?",
+          owner
+        ),
+        documents_v2_jobs: recordSet(
+          this.sql,
+          "SELECT j.source_id,j.status,j.attempt,j.error_code,j.created_at,j.updated_at FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=?",
+          owner
+        )
       },
       originals,
       complete: true
@@ -115,13 +148,17 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
   async readBinary(owner: string, id: string): Promise<BinaryStream | null> {
     const chunkId = /^v2-([a-f0-9-]{36})-(0|[1-9][0-9]{0,8})$/iu.exec(id);
     if (chunkId) {
-      const chunk = this.sql.prepare("SELECT c.data,c.sha256 FROM documents_v2_source_chunks c JOIN documents_v2_sources s ON s.id=c.source_id WHERE s.owner_id=? AND s.id=? AND c.offset_bytes=?")
-        .get(owner,chunkId[1]!,Number(chunkId[2])) as {data:Uint8Array;sha256:string} | undefined;
+      const chunk = this.sql
+        .prepare(
+          "SELECT c.data,c.sha256 FROM documents_v2_source_chunks c JOIN documents_v2_sources s ON s.id=c.source_id WHERE s.owner_id=? AND s.id=? AND c.offset_bytes=?"
+        )
+        .get(owner, chunkId[1]!, Number(chunkId[2])) as
+        { data: Uint8Array; sha256: string } | undefined;
       if (!chunk) return null;
       const data = Buffer.from(chunk.data);
-      const original = descriptor(id,id+".bin","application/octet-stream",data);
-      if (original.sha256!==chunk.sha256) throw Error("CORRUPT_DOCUMENT_CHUNK");
-      return {stream:Readable.from([data]),original};
+      const original = descriptor(id, id + ".bin", "application/octet-stream", data);
+      if (original.sha256 !== chunk.sha256) throw Error("CORRUPT_DOCUMENT_CHUNK");
+      return { stream: Readable.from([data]), original };
     }
     const row = this.sql
       .prepare("SELECT project_id FROM document_library_files WHERE owner_id=? AND id=?")
@@ -139,15 +176,36 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
     epochValid(this.sql, owner, epoch);
     const count = this.answers.deleteOwner(owner);
     const checkpoints = purge(this.sql, "documents_v2_checkpoints", owner);
-    const revisions = Number(this.sql.prepare("SELECT count(*) n FROM documents_v2_revisions r JOIN documents_v2 d ON d.id=r.document_id WHERE d.owner_id=?").get(owner)?.n);
+    const revisions = Number(
+      this.sql
+        .prepare(
+          "SELECT count(*) n FROM documents_v2_revisions r JOIN documents_v2 d ON d.id=r.document_id WHERE d.owner_id=?"
+        )
+        .get(owner)?.n
+    );
     const documents = purge(this.sql, "documents_v2", owner);
-    const sourceRecords = Number(this.sql.prepare(`SELECT
+    const sourceRecords = Number(
+      this.sql
+        .prepare(
+          `SELECT
       (SELECT count(*) FROM documents_v2_source_chunks c JOIN documents_v2_sources s ON s.id=c.source_id WHERE s.owner_id=?) +
       (SELECT count(*) FROM documents_v2_extractions e JOIN documents_v2_sources s ON s.id=e.source_id WHERE s.owner_id=?) +
       (SELECT count(*) FROM documents_v2_pages p JOIN documents_v2_sources s ON s.id=p.source_id WHERE s.owner_id=?) +
-      (SELECT count(*) FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=?) n`).get(owner,owner,owner,owner)?.n);
+      (SELECT count(*) FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=?) n`
+        )
+        .get(owner, owner, owner, owner)?.n
+    );
     const sources = purge(this.sql, "documents_v2_sources", owner);
-    return { deleted_records: count.answers + count.originals + checkpoints + revisions + documents + sources + sourceRecords };
+    return {
+      deleted_records:
+        count.answers +
+        count.originals +
+        checkpoints +
+        revisions +
+        documents +
+        sources +
+        sourceRecords
+    };
   }
 }
 

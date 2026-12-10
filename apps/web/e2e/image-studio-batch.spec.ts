@@ -77,7 +77,9 @@ test("image variants require approval of exact current inputs and use distinct r
   await page.getByRole("combobox", { name: "Количество вариантов", exact: true }).selectOption("2");
   const consent = page.getByRole("checkbox", { name: /Разрешаю до 2 отдельных запросов/ });
   const start = page.getByRole("button", { name: "Запустить пакет", exact: true });
-  await expect(page.getByText("Доступно до 2 одновременных запросов, максимум 8 в пакете.")).toBeVisible();
+  await expect(
+    page.getByText("Доступно до 2 одновременных запросов, максимум 8 в пакете.")
+  ).toBeVisible();
   await consent.check();
   await expect(start).toBeEnabled();
   await prompt.fill("Город на Марсе");

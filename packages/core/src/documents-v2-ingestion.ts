@@ -78,7 +78,7 @@ export function fragmentIngestionPage(
     return result;
   }
   result.text_sha256 = digest(input.text);
-  for (let start = 0; start < input.text.length; ) {
+  for (let start = 0; start < input.text.length;) {
     let end = Math.min(input.text.length, start + fragmentChars);
     const previous = input.text.charCodeAt(end - 1);
     const next = input.text.charCodeAt(end);

@@ -1,11 +1,19 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openDatabase, runMigrations, DocumentSourceStore, DOCUMENT_SOURCE_LIMITS } from "../src/index.js";
+import {
+  openDatabase,
+  runMigrations,
+  DocumentSourceStore,
+  DOCUMENT_SOURCE_LIMITS
+} from "../src/index.js";
 
 const scope = { project_id: "p", owner_id: "owner" };
 const hash = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 const input = (data: Uint8Array, name = "source.txt") => ({
-  id: randomUUID(), name, bytes: data.byteLength, sha256: hash(data)
+  id: randomUUID(),
+  name,
+  bytes: data.byteLength,
+  sha256: hash(data)
 });
 describe("documents v2 original upload storage", () => {
   let db: ReturnType<typeof openDatabase>;
@@ -13,13 +21,20 @@ describe("documents v2 original upload storage", () => {
   beforeEach(async () => {
     db = openDatabase(":memory:");
     await runMigrations(db);
-    db.sqlite.prepare("INSERT INTO projects(id,owner_id,title,status,created_at,updated_at) VALUES(?,?,?,'ACTIVE','now','now')").run("p", "owner", "Test");
+    db.sqlite
+      .prepare(
+        "INSERT INTO projects(id,owner_id,title,status,created_at,updated_at) VALUES(?,?,?,'ACTIVE','now','now')"
+      )
+      .run("p", "owner", "Test");
     store = new DocumentSourceStore(db.sqlite);
   });
   afterEach(() => db.close());
 
   it("resumes fixed chunks, preserves UTF-8 crossing chunk boundaries and seals exactly once", () => {
-    const data = Buffer.concat([Buffer.alloc(DOCUMENT_SOURCE_LIMITS.chunkBytes - 1, 65), Buffer.from("Я!")]);
+    const data = Buffer.concat([
+      Buffer.alloc(DOCUMENT_SOURCE_LIMITS.chunkBytes - 1, 65),
+      Buffer.from("Я!")
+    ]);
     const file = input(data);
     const a = data.subarray(0, DOCUMENT_SOURCE_LIMITS.chunkBytes);
     const b = data.subarray(DOCUMENT_SOURCE_LIMITS.chunkBytes);
@@ -36,8 +51,12 @@ describe("documents v2 original upload storage", () => {
     expect(reopened.seal(scope, file.id).sealed).toBe(1);
     expect(Buffer.concat([...reopened.original(scope, file.id)])).toEqual(data);
     expect(() => reopened.cancel(scope, file.id)).toThrow("CONFLICT");
-    expect(() => db.sqlite.prepare("UPDATE documents_v2_sources SET name='changed'").run()).toThrow("IMMUTABLE_SOURCE");
-    expect(() => db.sqlite.prepare("UPDATE documents_v2_source_chunks SET data=x'00'").run()).toThrow("IMMUTABLE_SOURCE_CHUNK");
+    expect(() => db.sqlite.prepare("UPDATE documents_v2_sources SET name='changed'").run()).toThrow(
+      "IMMUTABLE_SOURCE"
+    );
+    expect(() =>
+      db.sqlite.prepare("UPDATE documents_v2_source_chunks SET data=x'00'").run()
+    ).toThrow("IMMUTABLE_SOURCE_CHUNK");
   });
 
   it("rejects foreign owners, inconsistent retries, invalid magic and full-file hash mismatch", () => {

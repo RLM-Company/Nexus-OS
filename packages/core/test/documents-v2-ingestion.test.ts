@@ -6,10 +6,7 @@ import {
   type ExtractedPage,
   type IngestionPage
 } from "../src/documents-v2-ingestion.js";
-import {
-  summarizeDocumentsV2Coverage,
-  verifyDocumentsV2Anchor
-} from "../src/documents-v2.js";
+import { summarizeDocumentsV2Coverage, verifyDocumentsV2Anchor } from "../src/documents-v2.js";
 
 const source = { source_id: "book", source_revision: 1, total_pages: 5000 };
 

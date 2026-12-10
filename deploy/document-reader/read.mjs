@@ -41,17 +41,47 @@ try {
     if (operation === "info") {
       const info = decode(run("/usr/bin/pdfinfo", [file]));
       const total = Number(/^Pages:\s+(\d+)\s*$/m.exec(info)?.[1]);
-      if (!Number.isSafeInteger(total) || total < 1 || total > 2000 || !/^Encrypted:\s+no\b/m.test(info))
+      if (
+        !Number.isSafeInteger(total) ||
+        total < 1 ||
+        total > 2000 ||
+        !/^Encrypted:\s+no\b/m.test(info)
+      )
         throw Error("PDF_NOT_SUPPORTED");
       payload = { total_pages: total };
     } else {
       const index = String(page);
-      let text = decode(run("/usr/bin/pdftotext", ["-f", index, "-l", index, "-enc", "UTF-8", "-nopgbrk", file, "-"]));
+      let text = decode(
+        run("/usr/bin/pdftotext", [
+          "-f",
+          index,
+          "-l",
+          index,
+          "-enc",
+          "UTF-8",
+          "-nopgbrk",
+          file,
+          "-"
+        ])
+      );
       let method = "text";
       if (!text.trim()) {
         const prefix = join(dir, "scan");
-        run("/usr/bin/pdftoppm", ["-f", index, "-l", index, "-scale-to", "1800", "-singlefile", "-png", file, prefix]);
-        text = decode(run("/usr/bin/tesseract", [prefix + ".png", "stdout", "-l", "rus+eng", "--psm", "3"]));
+        run("/usr/bin/pdftoppm", [
+          "-f",
+          index,
+          "-l",
+          index,
+          "-scale-to",
+          "1800",
+          "-singlefile",
+          "-png",
+          file,
+          prefix
+        ]);
+        text = decode(
+          run("/usr/bin/tesseract", [prefix + ".png", "stdout", "-l", "rus+eng", "--psm", "3"])
+        );
         method = "ocr";
       }
       payload = { text, method: text.trim() ? method : "unreadable" };

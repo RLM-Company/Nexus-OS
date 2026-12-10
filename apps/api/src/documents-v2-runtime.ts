@@ -14,11 +14,18 @@ export function configuredDocumentsV2(sql: DatabaseSync, env: NodeJS.ProcessEnv 
   const image = env.DOCUMENT_READER_IMAGE;
   const supplied = [url, tokenFile, image].filter(Boolean).length;
   if (supplied !== 0 && supplied !== 3) throw Error("DOCUMENT_READER_CONFIGURATION_INCOMPLETE");
-  const worker = url && tokenFile && image
-    ? new DocumentsV2Worker(new DocumentJobStore(sql), pages, createDocumentsV2HttpReader(sources, pages, {
-      url, image, token: readFileSync(tokenFile, "utf8").trim()
-    }))
-    : undefined;
+  const worker =
+    url && tokenFile && image
+      ? new DocumentsV2Worker(
+          new DocumentJobStore(sql),
+          pages,
+          createDocumentsV2HttpReader(sources, pages, {
+            url,
+            image,
+            token: readFileSync(tokenFile, "utf8").trim()
+          })
+        )
+      : undefined;
   const routes: DocumentsV2RouteDependencies = { sources, pages, ...(worker ? { worker } : {}) };
   let timer: ReturnType<typeof setInterval> | undefined;
   const active = new Set<Promise<void>>();
@@ -31,10 +38,17 @@ export function configuredDocumentsV2(sql: DatabaseSync, env: NodeJS.ProcessEnv 
       const tick = () => {
         if (stopped) return;
         for (let count = active.size; count < 2; count++) {
-          const task: Promise<void> = Promise.resolve().then(() => worker.runNext())
+          const task: Promise<void> = Promise.resolve()
+            .then(() => worker.runNext())
             .then(() => undefined)
-            .catch(() => { stopped = true; if (timer) clearInterval(timer); onError(); })
-            .finally(() => { active.delete(task); });
+            .catch(() => {
+              stopped = true;
+              if (timer) clearInterval(timer);
+              onError();
+            })
+            .finally(() => {
+              active.delete(task);
+            });
           active.add(task);
         }
       };

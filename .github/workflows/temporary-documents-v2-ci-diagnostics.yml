@@ -9,9 +9,9 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'fix/documents-v2-d03-ci'
+    if: github.head_ref == 'fix/documents-v2-d03-acceptance'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
@@ -28,24 +28,28 @@ jobs:
       - name: Pinned formatter output
         run: |
           set -euo pipefail
-          pnpm exec prettier --write apps/api/src/account-settings/privacy/integrated-adapters.ts docs/handoff/KOSMORA_DOCUMENTS_V2_D02.md packages/core/src/documents-v2-ingestion.ts packages/core/test/documents-v2-ingestion.test.ts packages/db/src/documents-v2-store.ts packages/db/test/documents-v2-store.test.ts apps/web/src/app/media-generation/image-studio-batch-panel.tsx apps/web/src/app/presentations/presentation-source.tsx apps/web/e2e/image-studio-batch.spec.ts apps/web/e2e/presentation-image-workspace.spec.ts
+          pnpm exec prettier --write apps/api/src/account-settings/privacy/integrated-adapters.ts apps/api/src/app.ts apps/api/src/documents-v2-http-reader.ts apps/api/src/documents-v2-local-reader.ts apps/api/src/documents-v2-routes.ts apps/api/src/documents-v2-runtime.ts apps/api/src/documents-v2-worker.ts apps/api/test/documents-v2-api.test.ts apps/api/test/documents-v2-local-reader.test.ts apps/api/test/documents-v2-worker.test.ts apps/web/e2e/image-studio-batch.spec.ts deploy/document-reader/read.mjs deploy/document-reader/runner.mjs deploy/document-reader/runner.test.mjs deploy/document-reader/sidecar.mjs packages/core/src/documents-v2-ingestion.ts packages/core/test/documents-v2-ingestion.test.ts packages/db/src/document-job-store.ts packages/db/src/document-page-store.ts packages/db/src/document-source-store.ts packages/db/src/documents-v2-store.ts packages/db/test/document-job-store.test.ts packages/db/test/document-page-store.test.ts packages/db/test/document-source-store.test.ts packages/db/test/documents-v2-store.test.ts
           git diff --name-only -z | while IFS= read -r -d '' f; do
             printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
             base64 -w 120 "$f"
-            printf 'KOSMORA_FORMAT_END\n'
+            printf '\nKOSMORA_FORMAT_END\n'
           done
       - run: pnpm typecheck
       - run: pnpm lint
         if: always()
-      - run: pnpm --filter @cosmora/core exec vitest run test/documents-v2-ingestion.test.ts
+      - run: pnpm --filter @cosmora/core exec vitest run test/documents-v2-ingestion.test.ts test/documents-v2.test.ts
         if: always()
-      - run: pnpm --filter @cosmora/db exec vitest run test/documents-v2-store.test.ts
+      - run: pnpm --filter @cosmora/db exec vitest run test/documents-v2-store.test.ts test/document-source-store.test.ts test/document-page-store.test.ts test/document-job-store.test.ts
         if: always()
-      - run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @cosmora/api exec vitest run test/documents-v2-api.test.ts test/documents-v2-worker.test.ts test/documents-v2-local-reader.test.ts
         if: always()
-      - name: Reproduce both browser regressions
+      - run: node --test deploy/document-reader/runner.test.mjs
         if: always()
-        run: pnpm --filter @cosmora/web exec playwright test e2e/image-studio-batch.spec.ts e2e/presentation-image-workspace.spec.ts
-        env:
-          KOSMORA_E2E_PRODUCTION: "1"
-          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Real isolated reader fixture acceptance
+        if: always()
+        run: |
+          set -euo pipefail
+          docker build --build-arg READER_BASE_IMAGE=node:24-bookworm-slim -f deploy/document-reader/Dockerfile -t kosmora-reader-ci .
+          image="$(docker image inspect --format '{{.Id}}' kosmora-reader-ci)"
+          export READER_TEST_IMAGE="$image"
+          node --test deploy/document-reader/real-reader.test.mjs
