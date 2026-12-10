@@ -16,6 +16,8 @@ import {
   type DataWorkbook
 } from "@cosmora/contracts/data-workbook";
 import { WorkbookPanel } from "./studio-data-workbook-panel";
+import { formattedCell,styleMap,styleKey } from "@cosmora/contracts/data-cell-styles";
+import { TableFormatPanel,cellCss } from "./studio-data-format-panel";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import type { CsvTable } from "./studio-csv";
 import type { DataCellEdit } from "./studio-data-edit";
@@ -166,6 +168,7 @@ export function DataWorkbench({
   const [cellEdit, setCellEdit] = useState<DataCellEdit | null>(null);
   const [formulaEnabled, setFormulaEnabled] = useState(false);
   const [formulaValues, setFormulaValues] = useState<FormulaValue[]>([]);
+  const cellStyles=useMemo(()=>settings?styleMap(settings):new Map(),[settings]);
   const calculated = useMemo(
     () =>
       table
@@ -1252,6 +1255,7 @@ export function DataWorkbench({
             </div>
             <div className={styles.box}>
               <h3>Таблица</h3>
+              <TableFormatPanel height={table.rows.length} width={table.headers.length} disabled={busy||exporting||serverBusy||!!cellEdit} onApply={(range,style)=>commitStructure({kind:"format",range,style})}/>
               <small>
                 Формулы: {settings.formula_cells?.length ?? 0} · ошибок:{" "}
                 {formulaValues.filter((cell) => cell.value.startsWith("#")).length}. CSV/XLSX и
@@ -1336,7 +1340,7 @@ export function DataWorkbench({
                     <tr>
                       <th scope="col">Строка</th>
                       {settings.columns.map((col) => (
-                        <th key={col} scope="col">
+                        <th key={col} scope="col" style={cellCss(cellStyles.get(styleKey(-1,col)))}>
                           {col + 1}. {columns[col]}
                         </th>
                       ))}
@@ -1347,11 +1351,12 @@ export function DataWorkbench({
                       <tr key={idx}>
                         <th scope="row">{idx + 1}</th>
                         {settings.columns.map((col) => (
-                          <td key={col}>
+                          <td key={col} style={cellCss(cellStyles.get(styleKey(idx,col)))}>
                             {editing ? (
                               <button
                                 type="button"
                                 className={styles.cellButton}
+                                style={cellCss(cellStyles.get(styleKey(idx,col)))}
                                 disabled={busy || exporting}
                                 aria-label={`Изменить ячейку: строка ${idx + 1}, столбец ${col + 1}`}
                                 onClick={() => {
@@ -1368,11 +1373,10 @@ export function DataWorkbench({
                                   });
                                 }}
                               >
-                                {formulaMap.get(formulaKey(idx, col)) ??
-                                  (table.rows[idx]?.[col] || "—")}
+                                {formattedCell(formulaMap.get(formulaKey(idx,col))??(table.rows[idx]?.[col]||"—"),cellStyles.get(styleKey(idx,col)),settings.types[col]==="number")}
                               </button>
                             ) : (
-                              (formulaMap.get(formulaKey(idx, col)) ?? table.rows[idx]?.[col])
+                              formattedCell(formulaMap.get(formulaKey(idx,col))??table.rows[idx]?.[col]??"",cellStyles.get(styleKey(idx,col)),settings.types[col]==="number")
                             )}
                           </td>
                         ))}

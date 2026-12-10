@@ -1,3 +1,4 @@
+import { validateStyleCells, type StyledCell } from "./data-cell-styles.js";
 import { FORMULA_LIMIT, validateFormulaCells, type FormulaCell } from "./data-formulas.js";
 
 export type CsvTable = { delimiter: string; headers: string[]; rows: string[][] };
@@ -27,6 +28,7 @@ export type DataSettings = {
   measure: number;
   chart: DataChart;
   formula_cells?: FormulaCell[];
+  cell_styles?: StyledCell[];
 };
 export type DataWorkspace = {
   schema: "kosmora.studio.data";
@@ -106,6 +108,7 @@ export function validateDataSettings(value: unknown, width: number): asserts val
       ))
   )
     throw Error("Некорректный список формул.");
+  validateStyleCells(value.cell_styles, width);
   const sort = value.sort;
   if (
     sort !== null &&
@@ -147,5 +150,6 @@ export function parseDataWorkspace(source: string): DataWorkspace {
   validateDataTable(value.table);
   validateDataSettings(value.settings, value.table.headers.length);
   validateFormulaCells(value.table, value.settings);
+  validateStyleCells(value.settings.cell_styles,value.table.headers.length,value.table.rows.length);
   return value as unknown as DataWorkspace;
 }

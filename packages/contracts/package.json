@@ -138,6 +138,11 @@
       "development": "./src/data-workbook.ts",
       "types": "./src/data-workbook.ts",
       "default": "./dist/data-workbook.js"
+    },
+    "./data-cell-styles": {
+      "development": "./src/data-cell-styles.ts",
+      "types": "./src/data-cell-styles.ts",
+      "default": "./dist/data-cell-styles.js"
     }
   },
   "files": [

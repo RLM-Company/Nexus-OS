@@ -11,6 +11,7 @@ import {
   FORMULA_LIMIT,
   type FormulaCell
 } from "@cosmora/contracts/data-formulas";
+import { remapStyleCells, validateStyleCells, applyCellStyleRange, type CellStyle, type StyleRange } from "@cosmora/contracts/data-cell-styles";
 import { initialDataSettings } from "./studio-data-core";
 import { applyDataCellEdit, type DataCellEdit, DATA_EDIT_HISTORY_LIMIT } from "./studio-data-edit";
 
@@ -19,7 +20,8 @@ export type TableStructureOperation =
   | { kind: "insert_row" | "delete_row"; index: number }
   | { kind: "insert_column" | "delete_column"; index: number }
   | { kind: "rename_column"; index: number; name: string }
-  | { kind: "paste"; row: number; column: number; rows: string[][] };
+  | { kind: "paste"; row: number; column: number; rows: string[][] }
+  | { kind: "format"; range: StyleRange; style: CellStyle | null };
 export type TableHistoryEntry =
   | { kind: "cell"; edit: DataCellEdit; cost: number }
   | { kind: "structure"; before: TableState; after: TableState; cost: number };
@@ -131,7 +133,7 @@ export function applyTableStructure(
       const rows = table.rows.slice();
       if (insert) rows.splice(operation.index, 0, Array<string>(width).fill(""));
       else rows.splice(operation.index, 1);
-      next = { table: { ...table, rows }, settings };
+      next = { table: { ...table, rows }, settings:remapStyleCells(settings,"row",operation.index,insert) };
       break;
     }
     case "insert_column":
@@ -150,8 +152,12 @@ export function applyTableStructure(
       });
       next = {
         table: { ...table, headers, rows },
-        settings: remapSettings(settings, operation.index, insert)
+        settings: remapSettings(remapStyleCells(settings,"column",operation.index,insert), operation.index, insert)
       };
+      break;
+    }
+    case "format": {
+      next={table,settings:applyCellStyleRange(table,settings,operation.range,operation.style)};
       break;
     }
     case "rename_column": {
@@ -215,6 +221,7 @@ export function applyTableStructure(
   validateDataTable(next.table);
   validateDataSettings(next.settings, next.table.headers.length);
   validateFormulaCells(next.table, next.settings);
+  validateStyleCells(next.settings.cell_styles,next.table.headers.length,next.table.rows.length);
   if (bytes(next) > DATA_LIMITS.workspaceBytes - 1024) throw Error("Таблица превышает 16 МБ.");
   return next;
 }
