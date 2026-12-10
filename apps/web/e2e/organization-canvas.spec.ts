@@ -55,6 +55,7 @@ test("edits a multi-department organization and preserves a stale draft", async 
   );
   await page.reload();
   await page.getByRole("button", { name: title + " Версия 2" }).click();
+  await page.getByRole("button", { name: "Управление Stars", exact: true }).click();
   await expect(page.getByRole("button", { name: /^Финансист · Финансы А/ })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Агент Финансист · Финансы А", exact: true })
