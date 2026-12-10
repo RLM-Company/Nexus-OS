@@ -1,3 +1,5 @@
+import { createDocumentGenerationTransport } from "./documents-v2-generation-transport.js";
+import { configuredDocumentsV2 } from "./documents-v2-runtime.js";
 import { meetingPrivacy } from "./meeting-privacy.js";
 import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
 import { configuredMcpDiscovery } from "./mcp-discovery.js";
@@ -250,6 +252,33 @@ try {
   managerWorkStore.contextMemory.semanticRanker = semanticRanker;
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
+  const documentsV2 = configuredDocumentsV2(database.sqlite, process.env, {
+    transport: createDocumentGenerationTransport(
+      modelRuntime.gateway,
+      modelRuntime.chat,
+      sharedBudget
+    ),
+    allowed: (scope) => {
+      if (
+        !projectStore.getProject(scope.project_id, scope.owner_id) ||
+        emergencyStopStore.getBlockingStop(scope.project_id, scope.owner_id)
+      )
+        return false;
+      const profile = policyStore.getProfile(scope.project_id);
+      // Conservative initial policy: no conditional, scoped or overridden grants.
+      // Manual model consent and confidential routing are additional requirements.
+      if (!profile || profile.overrides.length) return false;
+      return (["context.project.read", "workspace.write"] as const).every((capability) =>
+        profile.grants.some(
+          (grant) =>
+            grant.capability_id === capability &&
+            (grant.mode === "AUTONOMOUS" || grant.mode === "FULL") &&
+            !grant.scope.length &&
+            !grant.conditions.length
+        )
+      );
+    }
+  });
   managerWorkCoordinator = new ManagerWorkCoordinator({
     ...(config.managerTimeoutMs === 0 ? { operationTimeoutMs: 0 } : {}),
     ownerBudget: accountStore,
@@ -327,7 +356,9 @@ try {
       database.sqlite,
       documentLibrary,
       documentAnswerStore,
-      documentAnswerService
+      documentAnswerService,
+      documentsV2?.worker,
+      documentsV2?.generation
     )
   );
   ownerPrivacy.register(new WorkPrivacyAdapter(database.sqlite, managerWorkCoordinator));
@@ -404,6 +435,7 @@ try {
       researchCoordinator = coordinator;
     },
     documentLibrary,
+    ...(documentsV2 ? { documentsV2: documentsV2.routes } : {}),
     documentAnswerService,
     projectMembershipStore,
     starsCollaborationStore,
@@ -543,6 +575,7 @@ try {
     await semanticRanker?.close();
   });
   app.addHook("preClose", async () => {
+    await documentsV2?.stop();
     await semanticIndex?.stop();
   });
   if (semanticRanker)
@@ -581,6 +614,7 @@ try {
     app.log.warn({ recoveredChatRuns }, "Recovered interrupted ordinary-chat runs after restart");
   }
   await app.listen({ host: config.apiHost, port: config.apiPort });
+  documentsV2?.start(() => app?.log.error("Documents V2 queue stopped after internal failure"));
   semanticIndex?.start();
   managerWorkCoordinator.start();
   managerBackgroundCoordinator.start();

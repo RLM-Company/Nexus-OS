@@ -250,3 +250,11 @@ export {
   upgradeAccountProfileColumns,
   upgradeAccountTaskDecomposition
 } from "./account-profile-upgrade.js";
+export * from "./documents-v2-store.js";
+export * from "./document-source-store.js";
+export * from "./document-page-store.js";
+export * from "./document-job-store.js";
+export * from "./document-template-store.js";
+export * from "./document-layout-store.js";
+export * from "./document-generation-store.js";
+export * from "./document-image-store.js";

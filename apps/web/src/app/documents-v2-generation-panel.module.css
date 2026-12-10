@@ -1,0 +1,91 @@
+.workspace,
+.generator {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin-top: 18px;
+}
+.workspace {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.row h3 {
+  margin: 0;
+}
+.generator fieldset {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.generator label {
+  display: grid;
+  gap: 6px;
+}
+.generator textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  resize: vertical;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.generator .check {
+  display: flex;
+  align-items: flex-start;
+}
+.generator small,
+.workspace small {
+  color: var(--muted);
+}
+.generator progress {
+  width: 100%;
+}
+.section,
+.notice,
+.proposal {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.proposal {
+  background: var(--panel);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.proposal p,
+.outline p {
+  margin: 0;
+}
+.outline {
+  display: grid;
+  gap: 10px;
+  padding-left: 22px;
+}
+.saved {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.library {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.library button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

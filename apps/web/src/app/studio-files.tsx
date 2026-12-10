@@ -23,6 +23,7 @@ import {
 } from "./studio-csv";
 import { WorkspaceIcon as Icon } from "./workspace-icons";
 import styles from "./studio-files.module.css";
+import { DocumentsV2TemplatePanel } from "./documents-v2-template-panel";
 import { OfficeDocumentWorkspace } from "./office-document-workspace";
 import { StudioDocumentLibrary } from "./studio-files-library";
 
@@ -378,6 +379,7 @@ export function StudioFiles({
           <p>Документы, данные и код — локально в одном рабочем окне.</p>
         </div>
       </header>
+      {projectId && <DocumentsV2TemplatePanel key={projectId} projectId={projectId} />}
       <OfficeDocumentWorkspace />
       <StudioDocumentLibrary
         key={projectId ?? "no-project"}

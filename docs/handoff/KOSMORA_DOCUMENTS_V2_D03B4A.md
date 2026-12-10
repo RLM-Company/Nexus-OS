@@ -1,0 +1,5 @@
+# Documents V2 D03b4a — authenticated source API
+
+Opt-in server flag KOSMORA_DOCUMENTS_V2_ENABLED=true; default disabled. Uses existing owner authentication, project ownership and lifecycle fence. New routes under /api/v1/projects/:projectId/documents-v2/sources accept upload declaration, fixed-size chunks with explicit hash, seal, status, cancellation of incomplete upload, original download, text extraction, coverage and exact page fragments. No caller-supplied extracted text is trusted. Public opt-in cap is 20 MB; TXT/CSV extraction is capped at 2 MB. PDF/DOCX extraction returns 503 until an isolated reader service is connected. No paid provider calls or subprocesses on this API host.
+
+Synthetic HTTP tests cover upload, invalid hashes, retry, download, TXT extraction, unknown project and fail-closed PDF. Real PDF/OCR acceptance, isolated worker scheduling, privacy quiesce coordination, deletion of individual sealed sources, upload expiration, frontend and CI remain release gates. Do not enable the flag in production yet. Existing legacy library routes are unchanged.

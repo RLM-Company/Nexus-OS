@@ -74,3 +74,13 @@ export * from "./stars-organization-tasks.js";
 export * from "./stars-organization-meetings.js";
 
 export * from "./stars-proactive.js";
+
+export * from "./documents-v2.js";
+export * from "./documents-v2-ingestion.js";
+export * from "./documents-v2-templates.js";
+export * from "./documents-v2-generation.js";
+export * from "./documents-v2-editor.js";
+export * from "./documents-v2-formatting.js";
+export * from "./documents-v2-pagination.js";
+
+export * from "./documents-v2-review.js";

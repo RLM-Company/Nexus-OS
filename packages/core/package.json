@@ -13,7 +13,12 @@
       "development": "./src/index.ts",
       "types": "./src/index.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./documents-browser": {
+      "types": "./src/documents-v2-browser.ts",
+      "default": "./src/documents-v2-browser.ts"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist"

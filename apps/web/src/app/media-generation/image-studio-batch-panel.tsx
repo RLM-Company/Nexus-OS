@@ -287,6 +287,7 @@ export function ImageStudioBatchPanel({
         <label>
           Количество
           <select
+            aria-label="Количество вариантов"
             value={count}
             disabled={busy || slots.length > 0}
             onChange={(e) => {

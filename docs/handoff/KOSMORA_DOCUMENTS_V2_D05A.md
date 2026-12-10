@@ -1,0 +1,5 @@
+# Documents V2 D05a — generation core
+
+Adds bounded plan and section prompts, exact-shape parsing, document/revision/target binding, deterministic validation of approved plans, and explicit section replacement. Applying a proposal preserves all other blocks, styles, page layout and template provenance; cited blocks are rejected until evidence-aware editing is implemented. No unverified source anchors are created. Initial limit: 20 paragraph targets; each section up to 12,000 characters, 20 paragraphs; blank and structured templates supported. The plan describes existing targets, not arbitrary insertion or deletion of headings.
+
+This is the deterministic generation boundary, not a connected model workflow. D05b must wire provider dispatch to the canonical owner budget and project policy, durable request receipts/checkpoints, cancellation and status. D05c must expose the plan review and per-section generation UI. Source retrieval and verified citations require the evidence-aware stage. CI pending; do not activate production.
