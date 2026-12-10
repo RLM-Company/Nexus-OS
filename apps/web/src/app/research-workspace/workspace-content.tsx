@@ -21,7 +21,12 @@ import type {
   ResearchSource,
   ResearchSourceReceipt
 } from "@cosmora/core";
-import { researchCoverage, COVERAGE_LABELS, researchContinuations, researchContinuationDelta } from "@cosmora/contracts/research-evidence";
+import {
+  researchCoverage,
+  COVERAGE_LABELS,
+  researchContinuations,
+  researchContinuationDelta
+} from "@cosmora/contracts/research-evidence";
 import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
 
 type Project = { id: string; title: string };
@@ -329,7 +334,10 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
           (run) => run.id === requested && run.status === "completed"
         );
         if (parent) {
-          const draft = readRefinementDraft(parent.id, parent.search_mode === "search" || !parent.search_mode ? 240 : 2000);
+          const draft = readRefinementDraft(
+            parent.id,
+            parent.search_mode === "search" || !parent.search_mode ? 240 : 2000
+          );
           if (draft !== null) {
             setRefinement(parent);
             setReuseParentEvidence(readRefinementReuse(parent.id));
@@ -982,39 +990,68 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               {current.search_mode === "deep_research" && current.status === "completed" && (
                 <section aria-label="Продолжение исследования">
                   <h3>Продолжить исследование</h3>
-                  <p>Выберите пробел, вопрос или расхождение. Откроется редактируемый черновик с прежними настройками поиска. Запуск и использование модели требуют отдельного действия.</p>
+                  <p>
+                    Выберите пробел, вопрос или расхождение. Откроется редактируемый черновик с
+                    прежними настройками поиска. Запуск и использование модели требуют отдельного
+                    действия.
+                  </p>
                   {researchContinuations(current).length ? (
                     <ul>
                       {researchContinuations(current).map((item) => (
                         <li key={item.question}>
-                          <button type="button" disabled={busy} onClick={() => openRefinement(current, item.question)}>
-                            {item.kind === "gap" ? "Пробел" : item.kind === "aspect" ? "Аспект" : item.kind === "conflict" ? "Расхождение" : "Вопрос"}: {item.label}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => openRefinement(current, item.question)}
+                          >
+                            {item.kind === "gap"
+                              ? "Пробел"
+                              : item.kind === "aspect"
+                                ? "Аспект"
+                                : item.kind === "conflict"
+                                  ? "Расхождение"
+                                  : "Вопрос"}
+                            : {item.label}
                           </button>
                         </li>
                       ))}
                     </ul>
-                  ) : <p>Автоматических предложений нет. Можно уточнить вопрос вручную.</p>}
+                  ) : (
+                    <p>Автоматических предложений нет. Можно уточнить вопрос вручную.</p>
+                  )}
                 </section>
               )}
-              {current.search_mode === "deep_research" && current.parent_run_id && (() => {
-                const parent = runs.find((run) => run.id === current.parent_run_id && run.project_id === current.project_id);
-                if (!parent) return <p>Исходный отчёт не загружен; сравнение снимков недоступно.</p>;
-                const delta = researchContinuationDelta(parent.sources, current.sources);
-                return (
-                  <section aria-label="Изменения относительно исходного исследования">
-                    <h3>Изменения относительно исходного исследования</h3>
-                    <ul>
-                      <li>Новые адреса: {delta.newSources}</li>
-                      <li>Переиспользованные снимки: {delta.reusedSnapshots}</li>
-                      <li>Совпадающие дайджесты: {delta.sameDigest}</li>
-                      <li>Изменившиеся дайджесты: {delta.changedDigest}</li>
-                      <li>Неизвестная версия: {delta.unknownVersion}</li>
-                      <li>Прежние адреса без прочитанного снимка в текущем отчёте: {delta.absentParentSources}</li>
-                    </ul>
-                    <small>Сравниваются только сохранённые читаемые источники. Отсутствие адреса не означает опровержение; новый адрес не доказывает независимость.</small>
-                  </section>
-                );
-              })()}
+              {current.search_mode === "deep_research" &&
+                current.parent_run_id &&
+                (() => {
+                  const parent = runs.find(
+                    (run) =>
+                      run.id === current.parent_run_id && run.project_id === current.project_id
+                  );
+                  if (!parent)
+                    return <p>Исходный отчёт не загружен; сравнение снимков недоступно.</p>;
+                  const delta = researchContinuationDelta(parent.sources, current.sources);
+                  return (
+                    <section aria-label="Изменения относительно исходного исследования">
+                      <h3>Изменения относительно исходного исследования</h3>
+                      <ul>
+                        <li>Новые адреса: {delta.newSources}</li>
+                        <li>Переиспользованные снимки: {delta.reusedSnapshots}</li>
+                        <li>Совпадающие дайджесты: {delta.sameDigest}</li>
+                        <li>Изменившиеся дайджесты: {delta.changedDigest}</li>
+                        <li>Неизвестная версия: {delta.unknownVersion}</li>
+                        <li>
+                          Прежние адреса без прочитанного снимка в текущем отчёте:{" "}
+                          {delta.absentParentSources}
+                        </li>
+                      </ul>
+                      <small>
+                        Сравниваются только сохранённые читаемые источники. Отсутствие адреса не
+                        означает опровержение; новый адрес не доказывает независимость.
+                      </small>
+                    </section>
+                  );
+                })()}
               {current.search_mode === "deep_research" && (
                 <ResearchStructuredReport run={current} runId={current.id} />
               )}
@@ -1110,7 +1147,13 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                     type="button"
                     disabled={busy || !availability?.available}
                     onClick={() => {
-                      openRefinement(current, readRefinementDraft(current.id, current.search_mode === "search" || !current.search_mode ? 240 : 2000) ?? current.question);
+                      openRefinement(
+                        current,
+                        readRefinementDraft(
+                          current.id,
+                          current.search_mode === "search" || !current.search_mode ? 240 : 2000
+                        ) ?? current.question
+                      );
                     }}
                   >
                     Уточнить вопрос
