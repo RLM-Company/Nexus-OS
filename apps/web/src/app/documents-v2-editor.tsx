@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentSelection } from "@cosmora/core";
+import { DocumentEvidencePanel } from "./documents-v2-evidence-panel";
 import { DocumentSelectionPanel } from "./documents-v2-selection-panel";
 import type { DocumentsV2, DocumentsV2Block } from "@cosmora/contracts";
 import {
@@ -169,6 +170,7 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,o
         signal.throwIfAborted();setRecovery(null);setRecoveryAccepted(true);setRecoveryError("");setCheckpointed(null);
       })}>Удалить черновик</button>
     </section>}
+    <DocumentEvidencePanel projectId={projectId} document={document} disabled={busy||dirty} onBusy={onBusy} onSaved={onSaved}/>
     <DocumentSelectionPanel projectId={projectId} document={document} selection={selection} disabled={busy||dirty} onAccept={(next)=>change(next)}/>
     <fieldset className={styles.toolbar} disabled={busy}>
       <legend>Добавить блок в конец документа</legend>

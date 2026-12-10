@@ -18,6 +18,7 @@ import {
   type TemplateCatalog
 } from "./documents-v2-template-client";
 import styles from "./documents-v2-template-panel.module.css";
+import { DocumentEvidencePanel } from "./documents-v2-evidence-panel";
 import { DocumentsV2GenerationWorkspace } from "./documents-v2-generation-panel";
 
 type Layout = DocumentTemplateInput["page_layout"];
@@ -581,6 +582,7 @@ export function DocumentsV2TemplatePanel({ projectId }: { projectId: string }) {
           )}
         </div>
       )}
+      <DocumentEvidencePanel projectId={projectId}/>
       <DocumentsV2GenerationWorkspace projectId={projectId} created={created} />
     </section>
   );

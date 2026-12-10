@@ -76,6 +76,11 @@ describe("documents v2 opt-in source API", () => {
     const result = await app.inject({ method: "GET", url: base + "/" + id + "/pages/1" });
     expect(result.statusCode).toBe(200);
     expect(result.json<{ fragments: { text: string }[] }>().fragments[0]?.text).toBe(text);
+    expect((await app.inject({method:"GET",url:base})).json()).toMatchObject({sources:[{id,sealed:1}]});
+    const found=await app.inject({method:"POST",url:base+"/"+id+"/search",payload:{query:"Сумма",cursor:{page:1,fragment:0,offset:0},page_limit:10}});
+    expect(found.statusCode,found.body).toBe(200);
+    expect(found.json()).toMatchObject({hits:[{anchor:{source_id:id,quote:"Сумма",page:1},extraction:"text"}],next:null,examined:{text:1}});
+    expect((await app.inject({method:"GET",url:"/api/v1/projects/unknown/documents-v2/sources"})).statusCode).toBe(404);
   });
   it("denies unknown projects, unsealed downloads, and PDF execution on the API host", async () => {
     const id = randomUUID();

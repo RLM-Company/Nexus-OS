@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { loadServerConfig } from "@cosmora/config";
 import type { DocumentsV2 } from "@cosmora/contracts";
 import {
@@ -106,6 +106,30 @@ describe("Documents V2 generation API", () => {
     expect((await app.inject({method:"GET",url:path+"/generation/jobs/"+id})).json()).toMatchObject({kind:"selection",result:{replacement:"Новый текст",start_utf16:0,end_utf16:4}});
     expect((await app.inject({method:"GET",url:path})).json()).toEqual(doc);
     expect((await app.inject({method:"POST",url:path+"/generation/apply",payload:{revision:1,job_ids:[id],replace_existing:true,approved:true}})).statusCode).toBe(409);
+  });
+  it("binds a citation to trusted immutable extraction and protects it from forged evidence",async()=>{
+    const source=randomUUID(),bytes=Buffer.from("Источник содержит факт.");
+    const sha256=createHash("sha256").update(bytes).digest("hex");
+    const path=base+"/sources/"+source;
+    expect((await app.inject({method:"POST",url:base+"/sources",payload:{id:source,name:"source.txt",bytes:bytes.length,sha256}})).statusCode).toBe(201);
+    expect((await app.inject({method:"PUT",url:path+"/chunks/0",headers:{"content-type":"application/vnd.kosmora.document-chunk","x-kosmora-chunk-sha256":sha256},payload:bytes})).statusCode).toBe(200);
+    expect((await app.inject({method:"POST",url:path+"/seal"})).statusCode).toBe(200);
+    expect((await app.inject({method:"POST",url:path+"/extract"})).statusCode).toBe(200);
+    const search=await app.inject({method:"POST",url:path+"/search",payload:{query:"факт",cursor:{page:1,fragment:0,offset:0},page_limit:10}});
+    expect(search.statusCode,search.body).toBe(200);
+    const anchor=search.json<{hits:{anchor:import("@cosmora/contracts").DocumentsV2Anchor}[]}>().hits[0]!.anchor;
+    const created=await app.inject({method:"POST",url:base+"/documents",payload:{template_id:"blank",template_revision:1,title:"Evidence"}});
+    expect(created.statusCode).toBe(201);
+    const doc=created.json<DocumentsV2>(),docPath=base+"/documents/"+doc.id;
+    const request={revision:doc.revision,block_id:doc.blocks[0]!.id,anchor,approved:true,acknowledge_ocr:false};
+    expect((await app.inject({method:"POST",url:docPath+"/citations",payload:{...request,anchor:{...anchor,quote:"ложь"}}})).statusCode).toBe(409);
+    const attached=await app.inject({method:"POST",url:docPath+"/citations",payload:request});
+    expect(attached.statusCode,attached.body).toBe(200);
+    const saved=attached.json<DocumentsV2>();
+    expect(saved.revision).toBe(2);
+    expect((await app.inject({method:"GET",url:docPath+"/citations/verify?revision=2&offset=0"})).json()).toMatchObject({checks:[{verified:true,extraction:"text"}],next:null});
+    expect((await app.inject({method:"PUT",url:docPath,payload:{...saved,citations:[]}})).statusCode).toBe(409);
+    expect((await app.inject({method:"DELETE",url:docPath+"/citations/"+saved.citations[0]!.id+"?revision=2&approved=true"})).statusCode).toBe(200);
   });
   it("applies approved proposals together, rejects stale revisions, and never redispatches a repeated request", async () => {
     const created = await app.inject({

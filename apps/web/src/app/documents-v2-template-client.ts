@@ -63,14 +63,14 @@ async function sha256(data: ArrayBuffer) {
   ).join("");
 }
 
-export async function uploadTemplateReference(
+export async function uploadDocumentSource(
   projectId: string,
   file: File,
   signal: AbortSignal,
   progress: (fraction: number) => void
 ): Promise<Reference> {
-  if (!/\.(pdf|docx)$/iu.test(file.name) || file.size < 1 || file.size > 20_000_000)
-    throw Error("Референс: PDF или DOCX, до 20 МБ.");
+  if (!/\.(pdf|docx|txt|csv)$/iu.test(file.name) || file.size < 1 || file.size > 20_000_000)
+    throw Error("Источник: PDF, DOCX, TXT или CSV, до 20 МБ.");
   const data = await file.arrayBuffer();
   signal.throwIfAborted();
   const hash = await sha256(data);
@@ -107,6 +107,10 @@ export async function uploadTemplateReference(
   }
 }
 
+export function uploadTemplateReference(projectId:string,file:File,signal:AbortSignal,progress:(fraction:number)=>void){
+  if(!/\.(pdf|docx)$/iu.test(file.name))return Promise.reject(Error("Референс: PDF или DOCX, до 20 МБ."));
+  return uploadDocumentSource(projectId,file,signal,progress);
+}
 export function createDocumentDraft(
   projectId: string,
   input: {
