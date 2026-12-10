@@ -150,6 +150,10 @@ export function parseDataWorkspace(source: string): DataWorkspace {
   validateDataTable(value.table);
   validateDataSettings(value.settings, value.table.headers.length);
   validateFormulaCells(value.table, value.settings);
-  validateStyleCells(value.settings.cell_styles,value.table.headers.length,value.table.rows.length);
+  validateStyleCells(
+    value.settings.cell_styles,
+    value.table.headers.length,
+    value.table.rows.length
+  );
   return value as unknown as DataWorkspace;
 }

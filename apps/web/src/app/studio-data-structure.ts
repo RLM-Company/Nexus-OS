@@ -11,7 +11,13 @@ import {
   FORMULA_LIMIT,
   type FormulaCell
 } from "@cosmora/contracts/data-formulas";
-import { remapStyleCells, validateStyleCells, applyCellStyleRange, type CellStyle, type StyleRange } from "@cosmora/contracts/data-cell-styles";
+import {
+  remapStyleCells,
+  validateStyleCells,
+  applyCellStyleRange,
+  type CellStyle,
+  type StyleRange
+} from "@cosmora/contracts/data-cell-styles";
 import { initialDataSettings } from "./studio-data-core";
 import { applyDataCellEdit, type DataCellEdit, DATA_EDIT_HISTORY_LIMIT } from "./studio-data-edit";
 
@@ -133,7 +139,10 @@ export function applyTableStructure(
       const rows = table.rows.slice();
       if (insert) rows.splice(operation.index, 0, Array<string>(width).fill(""));
       else rows.splice(operation.index, 1);
-      next = { table: { ...table, rows }, settings:remapStyleCells(settings,"row",operation.index,insert) };
+      next = {
+        table: { ...table, rows },
+        settings: remapStyleCells(settings, "row", operation.index, insert)
+      };
       break;
     }
     case "insert_column":
@@ -152,12 +161,19 @@ export function applyTableStructure(
       });
       next = {
         table: { ...table, headers, rows },
-        settings: remapSettings(remapStyleCells(settings,"column",operation.index,insert), operation.index, insert)
+        settings: remapSettings(
+          remapStyleCells(settings, "column", operation.index, insert),
+          operation.index,
+          insert
+        )
       };
       break;
     }
     case "format": {
-      next={table,settings:applyCellStyleRange(table,settings,operation.range,operation.style)};
+      next = {
+        table,
+        settings: applyCellStyleRange(table, settings, operation.range, operation.style)
+      };
       break;
     }
     case "rename_column": {
@@ -221,7 +237,7 @@ export function applyTableStructure(
   validateDataTable(next.table);
   validateDataSettings(next.settings, next.table.headers.length);
   validateFormulaCells(next.table, next.settings);
-  validateStyleCells(next.settings.cell_styles,next.table.headers.length,next.table.rows.length);
+  validateStyleCells(next.settings.cell_styles, next.table.headers.length, next.table.rows.length);
   if (bytes(next) > DATA_LIMITS.workspaceBytes - 1024) throw Error("Таблица превышает 16 МБ.");
   return next;
 }

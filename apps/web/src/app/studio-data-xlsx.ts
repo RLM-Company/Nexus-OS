@@ -1,5 +1,5 @@
-import {makeXlsxStyles} from "./studio-data-xlsx-styles";
-import {validateStyleCells} from "@cosmora/contracts/data-cell-styles";
+import { makeXlsxStyles } from "./studio-data-xlsx-styles";
+import { validateStyleCells } from "@cosmora/contracts/data-cell-styles";
 import type { CsvTable } from "./studio-csv";
 import {
   DATA_LIMITS,
@@ -69,8 +69,8 @@ export async function exportDataXlsx(
   signal.throwIfAborted();
   validateDataTable(table);
   validateDataSettings(settings, table.headers.length);
-  validateStyleCells(settings.cell_styles,table.headers.length,table.rows.length);
-  const styles=makeXlsxStyles(settings,main);
+  validateStyleCells(settings.cell_styles, table.headers.length, table.rows.length);
+  const styles = makeXlsxStyles(settings, main);
   if (
     indexes.length > table.rows.length ||
     indexes.some((i) => !Number.isInteger(i) || i < 0 || i >= table.rows.length)
@@ -89,15 +89,17 @@ export async function exportDataXlsx(
     declaration +
       `<worksheet xmlns="${main}"><dimension ref="A1:${last}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="${settings.columns.length}" width="22" customWidth="1"/></cols><sheetData>`
   );
-  function row(values: string[], rowNumber: number, sourceRow:number): string {
+  function row(values: string[], rowNumber: number, sourceRow: number): string {
     return (
       `<row r="${rowNumber}">` +
       settings.columns
         .map((column, i) => {
           const raw = values[column] ?? "";
           const ref = columnName(i) + rowNumber;
-          const numeric = sourceRow!==-1 && settings.types[column] === "number" ? numberValue(raw) : null;
-          const style=styles.id(sourceRow,column),attr=style?` s="${style}"`:"";
+          const numeric =
+            sourceRow !== -1 && settings.types[column] === "number" ? numberValue(raw) : null;
+          const style = styles.id(sourceRow, column),
+            attr = style ? ` s="${style}"` : "";
           return numeric !== null
             ? `<c r="${ref}" t="n"${attr}><v>${numeric}</v></c>`
             : `<c r="${ref}" t="inlineStr"${attr}><is><t xml:space="preserve">${text(raw)}</t></is></c>`;
@@ -109,7 +111,7 @@ export async function exportDataXlsx(
   push(row(table.headers, 1, -1));
   for (let i = 0; i < indexes.length; i++) {
     signal.throwIfAborted();
-    push(row(table.rows[indexes[i]!]!, i + 2,indexes[i]!));
+    push(row(table.rows[indexes[i]!]!, i + 2, indexes[i]!));
     if ((i + 1) % 256 === 0) {
       progress?.(i + 1);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -142,7 +144,7 @@ export async function exportDataXlsx(
     declaration +
       `<Relationships xmlns="${packageRelations}"><Relationship Id="rId1" Type="${relations}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${relations}/styles" Target="styles.xml"/></Relationships>`
   );
-  add("xl/styles.xml",declaration+styles.xml());
+  add("xl/styles.xml", declaration + styles.xml());
   add("xl/worksheets/sheet1.xml", parts.join(""));
   const { zip } = await import("fflate");
   signal.throwIfAborted();
