@@ -45,7 +45,7 @@ export function SiteEditAgent({ projectId, content, format, path, disabled, onCh
     }
     return await result.json() as ManagerWork;
   };
-  const id = active ? work.id : null;
+  const id = active ? work?.id ?? null : null;
   useEffect(() => {
     if (!id) return;
     const controller = new AbortController();
@@ -93,6 +93,17 @@ export function SiteEditAgent({ projectId, content, format, path, disabled, onCh
     <p>Файл: {path}. Один исходник до 24 000 символов, план и независимая проверка Work. Не отправляйте ключи и секреты.</p>
     <label>Задача агенту<textarea value={goal} maxLength={2000} disabled={disabled || busy || Boolean(active) || Boolean(pending.current)} onChange={(event) => setGoal(event.target.value)} /></label>
     <button type="button" disabled={disabled || busy || Boolean(active) || gate !== "clear" || !file || file.length > 24000 || !goal.trim()} onClick={start}>{pending.current ? "Повторить отправку с тем же ключом" : "Предложить правку ИИ"}</button>
+    <button type="button" disabled={disabled || busy || Boolean(active) || Boolean(pending.current)} onClick={() => void action(async () => {
+      const signal = life.current?.signal;
+      if (!signal || signal.aborted) throw Error("Сеанс закрыт");
+      const response = await fetch(base, { cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+      if (!response.ok) throw Error("Не удалось восстановить историю Work");
+      const result = await response.json() as { items: ManagerWork[] };
+      const previous = result.items.find((item) => item.request.output_contract?.kind === "website" && item.request.output_contract.edit_file?.path === path && item.request.output_contract.edit_file.input === file);
+      if (!previous) throw Error("Для текущего исходника сохранённых предложений нет");
+      setApplied(false);
+      return previous;
+    })}>Восстановить последнюю задачу файла</button>
     {work && <><p role="status">Work: {work.status}</p>{work.plan && <p>{work.plan.summary}</p>}
       {(["approve","resume","cancel"] as const).filter((command) => command === "approve" ? work.status === "awaiting_approval" : command === "resume" ? work.status === "paused" : Boolean(active)).map((command) => <button key={command} type="button" disabled={busy || (command !== "cancel" && gate !== "clear")} onClick={() => void action(() => request(base + "/" + encodeURIComponent(work.id) + "/control", { version: work.version, action: command }))}>{command === "approve" ? "Подтвердить план" : command === "resume" ? "Продолжить" : "Отменить задачу"}</button>)}
     </>}
