@@ -331,9 +331,14 @@ export function sitePageForPreview(project: SiteProject, path = "index.html"): s
   const html = path === "index.html" ? project.html :
     project.pages?.find((page) => page.slug + ".html" === path)?.html;
   if (html === undefined) return null;
-  if (!project.stylesheet) return html;
+  const resources = new Map(project.resources.filter((resource) => resource.media_type.startsWith("image/")).map((resource) => ["resources/" + resource.name, resource]));
+  const resolved = html.replace(/(<img\b[^>]*?\bsrc\s*=\s*)(["'])(resources\/[A-Za-z0-9._-]+)\2/giu, (original: string, prefix: string, quote: string, path: string) => {
+    const resource = resources.get(path);
+    return resource ? prefix + quote + "data:" + resource.media_type + ";base64," + resource.data_base64 + quote : original;
+  });
+  if (!project.stylesheet) return resolved;
   // staticSiteDocument performs the actual inert parsing and sandboxing.
-  return html.replace(/<\/head\s*>/iu, (close) => "<style>" + project.stylesheet + "</style>" + close);
+  return resolved.replace(/<\/head\s*>/iu, (close) => "<style>" + project.stylesheet + "</style>" + close);
 }
 
 export const SITE_GENERATED_PAGE_LIMIT = 6;
