@@ -26,6 +26,8 @@ import { GamePreview } from "../games/game-preview";
 import { GameSourceEditor } from "../games/game-source-editor";
 import { GameSourcePreview } from "../games/game-source-preview";
 import { bindGameDiagnostic, type GameDiagnosticState } from "../games/game-error-diagnostic";
+import { SiteFileTree } from "../sites/site-file-tree";
+import { parseSiteProject, siteProjectFiles } from "@cosmora/contracts/site-project";
 import { SiteProjectPanel } from "../sites/site-project-panel";
 import { siteProjectFromDocument } from "../sites/site-project-compose";
 import { ShiningText, SystemMessage } from "../ui/kosmora-controls";
@@ -262,6 +264,9 @@ function ScopedCanvasEditor({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [siteMode, setSiteMode] = useState<"overview" | "preview" | "code" | "diff">("overview");
+  const [siteFileSelection, setSiteFileSelection] = useState({ scope: "", path: "index.html" });
+  const [siteFilesVisible, setSiteFilesVisible] = useState(true);
   // Runtime error of the last game launch, bound to the exact game.js version.
   // A diagnostic from an older run never presents itself as the current error.
   const [gameDiagnostic, setGameDiagnostic] = useState<GameDiagnosticState | null>(null);
@@ -821,6 +826,19 @@ function ScopedCanvasEditor({
     sitePreview && (previewFormat === "html" || previewFormat === "code")
       ? siteHtmlForPreview(preview)
       : null;
+  const siteFileScope = selected || initialDraft?.storageId || "new";
+  const siteFilePath = siteFileSelection.scope === siteFileScope ? siteFileSelection.path : "index.html";
+  const siteSelectedFile = (() => {
+    if (!sitePreview || draft.format !== "code" || siteFilePath === "index.html") return null;
+    try {
+      return siteProjectFiles(parseSiteProject(draft.content)).find((file) => file.path === siteFilePath) ?? null;
+    } catch {
+      return null;
+    }
+  })();
+  const activeSitePreview = !revisionPreview && siteSelectedFile?.kind === "page"
+    ? siteSelectedFile.content
+    : siteDocumentPreview;
   const readHistory = async (version?: number) => {
     if (working || !selected) return;
     setWorking(true);
@@ -843,7 +861,7 @@ function ScopedCanvasEditor({
     }
   };
   return (
-    <section className={styles.root} aria-label="Редактор Canvas">
+    <section className={`${styles.root}${sitePreview ? ` ${styles.siteStudio}` : ""}`} aria-label="Редактор Canvas">
       <header className={styles.heading}>
         <div>
           <h2>
@@ -869,8 +887,30 @@ function ScopedCanvasEditor({
           + Новый
         </button>
       </header>
-      <div className={styles.layout}>
-        <nav className={styles.files} aria-label="Артефакты проекта">
+      {sitePreview && (
+        <div className={styles.siteToolbar}>
+          <div role="group" aria-label="Режим редактора сайта">
+            {([["overview", "Обзор"], ["preview", "Preview"], ["code", "Code"], ["diff", "Diff"]] as const).map(([mode, label]) => (
+              <button type="button" key={mode} aria-pressed={siteMode === mode} onClick={() => setSiteMode(mode)}>{label}</button>
+            ))}
+          </div>
+          <button type="button" aria-expanded={siteFilesVisible} onClick={() => setSiteFilesVisible((value) => !value)}>
+            {siteFilesVisible ? "Скрыть файлы" : "Показать файлы"}
+          </button>
+        </div>
+      )}
+      <div className={styles.layout} data-site-files={sitePreview && !siteFilesVisible ? "closed" : "open"}>
+        <nav className={styles.files} aria-label="Артефакты проекта" hidden={sitePreview && !siteFilesVisible}>
+          {sitePreview && (
+            <SiteFileTree key={selected || initialDraft?.storageId || "new"} content={draft.content} format={draft.format} dirty={dirty}
+              onOpen={(file) => {
+                setSiteFileSelection({ scope: siteFileScope, path: file.path });
+                setRevisionPreview(null);
+                setSiteMode(file.kind === "page" ? "preview" : "code");
+              }}
+            />
+          )}
+          {sitePreview && <h3 className={styles.siteLibraryHeading}>Артефакты и версии</h3>}
           {loading && <p role="status">Загружаем артефакты…</p>}
           {!loading && !items.length && <p>В этом проекте пока нет артефактов.</p>}
           {items.map((item) => (
@@ -934,8 +974,22 @@ function ScopedCanvasEditor({
               Обновить список
             </button>
           </div>
+          {sitePreview && draft.format === "code" && (
+                <SiteProjectPanel
+                  content={draft.content}
+                  disabled={working || loading}
+                  onChange={(value) => {
+                    if (canvasBytes(value) > CANVAS_MAX_CONTENT_BYTES) {
+                      setError("Проект сайта превысит лимит 512 КиБ.");
+                      return;
+                    }
+                    setDraft((d) => ({ ...d, content: value }));
+                  }}
+                />
+              )}
         </nav>
         <div className={styles.editor}>
+          <div className={styles.siteSource} hidden={sitePreview && (siteMode === "preview" || siteMode === "diff")}>
           <div className={styles.fields}>
             <label>
               Название
@@ -1046,19 +1100,6 @@ function ScopedCanvasEditor({
                   setDraft((d) => ({ ...d, content: value }));
                 }}
               />
-              {sitePreview && draft.format === "code" && (
-                <SiteProjectPanel
-                  content={draft.content}
-                  disabled={working || loading}
-                  onChange={(value) => {
-                    if (canvasBytes(value) > CANVAS_MAX_CONTENT_BYTES) {
-                      setError("Проект сайта превысит лимит 512 КиБ.");
-                      return;
-                    }
-                    setDraft((d) => ({ ...d, content: value }));
-                  }}
-                />
-              )}
               {sitePreview && draft.format === "html" && (
                 <div className={styles.conflict} aria-label="Адресный проект сайта">
                   <strong>Адресный проект сайта</strong>
@@ -1100,6 +1141,14 @@ function ScopedCanvasEditor({
                 />
               )}
             </>
+          )}
+          </div>
+          {sitePreview && siteMode === "code" && siteSelectedFile && (
+            <section className={styles.siteFileDetail} aria-label="Выбранный файл">
+              <strong>{siteSelectedFile.path}</strong>
+              <p>Содержимое выбранного файла. Адресные правки доступны в панели проекта; общий исходник редактируется выше.</p>
+              <pre>{siteSelectedFile.encoding === "utf8" ? siteSelectedFile.content : `Ресурс · ${siteSelectedFile.mediaType} · Base64`}</pre>
+            </section>
           )}
           <div className={styles.count}>
             {canvasBytes(draft.content).toLocaleString("ru")} /{" "}
@@ -1188,6 +1237,7 @@ function ScopedCanvasEditor({
           )}
           {error && <SystemMessage>{error}</SystemMessage>}
           {notice && <SystemMessage kind="info">{notice}</SystemMessage>}
+          <div className={styles.sitePreviewPane} hidden={sitePreview && (siteMode === "code" || siteMode === "diff")}>
           <div className={styles.previewHead}>
             <h3>
               {revisionPreview ? `Просмотр версии ${revisionPreview.version}` : "Предпросмотр"}
@@ -1208,8 +1258,8 @@ function ScopedCanvasEditor({
               />
             ) : gamePreview && previewFormat === "code" ? (
               <GamePreview content={preview} />
-            ) : siteDocumentPreview !== null ? (
-              <SitePreview content={siteDocumentPreview} />
+            ) : activeSitePreview !== null ? (
+              <SitePreview content={activeSitePreview} />
             ) : (
               <CanvasPreview content={preview} format={previewFormat} />
             )}
@@ -1225,8 +1275,10 @@ function ScopedCanvasEditor({
               HTML показан только как текст: скрипты и внешние ресурсы не выполняются.
             </p>
           )}
+          </div>
+          {sitePreview && siteMode === "diff" && !loaded && <p>Сохраните первую версию сайта, чтобы сравнить изменения.</p>}
           {loaded && (
-            <section className={styles.history}>
+            <section className={styles.history} hidden={sitePreview && (siteMode === "preview" || siteMode === "code")}>
               <h3>История версий</h3>
               <div className={styles.comparisonControls}>
                 <label>

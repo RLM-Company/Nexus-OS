@@ -97,7 +97,7 @@ export function SitesWorkbench({
             ? kind === "game_project"
               ? "Разрабатывайте браузерные игры: собственная механика, исходники, запуск, консоль и версии проекта."
               : "Быстрые прототипы на готовых механиках: настройте правила и скачайте игру."
-            : "Создайте страницу с ИИ, отредактируйте код и сохраните готовый HTML."}
+            : "Создавайте сайты с ИИ, редактируйте исходники, проверяйте результат и сохраняйте версии."}
         </p>
       </header>
       <label>
@@ -365,7 +365,8 @@ function SiteProject({
         throw cause;
       }
     });
-  return (
+  const [agentVisible, setAgentVisible] = useState(true);
+  const agent = (
     <>
       <form
         className={styles.form}
@@ -554,6 +555,9 @@ function SiteProject({
           )}
         </section>
       )}
+    </>
+  );
+  const editor = (
       <CanvasEditor
         key={seed?.storageId ?? `${kind}-library`}
         projectId={projectId}
@@ -564,6 +568,24 @@ function SiteProject({
         {...(sourceProject ? { onGameFixRequest: (d) => void createRepair(d) } : {})}
         {...(seed ? { initialDraft: seed } : {})}
       />
-    </>
+  );
+  if (game) return <>{agent}{editor}</>;
+  return (
+    <section className={styles.studioShell} aria-label="Рабочая область Sites">
+      <div className={styles.studioBar}>
+        <strong>Sites / Студия</strong>
+        <span className={styles.caption}>{editorDirty ? "Есть несохранённые изменения" : "Нет несохранённых изменений"}</span>
+        <button type="button" aria-expanded={agentVisible} onClick={() => setAgentVisible((value) => !value)}>
+          {agentVisible ? "Скрыть агента" : "Показать агента"}
+        </button>
+      </div>
+      <div className={styles.studioGrid} data-agent={agentVisible ? "open" : "closed"}>
+        <aside className={styles.agentPane} aria-label="Агент разработки сайта" hidden={!agentVisible}>
+          <div className={styles.agentHeading}><strong>Агент разработки</strong><small>Work</small></div>
+          {agent}
+        </aside>
+        <div className={styles.studioEditor}>{editor}</div>
+      </div>
+    </section>
   );
 }

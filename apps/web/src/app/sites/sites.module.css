@@ -187,3 +187,32 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-control, 9px);
 }
+
+/* S03: real Work / Canvas studio; Games retain the original layout. */
+.studioShell { container-type: inline-size; margin-top: 16px; border: 1px solid var(--line); border-radius: var(--radius-panel, 12px); overflow: clip; background: var(--bg); }
+.studioBar { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--panel); }
+.studioBar > button { margin-left:auto; }
+.studioBar .caption { margin:0; }
+.studioGrid { display:grid; grid-template-columns: minmax(210px, 250px) minmax(0, 1fr); align-items:start; }
+.studioGrid[data-agent="closed"] { grid-template-columns:minmax(0,1fr); }
+.agentPane { min-width:0; padding:12px; background:var(--panel); border-right:1px solid var(--line); }
+.agentPane[hidden] { display:none; }
+.agentHeading,.treeHeading { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-bottom:10px; border-bottom:1px solid var(--line); }
+.agentHeading small,.treeHeading small { color:var(--muted); font-size:11px; }
+.agentPane .form,.agentPane .task { padding:12px 0; border:0; border-radius:0; margin:0; background:transparent; }
+.agentPane .task { border-top:1px solid var(--line); }
+.agentPane textarea { min-height:112px; }
+.studioEditor { min-width:0; padding:0 12px; }
+.fileTree { display:grid; gap:9px; border:1px solid var(--line); padding:10px; border-radius:8px; min-width:0; background:var(--panel); }
+.fileTree input { width:100%; min-width:0; }
+.fileTree .folderRow,.fileTree .fileRow { display:flex; align-items:center; gap:7px; width:100%; padding:6px; min-height:30px; text-align:left; border:1px solid transparent; background:transparent; border-radius:5px; font-size:12px; }
+.folderRow small { margin-left:auto; color:var(--muted); }
+.fileRows { padding-left:12px; display:grid; gap:3px; }
+.fileRow span:last-child { overflow-wrap:anywhere; min-width:0; }
+.fileRow[aria-current="true"] { background:var(--surface-hover); border-color:var(--line); }
+.filePath { overflow-wrap:anywhere; font-family:monospace; color:var(--muted); }
+.fileTree .caption { margin:0; font-size:11px; }
+@container (max-width: 760px) {
+  .studioGrid { grid-template-columns:minmax(0,1fr); }
+  .agentPane { border-right:0; border-bottom:1px solid var(--line); }
+}
