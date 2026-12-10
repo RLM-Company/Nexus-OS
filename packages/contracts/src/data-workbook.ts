@@ -5,6 +5,7 @@ import {
   type CsvTable,
   type DataSettings
 } from "./data-workspace.js";
+import { validateStyleCells, CELL_STYLE_LIMIT } from "./data-cell-styles.js";
 import { FORMULA_LIMIT, validateFormulaCells } from "./data-formulas.js";
 
 export const WORKBOOK_SHEETS = 12;
@@ -47,7 +48,8 @@ export function validateDataWorkbook(value: unknown): asserts value is DataWorkb
   const ids = new Set<string>(),
     names = new Set<string>();
   let cells = 0,
-    formulas = 0;
+    formulas = 0,
+    styled = 0;
   for (const sheet of value.sheets) {
     if (
       !record(sheet) ||
@@ -61,6 +63,13 @@ export function validateDataWorkbook(value: unknown): asserts value is DataWorkb
     validateDataTable(sheet.table);
     validateDataSettings(sheet.settings, sheet.table.headers.length);
     validateFormulaCells(sheet.table, sheet.settings);
+    validateStyleCells(
+      sheet.settings.cell_styles,
+      sheet.table.headers.length,
+      sheet.table.rows.length
+    );
+    styled += sheet.settings.cell_styles?.length ?? 0;
+    if (styled > CELL_STYLE_LIMIT) throw Error("Книга превышает 10 000 оформленных ячеек.");
     cells += (sheet.table.rows.length + 1) * sheet.table.headers.length;
     formulas += sheet.settings.formula_cells?.length ?? 0;
     if (cells > DATA_LIMITS.cells || formulas > FORMULA_LIMIT)
