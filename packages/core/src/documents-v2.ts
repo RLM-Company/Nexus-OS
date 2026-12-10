@@ -1,5 +1,7 @@
 import type { DocumentsV2, DocumentsV2Anchor, DocumentsV2Coverage } from "@cosmora/contracts";
 
+import { validTextSpans } from "./documents-v2-formatting.js";
+
 /** Semantic checks after structural schema validation at a trusted boundary. */
 export function validateDocumentsV2(document: DocumentsV2): string[] {
   const issues: string[] = [];
@@ -21,6 +23,8 @@ export function validateDocumentsV2(document: DocumentsV2): string[] {
     blockIds.add(block.id);
     if (block.style_id !== undefined && !styleIds.has(block.style_id))
       issues.push("unknown_style:" + block.id);
+    if ((block.kind === "paragraph" || block.kind === "heading") && !validTextSpans(block.text,block.spans))
+      issues.push("invalid_text_spans:" + block.id);
     if (block.kind === "table" && block.rows.some((row) => row.length !== block.rows[0]?.length))
       issues.push("ragged_table:" + block.id);
   }

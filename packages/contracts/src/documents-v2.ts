@@ -39,13 +39,28 @@ export const DocumentsV2AnchorSchema = Type.Object(
 export type DocumentsV2Anchor = Static<typeof DocumentsV2AnchorSchema>;
 
 const base = { id, style_id: Type.Optional(id) };
+export const DocumentInlineStyleSchema = Type.Object({
+  bold: Type.Optional(Type.Boolean()),
+  italic: Type.Optional(Type.Boolean()),
+  underline: Type.Optional(Type.Boolean()),
+  color: Type.Optional(Type.String({ pattern: "^#[0-9a-fA-F]{6}$" })),
+  font_family: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+  font_pt: Type.Optional(Type.Number({ minimum: 4, maximum: 144 }))
+}, { additionalProperties: false });
+export type DocumentInlineStyle = Static<typeof DocumentInlineStyleSchema>;
+export const DocumentTextSpanSchema = Type.Object({
+  start_utf16: offset, end_utf16: offset, style: DocumentInlineStyleSchema
+}, { additionalProperties: false });
+export type DocumentTextSpan = Static<typeof DocumentTextSpanSchema>;
+const spans = Type.Optional(Type.Array(DocumentTextSpanSchema, { maxItems: 1000 }));
+const list_kind = Type.Optional(Type.Union([Type.Literal("bullet"),Type.Literal("number")]));
 const cell = Type.Array(text, { minItems: 1, maxItems: 100 });
 const headingLevel = Type.Integer({ minimum: 1, maximum: 6 });
 const tableRows = Type.Array(cell, { minItems: 1, maxItems: 1000 });
 export const DocumentsV2BlockSchema = Type.Union([
-  Type.Object({ ...base, kind: Type.Literal("paragraph"), text }, { additionalProperties: false }),
+  Type.Object({ ...base, kind: Type.Literal("paragraph"), text, spans, list_kind }, { additionalProperties: false }),
   Type.Object(
-    { ...base, kind: Type.Literal("heading"), level: headingLevel, text },
+    { ...base, kind: Type.Literal("heading"), level: headingLevel, text, spans },
     { additionalProperties: false }
   ),
   Type.Object(

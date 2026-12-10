@@ -1,0 +1,5 @@
+# Documents V2 D06b — structured inline and page formatting
+
+Adds optional backward-compatible UTF-16 ranges for bold, italic, underline, color, font and font size; range validation prevents overlapping ranges and surrogate splits. Selection tools compose or clear styles. Text edits preserve unchanged prefix/suffix and inherit styles inside a single span. Paragraphs support bullet or sequential number markers; page and document defaults are editable when unlocked. Formatting lock protects layout, default style, named styles and explicit range/list changes. Generation cannot replace a paragraph with inline spans until formatting-aware generation is implemented.
+
+The UI remains a block editor with textarea selection and a styled preview, not a fully inline WYSIWYG editing surface. Page settings are persisted but exact physical pagination is deferred; list markers are block-level, not nested lists. No new image handling. D06a diagnostics passed TypeScript, lint and 42 targeted Vitest tests. D06b CI pending; no paid calls or production activation.

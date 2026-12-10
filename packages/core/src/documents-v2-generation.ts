@@ -163,6 +163,7 @@ export function applyDocumentSectionProposal(
   if (!target || target.kind !== "paragraph") throw Error("DOCUMENT_GENERATION_TARGET_UNKNOWN");
   if (document.citations.some((citation) => citation.block_id === target.id))
     throw Error("DOCUMENT_GENERATION_CITED_BLOCK");
+  if (target.spans?.length) throw Error("DOCUMENT_GENERATION_FORMATTED_BLOCK");
   if (target.text.trim() && !options.replaceExisting)
     throw Error("DOCUMENT_GENERATION_REPLACE_REQUIRES_APPROVAL");
   return draft(

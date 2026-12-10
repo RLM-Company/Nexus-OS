@@ -462,50 +462,165 @@ function DocumentGenerator({
   );
 }
 
-export function DocumentsV2GenerationWorkspace({projectId,created}:{projectId:string;created:DocumentsV2|null}) {
-  const [documents,setDocuments]=useState<DocumentSummary[]|null>(null);
-  const [opened,setOpened]=useState<DocumentsV2|null>(null);
-  const [mode,setMode]=useState<"editor"|"generator">("editor");
-  const [dirty,setDirty]=useState(false);
-  const [openEpoch,setOpenEpoch]=useState(0);
-  const [error,setError]=useState("");
-  const [busy,setBusy]=useState(false);
-  const pending=useRef<AbortController|null>(null);
-  useEffect(()=>()=>pending.current?.abort(),[]);
-  const run=async(action:(signal:AbortSignal)=>Promise<void>)=>{
-    if(pending.current)return;
-    const controller=new AbortController();
-    pending.current=controller;setBusy(true);setError("");
-    try{await action(controller.signal);}
-    catch(err){if(!controller.signal.aborted)setError(err instanceof Error?err.message:"Ошибка открытия документа.");}
-    finally{if(!controller.signal.aborted)setBusy(false);if(pending.current===controller)pending.current=null;}
+export function DocumentsV2GenerationWorkspace({
+  projectId,
+  created
+}: {
+  projectId: string;
+  created: DocumentsV2 | null;
+}) {
+  const [documents, setDocuments] = useState<DocumentSummary[] | null>(null);
+  const [opened, setOpened] = useState<DocumentsV2 | null>(null);
+  const [mode, setMode] = useState<"editor" | "generator">("editor");
+  const [dirty, setDirty] = useState(false);
+  const [openEpoch, setOpenEpoch] = useState(0);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  const run = async (action: (signal: AbortSignal) => Promise<void>) => {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      await action(controller.signal);
+    } catch (err) {
+      if (!controller.signal.aborted)
+        setError(err instanceof Error ? err.message : "Ошибка открытия документа.");
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+      if (pending.current === controller) pending.current = null;
+    }
   };
-  const open=(id:string)=>run(async(signal)=>{
-    if(dirty&&!window.confirm("Отказаться от несохранённых изменений?"))return;
-    const document=await readDocument(projectId,id,signal);
-    signal.throwIfAborted();setDirty(false);setOpened(document);setMode("editor");setOpenEpoch((old)=>old+1);
-  });
-  return <section className={styles.workspace} aria-label="Документы проекта">
-    <header className={styles.row}><h3>Мои документы</h3>
-      <button type="button" disabled={busy} onClick={()=>void run(async(signal)=>{
-        const list=await listDocuments(projectId,signal);signal.throwIfAborted();setDocuments(list.documents);
-      })}>{documents?"Обновить список":"Открыть документы"}</button></header>
-    {error&&<p role="alert">{error}</p>}
-    {created&&<button type="button" disabled={busy} onClick={()=>void open(created.id)}>Открыть созданный черновик «{created.title}»</button>}
-    {documents&&<div className={styles.library}>{documents.length===0&&<small>Нет сохранённых документов.</small>}
-      {documents.map((item)=><button type="button" key={item.id} disabled={busy} aria-pressed={opened?.id===item.id} onClick={()=>void open(item.id)}>{item.title} · v{item.revision}</button>)}
-      <small>Последние 100 документов проекта.</small></div>}
-    {opened&&<><div className={styles.row}><button type="button" disabled={busy} onClick={()=>void open(opened.id)}>Обновить документ</button>
-      <button type="button" disabled={busy} onClick={()=>{if(!dirty||window.confirm("Отказаться от несохранённых изменений?")){setDirty(false);setOpened(null);}}}>Закрыть документ</button></div>
-      <div className={styles.row}>
-        <button type="button" aria-pressed={mode==="editor"} onClick={()=>setMode("editor")}>Редактор</button>
-        <button type="button" aria-pressed={mode==="generator"} disabled={dirty} onClick={()=>setMode("generator")}>ИИ-генератор</button>
-        {dirty&&<small>Сохраните изменения перед переходом к генератору.</small>}
-      </div>
-      {mode==="editor"?<DocumentsV2Editor key={opened.id+":"+opened.revision+":"+openEpoch} projectId={projectId} document={opened} onDirty={setDirty} onSaved={(saved)=>{
-        setDirty(false);setOpened(saved);setDocuments((old)=>old?.map((item)=>item.id===saved.id?{...item,title:saved.title,revision:saved.revision}:item)??null);
-      }}/>:<DocumentGenerator key={opened.id+":"+opened.revision+":"+openEpoch} projectId={projectId} document={opened} onSaved={(saved)=>{
-        setOpened(saved);setDocuments((old)=>old?.map((item)=>item.id===saved.id?{...item,title:saved.title,revision:saved.revision}:item)??null);
-      }}/>}</>}
-  </section>;
+  const open = (id: string) =>
+    run(async (signal) => {
+      if (dirty && !window.confirm("Отказаться от несохранённых изменений?")) return;
+      const document = await readDocument(projectId, id, signal);
+      signal.throwIfAborted();
+      setDirty(false);
+      setOpened(document);
+      setMode("editor");
+      setOpenEpoch((old) => old + 1);
+    });
+  return (
+    <section className={styles.workspace} aria-label="Документы проекта">
+      <header className={styles.row}>
+        <h3>Мои документы</h3>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void run(async (signal) => {
+              const list = await listDocuments(projectId, signal);
+              signal.throwIfAborted();
+              setDocuments(list.documents);
+            })
+          }
+        >
+          {documents ? "Обновить список" : "Открыть документы"}
+        </button>
+      </header>
+      {error && <p role="alert">{error}</p>}
+      {created && (
+        <button type="button" disabled={busy} onClick={() => void open(created.id)}>
+          Открыть созданный черновик «{created.title}»
+        </button>
+      )}
+      {documents && (
+        <div className={styles.library}>
+          {documents.length === 0 && <small>Нет сохранённых документов.</small>}
+          {documents.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              disabled={busy}
+              aria-pressed={opened?.id === item.id}
+              onClick={() => void open(item.id)}
+            >
+              {item.title} · v{item.revision}
+            </button>
+          ))}
+          <small>Последние 100 документов проекта.</small>
+        </div>
+      )}
+      {opened && (
+        <>
+          <div className={styles.row}>
+            <button type="button" disabled={busy} onClick={() => void open(opened.id)}>
+              Обновить документ
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (!dirty || window.confirm("Отказаться от несохранённых изменений?")) {
+                  setDirty(false);
+                  setOpened(null);
+                }
+              }}
+            >
+              Закрыть документ
+            </button>
+          </div>
+          <div className={styles.row}>
+            <button
+              type="button"
+              aria-pressed={mode === "editor"}
+              onClick={() => setMode("editor")}
+            >
+              Редактор
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === "generator"}
+              disabled={dirty}
+              onClick={() => setMode("generator")}
+            >
+              ИИ-генератор
+            </button>
+            {dirty && <small>Сохраните изменения перед переходом к генератору.</small>}
+          </div>
+          {mode === "editor" ? (
+            <DocumentsV2Editor
+              key={opened.id + ":" + opened.revision + ":" + openEpoch}
+              projectId={projectId}
+              document={opened}
+              onDirty={setDirty}
+              onSaved={(saved) => {
+                setDirty(false);
+                setOpened(saved);
+                setDocuments(
+                  (old) =>
+                    old?.map((item) =>
+                      item.id === saved.id
+                        ? { ...item, title: saved.title, revision: saved.revision }
+                        : item
+                    ) ?? null
+                );
+              }}
+            />
+          ) : (
+            <DocumentGenerator
+              key={opened.id + ":" + opened.revision + ":" + openEpoch}
+              projectId={projectId}
+              document={opened}
+              onSaved={(saved) => {
+                setOpened(saved);
+                setDocuments(
+                  (old) =>
+                    old?.map((item) =>
+                      item.id === saved.id
+                        ? { ...item, title: saved.title, revision: saved.revision }
+                        : item
+                    ) ?? null
+                );
+              }}
+            />
+          )}
+        </>
+      )}
+    </section>
+  );
 }

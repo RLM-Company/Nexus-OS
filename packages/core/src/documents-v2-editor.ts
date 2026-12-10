@@ -1,4 +1,5 @@
 import type { DocumentsV2 } from "@cosmora/contracts";
+import { replaceStyledText } from "./documents-v2-formatting.js";
 import { validateDocumentsV2 } from "./documents-v2.js";
 
 const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
@@ -36,7 +37,15 @@ export function prepareManualDocumentEdit(
       !equal(current.page_layout, candidate.page_layout) ||
       !equal(current.default_style, candidate.default_style) ||
       !equal(current.styles, candidate.styles) ||
-      candidate.blocks.some((block) => block.style_id !== existing.get(block.id)?.style_id))
+      candidate.blocks.some((block) => {
+        const old = existing.get(block.id);
+        if (block.style_id !== old?.style_id) return true;
+        if (block.kind === "paragraph" && block.list_kind !== (old?.kind === "paragraph" ? old.list_kind : undefined)) return true;
+        if (block.kind !== "paragraph" && block.kind !== "heading") return false;
+        const expected = old && (old.kind === "paragraph" || old.kind === "heading")
+          ? replaceStyledText(old,block.text).spans ?? [] : [];
+        return !equal(block.spans ?? [], expected);
+      }))
       throw Error("DOCUMENT_EDIT_FORMAT_LOCKED");
   }
   const { id, revision, ...draft } = structuredClone(candidate);
