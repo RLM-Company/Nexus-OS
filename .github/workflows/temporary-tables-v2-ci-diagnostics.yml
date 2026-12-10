@@ -1,0 +1,42 @@
+name: Temporary Tables v2 CI diagnostics
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.head_ref == 'feat/tables-v2-t01-structure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned formatter output
+        run: |
+          set -euo pipefail
+          git diff --name-only -z 9e947296 -- apps packages deploy docs/handoff | xargs -0 -r pnpm exec prettier --write --ignore-unknown
+          git diff --name-only -z | while IFS= read -r -d '' f; do
+            printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+            base64 -w 120 "$f"
+            printf '\nKOSMORA_FORMAT_END\n'
+          done
+      - run: pnpm typecheck
+      - run: pnpm lint
+        if: always()
+      - run: pnpm --filter @cosmora/web exec vitest run src/app/studio-data-structure.test.ts src/app/studio-data-edit.test.ts src/app/studio-csv.test.ts src/app/studio-data-xlsx.test.ts src/app/studio-data-xlsx-import.test.ts
+        if: always()
