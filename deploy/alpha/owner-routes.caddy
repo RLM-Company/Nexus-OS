@@ -16,7 +16,7 @@ handle {
 		query surface=multi-agent
 	}
 	handle @stars_legacy {
-		redir /stars/organizations 302
+		redir * /stars/organizations 302
 	}
 	@api path /api/*
 	handle @api {
