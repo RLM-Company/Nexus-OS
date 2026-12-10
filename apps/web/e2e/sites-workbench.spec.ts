@@ -359,3 +359,29 @@ test("generates a multi-page Work bundle and opens the actual project and shared
   await canvas.getByRole("button", { name: "Сохранить версию", exact: true }).click();
   await expect(canvas.getByRole("status").filter({ hasText: "Артефакт создан" })).toBeVisible();
 });
+
+
+test("selects a design direction and reference and submits the actual structured brief", async ({ page, request }) => {
+  const id = await project(request);
+  await page.goto(`/?surface=sites&project=${id}`);
+  await page.getByRole("combobox", { name: "Проект сайта", exact: true }).selectOption(id);
+  await page.getByLabel("Что создаём?", { exact: true }).fill("E2E_WEBSITE_WORK: портфолио");
+  await page.getByText("Дизайн и референсы", { exact: true }).click();
+  await page.getByLabel("Использовать дизайн-бриф").check();
+  await page.getByLabel("Шаблон", { exact: true }).selectOption("portfolio");
+  await page.getByRole("button", { name: /Редакционный/ }).click();
+  const panel = page.locator("details").filter({ hasText: "Дизайн и референсы" });
+  await panel.getByLabel("Название", { exact: true }).fill("Архитектурный референс");
+  await panel.getByLabel("URL референса").fill("https://example.com/design");
+  await panel.getByLabel("Что взять из референса").fill("Строгая сетка и крупные заголовки");
+  await panel.getByRole("button", { name: "Добавить референс" }).click();
+  await expect(panel.getByText("Архитектурный референс", { exact: true })).toBeVisible();
+  const outgoing = page.waitForRequest((req) => req.method() === "POST" && new URL(req.url()).pathname === `/api/v1/projects/${id}/work`);
+  await page.getByRole("button", { name: "Создать сайт", exact: true }).click();
+  const payload = (await outgoing).postDataJSON();
+  expect(payload.output_contract.design).toMatchObject({
+    template: "portfolio", direction: "editorial", typography: "serif",
+    references: [{ kind: "link", label: "Архитектурный референс", url: "https://example.com/design" }]
+  });
+  await expect(page.getByRole("status").filter({ hasText: "Сайт подготовлен" })).toBeVisible();
+});

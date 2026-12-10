@@ -324,7 +324,7 @@ export function editSiteResource(source: string, resource: SiteResource) {
 export function validSiteStylesheet(value: unknown): value is string {
   return typeof value === "string" && Boolean(value.trim()) &&
     new TextEncoder().encode(value).length <= SITE_BLOCK_MAX_BYTES &&
-    !/[<>\u0000]/u.test(value) && !/@import\b|url\s*\(/iu.test(value);
+    !/[<>]/u.test(value) && !value.includes("\0") && !/@import\b|url\s*\(/iu.test(value);
 }
 
 export function sitePageForPreview(project: SiteProject, path = "index.html"): string | null {
