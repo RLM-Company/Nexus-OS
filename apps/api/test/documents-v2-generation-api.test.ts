@@ -81,13 +81,13 @@ describe("Documents V2 generation API", () => {
     const candidate={...doc,title:"Recovered"};
     const write=()=>app.inject({method:"PUT",url:path+"/draft",payload:{document:candidate,expected_token:null}});
     const first=await write();
-    expect(first.statusCode).toBe(200);
+    expect(first.statusCode,first.body).toBe(200);
     const saved=first.json<{token:string;document:DocumentsV2}>();
     expect((await write()).statusCode).toBe(409);
     expect((await app.inject({method:"GET",url:path+"/draft"})).json()).toMatchObject({draft:saved});
     expect((await app.inject({method:"GET",url:path})).json<DocumentsV2>().revision).toBe(1);
     const result=await app.inject({method:"PUT",url:path,payload:candidate,headers:{"x-kosmora-draft-token":saved.token}});
-    expect(result.statusCode).toBe(200);
+    expect(result.statusCode,result.body).toBe(200);
     expect(result.json<DocumentsV2>().revision).toBe(2);
     expect((await app.inject({method:"GET",url:path+"/draft"})).json()).toEqual({draft:null});
   });
