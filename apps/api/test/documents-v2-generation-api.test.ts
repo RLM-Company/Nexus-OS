@@ -2,8 +2,14 @@ import { randomUUID } from "node:crypto";
 import { loadServerConfig } from "@cosmora/config";
 import type { DocumentsV2 } from "@cosmora/contracts";
 import {
-  DocumentGenerationStore, DocumentsV2Store, DocumentTemplateStore,
-  DocumentPageStore, DocumentSourceStore, ProjectStore, openDatabase, runMigrations
+  DocumentGenerationStore,
+  DocumentsV2Store,
+  DocumentTemplateStore,
+  DocumentPageStore,
+  DocumentSourceStore,
+  ProjectStore,
+  openDatabase,
+  runMigrations
 } from "@cosmora/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
@@ -25,13 +31,29 @@ describe("Documents V2 generation API", () => {
     const documents = new DocumentsV2Store(db.sqlite);
     allowed = true;
     calls = 0;
-    service = new DocumentsV2GenerationService(documents, new DocumentGenerationStore(db.sqlite, documents), ({ prompt }) => {
-      calls++;
-      const input = JSON.parse(prompt.input) as { targets?: { block_id: string; heading: string }[]; target?: { block_id: string } };
-      return Promise.resolve(JSON.stringify(input.targets
-        ? input.targets.map((target) => ({ block_id: target.block_id, heading: target.heading, instruction: "Черновик" }))
-        : { block_id: input.target?.block_id, paragraphs: ["Сгенерированный черновик"] }));
-    }, () => allowed);
+    service = new DocumentsV2GenerationService(
+      documents,
+      new DocumentGenerationStore(db.sqlite, documents),
+      ({ prompt }) => {
+        calls++;
+        const input = JSON.parse(prompt.input) as {
+          targets?: { block_id: string; heading: string }[];
+          target?: { block_id: string };
+        };
+        return Promise.resolve(
+          JSON.stringify(
+            input.targets
+              ? input.targets.map((target) => ({
+                  block_id: target.block_id,
+                  heading: target.heading,
+                  instruction: "Черновик"
+                }))
+              : { block_id: input.target?.block_id, paragraphs: ["Сгенерированный черновик"] }
+          )
+        );
+      },
+      () => allowed
+    );
     app = buildApp({
       config: loadServerConfig({ NODE_ENV: "test", MOCK_PROVIDER_MODE: "success" }),
       database: db,
@@ -51,35 +73,62 @@ describe("Documents V2 generation API", () => {
     db.close();
   });
   it("applies approved proposals together, rejects stale revisions, and never redispatches a repeated request", async () => {
-    const created = await app.inject({ method: "POST", url: base + "/documents", payload: {
-      template_id: "academic-essay", template_revision: 1, title: "Test", formatting_locked: true
-    }});
+    const created = await app.inject({
+      method: "POST",
+      url: base + "/documents",
+      payload: {
+        template_id: "academic-essay",
+        template_revision: 1,
+        title: "Test",
+        formatting_locked: true
+      }
+    });
     expect(created.statusCode).toBe(201);
     const doc = created.json<DocumentsV2>();
     const path = base + "/documents/" + doc.id;
     const generation = path + "/generation";
     const plan = { id: randomUUID(), revision: doc.revision, brief: "Тема", consent: true };
-    const planStart = () => app.inject({ method: "POST", url: generation + "/plan", payload: plan });
+    const planStart = () =>
+      app.inject({ method: "POST", url: generation + "/plan", payload: plan });
     expect((await planStart()).statusCode).toBe(202);
     expect((await planStart()).statusCode).toBe(202);
-    const status = async (id: string) => (await app.inject({ method: "GET", url: generation + "/jobs/" + id })).json<{ status: string }>().status;
+    const status = async (id: string) =>
+      (await app.inject({ method: "GET", url: generation + "/jobs/" + id })).json<{
+        status: string;
+      }>().status;
     await expect.poll(() => status(plan.id)).toBe("succeeded");
     expect(calls).toBe(1);
     const jobs: string[] = [];
     for (const target of doc.blocks.filter((block) => block.kind === "paragraph").slice(0, 2)) {
       const id = randomUUID();
-      const section = await app.inject({ method: "POST", url: generation + "/section", payload: {
-        ...plan, id, plan_id: plan.id, block_id: target.id, approved: true
-      }});
+      const section = await app.inject({
+        method: "POST",
+        url: generation + "/section",
+        payload: {
+          ...plan,
+          id,
+          plan_id: plan.id,
+          block_id: target.id,
+          approved: true
+        }
+      });
       expect(section.statusCode).toBe(202);
       await expect.poll(() => status(id)).toBe("succeeded");
       jobs.push(id);
     }
     const before = await app.inject({ method: "GET", url: path });
     expect(before.json<DocumentsV2>()).toEqual(doc);
-    const apply = (ids: string[]) => app.inject({ method: "POST", url: generation + "/apply", payload: {
-      revision: doc.revision, job_ids: ids, replace_existing: false, approved: true
-    }});
+    const apply = (ids: string[]) =>
+      app.inject({
+        method: "POST",
+        url: generation + "/apply",
+        payload: {
+          revision: doc.revision,
+          job_ids: ids,
+          replace_existing: false,
+          approved: true
+        }
+      });
     expect((await apply([jobs[0]!, randomUUID()])).statusCode).toBe(404);
     expect((await app.inject({ method: "GET", url: path })).json<DocumentsV2>()).toEqual(doc);
     const applied = await apply(jobs);
@@ -89,6 +138,14 @@ describe("Documents V2 generation API", () => {
     expect((await apply(jobs)).statusCode).toBe(409);
     expect(calls).toBe(3);
     allowed = false;
-    expect((await app.inject({ method: "POST", url: generation + "/plan", payload: { ...plan, id: randomUUID(), revision: 2 }})).statusCode).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: generation + "/plan",
+          payload: { ...plan, id: randomUUID(), revision: 2 }
+        })
+      ).statusCode
+    ).toBe(403);
   });
 });

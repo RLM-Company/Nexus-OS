@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { instantiateDocumentTemplate, listDocumentTemplates } from "../src/documents-v2-templates.js";
+import {
+  instantiateDocumentTemplate,
+  listDocumentTemplates
+} from "../src/documents-v2-templates.js";
 import { validateDocumentsV2 } from "../src/documents-v2.js";
 
 describe("Documents V2 built-in templates", () => {
@@ -18,7 +21,11 @@ describe("Documents V2 built-in templates", () => {
       expect(draft.citations).toEqual([]);
       expect(draft.formatting_locked).toBe(false);
       expect(instantiateDocumentTemplate(input)).toEqual(draft);
-      expect(draft.blocks.filter((block) => block.kind === "paragraph").every((block) => block.text === "")).toBe(true);
+      expect(
+        draft.blocks
+          .filter((block) => block.kind === "paragraph")
+          .every((block) => block.text === "")
+      ).toBe(true);
     }
   });
 
@@ -39,7 +46,11 @@ describe("Documents V2 built-in templates", () => {
   });
 
   it("rejects unknown versions and empty titles", () => {
-    expect(() => instantiateDocumentTemplate({ template_id: "blank", template_revision: 2, title: "Test" })).toThrow("DOCUMENT_TEMPLATE_NOT_FOUND");
-    expect(() => instantiateDocumentTemplate({ template_id: "blank", template_revision: 1, title: " " })).toThrow("INVALID_DOCUMENT_TITLE");
+    expect(() =>
+      instantiateDocumentTemplate({ template_id: "blank", template_revision: 2, title: "Test" })
+    ).toThrow("DOCUMENT_TEMPLATE_NOT_FOUND");
+    expect(() =>
+      instantiateDocumentTemplate({ template_id: "blank", template_revision: 1, title: " " })
+    ).toThrow("INVALID_DOCUMENT_TITLE");
   });
 });

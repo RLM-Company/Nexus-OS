@@ -39,10 +39,19 @@ const base = "/api/v1/projects/:projectId/documents-v2/sources";
 
 export function registerDocumentsV2Routes(
   app: FastifyInstance,
-  { sources, pages, worker, templates, documents, layouts, generation }: DocumentsV2RouteDependencies,
+  {
+    sources,
+    pages,
+    worker,
+    templates,
+    documents,
+    layouts,
+    generation
+  }: DocumentsV2RouteDependencies,
   identityFor: (request: FastifyRequest) => IdentityContext
 ): void {
-  if (templates && documents) registerDocumentTemplateRoutes(app, templates, documents, identityFor);
+  if (templates && documents)
+    registerDocumentTemplateRoutes(app, templates, documents, identityFor);
   if (documents) registerDocumentGenerationRoutes(app, documents, generation, identityFor);
   // Separate media type: does not replace the legacy library's octet-stream parser.
   app.addContentTypeParser(

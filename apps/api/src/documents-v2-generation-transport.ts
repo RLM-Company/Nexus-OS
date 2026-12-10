@@ -1,6 +1,10 @@
 import type { ChatService } from "@cosmora/core";
 import { estimateInputTokensUpperBound } from "@cosmora/core";
-import type { ModelGateway, ModelGatewayStreamEvent, ModelRouteAttempt } from "@cosmora/model-gateway";
+import type {
+  ModelGateway,
+  ModelGatewayStreamEvent,
+  ModelRouteAttempt
+} from "@cosmora/model-gateway";
 import type { DocumentSourceScope } from "@cosmora/db";
 import type { SharedOwnerBudget } from "./account-settings/shared-owner-budget.js";
 
@@ -70,7 +74,9 @@ export function createDocumentGenerationTransport(
           } catch (error) {
             // Generator is still paused at route.selected; no dispatch has happened.
             budget.releaseBeforeDispatch({
-              ownerId: scope.owner_id, runId: jobId, attempt: selected.attempt,
+              ownerId: scope.owner_id,
+              runId: jobId,
+              attempt: selected.attempt,
               reason: "local_before_dispatch"
             });
             settled = true;

@@ -76,7 +76,14 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
     await this.worker.quiesce(owner);
     await this.documentsV2Worker?.quiesce(owner);
     await this.generation?.quiesce(owner);
-    if (this.sql.prepare("SELECT 1 FROM documents_v2_generation_jobs WHERE owner_id=? AND status IN ('running','cancelling') LIMIT 1").get(owner)) throw Error("GENERATION_DRAIN_UNCONFIRMED");
+    if (
+      this.sql
+        .prepare(
+          "SELECT 1 FROM documents_v2_generation_jobs WHERE owner_id=? AND status IN ('running','cancelling') LIMIT 1"
+        )
+        .get(owner)
+    )
+      throw Error("GENERATION_DRAIN_UNCONFIRMED");
     if (
       this.sql
         .prepare(
@@ -130,7 +137,11 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
         documents_v2_generation_jobs: owned(this.sql, "documents_v2_generation_jobs", owner),
         documents_v2_sources: owned(this.sql, "documents_v2_sources", owner),
         documents_v2_templates: owned(this.sql, "documents_v2_templates", owner),
-        documents_v2_layout_samples: recordSet(this.sql, "SELECT l.* FROM documents_v2_layout_samples l JOIN documents_v2_sources s ON s.id=l.source_id WHERE s.owner_id=?", owner),
+        documents_v2_layout_samples: recordSet(
+          this.sql,
+          "SELECT l.* FROM documents_v2_layout_samples l JOIN documents_v2_sources s ON s.id=l.source_id WHERE s.owner_id=?",
+          owner
+        ),
         documents_v2_source_chunks: sourceChunks,
         documents_v2_extractions: recordSet(
           this.sql,

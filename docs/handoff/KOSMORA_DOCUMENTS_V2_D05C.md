@@ -1,0 +1,5 @@
+# Documents V2 D05c — generation workspace
+
+Adds project document list (latest 100), reopening saved drafts, a brief and consent gate, server status polling, explicit plan selection/approval, per-section generation and regeneration, individual proposal previews, selection of distinct current-revision sections, explicit replacement consent and one atomic batch apply. The UI never dispatches automatically on reload. An unconfirmed submission can be retried only with its original request id while the page remains mounted. The brief is not stored in browser storage; re-enter it to continue a saved plan. The user can reopen saved jobs after reconnect, but a full multi-section autonomous run and durable unsent client request recovery remain pending. A real visual editor and evidence-aware source generation are subsequent stages.
+
+Transferred 29 formatted files from D05b2 CI, preserving new changes, and fixed three type-only import diagnostics. D05b2 verified TypeScript and 36 targeted Vitest tests; D05c tests and formatting pending. No production activation or paid calls. Temporary diagnostics must be removed before merge.

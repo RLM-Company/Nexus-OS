@@ -83,7 +83,8 @@ export function createDocumentsV2HttpReader(
     };
     const metadata = source.format === "pdf" ? await read("info", 0) : await read("docx", 0);
     const version = config.image + ":" + source.format;
-    if (metadata.layout_sample !== undefined) layouts?.put(claim.scope, source.id, version, metadata.layout_sample);
+    if (metadata.layout_sample !== undefined)
+      layouts?.put(claim.scope, source.id, version, metadata.layout_sample);
     const total = source.format === "pdf" ? Number(metadata.total_pages) : 1;
     if (!Number.isSafeInteger(total) || total < 1 || total > 2000) throw Error("READER_PAGE_LIMIT");
     await persistDocumentExtraction(

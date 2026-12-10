@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { listDocumentTemplates } from "@cosmora/core";
-import { documentsBase, parseTemplateSections, templateInput } from "./documents-v2-template-client";
+import {
+  documentsBase,
+  parseTemplateSections,
+  templateInput
+} from "./documents-v2-template-client";
 
 describe("documents template client", () => {
   it("encodes project scope and preserves template defaults", () => {

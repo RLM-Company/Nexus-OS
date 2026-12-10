@@ -54,7 +54,8 @@ function preset(
     name,
     category,
     description,
-    page_layout: category === "academic" ? { ...a4, margin_left_mm: 30, margin_right_mm: 15 } : { ...a4 },
+    page_layout:
+      category === "academic" ? { ...a4, margin_left_mm: 30, margin_right_mm: 15 } : { ...a4 },
     default_style: { ...(category === "academic" ? academic : business) },
     sections: sections(entries)
   };
@@ -67,36 +68,66 @@ const registry: DocumentTemplate[] = [
     ["argument", "Основная часть"],
     ["conclusion", "Заключение"]
   ]),
-  preset("academic-research", "Исследовательская работа", "academic", "Постановка вопроса, методика и результаты.", [
-    ["intro", "Введение"],
-    ["method", "Материалы и методы"],
-    ["results", "Результаты"],
-    ["discussion", "Обсуждение"],
-    ["conclusion", "Заключение"],
-    ["sources", "Список источников"]
-  ]),
-  preset("business-report", "Деловой отчёт", "business", "Краткое резюме, результаты и дальнейшие действия.", [
-    ["summary", "Краткое резюме"],
-    ["results", "Результаты"],
-    ["risks", "Риски и ограничения"],
-    ["actions", "Следующие шаги"]
-  ]),
-  preset("business-memo", "Служебная записка", "business", "Контекст, вопрос и предлагаемое решение.", [
-    ["context", "Контекст"],
-    ["issue", "Вопрос"],
-    ["proposal", "Предлагаемое решение"]
-  ]),
-  preset("business-letter", "Деловое письмо", "business", "Адресат, обращение, содержание и подпись.", [
-    ["recipient", "Адресат"],
-    ["body", "Содержание"],
-    ["signature", "Подпись"]
-  ]),
-  preset("meeting-minutes", "Протокол встречи", "business", "Повестка, обсуждение, решения и поручения.", [
-    ["agenda", "Повестка"],
-    ["discussion", "Обсуждение"],
-    ["decisions", "Решения"],
-    ["actions", "Поручения"]
-  ])
+  preset(
+    "academic-research",
+    "Исследовательская работа",
+    "academic",
+    "Постановка вопроса, методика и результаты.",
+    [
+      ["intro", "Введение"],
+      ["method", "Материалы и методы"],
+      ["results", "Результаты"],
+      ["discussion", "Обсуждение"],
+      ["conclusion", "Заключение"],
+      ["sources", "Список источников"]
+    ]
+  ),
+  preset(
+    "business-report",
+    "Деловой отчёт",
+    "business",
+    "Краткое резюме, результаты и дальнейшие действия.",
+    [
+      ["summary", "Краткое резюме"],
+      ["results", "Результаты"],
+      ["risks", "Риски и ограничения"],
+      ["actions", "Следующие шаги"]
+    ]
+  ),
+  preset(
+    "business-memo",
+    "Служебная записка",
+    "business",
+    "Контекст, вопрос и предлагаемое решение.",
+    [
+      ["context", "Контекст"],
+      ["issue", "Вопрос"],
+      ["proposal", "Предлагаемое решение"]
+    ]
+  ),
+  preset(
+    "business-letter",
+    "Деловое письмо",
+    "business",
+    "Адресат, обращение, содержание и подпись.",
+    [
+      ["recipient", "Адресат"],
+      ["body", "Содержание"],
+      ["signature", "Подпись"]
+    ]
+  ),
+  preset(
+    "meeting-minutes",
+    "Протокол встречи",
+    "business",
+    "Повестка, обсуждение, решения и поручения.",
+    [
+      ["agenda", "Повестка"],
+      ["discussion", "Обсуждение"],
+      ["decisions", "Решения"],
+      ["actions", "Поручения"]
+    ]
+  )
 ];
 
 /** Return independent copies so one user's customization cannot change the catalog. */
@@ -115,18 +146,24 @@ export function instantiateDocumentTemplate(input: {
     (item) => item.id === input.template_id && item.revision === input.template_revision
   );
   if (!template) throw Error("DOCUMENT_TEMPLATE_NOT_FOUND");
-  return instantiateCustomDocumentTemplate({ ...template, references: [] }, input.title, input.formatting_locked);
+  return instantiateCustomDocumentTemplate(
+    { ...template, references: [] },
+    input.title,
+    input.formatting_locked
+  );
 }
 
-export function instantiateCustomDocumentTemplate(template: StoredDocumentTemplate, title: string, formattingLocked?: boolean): Draft {
+export function instantiateCustomDocumentTemplate(
+  template: StoredDocumentTemplate,
+  title: string,
+  formattingLocked?: boolean
+): Draft {
   if (!title.trim() || title.length > 500 || !title.isWellFormed())
     throw Error("INVALID_DOCUMENT_TITLE");
-  const blocks: DocumentsV2Block[] = template.sections.flatMap(
-    (section): DocumentsV2Block[] => [
-      { id: section.id + ":heading", kind: "heading", level: 1, text: section.heading },
-      { id: section.id + ":body", kind: "paragraph", text: "" }
-    ]
-  );
+  const blocks: DocumentsV2Block[] = template.sections.flatMap((section): DocumentsV2Block[] => [
+    { id: section.id + ":heading", kind: "heading", level: 1, text: section.heading },
+    { id: section.id + ":body", kind: "paragraph", text: "" }
+  ]);
   if (blocks.length === 0) blocks.push({ id: "body", kind: "paragraph", text: "" });
   const draft: Draft = {
     format: "kosmora.document.v2",

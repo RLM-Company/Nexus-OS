@@ -1,5 +1,5 @@
 import { fragmentIngestionPage, type ExtractedPage, type IngestionPage } from "@cosmora/core";
-import { DocumentPageStore, type DocumentSourceScope, type SourceExtraction } from "@cosmora/db";
+import type { DocumentPageStore, DocumentSourceScope, SourceExtraction } from "@cosmora/db";
 
 /** Only a trusted, authorized reader may supply extraction results. No public text-ingest endpoint. */
 export async function persistDocumentExtraction(
