@@ -29,6 +29,7 @@ describe("Documents V2 incremental ingestion", () => {
 
   it("streams 5000 pages and does not report indexed pages as reviewed", async () => {
     async function* pages(): AsyncGenerator<ExtractedPage> {
+      await Promise.resolve();
       for (let page = 1; page <= 5000; page++)
         yield page === 4999
           ? { page, state: "unreadable" }
@@ -55,6 +56,7 @@ describe("Documents V2 incremental ingestion", () => {
 
   it("stops on cancellation and rejects duplicate pages without silently clipping", async () => {
     async function* pages(): AsyncGenerator<ExtractedPage> {
+      await Promise.resolve();
       yield { page: 1, state: "text", text: "first" };
       yield { page: 1, state: "text", text: "duplicate" };
       yield { page: 2, state: "text", text: "second" };
