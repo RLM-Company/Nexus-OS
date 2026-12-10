@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { researchHtml, researchMarkdown, type ResearchRun } from "@cosmora/core";
 import {
   auditResearchClaims,
   claimAuditDetail,
@@ -75,4 +76,49 @@ it("keeps unavailable legacy references visible and does not invent lexical matc
   );
   expect(rows[0]).toMatchObject({ references: [], unavailable: 1, matched: 0 });
   expect(rows[1]).toMatchObject({ references: ["S1:E1"], matched: 0 });
+});
+
+it("exports audit and valid internal anchors only for Deep Research, escaping claim text", () => {
+  const quote = "Годовой тариф Alpha составляет 50 рублей за подписку.";
+  const run: ResearchRun = {
+    id: "run",
+    owner_id: "owner",
+    actor_id: "owner",
+    project_id: "project",
+    question: "Годовой тариф Alpha",
+    search_mode: "deep_research",
+    status: "completed",
+    stage: "done",
+    candidates: [],
+    next_index: 2,
+    sources: [quote, quote.replace("50", "70")].map((text, i) => ({
+      title: "Тариф",
+      url: "https://example.org/" + i,
+      snippet: "",
+      status: "read",
+      passages: [text],
+      checked_at: "2026-12-10T00:00:00Z"
+    })),
+    attempts: 1,
+    error_code: null,
+    answer: {
+      summary: [{ text: "<script>unsafe</script>", citations: [citation("S1")] }],
+      disagreements: [],
+      gaps: []
+    },
+    created_at: "2026-12-10T00:00:00Z",
+    updated_at: "2026-12-10T00:00:00Z"
+  };
+  const md = researchMarkdown(run);
+  const html = researchHtml(run);
+  expect(md).toContain("## Аудит выводов и свидетельств");
+  expect(md).toContain("[S2:E1](#excerpt-S2-E1)");
+  expect(html).toContain('href="#excerpt-S2-E1"');
+  expect(html).not.toContain("<script>unsafe</script>");
+  expect(researchMarkdown({ ...run, search_mode: "search" })).not.toContain(
+    "## Аудит выводов и свидетельств"
+  );
+  expect(researchHtml({ ...run, search_mode: "deep_search" })).not.toContain(
+    "<h2>Аудит выводов и свидетельств</h2>"
+  );
 });
