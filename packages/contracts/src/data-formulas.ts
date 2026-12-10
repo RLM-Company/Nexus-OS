@@ -61,7 +61,11 @@ function reference(text: string): SheetReference {
   if (!match) fail("#REF!");
   let column = 0;
   for (const char of match[2]!) column = column * 26 + char.charCodeAt(0) - 64;
-  return { row: Number(match[3]) - 2, column: column - 1, ...(match[1]?{sheet:match[1].normalize("NFC").toUpperCase()}:{}) };
+  return {
+    row: Number(match[3]) - 2,
+    column: column - 1,
+    ...(match[1] ? { sheet: match[1].normalize("NFC").toUpperCase() } : {})
+  };
 }
 function numeric(raw: string) {
   const text = raw.trim();
@@ -177,7 +181,7 @@ class Parser {
           const a = reference(start);
           if (this.accept(":")) {
             const b = reference(this.take() ?? "");
-            if(b.sheet && b.sheet!==a.sheet)fail("#REF!");
+            if (b.sheet && b.sheet !== a.sheet) fail("#REF!");
             if (
               b.row < a.row ||
               b.column < a.column ||
@@ -186,7 +190,10 @@ class Parser {
               fail("#LIMIT!");
             for (let r = a.row; r <= b.row; r++)
               for (let c = a.column; c <= b.column; c++) {
-                const value = this.read({ row: r, column: c, ...(a.sheet?{sheet:a.sheet}:{}) }, true);
+                const value = this.read(
+                  { row: r, column: c, ...(a.sheet ? { sheet: a.sheet } : {}) },
+                  true
+                );
                 if (value !== null) args.push(value);
               }
           } else {
@@ -221,7 +228,8 @@ class Parser {
 }
 function tokenize(raw: string) {
   const tokens: string[] = [];
-  const lexer = /\s*('[^'\r\n]{1,31}'![A-Za-z]{1,3}[1-9]\d{0,5}|\d+(?:\.\d*)?|\.\d+|[A-Za-z]+[0-9]*|[+\-*/^():,;])/guy;
+  const lexer =
+    /\s*('[^'\r\n]{1,31}'![A-Za-z]{1,3}[1-9]\d{0,5}|\d+(?:\.\d*)?|\.\d+|[A-Za-z]+[0-9]*|[+\-*/^():,;])/guy;
   const input = raw.slice(1).trim();
   let end = 0;
   while (end < input.length) {
@@ -234,55 +242,90 @@ function tokenize(raw: string) {
   return tokens;
 }
 /** Only marked cells are interpreted. No eval, external links, network, or external workbook references. */
-export type FormulaSheet = {id:string;name:string;table:CsvTable;settings:DataSettings};
-export function calculateWorkbookFormulas(sheets:readonly FormulaSheet[],activeId:string):FormulaValue[]{
-  const byName=new Map<string,number>(),marked=new Set<string>();
-  const keyOf=(index:number,cell:FormulaCell)=>index+":"+formulaKey(cell.row,cell.column);
-  let count=0;
-  for(const [index,sheet] of sheets.entries()){
-    validateFormulaCells(sheet.table,sheet.settings);
-    const name=sheet.name.normalize("NFC").toUpperCase();
-    if(byName.has(name))throw Error("Повтор имени листа.");
-    byName.set(name,index);
-    for(const cell of sheet.settings.formula_cells??[]){marked.add(keyOf(index,cell));if(++count>FORMULA_LIMIT)throw Error("Превышен лимит формул книги.");}
+export type FormulaSheet = { id: string; name: string; table: CsvTable; settings: DataSettings };
+export function calculateWorkbookFormulas(
+  sheets: readonly FormulaSheet[],
+  activeId: string
+): FormulaValue[] {
+  const byName = new Map<string, number>(),
+    marked = new Set<string>();
+  const keyOf = (index: number, cell: FormulaCell) =>
+    index + ":" + formulaKey(cell.row, cell.column);
+  let count = 0;
+  for (const [index, sheet] of sheets.entries()) {
+    validateFormulaCells(sheet.table, sheet.settings);
+    const name = sheet.name.normalize("NFC").toUpperCase();
+    if (byName.has(name)) throw Error("Повтор имени листа.");
+    byName.set(name, index);
+    for (const cell of sheet.settings.formula_cells ?? []) {
+      marked.add(keyOf(index, cell));
+      if (++count > FORMULA_LIMIT) throw Error("Превышен лимит формул книги.");
+    }
   }
-  const activeIndex=sheets.findIndex(sheet=>sheet.id===activeId);
-  if(activeIndex<0)throw Error("Активный лист отсутствует.");
-  const cache=new Map<string,number|ErrorCode>(),active=new Set<string>();
-  let steps=0;
-  const tick=()=>{if(++steps>250000)fail("#LIMIT!");};
-  const calc=(index:number,cell:FormulaCell):number=>{
-    const key=keyOf(index,cell),cached=cache.get(key);
-    if(cached!==undefined){if(typeof cached==="string")fail(cached);return cached;}
-    if(active.has(key))fail("#CYCLE!");
-    if(active.size>=64)fail("#LIMIT!");
-    active.add(key);
-    try{
-      tick();
-      const raw=sheets[index]!.table.rows[cell.row]![cell.column]!;
-      const value=new Parser(tokenize(raw),(reference,aggregate)=>read(index,reference,aggregate),tick).run();
-      cache.set(key,value);return value;
-    }catch(error){const code=error instanceof FormulaError?error.code:"#PARSE!";cache.set(key,code);return fail(code);}
-    finally{active.delete(key);}
+  const activeIndex = sheets.findIndex((sheet) => sheet.id === activeId);
+  if (activeIndex < 0) throw Error("Активный лист отсутствует.");
+  const cache = new Map<string, number | ErrorCode>(),
+    active = new Set<string>();
+  let steps = 0;
+  const tick = () => {
+    if (++steps > 250000) fail("#LIMIT!");
   };
-  const read=(index:number,cell:SheetReference,aggregate:boolean):number|null=>{
+  const calc = (index: number, cell: FormulaCell): number => {
+    const key = keyOf(index, cell),
+      cached = cache.get(key);
+    if (cached !== undefined) {
+      if (typeof cached === "string") fail(cached);
+      return cached;
+    }
+    if (active.has(key)) fail("#CYCLE!");
+    if (active.size >= 64) fail("#LIMIT!");
+    active.add(key);
+    try {
+      tick();
+      const raw = sheets[index]!.table.rows[cell.row]![cell.column]!;
+      const value = new Parser(
+        tokenize(raw),
+        (reference, aggregate) => read(index, reference, aggregate),
+        tick
+      ).run();
+      cache.set(key, value);
+      return value;
+    } catch (error) {
+      const code = error instanceof FormulaError ? error.code : "#PARSE!";
+      cache.set(key, code);
+      return fail(code);
+    } finally {
+      active.delete(key);
+    }
+  };
+  const read = (index: number, cell: SheetReference, aggregate: boolean): number | null => {
     tick();
-    const target=cell.sheet===undefined?index:byName.get(cell.sheet);
-    if(target===undefined)fail("#REF!");
-    const table=sheets[target]!.table;
-    if(cell.row<0||cell.row>=table.rows.length||cell.column<0||cell.column>=table.headers.length)fail("#REF!");
-    if(marked.has(keyOf(target,cell)))return calc(target,cell);
-    const raw=table.rows[cell.row]![cell.column]!,n=numeric(raw);
-    if(n===null&&!aggregate&&raw.trim())fail("#VALUE!");
+    const target = cell.sheet === undefined ? index : byName.get(cell.sheet);
+    if (target === undefined) fail("#REF!");
+    const table = sheets[target]!.table;
+    if (
+      cell.row < 0 ||
+      cell.row >= table.rows.length ||
+      cell.column < 0 ||
+      cell.column >= table.headers.length
+    )
+      fail("#REF!");
+    if (marked.has(keyOf(target, cell))) return calc(target, cell);
+    const raw = table.rows[cell.row]![cell.column]!,
+      n = numeric(raw);
+    if (n === null && !aggregate && raw.trim()) fail("#VALUE!");
     return n;
   };
-  return (sheets[activeIndex]!.settings.formula_cells??[]).map(cell=>{
-    try{return {...cell,value:decimal(calc(activeIndex,cell))};}
-    catch(error){return {...cell,value:error instanceof FormulaError?error.code:"#PARSE!"};}
+  return (sheets[activeIndex]!.settings.formula_cells ?? []).map((cell) => {
+    try {
+      return { ...cell, value: decimal(calc(activeIndex, cell)) };
+    } catch (error) {
+      return { ...cell, value: error instanceof FormulaError ? error.code : "#PARSE!" };
+    }
   });
 }
-export function calculateTableFormulas(table:CsvTable,settings:DataSettings):FormulaValue[]{
-  return calculateWorkbookFormulas([{id:"single",name:"Лист 1",table,settings}],"single");
+export function calculateTableFormulas(table: CsvTable, settings: DataSettings): FormulaValue[] {
+  return calculateWorkbookFormulas([{ id: "single", name: "Лист 1", table, settings }], "single");
 }
 export function materializeFormulaValues(
   table: CsvTable,
