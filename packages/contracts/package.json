@@ -133,6 +133,11 @@
       "development": "./src/data-formulas.ts",
       "types": "./src/data-formulas.ts",
       "default": "./dist/data-formulas.js"
+    },
+    "./data-workbook": {
+      "development": "./src/data-workbook.ts",
+      "types": "./src/data-workbook.ts",
+      "default": "./dist/data-workbook.js"
     }
   },
   "files": [

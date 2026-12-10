@@ -14,7 +14,18 @@ import {
   importXlsxSheet,
   type XlsxIndex
 } from "./studio-data-xlsx-import";
-import { calculateTableFormulas, materializeFormulaValues } from "@cosmora/contracts/data-formulas";
+import {
+  parseDataWorkbook,
+  serializeDataWorkbook,
+  type DataWorkbook,
+  type WorkbookSheet,
+  WORKBOOK_SHEETS
+} from "@cosmora/contracts/data-workbook";
+import {
+  calculateWorkbookFormulas,
+  calculateTableFormulas,
+  materializeFormulaValues
+} from "@cosmora/contracts/data-formulas";
 import type { CsvTable } from "./studio-csv";
 
 type Message =
@@ -22,8 +33,9 @@ type Message =
   | { id: number; kind: "workspace"; buffer: ArrayBuffer }
   | { id: number; kind: "xlsx"; buffer: ArrayBuffer; name: string }
   | { id: number; kind: "xlsx-sheet"; sheetIndex: number; headerRow: number }
+  | { id: number; kind: "xlsx-book"; headerRow: number }
   | { id: number; kind: "restore"; table: CsvTable; name: string }
-  | { id: number; kind: "query"; settings: DataSettings };
+  | { id: number; kind: "query"; settings: DataSettings; book?: DataWorkbook };
 let table: CsvTable | null = null;
 let xlsxZip: SafeXlsxZip | null = null;
 let xlsxIndex: XlsxIndex | null = null;
@@ -39,6 +51,60 @@ scope.onmessage = async (event: MessageEvent<Message>) => {
       xlsxName = req.name;
       table = null;
       scope.postMessage({ id: req.id, kind: "xlsx-index", sheets: xlsxIndex.sheets });
+      return;
+    }
+    if (req.kind === "xlsx-book") {
+      if (!xlsxZip || !xlsxIndex) throw Error("Сначала откройте XLSX.");
+      const visible = xlsxIndex.sheets
+        .map((sheet, index) => ({ sheet, index }))
+        .filter((item) => !item.sheet.hidden);
+      if (!visible.length || visible.length > WORKBOOK_SHEETS)
+        throw Error("Импорт книги: от 1 до 12 видимых листов.");
+      const sheets: WorkbookSheet[] = [];
+      const warnings: string[] = [
+        "Импортированы только видимые листы. Формулы Excel не активированы; использованы сохранённые значения."
+      ];
+      let totalCells = 0;
+      for (const { sheet, index } of visible) {
+        const loaded = importXlsxSheet(xlsxZip, xlsxIndex, index, req.headerRow);
+        validateDataTable(loaded.table);
+        totalCells += (loaded.table.rows.length + 1) * loaded.table.headers.length;
+        if (totalCells > DATA_LIMITS.cells) throw Error("Книга превышает 1 млн ячеек.");
+        sheets.push({
+          id: "sheet-" + (index + 1),
+          name: sheet.name,
+          table: loaded.table,
+          settings: initialDataSettings(loaded.table)
+        });
+        for (const warning of loaded.warnings)
+          if (!warnings.includes(warning)) warnings.push(warning);
+        serializeDataWorkbook({
+          schema: "kosmora.studio.workbook",
+          version: 1,
+          name: xlsxName.slice(0, 160),
+          active_sheet: sheets[0]!.id,
+          sheets
+        });
+      }
+      const book: DataWorkbook = {
+        schema: "kosmora.studio.workbook",
+        version: 1,
+        name: xlsxName.slice(0, 160),
+        active_sheet: sheets[0]!.id,
+        sheets
+      };
+      table = sheets[0]!.table;
+      xlsxZip = null;
+      xlsxIndex = null;
+      scope.postMessage({
+        id: req.id,
+        kind: "loaded",
+        name: book.name,
+        table,
+        settings: sheets[0]!.settings,
+        book,
+        warnings
+      });
       return;
     }
     if (req.kind === "xlsx-sheet") {
@@ -89,6 +155,26 @@ scope.onmessage = async (event: MessageEvent<Message>) => {
           settings: initialDataSettings(table)
         });
       } else {
+        const marker: unknown = JSON.parse(text);
+        if (
+          marker &&
+          typeof marker === "object" &&
+          "schema" in marker &&
+          marker.schema === "kosmora.studio.workbook"
+        ) {
+          const book = parseDataWorkbook(text),
+            sheet = book.sheets.find((item) => item.id === book.active_sheet)!;
+          table = sheet.table;
+          scope.postMessage({
+            id: req.id,
+            kind: "loaded",
+            name: book.name,
+            table,
+            settings: sheet.settings,
+            book
+          });
+          return;
+        }
         const workspace = parseDataWorkspace(text);
         table = workspace.table;
         scope.postMessage({
@@ -108,7 +194,9 @@ scope.onmessage = async (event: MessageEvent<Message>) => {
       return;
     }
     if (!table) throw new Error("Сначала откройте таблицу.");
-    const formulas = calculateTableFormulas(table, req.settings);
+    const formulas = req.book
+      ? calculateWorkbookFormulas(req.book.sheets, req.book.active_sheet)
+      : calculateTableFormulas(table, req.settings);
     const result = queryData(materializeFormulaValues(table, formulas), req.settings);
     scope.postMessage({ id: req.id, kind: "result", result, formulas });
   } catch (error) {
