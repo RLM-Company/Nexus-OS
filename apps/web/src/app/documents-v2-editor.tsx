@@ -6,6 +6,7 @@ import {
   readDocumentRevision, restoreDocumentRevision, type EditHistory, type RevisionSummary
 } from "./documents-v2-editor-client";
 import styles from "./documents-v2-editor.module.css";
+import { DocumentPrintPreview } from "./documents-v2-print-preview";
 import { DocumentImageInsert, DocumentImageEditor } from "./documents-v2-image-panel";
 import { StyledTextEditor, DocumentPageFormatting } from "./documents-v2-formatting-panel";
 
@@ -17,6 +18,7 @@ type Props = {
 };
 export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
   const [history,setHistory] = useState(() => editHistory(document));
+  const [printSnapshot,setPrintSnapshot]=useState<DocumentsV2|null>(null);
   const [versions,setVersions] = useState<RevisionSummary[]|null>(null);
   const [preview,setPreview] = useState<DocumentsV2|null>(null);
   const [busy,setBusy] = useState(false);
@@ -33,6 +35,7 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
   },[dirty]);
   const update = (next: EditHistory) => {
     setHistory(next);
+    setPrintSnapshot(null);
     onDirty(next.present !== document);
     setError("");
   };
@@ -84,6 +87,18 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
     </fieldset>
     <DocumentImageInsert projectId={projectId} documentId={draft.id} disabled={busy} run={run} onInsert={(block)=>change({...draft,blocks:[...draft.blocks,block]})}/>
     <DocumentPageFormatting document={draft} disabled={busy} onChange={change}/>
+    <fieldset className={styles.toolbar} disabled={busy||draft.formatting_locked}>
+      <legend>Колонтитулы и нумерация</legend>
+      <label>Верхний колонтитул<input maxLength={120} value={draft.page_chrome?.header??""} onChange={(event)=>change({...draft,page_chrome:{header:event.target.value,footer:draft.page_chrome?.footer??"",page_numbers:draft.page_chrome?.page_numbers??false}})}/></label>
+      <label>Нижний колонтитул<input maxLength={120} value={draft.page_chrome?.footer??""} onChange={(event)=>change({...draft,page_chrome:{header:draft.page_chrome?.header??"",footer:event.target.value,page_numbers:draft.page_chrome?.page_numbers??false}})}/></label>
+      <label><input type="checkbox" checked={draft.page_chrome?.page_numbers??false} onChange={(event)=>change({...draft,page_chrome:{header:draft.page_chrome?.header??"",footer:draft.page_chrome?.footer??"",page_numbers:event.target.checked}})}/>Номера страниц</label>
+    </fieldset>
+    <div className={styles.toolbar}>
+      <button type="button" disabled={busy} onClick={()=>setPrintSnapshot(structuredClone(draft))}>Сформировать печатный предпросмотр</button>
+      {printSnapshot&&<button type="button" onClick={()=>setPrintSnapshot(null)}>Закрыть предпросмотр</button>}
+    </div>
+    {printSnapshot&&<DocumentPrintPreview key={JSON.stringify(printSnapshot.page_layout)+":"+printSnapshot.revision+":"+printSnapshot.blocks.length} projectId={projectId} document={printSnapshot}/>}
+
     <div className={styles.paper} style={{
       fontFamily:draft.default_style.font_family,
       fontSize:Math.min(28,Math.max(10,draft.default_style.font_pt))+"px",

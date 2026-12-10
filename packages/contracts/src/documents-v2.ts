@@ -102,6 +102,11 @@ export const DocumentsV2Schema = Type.Object(
       { additionalProperties: false }
     ),
     default_style: style,
+    page_chrome: Type.Optional(Type.Object({
+      header: Type.String({ maxLength: 120 }),
+      footer: Type.String({ maxLength: 120 }),
+      page_numbers: Type.Boolean()
+    }, { additionalProperties: false })),
     formatting_locked: Type.Boolean(),
     styles: Type.Array(Type.Object({ id, value: style }, { additionalProperties: false }), {
       maxItems: 1000

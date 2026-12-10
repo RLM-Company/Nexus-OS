@@ -27,3 +27,7 @@
 .imageFigure {max-width:100%;margin-top:0;margin-bottom:8px;}
 .imageFigure img {display:block;width:100%;height:auto;}
 .imageFigure figcaption {text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;font-size:0.85em;}
+
+.printPreview {display:grid;gap:12px;min-width:0;}
+.printPages {display:flex;flex-direction:column;align-items:flex-start;gap:16px;overflow:auto;max-height:80vh;padding:12px;background:#8882;}
+.printPages :global(.kosmora-document-print-page) {box-shadow:0 2px 12px #0003;}
