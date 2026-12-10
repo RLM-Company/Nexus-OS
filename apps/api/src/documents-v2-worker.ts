@@ -7,6 +7,12 @@ import {
 
 /** The caller must supply an isolated reader that honors cancellation and drains all child work. */
 export type IsolatedDocumentReader = (claim: DocumentJobClaim, signal: AbortSignal) => Promise<void>;
+export class UnconfirmedReaderCleanup extends Error {
+  constructor() {
+    super("READER_CLEANUP_UNCONFIRMED");
+  }
+}
+
 type Active = { claim: DocumentJobClaim; controller: AbortController; done: Promise<void> };
 
 export class DocumentsV2Worker {
@@ -40,6 +46,7 @@ export class DocumentsV2Worker {
         if (this.jobs.cancellationRequested(claim)) controller.abort();
       }, 250);
       let result: "done" | "failed" | "cancelled" = "failed";
+      let cleanupConfirmed = true;
       try {
         controller.signal.throwIfAborted();
         await this.reader(claim, controller.signal);
@@ -47,12 +54,13 @@ export class DocumentsV2Worker {
         const coverage = this.pages.coverage(claim.scope, claim.source_id);
         if (coverage.pages.some((page) => page.state === "pending")) throw Error("INCOMPLETE_EXTRACTION");
         result = "done";
-      } catch {
+      } catch (error) {
+        if (error instanceof UnconfirmedReaderCleanup) cleanupConfirmed = false;
         if (controller.signal.aborted) result = "cancelled";
       } finally {
         clearInterval(poll);
         try {
-          this.jobs.finish(claim, result);
+          if (cleanupConfirmed) this.jobs.finish(claim, result);
         } finally {
           this.active.delete(claim.source_id);
         }
@@ -67,6 +75,7 @@ export class DocumentsV2Worker {
     const jobs = [...this.active.values()].filter((job) => job.claim.scope.owner_id === owner);
     for (const job of jobs) job.controller.abort();
     await Promise.all(jobs.map((job) => job.done));
+    if (this.jobs.hasActiveOwner(owner)) throw new UnconfirmedReaderCleanup();
   }
   async stop(): Promise<void> {
     this.stopped = true;
