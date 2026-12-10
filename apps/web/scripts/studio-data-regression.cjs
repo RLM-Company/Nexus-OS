@@ -25,15 +25,15 @@ fs.writeFileSync(
   JSON.stringify({
     compilerOptions: {
       strict: true,
-      target: "ES2022",
+      target: "ES2024",
       module: "commonjs",
       moduleResolution: "node",
       ignoreDeprecations: "6.0",
-      lib: ["es2022", "dom", "webworker"],
+      lib: ["es2024", "dom", "webworker"],
       skipLibCheck: true,
       rootDir: root,
       outDir: output,
-      paths: { "@cosmora/contracts/data-workspace": [contract] }
+      paths: { "@cosmora/contracts/*": [path.join(root, "packages/contracts/src/*")] }
     },
     files: [...names.map((name) => path.join(source, name)), contract]
   })
@@ -58,12 +58,9 @@ const contractOutput = path.join(output, "node_modules/@cosmora/contracts");
 fs.mkdirSync(contractOutput, { recursive: true });
 fs.writeFileSync(
   path.join(contractOutput, "package.json"),
-  JSON.stringify({ exports: { "./data-workspace": "./data-workspace.js" } })
+  JSON.stringify({ exports: { "./*": "./*.js" } })
 );
-fs.copyFileSync(
-  path.join(output, "packages/contracts/src/data-workspace.js"),
-  path.join(contractOutput, "data-workspace.js")
-);
+fs.cpSync(path.join(output, "packages/contracts/src"), contractOutput, { recursive: true });
 // Compiled workers run outside the workspace; resolve the actual installed codec,
 // rather than replacing it with a test implementation or relying on TEMP ancestry.
 const codecOutput = path.join(output, "node_modules/fflate");
