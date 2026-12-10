@@ -1,0 +1,3 @@
+# D09–D10 — bounded source comparison and document critique
+
+Review jobs share durable, revision-bound dispatch, consent, budget, cancellation and policy checks. Source comparison analyzes explicitly selected extracted pages (up to 12 pages and 24,000 source characters; total prompt bounded to 36,000 characters), not semantic retrieval or exhaustive analysis. Exact evidence quotes are bound to server-generated immutable source anchors; contradictory/agreement findings require two distinct sources. Critique evaluates selected blocks, formatting metadata and optional source fragments. No automatic document mutation; OCR and unsupported facts require human review. Coverage means input supplied, not proof of model review. No paid live dispatch or release activation.

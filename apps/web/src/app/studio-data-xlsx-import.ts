@@ -1,4 +1,10 @@
 /** XLSX import is strictly local. No DOMParser, external I/O, eval, or formula execution. */
+import {
+  STYLE_FONTS,
+  type CellStyle,
+  type StyledCell,
+  CELL_STYLE_LIMIT
+} from "@cosmora/contracts/data-cell-styles";
 import { BoundedZip, zipMemberNameOk } from "./bounded-zip";
 import type { CsvTable } from "./studio-csv";
 
@@ -20,6 +26,8 @@ export type XlsxImported = {
   warnings: string[];
   formulaCached: number;
   formulaUncached: number;
+  styles: StyledCell[];
+  numericColumns: number[];
 };
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const utf8 = (bytes: Uint8Array) => decoder.decode(bytes);
@@ -312,6 +320,108 @@ function strings(zip: SafeXlsxZip): string[] {
   return values;
 }
 
+/** Import a conservative subset of direct cell styles; unsupported formats are not interpreted. */
+function importedStyles(zip: SafeXlsxZip): CellStyle[] {
+  if (!zip.has("xl/styles.xml")) return [];
+  const fonts: CellStyle[] = [],
+    fills: CellStyle[] = [],
+    borders: CellStyle[] = [],
+    xfs: CellStyle[] = [];
+  let section = "",
+    font: CellStyle | null = null,
+    fill: CellStyle | null = null,
+    border: CellStyle | null = null,
+    xf: CellStyle | null = null;
+  const hex = (v: string | undefined) =>
+    v && /^(?:FF)?[0-9A-Fa-f]{6}$/u.test(v) ? "#" + v.slice(-6) : undefined;
+  const enabled = (v: string | undefined) => v !== "0" && v !== "false";
+  scanXml(zip.xml("xl/styles.xml"), {
+    start(tag, a) {
+      if (["fonts", "fills", "borders", "cellXfs"].includes(tag)) {
+        section = tag;
+        return;
+      }
+      if (section === "fonts") {
+        if (tag === "font") font = {};
+        else if (font) {
+          if (tag === "b") font.bold = enabled(a.val);
+          if (tag === "i") font.italic = enabled(a.val);
+          if (tag === "u") font.underline = enabled(a.val) && a.val !== "none";
+          if (tag === "name") {
+            const name = STYLE_FONTS.find((f) => f === a.val);
+            if (name) font.font = name;
+          }
+          if (
+            tag === "sz" &&
+            Number.isInteger(Number(a.val)) &&
+            Number(a.val) >= 8 &&
+            Number(a.val) <= 36
+          )
+            font.size = Number(a.val);
+          if (tag === "color") {
+            const c = hex(a.rgb);
+            if (c) font.foreground = c;
+          }
+        }
+      } else if (section === "fills") {
+        if (tag === "fill") fill = {};
+        if (fill && tag === "fgColor") {
+          const c = hex(a.rgb);
+          if (c) fill.background = c;
+        }
+        if (fill && tag === "patternFill" && a.patternType !== "solid") fill = null;
+      } else if (section === "borders") {
+        if (tag === "border") border = {};
+        if (
+          border &&
+          ["left", "right", "top", "bottom"].includes(tag) &&
+          a.style &&
+          a.style !== "none"
+        )
+          border.border = true;
+      } else if (section === "cellXfs") {
+        if (tag === "xf") {
+          xf = {
+            ...fonts[Number(a.fontId ?? 0)],
+            ...fills[Number(a.fillId ?? 0)],
+            ...borders[Number(a.borderId ?? 0)]
+          };
+          const fmt = Number(a.numFmtId ?? 0);
+          if (fmt === 1) xf.numberFormat = "integer";
+          if (fmt === 2 || fmt === 4) xf.numberFormat = "decimal";
+          if (fmt === 9 || fmt === 10) xf.numberFormat = "percent";
+        } else if (xf && tag === "alignment") {
+          if (a.horizontal === "left" || a.horizontal === "center" || a.horizontal === "right")
+            xf.alignment = a.horizontal;
+          if (a.wrapText === "1" || a.wrapText === "true") xf.wrap = true;
+        }
+      }
+    },
+    end(tag) {
+      if (section === "fonts" && tag === "font") {
+        fonts.push(font ?? {});
+        font = null;
+      }
+      if (section === "fills" && tag === "fill") {
+        fills.push(fill ?? {});
+        fill = null;
+      }
+      if (section === "borders" && tag === "border") {
+        borders.push(border ?? {});
+        border = null;
+      }
+      if (section === "cellXfs" && tag === "xf") {
+        xfs.push(xf ?? {});
+        xf = null;
+      }
+      if ([fonts.length, fills.length, borders.length, xfs.length].some((n) => n > 20000))
+        throw Error("Слишком много стилей XLSX.");
+      if (tag === section) section = "";
+    }
+  });
+  return xfs;
+}
+
 export function importXlsxSheet(
   zip: SafeXlsxZip,
   index: XlsxIndex,
@@ -328,6 +438,11 @@ export function importXlsxSheet(
   );
   const shared = strings(zip),
     sparse = new Map<number, Map<number, string>>();
+  const styleCatalog = importedStyles(zip),
+    styles: StyledCell[] = [],
+    numeric = new Set<number>(),
+    nonNumeric = new Set<number>();
+  let droppedStyles = 0;
   let currentRow = 0,
     nextRow = 1,
     lastRow = 0,
@@ -432,6 +547,18 @@ export function importXlsxSheet(
         if (cell.hasFormula) formulaCached++;
         if (cell.style && (cell.type === "n" || !cell.type)) styledNumeric++;
       }
+      if (currentRow >= headerRow) {
+        const style = cell.style ? styleCatalog[Number(cell.style)] : undefined;
+        if (style && Object.keys(style).length) {
+          if (styles.length < CELL_STYLE_LIMIT)
+            styles.push({ row: currentRow - headerRow - 1, column: cell.column, style });
+          else droppedStyles++;
+        }
+        if (currentRow > headerRow && value.trim()) {
+          if (cell.type === "n" && (!cell.hasFormula || cell.hasValue)) numeric.add(cell.column);
+          else nonNumeric.add(cell.column);
+        }
+      }
       sparse.get(currentRow)!.set(cell.column, value);
       cell = null;
     }
@@ -452,7 +579,7 @@ export function importXlsxSheet(
   }
   const warnings = [
     "Импорт использует сохранённые значения Excel. Формулы не вычисляются.",
-    "Форматы отображения Excel (даты, проценты, лидирующие нули) не пересчитываются: числа и даты сохраняются как исходный текст; выбирайте числовой тип явно."
+    "Даты, сложные числовые форматы и лидирующие нули не пересчитываются. Однозначно числовые столбцы определяются по типам ячеек."
   ];
   if (formulaUncached)
     warnings.push(
@@ -465,5 +592,20 @@ export function importXlsxSheet(
     warnings.push(
       `Числовых ячеек с оформлением: ${styledNumeric}; формат отображения может отличаться от Excel.`
     );
-  return { table: { delimiter: ",", headers, rows }, warnings, formulaCached, formulaUncached };
+  if (styles.length)
+    warnings.push(
+      "Импортировано поддерживаемое оформление: " +
+        styles.length +
+        " ячеек. Сложные стили, темы и пользовательские форматы не гарантируются."
+    );
+  if (droppedStyles)
+    warnings.push("Пропущено " + droppedStyles + " оформленных ячеек сверх лимита.");
+  return {
+    table: { delimiter: ",", headers, rows },
+    warnings,
+    formulaCached,
+    formulaUncached,
+    styles,
+    numericColumns: [...numeric].filter((c) => !nonNumeric.has(c))
+  };
 }

@@ -1,3 +1,5 @@
+import { validateFormulaCells } from "@cosmora/contracts/data-formulas";
+import { validateStyleCells } from "@cosmora/contracts/data-cell-styles";
 import type { CsvTable } from "./studio-csv";
 import { csvField } from "./spreadsheet-csv";
 export { csvField, safeSpreadsheetCell } from "./spreadsheet-csv";
@@ -114,6 +116,8 @@ export async function exportData(
 export function workspaceBlob(name: string, table: CsvTable, settings: DataSettings): Blob {
   validateDataTable(table);
   validateDataSettings(settings, table.headers.length);
+  validateFormulaCells(table, settings);
+  validateStyleCells(settings.cell_styles, table.headers.length, table.rows.length);
   if (typeof name !== "string" || name.length > 160)
     throw new Error("Имя workspace должно содержать не более 160 символов.");
   const workspace: DataWorkspace = {
@@ -140,6 +144,8 @@ export async function exportWorkspace(
 ): Promise<Blob> {
   validateDataTable(table);
   validateDataSettings(settings, table.headers.length);
+  validateFormulaCells(table, settings);
+  validateStyleCells(settings.cell_styles, table.headers.length, table.rows.length);
   if (typeof name !== "string" || name.length > 160)
     throw new Error("Имя workspace должно содержать не более 160 символов.");
   const parts: string[] = [];

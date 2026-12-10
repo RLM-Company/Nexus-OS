@@ -21,7 +21,8 @@ export type DocumentGenerationTransport = (input: {
 export function createDocumentGenerationTransport(
   gateway: Pick<ModelGateway, "stream" | "assertRoute">,
   chat: Pick<ChatService, "buildRequest">,
-  budget: Pick<SharedOwnerBudget, "reserve" | "reconcile" | "uncertain" | "releaseBeforeDispatch">
+  budget: Pick<SharedOwnerBudget, "reserve" | "reconcile" | "uncertain" | "releaseBeforeDispatch">,
+  namespace: "documents-v2" | "tables-v2" = "documents-v2"
 ): DocumentGenerationTransport {
   return async ({ scope, jobId, prompt, signal, assertAllowed }) => {
     assertAllowed();
@@ -37,7 +38,7 @@ export function createDocumentGenerationTransport(
     request.routing.estimated_input_tokens = estimateInputTokensUpperBound(request.messages);
     request.constraints.max_output_tokens = Math.min(request.constraints.max_output_tokens, 4096);
     request.constraints.timeout_ms = Math.min(request.constraints.timeout_ms || 90_000, 90_000);
-    request.idempotency_key = "documents-v2:" + jobId;
+    request.idempotency_key = namespace + ":" + jobId;
     gateway.assertRoute(request);
     let route: ModelRouteAttempt | undefined;
     let settled = false;

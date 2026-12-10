@@ -128,6 +128,7 @@ type Props = {
   onRetry: () => void;
   onOpenProject: (id: string, view?: "chat" | "plan" | "project" | "context") => void;
   onLibraryProjectCreated: (id: string) => void;
+  dataRecoveryOwner?: string | null;
   onDataProjectAvailable: () => void;
   onCompose: (prompt: string, files?: ChatAttachment[]) => void;
   onNavigate: (surface: ToolSurface) => void;
@@ -1403,8 +1404,9 @@ export function WorkspaceSections(props: Props) {
         <p role="status">Открываю рабочую область…</p>
       ) : (
         <StudioDataSurface
-          key={props.activeProjectId ?? "no-project"}
+          key={JSON.stringify([props.dataRecoveryOwner ?? null, props.activeProjectId ?? null])}
           projectId={props.activeProjectId}
+          recoveryOwner={props.dataRecoveryOwner ?? null}
           onCompose={props.onCompose}
           onProjectCreated={props.onLibraryProjectCreated}
           onProjectAvailable={props.onDataProjectAvailable}

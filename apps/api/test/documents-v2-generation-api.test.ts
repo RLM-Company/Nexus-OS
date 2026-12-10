@@ -39,19 +39,51 @@ describe("Documents V2 generation API", () => {
         const input = JSON.parse(prompt.input) as {
           targets?: { block_id: string; heading: string }[];
           selection?: { block_id: string };
+          mode?: string;
+          evidence?: { key: string; text: string }[];
           target?: { block_id: string };
         };
         return Promise.resolve(
           JSON.stringify(
-            input.selection
-              ? { replacement: "Новый текст" }
-              : input.targets
-                ? input.targets.map((target) => ({
-                    block_id: target.block_id,
-                    heading: target.heading,
-                    instruction: "Черновик"
-                  }))
-                : { block_id: input.target?.block_id, paragraphs: ["Сгенерированный черновик"] }
+            input.mode === "search"
+              ? {
+                  summary: "Ответ по источнику",
+                  limitations: ["Лексический отбор"],
+                  findings: [
+                    {
+                      category: "fact",
+                      severity: "low",
+                      block_id: null,
+                      message: "Найден факт",
+                      suggestion: "Проверить оригинал",
+                      evidence: [{ key: input.evidence?.[0]?.key, quote: "факт" }]
+                    }
+                  ]
+                }
+              : input.mode
+                ? {
+                    summary: "Проверка",
+                    limitations: ["Только переданные блоки"],
+                    findings: [
+                      {
+                        category: "structure",
+                        severity: "low",
+                        block_id: "body",
+                        message: "Уточнить структуру",
+                        suggestion: "Добавить тезис",
+                        evidence: []
+                      }
+                    ]
+                  }
+                : input.selection
+                  ? { replacement: "Новый текст" }
+                  : input.targets
+                    ? input.targets.map((target) => ({
+                        block_id: target.block_id,
+                        heading: target.heading,
+                        instruction: "Черновик"
+                      }))
+                    : { block_id: input.target?.block_id, paragraphs: ["Сгенерированный черновик"] }
           )
         );
       },
@@ -74,6 +106,135 @@ describe("Documents V2 generation API", () => {
     await service.stop();
     await app.close();
     db.close();
+  });
+  it("retrieves a large logical page and sends only bounded ranked snippets", async () => {
+    const source = randomUUID(),
+      bytes = Buffer.from("Нейтральное описание. ".repeat(6000) + " Источник содержит факт.");
+    const hash = createHash("sha256").update(bytes).digest("hex"),
+      sourcePath = base + "/sources/" + source;
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: base + "/sources",
+          payload: { id: source, name: "long.txt", bytes: bytes.length, sha256: hash }
+        })
+      ).statusCode
+    ).toBe(201);
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: sourcePath + "/chunks/0",
+          headers: {
+            "content-type": "application/vnd.kosmora.document-chunk",
+            "x-kosmora-chunk-sha256": hash
+          },
+          payload: bytes
+        })
+      ).statusCode
+    ).toBe(200);
+    expect((await app.inject({ method: "POST", url: sourcePath + "/seal" })).statusCode).toBe(200);
+    expect((await app.inject({ method: "POST", url: sourcePath + "/extract" })).statusCode).toBe(
+      200
+    );
+    const created = await app.inject({
+      method: "POST",
+      url: base + "/documents",
+      payload: { template_id: "blank", template_revision: 1, title: "Retrieval" }
+    });
+    expect(created.statusCode).toBe(201);
+    const doc = created.json<DocumentsV2>(),
+      path = base + "/documents/" + doc.id;
+    const payload = {
+      id: randomUUID(),
+      revision: doc.revision,
+      brief: "факт",
+      consent: true,
+      mode: "search",
+      ranges: [{ source_id: source, first_page: 1, last_page: 1 }],
+      block_offset: 0,
+      block_count: 0
+    };
+    const accepted = await app.inject({
+      method: "POST",
+      url: path + "/generation/review",
+      payload
+    });
+    expect(accepted.statusCode, accepted.body).toBe(202);
+    await expect
+      .poll(
+        async () =>
+          (await app.inject({ method: "GET", url: path + "/generation/jobs/" + payload.id })).json<{
+            status: string;
+          }>().status
+      )
+      .toBe("succeeded");
+    expect(
+      (await app.inject({ method: "GET", url: path + "/generation/jobs/" + payload.id })).json()
+    ).toMatchObject({
+      result: {
+        mode: "search",
+        retrieval: { method: "ranked_keywords", selected_fragments: 1 },
+        findings: [{ evidence: [{ anchor: { source_id: source, quote: "факт" } }] }]
+      }
+    });
+    const none = await app.inject({
+      method: "POST",
+      url: path + "/generation/review",
+      payload: { ...payload, id: randomUUID(), brief: "неизвестно" }
+    });
+    expect(none.statusCode).toBe(400);
+    expect(calls).toBe(1);
+  });
+  it("reviews a bounded saved document without modifying it or redispatching", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: base + "/documents",
+      payload: { template_id: "blank", template_revision: 1, title: "Critique" }
+    });
+    expect(created.statusCode).toBe(201);
+    const doc = created.json<DocumentsV2>(),
+      path = base + "/documents/" + doc.id;
+    const payload = {
+      id: randomUUID(),
+      revision: 1,
+      brief: "Проверка",
+      consent: true,
+      mode: "critique",
+      ranges: [],
+      block_offset: 0,
+      block_count: 1
+    };
+    const request = () => app.inject({ method: "POST", url: path + "/generation/review", payload });
+    const result = await request();
+    expect(result.statusCode, result.body).toBe(202);
+    await expect
+      .poll(
+        async () =>
+          (await app.inject({ method: "GET", url: path + "/generation/jobs/" + payload.id })).json<{
+            status: string;
+          }>().status
+      )
+      .toBe("succeeded");
+    expect((await request()).statusCode).toBe(202);
+    expect(calls).toBe(1);
+    expect(
+      (await app.inject({ method: "GET", url: path + "/generation/jobs/" + payload.id })).json()
+    ).toMatchObject({
+      kind: "review",
+      result: { mode: "critique", supplied_blocks: ["body"], findings: [{ category: "structure" }] }
+    });
+    expect((await app.inject({ method: "GET", url: path })).json()).toEqual(doc);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: path + "/generation/review",
+          payload: { ...payload, id: randomUUID(), mode: "compare" }
+        })
+      ).statusCode
+    ).toBe(400);
   });
   it("recovers a revision-bound autosave without advancing the document", async () => {
     const created = await app.inject({

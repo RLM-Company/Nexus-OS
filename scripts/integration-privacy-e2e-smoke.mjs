@@ -25,6 +25,16 @@ const emit = (source, target) => {
       .replaceAll('"@cosmora/contracts/data-workspace"', '"./data-workspace.js"');
   if (source === "packages/db/src/document-library-store.ts")
     out = out.replaceAll('"@cosmora/contracts"', '"./document-library.js"');
+  // These adapters now use actual DB store classes. The smoke runs after the
+  // workspace build; resolve the compiled entry rather than searching /tmp/node_modules.
+  if (
+    source === "apps/api/src/presentation-privacy.ts" ||
+    source === "apps/api/src/account-settings/privacy/integrated-adapters.ts"
+  )
+    out = out.replaceAll(
+      '"@cosmora/db"',
+      JSON.stringify(pathToFileURL(resolve(root, "packages/db/dist/index.js")).href)
+    );
   const p = join(temp, target);
   mkdirSync(resolve(p, ".."), { recursive: true });
   writeFileSync(p, out);

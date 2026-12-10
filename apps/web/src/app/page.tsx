@@ -4281,6 +4281,7 @@ export default function Home() {
               void loadProjects().catch(() => undefined);
               void openProject(id, "chat", "files");
             }}
+            dataRecoveryOwner={draftOwnerScope ?? null}
             onDataProjectAvailable={() => {
               void loadProjects().catch(() => undefined);
             }}
