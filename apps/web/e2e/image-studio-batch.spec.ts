@@ -74,9 +74,10 @@ test("image variants require approval of exact current inputs and use distinct r
   const prompt = page.getByLabel("Описание изображения", { exact: true });
   await prompt.fill("Лунная станция");
   await page.getByText("Image Studio · Пакетная генерация", { exact: true }).click();
-  await page.getByLabel("Количество", { exact: true }).selectOption("2");
+  await page.getByRole("combobox", { name: "Количество вариантов", exact: true }).selectOption("2");
   const consent = page.getByRole("checkbox", { name: /Разрешаю до 2 отдельных запросов/ });
   const start = page.getByRole("button", { name: "Запустить пакет", exact: true });
+  await expect(page.getByText("Доступно до 2 одновременных запросов, максимум 8 в пакете.")).toBeVisible();
   await consent.check();
   await expect(start).toBeEnabled();
   await prompt.fill("Город на Марсе");
