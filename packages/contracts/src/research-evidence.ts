@@ -669,3 +669,87 @@ export function structuredResearchReport(run: StructuredReportInput): Structured
       : [reportItem("Пригодных сохранённых источников нет.")] }
   ];
 }
+
+export type ResearchContinuation = {
+  kind: "question" | "gap" | "aspect" | "conflict";
+  label: string;
+  question: string;
+};
+const continuationText = (text: string, limit: number) =>
+  text.trim().replace(/\s+/gu, " ").slice(0, limit).toWellFormed();
+
+/** Local editable drafts only. Never dispatch a search or model from a saved report. */
+export function researchContinuations(run: StructuredReportInput): ResearchContinuation[] {
+  if (run.status !== "completed") return [];
+  const original = continuationText(run.question, 1100);
+  const items: ResearchContinuation[] = [];
+  const seen = new Set([continuationText(run.question, 2000).toLowerCase()]);
+  const add = (kind: ResearchContinuation["kind"], label: string, focus: string) => {
+    const clean = continuationText(focus, 450);
+    if (!clean || items.length >= 10) return;
+    const question = continuationText(
+      "Исходная тема: " + original + ". Уточнить: " + clean,
+      2000
+    );
+    const key = question.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    items.push({ kind, label: continuationText(label, 240), question });
+  };
+  for (const question of run.answer?.follow_up_questions ?? [])
+    add("question", question, question);
+  for (const gap of run.answer?.gaps ?? [])
+    add("gap", gap, "Какие источники и данные могут устранить пробел: " + gap + "?");
+  for (const aspect of researchCoverage({
+    question: run.question,
+    sources: run.sources,
+    ...(run.planned_queries ? { planned_queries: run.planned_queries } : {})
+  }))
+    if (aspect.state !== "lexical_match")
+      add("aspect", aspect.label, "Найти дополнительные свидетельства по аспекту: " + aspect.label);
+  for (const pair of reviewResearchSources(run.sources).differences.slice(0, 3))
+    add(
+      "conflict",
+      pair.left + " / " + pair.right + ": " + pair.leftValue + " / " + pair.rightValue + " " + pair.unit,
+      "Сопоставить период, методику и контекст двух выдержек: «" +
+        continuationText(pair.leftQuote, 180) + "» и «" +
+        continuationText(pair.rightQuote, 180) + "»."
+    );
+  return items;
+}
+
+export type ContinuationSource = ReviewSource & { title?: string | undefined };
+export type ResearchContinuationDelta = {
+  newSources: number;
+  reusedSnapshots: number;
+  sameDigest: number;
+  changedDigest: number;
+  unknownVersion: number;
+  absentParentSources: number;
+};
+/** Compare only saved readable source URLs and digests, not the truth of conclusions. */
+export function researchContinuationDelta(
+  parent: readonly ContinuationSource[],
+  child: readonly ContinuationSource[]
+): ResearchContinuationDelta {
+  const prior = new Map(parent.filter((s) => s.status === "read").map((s) => [s.url, s]));
+  const next = new Map(child.filter((s) => s.status === "read").map((s) => [s.url, s]));
+  const result = {
+    newSources: 0,
+    reusedSnapshots: 0,
+    sameDigest: 0,
+    changedDigest: 0,
+    unknownVersion: 0,
+    absentParentSources: 0
+  };
+  for (const [url, source] of next) {
+    const old = prior.get(url);
+    if (!old) result.newSources++;
+    else if (!old.content_digest || !source.content_digest) result.unknownVersion++;
+    else if (old.content_digest !== source.content_digest) result.changedDigest++;
+    else if (source.reused_from_run_id) result.reusedSnapshots++;
+    else result.sameDigest++;
+  }
+  for (const url of prior.keys()) if (!next.has(url)) result.absentParentSources++;
+  return result;
+}
