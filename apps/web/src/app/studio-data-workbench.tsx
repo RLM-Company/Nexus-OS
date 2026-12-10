@@ -7,6 +7,8 @@ import {
   materializeFormulaValues,
   type FormulaValue
 } from "@cosmora/contracts/data-formulas";
+import { replaceWorkbookSheet, changeWorkbookSheet, serializeDataWorkbook, workbookHasFormulas, WORKBOOK_SHEETS, type DataWorkbook } from "@cosmora/contracts/data-workbook";
+import { WorkbookPanel } from "./studio-data-workbook-panel";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import type { CsvTable } from "./studio-csv";
 import type { DataCellEdit } from "./studio-data-edit";
@@ -54,6 +56,7 @@ type Response =
       table: CsvTable;
       settings: DataSettings;
       warnings?: string[];
+      book?:DataWorkbook;
     }
   | { id: number; kind: "xlsx-index"; sheets: XlsxSheet[] }
   | { id: number; kind: "result"; result: DataResult; formulas: FormulaValue[] }
@@ -139,6 +142,8 @@ export function DataWorkbench({
   const [table, setTable] = useState<CsvTable | null>(null);
   const [settings, setSettings] = useState<DataSettings | null>(null);
   const [name, setName] = useState("");
+  const [book,setBook]=useState<DataWorkbook|null>(null);
+  const currentBook=book&&table&&settings?replaceWorkbookSheet(book,table,settings):null;
   const [result, setResult] = useState<DataResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -223,6 +228,7 @@ export function DataWorkbench({
       if (response.kind === "loaded") {
         setXlsxSheets(null);
         if (response.warnings?.length) setNotice(response.warnings.join(" "));
+        setBook(response.book??null);
         setName(response.name);
         setTable(response.table);
         setSettings(response.settings);
@@ -251,7 +257,9 @@ export function DataWorkbench({
   }
 
   async function loadFile(file: File, fromProject = false) {
+    if(book&&!window.confirm("Закрыть текущую книгу? Сначала сохраните её JSON, если правки нужны."))return;
     if (!fromProject) setSourceEpoch((value) => value + 1);
+    setBook(null);
     stopAll();
     setBusy(false);
     setExporting(false);
@@ -346,7 +354,7 @@ export function DataWorkbench({
       }
       const id = ++nextId.current;
       queryId.current = id;
-      worker.postMessage({ id, kind: "query", settings });
+      worker.postMessage({ id, kind: "query", settings, ...(currentBook?{book:currentBook}:{}) });
     } catch {
       stopAll();
       setBusy(false);
@@ -356,9 +364,52 @@ export function DataWorkbench({
       );
     }
     // Settings are immutable; queries supersede stale results by id.
-  }, [table, settings]);
+  }, [table, settings, book]);
+
+  function activateWorkbook(next:DataWorkbook) {
+    serializeDataWorkbook(next);
+    const sheet=next.sheets.find(item=>item.id===next.active_sheet)!;
+    stopAll();setBook(next);setName(next.name);
+    setFormulaValues([]);setResult(null);setTable(sheet.table);setSettings(sheet.settings);
+    setBusy(true);setCellEdit(null);setUndoEdits([]);setRedoEdits([]);setPage(0);
+  }
+  function workbookAction(action:"start"|"add"|"select"|"rename"|"delete"|"save",value?:string){
+    if(!table||!settings||busy||exporting||serverBusy||cellEdit)return;
+    try{
+      if(action==="start"){
+        if(book)return;
+        setSourceEpoch(epoch=>epoch+1);
+        activateWorkbook({schema:"kosmora.studio.workbook",version:1,name:name||"Книга",active_sheet:"sheet-1",sheets:[{id:"sheet-1",name:"Лист 1",table,settings}]});
+        return;
+      }
+      if(!currentBook)return;
+      if(action==="save"){
+        const json=serializeDataWorkbook(currentBook);
+        download(new Blob([json],{type:"application/json;charset=utf-8"}),cleanFilename(currentBook.name)+".workbook.json");
+        setNotice("Вся книга сохранена локально, включая формулы и настройки листов.");
+        return;
+      }
+      if(action==="add"){
+        const sheet=createTableState(10,5,"blank");
+        activateWorkbook(changeWorkbookSheet(currentBook,{kind:"add",sheet:{id:crypto.randomUUID(),name:value??"",...sheet}}));
+      }else if(action==="select"){
+        if(value!==currentBook.active_sheet)activateWorkbook(changeWorkbookSheet(currentBook,{kind:"select",id:value??""}));
+      }else if(action==="rename"){
+        activateWorkbook(changeWorkbookSheet(currentBook,{kind:"rename",id:currentBook.active_sheet,name:value??""}));
+      }else if(action==="delete"){
+        if(window.confirm("Удалить активный лист и его данные?"))activateWorkbook(changeWorkbookSheet(currentBook,{kind:"delete",id:currentBook.active_sheet}));
+      }
+    }catch(reason){setError(reason instanceof Error?reason.message:"Ошибка книги.");}
+  }
+  function openXlsxBook(){
+    if(!xlsxSheets||!workerRef.current||busy||!Number.isInteger(xlsxHeader)||xlsxHeader<1||xlsxHeader>80000)return;
+    setError("");setBusy(true);setProgress("Импортирую все видимые листы…");
+    workerRef.current.postMessage({id:++nextId.current,kind:"xlsx-book",headerRow:xlsxHeader});
+  }
 
   function applyState(next: TableState) {
+    if(book)serializeDataWorkbook(replaceWorkbookSheet(book,next.table,next.settings));
+    setFormulaValues([]);
     stopAll();
     setResult(null);
     setBusy(true);
@@ -384,13 +435,16 @@ export function DataWorkbench({
       )
         return;
       setSourceEpoch((value) => value + 1);
+      setBook(null);
       setName(title);
       setXlsxSheets(null);
       setXlsxSheet(-1);
       setUndoEdits([]);
       setRedoEdits([]);
       setEditing(true);
-      applyState(next);
+      stopAll();
+      setFormulaValues([]);setResult(null);setBusy(true);setTable(next.table);setSettings(next.settings);setCellEdit(null);
+      setNotice("Новая таблица создана.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось создать таблицу.");
     }
@@ -398,6 +452,7 @@ export function DataWorkbench({
   function commitStructure(operation: TableStructureOperation) {
     if (!table || !settings || busy || exporting || serverBusy || cellEdit) return;
     try {
+      if(currentBook&&workbookHasFormulas(currentBook)&&["insert_row","delete_row","insert_column","delete_column"].includes(operation.kind))throw Error("Отключите формулы во всех листах перед изменением координат.");
       const before = { table, settings },
         after = applyTableStructure(before, operation);
       if (after === before) return;
@@ -529,6 +584,7 @@ export function DataWorkbench({
     }
   }
   async function saveWorkspace() {
+    if(currentBook){workbookAction("save");return;}
     if (!table || !settings || busy || exporting) return;
     const controller = new AbortController();
     exportRef.current = controller;
@@ -596,7 +652,7 @@ export function DataWorkbench({
       : null;
   return (
     <section className={styles.root} aria-label="Data Workbench">
-      <ProjectTables
+      {!book && <ProjectTables
         projectId={projectId}
         hasTable={!!table && !!settings}
         blocked={busy || exporting}
@@ -619,7 +675,7 @@ export function DataWorkbench({
             true
           )
         }
-      />
+      />}
       <fieldset className={styles.workingBody} disabled={serverBusy}>
         <header className={styles.header}>
           <span className={styles.icon}>
@@ -631,6 +687,8 @@ export function DataWorkbench({
           </div>
         </header>
         <TableCreatePanel disabled={busy || exporting || serverBusy} onCreate={createTable} />
+        {table&&settings&&<WorkbookPanel book={currentBook} disabled={busy||exporting||serverBusy||!!cellEdit} onAction={workbookAction}/>}
+        {book&&<small>Книга сохраняется целиком в локальный workbook JSON. Проектное хранение, XLSX-экспорт всей книги и общая история листов будут добавлены отдельно. CSV/XLSX и отчёты ниже относятся только к активному листу.</small>}
         <div className={styles.box}>
           <label className={styles.fileLabel} htmlFor="data-file">
             Открыть таблицу или сохранённый проект
@@ -681,6 +739,7 @@ export function DataWorkbench({
               <button type="button" disabled={busy || xlsxSheet < 0} onClick={openXlsxSheet}>
                 Импортировать выбранный лист
               </button>
+              <button type="button" disabled={busy||xlsxSheets.filter(sheet=>!sheet.hidden).length>WORKBOOK_SHEETS} onClick={openXlsxBook}>Импортировать все видимые листы в книгу</button>
               <small>
                 Форматы дат и чисел Excel не применяются. Числа остаются текстом до выбора типа.
               </small>
@@ -708,7 +767,7 @@ export function DataWorkbench({
         {table && settings && (
           <>
             <div className={styles.summary}>
-              <strong>{name}</strong> · {table.rows.length.toLocaleString("ru")} строк ·{" "}
+              <strong>{name}{currentBook?" / "+currentBook.sheets.find(sheet=>sheet.id===currentBook.active_sheet)?.name:""}</strong> · {table.rows.length.toLocaleString("ru")} строк ·{" "}
               {columns.length} колонок · после фильтра:{" "}
               {result ? result.indexes.length.toLocaleString("ru") : "пересчёт"}
             </div>
@@ -1281,7 +1340,7 @@ export function DataWorkbench({
                   disabled={busy || exporting}
                   onClick={() => void saveWorkspace()}
                 >
-                  Сохранить workspace JSON
+                  {book?"Сохранить книгу JSON":"Сохранить workspace JSON"}
                 </button>
               </div>
               <p className={styles.muted}>
