@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentsV2, DocumentsV2Block } from "@cosmora/contracts";
 import {
   editHistory, pushEdit, undoEdit, redoEdit, saveEditedDocument, readDocumentHistory,
@@ -15,17 +15,26 @@ type Props = {
   document: DocumentsV2;
   onSaved: (document: DocumentsV2) => void;
   onDirty: (dirty: boolean) => void;
+  autosave: boolean;
+  onAutosave: (enabled: boolean) => void;
+  onBusy: (busy: boolean) => void;
 };
-export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
+export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,onAutosave,onBusy}: Props) {
   const [history,setHistory] = useState(() => editHistory(document));
   const [printSnapshot,setPrintSnapshot]=useState<DocumentsV2|null>(null);
   const [versions,setVersions] = useState<RevisionSummary[]|null>(null);
   const [preview,setPreview] = useState<DocumentsV2|null>(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
+  const [saveBlocked,setSaveBlocked] = useState(false);
   const pending = useRef<AbortController|null>(null);
   const draft = history.present;
   const dirty = draft !== document;
+  const citedIds = useMemo(() => new Set(draft.citations.map((citation) => citation.block_id)), [draft.citations]);
+  const listNumbers = useMemo(() => {
+    let number = 0;
+    return draft.blocks.map((block) => block.kind === "paragraph" && block.list_kind === "number" ? ++number : (number = 0));
+  }, [draft.blocks]);
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
     if (!dirty) return;
@@ -57,27 +66,42 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
     blocks[target]=item;
     change({...draft,blocks});
   };
-  const run = async(action:(signal:AbortSignal)=>Promise<void>) => {
+  const run = useCallback(async(action:(signal:AbortSignal)=>Promise<void>) => {
     if(pending.current)return;
     const controller=new AbortController();
-    pending.current=controller;setBusy(true);setError("");
+    pending.current=controller;setBusy(true);onBusy(true);setError("");
     try{await action(controller.signal);}
     catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:"Ошибка сохранения.");}
-    finally{if(!controller.signal.aborted)setBusy(false);if(pending.current===controller)pending.current=null;}
-  };
-  const save = () => run(async(signal) => {
-    const saved=await saveEditedDocument(projectId,draft,signal);
-    signal.throwIfAborted();onDirty(false);onSaved(saved);
-  });
+    finally{if(!controller.signal.aborted){setBusy(false);onBusy(false);}if(pending.current===controller)pending.current=null;}
+  }, [onBusy]);
+  const save = useCallback(() => run(async(signal) => {
+    try {
+      const saved = await saveEditedDocument(projectId,draft,signal);
+      signal.throwIfAborted();
+      setSaveBlocked(false);
+      onDirty(false);
+      onSaved(saved);
+    } catch (cause) {
+      if (!signal.aborted) setSaveBlocked(true);
+      throw cause;
+    }
+  }), [run, projectId, draft, onDirty, onSaved]);
+  useEffect(() => {
+    if (!autosave || !dirty || busy || saveBlocked || !draft.title.trim()) return;
+    const timer = window.setTimeout(() => { void save(); }, 30_000);
+    return () => window.clearTimeout(timer);
+  }, [autosave, dirty, busy, saveBlocked, draft.title, save]);
   return <section className={styles.editor} aria-label="Редактор Documents 2.0">
     <header className={styles.toolbar}>
       <strong>Редактор · версия {document.revision}</strong>
-      <span role="status">{dirty?"Есть несохранённые изменения":"Все изменения сохранены"}</span>
+      <span role="status">{busy?"Выполняется операция":saveBlocked?"Автосохранение приостановлено":dirty?"Есть несохранённые изменения":"Все изменения сохранены"}</span>
+      <label><input type="checkbox" checked={autosave} onChange={(event)=>onAutosave(event.target.checked)}/>Автосохранение после 30 секунд без изменений</label>
       <button type="button" disabled={busy||!history.past.length} onClick={()=>update(undoEdit(history))}>Отменить</button>
       <button type="button" disabled={busy||!history.future.length} onClick={()=>update(redoEdit(history))}>Повторить</button>
       <button type="button" disabled={busy||!dirty||!draft.title.trim()} onClick={()=>void save()}>Сохранить версию</button>
     </header>
-    {error&&<p role="alert">{error} Локальные изменения сохранены в редакторе; обновление версии не выполнено или не подтверждено.</p>}
+    {error&&<p role="alert">{error} Локальные изменения остаются в открытом редакторе; обновление версии не подтверждено.</p>}
+    {saveBlocked&&<p role="status">Повторите сохранение вручную после восстановления связи. При конфликте не обновляйте страницу до сохранения копии своих изменений.</p>}
     <fieldset className={styles.toolbar} disabled={busy}>
       <legend>Добавить блок в конец документа</legend>
       <button type="button" onClick={()=>insert("heading")}>Заголовок</button>
@@ -109,16 +133,9 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
         <input aria-label="Название редактируемого документа" value={draft.title} maxLength={500} disabled={busy} onChange={(e)=>change({...draft,title:e.target.value})}/>
       </label>
       {draft.blocks.map((block,index)=>{
-        const cited=draft.citations.some((citation)=>citation.block_id===block.id);
+        const cited=citedIds.has(block.id);
         const protectedBlock=cited;
-        let listNumber=1;
-        if(block.kind==="paragraph"&&block.list_kind==="number"){
-          for(let previous=index-1;previous>=0;previous--){
-            const item=draft.blocks[previous]!;
-            if(item.kind!=="paragraph"||item.list_kind!=="number")break;
-            listNumber++;
-          }
-        }
+        const listNumber=listNumbers[index] || 1;
         return <article className={styles.block} key={block.id}>
           <div className={styles.toolbar}>
             <small>{block.kind==="heading"?"Заголовок":block.kind==="paragraph"?"Абзац":block.kind==="table"?"Таблица":block.kind==="image"?"Изображение":"Разрыв страницы"} · {index+1}</small>

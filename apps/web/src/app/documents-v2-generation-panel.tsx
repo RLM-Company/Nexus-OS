@@ -474,6 +474,8 @@ export function DocumentsV2GenerationWorkspace({
   const [mode, setMode] = useState<"editor" | "generator">("editor");
   const [dirty, setDirty] = useState(false);
   const [openEpoch, setOpenEpoch] = useState(0);
+  const [autosave,setAutosave] = useState(false);
+  const [editorBusy,setEditorBusy] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
@@ -510,7 +512,7 @@ export function DocumentsV2GenerationWorkspace({
         <h3>Мои документы</h3>
         <button
           type="button"
-          disabled={busy}
+          disabled={busy||editorBusy}
           onClick={() =>
             void run(async (signal) => {
               const list = await listDocuments(projectId, signal);
@@ -524,7 +526,7 @@ export function DocumentsV2GenerationWorkspace({
       </header>
       {error && <p role="alert">{error}</p>}
       {created && (
-        <button type="button" disabled={busy} onClick={() => void open(created.id)}>
+        <button type="button" disabled={busy||editorBusy} onClick={() => void open(created.id)}>
           Открыть созданный черновик «{created.title}»
         </button>
       )}
@@ -535,7 +537,7 @@ export function DocumentsV2GenerationWorkspace({
             <button
               type="button"
               key={item.id}
-              disabled={busy}
+              disabled={busy||editorBusy}
               aria-pressed={opened?.id === item.id}
               onClick={() => void open(item.id)}
             >
@@ -548,12 +550,12 @@ export function DocumentsV2GenerationWorkspace({
       {opened && (
         <>
           <div className={styles.row}>
-            <button type="button" disabled={busy} onClick={() => void open(opened.id)}>
+            <button type="button" disabled={busy||editorBusy} onClick={() => void open(opened.id)}>
               Обновить документ
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy||editorBusy}
               onClick={() => {
                 if (!dirty || window.confirm("Отказаться от несохранённых изменений?")) {
                   setDirty(false);
@@ -575,7 +577,7 @@ export function DocumentsV2GenerationWorkspace({
             <button
               type="button"
               aria-pressed={mode === "generator"}
-              disabled={dirty}
+              disabled={dirty||editorBusy}
               onClick={() => setMode("generator")}
             >
               ИИ-генератор
@@ -588,6 +590,9 @@ export function DocumentsV2GenerationWorkspace({
               projectId={projectId}
               document={opened}
               onDirty={setDirty}
+              autosave={autosave}
+              onAutosave={setAutosave}
+              onBusy={setEditorBusy}
               onSaved={(saved) => {
                 setDirty(false);
                 setOpened(saved);
