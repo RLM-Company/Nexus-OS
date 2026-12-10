@@ -1,15 +1,41 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 async function project(request: APIRequestContext) {
-  const response = await request.post("/api/v1/projects", { data: { initial_message: "Sites final acceptance", client_message_id: randomUUID() } });
+  const response = await request.post("/api/v1/projects", {
+    data: { initial_message: "Sites final acceptance", client_message_id: randomUUID() }
+  });
   expect(response.ok()).toBe(true);
   const id = ((await response.json()) as { project: { id: string } }).project.id;
-  expect((await request.put(`/api/v1/projects/${id}/autonomy-profile`, { data: { base_level: "A2", overrides: [], expected_version: 1 } })).ok()).toBe(true);
+  expect(
+    (
+      await request.put(`/api/v1/projects/${id}/autonomy-profile`, {
+        data: { base_level: "A2", overrides: [], expected_version: 1 }
+      })
+    ).ok()
+  ).toBe(true);
   return id;
 }
-const html = '<html lang="ru"><head><title>Студия</title></head><body><main><h1>Студия</h1><button id="menu-button" data-site-action="toggle:menu">Меню</button><section id="menu" hidden>Открыто</section><a href="about.html">О нас</a><img src="resources/logo.png" alt="Логотип"><form action="https://invalid.example/submit"><label>Email<input name="email" type="email" required></label></form></main></body></html>';
-const source = JSON.stringify({ format: "kosmora.site-project.v1", title: "Приёмка", html, blocks: [{ id: "hero", title: "Главная", html: "<h1>Студия</h1>" }], pages: [{ slug: "about", title: "О нас", html: "<html><head><title>О нас</title></head><body><h1>О студии</h1></body></html>" }], resources: [], stylesheet: "h1 { color: red; }" });
-test("S08–S13: bounded runtime, resource upload, form test, audit and verified release", async ({ page, request }) => {
+const html =
+  '<html lang="ru"><head><title>Студия</title></head><body><main><h1>Студия</h1><button id="menu-button" data-site-action="toggle:menu">Меню</button><section id="menu" hidden>Открыто</section><a href="about.html">О нас</a><img src="resources/logo.png" alt="Логотип"><form action="https://invalid.example/submit"><label>Email<input name="email" type="email" required></label></form></main></body></html>';
+const source = JSON.stringify({
+  format: "kosmora.site-project.v1",
+  title: "Приёмка",
+  html,
+  blocks: [{ id: "hero", title: "Главная", html: "<h1>Студия</h1>" }],
+  pages: [
+    {
+      slug: "about",
+      title: "О нас",
+      html: "<html><head><title>О нас</title></head><body><h1>О студии</h1></body></html>"
+    }
+  ],
+  resources: [],
+  stylesheet: "h1 { color: red; }"
+});
+test("S08–S13: bounded runtime, resource upload, form test, audit and verified release", async ({
+  page,
+  request
+}) => {
   const id = await project(request);
   await page.goto(`/?surface=sites&project=${id}`);
   await page.getByRole("combobox", { name: "Проект сайта", exact: true }).selectOption(id);
@@ -18,7 +44,12 @@ test("S08–S13: bounded runtime, resource upload, form test, audit and verified
   const input = canvas.getByLabel("Содержимое", { exact: true });
   await input.fill(source);
   await canvas.getByLabel("Загрузить файл ресурса (PNG, JPEG, WebP, TXT)").setInputFiles({
-    name: "logo.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF8sAAAAASUVORK5CYII=", "base64")
+    name: "logo.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF8sAAAAASUVORK5CYII=",
+      "base64"
+    )
   });
   await expect.poll(async () => JSON.parse(await input.inputValue()).resources.length).toBe(1);
   await canvas.getByRole("button", { name: "Preview", exact: true }).click();
@@ -47,11 +78,16 @@ test("S08–S13: bounded runtime, resource upload, form test, audit and verified
   const downloaded = page.waitForEvent("download");
   page.once("dialog", (dialog) => void dialog.accept());
   await release.getByRole("button", { name: "Скачать проверенный ZIP" }).click();
-  expect((await downloaded).suggestedFilename()).toMatch(/^kosmora-site-release-[a-f0-9]{12}\.zip$/u);
+  expect((await downloaded).suggestedFilename()).toMatch(
+    /^kosmora-site-release-[a-f0-9]{12}\.zip$/u
+  );
   await canvas.getByRole("button", { name: "Сохранить версию", exact: true }).click();
   await expect(canvas.getByRole("status").filter({ hasText: "Артефакт создан" })).toBeVisible();
 });
-test("S10: Work proposes one CSS edit, displays diff, and applies only after explicit action", async ({ page, request }) => {
+test("S10: Work proposes one CSS edit, displays diff, and applies only after explicit action", async ({
+  page,
+  request
+}) => {
   const id = await project(request);
   await page.goto(`/?surface=sites&project=${id}`);
   await page.getByRole("combobox", { name: "Проект сайта", exact: true }).selectOption(id);
@@ -64,9 +100,13 @@ test("S10: Work proposes one CSS edit, displays diff, and applies only after exp
   await canvas.getByLabel("Задача агенту").fill("E2E_WEBSITE_WORK_EDIT: make heading blue");
   page.once("dialog", (dialog) => void dialog.accept());
   await canvas.getByRole("button", { name: "Предложить правку ИИ" }).click();
-  await expect(canvas.getByRole("button", { name: "Применить предложение ИИ" })).toBeVisible({ timeout: 25000 });
+  await expect(canvas.getByRole("button", { name: "Применить предложение ИИ" })).toBeVisible({
+    timeout: 25000
+  });
   expect(JSON.parse(await input.inputValue()).stylesheet).toBe("h1 { color: red; }");
   await canvas.getByRole("button", { name: "Применить предложение ИИ" }).click();
-  await expect.poll(async () => JSON.parse(await input.inputValue()).stylesheet).toBe("h1 { color: blue; }");
+  await expect
+    .poll(async () => JSON.parse(await input.inputValue()).stylesheet)
+    .toBe("h1 { color: blue; }");
   expect(JSON.parse(await input.inputValue()).html).toBe(html);
 });

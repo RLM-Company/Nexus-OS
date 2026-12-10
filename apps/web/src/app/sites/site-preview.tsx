@@ -46,7 +46,10 @@ export function staticSiteDocument(content: string, selectable = false): string 
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1">${selectable ? '<style>[data-kosmora-highlighted="true"]{outline:2px solid #5084d5!important;outline-offset:2px!important}</style>' : ""}</head><body>${template.innerHTML}</body></html>`;
 }
 
-export function SitePreview({ content, visual }: {
+export function SitePreview({
+  content,
+  visual
+}: {
   content: string;
   visual?: {
     disabled: boolean;
@@ -55,8 +58,18 @@ export function SitePreview({ content, visual }: {
   };
 }) {
   const [selecting, setSelecting] = useState(false);
-  const [selection, setSelection] = useState<{ source: string; id: string; element: VisualElement } | null>(null);
-  const [fields, setFields] = useState({ text: "", color: "#222222", background: "#ffffff", padding: "0", size: "16" });
+  const [selection, setSelection] = useState<{
+    source: string;
+    id: string;
+    element: VisualElement;
+  } | null>(null);
+  const [fields, setFields] = useState({
+    text: "",
+    color: "#222222",
+    background: "#ffffff",
+    padding: "0",
+    size: "16"
+  });
   const [changed, setChanged] = useState<string[]>([]);
   const frame = useRef<HTMLIFrameElement>(null);
   const selectionMode = Boolean(visual && selecting && !visual.disabled);
@@ -65,10 +78,13 @@ export function SitePreview({ content, visual }: {
     const element = readVisualElements(content).get(id);
     if (!element) return;
     setSelection({ source: content, id, element });
-    setFields({ text: element.text, color: /^#[0-9a-f]{6}$/i.test(element.color) ? element.color : "#222222",
+    setFields({
+      text: element.text,
+      color: /^#[0-9a-f]{6}$/i.test(element.color) ? element.color : "#222222",
       background: /^#[0-9a-f]{6}$/i.test(element.background) ? element.background : "#ffffff",
       padding: /^\d+px$/.test(element.padding) ? element.padding.slice(0, -2) : "0",
-      size: /^\d+px$/.test(element.size) ? element.size.slice(0, -2) : "16" });
+      size: /^\d+px$/.test(element.size) ? element.size.slice(0, -2) : "16"
+    });
     setChanged([]);
   };
   const bindFrame = () => {
@@ -80,7 +96,9 @@ export function SitePreview({ content, visual }: {
     doc.addEventListener("click", (event) => {
       event.preventDefault();
       const target = event.target as Element | null;
-      const id = target?.closest?.("[data-kosmora-visual-id]")?.getAttribute("data-kosmora-visual-id");
+      const id = target
+        ?.closest?.("[data-kosmora-visual-id]")
+        ?.getAttribute("data-kosmora-visual-id");
       if (id !== null && id !== undefined) choose(id);
     });
   };
@@ -89,12 +107,19 @@ export function SitePreview({ content, visual }: {
     const doc = frame.current?.contentDocument;
     if (!doc) return;
     doc.querySelectorAll("[data-kosmora-visual-id]").forEach((node) => {
-      node.setAttribute("data-kosmora-highlighted", String(node.getAttribute("data-kosmora-visual-id") === current?.id));
+      node.setAttribute(
+        "data-kosmora-highlighted",
+        String(node.getAttribute("data-kosmora-visual-id") === current?.id)
+      );
     });
   }, [selectionMode, current?.id, content]);
 
   const [viewport, setViewport] = useState("desktop");
-  const [preview, setPreview] = useState<{ source: string; document: string; selectable: boolean } | null>(null);
+  const [preview, setPreview] = useState<{
+    source: string;
+    document: string;
+    selectable: boolean;
+  } | null>(null);
   const [error, setError] = useState("");
   const [audit, setAudit] = useState<{ source: string; findings: SiteSourceFinding[] } | null>(
     null
@@ -103,7 +128,11 @@ export function SitePreview({ content, visual }: {
   useEffect(() => {
     const timer = setTimeout(() => {
       try {
-        setPreview({ source: content, document: staticSiteDocument(content, selectionMode), selectable: selectionMode });
+        setPreview({
+          source: content,
+          document: staticSiteDocument(content, selectionMode),
+          selectable: selectionMode
+        });
         setError("");
       } catch (cause) {
         setPreview(null);
@@ -130,27 +159,106 @@ export function SitePreview({ content, visual }: {
           </button>
         ))}
       </div>
-      {visual && <button type="button" disabled={visual.disabled} aria-pressed={selectionMode} onClick={() => setSelecting((old) => !old)}>{selectionMode ? "Завершить выбор" : "Выбрать элемент на сайте"}</button>}
-      {selectionMode && <section className={styles.visualInspector} aria-label="Визуальные свойства элемента">
-        <p>Нажмите на элемент в предпросмотре. Изменения применяются к исходнику, только если фрагмент найден однозначно.</p>
-        {current ? <>
-          <strong>Выбран: {current.element.tag}</strong>
-          {current.element.textOnly && <label>Текст элемента<textarea value={fields.text} maxLength={2000} onChange={(event) => { setFields((old) => ({ ...old, text: event.target.value })); setChanged((old) => [...new Set([...old, "text"])]); }} /></label>}
-          <div className={styles.visualFields}>
-            {([["color", "Цвет текста"], ["background", "Фон"]] as const).map(([key, label]) => <label key={key}>{label}<input type="color" value={fields[key]} onChange={(event) => { setFields((old) => ({ ...old, [key]: event.target.value })); setChanged((old) => [...new Set([...old, key])]); }} /></label>)}
-            {([["padding", "Отступ, px"], ["size", "Шрифт, px"]] as const).map(([key, label]) => <label key={key}>{label}<input type="number" min={key === "size" ? 8 : 0} max={160} value={fields[key]} onChange={(event) => { setFields((old) => ({ ...old, [key]: event.target.value })); setChanged((old) => [...new Set([...old, key])]); }} /></label>)}
-          </div>
-          <div className={styles.row}>
-            <button type="button" disabled={!changed.length} onClick={() => {
-              const patch: VisualPatch = {};
-              for (const key of ["text", "color", "background", "padding", "size"] as const) if (changed.includes(key)) patch[key] = key === "padding" || key === "size" ? fields[key] + "px" : fields[key];
-              visual?.onEdit(current.element, patch);
-            }}>Применить свойства</button>
-            <button type="button" onClick={() => visual?.onMove(current.element, -1)}>Выше</button>
-            <button type="button" onClick={() => visual?.onMove(current.element, 1)}>Ниже</button>
-          </div>
-        </> : <p role="status">Элемент не выбран.</p>}
-      </section>}
+      {visual && (
+        <button
+          type="button"
+          disabled={visual.disabled}
+          aria-pressed={selectionMode}
+          onClick={() => setSelecting((old) => !old)}
+        >
+          {selectionMode ? "Завершить выбор" : "Выбрать элемент на сайте"}
+        </button>
+      )}
+      {selectionMode && (
+        <section className={styles.visualInspector} aria-label="Визуальные свойства элемента">
+          <p>
+            Нажмите на элемент в предпросмотре. Изменения применяются к исходнику, только если
+            фрагмент найден однозначно.
+          </p>
+          {current ? (
+            <>
+              <strong>Выбран: {current.element.tag}</strong>
+              {current.element.textOnly && (
+                <label>
+                  Текст элемента
+                  <textarea
+                    value={fields.text}
+                    maxLength={2000}
+                    onChange={(event) => {
+                      setFields((old) => ({ ...old, text: event.target.value }));
+                      setChanged((old) => [...new Set([...old, "text"])]);
+                    }}
+                  />
+                </label>
+              )}
+              <div className={styles.visualFields}>
+                {(
+                  [
+                    ["color", "Цвет текста"],
+                    ["background", "Фон"]
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key}>
+                    {label}
+                    <input
+                      type="color"
+                      value={fields[key]}
+                      onChange={(event) => {
+                        setFields((old) => ({ ...old, [key]: event.target.value }));
+                        setChanged((old) => [...new Set([...old, key])]);
+                      }}
+                    />
+                  </label>
+                ))}
+                {(
+                  [
+                    ["padding", "Отступ, px"],
+                    ["size", "Шрифт, px"]
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key}>
+                    {label}
+                    <input
+                      type="number"
+                      min={key === "size" ? 8 : 0}
+                      max={160}
+                      value={fields[key]}
+                      onChange={(event) => {
+                        setFields((old) => ({ ...old, [key]: event.target.value }));
+                        setChanged((old) => [...new Set([...old, key])]);
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className={styles.row}>
+                <button
+                  type="button"
+                  disabled={!changed.length}
+                  onClick={() => {
+                    const patch: VisualPatch = {};
+                    for (const key of ["text", "color", "background", "padding", "size"] as const)
+                      if (changed.includes(key))
+                        patch[key] =
+                          key === "padding" || key === "size" ? fields[key] + "px" : fields[key];
+                    visual?.onEdit(current.element, patch);
+                  }}
+                >
+                  Применить свойства
+                </button>
+                <button type="button" onClick={() => visual?.onMove(current.element, -1)}>
+                  Выше
+                </button>
+                <button type="button" onClick={() => visual?.onMove(current.element, 1)}>
+                  Ниже
+                </button>
+              </div>
+            </>
+          ) : (
+            <p role="status">Элемент не выбран.</p>
+          )}
+        </section>
+      )}
       <p className={styles.caption}>
         Статический просмотр: скрипты, формы и внешние ресурсы отключены.
       </p>

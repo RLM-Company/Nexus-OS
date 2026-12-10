@@ -174,7 +174,10 @@ function SiteProject({
   const [siteAudience, setSiteAudience] = useState("");
   const [siteStyle, setSiteStyle] = useState("");
   const [design, setDesign] = useState<SiteDesignBrief | null>(null);
-  const slugs = pageList.split(/[,\n]/u).map((value) => value.trim()).filter(Boolean);
+  const slugs = pageList
+    .split(/[,\n]/u)
+    .map((value) => value.trim())
+    .filter(Boolean);
   const multiValid = !multiPage || validSitePageSlugs(slugs);
   const [works, setWorks] = useState<ManagerWork[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -201,7 +204,16 @@ function SiteProject({
       try {
         const result = await api<{ items: ManagerWork[] }>(base, controller.signal);
         if (!controller.signal.aborted && version === mutation.current && !lock.current) {
-          setWorks(result.items.filter((work) => work.request.output_contract?.kind === kind && !(work.request.output_contract.kind === "website" && work.request.output_contract.edit_file)));
+          setWorks(
+            result.items.filter(
+              (work) =>
+                work.request.output_contract?.kind === kind &&
+                !(
+                  work.request.output_contract.kind === "website" &&
+                  work.request.output_contract.edit_file
+                )
+            )
+          );
           setLoaded(true);
           setHistoryError("");
         }
@@ -250,13 +262,28 @@ function SiteProject({
       if (!pending.current)
         pending.current = {
           client_request_id: crypto.randomUUID(),
-          goal: game || !multiPage ? brief.trim() : [brief.trim(), siteAudience.trim() && "Аудитория: " + siteAudience.trim(), siteStyle.trim() && "Стиль: " + siteStyle.trim()].filter(Boolean).join("\n").slice(0, 8000).toWellFormed(),
+          goal:
+            game || !multiPage
+              ? brief.trim()
+              : [
+                  brief.trim(),
+                  siteAudience.trim() && "Аудитория: " + siteAudience.trim(),
+                  siteStyle.trim() && "Стиль: " + siteStyle.trim()
+                ]
+                  .filter(Boolean)
+                  .join("\n")
+                  .slice(0, 8000)
+                  .toWellFormed(),
           worker_role: "analyst",
           output_contract: sourceProject
             ? { kind: "game_project" }
             : game
               ? { kind: "game", genre }
-              : { kind: "website", ...(multiPage ? { page_slugs: slugs } : {}), ...(design ? { design } : {}) },
+              : {
+                  kind: "website",
+                  ...(multiPage ? { page_slugs: slugs } : {}),
+                  ...(design ? { design } : {})
+                },
           require_critic: false
         };
       try {
@@ -419,39 +446,76 @@ function SiteProject({
           <fieldset className={styles.generationSettings}>
             <legend>Структура сайта</legend>
             <label>
-              <select aria-label="Тип сайта" value={multiPage ? "multi" : "single"} disabled={busy || uncertain}
-                onChange={(event) => setMultiPage(event.target.value === "multi")}>
+              <select
+                aria-label="Тип сайта"
+                value={multiPage ? "multi" : "single"}
+                disabled={busy || uncertain}
+                onChange={(event) => setMultiPage(event.target.value === "multi")}
+              >
                 <option value="single">Одна HTML-страница</option>
                 <option value="multi">Несколько страниц + общий CSS</option>
               </select>
             </label>
             {multiPage && (
               <>
-                <label>Дополнительные страницы (адреса)
-                  <textarea rows={3} value={pageList} maxLength={210} disabled={busy || uncertain}
-                    onChange={(event) => setPageList(event.target.value)} />
+                <label>
+                  Дополнительные страницы (адреса)
+                  <textarea
+                    rows={3}
+                    value={pageList}
+                    maxLength={210}
+                    disabled={busy || uncertain}
+                    onChange={(event) => setPageList(event.target.value)}
+                  />
                 </label>
-                <small className={styles.caption}>index.html добавляется автоматически. До пяти дополнительных адресов латиницей, по одному на строку.</small>
+                <small className={styles.caption}>
+                  index.html добавляется автоматически. До пяти дополнительных адресов латиницей, по
+                  одному на строку.
+                </small>
                 {!multiValid && <p role="alert">Укажите от 1 до 5 уникальных адресов без index.</p>}
-                <label>Целевая аудитория
-                  <input value={siteAudience} maxLength={400} disabled={busy || uncertain}
-                    onChange={(event) => setSiteAudience(event.target.value)} />
+                <label>
+                  Целевая аудитория
+                  <input
+                    value={siteAudience}
+                    maxLength={400}
+                    disabled={busy || uncertain}
+                    onChange={(event) => setSiteAudience(event.target.value)}
+                  />
                 </label>
-                <label>Визуальный стиль
-                  <input value={siteStyle} maxLength={400} disabled={busy || uncertain}
-                    onChange={(event) => setSiteStyle(event.target.value)} />
+                <label>
+                  Визуальный стиль
+                  <input
+                    value={siteStyle}
+                    maxLength={400}
+                    disabled={busy || uncertain}
+                    onChange={(event) => setSiteStyle(event.target.value)}
+                  />
                 </label>
               </>
             )}
           </fieldset>
         )}
-        {!game && <SiteDesignPanel projectId={projectId} enabled={canGenerate && gate === "clear"} disabled={busy || uncertain} value={design} onChange={setDesign} />}
+        {!game && (
+          <SiteDesignPanel
+            projectId={projectId}
+            enabled={canGenerate && gate === "clear"}
+            disabled={busy || uncertain}
+            value={design}
+            onChange={setDesign}
+          />
+        )}
         <div className={styles.row}>
           <button
             type="submit"
             className={styles.primary}
             disabled={
-              !brief.trim() || !loaded || !canGenerate || busy || running || gate !== "clear" || (!game && !multiValid)
+              !brief.trim() ||
+              !loaded ||
+              !canGenerate ||
+              busy ||
+              running ||
+              gate !== "clear" ||
+              (!game && !multiValid)
             }
           >
             {uncertain
@@ -545,7 +609,9 @@ function SiteProject({
                 {selected.status === "completed" &&
                   !!selected.draft &&
                   (sourceProject ||
-                    selected.draft.files.some((file) => file.name === (game ? "game.json" : "index.html"))) && (
+                    selected.draft.files.some(
+                      (file) => file.name === (game ? "game.json" : "index.html")
+                    )) && (
                     <button
                       type="button"
                       disabled={busy}
@@ -562,13 +628,22 @@ function SiteProject({
                         )
                           return;
                         onEditorDirtyChange(false);
-                        const bundle = selected.request.output_contract?.kind === "website" ? selected.request.output_contract.page_slugs : undefined;
+                        const bundle =
+                          selected.request.output_contract?.kind === "website"
+                            ? selected.request.output_contract.page_slugs
+                            : undefined;
                         let projectContent: string | undefined;
                         if (bundle) {
                           try {
-                            projectContent = generatedSiteProject(selected.draft!.files, bundle, selected.plan?.summary ?? "Сайт");
+                            projectContent = generatedSiteProject(
+                              selected.draft!.files,
+                              bundle,
+                              selected.plan?.summary ?? "Сайт"
+                            );
                           } catch {
-                            setError("Не удалось открыть многостраничный результат: набор файлов не прошёл проверку.");
+                            setError(
+                              "Не удалось открыть многостраничный результат: набор файлов не прошёл проверку."
+                            );
                             return;
                           }
                         }
@@ -576,13 +651,20 @@ function SiteProject({
                           storageId,
                           title: selected.plan?.summary.slice(0, 60) || (game ? "Игра" : "Сайт"),
                           format: game || bundle ? "code" : "html",
-                          content: projectContent ?? (sourceProject
-                            ? JSON.stringify(
-                                { format: "kosmora.game-project.v1", files: selected.draft!.files },
-                                null,
-                                2
-                              )
-                            : selected.draft!.files.find((file) => file.name === (game ? "game.json" : "index.html"))!.content)
+                          content:
+                            projectContent ??
+                            (sourceProject
+                              ? JSON.stringify(
+                                  {
+                                    format: "kosmora.game-project.v1",
+                                    files: selected.draft!.files
+                                  },
+                                  null,
+                                  2
+                                )
+                              : selected.draft!.files.find(
+                                  (file) => file.name === (game ? "game.json" : "index.html")
+                                )!.content)
                         });
                       }}
                     >
@@ -608,30 +690,49 @@ function SiteProject({
     </>
   );
   const editor = (
-      <CanvasEditor
-        key={seed?.storageId ?? `${kind}-library`}
-        projectId={projectId}
-        onDirtyChange={onEditorDirtyChange}
-        sitePreview={!game}
-        gamePreview={kind === "game"}
-        gameSource={sourceProject}
-        {...(sourceProject ? { onGameFixRequest: (d) => void createRepair(d) } : {})}
-        {...(seed ? { initialDraft: seed } : {})}
-      />
+    <CanvasEditor
+      key={seed?.storageId ?? `${kind}-library`}
+      projectId={projectId}
+      onDirtyChange={onEditorDirtyChange}
+      sitePreview={!game}
+      gamePreview={kind === "game"}
+      gameSource={sourceProject}
+      {...(sourceProject ? { onGameFixRequest: (d) => void createRepair(d) } : {})}
+      {...(seed ? { initialDraft: seed } : {})}
+    />
   );
-  if (game) return <>{agent}{editor}</>;
+  if (game)
+    return (
+      <>
+        {agent}
+        {editor}
+      </>
+    );
   return (
     <section className={styles.studioShell} aria-label="Рабочая область Sites">
       <div className={styles.studioBar}>
         <strong>Sites / Студия</strong>
-        <span className={styles.caption}>{editorDirty ? "Есть несохранённые изменения" : "Нет несохранённых изменений"}</span>
-        <button type="button" aria-expanded={agentVisible} onClick={() => setAgentVisible((value) => !value)}>
+        <span className={styles.caption}>
+          {editorDirty ? "Есть несохранённые изменения" : "Нет несохранённых изменений"}
+        </span>
+        <button
+          type="button"
+          aria-expanded={agentVisible}
+          onClick={() => setAgentVisible((value) => !value)}
+        >
           {agentVisible ? "Скрыть агента" : "Показать агента"}
         </button>
       </div>
       <div className={styles.studioGrid} data-agent={agentVisible ? "open" : "closed"}>
-        <aside className={styles.agentPane} aria-label="Агент разработки сайта" hidden={!agentVisible}>
-          <div className={styles.agentHeading}><strong>Агент разработки</strong><small>Work</small></div>
+        <aside
+          className={styles.agentPane}
+          aria-label="Агент разработки сайта"
+          hidden={!agentVisible}
+        >
+          <div className={styles.agentHeading}>
+            <strong>Агент разработки</strong>
+            <small>Work</small>
+          </div>
           {agent}
         </aside>
         <div className={styles.studioEditor}>{editor}</div>

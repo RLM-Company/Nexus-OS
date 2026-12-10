@@ -4,11 +4,20 @@ import { createSiteProjectArchive, readSiteProjectArchive } from "./site-project
 import { siteResourceFromBytes } from "./site-resource-upload";
 import { editSiteResource, parseSiteProject, sitePageForPreview } from "./site-project";
 
-const source = JSON.stringify({ format: "kosmora.site-project.v1", title: "Тест", html: '<html><body><img src="resources/logo.png" alt="Logo"></body></html>', blocks: [], resources: [] });
+const source = JSON.stringify({
+  format: "kosmora.site-project.v1",
+  title: "Тест",
+  html: '<html><body><img src="resources/logo.png" alt="Logo"></body></html>',
+  blocks: [],
+  resources: []
+});
 
 describe("Sites release integrity", () => {
   it("imports bounded image bytes, resolves preview path, and preserves original source", () => {
-    const resource = siteResourceFromBytes("logo.png", new Uint8Array([137,80,78,71,13,10,26,10]));
+    const resource = siteResourceFromBytes(
+      "logo.png",
+      new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    );
     expect(resource.media_type).toBe("image/png");
     const result = editSiteResource(source, resource);
     if (!result.ok) throw Error(result.error);
@@ -19,8 +28,14 @@ describe("Sites release integrity", () => {
   });
   it("refuses tampered files and unexpected archive paths", () => {
     const entries = unzipSync(createSiteProjectArchive(source));
-    expect(() => readSiteProjectArchive(zipSync({ ...entries, "index.html": strToU8("<html>wrong</html>") }))).toThrow("INVALID_SITE_ARCHIVE");
-    expect(() => readSiteProjectArchive(zipSync({ ...entries, "../escape.txt": strToU8("x") }))).toThrow("INVALID_SITE_ARCHIVE");
-    expect(() => readSiteProjectArchive(zipSync({ ...entries, "INDEX.HTML": entries["index.html"]! }))).toThrow("INVALID_SITE_ARCHIVE");
+    expect(() =>
+      readSiteProjectArchive(zipSync({ ...entries, "index.html": strToU8("<html>wrong</html>") }))
+    ).toThrow("INVALID_SITE_ARCHIVE");
+    expect(() =>
+      readSiteProjectArchive(zipSync({ ...entries, "../escape.txt": strToU8("x") }))
+    ).toThrow("INVALID_SITE_ARCHIVE");
+    expect(() =>
+      readSiteProjectArchive(zipSync({ ...entries, "INDEX.HTML": entries["index.html"]! }))
+    ).toThrow("INVALID_SITE_ARCHIVE");
   });
 });
