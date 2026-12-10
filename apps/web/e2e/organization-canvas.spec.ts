@@ -54,7 +54,7 @@ test("edits a multi-department organization and preserves a stale draft", async 
     saved.configuration.assignments[1]!.department_id
   );
   await page.reload();
-  await page.getByRole("button", { name: title + " Версия 2" }).click();
+  await expect(page.getByRole("region", { name: "Карта STARS" })).toBeVisible();
   await page.getByRole("button", { name: "Управление Stars", exact: true }).click();
   await expect(page.getByRole("button", { name: /^Финансист · Финансы А/ })).toBeVisible();
   await expect(
