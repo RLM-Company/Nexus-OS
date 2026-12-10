@@ -128,6 +128,11 @@
       "development": "./src/automation.ts",
       "types": "./src/automation.ts",
       "default": "./dist/automation.js"
+    },
+    "./data-formulas": {
+      "development": "./src/data-formulas.ts",
+      "types": "./src/data-formulas.ts",
+      "default": "./dist/data-formulas.js"
     }
   },
   "files": [

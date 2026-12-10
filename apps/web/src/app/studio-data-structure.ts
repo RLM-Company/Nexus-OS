@@ -5,6 +5,12 @@ import {
   type CsvTable,
   type DataSettings
 } from "@cosmora/contracts/data-workspace";
+import {
+  validateFormulaCells,
+  FORMULA_LENGTH,
+  FORMULA_LIMIT,
+  type FormulaCell
+} from "@cosmora/contracts/data-formulas";
 import { initialDataSettings } from "./studio-data-core";
 import { applyDataCellEdit, type DataCellEdit, DATA_EDIT_HISTORY_LIMIT } from "./studio-data-edit";
 
@@ -110,6 +116,11 @@ export function applyTableStructure(
   const { table, settings } = state;
   const width = table.headers.length,
     height = table.rows.length;
+  if (
+    settings.formula_cells?.length &&
+    ["insert_row", "delete_row", "insert_column", "delete_column"].includes(operation.kind)
+  )
+    throw Error("Сначала отключите формулы: автоматический перенос ссылок пока не поддерживается.");
   let next: TableState = state;
   switch (operation.kind) {
     case "insert_row":
@@ -181,12 +192,29 @@ export function applyTableStructure(
         }
         rows[row + r] = cells;
       }
-      next = { table: { ...table, rows }, settings };
+      next = {
+        table: { ...table, rows },
+        settings: settings.formula_cells
+          ? {
+              ...settings,
+              formula_cells: settings.formula_cells.filter(
+                (cell) =>
+                  !(
+                    cell.row >= row &&
+                    cell.row < row + values.length &&
+                    cell.column >= column &&
+                    cell.column < column + count
+                  )
+              )
+            }
+          : settings
+      };
       break;
     }
   }
   validateDataTable(next.table);
   validateDataSettings(next.settings, next.table.headers.length);
+  validateFormulaCells(next.table, next.settings);
   if (bytes(next) > DATA_LIMITS.workspaceBytes - 1024) throw Error("Таблица превышает 16 МБ.");
   return next;
 }
@@ -217,4 +245,31 @@ export function applyTableHistory(
   )
     throw Error("История не соответствует текущей таблице.");
   return undo ? entry.before : entry.after;
+}
+
+export function applyFormulaEdit(
+  state: TableState,
+  edit: DataCellEdit,
+  enabled: boolean
+): TableState {
+  const existing = state.settings.formula_cells ?? [];
+  const same = (cell: FormulaCell) => cell.row === edit.row && cell.column === edit.column;
+  const was = existing.some(same);
+  if (
+    enabled &&
+    (!edit.after.startsWith("=") || edit.after.length < 2 || edit.after.length > FORMULA_LENGTH)
+  )
+    throw Error("Формула должна начинаться с = и содержать до 256 символов.");
+  if (enabled && !was && existing.length >= FORMULA_LIMIT)
+    throw Error("Достигнут лимит 2000 формул.");
+  const table = applyDataCellEdit(state.table, edit);
+  if (table === state.table && was === enabled) return state;
+  if (was === enabled) return { ...state, table };
+  const formula_cells = existing.filter((cell) => !same(cell));
+  if (enabled) formula_cells.push({ row: edit.row, column: edit.column });
+  const settings = { ...state.settings, formula_cells };
+  validateFormulaCells(table, settings);
+  if (bytes({ table, settings }) > DATA_LIMITS.workspaceBytes - 1024)
+    throw Error("Таблица превышает 16 МБ.");
+  return { table, settings };
 }

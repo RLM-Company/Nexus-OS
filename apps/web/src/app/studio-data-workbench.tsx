@@ -1,11 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  formulaKey,
+  spreadsheetAddress,
+  materializeFormulaValues,
+  type FormulaValue
+} from "@cosmora/contracts/data-formulas";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import type { CsvTable } from "./studio-csv";
-import { applyDataCellEdit, type DataCellEdit } from "./studio-data-edit";
+import type { DataCellEdit } from "./studio-data-edit";
 import {
   applyTableStructure,
+  applyFormulaEdit,
   applyTableHistory,
   createTableState,
   makeCellHistory,
@@ -49,7 +56,7 @@ type Response =
       warnings?: string[];
     }
   | { id: number; kind: "xlsx-index"; sheets: XlsxSheet[] }
-  | { id: number; kind: "result"; result: DataResult }
+  | { id: number; kind: "result"; result: DataResult; formulas: FormulaValue[] }
   | { id: number; kind: "restored" }
   | { id: number; kind: "progress"; message: string }
   | { id: number; kind: "error"; message: string };
@@ -144,6 +151,24 @@ export function DataWorkbench({
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState(false);
   const [cellEdit, setCellEdit] = useState<DataCellEdit | null>(null);
+  const [formulaEnabled, setFormulaEnabled] = useState(false);
+  const [formulaValues, setFormulaValues] = useState<FormulaValue[]>([]);
+  const calculated = useMemo(
+    () =>
+      table
+        ? materializeFormulaValues(
+            table,
+            formulaValues.filter(
+              (cell) => cell.row < table.rows.length && cell.column < table.headers.length
+            )
+          )
+        : null,
+    [table, formulaValues]
+  );
+  const formulaMap = useMemo(
+    () => new Map(formulaValues.map((cell) => [formulaKey(cell.row, cell.column), cell.value])),
+    [formulaValues]
+  );
   const [undoEdits, setUndoEdits] = useState<TableHistoryEntry[]>([]);
   const [redoEdits, setRedoEdits] = useState<TableHistoryEntry[]>([]);
   const [serverBusy, setServerBusy] = useState(false);
@@ -201,11 +226,13 @@ export function DataWorkbench({
         setName(response.name);
         setTable(response.table);
         setSettings(response.settings);
+        setFormulaValues([]);
         setResult(null);
         setBusy(false);
         setProgress("");
         setPage(0);
       } else if (response.kind === "result" && response.id === queryId.current) {
+        setFormulaValues(response.formulas);
         setResult(response.result);
         setBusy(false);
         setProgress("");
@@ -384,13 +411,19 @@ export function DataWorkbench({
   function commitCell(edit: DataCellEdit) {
     if (!table || !settings || busy || exporting || serverBusy) return;
     try {
-      const next = applyDataCellEdit(table, edit);
-      if (next === table) {
+      const before = { table, settings };
+      const next = applyFormulaEdit(before, edit, formulaEnabled);
+      if (next === before) {
         setCellEdit(null);
         return;
       }
-      applyState({ table: next, settings });
-      setUndoEdits((items) => pushTableHistory(items, makeCellHistory(edit)));
+      applyState(next);
+      setUndoEdits((items) =>
+        pushTableHistory(
+          items,
+          next.settings === settings ? makeCellHistory(edit) : makeStructureHistory(before, next)
+        )
+      );
       setRedoEdits([]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось изменить ячейку.");
@@ -471,10 +504,16 @@ export function DataWorkbench({
               signal: AbortSignal,
               progress: (rows: number) => void
             ) => exportData(table, indexes, settings, kind, signal, progress);
-      const blob = await exportRows(table, result.indexes, settings, controller.signal, (value) => {
-        if (!controller.signal.aborted)
-          setProgress(`Выгружено ${value} из ${result.indexes.length} строк`);
-      });
+      const blob = await exportRows(
+        calculated ?? table,
+        result.indexes,
+        settings,
+        controller.signal,
+        (value) => {
+          if (!controller.signal.aborted)
+            setProgress(`Выгружено ${value} из ${result.indexes.length} строк`);
+        }
+      );
       controller.signal.throwIfAborted();
       download(blob, `${cleanFilename(name)}-filtered.${kind}`);
       setNotice(`Экспортировано ${result.indexes.length} полных строк (${blob.size} байт).`);
@@ -518,7 +557,7 @@ export function DataWorkbench({
   function attach() {
     if (!table || !settings || !result || !question.trim() || busy) return;
     try {
-      const attach = attachmentData(table, result.indexes, settings.columns);
+      const attach = attachmentData(calculated ?? table, result.indexes, settings.columns);
       if (result.indexes.length && attach.includedRows === 0)
         throw new Error(
           "Ни одна полная строка не помещается во вложение. Выберите меньше столбцов."
@@ -572,7 +611,7 @@ export function DataWorkbench({
         }}
         report={() => {
           if (!table || !settings || !result) throw new Error("Сначала дождитесь пересчёта.");
-          return dataReport(name, table, settings, result);
+          return dataReport(name, calculated ?? table, settings, result);
         }}
         onLoad={(content) =>
           void loadFile(
@@ -1044,6 +1083,12 @@ export function DataWorkbench({
             </div>
             <div className={styles.box}>
               <h3>Таблица</h3>
+              <small>
+                Формулы: {settings.formula_cells?.length ?? 0} · ошибок:{" "}
+                {formulaValues.filter((cell) => cell.value.startsWith("#")).length}. CSV/XLSX и
+                отчёты содержат вычисленные значения; workspace JSON сохраняет формулы. При активных
+                формулах изменение координат строк и столбцов заблокировано.
+              </small>
               <div className={styles.controls}>
                 <label>
                   <input
@@ -1077,6 +1122,19 @@ export function DataWorkbench({
                     Строка {cellEdit.row + 1}, столбец {cellEdit.column + 1}:{" "}
                     {columns[cellEdit.column]}
                   </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={formulaEnabled}
+                      onChange={(event) => setFormulaEnabled(event.target.checked)}
+                    />
+                    Вычислять как формулу
+                  </label>
+                  <small>
+                    Адрес {spreadsheetAddress(cellEdit.row, cellEdit.column)}; строка 1 — заголовки,
+                    данные начинаются с A2. Например =SUM(A2:A5), =A2*B2. Десятичная точка;
+                    аргументы через запятую или точку с запятой.
+                  </small>
                   <textarea
                     id="data-cell-value"
                     aria-label="Новое значение ячейки"
@@ -1127,19 +1185,25 @@ export function DataWorkbench({
                                 className={styles.cellButton}
                                 disabled={busy || exporting}
                                 aria-label={`Изменить ячейку: строка ${idx + 1}, столбец ${col + 1}`}
-                                onClick={() =>
+                                onClick={() => {
+                                  setFormulaEnabled(
+                                    settings.formula_cells?.some(
+                                      (cell) => cell.row === idx && cell.column === col
+                                    ) ?? false
+                                  );
                                   setCellEdit({
                                     row: idx,
                                     column: col,
                                     before: table.rows[idx]![col]!,
                                     after: table.rows[idx]![col]!
-                                  })
-                                }
+                                  });
+                                }}
                               >
-                                {table.rows[idx]?.[col] || "—"}
+                                {formulaMap.get(formulaKey(idx, col)) ??
+                                  (table.rows[idx]?.[col] || "—")}
                               </button>
                             ) : (
-                              table.rows[idx]?.[col]
+                              (formulaMap.get(formulaKey(idx, col)) ?? table.rows[idx]?.[col])
                             )}
                           </td>
                         ))}
@@ -1203,7 +1267,7 @@ export function DataWorkbench({
                   disabled={!result || busy || exporting}
                   onClick={() =>
                     download(
-                      new Blob([dataReport(name, table, settings, result!)], {
+                      new Blob([dataReport(name, calculated ?? table, settings, result!)], {
                         type: "text/markdown;charset=utf-8"
                       }),
                       `${cleanFilename(name)}-report.md`

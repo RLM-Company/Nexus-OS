@@ -14,6 +14,7 @@ import {
   importXlsxSheet,
   type XlsxIndex
 } from "./studio-data-xlsx-import";
+import { calculateTableFormulas, materializeFormulaValues } from "@cosmora/contracts/data-formulas";
 import type { CsvTable } from "./studio-csv";
 
 type Message =
@@ -107,8 +108,9 @@ scope.onmessage = async (event: MessageEvent<Message>) => {
       return;
     }
     if (!table) throw new Error("Сначала откройте таблицу.");
-    const result = queryData(table, req.settings);
-    scope.postMessage({ id: req.id, kind: "result", result });
+    const formulas = calculateTableFormulas(table, req.settings);
+    const result = queryData(materializeFormulaValues(table, formulas), req.settings);
+    scope.postMessage({ id: req.id, kind: "result", result, formulas });
   } catch (error) {
     scope.postMessage({
       id: req.id,
