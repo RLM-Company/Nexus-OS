@@ -18,6 +18,8 @@ import {
 import { WorkbookPanel } from "./studio-data-workbook-panel";
 import { formattedCell, styleMap, styleKey, type CellStyle } from "@cosmora/contracts/data-cell-styles";
 import { TableFormatPanel, cellCss } from "./studio-data-format-panel";
+import {AdvancedChartPanel} from "./studio-data-advanced-chart-panel";
+import type {AdvancedChartResult} from "./studio-data-advanced-chart";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import type { CsvTable } from "./studio-csv";
 import type { DataCellEdit } from "./studio-data-edit";
@@ -68,7 +70,7 @@ type Response =
       book?: DataWorkbook;
     }
   | { id: number; kind: "xlsx-index"; sheets: XlsxSheet[] }
-  | { id: number; kind: "result"; result: DataResult; formulas: FormulaValue[] }
+  | { id: number; kind: "result"; result: DataResult; formulas: FormulaValue[]; advanced:AdvancedChartResult|null }
   | { id: number; kind: "restored" }
   | { id: number; kind: "progress"; message: string }
   | { id: number; kind: "error"; message: string };
@@ -155,6 +157,7 @@ export function DataWorkbench({
   const currentBook =
     book && table && settings ? replaceWorkbookSheet(book, table, settings) : null;
   const [result, setResult] = useState<DataResult | null>(null);
+  const [advanced,setAdvanced]=useState<AdvancedChartResult|null>(null);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState("");
@@ -250,6 +253,7 @@ export function DataWorkbench({
         setPage(0);
       } else if (response.kind === "result" && response.id === queryId.current) {
         setFormulaValues(response.formulas);
+        setAdvanced(response.advanced);
         setResult(response.result);
         setBusy(false);
         setProgress("");
@@ -1167,6 +1171,8 @@ export function DataWorkbench({
             </div>
             <div className={styles.box}>
               <h3>Диаграмма</h3>
+              <AdvancedChartPanel settings={settings} headers={columns} result={result?advanced:null} disabled={busy||exporting||serverBusy} onChange={chart=>update(s=>{const {advanced_chart:previous,...rest}=s;void previous;return chart?{...rest,advanced_chart:chart}:rest;})}/>
+              {!settings.advanced_chart&&<>
               <div className={styles.controls}>
                 <label>
                   Вид{" "}
@@ -1252,6 +1258,7 @@ export function DataWorkbench({
                   </>
                 )
               )}
+              </>}
             </div>
             <div className={styles.box}>
               <h3>Таблица</h3>
