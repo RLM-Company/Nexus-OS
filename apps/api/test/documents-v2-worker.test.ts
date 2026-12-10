@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DocumentJobStore, DocumentPageStore, DocumentSourceStore, openDatabase, runMigrations } from "@cosmora/db";
-import { DocumentsV2Worker } from "../src/documents-v2-worker.js";
+import { DocumentsV2Worker, UnconfirmedReaderCleanup } from "../src/documents-v2-worker.js";
 
 const scope = { project_id: "p", owner_id: "owner" };
 describe("documents worker", () => {
@@ -60,5 +60,15 @@ describe("documents worker", () => {
     await worker.quiesce(scope.owner_id);
     await running;
     expect(worker.get(scope, id)?.status).toBe("cancelled");
+  });
+  it("retains the claim and refuses privacy drain when reader cleanup is unconfirmed", async () => {
+    const worker = new DocumentsV2Worker(jobs, pages, () =>
+      Promise.reject(new UnconfirmedReaderCleanup())
+    );
+    worker.enqueue(scope, id);
+    await worker.runNext();
+    expect(worker.get(scope, id)?.status).toBe("running");
+    await expect(worker.quiesce(scope.owner_id)).rejects.toThrow("READER_CLEANUP_UNCONFIRMED");
+    expect(jobs.claim()).toBeNull();
   });
 });

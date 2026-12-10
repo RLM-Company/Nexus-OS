@@ -14,6 +14,7 @@ import {
   type DocumentAnswerStore,
   type DocumentLibraryStore
 } from "@cosmora/db";
+import type { DocumentsV2Worker } from "../../documents-v2-worker.js";
 import type { DocumentAnswerService } from "../../document-answer-service.js";
 import type { ManagerWorkCoordinator } from "../../manager-work-coordinator.js";
 import type { ResearchStore } from "../../research/research-store.js";
@@ -66,10 +67,13 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
     private readonly sql: DatabaseSync,
     private readonly library: DocumentLibraryStore,
     private readonly answers: DocumentAnswerStore,
-    private readonly worker: DocumentAnswerService
+    private readonly worker: DocumentAnswerService,
+    private readonly documentsV2Worker?: DocumentsV2Worker
   ) {}
   async quiesce(owner: string, epoch: number) {
     await this.worker.quiesce(owner);
+    await this.documentsV2Worker?.quiesce(owner);
+    if (this.sql.prepare("SELECT 1 FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=? AND j.status IN ('running','cancelling') LIMIT 1").get(owner)) throw Error("READER_CLEANUP_UNCONFIRMED");
     return finish(epoch);
   }
   async resume(owner: string) {

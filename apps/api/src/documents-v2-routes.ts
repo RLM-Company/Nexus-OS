@@ -3,11 +3,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import type { IdentityContext } from "@cosmora/contracts";
 import { DOCUMENT_SOURCE_LIMITS, DocumentSourceError, type DocumentSourceStore, type DocumentPageStore } from "@cosmora/db";
+import type { DocumentsV2Worker } from "./documents-v2-worker.js";
 import { readDocumentExtractionPage } from "./documents-v2-extraction.js";
 
 export type DocumentsV2RouteDependencies = {
   sources: DocumentSourceStore;
   pages: DocumentPageStore;
+  worker?: DocumentsV2Worker;
 };
 const chunkMime = "application/vnd.kosmora.document-chunk";
 const publicFileLimit = 20_000_000;
@@ -24,7 +26,7 @@ const base = "/api/v1/projects/:projectId/documents-v2/sources";
 
 export function registerDocumentsV2Routes(
   app: FastifyInstance,
-  { sources, pages }: DocumentsV2RouteDependencies,
+  { sources, pages, worker }: DocumentsV2RouteDependencies,
   identityFor: (request: FastifyRequest) => IdentityContext
 ): void {
   // Separate media type: does not replace the legacy library's octet-stream parser.
@@ -121,14 +123,33 @@ export function registerDocumentsV2Routes(
       const source = sources.get(owner, id);
       if (!source.sealed) throw new DocumentSourceError("CONFLICT");
       // Do not execute PDF or Office subprocesses on the API host.
-      if (source.format !== "txt" && source.format !== "csv")
-        return reply.code(503).send({ error: { code: "ISOLATED_READER_UNAVAILABLE" } });
+      if (source.format !== "txt" && source.format !== "csv") {
+        if (!worker) return reply.code(503).send({ error: { code: "ISOLATED_READER_UNAVAILABLE" } });
+        return reply.code(202).send(worker.enqueue(owner, id));
+      }
       if (source.bytes > logicalTextLimit) throw new DocumentSourceError("LIMIT");
       const data = Buffer.concat([...sources.original(owner, id)]);
       const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data);
       const binding = pages.begin(owner, { source_id: id, original_sha256: source.sha256, total_pages: 1, reader_version: "utf8-api-v1:" + source.format });
       pages.put(owner, binding, { page: 1, state: "text", text });
       return { unit: "logical_text", coverage: pages.coverage(owner, id) };
+    } catch (error) {
+      return errors(reply, error);
+    }
+  });
+  app.get<{ Params: Source }>(base + "/:sourceId/job", { schema: { params: sourceParams } }, (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    if (!worker) return reply.code(503).send({ error: { code: "ISOLATED_READER_UNAVAILABLE" } });
+    try {
+      return worker.get(scope(request), request.params.sourceId) ?? reply.code(404).send({ error: { code: "NOT_FOUND" } });
+    } catch (error) {
+      return errors(reply, error);
+    }
+  });
+  app.delete<{ Params: Source }>(base + "/:sourceId/job", { schema: { params: sourceParams } }, (request, reply) => {
+    if (!worker) return reply.code(503).send({ error: { code: "ISOLATED_READER_UNAVAILABLE" } });
+    try {
+      return worker.cancel(scope(request), request.params.sourceId);
     } catch (error) {
       return errors(reply, error);
     }
