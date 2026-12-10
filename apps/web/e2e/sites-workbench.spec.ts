@@ -413,3 +413,40 @@ test("visual selection changes source and moves adjacent elements without execut
   await canvas.getByRole("button", { name: "Сохранить версию", exact: true }).click();
   await expect(canvas.getByRole("status").filter({ hasText: "Артефакт создан" })).toBeVisible();
 });
+
+
+test("visual selection preserves structured blocks and refuses ambiguous markup", async ({ page, request }) => {
+  const id = await project(request);
+  await page.goto(`/?surface=sites&project=${id}`);
+  await page.getByRole("combobox", { name: "Проект сайта", exact: true }).selectOption(id);
+  const canvas = page.getByRole("region", { name: "Редактор Canvas" });
+  await canvas.getByRole("combobox", { name: "Формат", exact: true }).selectOption("code");
+  const source = canvas.getByLabel("Содержимое", { exact: true });
+  const first = "<section><h1>Главная</h1></section>";
+  const second = "<section><h2>О нас</h2></section>";
+  const projectSource = JSON.stringify({
+    format: "kosmora.site-project.v1", title: "Тест",
+    html: "<html><body>" + first + second + "</body></html>",
+    blocks: [{ id: "first", title: "Главная", html: first }, { id: "second", title: "О нас", html: second }],
+    resources: []
+  });
+  await source.fill(projectSource);
+  await canvas.getByRole("button", { name: "Выбрать элемент на сайте" }).click();
+  const iframe = canvas.frameLocator('iframe[title="Статический предпросмотр сайта"]');
+  await iframe.getByRole("heading", { name: "Главная" }).click();
+  const inspector = canvas.getByRole("region", { name: "Визуальные свойства элемента" });
+  await inspector.getByLabel("Текст элемента").fill("Новая главная");
+  await inspector.getByRole("button", { name: "Применить свойства" }).click();
+  await expect.poll(async () => JSON.parse(await source.inputValue()).blocks[0].html).toContain("Новая главная");
+  const after = JSON.parse(await source.inputValue());
+  expect(after.blocks[1]).toEqual({ id: "second", title: "О нас", html: second });
+  expect(after.html).toContain(after.blocks[0].html);
+  await canvas.getByRole("button", { name: "Завершить выбор" }).click();
+  await canvas.getByRole("combobox", { name: "Формат", exact: true }).selectOption("html");
+  const duplicate = "<html><body><p>Повтор</p><p>Повтор</p></body></html>";
+  await source.fill(duplicate);
+  await canvas.getByRole("button", { name: "Выбрать элемент на сайте" }).click();
+  await iframe.getByText("Повтор", { exact: true }).first().click();
+  await expect(inspector.getByText("Элемент не выбран.")).toBeVisible();
+  await expect(source).toHaveValue(duplicate);
+});
