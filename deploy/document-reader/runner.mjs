@@ -82,3 +82,17 @@ export async function runReader(image, operation, page, sha256, input) {
     return { cleanup_verified: true, ok: false };
   }
 }
+
+/** Requires exclusive ownership of the dedicated reader daemon. */
+export async function removeOrphanReaders() {
+  const args = ["ps", "-aq", "--filter", "label=kosmora.document-reader=true"];
+  const before = await command(args);
+  if (!before.ok) throw Error("READER_DAEMON_UNAVAILABLE");
+  const ids = before.output.toString("utf8").trim().split(/\s+/).filter(Boolean);
+  if (ids.some((id) => !/^[a-f0-9]{12,64}$/.test(id))) throw Error("INVALID_ORPHAN_ID");
+  for (const id of ids) {
+    if (!(await command(["rm", "--force", id])).ok) throw Error("ORPHAN_CLEANUP_UNVERIFIED");
+  }
+  const after = await command(args);
+  if (!after.ok || after.output.toString("utf8").trim()) throw Error("ORPHAN_CLEANUP_UNVERIFIED");
+}
