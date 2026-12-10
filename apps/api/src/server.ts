@@ -1,3 +1,5 @@
+import { TableGenerationService } from "./table-generation-service.js";
+import type { DocumentSourceScope } from "@cosmora/db";
 import { createDocumentGenerationTransport } from "./documents-v2-generation-transport.js";
 import { configuredDocumentsV2 } from "./documents-v2-runtime.js";
 import { meetingPrivacy } from "./meeting-privacy.js";
@@ -217,7 +219,8 @@ try {
       "project-automation",
       "computer-control",
       "cloud-storage",
-      "meetings"
+      "meetings",
+      ...(process.env.KOSMORA_TABLES_V2_GENERATION_ENABLED === "true" ? ["table-generation"] : [])
     ]
   });
   ownerPrivacy.register(meetingPrivacy(database.sqlite, meetingStore));
@@ -252,6 +255,44 @@ try {
   managerWorkStore.contextMemory.semanticRanker = semanticRanker;
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
+  const generationAllowed = (scope: DocumentSourceScope) => {
+    if (
+      !projectStore.getProject(scope.project_id, scope.owner_id) ||
+      emergencyStopStore.getBlockingStop(scope.project_id, scope.owner_id)
+    )
+      return false;
+    const profile = policyStore.getProfile(scope.project_id);
+    // Conservative initial policy: no conditional, scoped or overridden grants.
+    // Manual model consent and confidential routing are additional requirements.
+    if (!profile || profile.overrides.length) return false;
+    return (["context.project.read", "workspace.write"] as const).every((capability) =>
+      profile.grants.some(
+        (grant) =>
+          grant.capability_id === capability &&
+          (grant.mode === "AUTONOMOUS" || grant.mode === "FULL") &&
+          !grant.scope.length &&
+          !grant.conditions.length
+      )
+    );
+  };
+  const tableGeneration =
+    process.env.KOSMORA_TABLES_V2_GENERATION_ENABLED === "true"
+      ? new TableGenerationService(
+          createDocumentGenerationTransport(
+            modelRuntime.gateway,
+            modelRuntime.chat,
+            sharedBudget,
+            "tables-v2"
+          ),
+          (owner) => {
+            const state = ownerPrivacy.overview(owner);
+            if (state.lifecycle !== "active") throw Error("OWNER_DATA_FENCED");
+            return state.epoch;
+          },
+          generationAllowed
+        )
+      : undefined;
+  if (tableGeneration) ownerPrivacy.register(tableGeneration.privacyAdapter());
   const documentsV2 = configuredDocumentsV2(database.sqlite, process.env, {
     ...(semanticRanker ? { semanticRanker } : {}),
     transport: createDocumentGenerationTransport(
@@ -259,26 +300,7 @@ try {
       modelRuntime.chat,
       sharedBudget
     ),
-    allowed: (scope) => {
-      if (
-        !projectStore.getProject(scope.project_id, scope.owner_id) ||
-        emergencyStopStore.getBlockingStop(scope.project_id, scope.owner_id)
-      )
-        return false;
-      const profile = policyStore.getProfile(scope.project_id);
-      // Conservative initial policy: no conditional, scoped or overridden grants.
-      // Manual model consent and confidential routing are additional requirements.
-      if (!profile || profile.overrides.length) return false;
-      return (["context.project.read", "workspace.write"] as const).every((capability) =>
-        profile.grants.some(
-          (grant) =>
-            grant.capability_id === capability &&
-            (grant.mode === "AUTONOMOUS" || grant.mode === "FULL") &&
-            !grant.scope.length &&
-            !grant.conditions.length
-        )
-      );
-    }
+    allowed: generationAllowed
   });
   managerWorkCoordinator = new ManagerWorkCoordinator({
     ...(config.managerTimeoutMs === 0 ? { operationTimeoutMs: 0 } : {}),
@@ -437,6 +459,7 @@ try {
     },
     documentLibrary,
     ...(documentsV2 ? { documentsV2: documentsV2.routes } : {}),
+    ...(tableGeneration ? { tableGeneration } : {}),
     documentAnswerService,
     projectMembershipStore,
     starsCollaborationStore,
@@ -577,6 +600,7 @@ try {
   });
   app.addHook("preClose", async () => {
     await documentsV2?.stop();
+    await tableGeneration?.stop();
     await semanticIndex?.stop();
   });
   if (semanticRanker)

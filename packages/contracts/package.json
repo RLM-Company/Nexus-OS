@@ -153,6 +153,11 @@
       "development": "./src/data-pivot.ts",
       "types": "./src/data-pivot.ts",
       "default": "./dist/data-pivot.js"
+    },
+    "./data-table-generation": {
+      "development": "./src/data-table-generation.ts",
+      "types": "./src/data-table-generation.ts",
+      "default": "./dist/data-table-generation.js"
     }
   },
   "files": [
