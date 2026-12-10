@@ -1,5 +1,9 @@
-import {tableAiEditPrompt,parseTableAiEditProposal,type TableAiEditInput} from "@cosmora/contracts/data-table-ai-edit";
-import type {GenerationPrompt} from "./documents-v2-generation-transport.js";
+import {
+  tableAiEditPrompt,
+  parseTableAiEditProposal,
+  type TableAiEditInput
+} from "@cosmora/contracts/data-table-ai-edit";
+import type { GenerationPrompt } from "./documents-v2-generation-transport.js";
 import { randomUUID } from "node:crypto";
 import type { DocumentSourceScope } from "@cosmora/db";
 import type { PrivacyAdapter } from "./account-settings/privacy/coordinator.js";
@@ -48,16 +52,44 @@ export class TableGenerationService {
     consent: boolean,
     requestSignal: AbortSignal
   ) {
-    return this.run(scope,consent,requestSignal,()=>tableGenerationPrompt(input),raw=>parseTableGenerationProposal(raw,input));
+    return this.run(
+      scope,
+      consent,
+      requestSignal,
+      () => tableGenerationPrompt(input),
+      (raw) => parseTableGenerationProposal(raw, input)
+    );
   }
-  async edit(scope:DocumentSourceScope,input:TableAiEditInput,consent:boolean,requestSignal:AbortSignal){
-    return this.run(scope,consent,requestSignal,()=>tableAiEditPrompt(input),raw=>parseTableAiEditProposal(raw,input));
+  async edit(
+    scope: DocumentSourceScope,
+    input: TableAiEditInput,
+    consent: boolean,
+    requestSignal: AbortSignal
+  ) {
+    return this.run(
+      scope,
+      consent,
+      requestSignal,
+      () => tableAiEditPrompt(input),
+      (raw) => parseTableAiEditProposal(raw, input)
+    );
   }
-  private async run<T>(scope:DocumentSourceScope,consent:boolean,requestSignal:AbortSignal,buildPrompt:()=>GenerationPrompt,parse:(raw:unknown)=>T){
-    if(consent!==true||!this.available(scope))throw new TableGenerationError("TABLE_GENERATION_DENIED");
-    if(this.active.has(scope.owner_id))throw new TableGenerationError("TABLE_GENERATION_BUSY");
+  private async run<T>(
+    scope: DocumentSourceScope,
+    consent: boolean,
+    requestSignal: AbortSignal,
+    buildPrompt: () => GenerationPrompt,
+    parse: (raw: unknown) => T
+  ) {
+    if (consent !== true || !this.available(scope))
+      throw new TableGenerationError("TABLE_GENERATION_DENIED");
+    if (this.active.has(scope.owner_id)) throw new TableGenerationError("TABLE_GENERATION_BUSY");
     let prompt;
-    try{prompt=buildPrompt();}catch{throw new TableGenerationError("TABLE_GENERATION_INVALID");}
+    try {
+      prompt = buildPrompt();
+    } catch {
+      throw new TableGenerationError("TABLE_GENERATION_INVALID");
+    }
     const epoch = this.epoch(scope.owner_id),
       controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, requestSignal, AbortSignal.timeout(90000)]);

@@ -16,8 +16,8 @@ import {
   type DataWorkbook
 } from "@cosmora/contracts/data-workbook";
 import { TableGenerationPanel } from "./studio-data-generation-panel";
-import {TableAiEditPanel} from "./studio-data-ai-edit-panel";
-import {applyAiEdit} from "./studio-data-ai-edit";
+import { TableAiEditPanel } from "./studio-data-ai-edit-panel";
+import { applyAiEdit } from "./studio-data-ai-edit";
 import { WorkbookPanel } from "./studio-data-workbook-panel";
 import {
   formattedCell,
@@ -1335,7 +1335,41 @@ export function DataWorkbench({
             </div>
             <div className={styles.box}>
               <h3>Таблица</h3>
-              <TableAiEditPanel projectId={projectId} state={{table,settings}} book={book} disabled={busy||exporting||serverBusy||!!cellEdit} onApply={draft=>{if(draft.table!==table||draft.settings!==settings||draft.book!==book||busy||exporting||serverBusy||cellEdit){setError("Таблица изменилась.");return false;}try{const before={table,settings};const after=applyAiEdit(before,draft.input,draft.proposal,currentBook);if(after===before)return true;applyState(after);setUndoEdits(items=>pushTableHistory(items,makeStructureHistory(before,after)));setRedoEdits([]);setNotice("Правки ИИ применены одной операцией. Их можно отменить.");return true;}catch(cause){setError(cause instanceof Error?cause.message:"Правки отклонены.");return false;}}}/>
+              <TableAiEditPanel
+                projectId={projectId}
+                state={{ table, settings }}
+                book={book}
+                disabled={busy || exporting || serverBusy || !!cellEdit}
+                onApply={(draft) => {
+                  if (
+                    draft.table !== table ||
+                    draft.settings !== settings ||
+                    draft.book !== book ||
+                    busy ||
+                    exporting ||
+                    serverBusy ||
+                    cellEdit
+                  ) {
+                    setError("Таблица изменилась.");
+                    return false;
+                  }
+                  try {
+                    const before = { table, settings };
+                    const after = applyAiEdit(before, draft.input, draft.proposal, currentBook);
+                    if (after === before) return true;
+                    applyState(after);
+                    setUndoEdits((items) =>
+                      pushTableHistory(items, makeStructureHistory(before, after))
+                    );
+                    setRedoEdits([]);
+                    setNotice("Правки ИИ применены одной операцией. Их можно отменить.");
+                    return true;
+                  } catch (cause) {
+                    setError(cause instanceof Error ? cause.message : "Правки отклонены.");
+                    return false;
+                  }
+                }}
+              />
               <TableFormatPanel
                 height={table.rows.length}
                 width={table.headers.length}

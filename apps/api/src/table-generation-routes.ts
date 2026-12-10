@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { IdentityContext } from "@cosmora/contracts";
 import { Type } from "typebox";
 import { TableGenerationError, type TableGenerationService } from "./table-generation-service.js";
-import type {TableAiEditInput} from "@cosmora/contracts/data-table-ai-edit";
+import type { TableAiEditInput } from "@cosmora/contracts/data-table-ai-edit";
 import type { TableGenerationInput } from "@cosmora/contracts/data-table-generation";
 
 export function registerTableGenerationRoutes(
@@ -75,15 +75,46 @@ export function registerTableGenerationRoutes(
       }
     }
   );
-  app.post<{Params:{projectId:string};Body:TableAiEditInput&{consent:boolean}}>(base+"/edit",{
-    bodyLimit:32000,schema:{params,body:Type.Object({
-      brief:Type.String({minLength:5,maxLength:2000}),range:Type.Object({row:Type.Integer({minimum:0,maximum:79999}),column:Type.Integer({minimum:0,maximum:99}),rows:Type.Integer({minimum:1,maximum:20}),columns:Type.Integer({minimum:1,maximum:10})},{additionalProperties:false}),
-      headers:Type.Array(Type.String({maxLength:200}),{minItems:1,maxItems:10}),
-      types:Type.Array(Type.Union([Type.Literal("text"),Type.Literal("number")]),{minItems:1,maxItems:10}),
-      cells:Type.Array(Type.Array(Type.Object({value:Type.String({maxLength:1000}),formula:Type.Boolean()},{additionalProperties:false}),{minItems:1,maxItems:10}),{minItems:1,maxItems:20}),
-      allowFormulas:Type.Boolean(),consent:Type.Boolean()
-    },{additionalProperties:false})}
-  },
+  app.post<{ Params: { projectId: string }; Body: TableAiEditInput & { consent: boolean } }>(
+    base + "/edit",
+    {
+      bodyLimit: 32000,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            brief: Type.String({ minLength: 5, maxLength: 2000 }),
+            range: Type.Object(
+              {
+                row: Type.Integer({ minimum: 0, maximum: 79999 }),
+                column: Type.Integer({ minimum: 0, maximum: 99 }),
+                rows: Type.Integer({ minimum: 1, maximum: 20 }),
+                columns: Type.Integer({ minimum: 1, maximum: 10 })
+              },
+              { additionalProperties: false }
+            ),
+            headers: Type.Array(Type.String({ maxLength: 200 }), { minItems: 1, maxItems: 10 }),
+            types: Type.Array(Type.Union([Type.Literal("text"), Type.Literal("number")]), {
+              minItems: 1,
+              maxItems: 10
+            }),
+            cells: Type.Array(
+              Type.Array(
+                Type.Object(
+                  { value: Type.String({ maxLength: 1000 }), formula: Type.Boolean() },
+                  { additionalProperties: false }
+                ),
+                { minItems: 1, maxItems: 10 }
+              ),
+              { minItems: 1, maxItems: 20 }
+            ),
+            allowFormulas: Type.Boolean(),
+            consent: Type.Boolean()
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
     async (req, reply) => {
       reply.header("Cache-Control", "private, no-store");
       const controller = new AbortController();
