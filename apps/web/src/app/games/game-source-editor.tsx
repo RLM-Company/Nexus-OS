@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   GAME_PROJECT_FILES,
-  parseGameProject,
   type GameProject,
   type GameProjectFile
 } from "@cosmora/contracts/game-project";
 import { CanvasComparison } from "../canvas-editor/canvas-comparison";
 import { GAME_ARCHIVE_MAX_BYTES, readGameProjectArchive } from "./game-project-archive";
-import { GAME_PROJECT_V2_FORMAT } from "@cosmora/contracts/game-project-v2";
+import { readGameSources } from "./game-project-sources";
+import { migrateGameProject, GAME_PROJECT_V2_FORMAT } from "@cosmora/contracts/game-project-v2";
+import { applyV2FieldEdit } from "./game-project-v2-edits";
 import { V2ScenePanel } from "./v2-scene-panel";
 import styles from "./game-source.module.css";
 
@@ -68,7 +69,7 @@ export function GameSourceEditor({
   }, [content]);
   const baselineFiles = useMemo(() => {
     try {
-      return parseGameProject(baselineContent).files;
+      return readGameSources(baselineContent).files;
     } catch {
       return [];
     }
@@ -97,6 +98,8 @@ export function GameSourceEditor({
       return false;
     }
   })();
+  if(isV2){try{project={format:"kosmora.game-project.v1",files:readGameSources(content).files};}catch{/* raw recovery */}}
+  const replace=(value:string)=>{if(!project)return; if(isV2){const field=selected==="scene.html"?"scene_html":selected==="styles.css"?"styles_css":"game_js";const result=applyV2FieldEdit(content,{field,value});if(!result.ok){setRestoreError(result.error);return;}emit(result.json);}else emit(replaceSource(project,selected,value));};
   const file = project?.files.find((item) => item.name === selected);
   const original = baselineFiles.find((item) => item.name === selected);
   const history = histories[selected];
@@ -159,7 +162,7 @@ export function GameSourceEditor({
       return { ...current, [selected]: { past, future: [] } };
     });
     lastInput.current = { file: selected, type, at: now };
-    emit(replaceSource(project, selected, value));
+    replace(value);
   };
   const travel = (direction: "undo" | "redo") => {
     if (disabled || !project || !file) return;
@@ -184,7 +187,7 @@ export function GameSourceEditor({
               }
       };
     });
-    emit(replaceSource(project, selected, previous));
+    replace(previous);
   };
   return (
     <section className={`${styles.editor} ${isV2 ? styles.workspace : ""}`} aria-label="Файлы игры">
@@ -204,6 +207,7 @@ export function GameSourceEditor({
               {item.name}
             </button>
           ))}
+          {!isV2 && project && <button type="button" disabled={disabled} onClick={()=>{try{if(window.confirm("Преобразовать в v2, сохранив три исходника?"))emit(migrateGameProject(content,"Игра"));}catch{setRestoreError("Не удалось преобразовать проект.");}}}>Преобразовать в v2</button>}
           <button
             type="button"
             aria-pressed={raw || !project}

@@ -1,4 +1,5 @@
 "use client";
+import { validateGeneratedGameV2 } from "@cosmora/contracts/game-project-v2";
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -167,6 +168,9 @@ function SiteProject({
   const statusLabels = game
     ? { ...labels, running: "Создаём игру", completed: "Прототип готов" }
     : labels;
+  const [gameRuntime,setGameRuntime]=useState<"legacy"|"canvas2d_worker"|"web3d_sandbox">("legacy");
+  const [gameMechanics,setGameMechanics]=useState("");
+  const [gameStyle,setGameStyle]=useState("");
   const [genre, setGenre] = useState<GameGenre>("arcade");
   const [brief, setBrief] = useState("");
   const [multiPage, setMultiPage] = useState(false);
@@ -263,7 +267,7 @@ function SiteProject({
         pending.current = {
           client_request_id: crypto.randomUUID(),
           goal:
-            game || !multiPage
+            sourceProject ? [brief.trim(),gameMechanics.trim()&&"Механики: "+gameMechanics.trim(),gameStyle.trim()&&"Стиль: "+gameStyle.trim()].filter(Boolean).join("\\n").slice(0,8000).toWellFormed() : game || !multiPage
               ? brief.trim()
               : [
                   brief.trim(),
@@ -276,7 +280,7 @@ function SiteProject({
                   .toWellFormed(),
           worker_role: "analyst",
           output_contract: sourceProject
-            ? { kind: "game_project" }
+            ? { kind: "game_project", ...(gameRuntime==="legacy"?{}:{runtime:gameRuntime}) }
             : game
               ? { kind: "game", genre }
               : {
@@ -442,6 +446,12 @@ function SiteProject({
             }
           />
         </label>
+        {sourceProject && <fieldset className={styles.generationSettings}><legend>Игровой проект</legend>
+          <label>Движок<select aria-label="Движок игры" value={gameRuntime} disabled={busy||uncertain} onChange={e=>setGameRuntime(e.target.value as typeof gameRuntime)}>
+            <option value="legacy">Совместимый Canvas 2D (v1)</option><option value="canvas2d_worker">Canvas 2D (v2)</option><option value="web3d_sandbox">3D — лабиринт и коллизии (v2)</option></select></label>
+          <label>Механики и управление<textarea maxLength={400} value={gameMechanics} disabled={busy||uncertain} onChange={e=>setGameMechanics(e.target.value)}/></label>
+          <label>Стиль игры<input maxLength={400} value={gameStyle} disabled={busy||uncertain} onChange={e=>setGameStyle(e.target.value)}/></label>
+        </fieldset>}
         {!game && (
           <fieldset className={styles.generationSettings}>
             <legend>Структура сайта</legend>
@@ -647,6 +657,7 @@ function SiteProject({
                             return;
                           }
                         }
+                        if(sourceProject && selected.request.output_contract?.kind==="game_project" && selected.request.output_contract.runtime){try{projectContent=JSON.stringify(validateGeneratedGameV2(selected.draft!.files,selected.request.output_contract.runtime),null,2);}catch{setError("Пакет Games v2 не прошёл проверку.");return;}}
                         setSeed({
                           storageId,
                           title: selected.plan?.summary.slice(0, 60) || (game ? "Игра" : "Сайт"),
@@ -701,7 +712,7 @@ function SiteProject({
       {...(seed ? { initialDraft: seed } : {})}
     />
   );
-  if (game)
+  if (game && !sourceProject)
     return (
       <>
         {agent}
@@ -709,9 +720,9 @@ function SiteProject({
       </>
     );
   return (
-    <section className={styles.studioShell} aria-label="Рабочая область Sites">
+    <section className={styles.studioShell} aria-label={sourceProject?"Рабочая область Games":"Рабочая область Sites"}>
       <div className={styles.studioBar}>
-        <strong>Sites / Студия</strong>
+        <strong>{sourceProject?"Games / Студия":"Sites / Студия"}</strong>
         <span className={styles.caption}>
           {editorDirty ? "Есть несохранённые изменения" : "Нет несохранённых изменений"}
         </span>
@@ -726,7 +737,7 @@ function SiteProject({
       <div className={styles.studioGrid} data-agent={agentVisible ? "open" : "closed"}>
         <aside
           className={styles.agentPane}
-          aria-label="Агент разработки сайта"
+          aria-label={sourceProject?"Агент разработки игры":"Агент разработки сайта"}
           hidden={!agentVisible}
         >
           <div className={styles.agentHeading}>

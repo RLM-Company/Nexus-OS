@@ -9,6 +9,7 @@
  */
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+import { parseGameProject, validateGameProjectFiles } from "./game-project.js";
 
 export const GAME_PROJECT_V2_FORMAT = "kosmora.game-project.v2" as const;
 export const GAME_PROJECT_V2_MAX_BYTES = 512 * 1024;
@@ -34,10 +35,21 @@ const asset = Type.Object(
   { additionalProperties: false }
 );
 
+const WorldPoint = Type.Object({ x: Type.Number({minimum:-9,maximum:9}), z: Type.Number({minimum:-9,maximum:9}) }, {additionalProperties:false});
+export const GameWorldSchema = Type.Object({
+  player: WorldPoint,
+  goal: WorldPoint,
+  obstacles: Type.Array(Type.Object({ id: Type.String({pattern:"^[a-zA-Z0-9_-]{1,60}$"}), x: Type.Number({minimum:-9,maximum:9}), z: Type.Number({minimum:-9,maximum:9}), width: Type.Number({minimum:0.5,maximum:6}), depth: Type.Number({minimum:0.5,maximum:6}), height: Type.Number({minimum:0.5,maximum:4}), color: Type.String({pattern:"^#[a-fA-F0-9]{6}$"}) }, {additionalProperties:false}), {maxItems:32}),
+  speed: Type.Number({minimum:1,maximum:6}),
+  floor: Type.String({pattern:"^#[a-fA-F0-9]{6}$"})
+}, {additionalProperties:false});
+export type GameWorld = Static<typeof GameWorldSchema>;
+
 export const GameProjectV2Schema = Type.Object(
   {
     format: Type.Literal(GAME_PROJECT_V2_FORMAT),
     title: boundedString(120),
+    world: Type.Optional(GameWorldSchema),
     files: Type.Object(
       {
         scene_html: boundedString(64000),
@@ -96,13 +108,18 @@ export function parseGameProjectV2(source: string): GameProjectV2 {
   }
   if (!Value.Check(GameProjectV2Schema, value)) throw Error("INVALID_GAME_PROJECT_V2");
   const project = value;
+  validateGameProjectFiles([{name:"scene.html",content:project.files.scene_html},{name:"styles.css",content:project.files.styles_css},{name:"game.js",content:project.files.game_js}]);
+  if (project.world) {
+    if (project.launch.runtime !== "web3d_sandbox" || new Set(project.world.obstacles.map(o=>o.id)).size !== project.world.obstacles.length || !worldPointFree(project.world,project.world.player) || !worldPointFree(project.world,project.world.goal) || Math.hypot(project.world.player.x-project.world.goal.x,project.world.player.z-project.world.goal.z)<1) throw Error("INVALID_GAME_WORLD");
+  }
   // Verify canonical base64 shape without decoding to a URL or fetching data.
   if (
-    new Set(project.assets.map(({ name }) => name)).size !== project.assets.length ||
+    new Set(project.assets.map(({ name }) => name.toLowerCase())).size !== project.assets.length ||
     new Set(project.scenes.map(({ id }) => id)).size !== project.scenes.length
   )
     throw Error("INVALID_GAME_PROJECT_V2");
   for (const a of project.assets) {
+    if (a.name === "." || a.name === "..") throw Error("INVALID_GAME_PROJECT_V2");
     const data = a.data_base64;
     if (
       !/^[A-Za-z0-9+/]*={0,2}$/.test(data) ||
@@ -116,3 +133,32 @@ export function parseGameProjectV2(source: string): GameProjectV2 {
 }
 
 export const GAME_PROJECT_V2_INSTRUCTION = `Create a complete project in format ${GAME_PROJECT_V2_FORMAT}: a title, three source strings (scene_html, styles_css, game_js), a launch object, a list of embedded base64 assets, static scenes and optionally one lightweight 3D model. No external URLs, imports, DOM, network or native engines. Assets are inert base64; the host decides how to present them. A 3D model is gltf-json or obj-lite structured data only. Keep everything bounded and self-contained.`;
+
+export function worldPointFree(world: GameWorld, point: {x:number;z:number}, radius=0.32): boolean {
+  return Number.isFinite(point.x) && Number.isFinite(point.z) && Math.abs(point.x)<=9.5-radius && Math.abs(point.z)<=9.5-radius &&
+    !world.obstacles.some(o=>Math.abs(point.x-o.x)<o.width/2+radius && Math.abs(point.z-o.z)<o.depth/2+radius);
+}
+export function moveWorldPlayer(world: GameWorld, point: {x:number;z:number}, dx:number,dz:number,dt:number) {
+  if (![dx,dz,dt].every(Number.isFinite)) return point;
+  const length=Math.max(1,Math.hypot(dx,dz)), step=Math.max(0,Math.min(.05,dt))*world.speed/length;
+  const x={x:point.x+dx*step,z:point.z};
+  const next=worldPointFree(world,x)?x:point;
+  const z={x:next.x,z:next.z+dz*step};
+  return worldPointFree(world,z)?z:next;
+}
+export function migrateGameProject(source:string,title:string): string {
+  const old=parseGameProject(source);
+  const get=(name:string)=>old.files.find(f=>f.name===name)!.content;
+  const project:GameProjectV2={format:GAME_PROJECT_V2_FORMAT,title:title.slice(0,120).toWellFormed(),files:{scene_html:get("scene.html"),styles_css:get("styles.css"),game_js:get("game.js")},launch:{runtime:"canvas2d_worker",auto_start:false},assets:[],scenes:[],model:null};
+  const json=JSON.stringify(project,null,2);parseGameProjectV2(json);return json;
+}
+export function validateGeneratedGameV2(files:readonly {name:string;content:string}[], runtime:"canvas2d_worker"|"web3d_sandbox"):GameProjectV2{
+  if(files.length!==1||files[0]!.name!=="game.json")throw Error("INVALID_GAME_PROJECT_RESULT");
+  const project=parseGameProjectV2(files[0]!.content);
+  if(project.launch.runtime!==runtime || (runtime==="web3d_sandbox"&&!project.world))throw Error("INVALID_GAME_WORLD");
+  return project;
+}
+export function gameV2Instruction(runtime:"canvas2d_worker"|"web3d_sandbox"):string{
+  return GAME_PROJECT_V2_INSTRUCTION+" Return exactly one file game.json containing that JSON, not separate files. All three source strings must be nonempty; combined UTF-8 <=128KiB. launch.runtime must be "+runtime+". launch.auto_start=false. "+
+  (runtime==="canvas2d_worker"?"Create actual custom playable game.js using game.ctx, game.keys, game.pointer, game.onUpdate(dt), game.onKey(key,down), game.onPointer(pointer). Canvas 800x500. No DOM/network/imports. Omit world.":"Create a data-only playable 3D maze: world={player:{x,z},goal:{x,z},speed:3,floor:'#26313c',obstacles:[{id,x,z,width,depth,height,color:'#65758c'}]}. Coordinates -9..9, dimensions .5..6, height .5..4, max32 obstacles, unique IDs, unobstructed player and goal, reachable goal, movement WASD/arrows. Fixed trusted renderer, game_js is a nonempty explanatory comment, not executed. model:null is supported. Do not claim arbitrary 3D code or physics.");
+}

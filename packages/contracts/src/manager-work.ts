@@ -147,7 +147,7 @@ export const CreateManagerWorkSchema = Type.Object(
           },
           { additionalProperties: false }
         ),
-        Type.Object({ kind: Type.Literal("game_project") }, { additionalProperties: false }),
+        Type.Object({ kind: Type.Literal("game_project"), runtime: Type.Optional(Type.Union([Type.Literal("canvas2d_worker"),Type.Literal("web3d_sandbox")])), edit_file: Type.Optional(Type.Object({path:Type.Union([Type.Literal("scene.html"),Type.Literal("styles.css"),Type.Literal("game.js")]),input:Type.String({minLength:1,maxLength:24000})},{additionalProperties:false})) }, { additionalProperties: false }),
         Type.Object(
           {
             kind: Type.Literal("game"),
