@@ -18,3 +18,5 @@ export {
 } from "./documents-v2-generation.js";
 
 export { findDocumentText, replaceDocumentMatches } from "./documents-v2-find.js";
+
+export {combineDocumentReviews} from "./documents-v2-review-collection.js";
