@@ -10,6 +10,7 @@ import {
 } from "@cosmora/db";
 import { registerDocumentTemplateRoutes } from "./documents-v2-template-routes.js";
 import type { DocumentTemplateStore, DocumentsV2Store, DocumentLayoutStore } from "@cosmora/db";
+import { registerDocumentEditorRoutes } from "./documents-v2-editor-routes.js";
 import { registerDocumentGenerationRoutes } from "./documents-v2-generation-routes.js";
 import type { DocumentsV2GenerationService } from "./documents-v2-generation-service.js";
 import type { DocumentsV2Worker } from "./documents-v2-worker.js";
@@ -52,7 +53,10 @@ export function registerDocumentsV2Routes(
 ): void {
   if (templates && documents)
     registerDocumentTemplateRoutes(app, templates, documents, identityFor);
-  if (documents) registerDocumentGenerationRoutes(app, documents, generation, identityFor);
+  if (documents) {
+    registerDocumentGenerationRoutes(app, documents, generation, identityFor);
+    registerDocumentEditorRoutes(app, documents, identityFor);
+  }
   // Separate media type: does not replace the legacy library's octet-stream parser.
   app.addContentTypeParser(
     chunkMime,

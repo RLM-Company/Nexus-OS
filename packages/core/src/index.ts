@@ -79,3 +79,4 @@ export * from "./documents-v2.js";
 export * from "./documents-v2-ingestion.js";
 export * from "./documents-v2-templates.js";
 export * from "./documents-v2-generation.js";
+export * from "./documents-v2-editor.js";

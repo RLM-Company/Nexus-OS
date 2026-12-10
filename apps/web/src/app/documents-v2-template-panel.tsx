@@ -573,7 +573,8 @@ export function DocumentsV2TemplatePanel({ projectId }: { projectId: string }) {
               </fieldset>
               {created && (
                 <p role="status">
-                  Черновик «{created.title}» сохранён. Версия {created.revision}. Откройте его в разделе «Мои документы».
+                  Черновик «{created.title}» сохранён. Версия {created.revision}. Откройте его в
+                  разделе «Мои документы».
                 </p>
               )}
             </div>

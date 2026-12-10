@@ -1,0 +1,46 @@
+import type { DocumentsV2 } from "@cosmora/contracts";
+import { validateDocumentsV2 } from "./documents-v2.js";
+
+const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+
+/** Manual editor boundary. Existing evidence and asset bindings cannot be fabricated or rewritten. */
+export function prepareManualDocumentEdit(
+  current: DocumentsV2,
+  candidate: DocumentsV2
+): Omit<DocumentsV2, "id" | "revision"> {
+  if (current.id !== candidate.id || current.revision !== candidate.revision)
+    throw Error("DOCUMENT_EDIT_STALE");
+  if (current.format !== candidate.format ||
+      !equal(current.template_ref, candidate.template_ref) ||
+      !equal(current.citations, candidate.citations))
+    throw Error("DOCUMENT_EDIT_PROTECTED_METADATA");
+  if (!candidate.title.trim() || !candidate.title.isWellFormed() ||
+      validateDocumentsV2(candidate).length)
+    throw Error("DOCUMENT_EDIT_INVALID");
+  const existing = new Map(current.blocks.map((block) => [block.id, block]));
+  const proposed = new Map(candidate.blocks.map((block) => [block.id, block]));
+  for (const citation of current.citations) {
+    if (!equal(existing.get(citation.block_id), proposed.get(citation.block_id)))
+      throw Error("DOCUMENT_EDIT_PROTECTED_CITATION");
+  }
+  for (const block of candidate.blocks) {
+    if (block.kind === "image" && !equal(existing.get(block.id), block))
+      throw Error("DOCUMENT_EDIT_ASSET_UNVERIFIED");
+    const texts = block.kind === "paragraph" || block.kind === "heading" ? [block.text] :
+      block.kind === "table" ? block.rows.flat() : block.kind === "image" ? [block.alt] : [];
+    if (texts.some((text) => !text.isWellFormed() || text.includes(String.fromCharCode(0))))
+      throw Error("DOCUMENT_EDIT_INVALID");
+  }
+  if (current.formatting_locked) {
+    if (!candidate.formatting_locked ||
+      !equal(current.page_layout, candidate.page_layout) ||
+      !equal(current.default_style, candidate.default_style) ||
+      !equal(current.styles, candidate.styles) ||
+      candidate.blocks.some((block) => block.style_id !== existing.get(block.id)?.style_id))
+      throw Error("DOCUMENT_EDIT_FORMAT_LOCKED");
+  }
+  const { id, revision, ...draft } = structuredClone(candidate);
+  void id;
+  void revision;
+  return draft;
+}
