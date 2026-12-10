@@ -24,8 +24,8 @@ import {
 } from "./studio-data-quality";
 import { TableAiEditPanel } from "./studio-data-ai-edit-panel";
 import { applyAiEdit } from "./studio-data-ai-edit";
-import {TableRecoveryPanel} from "./studio-data-recovery-panel";
-import {parseRecoveryContent} from "./studio-data-recovery";
+import { TableRecoveryPanel } from "./studio-data-recovery-panel";
+import { parseRecoveryContent } from "./studio-data-recovery";
 import { WorkbookPanel } from "./studio-data-workbook-panel";
 import {
   formattedCell,
@@ -119,11 +119,11 @@ export function StudioDataSurface({
   projectId,
   onProjectCreated,
   onProjectAvailable,
-  recoveryOwner=null
+  recoveryOwner = null
 }: {
   onCompose: (prompt: string, files?: ChatAttachment[]) => void;
   projectId: string | null;
-  recoveryOwner?:string|null;
+  recoveryOwner?: string | null;
   onProjectCreated?: (id: string) => void;
   onProjectAvailable?: () => void;
 }) {
@@ -169,11 +169,11 @@ export function DataWorkbench({
   onCompose,
   projectId = null,
   onProjectAvailable,
-  recoveryOwner=null
+  recoveryOwner = null
 }: {
   onCompose: (prompt: string, files?: ChatAttachment[]) => void;
   projectId?: string | null;
-  recoveryOwner?:string|null;
+  recoveryOwner?: string | null;
   onProjectAvailable?: () => void;
 }) {
   const workerRef = useRef<Worker | null>(null);
@@ -817,7 +817,49 @@ export function DataWorkbench({
             <p>Фильтруйте данные, сравнивайте значения и сохраняйте результаты.</p>
           </div>
         </header>
-        <TableRecoveryPanel owner={recoveryOwner} projectId={projectId} name={name} state={table&&settings?{table,settings}:null} book={currentBook} disabled={busy||exporting||serverBusy||!!cellEdit} onRestore={content=>{if((table||xlsxSheets)&&!window.confirm("Восстановить снимок вместо текущих несохранённых данных?"))return false;try{const recovered=parseRecoveryContent(content);if(recovered.schema==="kosmora.studio.workbook"){activateWorkbook(recovered);}else{stopAll();setBook(null);setName(recovered.name);setTable(recovered.table);setSettings(recovered.settings);setFormulaValues([]);setResult(null);setBusy(true);setCellEdit(null);setUndoEdits([]);setRedoEdits([]);setPage(0);}setSourceEpoch(epoch=>epoch+1);setXlsxSheets(null);setXlsxSheet(-1);setEditing(true);setNotice("Локальный снимок восстановлен. Проверьте и сохраните данные явно.");return true;}catch(cause){setError(cause instanceof Error?cause.message:"Ошибка восстановления.");return false;}}}/>
+        <TableRecoveryPanel
+          owner={recoveryOwner}
+          projectId={projectId}
+          name={name}
+          state={table && settings ? { table, settings } : null}
+          book={currentBook}
+          disabled={busy || exporting || serverBusy || !!cellEdit}
+          onRestore={(content) => {
+            if (
+              (table || xlsxSheets) &&
+              !window.confirm("Восстановить снимок вместо текущих несохранённых данных?")
+            )
+              return false;
+            try {
+              const recovered = parseRecoveryContent(content);
+              if (recovered.schema === "kosmora.studio.workbook") {
+                activateWorkbook(recovered);
+              } else {
+                stopAll();
+                setBook(null);
+                setName(recovered.name);
+                setTable(recovered.table);
+                setSettings(recovered.settings);
+                setFormulaValues([]);
+                setResult(null);
+                setBusy(true);
+                setCellEdit(null);
+                setUndoEdits([]);
+                setRedoEdits([]);
+                setPage(0);
+              }
+              setSourceEpoch((epoch) => epoch + 1);
+              setXlsxSheets(null);
+              setXlsxSheet(-1);
+              setEditing(true);
+              setNotice("Локальный снимок восстановлен. Проверьте и сохраните данные явно.");
+              return true;
+            } catch (cause) {
+              setError(cause instanceof Error ? cause.message : "Ошибка восстановления.");
+              return false;
+            }
+          }}
+        />
         <TableGenerationPanel
           projectId={projectId}
           disabled={busy || exporting || serverBusy || !!cellEdit}

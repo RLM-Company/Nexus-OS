@@ -144,8 +144,8 @@ export async function exportWorkspace(
 ): Promise<Blob> {
   validateDataTable(table);
   validateDataSettings(settings, table.headers.length);
-  validateFormulaCells(table,settings);
-  validateStyleCells(settings.cell_styles,table.headers.length,table.rows.length);
+  validateFormulaCells(table, settings);
+  validateStyleCells(settings.cell_styles, table.headers.length, table.rows.length);
   if (typeof name !== "string" || name.length > 160)
     throw new Error("Имя workspace должно содержать не более 160 символов.");
   const parts: string[] = [];

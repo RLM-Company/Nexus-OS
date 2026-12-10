@@ -1404,9 +1404,9 @@ export function WorkspaceSections(props: Props) {
         <p role="status">Открываю рабочую область…</p>
       ) : (
         <StudioDataSurface
-          key={JSON.stringify([props.dataRecoveryOwner??null,props.activeProjectId??null])}
+          key={JSON.stringify([props.dataRecoveryOwner ?? null, props.activeProjectId ?? null])}
           projectId={props.activeProjectId}
-          recoveryOwner={props.dataRecoveryOwner??null}
+          recoveryOwner={props.dataRecoveryOwner ?? null}
           onCompose={props.onCompose}
           onProjectCreated={props.onLibraryProjectCreated}
           onProjectAvailable={props.onDataProjectAvailable}
