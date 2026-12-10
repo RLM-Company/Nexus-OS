@@ -50,54 +50,42 @@ export function createSiteProjectArchive(source: string): Uint8Array {
   return zipSync(entries, { level: 6 });
 }
 
-/**
- * Recover an exported site project as inert source text. Only project.json is
- * read: unexpected names, duplicates, ZIP64 sentinels and inflated sizes are
- * rejected before extraction. The publication index.html is never executed.
- */
+/** Restore only bounded canonical archives. Validate all entries before
+ * extraction and compare source files with the canonical project snapshot. */
 export function readSiteProjectArchive(archive: Uint8Array): string {
-  const invalid = (): never => {
-    throw Error("INVALID_SITE_ARCHIVE");
-  };
+  const invalid = (): never => { throw Error("INVALID_SITE_ARCHIVE"); };
   if (!archive.byteLength || archive.byteLength > SITE_ARCHIVE_MAX_BYTES) return invalid();
-  let seen = 0;
-  let entries: Record<string, Uint8Array>;
+  const names = new Set<string>();
+  let total = 0;
   try {
-    entries = unzipSync(archive, {
+    const entries = unzipSync(archive, {
       filter(info) {
-        if (info.name !== PROJECT_ENTRY) return false;
-        if (
-          seen > 0 ||
-          !Number.isSafeInteger(info.originalSize) ||
-          info.originalSize < 0 ||
-          info.originalSize > SITE_ARCHIVE_MAX_BYTES ||
-          info.size < 0 ||
-          info.size > SITE_ARCHIVE_MAX_BYTES ||
-          (info.compression !== 0 && info.compression !== 8)
-        )
-          return false;
-        seen++;
+        const name = info.name;
+        if (!/^(?:project\.json|README\.txt|[a-z][a-z0-9-]{0,39}\.html|styles\.css|resources\/[A-Za-z0-9._-]{1,80})$/u.test(name) ||
+          name.endsWith("/.") || name.endsWith("/..") || names.has(name.toLowerCase()) ||
+          !Number.isSafeInteger(info.originalSize) || info.originalSize < 0 ||
+          !Number.isSafeInteger(info.size) || info.size < 0 || info.size > SITE_ARCHIVE_MAX_BYTES ||
+          (info.compression !== 0 && info.compression !== 8)) return invalid();
+        names.add(name.toLowerCase());
+        total += info.originalSize;
+        if (names.size > 44 || total > SITE_ARCHIVE_MAX_BYTES) return invalid();
         return true;
       }
     });
-  } catch {
-    return invalid();
-  }
-  if (seen !== 1) return invalid();
-  const bytes = entries[PROJECT_ENTRY];
-  if (!bytes) return invalid();
-  let source: string;
-  try {
-    source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return invalid();
-  }
-  // Full structural revalidation rejects corrupted resources, executable
-  // markup and oversized sections before anything is restored.
-  try {
+    const bytes = entries[PROJECT_ENTRY];
+    if (!bytes) return invalid();
+    const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     parseSiteProject(source);
-  } catch {
-    return invalid();
-  }
-  return source;
+    const expected = unzipSync(createSiteProjectArchive(source));
+    const actualNames = Object.keys(entries).sort();
+    const expectedNames = Object.keys(expected).sort();
+    if (JSON.stringify(actualNames) !== JSON.stringify(expectedNames)) return invalid();
+    for (const name of expectedNames) {
+      // README may vary between versions. It is documentation, not executable source.
+      if (name === "README.txt") continue;
+      const a = entries[name], b = expected[name];
+      if (!a || !b || a.length !== b.length || a.some((byte, i) => byte !== b[i])) return invalid();
+    }
+    return source;
+  } catch { return invalid(); }
 }
