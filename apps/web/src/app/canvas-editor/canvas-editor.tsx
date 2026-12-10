@@ -28,6 +28,7 @@ import { GameSourceEditor } from "../games/game-source-editor";
 import { GameSourcePreview } from "../games/game-source-preview";
 import { bindGameDiagnostic, type GameDiagnosticState } from "../games/game-error-diagnostic";
 import { SiteFileTree } from "../sites/site-file-tree";
+import { SiteCodeEditor } from "../sites/site-code-editor";
 import { parseSiteProject, siteProjectFiles, sitePageForPreview } from "@cosmora/contracts/site-project";
 import { SiteProjectPanel } from "../sites/site-project-panel";
 import { siteProjectFromDocument } from "../sites/site-project-compose";
@@ -268,6 +269,7 @@ function ScopedCanvasEditor({
   const [siteMode, setSiteMode] = useState<"overview" | "preview" | "code" | "diff">("overview");
   const [siteFileSelection, setSiteFileSelection] = useState({ scope: "", path: "index.html" });
   const [siteFilesVisible, setSiteFilesVisible] = useState(true);
+  const [siteFilePending, setSiteFilePending] = useState(false);
   // Runtime error of the last game launch, bound to the exact game.js version.
   // A diagnostic from an older run never presents itself as the current error.
   const [gameDiagnostic, setGameDiagnostic] = useState<GameDiagnosticState | null>(null);
@@ -291,8 +293,8 @@ function ScopedCanvasEditor({
         draft.baseVersion !== loaded.artifact.version
       : draft.title !== emptyDraft.title || draft.format !== emptyDraft.format || !!draft.content);
   useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+    onDirtyChange?.(dirty || siteFilePending);
+  }, [dirty, siteFilePending, onDirtyChange]);
   const reviewedDraftMatches =
     review?.kind === "conflict" &&
     draft.title === review.after.title &&
@@ -372,6 +374,7 @@ function ScopedCanvasEditor({
     }
   }, [draft, dirty, loaded, projectId, draftStorageReady]);
   const open = async (id: string, discard = false) => {
+    if (siteFilePending) { setError("Сначала примените или отмените правку выбранного файла."); return; }
     if (working) return;
     if (id === selected && !discard) return;
     if (
@@ -485,6 +488,7 @@ function ScopedCanvasEditor({
     }
   };
   const save = (newCopy = false, override = false) => {
+    if (siteFilePending) { setError("Сначала примените или отмените правку выбранного файла."); return; }
     if (working || loading) return;
     if (
       !draft.title.trim() ||
@@ -568,6 +572,7 @@ function ScopedCanvasEditor({
     }
   };
   const createNew = () => {
+    if (siteFilePending) { setError("Сначала примените или отмените правку выбранного файла."); return; }
     if (
       dirty &&
       !window.confirm("Несохранённый текст останется в черновике браузера. Создать новый?")
@@ -592,6 +597,7 @@ function ScopedCanvasEditor({
     setCompareTo("draft");
   };
   const importSelected = () => {
+    if (siteFilePending) { setError("Сначала примените или отмените правку выбранного файла."); return; }
     if (working || loading) return;
     const candidate = /^\d+$/.test(selectedSource) ? candidates[Number(selectedSource)] : undefined;
     if (!candidate) {
@@ -624,7 +630,7 @@ function ScopedCanvasEditor({
   };
   const restore = () => {
     if (!loaded || working || review?.kind !== "restore" || review.artifactId !== selected) return;
-    if (dirty) {
+    if (dirty || siteFilePending) {
       setError(
         "Сначала сохраните черновик или создайте его копию: восстановление истории не должно стирать правки."
       );
@@ -700,6 +706,7 @@ function ScopedCanvasEditor({
     }
   };
   const remove = () => {
+    if (siteFilePending) { setError("Сначала примените или отмените правку выбранного файла."); return; }
     if (!selected || !window.confirm("Удалить этот артефакт вместе с его историей?")) return;
     setWorking(true);
     scopedRequest<void>(`${base}/${encodeURIComponent(selected)}`, { method: "DELETE" })
@@ -771,6 +778,7 @@ function ScopedCanvasEditor({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const openFile = async (file: File) => {
+    if (siteFilePending) { setError("Сначала примените или отмените правку выбранного файла."); return; }
     if (working || loading) return;
     if (
       file.size > (file.name.toLowerCase().endsWith(".docx") ? 20000000 : CANVAS_MAX_CONTENT_BYTES)
@@ -892,7 +900,7 @@ function ScopedCanvasEditor({
         <div className={styles.siteToolbar}>
           <div role="group" aria-label="Режим редактора сайта">
             {([["overview", "Обзор"], ["preview", "Preview"], ["code", "Code"], ["diff", "Diff"]] as const).map(([mode, label]) => (
-              <button type="button" key={mode} aria-pressed={siteMode === mode} onClick={() => setSiteMode(mode)}>{label}</button>
+              <button type="button" key={mode} aria-pressed={siteMode === mode} disabled={siteFilePending && mode !== "code"} onClick={() => setSiteMode(mode)}>{label}</button>
             ))}
           </div>
           <button type="button" aria-expanded={siteFilesVisible} onClick={() => setSiteFilesVisible((value) => !value)}>
@@ -907,7 +915,7 @@ function ScopedCanvasEditor({
               onOpen={(file) => {
                 setSiteFileSelection({ scope: siteFileScope, path: file.path });
                 setRevisionPreview(null);
-                setSiteMode(file.kind === "page" ? "preview" : "code");
+                setSiteMode(siteFilePending || siteMode === "code" || file.kind !== "page" ? "code" : "preview");
               }}
             />
           )}
@@ -978,7 +986,7 @@ function ScopedCanvasEditor({
           {sitePreview && draft.format === "code" && (
                 <SiteProjectPanel
                   content={draft.content}
-                  disabled={working || loading}
+                  disabled={working || loading || siteFilePending}
                   onChange={(value) => {
                     if (canvasBytes(value) > CANVAS_MAX_CONTENT_BYTES) {
                       setError("Проект сайта превысит лимит 512 КиБ.");
@@ -1005,7 +1013,7 @@ function ScopedCanvasEditor({
               Формат
               <select
                 value={draft.format}
-                disabled={working || loading}
+                disabled={working || loading || siteFilePending}
                 onChange={(e) =>
                   setDraft((d) => ({ ...d, format: e.target.value as CanvasFormat }))
                 }
@@ -1072,7 +1080,7 @@ function ScopedCanvasEditor({
                 key={selected || initialDraft?.storageId || "new"}
                 editor={textEditor}
                 value={draft.content}
-                disabled={working || loading}
+                disabled={working || loading || siteFilePending}
                 onChange={(content) => setDraft((d) => ({ ...d, content }))}
                 onError={setError}
               />
@@ -1090,7 +1098,7 @@ function ScopedCanvasEditor({
                 id={`${editorId}-body`}
                 spellCheck={draft.format !== "code"}
                 className={styles.textarea}
-                disabled={working || loading}
+                disabled={working || loading || siteFilePending}
                 value={draft.content}
                 onChange={(e) => {
                   const value = e.target.value;
@@ -1111,7 +1119,7 @@ function ScopedCanvasEditor({
                   </p>
                   <button
                     type="button"
-                    disabled={working || loading}
+                    disabled={working || loading || siteFilePending}
                     onClick={() => {
                       try {
                         const project = siteProjectFromDocument(draft.title, draft.content);
@@ -1131,7 +1139,7 @@ function ScopedCanvasEditor({
               {sitePreview && draft.format === "html" && (
                 <SiteImageImport
                   content={draft.content}
-                  disabled={working || loading}
+                  disabled={working || loading || siteFilePending}
                   onChange={(content) => {
                     if (canvasBytes(content) > CANVAS_MAX_CONTENT_BYTES) {
                       setError("Изображение превысит предел HTML 512 КиБ.");
@@ -1144,13 +1152,24 @@ function ScopedCanvasEditor({
             </>
           )}
           </div>
-          {sitePreview && siteMode === "code" && siteSelectedFile && (
-            <section className={styles.siteFileDetail} aria-label="Выбранный файл">
-              <strong>{siteSelectedFile.path}</strong>
-              <p>Содержимое выбранного файла. Адресные правки доступны в панели проекта; общий исходник редактируется выше.</p>
-              <pre>{siteSelectedFile.encoding === "utf8" ? siteSelectedFile.content : `Ресурс · ${siteSelectedFile.mediaType} · Base64`}</pre>
-            </section>
+          {sitePreview && (draft.format === "html" || draft.format === "code") && (
+            <div hidden={siteMode !== "code"}>
+              <SiteCodeEditor
+                key={`${siteFileScope}:${draft.baseVersion}:${draft.format}`}
+                content={draft.content}
+                format={draft.format}
+                path={siteFilePath}
+                baseline={loaded?.revision.content ?? initialDraft?.content ?? ""}
+                disabled={working || loading || conflict !== null}
+                onPendingChange={setSiteFilePending}
+                onChange={(content) => {
+                  setDraft((old) => ({ ...old, content }));
+                  setError("");
+                }}
+              />
+            </div>
           )}
+          {siteFilePending && <p role="status">Неприменённая правка файла: сохранение версии недоступно до применения или отмены.</p>}
           <div className={styles.count}>
             {canvasBytes(draft.content).toLocaleString("ru")} /{" "}
             {CANVAS_MAX_CONTENT_BYTES.toLocaleString("ru")} байт
@@ -1160,15 +1179,15 @@ function ScopedCanvasEditor({
             <button
               type="button"
               className={styles.primary}
-              disabled={working || loading || conflict !== null}
+              disabled={working || loading || conflict !== null || siteFilePending}
               onClick={() => save()}
             >
               Сохранить версию
             </button>
-            <button type="button" onClick={() => void copy()}>
+            <button type="button" onClick={() => void copy()} disabled={siteFilePending}>
               Копировать
             </button>
-            <button type="button" onClick={download}>
+            <button type="button" onClick={download} disabled={siteFilePending}>
               Скачать
             </button>
             {!sitePreview && !gamePreview && !gameSource && (
@@ -1263,7 +1282,7 @@ function ScopedCanvasEditor({
               <SitePreview content={activeSitePreview}
                 {...(!revisionPreview && (draft.format === "html" || draft.format === "code") ? {
                   visual: {
-                    disabled: working || loading || conflict !== null,
+                    disabled: working || loading || conflict !== null || siteFilePending,
                     onEdit: (element, patch) => {
                       try {
                         const content = editVisualElement(draft.content, draft.format, siteSelectedFile?.kind === "page" ? siteSelectedFile.path : "index.html", element, patch);
