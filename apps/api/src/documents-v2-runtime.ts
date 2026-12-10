@@ -8,6 +8,7 @@ import {
   DocumentsV2Store,
   DocumentLayoutStore,
   DocumentGenerationStore,
+  DocumentImageStore,
   type DocumentSourceScope
 } from "@cosmora/db";
 import { createDocumentsV2HttpReader } from "./documents-v2-http-reader.js";
@@ -66,6 +67,7 @@ export function configuredDocumentsV2(
     layouts,
     templates: new DocumentTemplateStore(sql),
     documents,
+    images: new DocumentImageStore(sql, documents),
     ...(worker ? { worker } : {}),
     ...(generation ? { generation } : {})
   };

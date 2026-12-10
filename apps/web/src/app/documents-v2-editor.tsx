@@ -6,6 +6,7 @@ import {
   readDocumentRevision, restoreDocumentRevision, type EditHistory, type RevisionSummary
 } from "./documents-v2-editor-client";
 import styles from "./documents-v2-editor.module.css";
+import { DocumentImageInsert, DocumentImageEditor } from "./documents-v2-image-panel";
 import { StyledTextEditor, DocumentPageFormatting } from "./documents-v2-formatting-panel";
 
 type Props = {
@@ -81,6 +82,7 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
       <button type="button" onClick={()=>insert("table")}>Таблица</button>
       <button type="button" onClick={()=>insert("page_break")}>Разрыв страницы</button>
     </fieldset>
+    <DocumentImageInsert projectId={projectId} documentId={draft.id} disabled={busy} run={run} onInsert={(block)=>change({...draft,blocks:[...draft.blocks,block]})}/>
     <DocumentPageFormatting document={draft} disabled={busy} onChange={change}/>
     <div className={styles.paper} style={{
       fontFamily:draft.default_style.font_family,
@@ -93,7 +95,7 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
       </label>
       {draft.blocks.map((block,index)=>{
         const cited=draft.citations.some((citation)=>citation.block_id===block.id);
-        const protectedBlock=cited||block.kind==="image";
+        const protectedBlock=cited;
         let listNumber=1;
         if(block.kind==="paragraph"&&block.list_kind==="number"){
           for(let previous=index-1;previous>=0;previous--){
@@ -127,7 +129,7 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
                 <button type="button" disabled={busy||cited||block.rows.length>=20} onClick={()=>changeBlock(index,{...block,rows:[...block.rows,Array(block.rows[0]!.length).fill("") as string[]]})}>Добавить строку</button>
                 <button type="button" disabled={busy||cited||(block.rows[0]?.length??0)>=20} onClick={()=>changeBlock(index,{...block,rows:block.rows.map((row)=>[...row,""])})}>Добавить столбец</button>
               </div></>:<small>Большая таблица сохранена без изменений. Расширенный редактор будет подключён отдельно.</small>)}
-          {block.kind==="image"&&<small>Изображение: {block.alt||block.asset_id} (защищённый ресурс)</small>}
+          {block.kind==="image"&&<DocumentImageEditor projectId={projectId} documentId={draft.id} block={block} disabled={busy||cited} locked={draft.formatting_locked} onChange={(next)=>changeBlock(index,next)}/>}
           {block.kind==="page_break"&&<hr/>}
         </article>;
       })}

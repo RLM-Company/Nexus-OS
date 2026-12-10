@@ -10,6 +10,9 @@ import {
 } from "@cosmora/db";
 import { registerDocumentTemplateRoutes } from "./documents-v2-template-routes.js";
 import type { DocumentTemplateStore, DocumentsV2Store, DocumentLayoutStore } from "@cosmora/db";
+import { registerDocumentImageRoutes } from "./documents-v2-image-routes.js";
+import type { DocumentImageStore } from "@cosmora/db";
+import type { MediaService } from "./media/media-service.js";
 import { registerDocumentEditorRoutes } from "./documents-v2-editor-routes.js";
 import { registerDocumentGenerationRoutes } from "./documents-v2-generation-routes.js";
 import type { DocumentsV2GenerationService } from "./documents-v2-generation-service.js";
@@ -24,6 +27,7 @@ export type DocumentsV2RouteDependencies = {
   documents?: DocumentsV2Store;
   layouts?: DocumentLayoutStore;
   generation?: DocumentsV2GenerationService;
+  images?: DocumentImageStore;
 };
 const chunkMime = "application/vnd.kosmora.document-chunk";
 const publicFileLimit = 20_000_000;
@@ -47,15 +51,18 @@ export function registerDocumentsV2Routes(
     templates,
     documents,
     layouts,
-    generation
+    generation,
+    images
   }: DocumentsV2RouteDependencies,
-  identityFor: (request: FastifyRequest) => IdentityContext
+  identityFor: (request: FastifyRequest) => IdentityContext,
+  media?: Pick<MediaService, "asset">
 ): void {
   if (templates && documents)
     registerDocumentTemplateRoutes(app, templates, documents, identityFor);
   if (documents) {
     registerDocumentGenerationRoutes(app, documents, generation, identityFor);
-    registerDocumentEditorRoutes(app, documents, identityFor);
+    registerDocumentEditorRoutes(app, documents, identityFor, images);
+    if (images) registerDocumentImageRoutes(app, images, identityFor, media);
   }
   // Separate media type: does not replace the legacy library's octet-stream parser.
   app.addContentTypeParser(

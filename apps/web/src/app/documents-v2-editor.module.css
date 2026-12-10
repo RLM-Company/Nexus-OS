@@ -21,3 +21,9 @@
 .pageSettings {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;}
 .pageSettings label {display:grid;gap:4px;min-width:0;}
 .pageSettings input,.pageSettings select {width:100%;min-width:0;padding:6px;border:1px solid var(--line);border-radius:var(--radius-control);color:var(--text);background:var(--bg);}
+
+.imageEditor {display:grid;gap:8px;min-width:0;}
+.imageEditor label {display:grid;gap:4px;}
+.imageFigure {max-width:100%;margin-top:0;margin-bottom:8px;}
+.imageFigure img {display:block;width:100%;height:auto;}
+.imageFigure figcaption {text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;font-size:0.85em;}

@@ -68,7 +68,12 @@ export const DocumentsV2BlockSchema = Type.Union([
     { additionalProperties: false }
   ),
   Type.Object(
-    { ...base, kind: Type.Literal("image"), asset_id: id, alt: text },
+    { ...base, kind: Type.Literal("image"), asset_id: id, alt: text,
+      caption: Type.Optional(Type.String({ maxLength: 1000 })),
+      width_percent: Type.Optional(Type.Number({ minimum: 10, maximum: 100 })),
+      placement: Type.Optional(Type.Union([Type.Literal("left"),Type.Literal("center"),Type.Literal("right")])),
+      wrap: Type.Optional(Type.Union([Type.Literal("block"),Type.Literal("around")]))
+    },
     { additionalProperties: false }
   ),
   Type.Object({ ...base, kind: Type.Literal("page_break") }, { additionalProperties: false })
