@@ -2,7 +2,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
-import { researchProfile, researchSnapshotView } from "@cosmora/core";
+import { researchProfile, researchSnapshotView,normalizeResearchScope,researchRunProfile,researchDomainAllowed,prioritizeResearchDomains } from "@cosmora/core";
 import { ResearchCoordinator } from "../src/research/research-coordinator.js";
 import { ResearchPageReader } from "../src/research/page-reader.js";
 import { ResearchStore } from "../src/research/research-store.js";
@@ -201,4 +201,33 @@ it("persists exact approved plan across storage reload, with owner isolation", (
   } finally {
     db.close();
   }
+});
+
+it("validates bounded search scope and exact domain boundaries",()=>{
+  const scope=normalizeResearchScope({max_queries:2,max_sources:3,language:"ru",time_range:"month",allow_domains:["Example.org"],exclude_domains:["bad.example.org"],prefer_domains:["docs.example.org"]},"deep_research")!;
+  expect(researchRunProfile({search_mode:"deep_research",scope}).maxSources).toBe(3);
+  expect(researchRunProfile({search_mode:"deep_research",scope}).maxQueries).toBe(2);
+  expect(researchDomainAllowed("https://docs.example.org/a",scope)).toBe(true);
+  expect(researchDomainAllowed("https://bad.example.org/a",scope)).toBe(false);
+  expect(researchDomainAllowed("https://fakeexample.org/a",scope)).toBe(false);
+  expect(prioritizeResearchDomains([{url:"https://example.org/a"},{url:"https://docs.example.org/a"},{url:"https://evil.org/a"}],scope).map(s=>s.url)).toEqual(["https://docs.example.org/a","https://example.org/a"]);
+  expect(()=>normalizeResearchScope({max_sources:13},"deep_research")).toThrow();
+  expect(()=>normalizeResearchScope({allow_domains:["https://example.org/a"]},"deep_research")).toThrow();
+});
+it("applies scope to actual provider queries and reads only allowed candidates",async()=>{
+  const db=new DatabaseSync(":memory:");db.exec(readFileSync(new URL("../src/research/migration.sql",import.meta.url),"utf8"));
+  const store=new ResearchStore(db),calls:unknown[]=[],reads:string[]=[];
+  const reader=new ResearchPageReader({resolver:async()=>[{address:"93.184.216.34",family:4 as const}],transport:async url=>{
+    reads.push(url.hostname);return url.pathname==="/robots.txt"?{status:404,contentType:"",body:""}:{status:200,contentType:"text/plain",body:"Alpha tariff price: the annual tariff costs fifty units in the official terms."};
+  }});
+  const coordinator=new ResearchCoordinator(store,{configured:true,search:async(query,_signal,_engine,options)=>{
+    calls.push(options);return {query,searched_at:new Date().toISOString(),items:[{title:"Alpha",url:"https://evil.org/a",snippet:"Alpha"},{title:"Alpha",url:"https://example.org/a",snippet:"Alpha"}]};
+  }},reader,undefined,undefined,()=>true);
+  try{
+    const run=store.create("owner","actor","project","Alpha tariff price",undefined,false,undefined,false,"deep_research",undefined,{max_queries:1,max_sources:1,language:"en",time_range:"year",allow_domains:["example.org"]});
+    expect(coordinator.launch(run)).toBe(true);
+    await vi.waitFor(()=>expect(store.get(run.id,"owner")?.status).toBe("completed"));
+    expect(calls).toEqual([{limit:20,language:"en",timeRange:"year"}]);expect(reads.every(host=>host==="example.org")).toBe(true);
+    expect(store.get(run.id,"owner")?.sources).toHaveLength(1);
+  }finally{await coordinator.stop();db.close();}
 });

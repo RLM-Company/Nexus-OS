@@ -2,7 +2,7 @@ name: Research v2 CI diagnostics
 
 on:
   push:
-    branches: [feat/research-v2-r01-plan]
+    branches: [feat/research-v2-r02-scope]
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/research-v2-r01-plan' || github.ref_name == 'feat/research-v2-r01-plan'
+    if: github.head_ref == 'feat/research-v2-r02-scope' || github.ref_name == 'feat/research-v2-r02-scope'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -31,7 +31,7 @@ jobs:
       - name: Pinned formatter output
         run: |
           set -euo pipefail
-          git diff --name-only -z 4398ea72 -- apps packages deploy docs/handoff | xargs -0 -r pnpm exec prettier --write --ignore-unknown
+          git diff --name-only -z 0eabf98e -- apps packages deploy docs/handoff | xargs -0 -r pnpm exec prettier --write --ignore-unknown
           git diff --name-only -z | while IFS= read -r -d '' f; do
             printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
             base64 -w 120 "$f"

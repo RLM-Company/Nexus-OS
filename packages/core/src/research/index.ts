@@ -49,6 +49,67 @@ export function researchProfile(mode?: ResearchSearchMode) {
   return RESEARCH_PROFILES[mode ?? "search"];
 }
 
+
+export interface ResearchScope {
+  max_queries?: number;
+  max_sources?: number;
+  language?: string;
+  time_range?: "day" | "month" | "year";
+  allow_domains?: string[];
+  exclude_domains?: string[];
+  prefer_domains?: string[];
+}
+export function normalizeResearchScope(raw:unknown,mode?:ResearchSearchMode):ResearchScope|undefined {
+  if(raw===undefined)return undefined;
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("RESEARCH_SCOPE_INVALID");
+  const v=raw as Record<string,unknown>,base=researchProfile(mode),out:ResearchScope={};
+  if(Object.keys(v).some(k=>!["max_queries","max_sources","language","time_range","allow_domains","exclude_domains","prefer_domains"].includes(k)))throw Error("RESEARCH_SCOPE_INVALID");
+  const number=(n:unknown,max:number):number=>{if(typeof n!=="number"||!Number.isSafeInteger(n)||n<1||n>max)throw Error("RESEARCH_SCOPE_INVALID");return n;};
+  if(v.max_queries!==undefined)out.max_queries=number(v.max_queries,base.maxQueries);
+  if(v.max_sources!==undefined)out.max_sources=number(v.max_sources,base.maxSources);
+  if(v.language!==undefined){if(typeof v.language!=="string"||!/^[a-z]{2}(?:-[A-Z]{2})?$/u.test(v.language))throw Error("RESEARCH_SCOPE_INVALID");out.language=v.language;}
+  if(v.time_range!==undefined){if(v.time_range!=="day"&&v.time_range!=="month"&&v.time_range!=="year")throw Error("RESEARCH_SCOPE_INVALID");out.time_range=v.time_range;}
+  for(const key of ["allow_domains","exclude_domains","prefer_domains"] as const){
+    const value=v[key];if(value===undefined)continue;
+    if(!Array.isArray(value)||value.length>8)throw Error("RESEARCH_SCOPE_INVALID");
+    const domains:string[]=[];
+    for(const entry of value as unknown[]){
+      if(typeof entry!=="string"||entry.length>253)throw Error("RESEARCH_SCOPE_INVALID");
+      const domain=entry.trim().toLowerCase();
+      if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(domain)||domain.endsWith(".local")||domain.endsWith(".localhost")||domain.endsWith(".internal"))throw Error("RESEARCH_SCOPE_INVALID");
+      if(!domains.includes(domain))domains.push(domain);
+    }
+    if(domains.length)out[key]=domains.sort();
+  }
+  return Object.keys(out).length?out:undefined;
+}
+export function researchRunProfile(run:Pick<ResearchRun,"search_mode"|"scope">){
+  const base=researchProfile(run.search_mode);
+  return {...base,maxQueries:Math.min(base.maxQueries,run.scope?.max_queries??base.maxQueries),maxSources:Math.min(base.maxSources,run.scope?.max_sources??base.maxSources)};
+}
+const matchesResearchDomain=(host:string,domain:string)=>host===domain||host.endsWith("."+domain);
+export function researchDomainAllowed(url:string,scope?:ResearchScope):boolean{
+  try{const canonical=canonicalResearchUrl(url);if(!canonical)return false;const host=new URL(canonical).hostname.replace(/\.$/u,"");
+    return !scope?.exclude_domains?.some(d=>matchesResearchDomain(host,d))&&(!scope?.allow_domains?.length||scope.allow_domains.some(d=>matchesResearchDomain(host,d)));
+  }catch{return false;}
+}
+export function prioritizeResearchDomains<T extends {url:string}>(items:readonly T[],scope?:ResearchScope):T[]{
+  const accepted=items.filter(item=>researchDomainAllowed(item.url,scope));
+  const preferred=(item:T)=>Number(scope?.prefer_domains?.some(d=>matchesResearchDomain(new URL(item.url).hostname.replace(/\.$/u,""),d))??false);
+  return accepted.sort((a,b)=>preferred(b)-preferred(a));
+}
+export function researchScopeSummary(scope:ResearchScope):string[]{
+  return [
+    ...(scope.max_queries!==undefined?["Запросов: до "+scope.max_queries]:[]),
+    ...(scope.max_sources!==undefined?["Прочитанных страниц: до "+scope.max_sources]:[]),
+    ...(scope.language?["Язык поисковой выдачи: "+scope.language]:[]),
+    ...(scope.time_range?["Период выдачи (фильтр поисковика, дата публикации не подтверждена): "+scope.time_range]:[]),
+    ...(scope.allow_domains?.length?["Разрешённые домены: "+scope.allow_domains.join(", ")]:[]),
+    ...(scope.exclude_domains?.length?["Исключённые домены: "+scope.exclude_domains.join(", ")]:[]),
+    ...(scope.prefer_domains?.length?["Приоритетные домены: "+scope.prefer_domains.join(", ")]:[])
+  ];
+}
+
 export type ResearchStatus =
   | "queued"
   | "searching"
@@ -124,6 +185,7 @@ export interface ResearchRun {
   project_id: string;
   question: string;
   search_mode?: ResearchSearchMode;
+  scope?: ResearchScope;
   /** Explicit owner-approved query order; no automatic variants if present. */
   planned_queries?: string[];
   /** Successful queries are checkpointed alongside their candidates. */
@@ -631,7 +693,7 @@ export function researchSnapshotView(run: ResearchRun): ResearchSnapshotView {
     read_count,
     candidate_count: run.candidates.length,
     checked_count: run.next_index,
-    max_sources: researchProfile(run.search_mode).maxSources,
+    max_sources: researchRunProfile(run).maxSources,
     attempts: run.attempts,
     max_attempts: RESEARCH_LIMITS.maxAttempts,
     truncated_by_limits: run.candidates.length > run.next_index,
@@ -663,6 +725,7 @@ export function researchMarkdown(run: ResearchRun): string {
     "",
     `Статус: ${run.status}. Создано: ${run.created_at}. Обновлено: ${run.updated_at}.`,
     ...(run.search_mode ? [`Режим: ${run.search_mode}.`] : []),
+    ...(run.scope?["","## Настройки поиска",...researchScopeSummary(run.scope).map(line=>"- "+safeMarkdown(line))]:[]),
     ...(run.planned_queries?.length
       ? [
           "",
@@ -866,7 +929,7 @@ export function researchMarkdown(run: ResearchRun): string {
     "",
     "## Ограничения",
     "",
-    `Прочитано страниц: ${run.sources.filter((s) => s.status === "read").length} из ${run.candidates.length} кандидатов (проверено адресов: ${view.checked_count}); максимум ${researchProfile(run.search_mode).maxSources} прочитанных страниц. Источники могли измениться после даты проверки. Закрытый контент, авторизация и CAPTCHA не обходились.`,
+    `Прочитано страниц: ${run.sources.filter((s) => s.status === "read").length} из ${run.candidates.length} кандидатов (проверено адресов: ${view.checked_count}); максимум ${researchRunProfile(run).maxSources} прочитанных страниц. Источники могли измениться после даты проверки. Закрытый контент, авторизация и CAPTCHA не обходились.`,
     ""
   );
   return lines.join("\n");
@@ -927,6 +990,7 @@ export function researchHtml(run: ResearchRun): string {
         .join("")}</ul>`
     : "";
   const view = researchSnapshotView(run);
+  const scopeHtml=run.scope?`<h2>Настройки поиска</h2><ul>${researchScopeSummary(run.scope).map(line=>`<li>${h(line)}</li>`).join("")}</ul>`:"";
   const planHtml = run.planned_queries?.length
     ? `<h2>Утверждённый план поиска</h2><ol>${run.planned_queries.map((query) => `<li>${h(query)} — ${run.search_queries?.includes(query) ? "выполнен" : "не выполнен"}</li>`).join("")}</ol><p>Лимиты могут остановить поиск до завершения плана.</p>`
     : "";
@@ -934,5 +998,5 @@ export function researchHtml(run: ResearchRun): string {
     ? `<h2>Выполненные запросы</h2><ol>${run.search_queries.map((query) => `<li>${h(query)}</li>`).join("")}</ol>`
     : "";
   const snapshotHtml = `<h2>Снимки источников</h2>${view.snapshots.length ? `<ul>${view.snapshots.map((s) => `<li>${h(s.id)}: дайджест ${h(s.digest)}…, получен ${h(s.checked_at)}</li>`).join("")}</ul>` : "<p>Снимки с дайджестом отсутствуют.</p>"}<h2>Границы исследования</h2><p>Прочитано ${view.read_count} из ${view.candidate_count} кандидатов (лимит ${view.max_sources}); попыток ${view.attempts} из ${view.max_attempts}. ${view.truncated_by_limits ? "Достигнут предел просмотра: исследование ограничено и не охватывает все найденные источники." : "Все найденные кандидаты рассмотрены в пределах лимита."}</p><h2>Противоречия (значения и единицы)</h2>${view.contradictions.length ? `<ol>${view.contradictions.map((c) => `<li>${h(c)}</li>`).join("")}</ol>` : "<p>Явных расхождений не зафиксировано; это не означает их отсутствия.</p>"}<p>Разные значения сохранены как есть: победитель не выбран, единицы не нормализованы.</p>`;
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Исследование — Kosmora</title><style>body{font:16px/1.65 system-ui,sans-serif;max-width:860px;margin:3rem auto;padding:0 1.5rem;color:#181818}blockquote{border-left:3px solid #999;padding-left:1rem;margin-left:0;white-space:pre-wrap}small{color:#555}a{color:inherit;overflow-wrap:anywhere}hr{border:0;border-top:1px solid #bbb}</style></head><body><h1>${h(run.question)}</h1><small>${h(run.updated_at)} · ${h(run.status)}</small>${run.parent_run_id ? `<p>Исходное исследование: ${h(run.parent_run_id)}.</p>` : ""}${planHtml}${queryHtml}${answerHtml}${visualHtml}${receiptsHtml}<h2>Ответ по проверенным выдержкам</h2><p>Фрагменты прочитанных страниц. Модельный синтез не является независимой проверкой фактов.</p>${sources.length ? `<h2>Краткая сводка по источникам</h2><ol>${sources.map((source) => `<li>${h(source.passages[0]!.slice(0, 260))} <a href="${h(source.url)}" rel="noopener noreferrer">[S${run.sources.indexOf(source) + 1}:E1]</a></li>`).join("")}</ol><h2>Подтверждающие фрагменты</h2>` + sources.map((source) => `<section><h3>S${run.sources.indexOf(source) + 1}. ${h(source.title)}</h3>${source.passages.map((p, index) => `<p><strong>S${run.sources.indexOf(source) + 1}:E${index + 1}</strong></p><blockquote id="excerpt-S${run.sources.indexOf(source) + 1}-E${index + 1}">${h(p)}</blockquote>`).join("")}<p><a rel="noopener noreferrer" href="${h(source.url)}">Источник S${run.sources.indexOf(source) + 1}</a></p></section>`).join("") : "<p>Пригодных выдержек не найдено.</p>"}<hr><h2>Реестр источников</h2><ol>${run.sources.map((source, index) => `<li>S${index + 1}: <a rel="noopener noreferrer" href="${h(source.url)}">${h(source.title)}</a> — ${h(source.status)} (${h(source.checked_at)})${source.failure_reason ? ` — ${h(source.failure_reason)}` : ""}${source.content_digest ? ` — SHA-256 <code>${h(source.content_digest)}</code>` : ""}${source.duplicate_of ? ` — совпадает со снимком ${h(source.duplicate_of)}` : ""}${source.duplicate_in_parent ? ` — копия ${h(source.duplicate_in_parent.source_id)} из прежнего отчёта ${h(source.duplicate_in_parent.run_id)}` : ""}${source.origin ? ` — отметка владельца «${h(RESEARCH_ORIGIN_LABELS[source.origin.role])}»: ${h(source.origin.note)}` : ""}</li>`).join("")}</ol>${snapshotHtml}<p>Лимит: до ${researchProfile(run.search_mode).maxSources} прочитанных страниц. Вход на сайты и обход ограничений не выполнялись.</p></body></html>`;
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Исследование — Kosmora</title><style>body{font:16px/1.65 system-ui,sans-serif;max-width:860px;margin:3rem auto;padding:0 1.5rem;color:#181818}blockquote{border-left:3px solid #999;padding-left:1rem;margin-left:0;white-space:pre-wrap}small{color:#555}a{color:inherit;overflow-wrap:anywhere}hr{border:0;border-top:1px solid #bbb}</style></head><body><h1>${h(run.question)}</h1><small>${h(run.updated_at)} · ${h(run.status)}</small>${run.parent_run_id ? `<p>Исходное исследование: ${h(run.parent_run_id)}.</p>` : ""}${scopeHtml}${planHtml}${queryHtml}${answerHtml}${visualHtml}${receiptsHtml}<h2>Ответ по проверенным выдержкам</h2><p>Фрагменты прочитанных страниц. Модельный синтез не является независимой проверкой фактов.</p>${sources.length ? `<h2>Краткая сводка по источникам</h2><ol>${sources.map((source) => `<li>${h(source.passages[0]!.slice(0, 260))} <a href="${h(source.url)}" rel="noopener noreferrer">[S${run.sources.indexOf(source) + 1}:E1]</a></li>`).join("")}</ol><h2>Подтверждающие фрагменты</h2>` + sources.map((source) => `<section><h3>S${run.sources.indexOf(source) + 1}. ${h(source.title)}</h3>${source.passages.map((p, index) => `<p><strong>S${run.sources.indexOf(source) + 1}:E${index + 1}</strong></p><blockquote id="excerpt-S${run.sources.indexOf(source) + 1}-E${index + 1}">${h(p)}</blockquote>`).join("")}<p><a rel="noopener noreferrer" href="${h(source.url)}">Источник S${run.sources.indexOf(source) + 1}</a></p></section>`).join("") : "<p>Пригодных выдержек не найдено.</p>"}<hr><h2>Реестр источников</h2><ol>${run.sources.map((source, index) => `<li>S${index + 1}: <a rel="noopener noreferrer" href="${h(source.url)}">${h(source.title)}</a> — ${h(source.status)} (${h(source.checked_at)})${source.failure_reason ? ` — ${h(source.failure_reason)}` : ""}${source.content_digest ? ` — SHA-256 <code>${h(source.content_digest)}</code>` : ""}${source.duplicate_of ? ` — совпадает со снимком ${h(source.duplicate_of)}` : ""}${source.duplicate_in_parent ? ` — копия ${h(source.duplicate_in_parent.source_id)} из прежнего отчёта ${h(source.duplicate_in_parent.run_id)}` : ""}${source.origin ? ` — отметка владельца «${h(RESEARCH_ORIGIN_LABELS[source.origin.role])}»: ${h(source.origin.note)}` : ""}</li>`).join("")}</ol>${snapshotHtml}<p>Лимит: до ${researchRunProfile(run).maxSources} прочитанных страниц. Вход на сайты и обход ограничений не выполнялись.</p></body></html>`;
 }
