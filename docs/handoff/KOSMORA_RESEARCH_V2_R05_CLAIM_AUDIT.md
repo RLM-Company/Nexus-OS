@@ -1,0 +1,3 @@
+# R05 — analytical synthesis and claim audit
+
+Deep Research uses the existing accounted single model dispatch, adds conditional analytical guidance and bounded source-review hints when they fit the existing input ceiling. No new provider or extra call. Claim audit is derived from saved evidence and shown in workspace and Markdown/HTML exports. Distinct excerpts, repeated and unavailable references, source/group counts, lexical overlap and possible numeric conflicts (including uncited excerpts) are displayed without semantic truth or independence scores. Search and Deep Search behavior is unchanged. Up to 30 sources and three excerpts per source; up to 12 displayed conflict pairs per claim, with total count. CI pending; no live provider call.
