@@ -20,6 +20,7 @@ import { createDocxReport, createPdfReport, downloadReport } from "../studio-fil
 import { MarkdownToolbar } from "./markdown-toolbar";
 import { CanvasSearch } from "./canvas-search";
 import { SitePreview } from "../sites/site-preview";
+import { editVisualElement, moveVisualElement } from "../sites/site-visual-edit";
 import { siteHtmlForPreview } from "../sites/site-preview-source";
 import { SiteImageImport } from "../sites/site-image-import";
 import { GamePreview } from "../games/game-preview";
@@ -1259,7 +1260,32 @@ function ScopedCanvasEditor({
             ) : gamePreview && previewFormat === "code" ? (
               <GamePreview content={preview} />
             ) : activeSitePreview !== null ? (
-              <SitePreview content={activeSitePreview} />
+              <SitePreview content={activeSitePreview}
+                {...(!revisionPreview && (draft.format === "html" || draft.format === "code") ? {
+                  visual: {
+                    disabled: working || loading || conflict !== null,
+                    onEdit: (element, patch) => {
+                      try {
+                        const content = editVisualElement(draft.content, draft.format, siteSelectedFile?.kind === "page" ? siteSelectedFile.path : "index.html", element, patch);
+                        if (canvasBytes(content) > CANVAS_MAX_CONTENT_BYTES) throw Error("Лимит проекта");
+                        setDraft((old) => ({ ...old, content }));
+                        setError("");
+                      } catch (cause) {
+                        setError("Визуальная правка отклонена: " + (cause instanceof Error ? cause.message : "неизвестная ошибка"));
+                      }
+                    },
+                    onMove: (element, direction) => {
+                      try {
+                        const content = moveVisualElement(draft.content, draft.format, siteSelectedFile?.kind === "page" ? siteSelectedFile.path : "index.html", element, direction);
+                        setDraft((old) => ({ ...old, content }));
+                        setError("");
+                      } catch (cause) {
+                        setError("Перемещение отклонено: " + (cause instanceof Error ? cause.message : "неизвестная ошибка"));
+                      }
+                    }
+                  }
+                } : {})}
+              />
             ) : (
               <CanvasPreview content={preview} format={previewFormat} />
             )}
