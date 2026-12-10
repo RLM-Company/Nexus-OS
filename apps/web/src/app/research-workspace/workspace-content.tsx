@@ -10,6 +10,7 @@ import { ResearchReceipts, ResearchSourceExclusion } from "./research-receipts";
 import { ResearchWorkSnapshot } from "./research-work-snapshot";
 import { VisualResponse } from "../visual-response";
 import { researchVisualSummary } from "./research-visual-summary";
+import { ResearchStructuredReport } from "./research-structured-report";
 import { ResearchClaimAuditPanel } from "./research-claim-audit";
 import { ResearchSourceReviewPanel } from "./research-source-review";
 import { ResearchSourceOriginControl } from "./research-source-origin";
@@ -954,6 +955,9 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 {current.next_index - sourceCount - duplicateCount} · не проверено из списка:{" "}
                 {current.candidates.length - current.next_index}
               </p>
+              {current.search_mode === "deep_research" && (
+                <ResearchStructuredReport run={current} runId={current.id} />
+              )}
               <VisualResponse raw={JSON.stringify(researchVisualSummary(current))} />
               {current.search_mode && current.search_mode !== "search" && (
                 <section aria-label="Лексический охват исследования">
