@@ -16,7 +16,7 @@ import type { ProjectStore, PolicyStore, EmergencyStopStore } from "@cosmora/db"
 import type { WebSearch } from "../web-search.js";
 import type { ResearchStore } from "./research-store.js";
 import { ResearchCoordinator } from "./research-coordinator.js";
-import {validateResearchPlan} from "./search-planner.js";
+import { validateResearchPlan } from "./search-planner.js";
 import { ResearchPageReader } from "./page-reader.js";
 import { ResearchSynthesis, type ResearchOwnerBudget } from "./research-synthesis.js";
 import type { ModelGateway } from "@cosmora/model-gateway";
@@ -116,7 +116,7 @@ export function registerResearchRoutes(options: {
       question: string;
       synthesize: boolean;
       search_mode?: ResearchSearchMode;
-      planned_queries?:string[];
+      planned_queries?: string[];
       client_request_id?: string;
       parent_run_id?: string;
       reuse_parent_evidence?: boolean;
@@ -136,7 +136,12 @@ export function registerResearchRoutes(options: {
                 Type.Literal("deep_research")
               ])
             ),
-            planned_queries:Type.Optional(Type.Array(Type.String({minLength:3,maxLength:240}),{minItems:1,maxItems:10})),
+            planned_queries: Type.Optional(
+              Type.Array(Type.String({ minLength: 3, maxLength: 240 }), {
+                minItems: 1,
+                maxItems: 10
+              })
+            ),
             synthesize: Type.Boolean(),
             parent_run_id: Type.Optional(Type.String({ format: "uuid" })),
             reuse_parent_evidence: Type.Optional(Type.Boolean()),
@@ -162,8 +167,12 @@ export function registerResearchRoutes(options: {
         return reply.code(400).send({ error: { code: "RESEARCH_REFINEMENT_INVALID" } });
       if (!projects.getProject(project_id, owner_id))
         return reply.code(404).send({ error: { code: "PROJECT_NOT_FOUND" } });
-      let plannedQueries:string[]|undefined;
-      try{plannedQueries=validateResearchPlan(request.body.planned_queries,search_mode);}catch{return reply.code(400).send({error:{code:"RESEARCH_PLAN_INVALID"}});}
+      let plannedQueries: string[] | undefined;
+      try {
+        plannedQueries = validateResearchPlan(request.body.planned_queries, search_mode);
+      } catch {
+        return reply.code(400).send({ error: { code: "RESEARCH_PLAN_INVALID" } });
+      }
       const question = request.body.question.trim();
       if (
         question.length < 8 ||
@@ -175,7 +184,8 @@ export function registerResearchRoutes(options: {
         : randomUUID();
       const replay = (previous: ResearchRun) =>
         previous.question === question &&
-        JSON.stringify(previous.planned_queries??null)===JSON.stringify(plannedQueries??null) &&
+        JSON.stringify(previous.planned_queries ?? null) ===
+          JSON.stringify(plannedQueries ?? null) &&
         previous.initial_model_requested === synthesize &&
         (previous.search_mode ?? "search") === (search_mode ?? "search") &&
         previous.parent_run_id === parent_run_id &&

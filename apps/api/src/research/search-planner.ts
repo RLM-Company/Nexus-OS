@@ -1,4 +1,9 @@
-import {researchProfile,type ResearchSearchMode,type ResearchCandidate,type ResearchRun} from "@cosmora/core";
+import {
+  researchProfile,
+  type ResearchSearchMode,
+  type ResearchCandidate,
+  type ResearchRun
+} from "@cosmora/core";
 
 const ignored = new Set([
   "what",
@@ -44,7 +49,8 @@ export function nextResearchQuery(
   run: Pick<ResearchRun, "question" | "search_queries" | "sources" | "planned_queries">
 ): string | undefined {
   const attempted = new Set((run.search_queries ?? []).map((query) => query.toLowerCase()));
-  if(run.planned_queries?.length)return run.planned_queries.find(query=>!attempted.has(query.toLowerCase()));
+  if (run.planned_queries?.length)
+    return run.planned_queries.find((query) => !attempted.has(query.toLowerCase()));
   const first = normalizeSearchQuery(run.question);
   if (!attempted.has(first.toLowerCase())) return first || undefined;
 
@@ -104,15 +110,34 @@ export function rankResearchCandidates(
 }
 
 /** Normalize only whitespace; never truncate or silently drop a user-approved query. */
-export function validateResearchPlan(value:unknown,mode?:ResearchSearchMode):string[]|undefined{
-  if(value===undefined)return undefined;
-  if(!mode||mode==="search"||!Array.isArray(value)||!value.length||value.length>researchProfile(mode).maxQueries)throw Error("RESEARCH_PLAN_INVALID");
-  const queries:string[]=[],seen=new Set<string>();
-  for(const item of value as unknown[]){
-    if(typeof item!=="string"||!item.isWellFormed()||item.length>240||[...item].some(ch=>ch.charCodeAt(0)<32&&ch!=="\t"))throw Error("RESEARCH_PLAN_INVALID");
-    const query=item.trim().replace(/\s+/gu," "),key=query.toLowerCase();
-    if(query.length<3||seen.has(key))throw Error("RESEARCH_PLAN_INVALID");
-    seen.add(key);queries.push(query);
+export function validateResearchPlan(
+  value: unknown,
+  mode?: ResearchSearchMode
+): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (
+    !mode ||
+    mode === "search" ||
+    !Array.isArray(value) ||
+    !value.length ||
+    value.length > researchProfile(mode).maxQueries
+  )
+    throw Error("RESEARCH_PLAN_INVALID");
+  const queries: string[] = [],
+    seen = new Set<string>();
+  for (const item of value as unknown[]) {
+    if (
+      typeof item !== "string" ||
+      !item.isWellFormed() ||
+      item.length > 240 ||
+      [...item].some((ch) => ch.charCodeAt(0) < 32 && ch !== "\t")
+    )
+      throw Error("RESEARCH_PLAN_INVALID");
+    const query = item.trim().replace(/\s+/gu, " "),
+      key = query.toLowerCase();
+    if (query.length < 3 || seen.has(key)) throw Error("RESEARCH_PLAN_INVALID");
+    seen.add(key);
+    queries.push(query);
   }
   return queries;
 }

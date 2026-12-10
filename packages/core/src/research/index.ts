@@ -663,7 +663,17 @@ export function researchMarkdown(run: ResearchRun): string {
     "",
     `Статус: ${run.status}. Создано: ${run.created_at}. Обновлено: ${run.updated_at}.`,
     ...(run.search_mode ? [`Режим: ${run.search_mode}.`] : []),
-    ...(run.planned_queries?.length ? ["","## Утверждённый план поиска",...run.planned_queries.map(query=>`- ${safeMarkdown(query)} — ${run.search_queries?.includes(query)?"выполнен":"не выполнен"}`),"Ограничения источников и времени могут остановить поиск до завершения плана."] : []),
+    ...(run.planned_queries?.length
+      ? [
+          "",
+          "## Утверждённый план поиска",
+          ...run.planned_queries.map(
+            (query) =>
+              `- ${safeMarkdown(query)} — ${run.search_queries?.includes(query) ? "выполнен" : "не выполнен"}`
+          ),
+          "Ограничения источников и времени могут остановить поиск до завершения плана."
+        ]
+      : []),
     ...(run.search_queries?.length
       ? [
           "",
@@ -917,7 +927,9 @@ export function researchHtml(run: ResearchRun): string {
         .join("")}</ul>`
     : "";
   const view = researchSnapshotView(run);
-  const planHtml=run.planned_queries?.length?`<h2>Утверждённый план поиска</h2><ol>${run.planned_queries.map(query=>`<li>${h(query)} — ${run.search_queries?.includes(query)?"выполнен":"не выполнен"}</li>`).join("")}</ol><p>Лимиты могут остановить поиск до завершения плана.</p>`:"";
+  const planHtml = run.planned_queries?.length
+    ? `<h2>Утверждённый план поиска</h2><ol>${run.planned_queries.map((query) => `<li>${h(query)} — ${run.search_queries?.includes(query) ? "выполнен" : "не выполнен"}</li>`).join("")}</ol><p>Лимиты могут остановить поиск до завершения плана.</p>`
+    : "";
   const queryHtml = run.search_queries?.length
     ? `<h2>Выполненные запросы</h2><ol>${run.search_queries.map((query) => `<li>${h(query)}</li>`).join("")}</ol>`
     : "";
