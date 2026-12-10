@@ -50,13 +50,11 @@ test("Tables 2.0 saves and reloads a complete workbook and exports both sheets",
   };
   await page.goto("/?project=" + project + "&surface=files");
   await page.getByRole("button", { name: "Таблицы и диаграммы", exact: true }).click();
-  await page
-    .getByLabel("Открыть таблицу или сохранённый проект")
-    .setInputFiles({
-      name: "book.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(book))
-    });
+  await page.getByLabel("Открыть таблицу или сохранённый проект").setInputFiles({
+    name: "book.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(book))
+  });
   const sheets = page.getByRole("region", { name: "Листы книги", exact: true });
   await sheets.getByRole("button", { name: "Total", exact: true }).click();
   await expect(page.getByRole("cell", { name: "84", exact: true })).toBeVisible();

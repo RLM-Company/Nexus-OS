@@ -49,6 +49,55 @@ export type DriveWorkSource = DriveWorkSourceRef & {
   snapshot_id: string;
 };
 
+export const SiteDesignBriefSchema = Type.Object(
+  {
+    template: Type.Union([
+      Type.Literal("landing"),
+      Type.Literal("portfolio"),
+      Type.Literal("business"),
+      Type.Literal("editorial")
+    ]),
+    direction: Type.Union([
+      Type.Literal("minimal"),
+      Type.Literal("expressive"),
+      Type.Literal("editorial")
+    ]),
+    palette: Type.Object(
+      {
+        background: Type.String({ pattern: "^#[0-9a-fA-F]{6}$" }),
+        text: Type.String({ pattern: "^#[0-9a-fA-F]{6}$" }),
+        accent: Type.String({ pattern: "^#[0-9a-fA-F]{6}$" })
+      },
+      { additionalProperties: false }
+    ),
+    typography: Type.Union([Type.Literal("sans"), Type.Literal("serif"), Type.Literal("mono")]),
+    density: Type.Union([
+      Type.Literal("compact"),
+      Type.Literal("balanced"),
+      Type.Literal("spacious")
+    ]),
+    references: Type.Array(
+      Type.Object(
+        {
+          kind: Type.Union([
+            Type.Literal("link"),
+            Type.Literal("text"),
+            Type.Literal("image"),
+            Type.Literal("research")
+          ]),
+          label: Type.String({ minLength: 1, maxLength: 120 }),
+          note: Type.String({ minLength: 1, maxLength: 600 }),
+          url: Type.Optional(Type.String({ pattern: "^https?://", maxLength: 500 }))
+        },
+        { additionalProperties: false }
+      ),
+      { maxItems: 6 }
+    )
+  },
+  { additionalProperties: false }
+);
+export type SiteDesignBrief = Static<typeof SiteDesignBriefSchema>;
+
 export const CreateManagerWorkSchema = Type.Object(
   {
     client_request_id: EntityIdSchema,
@@ -65,7 +114,28 @@ export const CreateManagerWorkSchema = Type.Object(
           },
           { additionalProperties: false }
         ),
-        Type.Object({ kind: Type.Literal("website") }, { additionalProperties: false }),
+        Type.Object(
+          {
+            kind: Type.Literal("website"),
+            design: Type.Optional(SiteDesignBriefSchema),
+            edit_file: Type.Optional(
+              Type.Object(
+                {
+                  path: Type.String({ pattern: "^(?:[a-z][a-z0-9-]{0,39}\\.html|styles\\.css)$" }),
+                  input: Type.String({ minLength: 1, maxLength: 24000 })
+                },
+                { additionalProperties: false }
+              )
+            ),
+            page_slugs: Type.Optional(
+              Type.Array(
+                Type.String({ pattern: "^[a-z][a-z0-9-]{0,39}$", not: { const: "index" } }),
+                { minItems: 1, maxItems: 5, uniqueItems: true }
+              )
+            )
+          },
+          { additionalProperties: false }
+        ),
         Type.Object({ kind: Type.Literal("supplier_comparison") }, { additionalProperties: false }),
         Type.Object(
           {

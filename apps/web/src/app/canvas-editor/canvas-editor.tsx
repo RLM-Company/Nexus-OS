@@ -20,12 +20,25 @@ import { createDocxReport, createPdfReport, downloadReport } from "../studio-fil
 import { MarkdownToolbar } from "./markdown-toolbar";
 import { CanvasSearch } from "./canvas-search";
 import { SitePreview } from "../sites/site-preview";
+import { SiteReleasePanel } from "../sites/site-release-panel";
+import { SiteQualityPanel } from "../sites/site-quality-panel";
+import { SiteFormTester } from "../sites/site-form-tester";
+import { SiteInteractivePreview } from "../sites/site-interactive-preview";
+import { editVisualElement, moveVisualElement } from "../sites/site-visual-edit";
 import { siteHtmlForPreview } from "../sites/site-preview-source";
 import { SiteImageImport } from "../sites/site-image-import";
 import { GamePreview } from "../games/game-preview";
 import { GameSourceEditor } from "../games/game-source-editor";
 import { GameSourcePreview } from "../games/game-source-preview";
 import { bindGameDiagnostic, type GameDiagnosticState } from "../games/game-error-diagnostic";
+import { SiteFileTree } from "../sites/site-file-tree";
+import { SiteEditAgent } from "../sites/site-edit-agent";
+import { SiteCodeEditor } from "../sites/site-code-editor";
+import {
+  parseSiteProject,
+  siteProjectFiles,
+  sitePageForPreview
+} from "@cosmora/contracts/site-project";
 import { SiteProjectPanel } from "../sites/site-project-panel";
 import { siteProjectFromDocument } from "../sites/site-project-compose";
 import { ShiningText, SystemMessage } from "../ui/kosmora-controls";
@@ -262,6 +275,10 @@ function ScopedCanvasEditor({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [siteMode, setSiteMode] = useState<"overview" | "preview" | "code" | "diff">("overview");
+  const [siteFileSelection, setSiteFileSelection] = useState({ scope: "", path: "index.html" });
+  const [siteFilesVisible, setSiteFilesVisible] = useState(true);
+  const [siteFilePending, setSiteFilePending] = useState(false);
   // Runtime error of the last game launch, bound to the exact game.js version.
   // A diagnostic from an older run never presents itself as the current error.
   const [gameDiagnostic, setGameDiagnostic] = useState<GameDiagnosticState | null>(null);
@@ -285,8 +302,8 @@ function ScopedCanvasEditor({
         draft.baseVersion !== loaded.artifact.version
       : draft.title !== emptyDraft.title || draft.format !== emptyDraft.format || !!draft.content);
   useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+    onDirtyChange?.(dirty || siteFilePending);
+  }, [dirty, siteFilePending, onDirtyChange]);
   const reviewedDraftMatches =
     review?.kind === "conflict" &&
     draft.title === review.after.title &&
@@ -366,6 +383,10 @@ function ScopedCanvasEditor({
     }
   }, [draft, dirty, loaded, projectId, draftStorageReady]);
   const open = async (id: string, discard = false) => {
+    if (siteFilePending) {
+      setError("Сначала примените или отмените правку выбранного файла.");
+      return;
+    }
     if (working) return;
     if (id === selected && !discard) return;
     if (
@@ -479,6 +500,10 @@ function ScopedCanvasEditor({
     }
   };
   const save = (newCopy = false, override = false) => {
+    if (siteFilePending) {
+      setError("Сначала примените или отмените правку выбранного файла.");
+      return;
+    }
     if (working || loading) return;
     if (
       !draft.title.trim() ||
@@ -562,6 +587,10 @@ function ScopedCanvasEditor({
     }
   };
   const createNew = () => {
+    if (siteFilePending) {
+      setError("Сначала примените или отмените правку выбранного файла.");
+      return;
+    }
     if (
       dirty &&
       !window.confirm("Несохранённый текст останется в черновике браузера. Создать новый?")
@@ -586,6 +615,10 @@ function ScopedCanvasEditor({
     setCompareTo("draft");
   };
   const importSelected = () => {
+    if (siteFilePending) {
+      setError("Сначала примените или отмените правку выбранного файла.");
+      return;
+    }
     if (working || loading) return;
     const candidate = /^\d+$/.test(selectedSource) ? candidates[Number(selectedSource)] : undefined;
     if (!candidate) {
@@ -618,7 +651,7 @@ function ScopedCanvasEditor({
   };
   const restore = () => {
     if (!loaded || working || review?.kind !== "restore" || review.artifactId !== selected) return;
-    if (dirty) {
+    if (dirty || siteFilePending) {
       setError(
         "Сначала сохраните черновик или создайте его копию: восстановление истории не должно стирать правки."
       );
@@ -694,6 +727,10 @@ function ScopedCanvasEditor({
     }
   };
   const remove = () => {
+    if (siteFilePending) {
+      setError("Сначала примените или отмените правку выбранного файла.");
+      return;
+    }
     if (!selected || !window.confirm("Удалить этот артефакт вместе с его историей?")) return;
     setWorking(true);
     scopedRequest<void>(`${base}/${encodeURIComponent(selected)}`, { method: "DELETE" })
@@ -765,6 +802,10 @@ function ScopedCanvasEditor({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const openFile = async (file: File) => {
+    if (siteFilePending) {
+      setError("Сначала примените или отмените правку выбранного файла.");
+      return;
+    }
     if (working || loading) return;
     if (
       file.size > (file.name.toLowerCase().endsWith(".docx") ? 20000000 : CANVAS_MAX_CONTENT_BYTES)
@@ -821,6 +862,25 @@ function ScopedCanvasEditor({
     sitePreview && (previewFormat === "html" || previewFormat === "code")
       ? siteHtmlForPreview(preview)
       : null;
+  const siteFileScope = selected || initialDraft?.storageId || "new";
+  const siteFilePath =
+    siteFileSelection.scope === siteFileScope ? siteFileSelection.path : "index.html";
+  const siteSelectedFile = (() => {
+    if (!sitePreview || draft.format !== "code" || siteFilePath === "index.html") return null;
+    try {
+      return (
+        siteProjectFiles(parseSiteProject(draft.content)).find(
+          (file) => file.path === siteFilePath
+        ) ?? null
+      );
+    } catch {
+      return null;
+    }
+  })();
+  const activeSitePreview =
+    !revisionPreview && siteSelectedFile?.kind === "page"
+      ? sitePageForPreview(parseSiteProject(draft.content), siteSelectedFile.path)
+      : siteDocumentPreview;
   const readHistory = async (version?: number) => {
     if (working || !selected) return;
     setWorking(true);
@@ -843,7 +903,10 @@ function ScopedCanvasEditor({
     }
   };
   return (
-    <section className={styles.root} aria-label="Редактор Canvas">
+    <section
+      className={`${styles.root}${sitePreview ? ` ${styles.siteStudio}` : ""}`}
+      aria-label="Редактор Canvas"
+    >
       <header className={styles.heading}>
         <div>
           <h2>
@@ -869,8 +932,65 @@ function ScopedCanvasEditor({
           + Новый
         </button>
       </header>
-      <div className={styles.layout}>
-        <nav className={styles.files} aria-label="Артефакты проекта">
+      {sitePreview && (
+        <div className={styles.siteToolbar}>
+          <div role="group" aria-label="Режим редактора сайта">
+            {(
+              [
+                ["overview", "Обзор"],
+                ["preview", "Preview"],
+                ["code", "Code"],
+                ["diff", "Diff"]
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                type="button"
+                key={mode}
+                aria-pressed={siteMode === mode}
+                disabled={siteFilePending && mode !== "code"}
+                onClick={() => setSiteMode(mode)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            aria-expanded={siteFilesVisible}
+            onClick={() => setSiteFilesVisible((value) => !value)}
+          >
+            {siteFilesVisible ? "Скрыть файлы" : "Показать файлы"}
+          </button>
+        </div>
+      )}
+      <div
+        className={styles.layout}
+        data-site-files={sitePreview && !siteFilesVisible ? "closed" : "open"}
+      >
+        <nav
+          className={styles.files}
+          aria-label="Артефакты проекта"
+          hidden={sitePreview && !siteFilesVisible}
+        >
+          {sitePreview && (
+            <SiteFileTree
+              key={selected || initialDraft?.storageId || "new"}
+              content={draft.content}
+              format={draft.format}
+              dirty={dirty}
+              activePath={siteFilePath}
+              onOpen={(file) => {
+                setSiteFileSelection({ scope: siteFileScope, path: file.path });
+                setRevisionPreview(null);
+                setSiteMode(
+                  siteFilePending || siteMode === "code" || file.kind !== "page"
+                    ? "code"
+                    : "preview"
+                );
+              }}
+            />
+          )}
+          {sitePreview && <h3 className={styles.siteLibraryHeading}>Артефакты и версии</h3>}
           {loading && <p role="status">Загружаем артефакты…</p>}
           {!loading && !items.length && <p>В этом проекте пока нет артефактов.</p>}
           {items.map((item) => (
@@ -934,172 +1054,214 @@ function ScopedCanvasEditor({
               Обновить список
             </button>
           </div>
+          {sitePreview && draft.format === "code" && (
+            <SiteProjectPanel
+              content={draft.content}
+              disabled={working || loading || siteFilePending}
+              onChange={(value) => {
+                if (canvasBytes(value) > CANVAS_MAX_CONTENT_BYTES) {
+                  setError("Проект сайта превысит лимит 512 КиБ.");
+                  return;
+                }
+                setDraft((d) => ({ ...d, content: value }));
+              }}
+            />
+          )}
         </nav>
         <div className={styles.editor}>
-          <div className={styles.fields}>
-            <label>
-              Название
-              <input
-                value={draft.title}
-                disabled={working || loading}
-                maxLength={CANVAS_MAX_TITLE_BYTES}
-                onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
-              />
-            </label>
-            <label>
-              Формат
-              <select
-                value={draft.format}
-                disabled={working || loading}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, format: e.target.value as CanvasFormat }))
-                }
-              >
-                {formats.map((f) => (
-                  <option key={f} value={f}>
-                    {sitePreview && f === "html" ? "HTML / CSS" : names[f]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {gameSource && draft.format === "code" ? (
-            <>
-              {boundGameDiagnostic && (
-                <div
-                  className={styles.conflict}
-                  role="alert"
-                  aria-label="Диагностика последнего запуска игры"
-                >
-                  <strong>
-                    Ошибка запуска: game.js
-                    {boundGameDiagnostic.line ? `, строка ${boundGameDiagnostic.line}` : ""}
-                  </strong>
-                  <p>{boundGameDiagnostic.message}</p>
-                  <p>
-                    Версия исходника с ошибкой: {boundGameDiagnostic.sourceVersion}.{" "}
-                    {boundGameDiagnostic.stale
-                      ? "game.js уже изменён: это ошибка предыдущей версии. Запустите новую версию, чтобы проверить исправление."
-                      : "Исправьте game.js, сохраните версию и запустите заново — новая версия не затрёт предыдущий результат."}
-                  </p>
-                  {onGameFixRequest && !boundGameDiagnostic.stale && (
-                    <button
-                      type="button"
-                      disabled={working || loading}
-                      onClick={() => onGameFixRequest(boundGameDiagnostic)}
-                    >
-                      Исправить ошибку агентом
-                    </button>
-                  )}
-                </div>
-              )}
-              <GameSourceEditor
-                modelScope={`game-artifact:${selected || initialDraft?.storageId || editorId}`}
-                key={`${selected || initialDraft?.storageId || "new"}:${loaded?.artifact.version ?? 0}`}
-                content={draft.content}
-                baselineContent={loaded?.revision.content ?? initialDraft?.content ?? ""}
-                disabled={working || loading}
-                onChange={(content) => {
-                  if (canvasBytes(content) > CANVAS_MAX_CONTENT_BYTES) {
-                    setError("Достигнут лимит 512 КиБ для проекта.");
-                    return;
-                  }
-                  setDraft((d) => ({ ...d, content }));
-                }}
-              />
-            </>
-          ) : (
-            <>
-              <label className={styles.textLabel} htmlFor={`${editorId}-body`}>
-                Содержимое
+          <div
+            className={styles.siteSource}
+            hidden={sitePreview && (siteMode === "preview" || siteMode === "diff")}
+          >
+            <div className={styles.fields}>
+              <label>
+                Название
+                <input
+                  value={draft.title}
+                  disabled={working || loading}
+                  maxLength={CANVAS_MAX_TITLE_BYTES}
+                  onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
+                />
               </label>
-              <CanvasSearch
-                key={selected || initialDraft?.storageId || "new"}
-                editor={textEditor}
-                value={draft.content}
-                disabled={working || loading}
-                onChange={(content) => setDraft((d) => ({ ...d, content }))}
-                onError={setError}
-              />
-              {draft.format === "markdown" && (
-                <MarkdownToolbar
-                  editor={textEditor}
-                  value={draft.content}
-                  disabled={working || loading}
-                  onChange={(content) => setDraft((d) => ({ ...d, content }))}
-                  onError={setError}
-                />
-              )}
-              <textarea
-                ref={textEditor}
-                id={`${editorId}-body`}
-                spellCheck={draft.format !== "code"}
-                className={styles.textarea}
-                disabled={working || loading}
-                value={draft.content}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  if (canvasBytes(value) > CANVAS_MAX_CONTENT_BYTES) {
-                    setError("Достигнут лимит 512 КиБ для текста.");
-                    return;
+              <label>
+                Формат
+                <select
+                  value={draft.format}
+                  disabled={working || loading || siteFilePending}
+                  onChange={(e) =>
+                    setDraft((d) => ({ ...d, format: e.target.value as CanvasFormat }))
                   }
-                  setDraft((d) => ({ ...d, content: value }));
-                }}
-              />
-              {sitePreview && draft.format === "code" && (
-                <SiteProjectPanel
-                  content={draft.content}
-                  disabled={working || loading}
-                  onChange={(value) => {
-                    if (canvasBytes(value) > CANVAS_MAX_CONTENT_BYTES) {
-                      setError("Проект сайта превысит лимит 512 КиБ.");
-                      return;
-                    }
-                    setDraft((d) => ({ ...d, content: value }));
-                  }}
-                />
-              )}
-              {sitePreview && draft.format === "html" && (
-                <div className={styles.conflict} aria-label="Адресный проект сайта">
-                  <strong>Адресный проект сайта</strong>
-                  <p>
-                    Преобразуйте страницу в адресный проект: каждый прямой раздел документа станет
-                    отдельным разделом, который можно менять по одному, а остальные останутся без
-                    изменений.
-                  </p>
-                  <button
-                    type="button"
-                    disabled={working || loading}
-                    onClick={() => {
-                      try {
-                        const project = siteProjectFromDocument(draft.title, draft.content);
-                        setDraft((d) => ({ ...d, format: "code", content: project }));
-                        setNotice(
-                          "Страница преобразована в адресный проект. Правьте разделы в панели справа."
-                        );
-                      } catch {
-                        setError("Не удалось преобразовать страницу: документ не прошёл проверку.");
-                      }
-                    }}
+                >
+                  {formats.map((f) => (
+                    <option key={f} value={f}>
+                      {sitePreview && f === "html" ? "HTML / CSS" : names[f]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {gameSource && draft.format === "code" ? (
+              <>
+                {boundGameDiagnostic && (
+                  <div
+                    className={styles.conflict}
+                    role="alert"
+                    aria-label="Диагностика последнего запуска игры"
                   >
-                    Преобразовать в адресный проект
-                  </button>
-                </div>
-              )}
-              {sitePreview && draft.format === "html" && (
-                <SiteImageImport
+                    <strong>
+                      Ошибка запуска: game.js
+                      {boundGameDiagnostic.line ? `, строка ${boundGameDiagnostic.line}` : ""}
+                    </strong>
+                    <p>{boundGameDiagnostic.message}</p>
+                    <p>
+                      Версия исходника с ошибкой: {boundGameDiagnostic.sourceVersion}.{" "}
+                      {boundGameDiagnostic.stale
+                        ? "game.js уже изменён: это ошибка предыдущей версии. Запустите новую версию, чтобы проверить исправление."
+                        : "Исправьте game.js, сохраните версию и запустите заново — новая версия не затрёт предыдущий результат."}
+                    </p>
+                    {onGameFixRequest && !boundGameDiagnostic.stale && (
+                      <button
+                        type="button"
+                        disabled={working || loading}
+                        onClick={() => onGameFixRequest(boundGameDiagnostic)}
+                      >
+                        Исправить ошибку агентом
+                      </button>
+                    )}
+                  </div>
+                )}
+                <GameSourceEditor
+                  modelScope={`game-artifact:${selected || initialDraft?.storageId || editorId}`}
+                  key={`${selected || initialDraft?.storageId || "new"}:${loaded?.artifact.version ?? 0}`}
                   content={draft.content}
+                  baselineContent={loaded?.revision.content ?? initialDraft?.content ?? ""}
                   disabled={working || loading}
                   onChange={(content) => {
                     if (canvasBytes(content) > CANVAS_MAX_CONTENT_BYTES) {
-                      setError("Изображение превысит предел HTML 512 КиБ.");
+                      setError("Достигнут лимит 512 КиБ для проекта.");
                       return;
                     }
                     setDraft((d) => ({ ...d, content }));
                   }}
                 />
-              )}
-            </>
+              </>
+            ) : (
+              <>
+                <label className={styles.textLabel} htmlFor={`${editorId}-body`}>
+                  Содержимое
+                </label>
+                <CanvasSearch
+                  key={selected || initialDraft?.storageId || "new"}
+                  editor={textEditor}
+                  value={draft.content}
+                  disabled={working || loading || siteFilePending}
+                  onChange={(content) => setDraft((d) => ({ ...d, content }))}
+                  onError={setError}
+                />
+                {draft.format === "markdown" && (
+                  <MarkdownToolbar
+                    editor={textEditor}
+                    value={draft.content}
+                    disabled={working || loading}
+                    onChange={(content) => setDraft((d) => ({ ...d, content }))}
+                    onError={setError}
+                  />
+                )}
+                <textarea
+                  ref={textEditor}
+                  id={`${editorId}-body`}
+                  spellCheck={draft.format !== "code"}
+                  className={styles.textarea}
+                  disabled={working || loading || siteFilePending}
+                  value={draft.content}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (canvasBytes(value) > CANVAS_MAX_CONTENT_BYTES) {
+                      setError("Достигнут лимит 512 КиБ для текста.");
+                      return;
+                    }
+                    setDraft((d) => ({ ...d, content: value }));
+                  }}
+                />
+                {sitePreview && draft.format === "html" && (
+                  <div className={styles.conflict} aria-label="Адресный проект сайта">
+                    <strong>Адресный проект сайта</strong>
+                    <p>
+                      Преобразуйте страницу в адресный проект: каждый прямой раздел документа станет
+                      отдельным разделом, который можно менять по одному, а остальные останутся без
+                      изменений.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={working || loading || siteFilePending}
+                      onClick={() => {
+                        try {
+                          const project = siteProjectFromDocument(draft.title, draft.content);
+                          setDraft((d) => ({ ...d, format: "code", content: project }));
+                          setNotice(
+                            "Страница преобразована в адресный проект. Правьте разделы в панели справа."
+                          );
+                        } catch {
+                          setError(
+                            "Не удалось преобразовать страницу: документ не прошёл проверку."
+                          );
+                        }
+                      }}
+                    >
+                      Преобразовать в адресный проект
+                    </button>
+                  </div>
+                )}
+                {sitePreview && draft.format === "html" && (
+                  <SiteImageImport
+                    content={draft.content}
+                    disabled={working || loading || siteFilePending}
+                    onChange={(content) => {
+                      if (canvasBytes(content) > CANVAS_MAX_CONTENT_BYTES) {
+                        setError("Изображение превысит предел HTML 512 КиБ.");
+                        return;
+                      }
+                      setDraft((d) => ({ ...d, content }));
+                    }}
+                  />
+                )}
+              </>
+            )}
+          </div>
+          {sitePreview && (draft.format === "html" || draft.format === "code") && (
+            <div hidden={siteMode !== "code"}>
+              <SiteCodeEditor
+                key={`${siteFileScope}:${draft.baseVersion}:${draft.format}`}
+                content={draft.content}
+                format={draft.format}
+                path={siteFilePath}
+                baseline={loaded?.revision.content ?? initialDraft?.content ?? ""}
+                disabled={working || loading || conflict !== null}
+                onPendingChange={setSiteFilePending}
+                onChange={(content) => {
+                  setDraft((old) => ({ ...old, content }));
+                  setError("");
+                }}
+              />
+            </div>
+          )}
+          {sitePreview &&
+            !revisionPreview &&
+            (draft.format === "html" || draft.format === "code") && (
+              <SiteEditAgent
+                key={siteFileScope + ":" + draft.baseVersion}
+                projectId={projectId}
+                content={draft.content}
+                format={draft.format}
+                path={siteFilePath}
+                disabled={working || loading || conflict !== null || siteFilePending}
+                onChange={(content) => setDraft((old) => ({ ...old, content }))}
+              />
+            )}
+          {siteFilePending && (
+            <p role="status">
+              Неприменённая правка файла: сохранение версии недоступно до применения или отмены.
+            </p>
           )}
           <div className={styles.count}>
             {canvasBytes(draft.content).toLocaleString("ru")} /{" "}
@@ -1110,15 +1272,15 @@ function ScopedCanvasEditor({
             <button
               type="button"
               className={styles.primary}
-              disabled={working || loading || conflict !== null}
+              disabled={working || loading || conflict !== null || siteFilePending}
               onClick={() => save()}
             >
               Сохранить версию
             </button>
-            <button type="button" onClick={() => void copy()}>
+            <button type="button" onClick={() => void copy()} disabled={siteFilePending}>
               Копировать
             </button>
-            <button type="button" onClick={download}>
+            <button type="button" onClick={download} disabled={siteFilePending}>
               Скачать
             </button>
             {!sitePreview && !gamePreview && !gameSource && (
@@ -1188,45 +1350,145 @@ function ScopedCanvasEditor({
           )}
           {error && <SystemMessage>{error}</SystemMessage>}
           {notice && <SystemMessage kind="info">{notice}</SystemMessage>}
-          <div className={styles.previewHead}>
-            <h3>
-              {revisionPreview ? `Просмотр версии ${revisionPreview.version}` : "Предпросмотр"}
-            </h3>
-            {revisionPreview && (
-              <button type="button" onClick={() => setRevisionPreview(null)}>
-                К текущему тексту
-              </button>
+          <div
+            className={styles.sitePreviewPane}
+            hidden={sitePreview && (siteMode === "code" || siteMode === "diff")}
+          >
+            <div className={styles.previewHead}>
+              <h3>
+                {revisionPreview ? `Просмотр версии ${revisionPreview.version}` : "Предпросмотр"}
+              </h3>
+              {revisionPreview && (
+                <button type="button" onClick={() => setRevisionPreview(null)}>
+                  К текущему тексту
+                </button>
+              )}
+            </div>
+            <div className={styles.preview} aria-label="Безопасный предпросмотр">
+              {gameSource && previewFormat === "code" ? (
+                <GameSourcePreview
+                  content={preview}
+                  onDiagnostic={(diagnostic) =>
+                    setGameDiagnostic(bindGameDiagnostic(diagnostic, preview))
+                  }
+                />
+              ) : gamePreview && previewFormat === "code" ? (
+                <GamePreview content={preview} />
+              ) : activeSitePreview !== null ? (
+                <SitePreview
+                  content={activeSitePreview}
+                  {...(!revisionPreview && (draft.format === "html" || draft.format === "code")
+                    ? {
+                        visual: {
+                          disabled: working || loading || conflict !== null || siteFilePending,
+                          onEdit: (element, patch) => {
+                            try {
+                              const content = editVisualElement(
+                                draft.content,
+                                draft.format,
+                                siteSelectedFile?.kind === "page"
+                                  ? siteSelectedFile.path
+                                  : "index.html",
+                                element,
+                                patch
+                              );
+                              if (canvasBytes(content) > CANVAS_MAX_CONTENT_BYTES)
+                                throw Error("Лимит проекта");
+                              setDraft((old) => ({ ...old, content }));
+                              setError("");
+                            } catch (cause) {
+                              setError(
+                                "Визуальная правка отклонена: " +
+                                  (cause instanceof Error ? cause.message : "неизвестная ошибка")
+                              );
+                            }
+                          },
+                          onMove: (element, direction) => {
+                            try {
+                              const content = moveVisualElement(
+                                draft.content,
+                                draft.format,
+                                siteSelectedFile?.kind === "page"
+                                  ? siteSelectedFile.path
+                                  : "index.html",
+                                element,
+                                direction
+                              );
+                              setDraft((old) => ({ ...old, content }));
+                              setError("");
+                            } catch (cause) {
+                              setError(
+                                "Перемещение отклонено: " +
+                                  (cause instanceof Error ? cause.message : "неизвестная ошибка")
+                              );
+                            }
+                          }
+                        }
+                      }
+                    : {})}
+                />
+              ) : (
+                <CanvasPreview content={preview} format={previewFormat} />
+              )}
+            </div>
+            {sitePreview && previewFormat === "code" && siteDocumentPreview === null && (
+              <p role="status">
+                Не удалось показать сайт: адресный проект повреждён или имеет неподдерживаемый
+                формат. Исходный текст сохранён.
+              </p>
+            )}
+            {previewFormat === "html" && !sitePreview && (
+              <p className={styles.count}>
+                HTML показан только как текст: скрипты и внешние ресурсы не выполняются.
+              </p>
             )}
           </div>
-          <div className={styles.preview} aria-label="Безопасный предпросмотр">
-            {gameSource && previewFormat === "code" ? (
-              <GameSourcePreview
-                content={preview}
-                onDiagnostic={(diagnostic) =>
-                  setGameDiagnostic(bindGameDiagnostic(diagnostic, preview))
-                }
+          {sitePreview &&
+            !revisionPreview &&
+            activeSitePreview !== null &&
+            siteMode === "preview" && (
+              <SiteInteractivePreview
+                content={activeSitePreview}
+                pages={(() => {
+                  try {
+                    return draft.format === "code"
+                      ? siteProjectFiles(parseSiteProject(draft.content))
+                          .filter((file) => file.kind === "page")
+                          .map((file) => file.path)
+                      : ["index.html"];
+                  } catch {
+                    return ["index.html"];
+                  }
+                })()}
+                onNavigate={(path) => {
+                  setSiteFileSelection({ scope: siteFileScope, path });
+                }}
               />
-            ) : gamePreview && previewFormat === "code" ? (
-              <GamePreview content={preview} />
-            ) : siteDocumentPreview !== null ? (
-              <SitePreview content={siteDocumentPreview} />
-            ) : (
-              <CanvasPreview content={preview} format={previewFormat} />
             )}
-          </div>
-          {sitePreview && previewFormat === "code" && siteDocumentPreview === null && (
-            <p role="status">
-              Не удалось показать сайт: адресный проект повреждён или имеет неподдерживаемый формат.
-              Исходный текст сохранён.
-            </p>
+          {sitePreview &&
+            !revisionPreview &&
+            (draft.format === "html" || draft.format === "code") &&
+            siteMode !== "code" && (
+              <SiteQualityPanel content={draft.content} format={draft.format} />
+            )}
+          {sitePreview &&
+            !revisionPreview &&
+            activeSitePreview !== null &&
+            siteMode === "preview" && <SiteFormTester content={activeSitePreview} />}
+          {sitePreview && !revisionPreview && draft.format === "code" && siteMode !== "code" && (
+            <SiteReleasePanel
+              content={draft.content}
+              disabled={working || loading || siteFilePending || conflict !== null}
+            />
           )}
-          {previewFormat === "html" && !sitePreview && (
-            <p className={styles.count}>
-              HTML показан только как текст: скрипты и внешние ресурсы не выполняются.
-            </p>
+          {sitePreview && siteMode === "diff" && !loaded && (
+            <p>Сохраните первую версию сайта, чтобы сравнить изменения.</p>
           )}
           {loaded && (
-            <section className={styles.history}>
+            <section
+              className={styles.history}
+              hidden={sitePreview && (siteMode === "preview" || siteMode === "code")}
+            >
               <h3>История версий</h3>
               <div className={styles.comparisonControls}>
                 <label>

@@ -56,28 +56,32 @@ test("Deep Research v2 preserves plan, structured evidence and explicit continua
   await page.goto("/research-workspace?run_id=" + before.id);
   const report = page.getByRole("region", { name: "Структурированный отчёт" });
   await expect(report).toBeVisible();
-  await expect(report.getByRole("link", { name: "Реестр свидетельств", exact: true })).toHaveAttribute(
-    "href",
-    "#report-" + before.id + "-evidence"
-  );
+  await expect(
+    report.getByRole("link", { name: "Реестр свидетельств", exact: true })
+  ).toHaveAttribute("href", "#report-" + before.id + "-evidence");
   await expect(report.getByText("Сохранённых аналитических выводов нет.")).toBeVisible();
   await expect(page.getByRole("region", { name: "Продолжение исследования" })).toBeVisible();
 
   await page.getByRole("button", { name: "Уточнить вопрос", exact: true }).click();
   const form = page.locator("form").filter({ hasText: "Уточнение вопроса" });
-  await expect(form.getByRole("checkbox", { name: /Синтезировать ответ моделью/ })).not.toBeChecked();
+  await expect(
+    form.getByRole("checkbox", { name: /Синтезировать ответ моделью/ })
+  ).not.toBeChecked();
   const longDraft = revised + " " + "Уточнить подтверждение источниками. ".repeat(9);
   await form.getByRole("textbox", { name: "Вопрос", exact: true }).fill(longDraft);
   await page.reload();
   await expect(form.getByRole("textbox", { name: "Вопрос", exact: true })).toHaveValue(longDraft);
   await form.getByText("Расширенные настройки исследования", { exact: true }).click();
   await expect(form.getByRole("combobox", { name: "Максимум запросов" })).toHaveValue("1");
-  await expect(form.getByRole("combobox", { name: "Максимум прочитанных страниц" })).toHaveValue("4");
+  await expect(form.getByRole("combobox", { name: "Максимум прочитанных страниц" })).toHaveValue(
+    "4"
+  );
   await form.getByRole("textbox", { name: "Вопрос", exact: true }).fill(revised);
   await form.getByRole("checkbox", { name: /Утвердить собственный план поиска/ }).check();
   await form.getByRole("textbox", { name: /Запросы плана/ }).fill(revised);
   const queued = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === root && response.request().method() === "POST"
+    (response) =>
+      new URL(response.url()).pathname === root && response.request().method() === "POST"
   );
   await form.getByRole("button", { name: "Исследовать", exact: true }).click();
   const opened = await queued;
@@ -86,6 +90,10 @@ test("Deep Research v2 preserves plan, structured evidence and explicit continua
   expect(after.parent_run_id).toBe(before.id);
   expect(after.scope).toEqual(scope);
   expect(after.model_requested).toBeFalsy();
-  await expect(page.getByRole("region", { name: "Изменения относительно исходного исследования" })).toBeVisible();
-  expect(await (await request.get(root + "/" + before.id + "/export/md")).text()).toBe(originalMarkdown);
+  await expect(
+    page.getByRole("region", { name: "Изменения относительно исходного исследования" })
+  ).toBeVisible();
+  expect(await (await request.get(root + "/" + before.id + "/export/md")).text()).toBe(
+    originalMarkdown
+  );
 });
