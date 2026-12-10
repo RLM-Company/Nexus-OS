@@ -18,7 +18,7 @@ import type {
   ResearchSource,
   ResearchSourceReceipt
 } from "@cosmora/core";
-import {researchCoverage,COVERAGE_LABELS} from "@cosmora/contracts/research-evidence";
+import { researchCoverage, COVERAGE_LABELS } from "@cosmora/contracts/research-evidence";
 import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
 
 type Project = { id: string; title: string };
@@ -39,7 +39,7 @@ type Run = {
   project_id: string;
   question: string;
   search_mode?: ResearchSearchMode;
-  scope?:ResearchScope;
+  scope?: ResearchScope;
   search_queries?: string[];
   planned_queries?: string[];
   parent_run_id?: string;
@@ -194,16 +194,50 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
   const [question, setQuestion] = useState("");
   const [customPlan, setCustomPlan] = useState(false);
   const [planText, setPlanText] = useState("");
-  const [scopeEnabled,setScopeEnabled]=useState(false);
-  const [queryCap,setQueryCap]=useState("");const [sourceCap,setSourceCap]=useState("");const [language,setLanguage]=useState("");const [period,setPeriod]=useState<""|"day"|"month"|"year">("");const [allow,setAllow]=useState("");const [exclude,setExclude]=useState("");const [prefer,setPrefer]=useState("");
+  const [scopeEnabled, setScopeEnabled] = useState(false);
+  const [queryCap, setQueryCap] = useState("");
+  const [sourceCap, setSourceCap] = useState("");
+  const [language, setLanguage] = useState("");
+  const [period, setPeriod] = useState<"" | "day" | "month" | "year">("");
+  const [allow, setAllow] = useState("");
+  const [exclude, setExclude] = useState("");
+  const [prefer, setPrefer] = useState("");
   const [searchMode, setSearchMode] = useState<ResearchSearchMode>("search");
   const maxQuestionLength = searchMode === "search" ? 240 : 2000;
   const profile = availability?.profiles?.[searchMode];
-  const domains=(text:string)=>text.split(/[,\n]+/u).map(v=>v.trim().toLowerCase()).filter(Boolean);
-  const domainLists=[domains(allow),domains(exclude),domains(prefer)];
-  const effectiveQueries=scopeEnabled&&queryCap?Number(queryCap):profile?.maxQueries??1;
-  const effectiveSources=scopeEnabled&&sourceCap?Number(sourceCap):profile?.maxSources??availability?.limits.maxSources??4;
-  const scopeInvalid=scopeEnabled&&(!Number.isInteger(effectiveQueries)||effectiveQueries<1||effectiveQueries>(profile?.maxQueries??1)||!Number.isInteger(effectiveSources)||effectiveSources<1||effectiveSources>(profile?.maxSources??4)||domainLists.some(list=>list.length>8||list.some(d=>d.length>253||!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(d)||d.endsWith(".local")||d.endsWith(".localhost")||d.endsWith(".internal"))));
+  const domains = (text: string) =>
+    text
+      .split(/[,\n]+/u)
+      .map((v) => v.trim().toLowerCase())
+      .filter(Boolean);
+  const domainLists = [domains(allow), domains(exclude), domains(prefer)];
+  const effectiveQueries = scopeEnabled && queryCap ? Number(queryCap) : (profile?.maxQueries ?? 1);
+  const effectiveSources =
+    scopeEnabled && sourceCap
+      ? Number(sourceCap)
+      : (profile?.maxSources ?? availability?.limits.maxSources ?? 4);
+  const scopeInvalid =
+    scopeEnabled &&
+    (!Number.isInteger(effectiveQueries) ||
+      effectiveQueries < 1 ||
+      effectiveQueries > (profile?.maxQueries ?? 1) ||
+      !Number.isInteger(effectiveSources) ||
+      effectiveSources < 1 ||
+      effectiveSources > (profile?.maxSources ?? 4) ||
+      domainLists.some(
+        (list) =>
+          list.length > 8 ||
+          list.some(
+            (d) =>
+              d.length > 253 ||
+              !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(
+                d
+              ) ||
+              d.endsWith(".local") ||
+              d.endsWith(".localhost") ||
+              d.endsWith(".internal")
+          )
+      ));
   const plannedQueries = planText
     .split("\n")
     .map((line) => line.trim().replace(/\s+/gu, " "))
@@ -358,7 +392,8 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
       !destination ||
       question.trim().length < 8 ||
       question.trim().length > maxQuestionLength ||
-      planInvalid || scopeInvalid ||
+      planInvalid ||
+      scopeInvalid ||
       (searchMode !== "search" && !profile)
     )
       return;
@@ -368,7 +403,19 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
       question: question.trim(),
       synthesize,
       ...(searchMode === "search" ? {} : { search_mode: searchMode }),
-      ...(scopeEnabled?{scope:{...(queryCap?{max_queries:effectiveQueries}:{}),...(sourceCap?{max_sources:effectiveSources}:{}),...(language?{language}:{}),...(period?{time_range:period}:{}),...(allow.trim()?{allow_domains:domains(allow)}:{}),...(exclude.trim()?{exclude_domains:domains(exclude)}:{}),...(prefer.trim()?{prefer_domains:domains(prefer)}:{})}}:{}),
+      ...(scopeEnabled
+        ? {
+            scope: {
+              ...(queryCap ? { max_queries: effectiveQueries } : {}),
+              ...(sourceCap ? { max_sources: effectiveSources } : {}),
+              ...(language ? { language } : {}),
+              ...(period ? { time_range: period } : {}),
+              ...(allow.trim() ? { allow_domains: domains(allow) } : {}),
+              ...(exclude.trim() ? { exclude_domains: domains(exclude) } : {}),
+              ...(prefer.trim() ? { prefer_domains: domains(prefer) } : {})
+            }
+          }
+        : {}),
       ...(customPlan && searchMode !== "search" ? { planned_queries: plannedQueries } : {}),
       ...(refinement
         ? {
@@ -516,8 +563,11 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 value={searchMode}
                 onChange={(event) => {
                   const value = event.target.value;
-                  if (value === "search" || value === "deep_search" || value === "deep_research")
-                    {setSearchMode(value);setQueryCap("");setSourceCap("");}
+                  if (value === "search" || value === "deep_search" || value === "deep_research") {
+                    setSearchMode(value);
+                    setQueryCap("");
+                    setSourceCap("");
+                  }
                 }}
                 disabled={busy}
               >
@@ -613,19 +663,102 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 )}
               </div>
             )}
-            <details><summary>Расширенные настройки исследования</summary>
-              <label><input type="checkbox" checked={scopeEnabled} disabled={busy} onChange={event=>setScopeEnabled(event.target.checked)}/>Настроить ограничения поиска</label>
-              {scopeEnabled&&<fieldset disabled={busy}><legend>Границы исследования</legend>
-                <label>Максимум запросов<select value={queryCap} onChange={e=>setQueryCap(e.target.value)}><option value="">По профилю</option>{Array.from({length:profile?.maxQueries??1},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}</select></label>
-                <label>Максимум прочитанных страниц<select value={sourceCap} onChange={e=>setSourceCap(e.target.value)}><option value="">По профилю</option>{Array.from({length:profile?.maxSources??4},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}</select></label>
-                <label>Язык выдачи<select value={language} onChange={e=>setLanguage(e.target.value)}><option value="">Любой</option><option value="ru">Русский</option><option value="en">Английский</option><option value="de">Немецкий</option><option value="fr">Французский</option><option value="zh">Китайский</option><option value="es">Испанский</option></select></label>
-                <label>Период выдачи<select value={period} onChange={e=>{const v=e.target.value;if(v===""||v==="day"||v==="month"||v==="year")setPeriod(v);}}><option value="">Любой</option><option value="day">Сутки</option><option value="month">Месяц</option><option value="year">Год</option></select></label>
-                <label>Разрешённые домены<textarea value={allow} maxLength={2032} onChange={e=>setAllow(e.target.value)} placeholder="example.org, example.com"/></label>
-                <label>Исключённые домены<textarea value={exclude} maxLength={2032} onChange={e=>setExclude(e.target.value)}/></label>
-                <label>Приоритетные домены<textarea value={prefer} maxLength={2032} onChange={e=>setPrefer(e.target.value)}/></label>
-                <small>До 8 доменов на список, без URL. Поддомены включаются, исключения имеют приоритет. Язык и период — фильтры выдачи, не проверка фактического языка или даты публикации. При фильтре языка/периода старые выдержки не переиспользуются.</small>
-                {scopeInvalid&&<p role="alert">Проверьте лимиты и домены.</p>}
-              </fieldset>}
+            <details>
+              <summary>Расширенные настройки исследования</summary>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={scopeEnabled}
+                  disabled={busy}
+                  onChange={(event) => setScopeEnabled(event.target.checked)}
+                />
+                Настроить ограничения поиска
+              </label>
+              {scopeEnabled && (
+                <fieldset disabled={busy}>
+                  <legend>Границы исследования</legend>
+                  <label>
+                    Максимум запросов
+                    <select value={queryCap} onChange={(e) => setQueryCap(e.target.value)}>
+                      <option value="">По профилю</option>
+                      {Array.from({ length: profile?.maxQueries ?? 1 }, (_, i) => (
+                        <option key={i} value={i + 1}>
+                          {i + 1}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Максимум прочитанных страниц
+                    <select value={sourceCap} onChange={(e) => setSourceCap(e.target.value)}>
+                      <option value="">По профилю</option>
+                      {Array.from({ length: profile?.maxSources ?? 4 }, (_, i) => (
+                        <option key={i} value={i + 1}>
+                          {i + 1}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Язык выдачи
+                    <select value={language} onChange={(e) => setLanguage(e.target.value)}>
+                      <option value="">Любой</option>
+                      <option value="ru">Русский</option>
+                      <option value="en">Английский</option>
+                      <option value="de">Немецкий</option>
+                      <option value="fr">Французский</option>
+                      <option value="zh">Китайский</option>
+                      <option value="es">Испанский</option>
+                    </select>
+                  </label>
+                  <label>
+                    Период выдачи
+                    <select
+                      value={period}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (v === "" || v === "day" || v === "month" || v === "year") setPeriod(v);
+                      }}
+                    >
+                      <option value="">Любой</option>
+                      <option value="day">Сутки</option>
+                      <option value="month">Месяц</option>
+                      <option value="year">Год</option>
+                    </select>
+                  </label>
+                  <label>
+                    Разрешённые домены
+                    <textarea
+                      value={allow}
+                      maxLength={2032}
+                      onChange={(e) => setAllow(e.target.value)}
+                      placeholder="example.org, example.com"
+                    />
+                  </label>
+                  <label>
+                    Исключённые домены
+                    <textarea
+                      value={exclude}
+                      maxLength={2032}
+                      onChange={(e) => setExclude(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Приоритетные домены
+                    <textarea
+                      value={prefer}
+                      maxLength={2032}
+                      onChange={(e) => setPrefer(e.target.value)}
+                    />
+                  </label>
+                  <small>
+                    До 8 доменов на список, без URL. Поддомены включаются, исключения имеют
+                    приоритет. Язык и период — фильтры выдачи, не проверка фактического языка или
+                    даты публикации. При фильтре языка/периода старые выдержки не переиспользуются.
+                  </small>
+                  {scopeInvalid && <p role="alert">Проверьте лимиты и домены.</p>}
+                </fieldset>
+              )}
             </details>
             {question.trim().length >= 8 && (
               <details>
@@ -661,7 +794,8 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 !(refinement?.project_id ?? projectId) ||
                 question.trim().length < 8 ||
                 question.trim().length > maxQuestionLength ||
-                planInvalid || scopeInvalid ||
+                planInvalid ||
+                scopeInvalid ||
                 (searchMode !== "search" && !profile) ||
                 question.trim() === refinement?.question
               }
@@ -732,7 +866,22 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               <p className={styles.label}>ИССЛЕДОВАНИЕ · {statuses[current.status]}</p>
               <h2>{current.question}</h2>
               <p>{searchModeLabels[current.search_mode ?? "search"]}</p>
-              {current.scope&&<details><summary>Настройки выполненного исследования</summary><p>Запросы: {current.scope.max_queries??"по профилю"}; страницы: {current.scope.max_sources??"по профилю"}; язык выдачи: {current.scope.language??"любой"}; период выдачи: {current.scope.time_range??"любой"}.</p><p>Разрешены: {current.scope.allow_domains?.join(", ")||"все"}; исключены: {current.scope.exclude_domains?.join(", ")||"нет"}; приоритет: {current.scope.prefer_domains?.join(", ")||"нет"}.</p></details>}
+              {current.scope && (
+                <details>
+                  <summary>Настройки выполненного исследования</summary>
+                  <p>
+                    Запросы: {current.scope.max_queries ?? "по профилю"}; страницы:{" "}
+                    {current.scope.max_sources ?? "по профилю"}; язык выдачи:{" "}
+                    {current.scope.language ?? "любой"}; период выдачи:{" "}
+                    {current.scope.time_range ?? "любой"}.
+                  </p>
+                  <p>
+                    Разрешены: {current.scope.allow_domains?.join(", ") || "все"}; исключены:{" "}
+                    {current.scope.exclude_domains?.join(", ") || "нет"}; приоритет:{" "}
+                    {current.scope.prefer_domains?.join(", ") || "нет"}.
+                  </p>
+                </details>
+              )}
               {current.planned_queries?.length ? (
                 <details open>
                   <summary>Утверждённый план поиска</summary>
@@ -804,7 +953,43 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 {current.candidates.length - current.next_index}
               </p>
               <VisualResponse raw={JSON.stringify(researchVisualSummary(current))} />
-              {current.search_mode&&current.search_mode!=="search"&&<section aria-label="Лексический охват исследования"><h3>Охват аспектов</h3><p className={styles.muted}>Локальная проверка терминов в сохранённых выдержках. Совпадения не доказывают истинность утверждений; отсутствие совпадений не означает отсутствие сведений.</p><div style={{overflowX:"auto"}}><table><thead><tr><th>Аспект</th><th>Охват</th><th>Выдержки</th></tr></thead><tbody>{researchCoverage(current).map((row,i)=><tr key={i}><th scope="row">{row.label}</th><td>{COVERAGE_LABELS[row.state]} ({row.matched}/{row.total})</td><td>{row.references.length?row.references.map(ref=>ref.sourceId+":"+ref.excerptId).join(", "):"—"}</td></tr>)}</tbody></table></div></section>}
+              {current.search_mode && current.search_mode !== "search" && (
+                <section aria-label="Лексический охват исследования">
+                  <h3>Охват аспектов</h3>
+                  <p className={styles.muted}>
+                    Локальная проверка терминов в сохранённых выдержках. Совпадения не доказывают
+                    истинность утверждений; отсутствие совпадений не означает отсутствие сведений.
+                  </p>
+                  <div style={{ overflowX: "auto" }}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Аспект</th>
+                          <th>Охват</th>
+                          <th>Выдержки</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {researchCoverage(current).map((row, i) => (
+                          <tr key={i}>
+                            <th scope="row">{row.label}</th>
+                            <td>
+                              {COVERAGE_LABELS[row.state]} ({row.matched}/{row.total})
+                            </td>
+                            <td>
+                              {row.references.length
+                                ? row.references
+                                    .map((ref) => ref.sourceId + ":" + ref.excerptId)
+                                    .join(", ")
+                                : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
               {current.answer?.visuals?.map((chart, index) => (
                 <section key={index} aria-label={chart.title}>
                   <VisualResponse

@@ -1,5 +1,5 @@
 /** Bounded source-grounded research, with optional accounted model synthesis. */
-import {researchCoverage,COVERAGE_LABELS} from "@cosmora/contracts/research-evidence";
+import { researchCoverage, COVERAGE_LABELS } from "@cosmora/contracts/research-evidence";
 import { createHash } from "node:crypto";
 import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
 import { parseResearchVisuals, type ResearchVisual } from "./visual-evidence.js";
@@ -50,7 +50,6 @@ export function researchProfile(mode?: ResearchSearchMode) {
   return RESEARCH_PROFILES[mode ?? "search"];
 }
 
-
 export interface ResearchScope {
   max_queries?: number;
   max_sources?: number;
@@ -60,54 +59,124 @@ export interface ResearchScope {
   exclude_domains?: string[];
   prefer_domains?: string[];
 }
-export function normalizeResearchScope(raw:unknown,mode?:ResearchSearchMode):ResearchScope|undefined {
-  if(raw===undefined)return undefined;
-  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("RESEARCH_SCOPE_INVALID");
-  const v=raw as Record<string,unknown>,base=researchProfile(mode),out:ResearchScope={};
-  if(Object.keys(v).some(k=>!["max_queries","max_sources","language","time_range","allow_domains","exclude_domains","prefer_domains"].includes(k)))throw Error("RESEARCH_SCOPE_INVALID");
-  const number=(n:unknown,max:number):number=>{if(typeof n!=="number"||!Number.isSafeInteger(n)||n<1||n>max)throw Error("RESEARCH_SCOPE_INVALID");return n;};
-  if(v.max_queries!==undefined)out.max_queries=number(v.max_queries,base.maxQueries);
-  if(v.max_sources!==undefined)out.max_sources=number(v.max_sources,base.maxSources);
-  if(v.language!==undefined){if(typeof v.language!=="string"||!/^[a-z]{2}(?:-[A-Z]{2})?$/u.test(v.language))throw Error("RESEARCH_SCOPE_INVALID");out.language=v.language;}
-  if(v.time_range!==undefined){if(v.time_range!=="day"&&v.time_range!=="month"&&v.time_range!=="year")throw Error("RESEARCH_SCOPE_INVALID");out.time_range=v.time_range;}
-  for(const key of ["allow_domains","exclude_domains","prefer_domains"] as const){
-    const value=v[key];if(value===undefined)continue;
-    if(!Array.isArray(value)||value.length>8)throw Error("RESEARCH_SCOPE_INVALID");
-    const domains:string[]=[];
-    for(const entry of value as unknown[]){
-      if(typeof entry!=="string"||entry.length>253)throw Error("RESEARCH_SCOPE_INVALID");
-      const domain=entry.trim().toLowerCase();
-      if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(domain)||domain.endsWith(".local")||domain.endsWith(".localhost")||domain.endsWith(".internal"))throw Error("RESEARCH_SCOPE_INVALID");
-      if(!domains.includes(domain))domains.push(domain);
-    }
-    if(domains.length)out[key]=domains.sort();
+export function normalizeResearchScope(
+  raw: unknown,
+  mode?: ResearchSearchMode
+): ResearchScope | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw Error("RESEARCH_SCOPE_INVALID");
+  const v = raw as Record<string, unknown>,
+    base = researchProfile(mode),
+    out: ResearchScope = {};
+  if (
+    Object.keys(v).some(
+      (k) =>
+        ![
+          "max_queries",
+          "max_sources",
+          "language",
+          "time_range",
+          "allow_domains",
+          "exclude_domains",
+          "prefer_domains"
+        ].includes(k)
+    )
+  )
+    throw Error("RESEARCH_SCOPE_INVALID");
+  const number = (n: unknown, max: number): number => {
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 1 || n > max)
+      throw Error("RESEARCH_SCOPE_INVALID");
+    return n;
+  };
+  if (v.max_queries !== undefined) out.max_queries = number(v.max_queries, base.maxQueries);
+  if (v.max_sources !== undefined) out.max_sources = number(v.max_sources, base.maxSources);
+  if (v.language !== undefined) {
+    if (typeof v.language !== "string" || !/^[a-z]{2}(?:-[A-Z]{2})?$/u.test(v.language))
+      throw Error("RESEARCH_SCOPE_INVALID");
+    out.language = v.language;
   }
-  return Object.keys(out).length?out:undefined;
+  if (v.time_range !== undefined) {
+    if (v.time_range !== "day" && v.time_range !== "month" && v.time_range !== "year")
+      throw Error("RESEARCH_SCOPE_INVALID");
+    out.time_range = v.time_range;
+  }
+  for (const key of ["allow_domains", "exclude_domains", "prefer_domains"] as const) {
+    const value = v[key];
+    if (value === undefined) continue;
+    if (!Array.isArray(value) || value.length > 8) throw Error("RESEARCH_SCOPE_INVALID");
+    const domains: string[] = [];
+    for (const entry of value as unknown[]) {
+      if (typeof entry !== "string" || entry.length > 253) throw Error("RESEARCH_SCOPE_INVALID");
+      const domain = entry.trim().toLowerCase();
+      if (
+        !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(
+          domain
+        ) ||
+        domain.endsWith(".local") ||
+        domain.endsWith(".localhost") ||
+        domain.endsWith(".internal")
+      )
+        throw Error("RESEARCH_SCOPE_INVALID");
+      if (!domains.includes(domain)) domains.push(domain);
+    }
+    if (domains.length) out[key] = domains.sort();
+  }
+  return Object.keys(out).length ? out : undefined;
 }
-export function researchRunProfile(run:Pick<ResearchRun,"search_mode"|"scope">){
-  const base=researchProfile(run.search_mode);
-  return {...base,maxQueries:Math.min(base.maxQueries,run.scope?.max_queries??base.maxQueries),maxSources:Math.min(base.maxSources,run.scope?.max_sources??base.maxSources)};
+export function researchRunProfile(run: Pick<ResearchRun, "search_mode" | "scope">) {
+  const base = researchProfile(run.search_mode);
+  return {
+    ...base,
+    maxQueries: Math.min(base.maxQueries, run.scope?.max_queries ?? base.maxQueries),
+    maxSources: Math.min(base.maxSources, run.scope?.max_sources ?? base.maxSources)
+  };
 }
-const matchesResearchDomain=(host:string,domain:string)=>host===domain||host.endsWith("."+domain);
-export function researchDomainAllowed(url:string,scope?:ResearchScope):boolean{
-  try{const canonical=canonicalResearchUrl(url);if(!canonical)return false;const host=new URL(canonical).hostname.replace(/\.$/u,"");
-    return !scope?.exclude_domains?.some(d=>matchesResearchDomain(host,d))&&(!scope?.allow_domains?.length||scope.allow_domains.some(d=>matchesResearchDomain(host,d)));
-  }catch{return false;}
+const matchesResearchDomain = (host: string, domain: string) =>
+  host === domain || host.endsWith("." + domain);
+export function researchDomainAllowed(url: string, scope?: ResearchScope): boolean {
+  try {
+    const canonical = canonicalResearchUrl(url);
+    if (!canonical) return false;
+    const host = new URL(canonical).hostname.replace(/\.$/u, "");
+    return (
+      !scope?.exclude_domains?.some((d) => matchesResearchDomain(host, d)) &&
+      (!scope?.allow_domains?.length ||
+        scope.allow_domains.some((d) => matchesResearchDomain(host, d)))
+    );
+  } catch {
+    return false;
+  }
 }
-export function prioritizeResearchDomains<T extends {url:string}>(items:readonly T[],scope?:ResearchScope):T[]{
-  const accepted=items.filter(item=>researchDomainAllowed(item.url,scope));
-  const preferred=(item:T)=>Number(scope?.prefer_domains?.some(d=>matchesResearchDomain(new URL(item.url).hostname.replace(/\.$/u,""),d))??false);
-  return accepted.sort((a,b)=>preferred(b)-preferred(a));
+export function prioritizeResearchDomains<T extends { url: string }>(
+  items: readonly T[],
+  scope?: ResearchScope
+): T[] {
+  const accepted = items.filter((item) => researchDomainAllowed(item.url, scope));
+  const preferred = (item: T) =>
+    Number(
+      scope?.prefer_domains?.some((d) =>
+        matchesResearchDomain(new URL(item.url).hostname.replace(/\.$/u, ""), d)
+      ) ?? false
+    );
+  return accepted.sort((a, b) => preferred(b) - preferred(a));
 }
-export function researchScopeSummary(scope:ResearchScope):string[]{
+export function researchScopeSummary(scope: ResearchScope): string[] {
   return [
-    ...(scope.max_queries!==undefined?["Запросов: до "+scope.max_queries]:[]),
-    ...(scope.max_sources!==undefined?["Прочитанных страниц: до "+scope.max_sources]:[]),
-    ...(scope.language?["Язык поисковой выдачи: "+scope.language]:[]),
-    ...(scope.time_range?["Период выдачи (фильтр поисковика, дата публикации не подтверждена): "+scope.time_range]:[]),
-    ...(scope.allow_domains?.length?["Разрешённые домены: "+scope.allow_domains.join(", ")]:[]),
-    ...(scope.exclude_domains?.length?["Исключённые домены: "+scope.exclude_domains.join(", ")]:[]),
-    ...(scope.prefer_domains?.length?["Приоритетные домены: "+scope.prefer_domains.join(", ")]:[])
+    ...(scope.max_queries !== undefined ? ["Запросов: до " + scope.max_queries] : []),
+    ...(scope.max_sources !== undefined ? ["Прочитанных страниц: до " + scope.max_sources] : []),
+    ...(scope.language ? ["Язык поисковой выдачи: " + scope.language] : []),
+    ...(scope.time_range
+      ? ["Период выдачи (фильтр поисковика, дата публикации не подтверждена): " + scope.time_range]
+      : []),
+    ...(scope.allow_domains?.length
+      ? ["Разрешённые домены: " + scope.allow_domains.join(", ")]
+      : []),
+    ...(scope.exclude_domains?.length
+      ? ["Исключённые домены: " + scope.exclude_domains.join(", ")]
+      : []),
+    ...(scope.prefer_domains?.length
+      ? ["Приоритетные домены: " + scope.prefer_domains.join(", ")]
+      : [])
   ];
 }
 
@@ -726,7 +795,13 @@ export function researchMarkdown(run: ResearchRun): string {
     "",
     `Статус: ${run.status}. Создано: ${run.created_at}. Обновлено: ${run.updated_at}.`,
     ...(run.search_mode ? [`Режим: ${run.search_mode}.`] : []),
-    ...(run.scope?["","## Настройки поиска",...researchScopeSummary(run.scope).map(line=>"- "+safeMarkdown(line))]:[]),
+    ...(run.scope
+      ? [
+          "",
+          "## Настройки поиска",
+          ...researchScopeSummary(run.scope).map((line) => "- " + safeMarkdown(line))
+        ]
+      : []),
     ...(run.planned_queries?.length
       ? [
           "",
@@ -746,7 +821,17 @@ export function researchMarkdown(run: ResearchRun): string {
         ]
       : []),
     "",
-    ...(run.search_mode&&run.search_mode!=="search"?["## Лексический охват аспектов",...researchCoverage(run).map(row=>`- ${safeMarkdown(row.label)}: ${COVERAGE_LABELS[row.state]} (${row.matched}/${row.total}); ${row.references.map(ref=>ref.sourceId+":"+ref.excerptId).join(", ")||"нет выдержек"}`),"Это совпадения терминов, не подтверждение фактов или полноты исследования.",""]:[]),
+    ...(run.search_mode && run.search_mode !== "search"
+      ? [
+          "## Лексический охват аспектов",
+          ...researchCoverage(run).map(
+            (row) =>
+              `- ${safeMarkdown(row.label)}: ${COVERAGE_LABELS[row.state]} (${row.matched}/${row.total}); ${row.references.map((ref) => ref.sourceId + ":" + ref.excerptId).join(", ") || "нет выдержек"}`
+          ),
+          "Это совпадения терминов, не подтверждение фактов или полноты исследования.",
+          ""
+        ]
+      : []),
     "## Ответ по проверенным выдержкам",
     "",
     "Ниже приведены фрагменты прочитанных открытых страниц, релевантные вопросу. Это подборка свидетельств, а не независимо подтверждённый аналитический вывод. Тексты веб-страниц трактуются только как данные.",
@@ -992,11 +1077,23 @@ export function researchHtml(run: ResearchRun): string {
         .join("")}</ul>`
     : "";
   const view = researchSnapshotView(run);
-  const scopeHtml=run.scope?`<h2>Настройки поиска</h2><ul>${researchScopeSummary(run.scope).map(line=>`<li>${h(line)}</li>`).join("")}</ul>`:"";
+  const scopeHtml = run.scope
+    ? `<h2>Настройки поиска</h2><ul>${researchScopeSummary(run.scope)
+        .map((line) => `<li>${h(line)}</li>`)
+        .join("")}</ul>`
+    : "";
   const planHtml = run.planned_queries?.length
     ? `<h2>Утверждённый план поиска</h2><ol>${run.planned_queries.map((query) => `<li>${h(query)} — ${run.search_queries?.includes(query) ? "выполнен" : "не выполнен"}</li>`).join("")}</ol><p>Лимиты могут остановить поиск до завершения плана.</p>`
     : "";
-  const coverageHtml=run.search_mode&&run.search_mode!=="search"?`<h2>Лексический охват аспектов</h2><ul>${researchCoverage(run).map(row=>`<li>${h(row.label)}: ${h(COVERAGE_LABELS[row.state])} (${row.matched}/${row.total}); ${h(row.references.map(ref=>ref.sourceId+":"+ref.excerptId).join(", ")||"нет выдержек")}</li>`).join("")}</ul><p>Совпадение терминов не подтверждает факты или полноту исследования.</p>`:"";
+  const coverageHtml =
+    run.search_mode && run.search_mode !== "search"
+      ? `<h2>Лексический охват аспектов</h2><ul>${researchCoverage(run)
+          .map(
+            (row) =>
+              `<li>${h(row.label)}: ${h(COVERAGE_LABELS[row.state])} (${row.matched}/${row.total}); ${h(row.references.map((ref) => ref.sourceId + ":" + ref.excerptId).join(", ") || "нет выдержек")}</li>`
+          )
+          .join("")}</ul><p>Совпадение терминов не подтверждает факты или полноту исследования.</p>`
+      : "";
   const queryHtml = run.search_queries?.length
     ? `<h2>Выполненные запросы</h2><ol>${run.search_queries.map((query) => `<li>${h(query)}</li>`).join("")}</ol>`
     : "";
