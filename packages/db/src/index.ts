@@ -251,3 +251,4 @@ export {
   upgradeAccountTaskDecomposition
 } from "./account-profile-upgrade.js";
 export * from "./documents-v2-store.js";
+export * from "./document-source-store.js";
