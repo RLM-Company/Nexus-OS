@@ -19,7 +19,7 @@ export type JobDetail = JobSummary & {
 };
 export type GenerationStatus = { available: boolean; jobs: JobSummary[] };
 export type GenerationSubmission = {
-  kind: "plan" | "section";
+  kind: "plan" | "section" | "selection";
   body: {
     id: string;
     revision: number;
