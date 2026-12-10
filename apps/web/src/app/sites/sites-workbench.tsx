@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { CreateManagerWork, ManagerWork } from "@cosmora/contracts";
+import { generatedSiteProject, validSitePageSlugs } from "@cosmora/contracts/site-project";
 import type { GameGenre } from "@cosmora/contracts/game-package";
 import { sellingSiteGoal } from "../games/game-site-link";
 import { gameFixGoal, type GameDiagnosticState } from "../games/game-diagnostic-fix";
@@ -167,6 +168,12 @@ function SiteProject({
     : labels;
   const [genre, setGenre] = useState<GameGenre>("arcade");
   const [brief, setBrief] = useState("");
+  const [multiPage, setMultiPage] = useState(false);
+  const [pageList, setPageList] = useState("about\ncontact");
+  const [siteAudience, setSiteAudience] = useState("");
+  const [siteStyle, setSiteStyle] = useState("");
+  const slugs = pageList.split(/[,\n]/u).map((value) => value.trim()).filter(Boolean);
+  const multiValid = !multiPage || validSitePageSlugs(slugs);
   const [works, setWorks] = useState<ManagerWork[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -237,17 +244,17 @@ function SiteProject({
   };
   const create = () =>
     action(async (signal) => {
-      if (!canGenerate || !loaded || gate !== "clear" || running) return;
+      if (!canGenerate || !loaded || gate !== "clear" || running || (!game && !multiValid)) return;
       if (!pending.current)
         pending.current = {
           client_request_id: crypto.randomUUID(),
-          goal: brief.trim(),
+          goal: game || !multiPage ? brief.trim() : [brief.trim(), siteAudience.trim() && "Аудитория: " + siteAudience.trim(), siteStyle.trim() && "Стиль: " + siteStyle.trim()].filter(Boolean).join("\n").slice(0, 8000).toWellFormed(),
           worker_role: "analyst",
           output_contract: sourceProject
             ? { kind: "game_project" }
             : game
               ? { kind: "game", genre }
-              : { kind: "website" },
+              : multiPage ? { kind: "website", page_slugs: slugs } : { kind: "website" },
           require_critic: false
         };
       try {
@@ -406,12 +413,42 @@ function SiteProject({
             }
           />
         </label>
+        {!game && (
+          <fieldset className={styles.generationSettings}>
+            <legend>Структура сайта</legend>
+            <label>
+              <select aria-label="Тип сайта" value={multiPage ? "multi" : "single"} disabled={busy || uncertain}
+                onChange={(event) => setMultiPage(event.target.value === "multi")}>
+                <option value="single">Одна HTML-страница</option>
+                <option value="multi">Несколько страниц + общий CSS</option>
+              </select>
+            </label>
+            {multiPage && (
+              <>
+                <label>Дополнительные страницы (адреса)
+                  <textarea rows={3} value={pageList} maxLength={210} disabled={busy || uncertain}
+                    onChange={(event) => setPageList(event.target.value)} />
+                </label>
+                <small className={styles.caption}>index.html добавляется автоматически. До пяти дополнительных адресов латиницей, по одному на строку.</small>
+                {!multiValid && <p role="alert">Укажите от 1 до 5 уникальных адресов без index.</p>}
+                <label>Целевая аудитория
+                  <input value={siteAudience} maxLength={400} disabled={busy || uncertain}
+                    onChange={(event) => setSiteAudience(event.target.value)} />
+                </label>
+                <label>Визуальный стиль
+                  <input value={siteStyle} maxLength={400} disabled={busy || uncertain}
+                    onChange={(event) => setSiteStyle(event.target.value)} />
+                </label>
+              </>
+            )}
+          </fieldset>
+        )}
         <div className={styles.row}>
           <button
             type="submit"
             className={styles.primary}
             disabled={
-              !brief.trim() || !loaded || !canGenerate || busy || running || gate !== "clear"
+              !brief.trim() || !loaded || !canGenerate || busy || running || gate !== "clear" || (!game && !multiValid)
             }
           >
             {uncertain
@@ -505,7 +542,7 @@ function SiteProject({
                 {selected.status === "completed" &&
                   !!selected.draft &&
                   (sourceProject ||
-                    selected.draft.files[0]?.name === (game ? "game.json" : "index.html")) && (
+                    selected.draft.files.some((file) => file.name === (game ? "game.json" : "index.html"))) && (
                     <button
                       type="button"
                       disabled={busy}
@@ -522,17 +559,27 @@ function SiteProject({
                         )
                           return;
                         onEditorDirtyChange(false);
+                        const bundle = selected.request.output_contract?.kind === "website" ? selected.request.output_contract.page_slugs : undefined;
+                        let projectContent: string | undefined;
+                        if (bundle) {
+                          try {
+                            projectContent = generatedSiteProject(selected.draft!.files, bundle, selected.plan?.summary ?? "Сайт");
+                          } catch {
+                            setError("Не удалось открыть многостраничный результат: набор файлов не прошёл проверку.");
+                            return;
+                          }
+                        }
                         setSeed({
                           storageId,
                           title: selected.plan?.summary.slice(0, 60) || (game ? "Игра" : "Сайт"),
-                          format: game ? "code" : "html",
-                          content: sourceProject
+                          format: game || bundle ? "code" : "html",
+                          content: projectContent ?? (sourceProject
                             ? JSON.stringify(
                                 { format: "kosmora.game-project.v1", files: selected.draft!.files },
                                 null,
                                 2
                               )
-                            : selected.draft!.files[0]!.content
+                            : selected.draft!.files.find((file) => file.name === (game ? "game.json" : "index.html"))!.content)
                         });
                       }}
                     >
