@@ -9,7 +9,7 @@ import {
   type DocumentPageStore
 } from "@cosmora/db";
 import { registerDocumentTemplateRoutes } from "./documents-v2-template-routes.js";
-import type { DocumentTemplateStore, DocumentsV2Store } from "@cosmora/db";
+import type { DocumentTemplateStore, DocumentsV2Store, DocumentLayoutStore } from "@cosmora/db";
 import type { DocumentsV2Worker } from "./documents-v2-worker.js";
 import { readDocumentExtractionPage } from "./documents-v2-extraction.js";
 
@@ -19,6 +19,7 @@ export type DocumentsV2RouteDependencies = {
   worker?: DocumentsV2Worker;
   templates?: DocumentTemplateStore;
   documents?: DocumentsV2Store;
+  layouts?: DocumentLayoutStore;
 };
 const chunkMime = "application/vnd.kosmora.document-chunk";
 const publicFileLimit = 20_000_000;
@@ -35,7 +36,7 @@ const base = "/api/v1/projects/:projectId/documents-v2/sources";
 
 export function registerDocumentsV2Routes(
   app: FastifyInstance,
-  { sources, pages, worker, templates, documents }: DocumentsV2RouteDependencies,
+  { sources, pages, worker, templates, documents, layouts }: DocumentsV2RouteDependencies,
   identityFor: (request: FastifyRequest) => IdentityContext
 ): void {
   if (templates && documents) registerDocumentTemplateRoutes(app, templates, documents, identityFor);
@@ -246,6 +247,19 @@ export function registerDocumentsV2Routes(
       if (!worker) return reply.code(503).send({ error: { code: "ISOLATED_READER_UNAVAILABLE" } });
       try {
         return worker.cancel(scope(request), request.params.sourceId);
+      } catch (error) {
+        return errors(reply, error);
+      }
+    }
+  );
+  app.get<{ Params: Source }>(
+    base + "/:sourceId/layout",
+    { schema: { params: sourceParams } },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      if (!layouts) return reply.code(503).send({ error: { code: "LAYOUT_UNAVAILABLE" } });
+      try {
+        return { result: layouts.get(scope(request), request.params.sourceId) };
       } catch (error) {
         return errors(reply, error);
       }

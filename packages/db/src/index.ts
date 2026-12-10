@@ -255,3 +255,4 @@ export * from "./document-source-store.js";
 export * from "./document-page-store.js";
 export * from "./document-job-store.js";
 export * from "./document-template-store.js";
+export * from "./document-layout-store.js";

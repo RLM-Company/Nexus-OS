@@ -125,6 +125,7 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
         documents_v2_checkpoints: owned(this.sql, "documents_v2_checkpoints", owner),
         documents_v2_sources: owned(this.sql, "documents_v2_sources", owner),
         documents_v2_templates: owned(this.sql, "documents_v2_templates", owner),
+        documents_v2_layout_samples: recordSet(this.sql, "SELECT l.* FROM documents_v2_layout_samples l JOIN documents_v2_sources s ON s.id=l.source_id WHERE s.owner_id=?", owner),
         documents_v2_source_chunks: sourceChunks,
         documents_v2_extractions: recordSet(
           this.sql,
@@ -193,9 +194,10 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
       (SELECT count(*) FROM documents_v2_source_chunks c JOIN documents_v2_sources s ON s.id=c.source_id WHERE s.owner_id=?) +
       (SELECT count(*) FROM documents_v2_extractions e JOIN documents_v2_sources s ON s.id=e.source_id WHERE s.owner_id=?) +
       (SELECT count(*) FROM documents_v2_pages p JOIN documents_v2_sources s ON s.id=p.source_id WHERE s.owner_id=?) +
-      (SELECT count(*) FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=?) n`
+      (SELECT count(*) FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=?) +
+      (SELECT count(*) FROM documents_v2_layout_samples l JOIN documents_v2_sources s ON s.id=l.source_id WHERE s.owner_id=?) n`
         )
-        .get(owner, owner, owner, owner)?.n
+        .get(owner, owner, owner, owner, owner)?.n
     );
     const sources = purge(this.sql, "documents_v2_sources", owner);
     return {
