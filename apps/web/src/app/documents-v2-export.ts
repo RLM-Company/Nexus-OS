@@ -13,9 +13,13 @@ const declaration='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const xml=(value:string)=>declaration+value;
 function esc(value:string):string {
   // OOXML requires XML 1.0 characters. Refuse rather than silently remove document text.
-  if(!value.isWellFormed()||/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/u.test(value))
-    throw Error("EXPORT_INVALID_XML_TEXT");
-  return value.replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&apos;"})[char]!);
+  if(!value.isWellFormed())throw Error("EXPORT_INVALID_XML_TEXT");
+  for(const char of value){
+    const cp=char.codePointAt(0)!;
+    if((cp<32&&cp!==9&&cp!==10&&cp!==13)||cp===0xfffe||cp===0xffff)throw Error("EXPORT_INVALID_XML_TEXT");
+  }
+  const entities:Record<string,string>={"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&apos;"};
+  return value.replace(/[&<>"']/g,char=>entities[char]!);
 }
 const twips=(mm:number)=>Math.round(mm*1440/25.4);
 const emu=(mm:number)=>Math.round(mm*36000);
