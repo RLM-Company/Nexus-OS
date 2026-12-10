@@ -50,6 +50,10 @@ jobs:
       - name: Verify standalone Sites prototype
         run: pnpm --filter @cosmora/web exec node scripts/sites-v2-prototype-check.mjs
 
+      - name: Verify standalone Games prototype
+        run: pnpm --filter @cosmora/web exec node scripts/games-v2-prototype-check.mjs
+      - run: pnpm --filter @cosmora/contracts exec vitest run src/game-project-v2.test.ts
+        if: always()
       - name: Verify Games and Sites browser acceptance
         run: pnpm --filter @cosmora/web exec playwright test e2e/games-v2-acceptance.spec.ts e2e/game-development.spec.ts e2e/games-workbench.spec.ts e2e/games-sites-acceptance.spec.ts e2e/sites-release.spec.ts --workers=1
         env:
