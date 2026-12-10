@@ -590,12 +590,15 @@ export type StructuredReportInput = {
   next_index: number;
   planned_queries?: readonly string[] | undefined;
   search_queries?: readonly string[] | undefined;
-  answer?: {
-    summary: readonly AuditedResearchClaim[];
-    disagreements: readonly AuditedResearchClaim[];
-    gaps: readonly string[];
-    follow_up_questions?: readonly string[] | undefined;
-  } | null | undefined;
+  answer?:
+    | {
+        summary: readonly AuditedResearchClaim[];
+        disagreements: readonly AuditedResearchClaim[];
+        gaps: readonly string[];
+        follow_up_questions?: readonly string[] | undefined;
+      }
+    | null
+    | undefined;
 };
 export type StructuredReportItem = { text: string; references: string[] };
 export type StructuredReportSection = {
@@ -625,48 +628,132 @@ export function structuredResearchReport(run: StructuredReportInput): Structured
   const method = [
     reportItem("Выполнено поисковых запросов: " + (run.search_queries?.length ?? 0) + "."),
     reportItem("Проверено кандидатов: " + run.next_index + " из " + run.candidates.length + "."),
-    reportItem("Прочитано источников: " + review.sources.length + "; сохранено выдержек: " +
-      review.sources.reduce((sum, source) => sum + source.excerptCount, 0) + "."),
-    reportItem("Метод: отбор открытых страниц, буквальные выдержки, лексический охват и проверка ссылок; без независимой верификации фактов.")
+    reportItem(
+      "Прочитано источников: " +
+        review.sources.length +
+        "; сохранено выдержек: " +
+        review.sources.reduce((sum, source) => sum + source.excerptCount, 0) +
+        "."
+    ),
+    reportItem(
+      "Метод: отбор открытых страниц, буквальные выдержки, лексический охват и проверка ссылок; без независимой верификации фактов."
+    )
   ];
   if (run.planned_queries?.length) {
-    method.push(reportItem("Выполнено пунктов плана: " +
-      run.planned_queries.filter((query) => run.search_queries?.includes(query)).length +
-      " из " + run.planned_queries.length + "."));
+    method.push(
+      reportItem(
+        "Выполнено пунктов плана: " +
+          run.planned_queries.filter((query) => run.search_queries?.includes(query)).length +
+          " из " +
+          run.planned_queries.length +
+          "."
+      )
+    );
   }
   const limits = [
     reportItem(STRUCTURED_REPORT_NOTICE),
-    ...(!completed ? [reportItem("Исследование не завершено; отчёт предварительный. Статус: " + run.status + ".")] : []),
+    ...(!completed
+      ? [
+          reportItem(
+            "Исследование не завершено; отчёт предварительный. Статус: " + run.status + "."
+          )
+        ]
+      : []),
     ...(run.next_index < run.candidates.length ? [reportItem("Не все кандидаты проверены.")] : []),
-    ...(coverage.some((row) => row.state !== "lexical_match") ? [reportItem("Не по всем аспектам найдено полное совпадение терминов в одной выдержке.")] : []),
+    ...(coverage.some((row) => row.state !== "lexical_match")
+      ? [reportItem("Не по всем аспектам найдено полное совпадение терминов в одной выдержке.")]
+      : []),
     ...(!run.answer ? [reportItem("Модельный синтез отсутствует; выводы не сформированы.")] : []),
     ...(run.answer?.gaps.map((gap) => reportItem(gap)) ?? [])
   ];
   return [
-    { id: "purpose", title: "Цель и состояние", items: [
-      reportItem(run.question),
-      reportItem(completed ? "Исследование завершено." : "Предварительный отчёт: " + run.status + ".")
-    ] },
+    {
+      id: "purpose",
+      title: "Цель и состояние",
+      items: [
+        reportItem(run.question),
+        reportItem(
+          completed ? "Исследование завершено." : "Предварительный отчёт: " + run.status + "."
+        )
+      ]
+    },
     { id: "method", title: "Методология", items: method },
-    { id: "findings", title: "Ключевые выводы", items: findings.length
-      ? findings.map((row) => reportItem(row.id + " · " + row.text, row.references))
-      : [reportItem("Сохранённых аналитических выводов нет.")] },
-    { id: "aspects", title: "Охват вопросов", items: coverage.length
-      ? coverage.map((row) => reportItem(row.label + ": " + COVERAGE_LABELS[row.state] + " (" + row.matched + "/" + row.total + ").", row.references.map((ref) => ref.sourceId + ":" + ref.excerptId)))
-      : [reportItem("Лексические аспекты не определены.")] },
-    { id: "conflicts", title: "Расхождения", items: [
-      ...disagreements.map((row) => reportItem(row.id + " · " + row.text, row.references)),
-      reportItem("Потенциальных числовых расхождений в сохранённых выдержках: " + review.differenceCount + "."),
-      ...review.differences.map((pair) => reportItem(pair.leftValue + " / " + pair.rightValue + " " + pair.unit + " — требуется проверка контекста.", [pair.left, pair.right])),
-      reportItem("Отсутствие сигнала не доказывает согласованность источников.")
-    ] },
+    {
+      id: "findings",
+      title: "Ключевые выводы",
+      items: findings.length
+        ? findings.map((row) => reportItem(row.id + " · " + row.text, row.references))
+        : [reportItem("Сохранённых аналитических выводов нет.")]
+    },
+    {
+      id: "aspects",
+      title: "Охват вопросов",
+      items: coverage.length
+        ? coverage.map((row) =>
+            reportItem(
+              row.label +
+                ": " +
+                COVERAGE_LABELS[row.state] +
+                " (" +
+                row.matched +
+                "/" +
+                row.total +
+                ").",
+              row.references.map((ref) => ref.sourceId + ":" + ref.excerptId)
+            )
+          )
+        : [reportItem("Лексические аспекты не определены.")]
+    },
+    {
+      id: "conflicts",
+      title: "Расхождения",
+      items: [
+        ...disagreements.map((row) => reportItem(row.id + " · " + row.text, row.references)),
+        reportItem(
+          "Потенциальных числовых расхождений в сохранённых выдержках: " +
+            review.differenceCount +
+            "."
+        ),
+        ...review.differences.map((pair) =>
+          reportItem(
+            pair.leftValue +
+              " / " +
+              pair.rightValue +
+              " " +
+              pair.unit +
+              " — требуется проверка контекста.",
+            [pair.left, pair.right]
+          )
+        ),
+        reportItem("Отсутствие сигнала не доказывает согласованность источников.")
+      ]
+    },
     { id: "limits", title: "Ограничения и пробелы", items: limits },
-    { id: "next", title: "Вопросы для дальнейшей проверки", items: run.answer?.follow_up_questions?.length
-      ? run.answer.follow_up_questions.map((question) => reportItem(question))
-      : [reportItem("Дополнительные вопросы не сформированы.")] },
-    { id: "evidence", title: "Реестр свидетельств", items: review.sources.length
-      ? review.sources.map((source) => reportItem(source.id + " · " + source.host + " · " + source.group + " · " + (source.snapshot ? "дайджест сохранён" : "без дайджеста"), Array.from({ length: source.excerptCount }, (_, i) => source.id + ":E" + (i + 1))))
-      : [reportItem("Пригодных сохранённых источников нет.")] }
+    {
+      id: "next",
+      title: "Вопросы для дальнейшей проверки",
+      items: run.answer?.follow_up_questions?.length
+        ? run.answer.follow_up_questions.map((question) => reportItem(question))
+        : [reportItem("Дополнительные вопросы не сформированы.")]
+    },
+    {
+      id: "evidence",
+      title: "Реестр свидетельств",
+      items: review.sources.length
+        ? review.sources.map((source) =>
+            reportItem(
+              source.id +
+                " · " +
+                source.host +
+                " · " +
+                source.group +
+                " · " +
+                (source.snapshot ? "дайджест сохранён" : "без дайджеста"),
+              Array.from({ length: source.excerptCount }, (_, i) => source.id + ":E" + (i + 1))
+            )
+          )
+        : [reportItem("Пригодных сохранённых источников нет.")]
+    }
   ];
 }
 
@@ -687,17 +774,13 @@ export function researchContinuations(run: StructuredReportInput): ResearchConti
   const add = (kind: ResearchContinuation["kind"], label: string, focus: string) => {
     const clean = continuationText(focus, 450);
     if (!clean || items.length >= 10) return;
-    const question = continuationText(
-      "Исходная тема: " + original + ". Уточнить: " + clean,
-      2000
-    );
+    const question = continuationText("Исходная тема: " + original + ". Уточнить: " + clean, 2000);
     const key = question.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
     items.push({ kind, label: continuationText(label, 240), question });
   };
-  for (const question of run.answer?.follow_up_questions ?? [])
-    add("question", question, question);
+  for (const question of run.answer?.follow_up_questions ?? []) add("question", question, question);
   for (const gap of run.answer?.gaps ?? [])
     add("gap", gap, "Какие источники и данные могут устранить пробел: " + gap + "?");
   for (const aspect of researchCoverage({
@@ -710,10 +793,20 @@ export function researchContinuations(run: StructuredReportInput): ResearchConti
   for (const pair of reviewResearchSources(run.sources).differences.slice(0, 3))
     add(
       "conflict",
-      pair.left + " / " + pair.right + ": " + pair.leftValue + " / " + pair.rightValue + " " + pair.unit,
+      pair.left +
+        " / " +
+        pair.right +
+        ": " +
+        pair.leftValue +
+        " / " +
+        pair.rightValue +
+        " " +
+        pair.unit,
       "Сопоставить период, методику и контекст двух выдержек: «" +
-        continuationText(pair.leftQuote, 180) + "» и «" +
-        continuationText(pair.rightQuote, 180) + "»."
+        continuationText(pair.leftQuote, 180) +
+        "» и «" +
+        continuationText(pair.rightQuote, 180) +
+        "»."
     );
   return items;
 }
