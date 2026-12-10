@@ -15,7 +15,8 @@ export function WorkbookPanel({
   book: DataWorkbook | null;
   disabled: boolean;
   onAction: (
-    action: "start" | "add" | "select" | "rename" | "delete" | "save" | "xlsx-values" | "xlsx-formulas",
+    action:
+      "start" | "add" | "select" | "rename" | "delete" | "save" | "xlsx-values" | "xlsx-formulas",
     value?: string
   ) => void;
 }) {
@@ -77,15 +78,20 @@ export function WorkbookPanel({
               <button type="button" onClick={() => onAction("save")}>
                 Скачать всю книгу JSON
               </button>
-              <button type="button" onClick={()=>onAction("xlsx-values")}>Скачать всю книгу XLSX (значения)</button>
-              <button type="button" onClick={()=>onAction("xlsx-formulas")}>Скачать всю книгу XLSX (формулы)</button>
+              <button type="button" onClick={() => onAction("xlsx-values")}>
+                Скачать всю книгу XLSX (значения)
+              </button>
+              <button type="button" onClick={() => onAction("xlsx-formulas")}>
+                Скачать всю книгу XLSX (формулы)
+              </button>
             </div>
           </fieldset>
           <small>
-            XLSX всей книги включает все строки и столбцы, независимо от фильтров. Формулы Excel могут пересчитываться иначе; JSON сохраняет исходные данные и настройки без потерь. До 12 листов, 1 млн ячеек и 16 МБ на книгу. Ссылки: ='Лист 2'!A2 и =SUM('Лист
-            2'!A2:A10). История правок текущего листа сбрасывается при переключении; данные
-            сохраняются в книге. При активных формулах удаление и переименование листов
-            заблокированы.
+            XLSX всей книги включает все строки и столбцы, независимо от фильтров. Формулы Excel
+            могут пересчитываться иначе; JSON сохраняет исходные данные и настройки без потерь. До
+            12 листов, 1 млн ячеек и 16 МБ на книгу. Ссылки: ='Лист 2'!A2 и =SUM('Лист 2'!A2:A10).
+            История правок текущего листа сбрасывается при переключении; данные сохраняются в книге.
+            При активных формулах удаление и переименование листов заблокированы.
           </small>
         </>
       )}

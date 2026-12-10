@@ -6,7 +6,7 @@ import {
   DATA_SERVER_HISTORY_BYTES,
   DATA_SERVER_REVISIONS
 } from "@cosmora/contracts/data-workspace";
-import {parseDataArtifact} from "@cosmora/contracts/data-workbook";
+import { parseDataArtifact } from "@cosmora/contracts/data-workbook";
 import {
   CANVAS_MAX_IMPORT_BYTES,
   CANVAS_MAX_PROJECT_ARTIFACTS,

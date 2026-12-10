@@ -151,8 +151,14 @@ export function changeWorkbookSheet(
 }
 
 /** The versioned project store accepts both formats without dropping any sheets. */
-export function parseDataArtifact(source:string):DataWorkspace|DataWorkbook{
-  if(new TextEncoder().encode(source).byteLength>DATA_LIMITS.workspaceBytes)throw Error("Workspace превышает 16 МБ.");
-  const marker:unknown=JSON.parse(source);
-  return marker&&typeof marker==="object"&&"schema" in marker&&marker.schema==="kosmora.studio.workbook"?parseDataWorkbook(source):parseDataWorkspace(source);
+export function parseDataArtifact(source: string): DataWorkspace | DataWorkbook {
+  if (new TextEncoder().encode(source).byteLength > DATA_LIMITS.workspaceBytes)
+    throw Error("Workspace превышает 16 МБ.");
+  const marker: unknown = JSON.parse(source);
+  return marker &&
+    typeof marker === "object" &&
+    "schema" in marker &&
+    marker.schema === "kosmora.studio.workbook"
+    ? parseDataWorkbook(source)
+    : parseDataWorkspace(source);
 }

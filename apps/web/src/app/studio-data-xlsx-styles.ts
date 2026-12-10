@@ -90,12 +90,13 @@ export function makeXlsxStyles(settings: DataSettings, main: string) {
         "</xf>"
     );
   }
-  function register(sheet:DataSettings){
-    const cells=new Map<string,number>();
-    for(const [key,style] of styleMap(sheet))cells.set(key,addStyle(style,key.startsWith("-1:")));
-    return (row:number,col:number)=>cells.get(styleKey(row,col))??(row===-1?1:0);
+  function register(sheet: DataSettings) {
+    const cells = new Map<string, number>();
+    for (const [key, style] of styleMap(sheet))
+      cells.set(key, addStyle(style, key.startsWith("-1:")));
+    return (row: number, col: number) => cells.get(styleKey(row, col)) ?? (row === -1 ? 1 : 0);
   }
-  const id=register(settings);
+  const id = register(settings);
   return {
     id,
     register,

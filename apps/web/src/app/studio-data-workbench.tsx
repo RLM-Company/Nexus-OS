@@ -312,7 +312,8 @@ export function DataWorkbench({
 
   async function loadFile(file: File, fromProject = false) {
     if (
-      book && !fromProject &&
+      book &&
+      !fromProject &&
       !window.confirm("Закрыть текущую книгу? Сначала сохраните её JSON, если правки нужны.")
     )
       return;
@@ -447,7 +448,8 @@ export function DataWorkbench({
     setPage(0);
   }
   function workbookAction(
-    action: "start" | "add" | "select" | "rename" | "delete" | "save" | "xlsx-values" | "xlsx-formulas",
+    action:
+      "start" | "add" | "select" | "rename" | "delete" | "save" | "xlsx-values" | "xlsx-formulas",
     value?: string
   ) {
     if (!table || !settings || busy || exporting || serverBusy || cellEdit) return;
@@ -465,7 +467,10 @@ export function DataWorkbench({
         return;
       }
       if (!currentBook) return;
-      if(action==="xlsx-values"||action==="xlsx-formulas"){void saveBookXlsx(action==="xlsx-formulas"?"formulas":"values");return;}
+      if (action === "xlsx-values" || action === "xlsx-formulas") {
+        void saveBookXlsx(action === "xlsx-formulas" ? "formulas" : "values");
+        return;
+      }
       if (action === "save") {
         const json = serializeDataWorkbook(currentBook);
         download(
@@ -710,11 +715,39 @@ export function DataWorkbench({
       }
     }
   }
-  async function saveBookXlsx(mode:"values"|"formulas"){
-    if(!currentBook||busy||exporting||serverBusy||cellEdit)return;
-    if(mode==="formulas"&&!window.confirm("Экспортировать активные формулы Excel? Excel может иначе вычислять числовой текст, округление и приоритет операций. Сохраните также JSON."))return;
-    const controller=new AbortController();exportRef.current=controller;setExporting(true);setError("");setProgress("Экспортирую всю книгу XLSX…");
-    try{const blob=await (await import("./studio-data-xlsx")).exportWorkbookXlsx(currentBook,mode,controller.signal,n=>{if(!controller.signal.aborted)setProgress("Строк экспортировано: "+n);});controller.signal.throwIfAborted();download(blob,cleanFilename(currentBook.name)+".xlsx");setNotice("Вся книга XLSX сохранена. JSON остаётся форматом без потерь.");}catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:"Ошибка XLSX.");}finally{if(exportRef.current===controller){exportRef.current=null;setExporting(false);setProgress("");}}
+  async function saveBookXlsx(mode: "values" | "formulas") {
+    if (!currentBook || busy || exporting || serverBusy || cellEdit) return;
+    if (
+      mode === "formulas" &&
+      !window.confirm(
+        "Экспортировать активные формулы Excel? Excel может иначе вычислять числовой текст, округление и приоритет операций. Сохраните также JSON."
+      )
+    )
+      return;
+    const controller = new AbortController();
+    exportRef.current = controller;
+    setExporting(true);
+    setError("");
+    setProgress("Экспортирую всю книгу XLSX…");
+    try {
+      const blob = await (
+        await import("./studio-data-xlsx")
+      ).exportWorkbookXlsx(currentBook, mode, controller.signal, (n) => {
+        if (!controller.signal.aborted) setProgress("Строк экспортировано: " + n);
+      });
+      controller.signal.throwIfAborted();
+      download(blob, cleanFilename(currentBook.name) + ".xlsx");
+      setNotice("Вся книга XLSX сохранена. JSON остаётся форматом без потерь.");
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setError(cause instanceof Error ? cause.message : "Ошибка XLSX.");
+    } finally {
+      if (exportRef.current === controller) {
+        exportRef.current = null;
+        setExporting(false);
+        setProgress("");
+      }
+    }
   }
   async function saveWorkspace() {
     if (currentBook) {
@@ -788,31 +821,31 @@ export function DataWorkbench({
       : null;
   return (
     <section className={styles.root} aria-label="Data Workbench">
-        <ProjectTables
-          projectId={projectId}
-          hasTable={!!table && !!settings}
-          blocked={busy || exporting}
-          sourceEpoch={sourceEpoch}
-          onBusy={setServerBusy}
-          {...(onProjectAvailable ? { onProjectAvailable } : {})}
-          snapshot={async () => {
-            if (!table || !settings) throw new Error("Сначала откройте таблицу.");
-            if(currentBook)return serializeDataWorkbook(currentBook);
-            return (
-              await exportWorkspace(name, table, settings, new AbortController().signal)
-            ).text();
-          }}
-          report={() => {
-            if (!table || !settings || !result) throw new Error("Сначала дождитесь пересчёта.");
-            return dataReport(name, calculated ?? table, settings, result);
-          }}
-          onLoad={(content) =>
-            void loadFile(
-              new File([content], "project.workspace.json", { type: "application/json" }),
-              true
-            )
-          }
-        />
+      <ProjectTables
+        projectId={projectId}
+        hasTable={!!table && !!settings}
+        blocked={busy || exporting}
+        sourceEpoch={sourceEpoch}
+        onBusy={setServerBusy}
+        {...(onProjectAvailable ? { onProjectAvailable } : {})}
+        snapshot={async () => {
+          if (!table || !settings) throw new Error("Сначала откройте таблицу.");
+          if (currentBook) return serializeDataWorkbook(currentBook);
+          return (
+            await exportWorkspace(name, table, settings, new AbortController().signal)
+          ).text();
+        }}
+        report={() => {
+          if (!table || !settings || !result) throw new Error("Сначала дождитесь пересчёта.");
+          return dataReport(name, calculated ?? table, settings, result);
+        }}
+        onLoad={(content) =>
+          void loadFile(
+            new File([content], "project.workspace.json", { type: "application/json" }),
+            true
+          )
+        }
+      />
       <fieldset className={styles.workingBody} disabled={serverBusy}>
         <header className={styles.header}>
           <span className={styles.icon}>
@@ -899,8 +932,9 @@ export function DataWorkbench({
         )}
         {book && (
           <small>
-            Книга сохраняется целиком в workbook JSON. Версии всей книги можно сохранять в проекте до 2 МиБ. История отмены относится к текущему листу. CSV/XLSX и отчёты ниже
-            относятся только к активному листу.
+            Книга сохраняется целиком в workbook JSON. Версии всей книги можно сохранять в проекте
+            до 2 МиБ. История отмены относится к текущему листу. CSV/XLSX и отчёты ниже относятся
+            только к активному листу.
           </small>
         )}
         <div className={styles.box}>
@@ -963,7 +997,9 @@ export function DataWorkbench({
                 Импортировать все видимые листы в книгу
               </button>
               <small>
-                Поддерживаемое прямое оформление и однозначно числовые столбцы импортируются. Формулы Excel не активируются; используются сохранённые значения. Даты и сложные форматы требуют проверки.
+                Поддерживаемое прямое оформление и однозначно числовые столбцы импортируются.
+                Формулы Excel не активируются; используются сохранённые значения. Даты и сложные
+                форматы требуют проверки.
               </small>
             </div>
           )}

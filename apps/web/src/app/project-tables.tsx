@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { CanvasArtifact, CanvasRevision } from "@cosmora/contracts/canvas-artifacts";
-import {parseDataArtifact} from "@cosmora/contracts/data-workbook";
+import { parseDataArtifact } from "@cosmora/contracts/data-workbook";
 import { DATA_SERVER_BYTES } from "@cosmora/contracts/data-workspace";
 import { CanvasEditor } from "./canvas-editor/canvas-editor";
 import styles from "./studio-data-workbench.module.css";
@@ -79,8 +79,8 @@ export function ProjectTables(props: Props) {
     before: CanvasRevision;
     after: CanvasRevision;
     localContent: string;
-    comparison: DataComparison|null;
-    workbookSummary?: {beforeSheets:string[];afterSheets:string[];changed:string[]};
+    comparison: DataComparison | null;
+    workbookSummary?: { beforeSheets: string[]; afterSheets: string[]; changed: string[] };
   } | null>(null);
   const [allowLimitedRestore, setAllowLimitedRestore] = useState(false);
   const [working, setWorking] = useState(false);
@@ -261,15 +261,41 @@ export function ProjectTables(props: Props) {
         ),
         props.snapshot()
       ]);
-      const before=parseDataArtifact(current.revision.content),after=parseDataArtifact(target.content);
-      const common={artifactId:loaded.artifact.id,before:current.revision,after:target,localContent};
-      if(before.schema==="kosmora.studio.data"&&after.schema==="kosmora.studio.data"){
-        setReview({...common,comparison:compareDataWorkspaces(before,after)});
-      }else{
-        const list=(value:typeof before|typeof after)=>value.schema==="kosmora.studio.workbook"?value.sheets.map(sheet=>({id:sheet.id,name:sheet.name,content:JSON.stringify(sheet)})):[{id:"single",name:value.name||"Таблица",content:JSON.stringify(value)}];
-        const a=list(before),b=list(after),am=new Map(a.map(sheet=>[sheet.id,sheet])),bm=new Map(b.map(sheet=>[sheet.id,sheet]));
-        const changed=[...new Set([...am.keys(),...bm.keys()])].filter(id=>am.get(id)?.content!==bm.get(id)?.content).map(id=>bm.get(id)?.name??am.get(id)!.name);
-        setReview({...common,comparison:null,workbookSummary:{beforeSheets:a.map(s=>s.name),afterSheets:b.map(s=>s.name),changed}});
+      const before = parseDataArtifact(current.revision.content),
+        after = parseDataArtifact(target.content);
+      const common = {
+        artifactId: loaded.artifact.id,
+        before: current.revision,
+        after: target,
+        localContent
+      };
+      if (before.schema === "kosmora.studio.data" && after.schema === "kosmora.studio.data") {
+        setReview({ ...common, comparison: compareDataWorkspaces(before, after) });
+      } else {
+        const list = (value: typeof before) =>
+          value.schema === "kosmora.studio.workbook"
+            ? value.sheets.map((sheet) => ({
+                id: sheet.id,
+                name: sheet.name,
+                content: JSON.stringify(sheet)
+              }))
+            : [{ id: "single", name: value.name || "Таблица", content: JSON.stringify(value) }];
+        const a = list(before),
+          b = list(after),
+          am = new Map(a.map((sheet) => [sheet.id, sheet])),
+          bm = new Map(b.map((sheet) => [sheet.id, sheet]));
+        const changed = [...new Set([...am.keys(), ...bm.keys()])]
+          .filter((id) => am.get(id)?.content !== bm.get(id)?.content)
+          .map((id) => bm.get(id)?.name ?? am.get(id)!.name);
+        setReview({
+          ...common,
+          comparison: null,
+          workbookSummary: {
+            beforeSheets: a.map((s) => s.name),
+            afterSheets: b.map((s) => s.name),
+            changed
+          }
+        });
       }
     });
   };
@@ -495,7 +521,31 @@ export function ProjectTables(props: Props) {
             </div>
             {review && (
               <>
-                {review.comparison?<StudioDataComparison before={review.before} after={review.after} comparison={review.comparison}/>:review.workbookSummary&&<section aria-label="Сравнение версий книги"><h4>Серверная v{review.before.version} → выбранная v{review.after.version}</h4><p>Листы до: {review.workbookSummary.beforeSheets.join(", ")}.</p><p>Листы после: {review.workbookSummary.afterSheets.join(", ")}.</p><p>Изменённые, добавленные или удалённые листы: {review.workbookSummary.changed.join(", ")||"нет"}.</p><small>Сравнение книг ограничено списком листов. Скачайте обе полные версии для проверки ячеек, оформления и настроек перед восстановлением.</small></section>}
+                {review.comparison ? (
+                  <StudioDataComparison
+                    before={review.before}
+                    after={review.after}
+                    comparison={review.comparison}
+                  />
+                ) : (
+                  review.workbookSummary && (
+                    <section aria-label="Сравнение версий книги">
+                      <h4>
+                        Серверная v{review.before.version} → выбранная v{review.after.version}
+                      </h4>
+                      <p>Листы до: {review.workbookSummary.beforeSheets.join(", ")}.</p>
+                      <p>Листы после: {review.workbookSummary.afterSheets.join(", ")}.</p>
+                      <p>
+                        Изменённые, добавленные или удалённые листы:{" "}
+                        {review.workbookSummary.changed.join(", ") || "нет"}.
+                      </p>
+                      <small>
+                        Сравнение книг ограничено списком листов. Скачайте обе полные версии для
+                        проверки ячеек, оформления и настроек перед восстановлением.
+                      </small>
+                    </section>
+                  )
+                )}
                 <div className={styles.controls}>
                   <a
                     href={`${base(project!)}/${review.artifactId}/revisions/${review.before.version}/download`}

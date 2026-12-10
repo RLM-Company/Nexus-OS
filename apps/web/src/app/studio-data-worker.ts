@@ -32,10 +32,10 @@ import { analyzeQuality } from "./studio-data-quality";
 import { buildPivot } from "./studio-data-pivot";
 import type { CsvTable } from "./studio-csv";
 
-function importedSettings(loaded:XlsxImported):DataSettings{
-  const settings=initialDataSettings(loaded.table);
-  for(const col of loaded.numericColumns)settings.types[col]="number";
-  return {...settings,...(loaded.styles.length?{cell_styles:loaded.styles}:{})};
+function importedSettings(loaded: XlsxImported): DataSettings {
+  const settings = initialDataSettings(loaded.table);
+  for (const col of loaded.numericColumns) settings.types[col] = "number";
+  return { ...settings, ...(loaded.styles.length ? { cell_styles: loaded.styles } : {}) };
 }
 
 type Message =
@@ -74,18 +74,20 @@ scope.onmessage = async (event: MessageEvent<Message>) => {
       const warnings: string[] = [
         "Импортированы только видимые листы. Формулы Excel не активированы; использованы сохранённые значения."
       ];
-      let totalCells = 0, totalStyles = 0;
+      let totalCells = 0,
+        totalStyles = 0;
       for (const { sheet, index } of visible) {
         const loaded = importXlsxSheet(xlsxZip, xlsxIndex, index, req.headerRow);
         validateDataTable(loaded.table);
         totalCells += (loaded.table.rows.length + 1) * loaded.table.headers.length;
         if (totalCells > DATA_LIMITS.cells) throw Error("Книга превышает 1 млн ячеек.");
-        const imported=importedSettings(loaded);
-        if(imported.cell_styles){
-          const remaining=Math.max(0,10000-totalStyles);
-          if(imported.cell_styles.length>remaining)warnings.push("Часть оформления пропущена: лимит 10 000 ячеек на книгу.");
-          imported.cell_styles=imported.cell_styles.slice(0,remaining);
-          totalStyles+=imported.cell_styles.length;
+        const imported = importedSettings(loaded);
+        if (imported.cell_styles) {
+          const remaining = Math.max(0, 10000 - totalStyles);
+          if (imported.cell_styles.length > remaining)
+            warnings.push("Часть оформления пропущена: лимит 10 000 ячеек на книгу.");
+          imported.cell_styles = imported.cell_styles.slice(0, remaining);
+          totalStyles += imported.cell_styles.length;
         }
         sheets.push({
           id: "sheet-" + (index + 1),
