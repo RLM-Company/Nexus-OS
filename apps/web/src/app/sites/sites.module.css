@@ -244,3 +244,8 @@
 .visualFields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
 .visualFields input { width:100%; min-width:0; }
 .visualInspector textarea { min-height:58px; }
+
+.codeEditor { display:grid; gap:10px; padding:12px; border:1px solid var(--line); border-radius:8px; min-width:0; }
+.codeEditor textarea { width:100%; min-height:260px; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; line-height:1.55; tab-size:2; }
+.codeHighlight { white-space:pre-wrap; overflow-wrap:anywhere; max-height:320px; overflow:auto; background:var(--panel); padding:12px; border-radius:6px; font:12px/1.6 monospace; }
+.codeHighlight [data-token="syntax"] { color:#597aca; font-weight:600; }
