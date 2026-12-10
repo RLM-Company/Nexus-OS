@@ -111,7 +111,7 @@ export function SiteDesignPanel({ projectId, enabled, disabled, value, onChange 
       {value && (
         <>
           <label>Шаблон
-            <select value={design.template} disabled={disabled} onChange={(event) => onChange({ ...design, template: event.target.value as SiteDesignBrief["template"] })}>
+            <select aria-label="Шаблон" value={design.template} disabled={disabled} onChange={(event) => onChange({ ...design, template: event.target.value as SiteDesignBrief["template"] })}>
               <option value="landing">Лендинг</option><option value="portfolio">Портфолио</option><option value="business">Сайт компании</option><option value="editorial">Редакционный сайт</option>
             </select>
           </label>
@@ -130,15 +130,15 @@ export function SiteDesignPanel({ projectId, enabled, disabled, value, onChange 
               <label key={key}>{title}<input type="color" value={design.palette[key]} disabled={disabled} onChange={(event) => onChange({ ...design, palette: { ...design.palette, [key]: event.target.value } })} /></label>
             ))}
           </div>
-          <label>Типографика<select value={design.typography} disabled={disabled} onChange={(event) => onChange({ ...design, typography: event.target.value as SiteDesignBrief["typography"] })}>
+          <label>Типографика<select aria-label="Типографика" value={design.typography} disabled={disabled} onChange={(event) => onChange({ ...design, typography: event.target.value as SiteDesignBrief["typography"] })}>
             <option value="sans">Без засечек</option><option value="serif">С засечками</option><option value="mono">Моноширинная</option>
           </select></label>
-          <label>Плотность<select value={design.density} disabled={disabled} onChange={(event) => onChange({ ...design, density: event.target.value as SiteDesignBrief["density"] })}>
+          <label>Плотность<select aria-label="Плотность" value={design.density} disabled={disabled} onChange={(event) => onChange({ ...design, density: event.target.value as SiteDesignBrief["density"] })}>
             <option value="compact">Компактная</option><option value="balanced">Сбалансированная</option><option value="spacious">Просторная</option>
           </select></label>
           <h3>Референсы ({design.references.length}/6)</h3>
           {design.references.map((reference, index) => <div className={styles.referenceRow} key={index}><strong>{reference.label}</strong><small>{reference.note}</small><button type="button" disabled={disabled} onClick={() => onChange({ ...design, references: design.references.filter((_, i) => i !== index) })}>Удалить</button></div>)}
-          <label>Тип референса<select value={kind} disabled={disabled} onChange={(event) => { setKind(event.target.value as typeof kind); setPreview(""); }}>
+          <label>Тип референса<select aria-label="Тип референса" value={kind} disabled={disabled} onChange={(event) => { setKind(event.target.value as typeof kind); setPreview(""); }}>
             <option value="link">Ссылка и описание</option><option value="text">Текст / файл</option><option value="image">Изображение и описание</option>
           </select></label>
           {kind !== "link" && <label>Загрузить референс<input type="file" disabled={disabled} accept={kind === "image" ? "image/png,image/jpeg,image/webp" : ".txt,.md"} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void upload(file); }} /></label>}
