@@ -2,7 +2,7 @@ name: Research v2 CI diagnostics
 
 on:
   push:
-    branches: [feat/research-v2-r06-structured-report]
+    branches: [feat/research-v2-r07-continuation]
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/research-v2-r06-structured-report' || github.ref_name == 'feat/research-v2-r06-structured-report'
+    if: github.head_ref == 'feat/research-v2-r07-continuation' || github.ref_name == 'feat/research-v2-r07-continuation'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -43,5 +43,5 @@ jobs:
       - run: pnpm --filter @cosmora/web exec vitest run src/app/research-workspace/research-visual-summary.test.ts
         if: always()
 
-      - run: pnpm --filter @cosmora/api exec vitest run test/research-structured-report-v2.test.ts test/research-claim-audit-v2.test.ts test/research-source-review-v2.test.ts test/research-evidence-v2.test.ts test/research-search-v2.test.ts test/research-workflow.test.ts test/research-synthesis.test.ts test/research-report-export.test.ts test/warp-research.test.ts
+      - run: pnpm --filter @cosmora/api exec vitest run test/research-continuation-v2.test.ts test/research-structured-report-v2.test.ts test/research-claim-audit-v2.test.ts test/research-source-review-v2.test.ts test/research-evidence-v2.test.ts test/research-search-v2.test.ts test/research-workflow.test.ts test/research-synthesis.test.ts test/research-report-export.test.ts test/warp-research.test.ts
         if: always()
