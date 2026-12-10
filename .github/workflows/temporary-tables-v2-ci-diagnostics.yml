@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/tables-v2-t08-ai-edit'
+    if: github.head_ref == 'feat/tables-v2-t09-quality'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -29,7 +29,7 @@ jobs:
       - name: Pinned formatter output
         run: |
           set -euo pipefail
-          git diff --name-only -z 65ffbbbc -- apps packages deploy docs/handoff | xargs -0 -r pnpm exec prettier --write --ignore-unknown
+          git diff --name-only -z 5889f2f1 -- apps packages deploy docs/handoff | xargs -0 -r pnpm exec prettier --write --ignore-unknown
           git diff --name-only -z | while IFS= read -r -d '' f; do
             printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
             base64 -w 120 "$f"
@@ -38,7 +38,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
         if: always()
-      - run: pnpm --filter @cosmora/web exec vitest run src/app/studio-data-ai-edit.test.ts src/app/studio-data-generation.test.ts src/app/studio-data-pivot.test.ts src/app/studio-data-advanced-chart.test.ts src/app/studio-data-format.test.ts src/app/studio-data-workbook.test.ts src/app/studio-data-formulas.test.ts src/app/studio-data-structure.test.ts src/app/studio-data-edit.test.ts src/app/studio-csv.test.ts src/app/studio-data-xlsx.test.ts src/app/studio-data-xlsx-import.test.ts
+      - run: pnpm --filter @cosmora/web exec vitest run src/app/studio-data-quality.test.ts src/app/studio-data-ai-edit.test.ts src/app/studio-data-generation.test.ts src/app/studio-data-pivot.test.ts src/app/studio-data-advanced-chart.test.ts src/app/studio-data-format.test.ts src/app/studio-data-workbook.test.ts src/app/studio-data-formulas.test.ts src/app/studio-data-structure.test.ts src/app/studio-data-edit.test.ts src/app/studio-csv.test.ts src/app/studio-data-xlsx.test.ts src/app/studio-data-xlsx-import.test.ts
         if: always()
 
       - run: pnpm --filter @cosmora/api exec vitest run test/table-generation.test.ts test/table-ai-edit.test.ts

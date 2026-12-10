@@ -102,7 +102,7 @@ export function TableGenerationPanel({
       if (active.current === controller && !controller.signal.aborted)
         setProposal({
           workbook: value.workbook,
-          notes: value.notes as string[],
+          notes: value.notes,
           exampleData: value.exampleData
         });
     } catch (cause) {

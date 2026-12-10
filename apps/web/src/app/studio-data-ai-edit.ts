@@ -75,6 +75,16 @@ export function applyAiEdit(
       change.after.formula
     );
   if (next === state) return state;
+  assertNoNewFormulaErrors(state, next, book, proposal.changes);
+  return next;
+}
+
+export function assertNoNewFormulaErrors(
+  state: TableState,
+  next: TableState,
+  book: DataWorkbook | null,
+  changes: readonly { row: number; column: number }[]
+) {
   const beforeBook = book ? replaceWorkbookSheet(book, state.table, state.settings) : null;
   const afterBook = book ? replaceWorkbookSheet(book, next.table, next.settings) : null;
   if (afterBook) serializeDataWorkbook(afterBook);
@@ -94,12 +104,9 @@ export function applyAiEdit(
   const existing = errors(state, beforeBook),
     after = errors(next, afterBook);
   const changed = new Set(
-    proposal.changes.map(
-      (c) => (book?.active_sheet ?? "single") + ":" + formulaKey(c.row, c.column)
-    )
+    changes.map((c) => (book?.active_sheet ?? "single") + ":" + formulaKey(c.row, c.column))
   );
   for (const [key, value] of after)
     if (changed.has(key) || existing.get(key) !== value)
       throw Error("Правки создают ошибку формул " + value + ". Черновик не применён.");
-  return next;
 }
