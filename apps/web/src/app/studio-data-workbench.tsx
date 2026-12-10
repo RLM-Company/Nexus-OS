@@ -16,8 +16,12 @@ import {
   type DataWorkbook
 } from "@cosmora/contracts/data-workbook";
 import { TableGenerationPanel } from "./studio-data-generation-panel";
-import {QualityPanel} from "./studio-data-quality-panel";
-import {applyQualityCleaning,removeQualityDuplicates,type QualityResult} from "./studio-data-quality";
+import { QualityPanel } from "./studio-data-quality-panel";
+import {
+  applyQualityCleaning,
+  removeQualityDuplicates,
+  type QualityResult
+} from "./studio-data-quality";
 import { TableAiEditPanel } from "./studio-data-ai-edit-panel";
 import { applyAiEdit } from "./studio-data-ai-edit";
 import { WorkbookPanel } from "./studio-data-workbook-panel";
@@ -89,7 +93,7 @@ type Response =
       formulas: FormulaValue[];
       advanced: AdvancedChartResult | null;
       pivot: PivotResult | null;
-      quality:QualityResult|null;
+      quality: QualityResult | null;
     }
   | { id: number; kind: "restored" }
   | { id: number; kind: "progress"; message: string }
@@ -179,8 +183,8 @@ export function DataWorkbench({
   const [result, setResult] = useState<DataResult | null>(null);
   const [advanced, setAdvanced] = useState<AdvancedChartResult | null>(null);
   const [pivot, setPivot] = useState<PivotResult | null>(null);
-  const [qualityEnabled,setQualityEnabled]=useState(false);
-  const [quality,setQuality]=useState<QualityResult|null>(null);
+  const [qualityEnabled, setQualityEnabled] = useState(false);
+  const [quality, setQuality] = useState<QualityResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState("");
@@ -405,7 +409,7 @@ export function DataWorkbench({
         id,
         kind: "query",
         settings,
-        quality:qualityEnabled,
+        quality: qualityEnabled,
         ...(currentBook ? { book: currentBook } : {})
       });
     } catch {
@@ -417,7 +421,7 @@ export function DataWorkbench({
       );
     }
     // Settings are immutable; queries supersede stale results by id.
-  }, [table, settings, book,qualityEnabled]);
+  }, [table, settings, book, qualityEnabled]);
 
   function activateWorkbook(next: DataWorkbook) {
     serializeDataWorkbook(next);
@@ -1342,7 +1346,36 @@ export function DataWorkbench({
             </div>
             <div className={styles.box}>
               <h3>Таблица</h3>
-              <QualityPanel state={{table,settings}} enabled={qualityEnabled} onEnable={setQualityEnabled} result={result?quality:null} disabled={busy||exporting||serverBusy||!!cellEdit} hasFormulas={currentBook?workbookHasFormulas(currentBook):!!settings.formula_cells?.length} onApply={plan=>{if(busy||exporting||serverBusy||cellEdit)return false;try{const before={table,settings};const after=plan.kind==="duplicates"?removeQualityDuplicates(before,plan.duplicates,currentBook):applyQualityCleaning(before,plan.changes,plan.kind,currentBook);applyState(after);setUndoEdits(items=>pushTableHistory(items,makeStructureHistory(before,after)));setRedoEdits([]);setNotice("Очистка применена одной операцией. Её можно отменить.");return true;}catch(cause){setError(cause instanceof Error?cause.message:"Очистка отклонена.");return false;}}}/>
+              <QualityPanel
+                state={{ table, settings }}
+                enabled={qualityEnabled}
+                onEnable={setQualityEnabled}
+                result={result ? quality : null}
+                disabled={busy || exporting || serverBusy || !!cellEdit}
+                hasFormulas={
+                  currentBook ? workbookHasFormulas(currentBook) : !!settings.formula_cells?.length
+                }
+                onApply={(plan) => {
+                  if (busy || exporting || serverBusy || cellEdit) return false;
+                  try {
+                    const before = { table, settings };
+                    const after =
+                      plan.kind === "duplicates"
+                        ? removeQualityDuplicates(before, plan.duplicates, currentBook)
+                        : applyQualityCleaning(before, plan.changes, plan.kind, currentBook);
+                    applyState(after);
+                    setUndoEdits((items) =>
+                      pushTableHistory(items, makeStructureHistory(before, after))
+                    );
+                    setRedoEdits([]);
+                    setNotice("Очистка применена одной операцией. Её можно отменить.");
+                    return true;
+                  } catch (cause) {
+                    setError(cause instanceof Error ? cause.message : "Очистка отклонена.");
+                    return false;
+                  }
+                }}
+              />
               <TableAiEditPanel
                 projectId={projectId}
                 state={{ table, settings }}

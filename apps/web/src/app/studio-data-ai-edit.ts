@@ -75,11 +75,16 @@ export function applyAiEdit(
       change.after.formula
     );
   if (next === state) return state;
-  assertNoNewFormulaErrors(state,next,book,proposal.changes);
+  assertNoNewFormulaErrors(state, next, book, proposal.changes);
   return next;
 }
 
-export function assertNoNewFormulaErrors(state:TableState,next:TableState,book:DataWorkbook|null,changes:readonly {row:number;column:number}[]){
+export function assertNoNewFormulaErrors(
+  state: TableState,
+  next: TableState,
+  book: DataWorkbook | null,
+  changes: readonly { row: number; column: number }[]
+) {
   const beforeBook = book ? replaceWorkbookSheet(book, state.table, state.settings) : null;
   const afterBook = book ? replaceWorkbookSheet(book, next.table, next.settings) : null;
   if (afterBook) serializeDataWorkbook(afterBook);
@@ -99,9 +104,7 @@ export function assertNoNewFormulaErrors(state:TableState,next:TableState,book:D
   const existing = errors(state, beforeBook),
     after = errors(next, afterBook);
   const changed = new Set(
-    changes.map(
-      (c) => (book?.active_sheet ?? "single") + ":" + formulaKey(c.row, c.column)
-    )
+    changes.map((c) => (book?.active_sheet ?? "single") + ":" + formulaKey(c.row, c.column))
   );
   for (const [key, value] of after)
     if (changed.has(key) || existing.get(key) !== value)
