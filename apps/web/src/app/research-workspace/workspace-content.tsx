@@ -21,7 +21,7 @@ import type {
   ResearchSource,
   ResearchSourceReceipt
 } from "@cosmora/core";
-import { researchCoverage, COVERAGE_LABELS } from "@cosmora/contracts/research-evidence";
+import { researchCoverage, COVERAGE_LABELS, researchContinuations, researchContinuationDelta } from "@cosmora/contracts/research-evidence";
 import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
 
 type Project = { id: string; title: string };
@@ -171,9 +171,9 @@ function saveRefinementDraft(id: string, value: string | null) {
   }
 }
 
-function readRefinementDraft(id: string) {
+function readRefinementDraft(id: string, limit = 240) {
   try {
-    return sessionStorage.getItem(refinementDraftKey(id))?.slice(0, 240) ?? null;
+    return sessionStorage.getItem(refinementDraftKey(id))?.slice(0, limit).toWellFormed() ?? null;
   } catch {
     return null;
   }
@@ -329,12 +329,24 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
           (run) => run.id === requested && run.status === "completed"
         );
         if (parent) {
-          const draft = readRefinementDraft(parent.id);
+          const draft = readRefinementDraft(parent.id, parent.search_mode === "search" || !parent.search_mode ? 240 : 2000);
           if (draft !== null) {
             setRefinement(parent);
             setReuseParentEvidence(readRefinementReuse(parent.id));
             setSearchMode(parent.search_mode ?? "search");
             setQuestion(draft);
+            if (parent.search_mode === "deep_research") {
+              const inherited = parent.scope;
+              setScopeEnabled(Boolean(inherited));
+              setQueryCap(inherited?.max_queries?.toString() ?? "");
+              setSourceCap(inherited?.max_sources?.toString() ?? "");
+              setLanguage(inherited?.language ?? "");
+              setPeriod(inherited?.time_range ?? "");
+              setAllow(inherited?.allow_domains?.join("\n") ?? "");
+              setExclude(inherited?.exclude_domains?.join("\n") ?? "");
+              setPrefer(inherited?.prefer_domains?.join("\n") ?? "");
+              setSynthesize(false);
+            }
           }
         }
         if (history.unavailable) setNotice("Выбранный отчёт недоступен.");
@@ -479,6 +491,18 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
     setReuseParentEvidence(readRefinementReuse(run.id));
     setSearchMode(run.search_mode ?? "search");
     setQuestion(draft);
+    if (run.search_mode === "deep_research") {
+      const inherited = run.scope;
+      setScopeEnabled(Boolean(inherited));
+      setQueryCap(inherited?.max_queries?.toString() ?? "");
+      setSourceCap(inherited?.max_sources?.toString() ?? "");
+      setLanguage(inherited?.language ?? "");
+      setPeriod(inherited?.time_range ?? "");
+      setAllow(inherited?.allow_domains?.join("\n") ?? "");
+      setExclude(inherited?.exclude_domains?.join("\n") ?? "");
+      setPrefer(inherited?.prefer_domains?.join("\n") ?? "");
+      setSynthesize(false);
+    }
     saveRefinementDraft(run.id, draft);
     questionInput.current?.focus();
   };
@@ -955,6 +979,42 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 {current.next_index - sourceCount - duplicateCount} · не проверено из списка:{" "}
                 {current.candidates.length - current.next_index}
               </p>
+              {current.search_mode === "deep_research" && current.status === "completed" && (
+                <section aria-label="Продолжение исследования">
+                  <h3>Продолжить исследование</h3>
+                  <p>Выберите пробел, вопрос или расхождение. Откроется редактируемый черновик с прежними настройками поиска. Запуск и использование модели требуют отдельного действия.</p>
+                  {researchContinuations(current).length ? (
+                    <ul>
+                      {researchContinuations(current).map((item) => (
+                        <li key={item.question}>
+                          <button type="button" disabled={busy} onClick={() => openRefinement(current, item.question)}>
+                            {item.kind === "gap" ? "Пробел" : item.kind === "aspect" ? "Аспект" : item.kind === "conflict" ? "Расхождение" : "Вопрос"}: {item.label}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p>Автоматических предложений нет. Можно уточнить вопрос вручную.</p>}
+                </section>
+              )}
+              {current.search_mode === "deep_research" && current.parent_run_id && (() => {
+                const parent = runs.find((run) => run.id === current.parent_run_id && run.project_id === current.project_id);
+                if (!parent) return <p>Исходный отчёт не загружен; сравнение снимков недоступно.</p>;
+                const delta = researchContinuationDelta(parent.sources, current.sources);
+                return (
+                  <section aria-label="Изменения относительно исходного исследования">
+                    <h3>Изменения относительно исходного исследования</h3>
+                    <ul>
+                      <li>Новые адреса: {delta.newSources}</li>
+                      <li>Переиспользованные снимки: {delta.reusedSnapshots}</li>
+                      <li>Совпадающие дайджесты: {delta.sameDigest}</li>
+                      <li>Изменившиеся дайджесты: {delta.changedDigest}</li>
+                      <li>Неизвестная версия: {delta.unknownVersion}</li>
+                      <li>Прежние адреса без прочитанного снимка в текущем отчёте: {delta.absentParentSources}</li>
+                    </ul>
+                    <small>Сравниваются только сохранённые читаемые источники. Отсутствие адреса не означает опровержение; новый адрес не доказывает независимость.</small>
+                  </section>
+                );
+              })()}
               {current.search_mode === "deep_research" && (
                 <ResearchStructuredReport run={current} runId={current.id} />
               )}
@@ -1050,7 +1110,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                     type="button"
                     disabled={busy || !availability?.available}
                     onClick={() => {
-                      openRefinement(current, readRefinementDraft(current.id) ?? current.question);
+                      openRefinement(current, readRefinementDraft(current.id, current.search_mode === "search" || !current.search_mode ? 240 : 2000) ?? current.question);
                     }}
                   >
                     Уточнить вопрос
