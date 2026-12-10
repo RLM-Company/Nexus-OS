@@ -14,14 +14,23 @@ export function rankDocumentFragment(text: string, terms: string[]) {
   // A shared 5-letter prefix is a deliberately conservative inflection heuristic.
   let score = 0, first = -1;
   const matched = new Map<string, number>();
+  const exact = new Set(terms);
+  const prefixes = new Map<string,string[]>();
+  for(const term of terms){
+    if(term.length<5||!/^\p{L}+$/u.test(term))continue;
+    const prefix=term.slice(0,5),group=prefixes.get(prefix)??[];
+    group.push(term);prefixes.set(prefix,group);
+  }
   for (const token of text.matchAll(/[\p{L}\p{N}]+/gu)) {
     const word = token[0].toLowerCase();
-    for (const term of terms) {
-      const weight = word === term ? 4 : term.length >= 5 && word.length >= 5 &&
-        /^\p{L}+$/u.test(term) && /^\p{L}+$/u.test(word) && word.slice(0,5) === term.slice(0,5) ? 1 : 0;
-      if (!weight) continue;
-      if (first < 0) first = token.index;
-      matched.set(term, Math.max(matched.get(term) ?? 0, weight));
+    if(exact.has(word)){
+      if(first<0)first=token.index;
+      matched.set(word,4);
+    }
+    const group=word.length>=5&&/^\p{L}+$/u.test(word)?prefixes.get(word.slice(0,5)):undefined;
+    for(const term of group??[]){
+      if(first<0)first=token.index;
+      if(!matched.has(term))matched.set(term,1);
     }
   }
   for (const weight of matched.values()) score += weight;

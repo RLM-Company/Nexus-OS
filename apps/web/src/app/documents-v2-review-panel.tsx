@@ -12,7 +12,7 @@ import {
   type GenerationStatus,
   type GenerationSubmission
 } from "./documents-v2-generation-client";
-import { documentRequest, documentsBase } from "./documents-v2-template-client";
+import { DocumentRequestError, documentRequest, documentsBase } from "./documents-v2-template-client";
 import styles from "./documents-v2-editor.module.css";
 
 type Source = { id: string; name: string; sealed: number };
@@ -95,7 +95,17 @@ export function DocumentReviewPanel({
   const submit = (input: GenerationSubmission) =>
     run(async (signal) => {
       setUncertain(input);
-      await submitGeneration(url, input, signal);
+      try {
+        await submitGeneration(url, input, signal);
+      } catch (cause) {
+        // Definite pre-dispatch validation denials may be corrected. Unknown transport
+        // failures retain the original idempotency key and explicit retry.
+        if (cause instanceof DocumentRequestError && [400,403,404,413,423].includes(cause.status)) {
+          setUncertain(null);
+          setConsent(false);
+        }
+        throw cause;
+      }
       signal.throwIfAborted();
       setUncertain(null);
       setConsent(false);
