@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/documents-v2-d06b-formatting'
+    if: github.head_ref == 'feat/documents-v2-d06c-images'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -42,7 +42,7 @@ jobs:
         if: always()
       - run: pnpm --filter @cosmora/db exec vitest run test/documents-v2-store.test.ts test/document-source-store.test.ts test/document-page-store.test.ts test/document-job-store.test.ts test/document-template-store.test.ts
         if: always()
-      - run: pnpm --filter @cosmora/api exec vitest run test/documents-v2-api.test.ts test/documents-v2-worker.test.ts test/documents-v2-local-reader.test.ts test/documents-v2-generation-service.test.ts test/documents-v2-generation-api.test.ts
+      - run: pnpm --filter @cosmora/api exec vitest run test/documents-v2-api.test.ts test/documents-v2-worker.test.ts test/documents-v2-local-reader.test.ts test/documents-v2-generation-service.test.ts test/documents-v2-generation-api.test.ts test/documents-v2-image-routes.test.ts
         if: always()
       - run: pnpm --filter @cosmora/web exec vitest run src/app/documents-v2-template-client.test.ts src/app/documents-v2-generation-client.test.ts src/app/documents-v2-editor-client.test.ts
         if: always()

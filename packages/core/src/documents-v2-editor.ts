@@ -7,7 +7,8 @@ const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.s
 /** Manual editor boundary. Existing evidence and asset bindings cannot be fabricated or rewritten. */
 export function prepareManualDocumentEdit(
   current: DocumentsV2,
-  candidate: DocumentsV2
+  candidate: DocumentsV2,
+  verifyImage?: (assetId: string) => boolean
 ): Omit<DocumentsV2, "id" | "revision"> {
   if (current.id !== candidate.id || current.revision !== candidate.revision)
     throw Error("DOCUMENT_EDIT_STALE");
@@ -25,8 +26,14 @@ export function prepareManualDocumentEdit(
       throw Error("DOCUMENT_EDIT_PROTECTED_CITATION");
   }
   for (const block of candidate.blocks) {
-    if (block.kind === "image" && !equal(existing.get(block.id), block))
-      throw Error("DOCUMENT_EDIT_ASSET_UNVERIFIED");
+    if (block.kind === "image" && !equal(existing.get(block.id), block)) {
+      if (!verifyImage?.(block.asset_id)) throw Error("DOCUMENT_EDIT_ASSET_UNVERIFIED");
+      const old = existing.get(block.id);
+      if (current.formatting_locked && (old?.kind === "image"
+        ? !equal([old.width_percent,old.placement,old.wrap],[block.width_percent,block.placement,block.wrap])
+        : block.width_percent !== undefined || block.placement !== undefined || block.wrap !== undefined))
+        throw Error("DOCUMENT_EDIT_FORMAT_LOCKED");
+    }
     const texts = block.kind === "paragraph" || block.kind === "heading" ? [block.text] :
       block.kind === "table" ? block.rows.flat() : block.kind === "image" ? [block.alt] : [];
     if (texts.some((text) => !text.isWellFormed() || text.includes(String.fromCharCode(0))))

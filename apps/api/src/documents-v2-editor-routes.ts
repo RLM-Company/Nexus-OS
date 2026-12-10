@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import { DocumentsV2Schema, type DocumentsV2, type IdentityContext } from "@cosmora/contracts";
 import { prepareManualDocumentEdit } from "@cosmora/core";
-import { DocumentsV2StorageError, type DocumentsV2Store } from "@cosmora/db";
+import { DocumentsV2StorageError, type DocumentsV2Store, type DocumentImageStore } from "@cosmora/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
 type Params = { projectId: string; documentId: string };
@@ -33,7 +33,8 @@ function error(reply: FastifyReply, cause: unknown) {
 export function registerDocumentEditorRoutes(
   app: FastifyInstance,
   documents: DocumentsV2Store,
-  identityFor: (request: FastifyRequest) => IdentityContext
+  identityFor: (request: FastifyRequest) => IdentityContext,
+  images?: DocumentImageStore
 ) {
   const scope = (req: FastifyRequest<{ Params: Params }>) => ({
     project_id: req.params.projectId,
@@ -50,7 +51,12 @@ export function registerDocumentEditorRoutes(
       try {
         const owner = scope(req);
         const current = documents.get(owner, req.params.documentId);
-        const draft = prepareManualDocumentEdit(current, req.body);
+        const verified = new Set<string>();
+        const draft = prepareManualDocumentEdit(current, req.body, (assetId) => {
+          if (!images) return false;
+          if (!verified.has(assetId)) { images.get(owner,current.id,assetId); verified.add(assetId); }
+          return true;
+        });
         return documents.save(owner, current.id, current.revision, draft);
       } catch (cause) {
         return error(reply, cause);
