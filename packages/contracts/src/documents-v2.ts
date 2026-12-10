@@ -58,6 +58,9 @@ export const DocumentsV2BlockSchema = Type.Union([
 ]);
 export type DocumentsV2Block = Static<typeof DocumentsV2BlockSchema>;
 
+const citationFields = { id, block_id: id, anchor: DocumentsV2AnchorSchema };
+const citationSchema = Type.Object(citationFields, { additionalProperties: false });
+
 export const DocumentsV2Schema = Type.Object(
   {
     format: Type.Literal("kosmora.document.v2"),
@@ -81,13 +84,7 @@ export const DocumentsV2Schema = Type.Object(
       maxItems: 1000
     }),
     blocks: Type.Array(DocumentsV2BlockSchema, { maxItems: 100_000 }),
-    citations: Type.Array(
-      Type.Object(
-        { id, block_id: id, anchor: DocumentsV2AnchorSchema },
-        { additionalProperties: false }
-      ),
-      { maxItems: 100_000 }
-    )
+    citations: Type.Array(citationSchema, { maxItems: 100_000 })
   },
   { additionalProperties: false }
 );
