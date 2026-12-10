@@ -4,9 +4,9 @@ import type { ArtifactContextCandidate } from "@cosmora/contracts/artifact-conte
 import {
   DATA_SERVER_BYTES,
   DATA_SERVER_HISTORY_BYTES,
-  DATA_SERVER_REVISIONS,
-  parseDataWorkspace
+  DATA_SERVER_REVISIONS
 } from "@cosmora/contracts/data-workspace";
+import {parseDataArtifact} from "@cosmora/contracts/data-workbook";
 import {
   CANVAS_MAX_IMPORT_BYTES,
   CANVAS_MAX_PROJECT_ARTIFACTS,
@@ -145,7 +145,7 @@ export class CanvasArtifactStore {
     if (canvasBytes(input.content) > DATA_SERVER_BYTES)
       throw new CanvasLimitError("DATA_WORKSPACE_SIZE_LIMIT");
     try {
-      parseDataWorkspace(input.content);
+      parseDataArtifact(input.content);
     } catch {
       throw new CanvasLimitError("DATA_WORKSPACE_INVALID");
     }

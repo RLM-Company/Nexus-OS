@@ -1,6 +1,8 @@
 name: Temporary Tables v2 CI diagnostics
 
 on:
+  push:
+    branches: [integration/kosmora-tables-release]
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -9,13 +11,13 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/tables-v2-t11-excel-final'
+    if: github.head_ref == 'integration/kosmora-tables-release' || github.ref_name == 'integration/kosmora-tables-release'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           fetch-depth: 0
       - uses: pnpm/action-setup@v4
@@ -38,8 +40,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
         if: always()
-      - run: pnpm --filter @cosmora/web exec vitest run src/app/studio-data-workbook-xlsx.test.ts src/app/studio-data-recovery.test.ts src/app/studio-data-quality.test.ts src/app/studio-data-ai-edit.test.ts src/app/studio-data-generation.test.ts src/app/studio-data-pivot.test.ts src/app/studio-data-advanced-chart.test.ts src/app/studio-data-format.test.ts src/app/studio-data-workbook.test.ts src/app/studio-data-formulas.test.ts src/app/studio-data-structure.test.ts src/app/studio-data-edit.test.ts src/app/studio-csv.test.ts src/app/studio-data-xlsx.test.ts src/app/studio-data-xlsx-import.test.ts
+      - run: pnpm --filter @cosmora/web exec vitest run src/app/studio-data-core.test.ts src/app/studio-data-comparison.test.tsx src/app/studio-data-workbook-xlsx.test.ts src/app/studio-data-recovery.test.ts src/app/studio-data-quality.test.ts src/app/studio-data-ai-edit.test.ts src/app/studio-data-generation.test.ts src/app/studio-data-pivot.test.ts src/app/studio-data-advanced-chart.test.ts src/app/studio-data-format.test.ts src/app/studio-data-workbook.test.ts src/app/studio-data-formulas.test.ts src/app/studio-data-structure.test.ts src/app/studio-data-edit.test.ts src/app/studio-csv.test.ts src/app/studio-data-xlsx.test.ts src/app/studio-data-xlsx-import.test.ts
         if: always()
 
-      - run: pnpm --filter @cosmora/api exec vitest run test/table-generation.test.ts test/table-ai-edit.test.ts
+      - run: pnpm --filter @cosmora/api exec vitest run test/table-generation.test.ts test/table-ai-edit.test.ts test/canvas-api.test.ts
         if: always()

@@ -74,17 +74,24 @@ scope.onmessage = async (event: MessageEvent<Message>) => {
       const warnings: string[] = [
         "Импортированы только видимые листы. Формулы Excel не активированы; использованы сохранённые значения."
       ];
-      let totalCells = 0;
+      let totalCells = 0, totalStyles = 0;
       for (const { sheet, index } of visible) {
         const loaded = importXlsxSheet(xlsxZip, xlsxIndex, index, req.headerRow);
         validateDataTable(loaded.table);
         totalCells += (loaded.table.rows.length + 1) * loaded.table.headers.length;
         if (totalCells > DATA_LIMITS.cells) throw Error("Книга превышает 1 млн ячеек.");
+        const imported=importedSettings(loaded);
+        if(imported.cell_styles){
+          const remaining=Math.max(0,10000-totalStyles);
+          if(imported.cell_styles.length>remaining)warnings.push("Часть оформления пропущена: лимит 10 000 ячеек на книгу.");
+          imported.cell_styles=imported.cell_styles.slice(0,remaining);
+          totalStyles+=imported.cell_styles.length;
+        }
         sheets.push({
           id: "sheet-" + (index + 1),
           name: sheet.name,
           table: loaded.table,
-          settings: importedSettings(loaded)
+          settings: imported
         });
         for (const warning of loaded.warnings)
           if (!warnings.includes(warning)) warnings.push(warning);

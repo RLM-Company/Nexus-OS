@@ -251,4 +251,21 @@ describe("Canvas HTTP owner/auth/conflict/download", () => {
     expect((await create()).statusCode).toBe(409);
     expect(store.get("p", "local-owner", id)?.revision.content).toBe("newer");
   });
+
+  it("stores, versions, restores and isolates complete multi-sheet workbooks",async()=>{
+    const base="/api/v1/projects/p/tables",id=randomUUID();
+    const sheet=(id:string,name:string,value:string)=>({id,name,table:{delimiter:",",headers:["Amount"],rows:[[value]]},settings:{types:["number"],columns:[0],filters:[],sort:null,group:null,measure:0,chart:{kind:"scatter",x:0,y:0}}});
+    const workbook={schema:"kosmora.studio.workbook",version:1,name:"Complete",active_sheet:"b",sheets:[sheet("a","Source","1"),sheet("b","Total","2")]};
+    const content=JSON.stringify(workbook),payload={client_id:id,title:"Complete",content};
+    const created=await app.inject({method:"POST",url:base,payload});expect(created.statusCode).toBe(201);
+    expect((await foreign.inject({method:"GET",url:base+"/"+id})).statusCode).toBe(404);
+    const changed=JSON.stringify({...workbook,sheets:[workbook.sheets[0],sheet("b","Total","3")]});
+    expect((await app.inject({method:"PUT",url:base+"/"+id,payload:{title:"Complete",baseVersion:1,content:changed}})).statusCode).toBe(200);
+    expect((await app.inject({method:"PUT",url:base+"/"+id,payload:{title:"Complete",baseVersion:1,content}})).statusCode).toBe(409);
+    const restored=await app.inject({method:"POST",url:base+"/"+id+"/restore",payload:{baseVersion:2,sourceVersion:1}});
+    expect(restored.statusCode).toBe(200);expect(restored.json<{revision:{content:string}}>().revision.content).toBe(content);
+    const fetched=await app.inject({method:"GET",url:base+"/"+id+"/download"});expect(fetched.body).toBe(content);
+    const invalid=await app.inject({method:"POST",url:base,payload:{...payload,client_id:randomUUID(),content:JSON.stringify({...workbook,active_sheet:"missing"})}});
+    expect(invalid.statusCode).toBe(400);
+  });
 });

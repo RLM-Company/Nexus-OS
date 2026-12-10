@@ -494,7 +494,7 @@ export function importXlsxSheet(
         const style=cell.style?styleCatalog[Number(cell.style)]:undefined;
         if(style&&Object.keys(style).length){if(styles.length<CELL_STYLE_LIMIT)styles.push({row:currentRow-headerRow-1,column:cell.column,style});else droppedStyles++;}
         if(currentRow>headerRow&&value.trim()){
-          if(cell.type==="n"&&!cell.hasFormula||cell.type==="n"&&cell.hasFormula&&cell.hasValue)numeric.add(cell.column);else nonNumeric.add(cell.column);
+          if(cell.type==="n"&&(!cell.hasFormula||cell.hasValue))numeric.add(cell.column);else nonNumeric.add(cell.column);
         }
       }
       sparse.get(currentRow)!.set(cell.column, value);
@@ -517,7 +517,7 @@ export function importXlsxSheet(
   }
   const warnings = [
     "Импорт использует сохранённые значения Excel. Формулы не вычисляются.",
-    "Форматы отображения Excel (даты, проценты, лидирующие нули) не пересчитываются: числа и даты сохраняются как исходный текст; выбирайте числовой тип явно."
+    "Даты, сложные числовые форматы и лидирующие нули не пересчитываются. Однозначно числовые столбцы определяются по типам ячеек."
   ];
   if (formulaUncached)
     warnings.push(

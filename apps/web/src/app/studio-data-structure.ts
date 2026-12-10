@@ -294,7 +294,11 @@ export function applyFormulaEdit(
     throw Error("Достигнут лимит 2000 формул.");
   const table = applyDataCellEdit(state.table, edit);
   if (table === state.table && was === enabled) return state;
-  if (was === enabled) return { ...state, table };
+  if (was === enabled) {
+    validateFormulaCells(table,state.settings);
+    if(bytes({table,settings:state.settings})>DATA_LIMITS.workspaceBytes-1024)throw Error("Таблица превышает 16 МБ.");
+    return {...state,table};
+  }
   const formula_cells = existing.filter((cell) => !same(cell));
   if (enabled) formula_cells.push({ row: edit.row, column: edit.column });
   const settings = { ...state.settings, formula_cells };

@@ -312,7 +312,7 @@ export function DataWorkbench({
 
   async function loadFile(file: File, fromProject = false) {
     if (
-      book &&
+      book && !fromProject &&
       !window.confirm("Закрыть текущую книгу? Сначала сохраните её JSON, если правки нужны.")
     )
       return;
@@ -788,7 +788,6 @@ export function DataWorkbench({
       : null;
   return (
     <section className={styles.root} aria-label="Data Workbench">
-      {!book && (
         <ProjectTables
           projectId={projectId}
           hasTable={!!table && !!settings}
@@ -798,6 +797,7 @@ export function DataWorkbench({
           {...(onProjectAvailable ? { onProjectAvailable } : {})}
           snapshot={async () => {
             if (!table || !settings) throw new Error("Сначала откройте таблицу.");
+            if(currentBook)return serializeDataWorkbook(currentBook);
             return (
               await exportWorkspace(name, table, settings, new AbortController().signal)
             ).text();
@@ -813,7 +813,6 @@ export function DataWorkbench({
             )
           }
         />
-      )}
       <fieldset className={styles.workingBody} disabled={serverBusy}>
         <header className={styles.header}>
           <span className={styles.icon}>
@@ -900,7 +899,7 @@ export function DataWorkbench({
         )}
         {book && (
           <small>
-            Книга сохраняется целиком в локальный workbook JSON. Проектное хранение и общая история листов будут добавлены отдельно. CSV/XLSX и отчёты ниже
+            Книга сохраняется целиком в workbook JSON. Версии всей книги можно сохранять в проекте до 2 МиБ. История отмены относится к текущему листу. CSV/XLSX и отчёты ниже
             относятся только к активному листу.
           </small>
         )}
