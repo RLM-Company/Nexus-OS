@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { readGameProjectArchive } from "./game-project-archive";
 import { strToU8, zipSync } from "fflate";
 import { readGameSources } from "./game-project-sources";
 import { createGameProjectHtml, gameWorkerSource } from "./game-project-runtime";
@@ -157,11 +158,12 @@ export function GameSourcePreview({
                 )
               );
               entries["README.txt"] = strToU8(
-                objScene
+                world ? "Автономная 2D-карта игрового 3D-мира в index.html. Полная WebGL-сцена доступна после импорта project.json в Kosmora. Управление WASD / стрелки. Никаких внешних зависимостей.\\n" : objScene
                   ? "Модель и встроенные ресурсы сохраняются в project.json; откройте ZIP в Kosmora Games для редактируемого 3D-просмотра. index.html — снимок исходников на момент экспорта, а не редактор.\n"
                   : "Kosmora Games — исходники браузерной игры\nОткройте index.html, чтобы играть без сервера и интернета.\nscene.html — статичная сцена, styles.css — оформление, game.js — логика Canvas 2D в Worker.\nindex.html содержит снимок исходников на момент экспорта. После правок импортируйте project.json в Games и экспортируйте снова.\nПоле 800x500. API: game.ctx, game.keys (lower-case), game.pointer{x,y,down}, game.onUpdate(dt), game.onKey(key,down), game.onPointer(pointer).\nНужен современный браузер с OffscreenCanvas. Это браузерный проект, не Unity/Godot и не нативная сборка.\n"
               );
               const bytes = zipSync(entries, { level: 6 });
+              if(readGameProjectArchive(bytes)!==content)throw Error("ZIP_ROUNDTRIP_FAILED");
               const url = URL.createObjectURL(
                 new Blob([new Uint8Array(bytes)], { type: "application/zip" })
               );

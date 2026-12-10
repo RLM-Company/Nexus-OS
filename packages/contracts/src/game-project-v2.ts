@@ -108,7 +108,7 @@ export function parseGameProjectV2(source: string): GameProjectV2 {
   }
   if (!Value.Check(GameProjectV2Schema, value)) throw Error("INVALID_GAME_PROJECT_V2");
   const project = value;
-  validateGameProjectFiles([{name:"scene.html",content:project.files.scene_html},{name:"styles.css",content:project.files.styles_css},{name:"game.js",content:project.files.game_js}]);
+  let total=0;for(const value of Object.values(project.files)){const bytes=new TextEncoder().encode(value).length;total+=bytes;if(bytes>64000||!value.isWellFormed()||value.includes("\\0")||total>128*1024)throw Error("INVALID_GAME_PROJECT_V2");}
   if (project.world) {
     if (project.launch.runtime !== "web3d_sandbox" || new Set(project.world.obstacles.map(o=>o.id)).size !== project.world.obstacles.length || !worldPointFree(project.world,project.world.player) || !worldPointFree(project.world,project.world.goal) || Math.hypot(project.world.player.x-project.world.goal.x,project.world.player.z-project.world.goal.z)<1) throw Error("INVALID_GAME_WORLD");
   }
@@ -155,6 +155,7 @@ export function migrateGameProject(source:string,title:string): string {
 export function validateGeneratedGameV2(files:readonly {name:string;content:string}[], runtime:"canvas2d_worker"|"web3d_sandbox"):GameProjectV2{
   if(files.length!==1||files[0]!.name!=="game.json")throw Error("INVALID_GAME_PROJECT_RESULT");
   const project=parseGameProjectV2(files[0]!.content);
+  validateGameProjectFiles([{name:"scene.html",content:project.files.scene_html},{name:"styles.css",content:project.files.styles_css},{name:"game.js",content:project.files.game_js}]);
   if(project.launch.runtime!==runtime || (runtime==="web3d_sandbox"&&!project.world))throw Error("INVALID_GAME_WORLD");
   return project;
 }

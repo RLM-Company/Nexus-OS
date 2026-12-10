@@ -41,7 +41,7 @@ function start() {
   try {
     url=URL.createObjectURL(new Blob([data.worker],{type:'text/javascript'}));
     worker=new Worker(url); URL.revokeObjectURL(url);
-    const launched=worker;
+    const launched=worker;let pointerAt=0;
     worker.onerror=(event)=>{ if(worker!==launched)return; event.preventDefault(); report('Ошибка',event.message+' · строка '+event.lineno); diagnostic(event.message+' · строка '+event.lineno,event.lineno); stop('Ошибка в game.js'); };
     worker.onmessage=(event)=>{
       if(!worker || worker!==launched) return;
@@ -62,6 +62,7 @@ function start() {
     stage.addEventListener('keyup',event=>{ event.preventDefault(); worker?.postMessage({type:'key',key:event.key.toLowerCase(),down:false}); });
     stage.addEventListener('blur',()=>worker?.postMessage({type:'reset-input'}));
     for(const name of ['pointerdown','pointermove','pointerup','pointercancel']) stage.addEventListener(name,event=>{
+      if(name==='pointermove' && performance.now()-pointerAt<16)return;pointerAt=performance.now();
       if(name==='pointerdown') { stage.focus(); stage.setPointerCapture(event.pointerId); }
       const rect=stage.getBoundingClientRect(); worker?.postMessage({type:'pointer',x:(event.clientX-rect.left)*800/rect.width,y:(event.clientY-rect.top)*500/rect.height,down:(event.buttons&1)!==0});
     });

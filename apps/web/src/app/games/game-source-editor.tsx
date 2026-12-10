@@ -10,7 +10,7 @@ import { CanvasComparison } from "../canvas-editor/canvas-comparison";
 import { GAME_ARCHIVE_MAX_BYTES, readGameProjectArchive } from "./game-project-archive";
 import { SiteEditAgent } from "../sites/site-edit-agent";
 import { readGameSources } from "./game-project-sources";
-import { migrateGameProject, GAME_PROJECT_V2_FORMAT } from "@cosmora/contracts/game-project-v2";
+import { migrateGameProject, parseGameProjectV2, GAME_PROJECT_V2_FORMAT } from "@cosmora/contracts/game-project-v2";
 import { applyV2FieldEdit } from "./game-project-v2-edits";
 import { V2ScenePanel } from "./v2-scene-panel";
 import styles from "./game-source.module.css";
@@ -102,7 +102,7 @@ export function GameSourceEditor({
       return false;
     }
   })();
-  if(isV2){try{project={format:"kosmora.game-project.v1",files:readGameSources(content).files};}catch{/* raw recovery */}}
+  if(isV2){try{const v2=parseGameProjectV2(content);project={format:"kosmora.game-project.v1",files:[{name:"scene.html",content:v2.files.scene_html},{name:"styles.css",content:v2.files.styles_css},{name:"game.js",content:v2.files.game_js}]};}catch{/* raw recovery */}}
   const replacement=(value:string):string|null=>{if(!project)return null; if(isV2){const field=selected==="scene.html"?"scene_html":selected==="styles.css"?"styles_css":"game_js";const result=applyV2FieldEdit(content,{field,value});if(!result.ok){setRestoreError(result.error);return null;}return result.json;}return replaceSource(project,selected,value);};
   const file = project?.files.find((item) => item.name === selected);
   const original = checkpoint?.path===selected?{name:selected,content:checkpoint.content}:baselineFiles.find((item) => item.name === selected);
