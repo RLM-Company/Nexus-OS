@@ -30,6 +30,7 @@ export function SiteFileTree({
   const [selected, setSelected] = useState("index.html");
   const groups = [
     { name: "Страницы", kind: "page" },
+    { name: "Стили", kind: "style" },
     { name: "Ресурсы", kind: "asset" }
   ] as const;
   const needle = query.trim().toLowerCase();
@@ -62,7 +63,7 @@ export function SiteFileTree({
                 <button type="button" key={file.path} className={styles.fileRow}
                   aria-current={active === file.path ? "true" : undefined}
                   onClick={() => { setSelected(file.path); onOpen(file); }}>
-                  <span aria-hidden="true">{file.kind === "page" ? "<>" : "◇"}</span>
+                  <span aria-hidden="true">{file.kind === "page" ? "<>" : file.kind === "style" ? "CSS" : "◇"}</span>
                   <span>{file.path.split("/").at(-1)}</span>
                 </button>
               ))}
@@ -72,7 +73,7 @@ export function SiteFileTree({
         );
       })}
       {active && <small className={styles.filePath}>{active}</small>}
-      <p className={styles.caption}>Стили и скрипты отдельными файлами появятся после расширения формата. Здесь только реальные файлы текущего проекта.</p>
+      <p className={styles.caption}>Здесь только реальные файлы проекта. Исполняемые скрипты пока не поддерживаются.</p>
     </section>
   );
 }
