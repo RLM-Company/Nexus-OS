@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentsV2 } from "@cosmora/contracts";
 import { instantiateDocumentTemplate } from "@cosmora/core";
-import { editHistory, pushEdit, undoEdit, redoEdit } from "./documents-v2-editor-client";
+import { editHistory, pushEdit, undoEdit, redoEdit, confirmsDocumentSave } from "./documents-v2-editor-client";
 
 const document: DocumentsV2 = {
   ...instantiateDocumentTemplate({ template_id: "blank", template_revision: 1, title: "Initial" }),
@@ -22,5 +22,15 @@ describe("manual editor local undo and redo", () => {
     let history = editHistory(document);
     for (let i = 0; i < 50; i++) history = pushEdit(history, { ...document, title: String(i) });
     expect(history.past).toHaveLength(30);
+  });
+});
+
+describe("uncertain document save", () => {
+  it("only accepts the exact next revision", () => {
+    const candidate = {...document, title:"Draft"};
+    expect(confirmsDocumentSave(candidate,{...candidate,revision:2})).toBe(true);
+    expect(confirmsDocumentSave(candidate,{...candidate,revision:3})).toBe(false);
+    expect(confirmsDocumentSave(candidate,{...candidate,revision:2,title:"Concurrent"})).toBe(false);
+    expect(confirmsDocumentSave(candidate,{...candidate,revision:2,id:"other"})).toBe(false);
   });
 });
