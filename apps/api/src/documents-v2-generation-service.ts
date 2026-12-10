@@ -5,7 +5,8 @@ import {
   parseDocumentSectionProposal,
   buildDocumentSelectionPrompt,
   parseDocumentSelectionProposal,
-  type DocumentSelection
+  type DocumentSelection,
+  buildDocumentReviewPrompt, parseDocumentReview, type ReviewContext
 } from "@cosmora/core";
 import {
   documentGenerationFingerprint,
@@ -122,6 +123,14 @@ export class DocumentsV2GenerationService {
       prompt,
       (raw) => parseDocumentSelectionProposal(document, selection, raw)
     );
+  }
+  startReview(scope: DocumentSourceScope, input: Base, context: ReviewContext) {
+    if (input.consent !== true) throw Error("GENERATION_CONSENT_REQUIRED");
+    this.assertAllowed(scope);
+    const doc = this.documents.get(scope,input.document_id,input.revision);
+    const prompt = buildDocumentReviewPrompt(doc,context);
+    return this.start(scope,doc,{id:input.id,document_id:doc.id,revision:doc.revision,kind:"review",block_id:null,
+      input_sha256:documentGenerationFingerprint(prompt)},prompt,raw=>parseDocumentReview(doc,context,raw));
   }
   private start(
     scope: DocumentSourceScope,
