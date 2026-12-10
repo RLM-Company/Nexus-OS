@@ -18,6 +18,7 @@ export function createSiteProjectArchive(source: string): Uint8Array {
     ? [{ slug: "index", title: project.title || "Главная" }, ...project.pages]
     : [];
   const pageHtml = (html: string, slug: string) => {
+    if (project.stylesheet) html = html.replace(/<\/head\s*>/iu, (close) => '<link rel="stylesheet" href="styles.css">' + close);
     if (!links.length) return html;
     const nav =
       '<nav aria-label="Страницы сайта"><ul>' +
@@ -44,7 +45,7 @@ export function createSiteProjectArchive(source: string): Uint8Array {
     entries[file.path] =
       file.kind === "page"
         ? strToU8(pageHtml(file.content, file.path.slice(0, -5)))
-        : Uint8Array.from(atob(file.content), (character) => character.charCodeAt(0));
+        : file.encoding === "utf8" ? strToU8(file.content) : Uint8Array.from(atob(file.content), (character) => character.charCodeAt(0));
   }
   return zipSync(entries, { level: 6 });
 }
