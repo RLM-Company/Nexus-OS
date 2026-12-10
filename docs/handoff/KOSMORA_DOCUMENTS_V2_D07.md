@@ -1,0 +1,3 @@
+# D07 — native editable export
+
+Client-side OOXML ZIP export uses pinned existing fflate dependency. Native paragraphs, inline runs, heading outline levels, numbering, editable tables, page breaks, page dimensions, header/footer/page field, embedded owner-scoped raster assets and source anchor appendix. TXT is plain UTF-8. Existing measured browser print-to-PDF remains available. No remote resource references in generated DOCX. WebP converted locally to PNG. Bounded resources; missing images or invalid XML cause explicit failure. Floating image wrapping is approximated as inline placement; Word pagination/fonts and browser PDF will differ. Real Word/LibreOffice acceptance and CI pending; no deployment.

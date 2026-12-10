@@ -13,7 +13,7 @@ type TextProps = {
   label: string;
   onChange: (block: StyledTextBlock) => void;
   onError: (message: string) => void;
-  onSelection?: (range:{block_id:string;start_utf16:number;end_utf16:number})=>void;
+  onSelection?: ((range:{block_id:string;start_utf16:number;end_utf16:number})=>void) | undefined;
 };
 function inlineCss(style: DocumentInlineStyle): CSSProperties {
   return {

@@ -8,6 +8,7 @@ import {
   readDocumentRevision, restoreDocumentRevision, readRecoveryDraft, writeRecoveryDraft, discardRecoveryDraft, equalDocumentJson, type RecoveryDraft, type EditHistory, type RevisionSummary
 } from "./documents-v2-editor-client";
 import styles from "./documents-v2-editor.module.css";
+import { buildDocumentDocx, collectDocumentExportImages, documentPlainText, downloadDocumentExport } from "./documents-v2-export";
 import { DocumentPrintPreview } from "./documents-v2-print-preview";
 import { DocumentImageInsert, DocumentImageEditor } from "./documents-v2-image-panel";
 import { StyledTextEditor, DocumentPageFormatting } from "./documents-v2-formatting-panel";
@@ -187,6 +188,14 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,o
     <div className={styles.toolbar}>
       <button type="button" disabled={busy} onClick={()=>setPrintSnapshot(structuredClone(draft))}>Сформировать печатный предпросмотр</button>
       {printSnapshot&&<button type="button" onClick={()=>setPrintSnapshot(null)}>Закрыть предпросмотр</button>}
+      <button type="button" disabled={busy} onClick={()=>void run(async(signal)=>{
+        const images=await collectDocumentExportImages(projectId,draft,signal);
+        signal.throwIfAborted();downloadDocumentExport(draft,buildDocumentDocx(draft,images),"docx");
+      })}>Скачать DOCX</button>
+      <button type="button" disabled={busy} onClick={()=>void run(()=>{
+        downloadDocumentExport(draft,new TextEncoder().encode(documentPlainText(draft)),"txt");return Promise.resolve();
+      })}>Скачать TXT</button>
+      <small>Экспорт текущего черновика. DOCX сохраняет редактируемый текст, таблицы и изображения; обтекание упрощается до отдельных блоков.</small>
     </div>
     {printSnapshot&&<DocumentPrintPreview key={JSON.stringify(printSnapshot.page_layout)+":"+printSnapshot.revision+":"+printSnapshot.blocks.length} projectId={projectId} document={printSnapshot}/>}
 

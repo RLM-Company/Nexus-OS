@@ -8,6 +8,7 @@ export function DocumentSelectionPanel({projectId,document,selection,disabled,on
   projectId:string;document:DocumentsV2;selection:DocumentSelection|null;disabled:boolean;onAccept:(document:DocumentsV2)=>void;
 }){
   const url=documentUrl(projectId,document.id)+"/generation";
+  const [opened,setOpened]=useState(false);
   const [status,setStatus]=useState<GenerationStatus|null>(null);
   const [brief,setBrief]=useState("");
   const [consent,setConsent]=useState(false);
@@ -17,6 +18,7 @@ export function DocumentSelectionPanel({projectId,document,selection,disabled,on
   const [preview,setPreview]=useState<JobDetail|null>(null);
   const pending=useRef<AbortController|null>(null);
   useEffect(()=>{
+    if(!opened)return;
     const controller=new AbortController();
     let loading=false;
     const refresh=async()=>{
@@ -31,7 +33,7 @@ export function DocumentSelectionPanel({projectId,document,selection,disabled,on
     void refresh();
     const timer=window.setInterval(()=>void refresh(),2500);
     return()=>{window.clearInterval(timer);controller.abort();pending.current?.abort();};
-  },[url]);
+  },[url,opened]);
   const run=async(action:(signal:AbortSignal)=>Promise<void>)=>{
     if(pending.current)return;
     const controller=new AbortController();pending.current=controller;setBusy(true);setError("");
@@ -51,7 +53,7 @@ export function DocumentSelectionPanel({projectId,document,selection,disabled,on
   const block=selection?document.blocks.find(item=>item.id===selection.block_id):undefined;
   const text=block&&(block.kind==="paragraph"||block.kind==="heading")&&selection?block.text.slice(selection.start_utf16,selection.end_utf16):"";
   const proposal=preview?.result as DocumentSelectionProposal|null|undefined;
-  return <details>
+  return <details onToggle={event=>setOpened(event.currentTarget.open)}>
     <summary>Редактирование выделенного текста с ИИ</summary>
     {disabled&&<p>Сначала сохраните текущие изменения документа.</p>}
     <fieldset className={styles.toolbar} disabled={disabled||busy||active||Boolean(waiting)}>
