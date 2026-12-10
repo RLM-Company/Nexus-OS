@@ -38,6 +38,7 @@ type Run = {
   question: string;
   search_mode?: ResearchSearchMode;
   search_queries?: string[];
+  planned_queries?:string[];
   parent_run_id?: string;
   activity?: NonNullable<ResearchRun["activity"]>;
   excluded_source_ids?: string[];
@@ -188,9 +189,13 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState("");
   const [question, setQuestion] = useState("");
+  const [customPlan,setCustomPlan]=useState(false);
+  const [planText,setPlanText]=useState("");
   const [searchMode, setSearchMode] = useState<ResearchSearchMode>("search");
   const maxQuestionLength = searchMode === "search" ? 240 : 2000;
   const profile = availability?.profiles?.[searchMode];
+  const plannedQueries=planText.split("\n").map(line=>line.trim().replace(/\s+/gu," ")).filter(Boolean);
+  const planInvalid=customPlan&&searchMode!=="search"&&(!plannedQueries.length||plannedQueries.length>(profile?.maxQueries??0)||plannedQueries.some(query=>query.length<3||query.length>240||!query.isWellFormed())||new Set(plannedQueries.map(query=>query.toLowerCase())).size!==plannedQueries.length);
   const maxSources = profile?.maxSources ?? availability?.limits.maxSources ?? 4;
   const maxRunMilliseconds =
     profile?.maxRunMilliseconds ?? availability?.limits.maxRunMilliseconds ?? 45_000;
@@ -332,6 +337,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
       !destination ||
       question.trim().length < 8 ||
       question.trim().length > maxQuestionLength ||
+      planInvalid ||
       (searchMode !== "search" && !profile)
     )
       return;
@@ -341,6 +347,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
       question: question.trim(),
       synthesize,
       ...(searchMode === "search" ? {} : { search_mode: searchMode }),
+      ...(customPlan&&searchMode!=="search"?{planned_queries:plannedQueries}:{}),
       ...(refinement
         ? {
             parent_run_id: refinement.id,
@@ -395,6 +402,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
   const openRefinement = (run: Run, draft: string) => {
     selectRun(run.id);
     setRefinement(run);
+    setCustomPlan(false);setPlanText("");
     setReuseParentEvidence(readRefinementReuse(run.id));
     setSearchMode(run.search_mode ?? "search");
     setQuestion(draft);
@@ -543,12 +551,20 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               />{" "}
               Синтезировать ответ моделью (учитываются расходы)
             </label>
+            {searchMode!=="search"&&profile&&<div className={styles.line}>
+              <label><input type="checkbox" checked={customPlan} disabled={busy} onChange={event=>{setCustomPlan(event.target.checked);if(event.target.checked&&!planText)setPlanText(Array.from(question.trim()).slice(0,240).join(""));}}/>Утвердить собственный план поиска</label>
+            </div>}
+            {customPlan&&searchMode!=="search"&&profile&&<div>
+              <label>Запросы плана (по одному на строку)<textarea rows={5} value={planText} maxLength={2410} disabled={busy} onChange={event=>setPlanText(event.target.value)}/></label>
+              <small>{plannedQueries.length} из {profile.maxQueries} запросов, 3–240 символов каждый. Запросы передаются поисковому сервису; не вводите секреты. Только этот список, в заданном порядке; лимиты могут остановить поиск раньше.</small>
+              {planInvalid&&<p role="alert">Укажите неповторяющиеся запросы в пределах лимита.</p>}
+            </div>}
             {question.trim().length >= 8 && (
               <details>
                 <summary>План поиска</summary>
                 <ol>
-                  <li>Искать по вопросу «{question.trim()}» в SearxNG.</li>
-                  {searchMode !== "search" && profile && (
+                  <li>{customPlan&&searchMode!=="search"?"Выполнить утверждённые запросы по порядку.":`Искать по вопросу «${question.trim()}» в SearxNG.`}</li>
+                  {searchMode !== "search" && profile && !customPlan && (
                     <li>
                       Уточнять запросы по пробелам в выдержках: до {profile.maxQueries} запросов.
                     </li>
@@ -573,6 +589,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 !(refinement?.project_id ?? projectId) ||
                 question.trim().length < 8 ||
                 question.trim().length > maxQuestionLength ||
+                planInvalid ||
                 (searchMode !== "search" && !profile) ||
                 question.trim() === refinement?.question
               }
@@ -643,6 +660,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               <p className={styles.label}>ИССЛЕДОВАНИЕ · {statuses[current.status]}</p>
               <h2>{current.question}</h2>
               <p>{searchModeLabels[current.search_mode ?? "search"]}</p>
+              {current.planned_queries?.length ? <details open><summary>Утверждённый план поиска</summary><ol>{current.planned_queries.map(query=><li key={query}>{current.search_queries?.includes(query)?"Выполнен":"Не выполнен"} — {query}</li>)}</ol><small>План ограничен бюджетом запросов, страниц и времени. Выполненный запрос не означает подтверждение факта.</small></details>:null}
               {Boolean(current.search_queries?.length) && (
                 <details>
                   <summary>Выполненные запросы ({current.search_queries?.length})</summary>
@@ -758,6 +776,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                     disabled={busy || !availability?.available}
                     onClick={() => {
                       setRefinement(null);
+                      setCustomPlan(false);setPlanText("");
                       setProjectId(current.project_id);
                       setSearchMode(current.search_mode ?? "search");
                       setQuestion(current.question);

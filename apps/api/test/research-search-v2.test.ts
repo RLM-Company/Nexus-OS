@@ -6,7 +6,7 @@ import { researchProfile, researchSnapshotView } from "@cosmora/core";
 import { ResearchCoordinator } from "../src/research/research-coordinator.js";
 import { ResearchPageReader } from "../src/research/page-reader.js";
 import { ResearchStore } from "../src/research/research-store.js";
-import { nextResearchQuery, rankResearchCandidates } from "../src/research/search-planner.js";
+import { nextResearchQuery, rankResearchCandidates, validateResearchPlan } from "../src/research/search-planner.js";
 import { WebSearch } from "../src/web-search.js";
 
 it("keeps legacy bounds and exposes genuinely different server profiles", () => {
@@ -146,4 +146,27 @@ it("executes multiple distinct queries, checkpoints them and preserves deduplica
     await coordinator.stop();
     db.close();
   }
+});
+
+it("validates an explicit owner plan and never adds page-derived queries",()=>{
+  const question="Тариф Alpha: сравнить стоимость и ограничения";
+  const planned_queries=validateResearchPlan(["  Alpha   тариф  ","Alpha ограничения"],"deep_research")!;
+  expect(planned_queries).toEqual(["Alpha тариф","Alpha ограничения"]);
+  expect(nextResearchQuery({question,planned_queries,sources:[]})).toBe("Alpha тариф");
+  expect(nextResearchQuery({question,planned_queries,search_queries:["Alpha тариф"],sources:[]})).toBe("Alpha ограничения");
+  expect(nextResearchQuery({question,planned_queries,search_queries:planned_queries,sources:[]})).toBeUndefined();
+  expect(()=>validateResearchPlan(["Alpha"," alpha "],"deep_research")).toThrow("RESEARCH_PLAN_INVALID");
+  expect(()=>validateResearchPlan(["Alpha"],"search")).toThrow();
+  expect(()=>validateResearchPlan(Array.from({length:6},(_,i)=>"Alpha "+i),"deep_search")).toThrow();
+  expect(()=>validateResearchPlan(["x".repeat(241)],"deep_research")).toThrow();
+});
+it("persists exact approved plan across storage reload, with owner isolation",()=>{
+  const db=new DatabaseSync(":memory:");
+  db.exec(readFileSync(new URL("../src/research/migration.sql",import.meta.url),"utf8"));
+  try{
+    const store=new ResearchStore(db),plan=["Alpha price","Alpha limits"];
+    const run=store.create("owner","actor","project","Alpha research",undefined,false,undefined,false,"deep_research",plan);
+    expect(new ResearchStore(db).get(run.id,"owner")?.planned_queries).toEqual(plan);
+    expect(store.get(run.id,"foreign")).toBeNull();
+  }finally{db.close();}
 });
