@@ -27,7 +27,7 @@ import { GameSourceEditor } from "../games/game-source-editor";
 import { GameSourcePreview } from "../games/game-source-preview";
 import { bindGameDiagnostic, type GameDiagnosticState } from "../games/game-error-diagnostic";
 import { SiteFileTree } from "../sites/site-file-tree";
-import { parseSiteProject, siteProjectFiles } from "@cosmora/contracts/site-project";
+import { parseSiteProject, siteProjectFiles, sitePageForPreview } from "@cosmora/contracts/site-project";
 import { SiteProjectPanel } from "../sites/site-project-panel";
 import { siteProjectFromDocument } from "../sites/site-project-compose";
 import { ShiningText, SystemMessage } from "../ui/kosmora-controls";
@@ -837,7 +837,7 @@ function ScopedCanvasEditor({
     }
   })();
   const activeSitePreview = !revisionPreview && siteSelectedFile?.kind === "page"
-    ? siteSelectedFile.content
+    ? sitePageForPreview(parseSiteProject(draft.content), siteSelectedFile.path)
     : siteDocumentPreview;
   const readHistory = async (version?: number) => {
     if (working || !selected) return;
