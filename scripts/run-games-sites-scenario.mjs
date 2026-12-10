@@ -93,7 +93,7 @@ const game = {
   ],
   model: { name: "ship.obj", format: "obj-lite", data: model }
 };
-const siteHtml = "<html><body><h1>Космический курьер</h1><p>Игра про доставку.</p></body></html>";
+const siteHtml = "<html><body><h1>Космический курьер</h1><p>Доставь груз за 60 секунд</p></body></html>";
 const site = {
   format: "kosmora.site-project.v1",
   title: "Сайт игры",
@@ -196,7 +196,7 @@ async function main() {
       "styles_css.txt": strToU8(JSON.parse(gameJson).files.styles_css),
       "game_js.txt": strToU8(JSON.parse(gameJson).files.game_js),
       "site.project.json": strToU8(siteJson),
-      "index.html": strToU8(site.html),
+      "index.html": strToU8(siteProject.parseSiteProject(siteJson).html),
       "README.txt": strToU8(
         "Kosmora Games+Sites export; source of truth is project.json and site.project.json.\n"
       )
