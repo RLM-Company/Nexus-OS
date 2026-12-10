@@ -2,7 +2,7 @@ name: Sites v2 CI diagnostics
 
 on:
   push:
-    branches: [feat/sites-v2-s07-file-editor]
+    branches: [integration/kosmora-sites-release]
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/sites-v2-s07-file-editor' || github.ref_name == 'feat/sites-v2-s07-file-editor'
+    if: github.head_ref == 'integration/kosmora-sites-release' || github.ref_name == 'integration/kosmora-sites-release'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -31,7 +31,7 @@ jobs:
       - name: Pinned formatter output
         run: |
           set -euo pipefail
-          git diff --name-only -z ae67193a -- apps packages scripts SITES_2_0 | xargs -0 -r pnpm exec prettier --write --ignore-unknown
+          git diff --name-only -z 5aea68f4 -- apps packages scripts SITES_2_0 | xargs -0 -r pnpm exec prettier --write --ignore-unknown
           git diff --name-only -z | while IFS= read -r -d '' f; do
             printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
             base64 -w 120 "$f"
@@ -51,7 +51,7 @@ jobs:
         run: pnpm --filter @cosmora/web exec node scripts/sites-v2-prototype-check.mjs
 
       - name: Verify Sites studio browser acceptance
-        run: pnpm --filter @cosmora/web exec playwright test e2e/sites-workbench.spec.ts --workers=1
+        run: pnpm --filter @cosmora/web exec playwright test e2e/sites-workbench.spec.ts e2e/sites-release.spec.ts e2e/games-sites-acceptance.spec.ts --workers=1
         env:
           KOSMORA_E2E_PRODUCTION: "1"
           NEXT_TELEMETRY_DISABLED: "1"
