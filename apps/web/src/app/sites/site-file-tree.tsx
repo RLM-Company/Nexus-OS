@@ -8,11 +8,13 @@ export function SiteFileTree({
   content,
   format,
   dirty,
+  activePath,
   onOpen
 }: {
   content: string;
   format: string;
   dirty: boolean;
+  activePath?: string;
   onOpen: (file: SiteProjectFile) => void;
 }) {
   const files = useMemo((): SiteProjectFile[] => {
@@ -34,7 +36,7 @@ export function SiteFileTree({
     { name: "Ресурсы", kind: "asset" }
   ] as const;
   const needle = query.trim().toLowerCase();
-  const active = files.find((file) => file.path === selected)?.path ?? files[0]?.path;
+  const active = files.find((file) => file.path === (activePath ?? selected))?.path ?? files[0]?.path;
   return (
     <section className={styles.fileTree} aria-label="Дерево файлов сайта">
       <div className={styles.treeHeading}>
