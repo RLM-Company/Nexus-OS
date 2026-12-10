@@ -27,6 +27,7 @@ import {
   materializeFormulaValues
 } from "@cosmora/contracts/data-formulas";
 import { buildAdvancedChart } from "./studio-data-advanced-chart";
+import {buildPivot} from "./studio-data-pivot";
 import type { CsvTable } from "./studio-csv";
 
 type Message =
@@ -201,7 +202,8 @@ scope.onmessage = async (event: MessageEvent<Message>) => {
     const materialized = materializeFormulaValues(table, formulas);
     const result = queryData(materialized, req.settings);
     const advanced = buildAdvancedChart(materialized, req.settings, result.indexes);
-    scope.postMessage({ id: req.id, kind: "result", result, formulas, advanced });
+    const pivot=buildPivot(materialized,req.settings,result.indexes);
+    scope.postMessage({ id: req.id, kind: "result", result, formulas, advanced,pivot });
   } catch (error) {
     scope.postMessage({
       id: req.id,

@@ -25,6 +25,8 @@ import {
 import { TableFormatPanel, cellCss } from "./studio-data-format-panel";
 import { AdvancedChartPanel } from "./studio-data-advanced-chart-panel";
 import type { AdvancedChartResult } from "./studio-data-advanced-chart";
+import {PivotPanel} from "./studio-data-pivot-panel";
+import type {PivotResult} from "./studio-data-pivot";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import type { CsvTable } from "./studio-csv";
 import type { DataCellEdit } from "./studio-data-edit";
@@ -81,6 +83,7 @@ type Response =
       result: DataResult;
       formulas: FormulaValue[];
       advanced: AdvancedChartResult | null;
+      pivot:PivotResult|null;
     }
   | { id: number; kind: "restored" }
   | { id: number; kind: "progress"; message: string }
@@ -169,6 +172,7 @@ export function DataWorkbench({
     book && table && settings ? replaceWorkbookSheet(book, table, settings) : null;
   const [result, setResult] = useState<DataResult | null>(null);
   const [advanced, setAdvanced] = useState<AdvancedChartResult | null>(null);
+  const [pivot,setPivot]=useState<PivotResult|null>(null);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState("");
@@ -268,6 +272,7 @@ export function DataWorkbench({
       } else if (response.kind === "result" && response.id === queryId.current) {
         setFormulaValues(response.formulas);
         setAdvanced(response.advanced);
+        setPivot(response.pivot);
         setResult(response.result);
         setBusy(false);
         setProgress("");
@@ -1183,6 +1188,7 @@ export function DataWorkbench({
                 )
               )}
             </div>
+            <PivotPanel settings={settings} headers={columns} result={result?pivot:null} disabled={busy||exporting||serverBusy||!!cellEdit} onChange={next=>update(s=>{const {pivot:previous,...rest}=s;void previous;return next?{...rest,pivot:next}:rest;})}/>
             <div className={styles.box}>
               <h3>Диаграмма</h3>
               <AdvancedChartPanel
