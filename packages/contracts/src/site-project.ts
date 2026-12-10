@@ -148,6 +148,9 @@ function blockRange(project: SiteProject, block: SiteBlock): { start: number; en
   const start = project.html.indexOf(block.html);
   if (start < 0 || project.html.indexOf(block.html, start + 1) !== -1) return null;
   const end = start + block.html.length;
+  const body = /<body(?:\s[^>]*)?>/iu.exec(project.html);
+  const closing = /<\/body\s*>\s*<\/html\s*>\s*$/iu.exec(project.html);
+  if (!body || !closing || start < body.index + body[0].length || end > closing.index) return null;
   for (const other of project.blocks) {
     if (other.id === block.id || !other.html.trim()) continue;
     // Refuse overlaps with other saved sections, including duplicated fragments.
@@ -181,11 +184,14 @@ export function editSiteBlock(
     if (!range) return { ok: false, error: "AMBIGUOUS_SECTION" };
     html = html.slice(0, range.start) + value.html + html.slice(range.end);
   }
-  return saveSiteProject({
+  const next = {
     ...project,
     html,
     blocks: project.blocks.map((item) => item.id === id ? { ...item, title: value.title, html: value.html } : item)
-  });
+  };
+  if (block.html !== value.html && !blockRange(next, { ...block, ...value }))
+    return { ok: false, error: "AMBIGUOUS_SECTION" };
+  return saveSiteProject(next);
 }
 
 function nextSiteBlockNumber(project: SiteProject): number {
