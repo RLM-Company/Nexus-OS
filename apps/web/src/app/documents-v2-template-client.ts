@@ -107,9 +107,15 @@ export async function uploadDocumentSource(
   }
 }
 
-export function uploadTemplateReference(projectId:string,file:File,signal:AbortSignal,progress:(fraction:number)=>void){
-  if(!/\.(pdf|docx)$/iu.test(file.name))return Promise.reject(Error("Референс: PDF или DOCX, до 20 МБ."));
-  return uploadDocumentSource(projectId,file,signal,progress);
+export function uploadTemplateReference(
+  projectId: string,
+  file: File,
+  signal: AbortSignal,
+  progress: (fraction: number) => void
+) {
+  if (!/\.(pdf|docx)$/iu.test(file.name))
+    return Promise.reject(Error("Референс: PDF или DOCX, до 20 МБ."));
+  return uploadDocumentSource(projectId, file, signal, progress);
 }
 export function createDocumentDraft(
   projectId: string,

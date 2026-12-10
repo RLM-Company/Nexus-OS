@@ -1,5 +1,9 @@
 import type { DocumentsV2 } from "@cosmora/contracts";
-import type { DocumentGenerationPlan, DocumentSectionProposal, DocumentSelectionProposal } from "@cosmora/core";
+import type {
+  DocumentGenerationPlan,
+  DocumentSectionProposal,
+  DocumentSelectionProposal
+} from "@cosmora/core";
 import { documentRequest, documentsBase, jsonRequest } from "./documents-v2-template-client";
 
 export type DocumentSummary = { id: string; revision: number; title: string; updated_at: string };

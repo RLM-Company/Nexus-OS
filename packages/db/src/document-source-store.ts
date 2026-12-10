@@ -72,9 +72,11 @@ export class DocumentSourceStore {
 
   list(scope: DocumentSourceScope): DocumentSource[] {
     this.authorize(scope);
-    return this.sql.prepare(
-      "SELECT id,name,format,bytes,sha256,received,sealed FROM documents_v2_sources WHERE owner_id=? AND project_id=? ORDER BY created_at DESC,id LIMIT 50"
-    ).all(scope.owner_id,scope.project_id) as DocumentSource[];
+    return this.sql
+      .prepare(
+        "SELECT id,name,format,bytes,sha256,received,sealed FROM documents_v2_sources WHERE owner_id=? AND project_id=? ORDER BY created_at DESC,id LIMIT 50"
+      )
+      .all(scope.owner_id, scope.project_id) as DocumentSource[];
   }
   get(scope: DocumentSourceScope, id: string): DocumentSource {
     this.authorize(scope);

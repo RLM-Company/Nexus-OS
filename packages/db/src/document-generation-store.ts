@@ -93,7 +93,11 @@ export class DocumentGenerationStore {
       if (doc.revision !== input.revision) throw new DocumentsV2StorageError("CONFLICT");
       if (
         input.kind !== "plan" &&
-        !doc.blocks.some((b) => b.id === input.block_id && (b.kind === "paragraph" || (input.kind === "selection" && b.kind === "heading")))
+        !doc.blocks.some(
+          (b) =>
+            b.id === input.block_id &&
+            (b.kind === "paragraph" || (input.kind === "selection" && b.kind === "heading"))
+        )
       )
         throw new DocumentsV2StorageError("INVALID_DOCUMENT");
       if (

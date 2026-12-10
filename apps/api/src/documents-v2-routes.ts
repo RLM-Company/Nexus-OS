@@ -65,7 +65,7 @@ export function registerDocumentsV2Routes(
     registerDocumentEditorRoutes(app, documents, identityFor, images);
     if (images) registerDocumentImageRoutes(app, images, identityFor, media);
   }
-  registerDocumentsV2EvidenceRoutes(app,sources,pages,documents,identityFor);
+  registerDocumentsV2EvidenceRoutes(app, sources, pages, documents, identityFor);
   // Separate media type: does not replace the legacy library's octet-stream parser.
   app.addContentTypeParser(
     chunkMime,

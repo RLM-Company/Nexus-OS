@@ -582,7 +582,7 @@ export function DocumentsV2TemplatePanel({ projectId }: { projectId: string }) {
           )}
         </div>
       )}
-      <DocumentEvidencePanel projectId={projectId}/>
+      <DocumentEvidencePanel projectId={projectId} />
       <DocumentsV2GenerationWorkspace projectId={projectId} created={created} />
     </section>
   );

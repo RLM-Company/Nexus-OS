@@ -1,7 +1,11 @@
 "use client";
 import { useState, type CSSProperties } from "react";
 import type { DocumentInlineStyle, DocumentsV2 } from "@cosmora/contracts";
-import { formatTextRange, replaceStyledText, type StyledTextBlock } from "@cosmora/core/documents-browser";
+import {
+  formatTextRange,
+  replaceStyledText,
+  type StyledTextBlock
+} from "@cosmora/core/documents-browser";
 import styles from "./documents-v2-editor.module.css";
 
 const fontChoices = ["Arial", "Times New Roman", "Georgia", "Verdana", "Calibri", "Courier New"];
@@ -13,7 +17,8 @@ type TextProps = {
   label: string;
   onChange: (block: StyledTextBlock) => void;
   onError: (message: string) => void;
-  onSelection?: ((range:{block_id:string;start_utf16:number;end_utf16:number})=>void) | undefined;
+  onSelection?:
+    ((range: { block_id: string; start_utf16: number; end_utf16: number }) => void) | undefined;
 };
 function inlineCss(style: DocumentInlineStyle): CSSProperties {
   return {
@@ -89,9 +94,11 @@ export function StyledTextEditor({
         maxLength={100000}
         disabled={disabled}
         onSelect={(event) => {
-          const start=event.currentTarget.selectionStart,end=event.currentTarget.selectionEnd;
-          setRange({start,end,text:block.text});
-          if(start<end)onSelection?.({block_id:block.id,start_utf16:start,end_utf16:end});
+          const start = event.currentTarget.selectionStart,
+            end = event.currentTarget.selectionEnd;
+          setRange({ start, end, text: block.text });
+          if (start < end)
+            onSelection?.({ block_id: block.id, start_utf16: start, end_utf16: end });
         }}
         onChange={(event) => {
           try {
