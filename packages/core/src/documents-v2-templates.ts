@@ -1,4 +1,4 @@
-import type { DocumentsV2, DocumentsV2Block } from "@cosmora/contracts";
+import type { DocumentsV2, DocumentsV2Block, StoredDocumentTemplate } from "@cosmora/contracts";
 import { validateDocumentsV2 } from "./documents-v2.js";
 
 type Style = DocumentsV2["default_style"];
@@ -115,7 +115,11 @@ export function instantiateDocumentTemplate(input: {
     (item) => item.id === input.template_id && item.revision === input.template_revision
   );
   if (!template) throw Error("DOCUMENT_TEMPLATE_NOT_FOUND");
-  if (!input.title.trim() || input.title.length > 500 || !input.title.isWellFormed())
+  return instantiateCustomDocumentTemplate({ ...template, references: [] }, input.title, input.formatting_locked);
+}
+
+export function instantiateCustomDocumentTemplate(template: StoredDocumentTemplate, title: string, formattingLocked?: boolean): Draft {
+  if (!title.trim() || title.length > 500 || !title.isWellFormed())
     throw Error("INVALID_DOCUMENT_TITLE");
   const blocks: DocumentsV2Block[] = template.sections.flatMap(
     (section): DocumentsV2Block[] => [
@@ -126,11 +130,11 @@ export function instantiateDocumentTemplate(input: {
   if (blocks.length === 0) blocks.push({ id: "body", kind: "paragraph", text: "" });
   const draft: Draft = {
     format: "kosmora.document.v2",
-    title: input.title,
+    title,
     template_ref: { id: template.id, revision: template.revision },
     page_layout: { ...template.page_layout },
     default_style: { ...template.default_style },
-    formatting_locked: input.formatting_locked === true,
+    formatting_locked: formattingLocked === true,
     styles: [],
     blocks,
     citations: []

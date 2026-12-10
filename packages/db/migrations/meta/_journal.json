@@ -743,6 +743,13 @@
       "when": 1796649600019,
       "tag": "0109_documents_v2_jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "6",
+      "when": 1796649600020,
+      "tag": "0110_documents_v2_templates",
+      "breakpoints": true
     }
   ]
 }

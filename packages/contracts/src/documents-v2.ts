@@ -118,3 +118,15 @@ export const DocumentsV2CoverageSchema = Type.Object(
   { additionalProperties: false }
 );
 export type DocumentsV2Coverage = Static<typeof DocumentsV2CoverageSchema>;
+
+export const DocumentTemplateInputSchema = Type.Object({
+  name: Type.String({ minLength: 1, maxLength: 160 }),
+  description: Type.String({ maxLength: 1000 }),
+  category: Type.Union([Type.Literal("general"), Type.Literal("academic"), Type.Literal("business")]),
+  page_layout: DocumentsV2Schema.properties.page_layout,
+  default_style: style,
+  sections: Type.Array(Type.Object({ id: Type.String({ minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9._-]+$" }), heading: Type.String({ minLength: 1, maxLength: 200 }) }, { additionalProperties: false }), { maxItems: 40 }),
+  references: Type.Array(Type.Object({ source_id: id, sha256: hash }, { additionalProperties: false }), { maxItems: 5 })
+}, { additionalProperties: false });
+export type DocumentTemplateInput = Static<typeof DocumentTemplateInputSchema>;
+export type StoredDocumentTemplate = DocumentTemplateInput & { id: string; revision: number };
