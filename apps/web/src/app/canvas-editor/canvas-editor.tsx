@@ -29,6 +29,7 @@ import { GameSourceEditor } from "../games/game-source-editor";
 import { GameSourcePreview } from "../games/game-source-preview";
 import { bindGameDiagnostic, type GameDiagnosticState } from "../games/game-error-diagnostic";
 import { SiteFileTree } from "../sites/site-file-tree";
+import { SiteEditAgent } from "../sites/site-edit-agent";
 import { SiteCodeEditor } from "../sites/site-code-editor";
 import { parseSiteProject, siteProjectFiles, sitePageForPreview } from "@cosmora/contracts/site-project";
 import { SiteProjectPanel } from "../sites/site-project-panel";
@@ -1169,6 +1170,9 @@ function ScopedCanvasEditor({
                 }}
               />
             </div>
+          )}
+          {sitePreview && !revisionPreview && (draft.format === "html" || draft.format === "code") && (
+            <SiteEditAgent key={siteFileScope + ":" + draft.baseVersion} projectId={projectId} content={draft.content} format={draft.format} path={siteFilePath} disabled={working || loading || conflict !== null || siteFilePending} onChange={(content) => setDraft((old) => ({ ...old, content }))} />
           )}
           {siteFilePending && <p role="status">Неприменённая правка файла: сохранение версии недоступно до применения или отмены.</p>}
           <div className={styles.count}>
