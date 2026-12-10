@@ -771,6 +771,13 @@
       "when": 1796649600023,
       "tag": "0113_documents_v2_image_assets",
       "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "6",
+      "when": 1796649600024,
+      "tag": "0114_documents_v2_drafts",
+      "breakpoints": true
     }
   ]
 }

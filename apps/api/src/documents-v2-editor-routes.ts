@@ -40,6 +40,43 @@ export function registerDocumentEditorRoutes(
     project_id: req.params.projectId,
     owner_id: identityFor(req).owner_id
   });
+  const validate = (owner: ReturnType<typeof scope>, current: DocumentsV2, candidate: DocumentsV2) => {
+    const verified = new Set<string>();
+    return prepareManualDocumentEdit(current, candidate, (assetId) => {
+      if (!images) return false;
+      if (!verified.has(assetId)) { images.get(owner,current.id,assetId); verified.add(assetId); }
+      return true;
+    });
+  };
+  const draftToken = Type.String({ pattern: "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$" });
+  app.get<{Params: Params}>(base + "/draft", {schema:{params:Type.Object(params)}}, (req,reply) => {
+    reply.header("Cache-Control","private, no-store");
+    try { return {draft:documents.readDraft(scope(req),req.params.documentId)}; }
+    catch (cause) { return error(reply,cause); }
+  });
+  app.put<{Params: Params; Body:{document:DocumentsV2;expected_token:string|null}}>(
+    base + "/draft",
+    {bodyLimit:20_001_024,schema:{params:Type.Object(params),body:Type.Object({
+      document:DocumentsV2Schema,expected_token:Type.Union([draftToken,Type.Null()])
+    },{additionalProperties:false})}},
+    (req,reply) => {
+      reply.header("Cache-Control","private, no-store");
+      try {
+        const owner=scope(req), current=documents.get(owner,req.params.documentId);
+        validate(owner,current,req.body.document);
+        return documents.writeDraft(owner,current.id,req.body.document,req.body.expected_token);
+      } catch(cause) { return error(reply,cause); }
+    }
+  );
+  app.delete<{Params: Params; Querystring:{token:string}}>(
+    base + "/draft",
+    {schema:{params:Type.Object(params),querystring:Type.Object({token:draftToken},{additionalProperties:false})}},
+    (req,reply) => {
+      reply.header("Cache-Control","private, no-store");
+      try { documents.discardDraft(scope(req),req.params.documentId,req.query.token); return {discarded:true}; }
+      catch(cause) { return error(reply,cause); }
+    }
+  );
   app.put<{ Params: Params; Body: DocumentsV2 }>(
     base,
     {
@@ -51,13 +88,11 @@ export function registerDocumentEditorRoutes(
       try {
         const owner = scope(req);
         const current = documents.get(owner, req.params.documentId);
-        const verified = new Set<string>();
-        const draft = prepareManualDocumentEdit(current, req.body, (assetId) => {
-          if (!images) return false;
-          if (!verified.has(assetId)) { images.get(owner,current.id,assetId); verified.add(assetId); }
-          return true;
-        });
-        return documents.save(owner, current.id, current.revision, draft);
+        const draft = validate(owner,current,req.body);
+        const token = req.headers["x-kosmora-draft-token"];
+        if (token !== undefined && (typeof token !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(token)))
+          throw new DocumentsV2StorageError("INVALID_DOCUMENT");
+        return documents.save(owner, current.id, current.revision, draft, token);
       } catch (cause) {
         return error(reply, cause);
       }

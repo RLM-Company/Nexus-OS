@@ -19,6 +19,7 @@ type Checkpoint = {
   ordinal: number;
   input_sha256: string;
 };
+export type DocumentRecoveryDraft = { token: string; updated_at: string; document: DocumentsV2 };
 type RevisionRow = {
   content_json: string;
   sha256: string;
@@ -82,9 +83,10 @@ export class DocumentsV2Store {
       .prepare(
         `SELECT
       (SELECT coalesce(sum(r.bytes),0) FROM documents_v2_revisions r JOIN documents_v2 d ON d.id=r.document_id WHERE d.project_id=? AND d.owner_id=?) +
-      (SELECT coalesce(sum(length(CAST(result_json AS BLOB))),0) FROM documents_v2_checkpoints WHERE project_id=? AND owner_id=?) AS bytes`
+      (SELECT coalesce(sum(length(CAST(result_json AS BLOB))),0) FROM documents_v2_checkpoints WHERE project_id=? AND owner_id=?) +
+      (SELECT coalesce(sum(bytes),0) FROM documents_v2_drafts WHERE project_id=? AND owner_id=?) AS bytes`
       )
-      .get(scope.project_id, scope.owner_id, scope.project_id, scope.owner_id);
+      .get(scope.project_id, scope.owner_id, scope.project_id, scope.owner_id, scope.project_id, scope.owner_id);
     if (Number(rows?.bytes) + additional > MAX_PROJECT_BYTES)
       throw new DocumentsV2StorageError("LIMIT");
   }
@@ -163,13 +165,65 @@ export class DocumentsV2Store {
       )
       .all(id);
   }
+  readDraft(scope: Scope, id: string): DocumentRecoveryDraft | null {
+    this.scope(scope);
+    this.current(scope, id);
+    const row = this.sql.prepare(
+      "SELECT token,base_revision,content_json,sha256,bytes,updated_at FROM documents_v2_drafts WHERE document_id=? AND project_id=? AND owner_id=?"
+    ).get(id, scope.project_id, scope.owner_id);
+    if (!row) return null;
+    const serialized = String(row.content_json);
+    if (hash(serialized) !== row.sha256 || Buffer.byteLength(serialized) !== row.bytes)
+      throw new DocumentsV2StorageError("CORRUPT");
+    const document: unknown = JSON.parse(serialized);
+    if (!Value.Check(DocumentsV2Schema, document) || document.id !== id || document.revision !== row.base_revision)
+      throw new DocumentsV2StorageError("CORRUPT");
+    return { token: String(row.token), updated_at: String(row.updated_at), document };
+  }
+  writeDraft(scope: Scope, id: string, candidate: DocumentsV2, expectedToken: string | null): DocumentRecoveryDraft {
+    return this.transaction(scope, () => {
+      if (candidate.id !== id || this.current(scope, id) !== candidate.revision)
+        throw new DocumentsV2StorageError("CONFLICT");
+      const prior = this.readDraft(scope, id);
+      if ((prior?.token ?? null) !== expectedToken || (prior && prior.document.revision !== candidate.revision))
+        throw new DocumentsV2StorageError("CONFLICT");
+      const serialized = encode(candidate);
+      const bytes = Buffer.byteLength(serialized);
+      this.projectQuota(scope, bytes - (prior ? Buffer.byteLength(JSON.stringify(prior.document)) : 0));
+      const token = randomUUID(), at = now();
+      this.sql.prepare(
+        `INSERT INTO documents_v2_drafts(document_id,project_id,owner_id,base_revision,token,content_json,sha256,bytes,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(document_id) DO UPDATE SET
+        base_revision=excluded.base_revision,token=excluded.token,content_json=excluded.content_json,
+        sha256=excluded.sha256,bytes=excluded.bytes,updated_at=excluded.updated_at`
+      ).run(id,scope.project_id,scope.owner_id,candidate.revision,token,serialized,hash(serialized),bytes,at);
+      return {token,updated_at:at,document:JSON.parse(serialized) as DocumentsV2};
+    });
+  }
+  discardDraft(scope: Scope, id: string, token: string): void {
+    this.transaction(scope, () => {
+      this.current(scope,id);
+      const removed = this.sql.prepare("DELETE FROM documents_v2_drafts WHERE document_id=? AND project_id=? AND owner_id=? AND token=?")
+        .run(id,scope.project_id,scope.owner_id,token);
+      if (!removed.changes) throw new DocumentsV2StorageError("CONFLICT");
+    });
+  }
   save(
     scope: Scope,
     id: string,
     expected: number,
-    input: Omit<DocumentsV2, "id" | "revision">
+    input: Omit<DocumentsV2, "id" | "revision">,
+    draftToken?: string
   ): DocumentsV2 {
-    return this.transaction(scope, () => this.advance(scope, id, expected, input, null));
+    return this.transaction(scope, () => {
+      if (this.current(scope,id) !== expected) throw new DocumentsV2StorageError("CONFLICT");
+      if (draftToken) {
+        const deleted = this.sql.prepare("DELETE FROM documents_v2_drafts WHERE document_id=? AND project_id=? AND owner_id=? AND token=? AND base_revision=?")
+          .run(id,scope.project_id,scope.owner_id,draftToken,expected);
+        if (!deleted.changes) throw new DocumentsV2StorageError("CONFLICT");
+      }
+      return this.advance(scope, id, expected, input, null);
+    });
   }
   private advance(
     scope: Scope,

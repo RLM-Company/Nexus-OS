@@ -53,6 +53,30 @@ describe("documents v2 durable storage", () => {
     expect(() => store.get({ ...scope, owner_id: "other" }, first.id)).toThrow("NOT_FOUND");
     expect(() => store.create(scope, { ...input, title: "" })).toThrow("INVALID_DOCUMENT");
   });
+  it("replaces recovery drafts without advancing history and fences stale tokens", () => {
+    const doc=store.create(scope,input);
+    const first=store.writeDraft(scope,doc.id,{...doc,title:"Draft"},null);
+    const next=store.writeDraft(scope,doc.id,{...doc,title:"Next"},first.token);
+    expect(new DocumentsV2Store(db.sqlite).readDraft(scope,doc.id)).toEqual(next);
+    expect(store.history(scope,doc.id)).toHaveLength(1);
+    expect(store.get(scope,doc.id)).toEqual(doc);
+    expect(()=>store.writeDraft(scope,doc.id,doc,first.token)).toThrow("CONFLICT");
+    expect(()=>store.readDraft({...scope,owner_id:"other"},doc.id)).toThrow("NOT_FOUND");
+    expect(()=>store.discardDraft(scope,doc.id,first.token)).toThrow("CONFLICT");
+    expect(()=>store.save(scope,doc.id,1,input,first.token)).toThrow("CONFLICT");
+    expect(store.save(scope,doc.id,1,{...input,title:"Next"},next.token).revision).toBe(2);
+    expect(store.readDraft(scope,doc.id)).toBeNull();
+    expect(()=>store.writeDraft(scope,doc.id,doc,null)).toThrow("CONFLICT");
+  });
+  it("retains a draft when an independent version advances and allows explicit discard",()=>{
+    const doc=store.create(scope,input);
+    const draft=store.writeDraft(scope,doc.id,{...doc,title:"Draft"},null);
+    store.save(scope,doc.id,1,{...input,title:"Remote"});
+    expect(store.readDraft(scope,doc.id)).toEqual(draft);
+    expect(()=>store.writeDraft(scope,doc.id,store.get(scope,doc.id),draft.token)).toThrow("CONFLICT");
+    store.discardDraft(scope,doc.id,draft.token);
+    expect(store.readDraft(scope,doc.id)).toBeNull();
+  });
   it("reopens checkpoints idempotently and rejects different inputs or outputs", () => {
     const key = {
       run_id: "run",

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentsV2, DocumentsV2Block } from "@cosmora/contracts";
 import {
   editHistory, pushEdit, undoEdit, redoEdit, saveEditedDocument, readDocumentHistory,
-  readDocumentRevision, restoreDocumentRevision, type EditHistory, type RevisionSummary
+  readDocumentRevision, restoreDocumentRevision, readRecoveryDraft, writeRecoveryDraft, discardRecoveryDraft, equalDocumentJson, type RecoveryDraft, type EditHistory, type RevisionSummary
 } from "./documents-v2-editor-client";
 import styles from "./documents-v2-editor.module.css";
 import { DocumentPrintPreview } from "./documents-v2-print-preview";
@@ -27,6 +27,10 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,o
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const [saveBlocked,setSaveBlocked] = useState(false);
+  const [recovery,setRecovery] = useState<RecoveryDraft|null|undefined>(undefined);
+  const [recoveryAccepted,setRecoveryAccepted] = useState(false);
+  const [recoveryError,setRecoveryError] = useState("");
+  const [checkpointed,setCheckpointed] = useState<DocumentsV2|null>(null);
   const pending = useRef<AbortController|null>(null);
   const draft = history.present;
   const dirty = draft !== document;
@@ -36,6 +40,18 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,o
     return draft.blocks.map((block) => block.kind === "paragraph" && block.list_kind === "number" ? ++number : (number = 0));
   }, [draft.blocks]);
   useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    const controller=new AbortController();
+    void readRecoveryDraft(projectId,document.id,controller.signal).then(result=>{
+      if (!controller.signal.aborted) {
+        setRecovery(result.draft);
+        setRecoveryAccepted(result.draft===null);
+      }
+    }).catch(()=>{
+      if (!controller.signal.aborted) setRecoveryError("Не удалось проверить сохранённые черновики.");
+    });
+    return ()=>controller.abort();
+  }, [projectId,document.id]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -76,7 +92,7 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,o
   }, [onBusy]);
   const save = useCallback(() => run(async(signal) => {
     try {
-      const saved = await saveEditedDocument(projectId,draft,signal);
+      const saved = await saveEditedDocument(projectId,draft,signal,recoveryAccepted?recovery?.token:undefined);
       signal.throwIfAborted();
       setSaveBlocked(false);
       onDirty(false);
@@ -85,23 +101,69 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,o
       if (!signal.aborted) setSaveBlocked(true);
       throw cause;
     }
-  }), [run, projectId, draft, onDirty, onSaved]);
+  }), [run, projectId, draft, onDirty, onSaved, recoveryAccepted, recovery?.token]);
+  const checkpoint = useCallback(() => run(async(signal) => {
+    try {
+      const result=await writeRecoveryDraft(projectId,draft,recovery?.token??null,signal);
+      signal.throwIfAborted();
+      setRecovery(result);
+      setCheckpointed(draft);
+      setRecoveryError("");
+    } catch (cause) {
+      if(!signal.aborted)setRecoveryError("Черновик не подтверждён: проверьте связь или изменения в другой вкладке.");
+      throw cause;
+    }
+  }),[run,projectId,draft,recovery?.token]);
   useEffect(() => {
-    if (!autosave || !dirty || busy || saveBlocked || !draft.title.trim()) return;
-    const timer = window.setTimeout(() => { void save(); }, 30_000);
-    return () => window.clearTimeout(timer);
-  }, [autosave, dirty, busy, saveBlocked, draft.title, save]);
+    if (!autosave || !dirty || busy || saveBlocked || recoveryError || !recoveryAccepted ||
+        recovery===undefined || checkpointed===draft || !draft.title.trim()) return;
+    const timer=window.setTimeout(()=>{void checkpoint();},5000);
+    return ()=>window.clearTimeout(timer);
+  },[autosave,dirty,busy,saveBlocked,recoveryError,recoveryAccepted,recovery,checkpointed,draft,checkpoint]);
+  const reloadRecovery=()=>run(async(signal)=>{
+    const result=await readRecoveryDraft(projectId,document.id,signal);
+    signal.throwIfAborted();
+    if(result.draft && equalDocumentJson(result.draft.document,draft)) {
+      setRecoveryAccepted(true);setCheckpointed(draft);
+    } else {
+      setRecoveryAccepted(result.draft===null);setCheckpointed(null);
+    }
+    setRecovery(result.draft);setRecoveryError("");
+  });
   return <section className={styles.editor} aria-label="Редактор Documents 2.0">
     <header className={styles.toolbar}>
       <strong>Редактор · версия {document.revision}</strong>
       <span role="status">{busy?"Выполняется операция":saveBlocked?"Автосохранение приостановлено":dirty?"Есть несохранённые изменения":"Все изменения сохранены"}</span>
-      <label><input type="checkbox" checked={autosave} onChange={(event)=>onAutosave(event.target.checked)}/>Автосохранение после 30 секунд без изменений</label>
+      <label><input type="checkbox" checked={autosave} onChange={(event)=>onAutosave(event.target.checked)}/>Автосохранение черновика после 5 секунд без изменений</label>
       <button type="button" disabled={busy||!history.past.length} onClick={()=>update(undoEdit(history))}>Отменить</button>
       <button type="button" disabled={busy||!history.future.length} onClick={()=>update(redoEdit(history))}>Повторить</button>
       <button type="button" disabled={busy||!dirty||!draft.title.trim()} onClick={()=>void save()}>Сохранить версию</button>
     </header>
     {error&&<p role="alert">{error} Локальные изменения остаются в открытом редакторе; обновление версии не подтверждено.</p>}
-    {saveBlocked&&<p role="status">Повторите сохранение вручную после восстановления связи. При конфликте не обновляйте страницу до сохранения копии своих изменений.</p>}
+    {saveBlocked&&<p role="status">Повторите сохранение версии вручную после восстановления связи. Не закрывайте неподтверждённые изменения без копии.</p>}
+    <div className={styles.toolbar}>
+      <button type="button" disabled={busy} onClick={()=>void reloadRecovery()}>Проверить черновик на сервере</button>
+      <button type="button" disabled={busy||!dirty||!recoveryAccepted||recovery===undefined||!draft.title.trim()||checkpointed===draft} onClick={()=>void checkpoint()}>Сохранить черновик</button>
+      {checkpointed===draft&&<small role="status">Черновик сохранён на сервере, версия ещё не создана.</small>}
+    </div>
+    {recoveryError&&<p role="alert">{recoveryError}</p>}
+    {recovery&&!recoveryAccepted&&<section aria-label="Восстановление черновика">
+      <p>Найден черновик версии {recovery.document.revision} · {recovery.updated_at.slice(0,19).replace("T"," ")} UTC.</p>
+      {recovery.document.revision!==document.revision&&<p>На сервере уже другая версия. Автоматическое объединение отключено.</p>}
+      <button type="button" disabled={busy||dirty||recovery.document.revision!==document.revision} onClick={()=>{
+        update(pushEdit(history,recovery.document));setRecoveryAccepted(true);setCheckpointed(recovery.document);
+      }}>Восстановить в редакторе</button>
+      <button type="button" disabled={busy} onClick={()=>{
+        const url=URL.createObjectURL(new Blob([JSON.stringify(recovery.document,null,2)],{type:"application/json"}));
+        const link=window.document.createElement("a");link.href=url;link.download="kosmora-recovery.json";link.click();
+        window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+      }}>Скачать копию JSON</button>
+      <button type="button" disabled={busy} onClick={()=>void run(async(signal)=>{
+        if(!window.confirm("Удалить сохранённый черновик с сервера?"))return;
+        await discardRecoveryDraft(projectId,document.id,recovery.token,signal);
+        signal.throwIfAborted();setRecovery(null);setRecoveryAccepted(true);setRecoveryError("");setCheckpointed(null);
+      })}>Удалить черновик</button>
+    </section>}
     <fieldset className={styles.toolbar} disabled={busy}>
       <legend>Добавить блок в конец документа</legend>
       <button type="button" onClick={()=>insert("heading")}>Заголовок</button>
