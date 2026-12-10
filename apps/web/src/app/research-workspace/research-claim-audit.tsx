@@ -40,7 +40,7 @@ export function ResearchClaimAuditPanel({
           <p>
             Выдержки:{" "}
             {row.references.length
-              ? row.references.map((ref) => <span key={ref}>{link(ref)}{" "}</span>)
+              ? row.references.map((ref) => <span key={ref}>{link(ref)} </span>)
               : "нет доступных ссылок"}
           </p>
           {row.conflicts.length > 0 && (
@@ -48,10 +48,14 @@ export function ResearchClaimAuditPanel({
               <p>Потенциальные расхождения в сохранённых выдержках:</p>
               <ul>
                 {row.conflicts.map(({ cited, other }) => (
-                  <li key={cited + other}>{link(cited)} / {link(other)}</li>
+                  <li key={cited + other}>
+                    {link(cited)} / {link(other)}
+                  </li>
                 ))}
               </ul>
-              <small>Показано {row.conflicts.length} из {row.conflictCount} пар.</small>
+              <small>
+                Показано {row.conflicts.length} из {row.conflictCount} пар.
+              </small>
             </>
           )}
         </details>
