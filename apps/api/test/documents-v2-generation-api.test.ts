@@ -39,11 +39,12 @@ describe("Documents V2 generation API", () => {
         const input = JSON.parse(prompt.input) as {
           targets?: { block_id: string; heading: string }[];
           selection?: { block_id: string };
+          mode?: string;
           target?: { block_id: string };
         };
         return Promise.resolve(
           JSON.stringify(
-            input.selection
+            input.mode ? {summary:"Проверка",limitations:["Только переданные блоки"],findings:[{category:"structure",severity:"low",block_id:"body",message:"Уточнить структуру",suggestion:"Добавить тезис",evidence:[]}]} : input.selection
               ? { replacement: "Новый текст" }
               : input.targets
                 ? input.targets.map((target) => ({
@@ -74,6 +75,20 @@ describe("Documents V2 generation API", () => {
     await service.stop();
     await app.close();
     db.close();
+  });
+  it("reviews a bounded saved document without modifying it or redispatching",async()=>{
+    const created=await app.inject({method:"POST",url:base+"/documents",payload:{template_id:"blank",template_revision:1,title:"Critique"}});
+    expect(created.statusCode).toBe(201);
+    const doc=created.json<DocumentsV2>(), path=base+"/documents/"+doc.id;
+    const payload={id:randomUUID(),revision:1,brief:"Проверка",consent:true,mode:"critique",ranges:[],block_offset:0,block_count:1};
+    const request=()=>app.inject({method:"POST",url:path+"/generation/review",payload});
+    const result=await request();expect(result.statusCode,result.body).toBe(202);
+    await expect.poll(async()=> (await app.inject({method:"GET",url:path+"/generation/jobs/"+payload.id})).json<{status:string}>().status).toBe("succeeded");
+    expect((await request()).statusCode).toBe(202);
+    expect(calls).toBe(1);
+    expect((await app.inject({method:"GET",url:path+"/generation/jobs/"+payload.id})).json()).toMatchObject({kind:"review",result:{mode:"critique",supplied_blocks:["body"],findings:[{category:"structure"}]}});
+    expect((await app.inject({method:"GET",url:path})).json()).toEqual(doc);
+    expect((await app.inject({method:"POST",url:path+"/generation/review",payload:{...payload,id:randomUUID(),mode:"compare"}})).statusCode).toBe(400);
   });
   it("recovers a revision-bound autosave without advancing the document", async () => {
     const created = await app.inject({

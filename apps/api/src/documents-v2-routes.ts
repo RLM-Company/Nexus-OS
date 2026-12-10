@@ -61,7 +61,7 @@ export function registerDocumentsV2Routes(
   if (templates && documents)
     registerDocumentTemplateRoutes(app, templates, documents, identityFor);
   if (documents) {
-    registerDocumentGenerationRoutes(app, documents, generation, identityFor);
+    registerDocumentGenerationRoutes(app, documents, generation, identityFor, pages);
     registerDocumentEditorRoutes(app, documents, identityFor, images);
     if (images) registerDocumentImageRoutes(app, images, identityFor, media);
   }

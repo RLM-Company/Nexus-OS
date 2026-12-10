@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/documents-v2-d08-evidence'
+    if: github.head_ref == 'feat/documents-v2-d09-d10-review'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -38,7 +38,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
         if: always()
-      - run: pnpm --filter @cosmora/core exec vitest run test/documents-v2-ingestion.test.ts test/documents-v2.test.ts test/documents-v2-templates.test.ts test/documents-v2-generation.test.ts test/documents-v2-editor.test.ts test/documents-v2-formatting.test.ts test/documents-v2-pagination.test.ts
+      - run: pnpm --filter @cosmora/core exec vitest run test/documents-v2-ingestion.test.ts test/documents-v2.test.ts test/documents-v2-templates.test.ts test/documents-v2-generation.test.ts test/documents-v2-editor.test.ts test/documents-v2-formatting.test.ts test/documents-v2-pagination.test.ts test/documents-v2-review.test.ts
         if: always()
       - run: pnpm --filter @cosmora/db exec vitest run test/documents-v2-store.test.ts test/document-source-store.test.ts test/document-page-store.test.ts test/document-job-store.test.ts test/document-template-store.test.ts
         if: always()

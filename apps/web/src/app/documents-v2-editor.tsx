@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentSelection } from "@cosmora/core/documents-browser";
+import { DocumentReviewPanel } from "./documents-v2-review-panel";
 import { DocumentEvidencePanel } from "./documents-v2-evidence-panel";
 import { DocumentSelectionPanel } from "./documents-v2-selection-panel";
 import type { DocumentsV2, DocumentsV2Block } from "@cosmora/contracts";
@@ -397,6 +398,7 @@ export function DocumentsV2Editor({
         }}
         onSaved={onSaved}
       />
+      <DocumentReviewPanel projectId={projectId} document={document} disabled={busy || dirty} />
       <DocumentSelectionPanel
         projectId={projectId}
         document={document}
