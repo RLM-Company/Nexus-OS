@@ -11,7 +11,11 @@ import { GAME_ARCHIVE_MAX_BYTES, readGameProjectArchive } from "./game-project-a
 import { GameQualityPanel } from "./game-quality-panel";
 import { SiteEditAgent } from "../sites/site-edit-agent";
 import { readGameSources } from "./game-project-sources";
-import { migrateGameProject, parseGameProjectV2, GAME_PROJECT_V2_FORMAT } from "@cosmora/contracts/game-project-v2";
+import {
+  migrateGameProject,
+  parseGameProjectV2,
+  GAME_PROJECT_V2_FORMAT
+} from "@cosmora/contracts/game-project-v2";
 import { applyV2FieldEdit } from "./game-project-v2-edits";
 import { V2ScenePanel } from "./v2-scene-panel";
 import styles from "./game-source.module.css";
@@ -46,7 +50,9 @@ export function GameSourceEditor({
   const [selected, setSelected] = useState<GameProjectFile>("game.js");
   const [raw, setRaw] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
-  const [checkpoint,setCheckpoint]=useState<{path:GameProjectFile;content:string}|null>(null);
+  const [checkpoint, setCheckpoint] = useState<{ path: GameProjectFile; content: string } | null>(
+    null
+  );
   const [histories, setHistories] = useState<Partial<Record<GameProjectFile, FileHistory>>>({});
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState("");
@@ -70,7 +76,8 @@ export function GameSourceEditor({
     }
     lastEmitted.current = null;
     lastInput.current = null;
-    setHistories({});setCheckpoint(null);
+    setHistories({});
+    setCheckpoint(null);
   }, [content]);
   const baselineFiles = useMemo(() => {
     try {
@@ -103,10 +110,44 @@ export function GameSourceEditor({
       return false;
     }
   })();
-  if(isV2){try{const v2=parseGameProjectV2(content);project={format:"kosmora.game-project.v1",files:[{name:"scene.html",content:v2.files.scene_html},{name:"styles.css",content:v2.files.styles_css},{name:"game.js",content:v2.files.game_js}]};}catch{/* raw recovery */}}
-  const replacement=(value:string):string|null=>{if(!project)return null; if(isV2){const field=selected==="scene.html"?"scene_html":selected==="styles.css"?"styles_css":"game_js";const result=applyV2FieldEdit(content,{field,value});if(!result.ok){setRestoreError(result.error);return null;}return result.json;}return replaceSource(project,selected,value);};
+  if (isV2) {
+    try {
+      const v2 = parseGameProjectV2(content);
+      project = {
+        format: "kosmora.game-project.v1",
+        files: [
+          { name: "scene.html", content: v2.files.scene_html },
+          { name: "styles.css", content: v2.files.styles_css },
+          { name: "game.js", content: v2.files.game_js }
+        ]
+      };
+    } catch {
+      /* raw recovery */
+    }
+  }
+  const replacement = (value: string): string | null => {
+    if (!project) return null;
+    if (isV2) {
+      const field =
+        selected === "scene.html"
+          ? "scene_html"
+          : selected === "styles.css"
+            ? "styles_css"
+            : "game_js";
+      const result = applyV2FieldEdit(content, { field, value });
+      if (!result.ok) {
+        setRestoreError(result.error);
+        return null;
+      }
+      return result.json;
+    }
+    return replaceSource(project, selected, value);
+  };
   const file = project?.files.find((item) => item.name === selected);
-  const original = checkpoint?.path===selected?{name:selected,content:checkpoint.content}:baselineFiles.find((item) => item.name === selected);
+  const original =
+    checkpoint?.path === selected
+      ? { name: selected, content: checkpoint.content }
+      : baselineFiles.find((item) => item.name === selected);
   const history = histories[selected];
   const emit = (next: string) => {
     lastEmitted.current = next;
@@ -150,7 +191,9 @@ export function GameSourceEditor({
   };
   const changeSelected = (value: string, type: string) => {
     if (!project || !file || file.content === value) return;
-    const next=replacement(value);if(next===null)return;setRestoreError("");
+    const next = replacement(value);
+    if (next === null) return;
+    setRestoreError("");
     const now = performance.now();
     const previous = lastInput.current;
     const grouped =
@@ -176,7 +219,9 @@ export function GameSourceEditor({
     const stack = direction === "undo" ? state?.past : state?.future;
     const previous = stack?.at(-1);
     if (previous === undefined) return;
-    const next=replacement(previous);if(next===null)return;setRestoreError("");
+    const next = replacement(previous);
+    if (next === null) return;
+    setRestoreError("");
     lastInput.current = null;
     setHistories((current) => {
       const latest = current[selected]!;
@@ -199,58 +244,85 @@ export function GameSourceEditor({
   return (
     <section className={`${styles.editor} ${isV2 ? styles.workspace : ""}`} aria-label="Файлы игры">
       <div className={styles.sources}>
-        <details open className={styles.projectTree}><summary>Файлы проекта</summary>
-        <div className={styles.tabs} role="group" aria-label="Исходники игры">
-          {project?.files.map((item) => (
+        <details open className={styles.projectTree}>
+          <summary>Файлы проекта</summary>
+          <div className={styles.tabs} role="group" aria-label="Исходники игры">
+            {project?.files.map((item) => (
+              <button
+                key={item.name}
+                type="button"
+                aria-pressed={!raw && item.name === selected}
+                onClick={() => {
+                  setSelected(item.name);
+                  setRaw(false);
+                  lastInput.current = null;
+                }}
+              >
+                {item.name}
+              </button>
+            ))}
+            {!isV2 && project && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => {
+                  try {
+                    if (window.confirm("Преобразовать в v2, сохранив три исходника?"))
+                      emit(migrateGameProject(content, "Игра"));
+                  } catch {
+                    setRestoreError("Не удалось преобразовать проект.");
+                  }
+                }}
+              >
+                Преобразовать в v2
+              </button>
+            )}
             <button
-              key={item.name}
               type="button"
-              aria-pressed={!raw && item.name === selected}
+              aria-pressed={raw || !project}
               onClick={() => {
-                setSelected(item.name);
-                setRaw(false);
+                setRaw(true);
                 lastInput.current = null;
               }}
             >
-              {item.name}
+              Пакет JSON
             </button>
-          ))}
-          {!isV2 && project && <button type="button" disabled={disabled} onClick={()=>{try{if(window.confirm("Преобразовать в v2, сохранив три исходника?"))emit(migrateGameProject(content,"Игра"));}catch{setRestoreError("Не удалось преобразовать проект.");}}}>Преобразовать в v2</button>}
+            <button
+              type="button"
+              disabled={disabled || raw || !file || !history?.past.length}
+              onClick={() => travel("undo")}
+            >
+              Отменить правку файла
+            </button>
+            <button
+              type="button"
+              disabled={disabled || raw || !file || !history?.future.length}
+              onClick={() => travel("redo")}
+            >
+              Повторить правку файла
+            </button>
+            <button
+              type="button"
+              aria-pressed={showDiff}
+              disabled={raw || !file || !original}
+              onClick={() => setShowDiff((visible) => !visible)}
+            >
+              Сравнить файл
+            </button>
+          </div>
+        </details>
+        {!raw && file && (
           <button
             type="button"
-            aria-pressed={raw || !project}
+            disabled={disabled}
             onClick={() => {
-              setRaw(true);
-              lastInput.current = null;
+              setCheckpoint({ path: selected, content: file.content });
+              setShowDiff(true);
             }}
           >
-            Пакет JSON
+            Контрольная точка файла
           </button>
-          <button
-            type="button"
-            disabled={disabled || raw || !file || !history?.past.length}
-            onClick={() => travel("undo")}
-          >
-            Отменить правку файла
-          </button>
-          <button
-            type="button"
-            disabled={disabled || raw || !file || !history?.future.length}
-            onClick={() => travel("redo")}
-          >
-            Повторить правку файла
-          </button>
-          <button
-            type="button"
-            aria-pressed={showDiff}
-            disabled={raw || !file || !original}
-            onClick={() => setShowDiff((visible) => !visible)}
-          >
-            Сравнить файл
-          </button>
-        </div>
-        </details>
-        {!raw&&file&&<button type="button" disabled={disabled} onClick={()=>{setCheckpoint({path:selected,content:file.content});setShowDiff(true);}}>Контрольная точка файла</button>}
+        )}
         <label>
           {!raw && file ? selected : "Исходный пакет игры"}
           <textarea
@@ -284,7 +356,22 @@ export function GameSourceEditor({
             }}
           />
         )}
-        {projectId&&file&&!raw&&<SiteEditAgent key={selected} gameFile={selected} projectId={projectId} content={content} format="code" path={selected} disabled={disabled} onChange={(value)=>{setHistories({});lastInput.current=null;emit(value);}}/>}
+        {projectId && file && !raw && (
+          <SiteEditAgent
+            key={selected}
+            gameFile={selected}
+            projectId={projectId}
+            content={content}
+            format="code"
+            path={selected}
+            disabled={disabled}
+            onChange={(value) => {
+              setHistories({});
+              lastInput.current = null;
+              emit(value);
+            }}
+          />
+        )}
         <label>
           Восстановить экспортированный проект
           <input
@@ -313,7 +400,7 @@ export function GameSourceEditor({
       </div>
       {isV2 && (
         <aside className={styles.scenePanel} aria-label="Правая панель сцены и механики">
-          <GameQualityPanel content={content}/>
+          <GameQualityPanel content={content} />
           <V2ScenePanel
             modelScope={modelScope}
             content={content}

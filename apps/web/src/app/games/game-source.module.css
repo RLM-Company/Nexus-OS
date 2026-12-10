@@ -81,6 +81,46 @@
   outline-offset: 3px;
 }
 
-.worldMap{width:100%;max-width:320px;border:1px solid var(--line);border-radius:8px;display:block;margin:8px 0;}.playWorld canvas{width:100%;max-width:800px;height:auto;display:block;touch-action:none;}.playWorld{outline-offset:3px;}.scenePanel textarea{min-height:100px;}.scenePanel fieldset{min-width:0;margin:8px 0;}
+.worldMap {
+  width: 100%;
+  max-width: 320px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: block;
+  margin: 8px 0;
+}
+.playWorld canvas {
+  width: 100%;
+  max-width: 800px;
+  height: auto;
+  display: block;
+  touch-action: none;
+}
+.playWorld {
+  outline-offset: 3px;
+}
+.scenePanel textarea {
+  min-height: 100px;
+}
+.scenePanel fieldset {
+  min-width: 0;
+  margin: 8px 0;
+}
 
-.projectTree{padding:10px;border:1px solid var(--line);border-radius:8px;margin-bottom:10px;}.projectTree summary{font-weight:600;cursor:pointer;margin-bottom:8px;}.projectTree .tabs{margin:0;}.scenePanel>section+section{margin-top:12px;}
+.projectTree {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+.projectTree summary {
+  font-weight: 600;
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+.projectTree .tabs {
+  margin: 0;
+}
+.scenePanel > section + section {
+  margin-top: 12px;
+}

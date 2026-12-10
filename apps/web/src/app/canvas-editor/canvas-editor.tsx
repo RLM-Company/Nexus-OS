@@ -932,7 +932,29 @@ function ScopedCanvasEditor({
           + Новый
         </button>
       </header>
-      {gameSource && <div className={styles.siteToolbar} role="group" aria-label="Разделы Games"><div>{[["game-source","Code / Scene"],["game-play","Play / Console"],["game-versions","Diff / Versions"]].map(([target,label])=><button type="button" key={target} onClick={()=>document.getElementById(editorId+"-"+target)?.scrollIntoView({block:"start",behavior:"auto"})}>{label}</button>)}</div></div>}
+      {gameSource && (
+        <div className={styles.siteToolbar} role="group" aria-label="Разделы Games">
+          <div>
+            {[
+              ["game-source", "Code / Scene"],
+              ["game-play", "Play / Console"],
+              ["game-versions", "Diff / Versions"]
+            ].map(([target, label]) => (
+              <button
+                type="button"
+                key={target}
+                onClick={() =>
+                  document
+                    .getElementById(editorId + "-" + target)
+                    ?.scrollIntoView({ block: "start", behavior: "auto" })
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {sitePreview && (
         <div className={styles.siteToolbar}>
           <div role="group" aria-label="Режим редактора сайта">
@@ -1102,7 +1124,7 @@ function ScopedCanvasEditor({
               </label>
             </div>
             {gameSource && draft.format === "code" ? (
-              <div id={editorId+"-game-source"}>
+              <div id={editorId + "-game-source"}>
                 {boundGameDiagnostic && (
                   <div
                     className={styles.conflict}
@@ -1353,7 +1375,7 @@ function ScopedCanvasEditor({
           {error && <SystemMessage>{error}</SystemMessage>}
           {notice && <SystemMessage kind="info">{notice}</SystemMessage>}
           <div
-            id={gameSource?editorId+"-game-play":undefined}
+            id={gameSource ? editorId + "-game-play" : undefined}
             className={styles.sitePreviewPane}
             hidden={sitePreview && (siteMode === "code" || siteMode === "diff")}
           >
@@ -1489,7 +1511,7 @@ function ScopedCanvasEditor({
           )}
           {loaded && (
             <section
-              id={gameSource?editorId+"-game-versions":undefined}
+              id={gameSource ? editorId + "-game-versions" : undefined}
               className={styles.history}
               hidden={sitePreview && (siteMode === "preview" || siteMode === "code")}
             >

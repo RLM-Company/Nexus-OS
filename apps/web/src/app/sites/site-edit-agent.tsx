@@ -39,7 +39,8 @@ export function SiteEditAgent({
   const base = "/api/v1/projects/" + encodeURIComponent(projectId) + "/work";
   const file = (() => {
     try {
-      if(gameFile)return readGameSources(content).files.find(item=>item.name===gameFile)?.content;
+      if (gameFile)
+        return readGameSources(content).files.find((item) => item.name === gameFile)?.content;
       return format === "html" && path === "index.html"
         ? content
         : format === "code"
@@ -52,7 +53,9 @@ export function SiteEditAgent({
     }
   })();
   const pin =
-    work?.request.output_contract && (work.request.output_contract.kind === "website" || work.request.output_contract.kind === "game_project")
+    work?.request.output_contract &&
+    (work.request.output_contract.kind === "website" ||
+      work.request.output_contract.kind === "game_project")
       ? work.request.output_contract.edit_file
       : undefined;
   const proposal =
@@ -145,7 +148,9 @@ export function SiteEditAgent({
         worker_role: "architect",
         goal: goal.trim(),
         require_critic: true,
-        output_contract: gameFile?{kind:"game_project",edit_file:{path:gameFile,input:file}}:{ kind: "website", edit_file: { path, input: file } }
+        output_contract: gameFile
+          ? { kind: "game_project", edit_file: { path: gameFile, input: file } }
+          : { kind: "website", edit_file: { path, input: file } }
       };
     }
     setApplied(false);
@@ -158,8 +163,36 @@ export function SiteEditAgent({
   const apply = () => {
     if (!pin || proposal === undefined || stale || disabled || applied) return;
     try {
-      if(gameFile){const project=readGameSources(content);if(project.v2){const result=applyV2FieldEdit(content,{field:gameFile==="scene.html"?"scene_html":gameFile==="styles.css"?"styles_css":"game_js",value:proposal});if(!result.ok)throw Error(result.error);onChange(result.json);}else onChange(JSON.stringify({format:"kosmora.game-project.v1",files:validateGameProjectFiles(project.files.map(item=>item.name===gameFile?{...item,content:proposal}:item))},null,2));}
-      else if (format === "html") onChange(validateWebsiteDocument(proposal));
+      if (gameFile) {
+        const project = readGameSources(content);
+        if (project.v2) {
+          const result = applyV2FieldEdit(content, {
+            field:
+              gameFile === "scene.html"
+                ? "scene_html"
+                : gameFile === "styles.css"
+                  ? "styles_css"
+                  : "game_js",
+            value: proposal
+          });
+          if (!result.ok) throw Error(result.error);
+          onChange(result.json);
+        } else
+          onChange(
+            JSON.stringify(
+              {
+                format: "kosmora.game-project.v1",
+                files: validateGameProjectFiles(
+                  project.files.map((item) =>
+                    item.name === gameFile ? { ...item, content: proposal } : item
+                  )
+                )
+              },
+              null,
+              2
+            )
+          );
+      } else if (format === "html") onChange(validateWebsiteDocument(proposal));
       else {
         let result = replaceSiteSourceFile(content, pin.path, pin.input, proposal);
         if (
@@ -223,7 +256,9 @@ export function SiteEditAgent({
             const result = (await response.json()) as { items: ManagerWork[] };
             const previous = result.items.find(
               (item) =>
-                (item.request.output_contract?.kind === "website" || item.request.output_contract?.kind==="game_project") && item.request.output_contract.kind===(gameFile?"game_project":"website") &&
+                (item.request.output_contract?.kind === "website" ||
+                  item.request.output_contract?.kind === "game_project") &&
+                item.request.output_contract.kind === (gameFile ? "game_project" : "website") &&
                 item.request.output_contract.edit_file?.path === path &&
                 item.request.output_contract.edit_file.input === file
             );
