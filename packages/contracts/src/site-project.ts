@@ -87,7 +87,8 @@ export function parseSiteProject(source: string): SiteProject {
       !resource ||
       typeof resource.name !== "string" ||
       !NAME.test(resource.name) ||
-      resource.name === "." || resource.name === ".." ||
+      resource.name === "." ||
+      resource.name === ".." ||
       executable.test(resource.name) ||
       !["image/png", "image/jpeg", "image/webp", "text/plain"].includes(resource.media_type) ||
       typeof resource.data_base64 !== "string" ||
@@ -99,7 +100,10 @@ export function parseSiteProject(source: string): SiteProject {
   }
   if (new Set(project.blocks.map((block) => block.id)).size !== project.blocks.length)
     throw Error("INVALID_SITE_PROJECT");
-  if (new Set(project.resources.map((resource) => resource.name.toLowerCase())).size !== project.resources.length)
+  if (
+    new Set(project.resources.map((resource) => resource.name.toLowerCase())).size !==
+    project.resources.length
+  )
     throw Error("INVALID_SITE_PROJECT");
   // Static pages share the project budget and cannot collide with the index entry.
   try {
@@ -130,8 +134,7 @@ export function parseSiteProject(source: string): SiteProject {
 }
 
 type SiteEditResult =
-  | { ok: true; json: string; project: SiteProject }
-  | { ok: false; error: string };
+  { ok: true; json: string; project: SiteProject } | { ok: false; error: string };
 
 function saveSiteProject(project: SiteProject): SiteEditResult {
   const json = JSON.stringify(project, null, 2);
@@ -187,7 +190,9 @@ export function editSiteBlock(
   const next = {
     ...project,
     html,
-    blocks: project.blocks.map((item) => item.id === id ? { ...item, title: value.title, html: value.html } : item)
+    blocks: project.blocks.map((item) =>
+      item.id === id ? { ...item, title: value.title, html: value.html } : item
+    )
   };
   if (block.html !== value.html && !blockRange(next, { ...block, ...value }))
     return { ok: false, error: "AMBIGUOUS_SECTION" };
@@ -215,7 +220,12 @@ export function addSiteBlock(source: string): SiteEditResult {
   if (!Number.isSafeInteger(number + 1)) return { ok: false, error: "BLOCK_LIMIT" };
   const id = "section-" + number;
   const title = "Раздел " + number;
-  const fragment = '<section data-kosmora-block="' + id + '"><h2>' + title + '</h2><p>Новый раздел сайта.</p></section>';
+  const fragment =
+    '<section data-kosmora-block="' +
+    id +
+    '"><h2>' +
+    title +
+    "</h2><p>Новый раздел сайта.</p></section>";
   const marker = /<\/body\s*>\s*<\/html\s*>\s*$/i;
   if (!marker.test(project.html)) return { ok: false, error: "RESULT_INVALID" };
   return saveSiteProject({
@@ -257,13 +267,26 @@ export type SiteProjectFile = {
 /** Canonical file inventory; contents are derived, never a second editable copy. */
 export function siteProjectFiles(project: SiteProject): SiteProjectFile[] {
   return [
-    { path: "index.html", kind: "page", mediaType: "text/html", content: project.html, encoding: "utf8" },
+    {
+      path: "index.html",
+      kind: "page",
+      mediaType: "text/html",
+      content: project.html,
+      encoding: "utf8"
+    },
     ...(project.pages ?? []).map((page): SiteProjectFile => ({
-      path: page.slug + ".html", kind: "page", mediaType: "text/html", content: page.html, encoding: "utf8"
+      path: page.slug + ".html",
+      kind: "page",
+      mediaType: "text/html",
+      content: page.html,
+      encoding: "utf8"
     })),
     ...project.resources.map((resource): SiteProjectFile => ({
-      path: "resources/" + resource.name, kind: "asset", mediaType: resource.media_type,
-      content: resource.data_base64, encoding: "base64"
+      path: "resources/" + resource.name,
+      kind: "asset",
+      mediaType: resource.media_type,
+      content: resource.data_base64,
+      encoding: "base64"
     }))
   ];
 }
