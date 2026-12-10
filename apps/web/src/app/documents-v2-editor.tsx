@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DocumentSelection } from "@cosmora/core";
+import type { DocumentSelection } from "@cosmora/core/documents-browser";
 import { DocumentEvidencePanel } from "./documents-v2-evidence-panel";
 import { DocumentSelectionPanel } from "./documents-v2-selection-panel";
 import type { DocumentsV2, DocumentsV2Block } from "@cosmora/contracts";
@@ -29,7 +29,9 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,o
   const [printSnapshot,setPrintSnapshot]=useState<DocumentsV2|null>(null);
   const [versions,setVersions] = useState<RevisionSummary[]|null>(null);
   const [preview,setPreview] = useState<DocumentsV2|null>(null);
-  const [busy,setBusy] = useState(false);
+  const [editorBusy,setBusy] = useState(false);
+  const [evidenceBusy,setEvidenceBusy]=useState(false);
+  const busy=editorBusy||evidenceBusy;
   const [error,setError] = useState("");
   const [saveBlocked,setSaveBlocked] = useState(false);
   const [recovery,setRecovery] = useState<RecoveryDraft|null|undefined>(undefined);
@@ -89,13 +91,13 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,o
     change({...draft,blocks});
   };
   const run = useCallback(async(action:(signal:AbortSignal)=>Promise<void>) => {
-    if(pending.current)return;
+    if(pending.current||evidenceBusy)return;
     const controller=new AbortController();
     pending.current=controller;setBusy(true);onBusy(true);setError("");
     try{await action(controller.signal);}
     catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:"Ошибка сохранения.");}
     finally{if(!controller.signal.aborted){setBusy(false);onBusy(false);}if(pending.current===controller)pending.current=null;}
-  }, [onBusy]);
+  }, [onBusy,evidenceBusy]);
   const save = useCallback(() => run(async(signal) => {
     try {
       const saved = await saveEditedDocument(projectId,draft,signal,recoveryAccepted?recovery?.token:undefined);
@@ -170,7 +172,7 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty,autosave,o
         signal.throwIfAborted();setRecovery(null);setRecoveryAccepted(true);setRecoveryError("");setCheckpointed(null);
       })}>Удалить черновик</button>
     </section>}
-    <DocumentEvidencePanel projectId={projectId} document={document} disabled={busy||dirty} onBusy={onBusy} onSaved={onSaved}/>
+    <DocumentEvidencePanel projectId={projectId} document={document} disabled={busy||dirty} onBusy={(value)=>{setEvidenceBusy(value);onBusy(value);}} onSaved={onSaved}/>
     <DocumentSelectionPanel projectId={projectId} document={document} selection={selection} disabled={busy||dirty} onAccept={(next)=>change(next)}/>
     <fieldset className={styles.toolbar} disabled={busy}>
       <legend>Добавить блок в конец документа</legend>

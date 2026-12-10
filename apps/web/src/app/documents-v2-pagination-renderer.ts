@@ -1,5 +1,5 @@
 import type { DocumentsV2, DocumentsV2Block, DocumentInlineStyle } from "@cosmora/contracts";
-import { paginateMeasured, textBoundary, type LayoutFragment, type LayoutUnit } from "@cosmora/core";
+import { paginateMeasured, textBoundary, type LayoutFragment, type LayoutUnit } from "@cosmora/core/documents-browser";
 import { documentUrl } from "./documents-v2-generation-client";
 
 type ImageBlock=Extract<DocumentsV2Block,{kind:"image"}>;

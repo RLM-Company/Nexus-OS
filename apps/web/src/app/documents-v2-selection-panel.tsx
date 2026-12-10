@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import type {DocumentsV2} from "@cosmora/contracts";
-import {applyDocumentSelectionProposal,type DocumentSelection,type DocumentSelectionProposal} from "@cosmora/core";
+import {applyDocumentSelectionProposal,type DocumentSelection,type DocumentSelectionProposal} from "@cosmora/core/documents-browser";
 import {documentUrl,readGenerationStatus,readGenerationJob,submitGeneration,cancelGeneration,activeGeneration,type GenerationStatus,type GenerationSubmission,type JobDetail} from "./documents-v2-generation-client";
 import styles from "./documents-v2-editor.module.css";
 export function DocumentSelectionPanel({projectId,document,selection,disabled,onAccept}:{

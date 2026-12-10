@@ -594,6 +594,7 @@ export function DocumentsV2GenerationWorkspace({
               onAutosave={setAutosave}
               onBusy={setEditorBusy}
               onSaved={(saved) => {
+                setEditorBusy(false);
                 setDirty(false);
                 setOpened(saved);
                 setDocuments(

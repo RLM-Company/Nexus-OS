@@ -1,5 +1,5 @@
 import type { DocumentsV2, DocumentsV2Block, DocumentInlineStyle } from "@cosmora/contracts";
-import { validateDocumentsV2 } from "@cosmora/core";
+import { validateDocumentsV2 } from "@cosmora/core/documents-browser";
 import { strToU8, zipSync } from "fflate";
 import { documentUrl } from "./documents-v2-generation-client";
 

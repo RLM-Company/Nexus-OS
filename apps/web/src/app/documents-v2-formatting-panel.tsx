@@ -1,7 +1,7 @@
 "use client";
 import { useState, type CSSProperties } from "react";
 import type { DocumentInlineStyle, DocumentsV2 } from "@cosmora/contracts";
-import { formatTextRange, replaceStyledText, type StyledTextBlock } from "@cosmora/core";
+import { formatTextRange, replaceStyledText, type StyledTextBlock } from "@cosmora/core/documents-browser";
 import styles from "./documents-v2-editor.module.css";
 
 const fontChoices = ["Arial", "Times New Roman", "Georgia", "Verdana", "Calibri", "Courier New"];
