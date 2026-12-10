@@ -40,14 +40,16 @@ export type DocumentsV2Anchor = Static<typeof DocumentsV2AnchorSchema>;
 
 const base = { id, style_id: Type.Optional(id) };
 const cell = Type.Array(text, { minItems: 1, maxItems: 100 });
+const headingLevel = Type.Integer({ minimum: 1, maximum: 6 });
+const tableRows = Type.Array(cell, { minItems: 1, maxItems: 1000 });
 export const DocumentsV2BlockSchema = Type.Union([
   Type.Object({ ...base, kind: Type.Literal("paragraph"), text }, { additionalProperties: false }),
   Type.Object(
-    { ...base, kind: Type.Literal("heading"), level: Type.Integer({ minimum: 1, maximum: 6 }), text },
+    { ...base, kind: Type.Literal("heading"), level: headingLevel, text },
     { additionalProperties: false }
   ),
   Type.Object(
-    { ...base, kind: Type.Literal("table"), rows: Type.Array(cell, { minItems: 1, maxItems: 1000 }) },
+    { ...base, kind: Type.Literal("table"), rows: tableRows },
     { additionalProperties: false }
   ),
   Type.Object(
