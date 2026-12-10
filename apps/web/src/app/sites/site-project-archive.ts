@@ -68,7 +68,7 @@ export function readSiteProjectArchive(archive: Uint8Array): string {
           (info.compression !== 0 && info.compression !== 8)) return invalid();
         names.add(name.toLowerCase());
         total += info.originalSize;
-        if (names.size > 44 || total > SITE_ARCHIVE_MAX_BYTES) return invalid();
+        if (names.size > 44 || total > 2 * SITE_ARCHIVE_MAX_BYTES) return invalid();
         return true;
       }
     });
