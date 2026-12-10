@@ -3,9 +3,12 @@ import { chromium } from "@playwright/test";
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const errors = [], external = [];
-  page.on("pageerror", error => errors.push(error.message));
-  page.on("request", request => { if (/^https?:/i.test(request.url())) external.push(request.url()); });
+  const errors = [],
+    external = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => {
+    if (/^https?:/i.test(request.url())) external.push(request.url());
+  });
   await page.goto(new URL("../../../GAMES_2_0/PROTOTYPE.html", import.meta.url).href);
   await page.getByRole("button", { name: "game.js", exact: true }).click();
   assert.match(await page.locator("#source").innerText(), /Prototype/);
