@@ -1131,6 +1131,7 @@ function ScopedCanvasEditor({
                   </div>
                 )}
                 <GameSourceEditor
+                  projectId={projectId}
                   modelScope={`game-artifact:${selected || initialDraft?.storageId || editorId}`}
                   key={`${selected || initialDraft?.storageId || "new"}:${loaded?.artifact.version ?? 0}`}
                   content={draft.content}

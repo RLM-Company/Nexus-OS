@@ -8,6 +8,7 @@ import {
 } from "@cosmora/contracts/game-project";
 import { CanvasComparison } from "../canvas-editor/canvas-comparison";
 import { GAME_ARCHIVE_MAX_BYTES, readGameProjectArchive } from "./game-project-archive";
+import { SiteEditAgent } from "../sites/site-edit-agent";
 import { readGameSources } from "./game-project-sources";
 import { migrateGameProject, GAME_PROJECT_V2_FORMAT } from "@cosmora/contracts/game-project-v2";
 import { applyV2FieldEdit } from "./game-project-v2-edits";
@@ -31,17 +32,20 @@ export function GameSourceEditor({
   baselineContent,
   disabled,
   modelScope,
+  projectId,
   onChange
 }: {
   content: string;
   baselineContent: string;
   disabled: boolean;
   modelScope?: string | undefined;
+  projectId?: string;
   onChange: (value: string) => void;
 }) {
   const [selected, setSelected] = useState<GameProjectFile>("game.js");
   const [raw, setRaw] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
+  const [checkpoint,setCheckpoint]=useState<{path:GameProjectFile;content:string}|null>(null);
   const [histories, setHistories] = useState<Partial<Record<GameProjectFile, FileHistory>>>({});
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState("");
@@ -65,7 +69,7 @@ export function GameSourceEditor({
     }
     lastEmitted.current = null;
     lastInput.current = null;
-    setHistories({});
+    setHistories({});setCheckpoint(null);
   }, [content]);
   const baselineFiles = useMemo(() => {
     try {
@@ -99,9 +103,9 @@ export function GameSourceEditor({
     }
   })();
   if(isV2){try{project={format:"kosmora.game-project.v1",files:readGameSources(content).files};}catch{/* raw recovery */}}
-  const replace=(value:string)=>{if(!project)return; if(isV2){const field=selected==="scene.html"?"scene_html":selected==="styles.css"?"styles_css":"game_js";const result=applyV2FieldEdit(content,{field,value});if(!result.ok){setRestoreError(result.error);return;}emit(result.json);}else emit(replaceSource(project,selected,value));};
+  const replacement=(value:string):string|null=>{if(!project)return null; if(isV2){const field=selected==="scene.html"?"scene_html":selected==="styles.css"?"styles_css":"game_js";const result=applyV2FieldEdit(content,{field,value});if(!result.ok){setRestoreError(result.error);return null;}return result.json;}return replaceSource(project,selected,value);};
   const file = project?.files.find((item) => item.name === selected);
-  const original = baselineFiles.find((item) => item.name === selected);
+  const original = checkpoint?.path===selected?{name:selected,content:checkpoint.content}:baselineFiles.find((item) => item.name === selected);
   const history = histories[selected];
   const emit = (next: string) => {
     lastEmitted.current = next;
@@ -145,6 +149,7 @@ export function GameSourceEditor({
   };
   const changeSelected = (value: string, type: string) => {
     if (!project || !file || file.content === value) return;
+    const next=replacement(value);if(next===null)return;setRestoreError("");
     const now = performance.now();
     const previous = lastInput.current;
     const grouped =
@@ -162,7 +167,7 @@ export function GameSourceEditor({
       return { ...current, [selected]: { past, future: [] } };
     });
     lastInput.current = { file: selected, type, at: now };
-    replace(value);
+    emit(next);
   };
   const travel = (direction: "undo" | "redo") => {
     if (disabled || !project || !file) return;
@@ -170,6 +175,7 @@ export function GameSourceEditor({
     const stack = direction === "undo" ? state?.past : state?.future;
     const previous = stack?.at(-1);
     if (previous === undefined) return;
+    const next=replacement(previous);if(next===null)return;setRestoreError("");
     lastInput.current = null;
     setHistories((current) => {
       const latest = current[selected]!;
@@ -187,7 +193,7 @@ export function GameSourceEditor({
               }
       };
     });
-    replace(previous);
+    emit(next);
   };
   return (
     <section className={`${styles.editor} ${isV2 ? styles.workspace : ""}`} aria-label="Файлы игры">
@@ -241,6 +247,7 @@ export function GameSourceEditor({
             Сравнить файл
           </button>
         </div>
+        {!raw&&file&&<button type="button" disabled={disabled} onClick={()=>{setCheckpoint({path:selected,content:file.content});setShowDiff(true);}}>Контрольная точка файла</button>}
         <label>
           {!raw && file ? selected : "Исходный пакет игры"}
           <textarea
@@ -274,6 +281,7 @@ export function GameSourceEditor({
             }}
           />
         )}
+        {projectId&&file&&!raw&&<SiteEditAgent key={selected} gameFile={selected} projectId={projectId} content={content} format="code" path={selected} disabled={disabled} onChange={(value)=>{setHistories({});lastInput.current=null;emit(value);}}/>}
         <label>
           Восстановить экспортированный проект
           <input

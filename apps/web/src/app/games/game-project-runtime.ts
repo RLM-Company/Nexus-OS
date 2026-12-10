@@ -91,7 +91,9 @@ self.onmessage=async(event)=>{
   const message=event.data;
   try {
     if(message.type==='init') {
-      const sprites=new Map();for(const asset of (message.assets||[])){if(!['image/png','image/jpeg','image/webp'].includes(asset.media_type))continue;try{const bytes=Uint8Array.from(atob(asset.data_base64),c=>c.charCodeAt(0));const image=await createImageBitmap(new Blob([bytes],{type:asset.media_type}));if(image.width<=2048&&image.height<=2048)sprites.set(asset.name,image);else image.close();}catch{}}\n      const scenes=new Map((message.scenes||[]).map(s=>[s.id,Object.freeze({id:s.id,title:s.title})]));\n      game={canvas:message.canvas,ctx:message.canvas.getContext('2d'),keys:new Set(),pointer:{x:0,y:0,down:false},onUpdate:null,onKey:null,onPointer:null,getSprite:name=>sprites.get(name),getScene:id=>scenes.get(id)};
+      const sprites=new Map();for(const asset of (message.assets||[])){if(!['image/png','image/jpeg','image/webp'].includes(asset.media_type))continue;try{const bytes=Uint8Array.from(atob(asset.data_base64),c=>c.charCodeAt(0));const image=await createImageBitmap(new Blob([bytes],{type:asset.media_type}));if(image.width<=2048&&image.height<=2048)sprites.set(asset.name,image);else image.close();}catch{}}
+      const scenes=new Map((message.scenes||[]).map(s=>[s.id,Object.freeze({id:s.id,title:s.title})]));
+      game={canvas:message.canvas,ctx:message.canvas.getContext('2d'),keys:new Set(),pointer:{x:0,y:0,down:false},onUpdate:null,onKey:null,onPointer:null,getSprite:name=>sprites.get(name),getScene:id=>scenes.get(id)};
       (function(){
 ` +
     code +

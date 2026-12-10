@@ -213,7 +213,7 @@ function SiteProject({
               (work) =>
                 work.request.output_contract?.kind === kind &&
                 !(
-                  work.request.output_contract.kind === "website" &&
+                  (work.request.output_contract.kind === "website" || work.request.output_contract.kind==="game_project") &&
                   work.request.output_contract.edit_file
                 )
             )
@@ -267,7 +267,7 @@ function SiteProject({
         pending.current = {
           client_request_id: crypto.randomUUID(),
           goal:
-            sourceProject ? [brief.trim(),gameMechanics.trim()&&"Механики: "+gameMechanics.trim(),gameStyle.trim()&&"Стиль: "+gameStyle.trim()].filter(Boolean).join("\\n").slice(0,8000).toWellFormed() : game || !multiPage
+            sourceProject ? [brief.trim(),gameMechanics.trim()&&"Механики: "+gameMechanics.trim(),gameStyle.trim()&&"Стиль: "+gameStyle.trim()].filter(Boolean).join("\n").slice(0,8000).toWellFormed() : game || !multiPage
               ? brief.trim()
               : [
                   brief.trim(),
@@ -542,7 +542,7 @@ function SiteProject({
         </div>
         <p className={styles.caption}>
           {sourceProject
-            ? "ИИ создаст scene.html, styles.css и game.js. Исходники можно менять, запускать в браузере, сохранять версиями и экспортировать целым проектом. Пока поддерживается Canvas 2D без внешних библиотек."
+            ? "ИИ создаст scene.html, styles.css и game.js. Исходники можно менять, запускать в браузере, сохранять версиями и экспортировать целым проектом. Выберите v2 для структурированного проекта или ограниченного игрового 3D-мира."
             : game
               ? "До трёх обращений к ИИ: план, данные игры и проверка по сложности. После создания можно играть без новых запросов к модели."
               : "До трёх обращений к ИИ: план, HTML/CSS и проверка по сложности. Результат сохраняется в проекте; публикация в интернете выполняется отдельно."}
