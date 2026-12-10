@@ -75,7 +75,7 @@ export function SiteInteractivePreview({ content, pages, onNavigate }: {
       const data = event.data as { channel?: unknown; token?: unknown; kind?: unknown; value?: unknown } | null;
       if (!data || data.channel !== "kosmora-site-runtime" || data.token !== active.nonce || typeof data.value !== "string" || data.value.length > 240) return;
       if (data.kind === "navigate" && pages.includes(data.value)) onNavigate(data.value);
-      else if (data.kind === "log" || data.kind === "error") setLogs((old) => [...old.slice(-29), (data.kind === "error" ? "Ошибка: " : "") + data.value]);
+      else if (data.kind === "log" || data.kind === "error") { const message = (data.kind === "error" ? "Ошибка: " : "") + data.value; setLogs((old) => [...old.slice(-29), message]); }
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
