@@ -3,6 +3,9 @@ import {
   deduplicateCandidates,
   RESEARCH_LIMITS,
   researchProfile,
+  researchRunProfile,
+  prioritizeResearchDomains,
+  researchDomainAllowed,
   researchPassages,
   researchSourceReceipts,
   type ResearchRun,
@@ -216,7 +219,7 @@ export class ResearchCoordinator {
     if (parent?.project_id === run.project_id && parent.status === "completed") return parent;
   }
   private reusableSource(run: ResearchRun, url: string): ResearchSource | undefined {
-    if (!run.reuse_parent_evidence) return;
+    if (!run.reuse_parent_evidence || !researchDomainAllowed(url,run.scope) || run.scope?.time_range || run.scope?.language) return;
     const parent = this.parentReport(run);
     if (!parent) return;
     const saved = parent.sources.find((source) => source.url === url && source.status === "read");
@@ -235,8 +238,8 @@ export class ResearchCoordinator {
   private async work(id: string, owner: string, outer: AbortSignal): Promise<void> {
     const initial = this.store.get(id, owner);
     if (!initial) return;
-    const profile = researchProfile(initial.search_mode);
-    const deep = profile.maxQueries > 1;
+    const profile = researchRunProfile(initial);
+    const deep = researchProfile(initial.search_mode).maxQueries > 1;
     const robotsCache = deep ? new ResearchRobotsCache() : undefined;
     const identities = new WarpSourceIdentityCache();
     const selectPassages = createResearchPassageSelector(initial.question);
@@ -269,8 +272,9 @@ export class ResearchCoordinator {
               state.stage = `Поиск: ${query}`;
             });
             if (searching?.status !== "searching") return;
-            const result = deep
-              ? await this.search.search(query, timed, undefined, { limit: 6 })
+            const scoped=searching.scope;
+            const result = deep||scoped
+              ? await this.search.search(query,timed,undefined,{limit:scoped?.allow_domains?.length||scoped?.exclude_domains?.length||scoped?.prefer_domains?.length?20:deep?6:5,...(scoped?.language?{language:scoped.language}:{}),...(scoped?.time_range?{timeRange:scoped.time_range}:{})})
               : await this.search.search(query, timed);
             if (timed.aborted || this.clock() >= deadline) throw new Error("TIME_BUDGET");
             const excluded = this.excludedSourceIds(searching);
@@ -279,12 +283,12 @@ export class ResearchCoordinator {
               state.discovery_count = deep ? (state.discovery_count ?? 0) + count : count;
               if (excluded.size) state.excluded_source_ids = [...excluded].sort();
               const known = new Set(state.candidates.map((candidate) => candidate.url));
-              const fresh = deduplicateCandidates(result.items, profile.maxCandidates).filter(
+              const fresh = deduplicateCandidates(prioritizeResearchDomains(result.items,state.scope), profile.maxCandidates).filter(
                 ({ url }) => !known.has(url) && !excluded.has(identities.get(url))
               );
               if (deep) {
                 state.candidates.push(
-                  ...rankResearchCandidates(fresh, query, state.candidates).slice(
+                  ...prioritizeResearchDomains(rankResearchCandidates(fresh, query, state.candidates),state.scope).slice(
                     0,
                     profile.maxCandidates - state.candidates.length
                   )

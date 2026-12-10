@@ -5,6 +5,9 @@ import { evaluatePolicy } from "@cosmora/policy-engine";
 import {
   RESEARCH_LIMITS,
   RESEARCH_PROFILES,
+  normalizeResearchScope,
+  researchRunProfile,
+  type ResearchScope,
   researchHtml,
   researchMarkdown,
   type ResearchRun,
@@ -117,6 +120,7 @@ export function registerResearchRoutes(options: {
       synthesize: boolean;
       search_mode?: ResearchSearchMode;
       planned_queries?: string[];
+      scope?:ResearchScope;
       client_request_id?: string;
       parent_run_id?: string;
       reuse_parent_evidence?: boolean;
@@ -142,6 +146,7 @@ export function registerResearchRoutes(options: {
                 maxItems: 10
               })
             ),
+            scope:Type.Optional(Type.Object({max_queries:Type.Optional(Type.Integer({minimum:1,maximum:10})),max_sources:Type.Optional(Type.Integer({minimum:1,maximum:12})),language:Type.Optional(Type.String({maxLength:5})),time_range:Type.Optional(Type.Union([Type.Literal("day"),Type.Literal("month"),Type.Literal("year")])),allow_domains:Type.Optional(Type.Array(Type.String({maxLength:253}),{maxItems:8})),exclude_domains:Type.Optional(Type.Array(Type.String({maxLength:253}),{maxItems:8})),prefer_domains:Type.Optional(Type.Array(Type.String({maxLength:253}),{maxItems:8}))},{additionalProperties:false})),
             synthesize: Type.Boolean(),
             parent_run_id: Type.Optional(Type.String({ format: "uuid" })),
             reuse_parent_evidence: Type.Optional(Type.Boolean()),
@@ -173,6 +178,8 @@ export function registerResearchRoutes(options: {
       } catch {
         return reply.code(400).send({ error: { code: "RESEARCH_PLAN_INVALID" } });
       }
+      let scope:ResearchScope|undefined;
+      try{scope=normalizeResearchScope(request.body.scope,search_mode);if(plannedQueries&&plannedQueries.length>researchRunProfile({...(search_mode?{search_mode}:{}),...(scope?{scope}:{})}).maxQueries)throw Error("RESEARCH_SCOPE_INVALID");}catch{return reply.code(400).send({error:{code:"RESEARCH_SCOPE_INVALID"}});}
       const question = request.body.question.trim();
       if (
         question.length < 8 ||
@@ -184,6 +191,7 @@ export function registerResearchRoutes(options: {
         : randomUUID();
       const replay = (previous: ResearchRun) =>
         previous.question === question &&
+        JSON.stringify(previous.scope??null)===JSON.stringify(scope??null) &&
         JSON.stringify(previous.planned_queries ?? null) ===
           JSON.stringify(plannedQueries ?? null) &&
         previous.initial_model_requested === synthesize &&
@@ -264,7 +272,8 @@ export function registerResearchRoutes(options: {
           parent_run_id,
           reuse_parent_evidence,
           search_mode,
-          plannedQueries
+          plannedQueries,
+          scope
         );
       } catch {
         if (client_request_id) {

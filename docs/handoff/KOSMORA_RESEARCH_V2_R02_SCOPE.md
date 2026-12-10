@@ -1,0 +1,3 @@
+# R02 — research scope
+
+Optional durable search configuration: lower per-profile query/read limits, SearxNG language and time-range hints, allow/exclude/prefer domain lists (8 each, exact hostname/subdomain boundaries, exclude wins). Applied to candidate selection and priority before reading, with no redirect following in existing reader. No silent widening; time and language are provider hints, not verified publication metadata. Prior evidence reuse disabled for language/time scope. Scope included in idempotency, reports and UI. Legacy runs unchanged. New tests include real coordinator with fixture transport, not real provider. CI pending.
