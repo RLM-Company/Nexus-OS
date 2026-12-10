@@ -57,7 +57,7 @@ export function SiteDesignPanel({ projectId, enabled, disabled, value, onChange 
     if (kind === "image") {
       if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 2 * 1024 * 1024) { setError("Нужен PNG, JPEG или WebP до 2 МБ."); return; }
       const reader = new FileReader();
-      reader.onload = () => { if (!lifecycle.current?.signal.aborted) { setPreview(String(reader.result)); setLabel(cut(file.name, 120)); } };
+      reader.onload = () => { if (!lifecycle.current?.signal.aborted && typeof reader.result === "string") { setPreview(reader.result); setLabel(cut(file.name, 120)); } };
       reader.onerror = () => setError("Не удалось прочитать изображение.");
       reader.readAsDataURL(file);
     } else {
