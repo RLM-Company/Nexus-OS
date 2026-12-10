@@ -12,8 +12,12 @@ export function interactiveSiteDocument(html: string, nonce: string, pages: stri
   if (!/^[a-z0-9-]{20,80}$/iu.test(nonce)) throw Error("INVALID_NONCE");
   const source = document.createElement("template");
   source.innerHTML = html;
+  const used = new Set([...source.content.querySelectorAll("[id]")].map((node) => node.id));
+  for (const [index, node] of [...source.content.querySelectorAll("a[href]")].entries()) {
+    if (!node.id) { let id = "kosmora-nav-" + index; while (used.has(id)) id += "-"; node.id = id; used.add(id); }
+  }
   const sanitized = document.createElement("template");
-  sanitized.innerHTML = staticSiteDocument(html);
+  sanitized.innerHTML = staticSiteDocument(source.innerHTML);
   // Sanitize each original action independently. Reconstruct only allowed
   // attributes using the exact unique HTML id, not arbitrary selectors.
   const allowed = new Set(pages);
@@ -31,6 +35,7 @@ export function interactiveSiteDocument(html: string, nonce: string, pages: stri
     if (target?.length !== 1) continue;
     const node = target[0]!;
     if (node.localName !== element.localName) continue;
+    if (element.hasAttribute("hidden")) node.setAttribute("hidden", "");
     const action = element.getAttribute("data-site-action") ?? "";
     const match = /^(toggle|show|hide):([A-Za-z][A-Za-z0-9_-]{0,59})$/u.exec(action);
     if (match && ids.get(match[2]!)?.length === 1 && ["button", "a"].includes(node.localName)) {
