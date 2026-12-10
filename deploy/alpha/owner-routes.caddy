@@ -11,6 +11,13 @@ handle {
 	forward_auth owner-access:3080 {
 		uri /__owner/verify
 	}
+	@stars_legacy {
+		path /
+		query surface=multi-agent
+	}
+	handle @stars_legacy {
+		redir /stars/organizations 302
+	}
 	@api path /api/*
 	handle @api {
 		reverse_proxy api:3100 {
