@@ -187,7 +187,7 @@ export function DocumentImageEditor({
         </label>
       </fieldset>
       {block.wrap === "around" && (
-        <small>Параметр сохранён; точное обтекание появится в движке пагинации.</small>
+        <small>Обтекание зависит от ширины, расположения и соседнего абзаца. Проверьте печатный предпросмотр.</small>
       )}
     </div>
   );

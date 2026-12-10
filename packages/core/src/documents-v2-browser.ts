@@ -16,3 +16,5 @@ export {
   type DocumentSelection,
   type DocumentSelectionProposal
 } from "./documents-v2-generation.js";
+
+export { findDocumentText, replaceDocumentMatches } from "./documents-v2-find.js";
