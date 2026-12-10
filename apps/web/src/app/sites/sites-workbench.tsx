@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import type { CreateManagerWork, ManagerWork } from "@cosmora/contracts";
+import { SiteDesignPanel } from "./site-design-brief";
+import type { CreateManagerWork, ManagerWork, SiteDesignBrief } from "@cosmora/contracts";
 import { generatedSiteProject, validSitePageSlugs } from "@cosmora/contracts/site-project";
 import type { GameGenre } from "@cosmora/contracts/game-package";
 import { sellingSiteGoal } from "../games/game-site-link";
@@ -172,6 +173,7 @@ function SiteProject({
   const [pageList, setPageList] = useState("about\ncontact");
   const [siteAudience, setSiteAudience] = useState("");
   const [siteStyle, setSiteStyle] = useState("");
+  const [design, setDesign] = useState<SiteDesignBrief | null>(null);
   const slugs = pageList.split(/[,\n]/u).map((value) => value.trim()).filter(Boolean);
   const multiValid = !multiPage || validSitePageSlugs(slugs);
   const [works, setWorks] = useState<ManagerWork[]>([]);
@@ -254,7 +256,7 @@ function SiteProject({
             ? { kind: "game_project" }
             : game
               ? { kind: "game", genre }
-              : multiPage ? { kind: "website", page_slugs: slugs } : { kind: "website" },
+              : { kind: "website", ...(multiPage ? { page_slugs: slugs } : {}), ...(design ? { design } : {}) },
           require_critic: false
         };
       try {
@@ -443,6 +445,7 @@ function SiteProject({
             )}
           </fieldset>
         )}
+        {!game && <SiteDesignPanel projectId={projectId} enabled={canGenerate && gate === "clear"} disabled={busy || uncertain} value={design} onChange={setDesign} />}
         <div className={styles.row}>
           <button
             type="submit"
