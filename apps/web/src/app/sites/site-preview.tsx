@@ -43,7 +43,7 @@ export function staticSiteDocument(content: string, selectable = false): string 
     if (["button", "input", "select", "textarea"].includes(element.localName))
       element.setAttribute("disabled", "");
   }
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${template.innerHTML}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1">${selectable ? '<style>[data-kosmora-highlighted="true"]{outline:2px solid #5084d5!important;outline-offset:2px!important}</style>' : ""}</head><body>${template.innerHTML}</body></html>`;
 }
 
 export function SitePreview({ content, visual }: {
@@ -71,8 +71,6 @@ export function SitePreview({ content, visual }: {
       size: /^\d+px$/.test(element.size) ? element.size.slice(0, -2) : "16" });
     setChanged([]);
   };
-  const chooser = useRef(choose);
-  chooser.current = choose;
   const bindFrame = () => {
     if (!selectionMode) return;
     const doc = frame.current?.contentDocument;
@@ -83,7 +81,7 @@ export function SitePreview({ content, visual }: {
       event.preventDefault();
       const target = event.target as Element | null;
       const id = target?.closest?.("[data-kosmora-visual-id]")?.getAttribute("data-kosmora-visual-id");
-      if (id !== null && id !== undefined) chooser.current(id);
+      if (id !== null && id !== undefined) choose(id);
     });
   };
   useEffect(() => {
@@ -91,18 +89,7 @@ export function SitePreview({ content, visual }: {
     const doc = frame.current?.contentDocument;
     if (!doc) return;
     doc.querySelectorAll("[data-kosmora-visual-id]").forEach((node) => {
-      const element = node as HTMLElement;
-      if (node.getAttribute("data-kosmora-visual-id") === current?.id) {
-        element.style.setProperty("outline", "2px solid #5084d5", "important");
-        element.style.setProperty("outline-offset", "2px", "important");
-      } else {
-        // Never mutate unselected source styles. Only restore the previous highlight.
-        if (element.dataset.kosmoraHighlighted === "true") {
-          element.style.removeProperty("outline");
-          element.style.removeProperty("outline-offset");
-        }
-      }
-      element.dataset.kosmoraHighlighted = String(node.getAttribute("data-kosmora-visual-id") === current?.id);
+      node.setAttribute("data-kosmora-highlighted", String(node.getAttribute("data-kosmora-visual-id") === current?.id));
     });
   }, [selectionMode, current?.id, content]);
 
