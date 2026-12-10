@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { DocumentsV2 } from "@cosmora/contracts";
 import type { DocumentReview, ReviewMode, ReviewRange } from "@cosmora/core";
-import {combineDocumentReviews} from "@cosmora/core/documents-browser";
+import { combineDocumentReviews } from "@cosmora/core/documents-browser";
 import {
   activeGeneration,
   cancelGeneration,
@@ -46,8 +46,10 @@ export function DocumentReviewPanel({
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState<GenerationSubmission | null>(null);
   const [result, setResult] = useState<DocumentReview | null>(null);
-  const [picked,setPicked]=useState<string[]>([]);
-  const [collection,setCollection]=useState<ReturnType<typeof combineDocumentReviews>|null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [collection, setCollection] = useState<ReturnType<typeof combineDocumentReviews> | null>(
+    null
+  );
   const pending = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!opened) return;
@@ -138,7 +140,7 @@ export function DocumentReviewPanel({
         r.last_page <= 10000
     ) &&
     ranges.reduce((n, r) => n + r.last_page - r.first_page + 1, 0) <=
-      ((mode === "search" || mode === "semantic") ? 100 : 12);
+      (mode === "search" || mode === "semantic" ? 100 : 12);
   const validBlocks =
     Number.isSafeInteger(offset) &&
     Number.isSafeInteger(count) &&
@@ -158,7 +160,7 @@ export function DocumentReviewPanel({
     validBlocks &&
     (mode === "compare"
       ? new Set(ranges.map((r) => r.source_id)).size >= 2
-      : (mode === "search" || mode === "semantic")
+      : mode === "search" || mode === "semantic"
         ? ranges.length > 0 && count === 0
         : count > 0);
   const updateRange = (i: number, patch: Partial<ReviewRange>) => {
@@ -287,9 +289,11 @@ export function DocumentReviewPanel({
           Добавить диапазон источника
         </button>
         <small>
-          {mode === "semantic" ? "Семантический поиск: до 96 отрывков по 600 символов, с перекрытием. Если локальный энкодер недоступен, используется лексический отбор. Большой диапазон разбейте на части." : mode === "search"
-            ? "До 100 страниц и 8 МБ текста: локальный поиск по словам, затем ИИ анализирует до 12 найденных фрагментов. Это не полный смысловой индекс. При отсутствии результатов измените запрос."
-            : "До 12 страниц и 24 000 символов извлечённого текста за запрос. Если объём превышен, сузьте диапазон."}{" "}
+          {mode === "semantic"
+            ? "Семантический поиск: до 96 отрывков по 600 символов, с перекрытием. Если локальный энкодер недоступен, используется лексический отбор. Большой диапазон разбейте на части."
+            : mode === "search"
+              ? "До 100 страниц и 8 МБ текста: локальный поиск по словам, затем ИИ анализирует до 12 найденных фрагментов. Это не полный смысловой индекс. При отсутствии результатов измените запрос."
+              : "До 12 страниц и 24 000 символов извлечённого текста за запрос. Если объём превышен, сузьте диапазон."}{" "}
           Неизвлечённые страницы явно отмечаются.
         </small>
         <label>
@@ -343,41 +347,104 @@ export function DocumentReviewPanel({
           Повторить тот же запрос
         </button>
       )}
-      {reviewJobs.some(job=>job.status==="succeeded")&&<fieldset disabled={busy}>
-        <legend>Сводка нескольких порций анализа</legend>
-        <small>Выберите до 20 готовых отчётов текущей версии. Объединение локальное, без нового запроса модели.</small>
-        {reviewJobs.filter(job=>job.status==="succeeded").map(job=><label key={job.id}>
-          <input type="checkbox" checked={picked.includes(job.id)} disabled={!picked.includes(job.id)&&picked.length>=20}
-            onChange={event=>{setPicked(old=>event.target.checked?[...old,job.id]:old.filter(id=>id!==job.id));setCollection(null);}}/>
-          Отчёт {job.created_at.slice(0,19)} UTC · {job.id.slice(0,8)}
-        </label>)}
-        <button type="button" disabled={!picked.length} onClick={()=>void run(async(signal)=>{
-          const batches=[];
-          for(const id of picked){
-            const detail=await readGenerationJob(url,id,signal);
-            signal.throwIfAborted();
-            if(detail.kind!=="review"||detail.status!=="succeeded"||!detail.result)throw Error("Отчёт недоступен.");
-            batches.push({job_id:id,report:detail.result as DocumentReview});
-          }
-          setCollection(combineDocumentReviews(doc.id,doc.revision,batches));
-        })}>Собрать сводку</button>
-        {collection&&<section aria-label="Сводка анализа">
-          <p>Объединено отчётов: {collection.reports.length}. Уникальных блоков: {collection.block_count}.</p>
-          {collection.sources.map(source=><p key={source.source_id}>{sources.find(item=>item.id===source.source_id)?.name??source.source_id}: охвачено диапазонами {source.encountered_pages} из {source.total_pages}, с читаемым текстом {source.readable_pages}, фрагменты переданы модели с {source.supplied_pages} страниц, вне диапазонов {source.unvisited_pages}.</p>)}
-          {collection.reports.map(batch=><details key={batch.job_id}><summary>Отчёт {batch.job_id.slice(0,8)}</summary><p>{batch.report.summary}</p>{batch.report.limitations.map((item,index)=><p key={index}>{item}</p>)}</details>)}
-          <small>Это объединение отдельных отчётов, не повторная проверка выводов и не полный анализ всех страниц.</small>
-          <button type="button" onClick={()=>{
-            const blob=new Blob([JSON.stringify(collection,null,2)],{type:"application/json"});
-            const objectUrl=URL.createObjectURL(blob),link=window.document.createElement("a");
-            link.href=objectUrl;link.download="kosmora-review-collection.json";link.click();
-            window.setTimeout(()=>URL.revokeObjectURL(objectUrl),2000);
-          }}>Скачать сводку с цитатами JSON</button>
-        </section>}
-      </fieldset>}
+      {reviewJobs.some((job) => job.status === "succeeded") && (
+        <fieldset disabled={busy}>
+          <legend>Сводка нескольких порций анализа</legend>
+          <small>
+            Выберите до 20 готовых отчётов текущей версии. Объединение локальное, без нового запроса
+            модели.
+          </small>
+          {reviewJobs
+            .filter((job) => job.status === "succeeded")
+            .map((job) => (
+              <label key={job.id}>
+                <input
+                  type="checkbox"
+                  checked={picked.includes(job.id)}
+                  disabled={!picked.includes(job.id) && picked.length >= 20}
+                  onChange={(event) => {
+                    setPicked((old) =>
+                      event.target.checked ? [...old, job.id] : old.filter((id) => id !== job.id)
+                    );
+                    setCollection(null);
+                  }}
+                />
+                Отчёт {job.created_at.slice(0, 19)} UTC · {job.id.slice(0, 8)}
+              </label>
+            ))}
+          <button
+            type="button"
+            disabled={!picked.length}
+            onClick={() =>
+              void run(async (signal) => {
+                const batches = [];
+                for (const id of picked) {
+                  const detail = await readGenerationJob(url, id, signal);
+                  signal.throwIfAborted();
+                  if (detail.kind !== "review" || detail.status !== "succeeded" || !detail.result)
+                    throw Error("Отчёт недоступен.");
+                  batches.push({ job_id: id, report: detail.result as DocumentReview });
+                }
+                setCollection(combineDocumentReviews(doc.id, doc.revision, batches));
+              })
+            }
+          >
+            Собрать сводку
+          </button>
+          {collection && (
+            <section aria-label="Сводка анализа">
+              <p>
+                Объединено отчётов: {collection.reports.length}. Уникальных блоков:{" "}
+                {collection.block_count}.
+              </p>
+              {collection.sources.map((source) => (
+                <p key={source.source_id}>
+                  {sources.find((item) => item.id === source.source_id)?.name ?? source.source_id}:
+                  охвачено диапазонами {source.encountered_pages} из {source.total_pages}, с
+                  читаемым текстом {source.readable_pages}, фрагменты переданы модели с{" "}
+                  {source.supplied_pages} страниц, вне диапазонов {source.unvisited_pages}.
+                </p>
+              ))}
+              {collection.reports.map((batch) => (
+                <details key={batch.job_id}>
+                  <summary>Отчёт {batch.job_id.slice(0, 8)}</summary>
+                  <p>{batch.report.summary}</p>
+                  {batch.report.limitations.map((item, index) => (
+                    <p key={index}>{item}</p>
+                  ))}
+                </details>
+              ))}
+              <small>
+                Это объединение отдельных отчётов, не повторная проверка выводов и не полный анализ
+                всех страниц.
+              </small>
+              <button
+                type="button"
+                onClick={() => {
+                  const blob = new Blob([JSON.stringify(collection, null, 2)], {
+                    type: "application/json"
+                  });
+                  const objectUrl = URL.createObjectURL(blob),
+                    link = window.document.createElement("a");
+                  link.href = objectUrl;
+                  link.download = "kosmora-review-collection.json";
+                  link.click();
+                  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
+                }}
+              >
+                Скачать сводку с цитатами JSON
+              </button>
+            </section>
+          )}
+        </fieldset>
+      )}
       {reviewJobs.map((job) => (
         <div key={job.id} className={styles.toolbar}>
           <small>
-            {job.created_at.slice(0, 19)} UTC · {job.status}{job.error_code === "GENERATION_SEMANTIC_UNAVAILABLE" ? " — локальная модель недоступна, лексических совпадений нет" : ""}
+            {job.created_at.slice(0, 19)} UTC · {job.status}
+            {job.error_code === "GENERATION_SEMANTIC_UNAVAILABLE"
+              ? " — локальная модель недоступна, лексических совпадений нет"
+              : ""}
           </small>
           <button
             type="button"
@@ -415,7 +482,7 @@ export function DocumentReviewPanel({
             Отчёт по версии {result.revision} ·{" "}
             {result.mode === "compare"
               ? "сравнение"
-              : (result.mode === "search" || result.mode === "semantic")
+              : result.mode === "search" || result.mode === "semantic"
                 ? "поиск ответа"
                 : "критика"}
           </strong>
@@ -423,7 +490,15 @@ export function DocumentReviewPanel({
           {result.retrieval && (
             <small>
               Просмотрено локальным поиском фрагментов: {result.retrieval.scanned_fragments};
-              передано модели: {result.retrieval.selected_fragments}. Метод: {result.retrieval.method === "semantic_local" ? "локальная модель" : result.retrieval.method === "ranked_keywords_fallback" ? "лексический резервный режим (семантическая модель недоступна)" : "лексический поиск"}. {result.retrieval.method !== "semantic_local" && "Смысловые совпадения без общих ключевых слов могут быть пропущены."}
+              передано модели: {result.retrieval.selected_fragments}. Метод:{" "}
+              {result.retrieval.method === "semantic_local"
+                ? "локальная модель"
+                : result.retrieval.method === "ranked_keywords_fallback"
+                  ? "лексический резервный режим (семантическая модель недоступна)"
+                  : "лексический поиск"}
+              .{" "}
+              {result.retrieval.method !== "semantic_local" &&
+                "Смысловые совпадения без общих ключевых слов могут быть пропущены."}
             </small>
           )}
           <small>

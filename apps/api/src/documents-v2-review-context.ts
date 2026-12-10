@@ -33,7 +33,8 @@ export function prepareDocumentReview(
     input.ranges.length > 6 ||
     (input.mode === "compare" && new Set(input.ranges.map((r) => r.source_id)).size < 2) ||
     (input.mode === "critique" && input.block_count < 1) ||
-    ((input.mode === "search" || input.mode === "semantic") && (input.ranges.length < 1 || input.block_count !== 0))
+    ((input.mode === "search" || input.mode === "semantic") &&
+      (input.ranges.length < 1 || input.block_count !== 0))
   )
     throw new DocumentSourceError("INVALID_FILE");
   const result: ReviewContext = {
@@ -49,9 +50,9 @@ export function prepareDocumentReview(
   let chars = 0,
     pageCount = 0;
   const seen = new Set<string>();
-  const semantic=input.mode==="semantic";
+  const semantic = input.mode === "semantic";
   const terms = input.mode === "search" || semantic ? documentRetrievalTerms(input.brief) : null;
-  const candidates:ReviewEvidence[]=[];
+  const candidates: ReviewEvidence[] = [];
   const ranked: { score: number; order: number; evidence: ReviewEvidence }[] = [];
   let scanned = 0,
     bytes = 0;
@@ -88,15 +89,19 @@ export function prepareDocumentReview(
       for (const fragment of data?.fragments ?? []) {
         if (terms) {
           const order = scanned++;
-          if(semantic){
-            for(let start=0;start<fragment.text.length;){
-              let end=Math.min(start+600,fragment.text.length);
-              if(!textBoundary(fragment.text,end))end--;
-              if(candidates.length>=96)throw new DocumentSourceError("LIMIT");
-              candidates.push({key:"s"+(candidates.length+1),anchor:anchorIngestionFragment(fragment,start,end),extraction:fragment.extraction});
-              if(end===fragment.text.length)break;
-              start=end-60;
-              if(!textBoundary(fragment.text,start))start++;
+          if (semantic) {
+            for (let start = 0; start < fragment.text.length;) {
+              let end = Math.min(start + 600, fragment.text.length);
+              if (!textBoundary(fragment.text, end)) end--;
+              if (candidates.length >= 96) throw new DocumentSourceError("LIMIT");
+              candidates.push({
+                key: "s" + (candidates.length + 1),
+                anchor: anchorIngestionFragment(fragment, start, end),
+                extraction: fragment.extraction
+              });
+              if (end === fragment.text.length) break;
+              start = end - 60;
+              if (!textBoundary(fragment.text, start)) start++;
             }
           }
           const match = rankDocumentFragment(fragment.text, terms);
@@ -129,7 +134,7 @@ export function prepareDocumentReview(
   }
   if (terms) {
     if (!ranked.length && !semantic) throw Error("DOCUMENT_GENERATION_NO_MATCHES");
-    if(semantic&&!candidates.length)throw Error("DOCUMENT_GENERATION_NO_MATCHES");
+    if (semantic && !candidates.length) throw Error("DOCUMENT_GENERATION_NO_MATCHES");
     result.evidence = ranked.map((item) => item.evidence);
     for (const evidence of result.evidence) {
       const page = result.coverage
@@ -143,13 +148,13 @@ export function prepareDocumentReview(
       if (page) page.supplied_fragments++;
     }
     result.retrieval = {
-      method: semantic?"ranked_keywords_fallback":"ranked_keywords",
+      method: semantic ? "ranked_keywords_fallback" : "ranked_keywords",
       scanned_fragments: scanned,
       selected_fragments: result.evidence.length,
-      ...(semantic?{candidates:candidates.length}:{})
+      ...(semantic ? { candidates: candidates.length } : {})
     };
   }
-  if(semantic)result.semantic_candidates=candidates;
+  if (semantic) result.semantic_candidates = candidates;
   if (
     input.mode === "compare" &&
     new Set(result.evidence.map((item) => item.anchor.source_id)).size < 2

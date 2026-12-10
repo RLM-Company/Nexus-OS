@@ -23,7 +23,10 @@ import type {
   GenerationPrompt
 } from "./documents-v2-generation-transport.js";
 
-import { resolveDocumentSemanticContext, type DocumentSemanticRanker } from "./documents-v2-semantic.js";
+import {
+  resolveDocumentSemanticContext,
+  type DocumentSemanticRanker
+} from "./documents-v2-semantic.js";
 
 type Base = {
   id: string;
@@ -134,7 +137,7 @@ export class DocumentsV2GenerationService {
     this.assertAllowed(scope);
     const doc = this.documents.get(scope, input.document_id, input.revision);
     const prompt = buildDocumentReviewPrompt(doc, context);
-    let resolved=context;
+    let resolved = context;
     return this.start(
       scope,
       doc,
@@ -144,11 +147,26 @@ export class DocumentsV2GenerationService {
         revision: doc.revision,
         kind: "review",
         block_id: null,
-        input_sha256: documentGenerationFingerprint(context.semantic_candidates?{...prompt,input:JSON.stringify({prompt:prompt.input,candidates:context.semantic_candidates})}:prompt)
+        input_sha256: documentGenerationFingerprint(
+          context.semantic_candidates
+            ? {
+                ...prompt,
+                input: JSON.stringify({
+                  prompt: prompt.input,
+                  candidates: context.semantic_candidates
+                })
+              }
+            : prompt
+        )
       },
       prompt,
       (raw) => parseDocumentReview(doc, resolved, raw),
-      context.semantic_candidates?async(signal)=>{resolved=await resolveDocumentSemanticContext(context,this.semanticRanker,signal);return buildDocumentReviewPrompt(doc,resolved);}:undefined
+      context.semantic_candidates
+        ? async (signal) => {
+            resolved = await resolveDocumentSemanticContext(context, this.semanticRanker, signal);
+            return buildDocumentReviewPrompt(doc, resolved);
+          }
+        : undefined
     );
   }
   private start(
@@ -157,7 +175,7 @@ export class DocumentsV2GenerationService {
     input: DocumentGenerationInput,
     prompt: GenerationPrompt,
     parseSelection?: (raw: unknown) => unknown,
-    preparePrompt?: (signal:AbortSignal)=>Promise<GenerationPrompt>
+    preparePrompt?: (signal: AbortSignal) => Promise<GenerationPrompt>
   ) {
     const accepted = this.jobs.begin(scope, input);
     if (accepted.duplicate) return accepted.job;
@@ -183,12 +201,12 @@ export class DocumentsV2GenerationService {
           }
         }, 250);
         timer.unref();
-        const dispatchPrompt=preparePrompt?await preparePrompt(controller.signal):prompt;
+        const dispatchPrompt = preparePrompt ? await preparePrompt(controller.signal) : prompt;
         ensure();
         const raw = await this.transport({
           scope,
           jobId: input.id,
-          prompt:dispatchPrompt,
+          prompt: dispatchPrompt,
           signal: controller.signal,
           assertAllowed: ensure
         });
@@ -207,7 +225,11 @@ export class DocumentsV2GenerationService {
           scope,
           input.id,
           null,
-          controller.signal.aborted ? "INTERRUPTED" : cause instanceof Error && cause.message==="GENERATION_SEMANTIC_UNAVAILABLE"?cause.message:"GENERATION_FAILED"
+          controller.signal.aborted
+            ? "INTERRUPTED"
+            : cause instanceof Error && cause.message === "GENERATION_SEMANTIC_UNAVAILABLE"
+              ? cause.message
+              : "GENERATION_FAILED"
         );
       } finally {
         if (timer) clearInterval(timer);

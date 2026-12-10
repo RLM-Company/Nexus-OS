@@ -115,12 +115,40 @@ const stream = provider.stream.bind(provider);
 let supplierBatchRejected = false;
 MockProviderAdapter.prototype.stream = async function* (request, signal) {
   const prompt = [...request.messages].reverse().find((message) => message.role === "user");
-  if (request.idempotency_key?.startsWith("documents-v2:") && prompt?.content.includes("DOCS-E2E-FIXTURE")) {
-    const input=JSON.parse(prompt.content) as {mode?:string;evidence?:{key:string;text:string}[]};
-    const evidence=input.evidence?.find(item=>item.text.includes("42000 рублей"));
-    if(!evidence)throw Error("Documents E2E evidence missing");
-    yield {type:"text.delta",delta:JSON.stringify({summary:"ТЕСТОВЫЙ ОТВЕТ: бюджет 42000 рублей.",limitations:["Mock fixture; not a real model answer."],findings:[{category:"fact",severity:"low",block_id:null,message:"Сумма из источника",suggestion:"Проверить оригинал",evidence:[{key:evidence.key,quote:"42000 рублей"}]}]})};
-    yield {type:"response.completed",provider:this.id,model:this.modelId,finishReason:"stop",usage:{inputTokens:80,outputTokens:50}};
+  if (
+    request.idempotency_key?.startsWith("documents-v2:") &&
+    prompt?.content.includes("DOCS-E2E-FIXTURE")
+  ) {
+    const input = JSON.parse(prompt.content) as {
+      mode?: string;
+      evidence?: { key: string; text: string }[];
+    };
+    const evidence = input.evidence?.find((item) => item.text.includes("42000 рублей"));
+    if (!evidence) throw Error("Documents E2E evidence missing");
+    yield {
+      type: "text.delta",
+      delta: JSON.stringify({
+        summary: "ТЕСТОВЫЙ ОТВЕТ: бюджет 42000 рублей.",
+        limitations: ["Mock fixture; not a real model answer."],
+        findings: [
+          {
+            category: "fact",
+            severity: "low",
+            block_id: null,
+            message: "Сумма из источника",
+            suggestion: "Проверить оригинал",
+            evidence: [{ key: evidence.key, quote: "42000 рублей" }]
+          }
+        ]
+      })
+    };
+    yield {
+      type: "response.completed",
+      provider: this.id,
+      model: this.modelId,
+      finishReason: "stop",
+      usage: { inputTokens: 80, outputTokens: 50 }
+    };
     return;
   }
   if (

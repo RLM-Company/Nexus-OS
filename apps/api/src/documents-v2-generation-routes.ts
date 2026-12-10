@@ -214,7 +214,8 @@ export function registerDocumentGenerationRoutes(
             mode: Type.Union([
               Type.Literal("compare"),
               Type.Literal("critique"),
-              Type.Literal("search"), Type.Literal("semantic")
+              Type.Literal("search"),
+              Type.Literal("semantic")
             ]),
             ranges: Type.Array(
               Type.Object(
