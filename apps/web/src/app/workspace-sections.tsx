@@ -1,6 +1,7 @@
 "use client";
 
 import { ResearchWorkspaceContent } from "./research-workspace/workspace-content";
+import OrganizationsPage from "./stars/organizations/workspace-content";
 import { PresentationsPageContent } from "./presentations/workspace-content";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -40,7 +41,7 @@ export type ToolSurface =
 export const TOOL_ITEMS: { id: ToolSurface; label: string; description: string }[] = [
   { id: "work", label: "Koswork", description: "Проекты и результаты" },
   { id: "code", label: "Koscode", description: "Задачи разработки" },
-  { id: "multi-agent", label: "Multi-Agent", description: "Команда и роли" },
+  { id: "multi-agent", label: "Stars", description: "Команда и роли" },
   { id: "skills", label: "Skills", description: "Навыки и специализации" },
   { id: "files", label: "Анализ файлов", description: "Документы, данные и код" },
   { id: "images", label: "Изображения", description: "Кадр, стиль и композиция" },
@@ -619,92 +620,6 @@ function StudioRedirect({ onNavigate }: Props) {
     <Header icon="studio" eyebrow="Файлы и медиа" title="Kosmora Studio">
       Открываю рабочие инструменты…
     </Header>
-  );
-}
-
-function Team({ agentStudioHref, controlCenterHref, activeProjectId, onNavigate }: Props) {
-  return (
-    <>
-      <Header
-        icon="multi-agent"
-        eyebrow="У каждого своя задача"
-        title="Multi-Agent"
-        action={
-          <ActionLink primary href={agentStudioHref}>
-            Настроить команду
-          </ActionLink>
-        }
-      >
-        Вы собираете команду. Manager распределяет работу и привлекает Критика с учётом риска.
-      </Header>
-      <div className={styles.contextLine}>
-        <Icon name="projects" />
-        {activeProjectId ? "Настройка выбранного проекта" : "Каталог ролей · проект не выбран"}
-        <span className={styles.badge}>Схема ролей</span>
-      </div>
-      <div className={styles.roleGrid}>
-        {[
-          {
-            id: "work",
-            title: "Manager",
-            sub: "Организует работу",
-            text: "Уточняет цель, составляет план, выбирает исполнителя и показывает ход задачи."
-          },
-          {
-            id: "code",
-            title: "Исполнитель",
-            sub: "Создаёт результат",
-            text: "Аналитик или Архитектор выполняет свою часть задачи в рамках выданных полномочий."
-          },
-          {
-            id: "shield",
-            title: "Критик",
-            sub: "Проверяет по риску",
-            text: "Оценивает черновик и указывает, что нужно исправить до принятия результата."
-          }
-        ].map((role, i) => (
-          <article className={styles.roleCard} key={role.title}>
-            <div className={styles.roleTop}>
-              <span className={styles.cardIcon}>
-                <Icon name={role.id as IconName} />
-              </span>
-              <span className={styles.eyebrow}>0{i + 1}</span>
-            </div>
-            <h3>{role.title}</h3>
-            <strong>{role.sub}</strong>
-            <p>{role.text}</p>
-          </article>
-        ))}
-      </div>
-      <div className={styles.twoColumns}>
-        <div className={styles.panel}>
-          <h3>Как управляется команда</h3>
-          <ul className={styles.bulletList}>
-            <li>Состав команды задаёт владелец.</li>
-            <li>Право Manager менять состав зависит от автономности и разрешений.</li>
-            <li>Проверка Критиком определяется риском задачи.</li>
-          </ul>
-          <p className={styles.footnote}>
-            Это правила проектируемого интерфейса. Фактические разрешения проверяются в центре
-            управления.
-          </p>
-        </div>
-        <div className={styles.panel}>
-          <h3>Роли, модели и разрешения</h3>
-          <p>
-            Agent Studio содержит настройки ролей и предложения агентов. Разрешения выбранного
-            проекта доступны в центре управления.
-          </p>
-          <div className={styles.actions}>
-            <ActionLink href={agentStudioHref}>Agent Studio</ActionLink>
-            <ActionLink href={controlCenterHref}>Разрешения</ActionLink>
-          </div>
-        </div>
-      </div>
-      <FutureHint onNavigate={onNavigate}>
-        Коллективные чаты и личные диалоги с агентами получат отдельные права видимости.
-      </FutureHint>
-    </>
   );
 }
 
@@ -1389,7 +1304,7 @@ export function WorkspaceSections(props: Props) {
       content = <Code {...props} />;
       break;
     case "multi-agent":
-      content = <Team {...props} />;
+      content = <OrganizationsPage embedded />;
       break;
     case "skills":
       content = <Skills {...props} />;

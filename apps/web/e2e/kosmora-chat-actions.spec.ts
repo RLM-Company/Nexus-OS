@@ -28,6 +28,11 @@ test("B5 searches a specific message in place and leaves an unrelated draft inta
   await expect(page.getByRole("link", { name: "Демо-архив" })).toHaveCount(0);
   const url = page.url();
   await editor(page).fill("Независимый черновик");
+  const sourceMessage = page.locator(".message.user").first();
+  await expect(
+    sourceMessage.getByRole("button", { name: "Искать в интернете", exact: true })
+  ).toBeHidden();
+  await sourceMessage.getByLabel("Дополнительные действия с сообщением", { exact: true }).click();
   await page
     .locator(".message.user")
     .first()

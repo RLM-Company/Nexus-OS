@@ -250,6 +250,25 @@ for (const lostResponses of [1, 2]) {
     const chatLink = `/?chat=${chat.id}`;
     await page.goto(chatLink);
     const transfer = page.getByRole("button", { name: "Передать поручение в Koswork" });
+    await expect(transfer).toBeHidden();
+    if (lostResponses === 1) {
+      await expect(page.locator(".message.assistant .response-actions")).toBeVisible();
+      await page.locator(".messages").evaluate((element) => {
+        element.scrollTop = 0;
+      });
+      await page.evaluate(() => document.fonts.ready);
+      await page.locator(".message.user").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: "../../qa/user-message-clean-desktop.png", fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator(".messages").evaluate((element) => {
+        element.scrollTop = 0;
+      });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      await page.locator(".message.user").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: "../../qa/user-message-clean-mobile.png", fullPage: true });
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
+    await page.getByLabel("Дополнительные действия с сообщением", { exact: true }).click();
     await transfer.click();
     if (lostResponses === 2) {
       await expect(
@@ -257,6 +276,7 @@ for (const lostResponses of [1, 2]) {
       ).toBeVisible();
       expect(attempts).toBe(2);
       await page.reload();
+      await page.getByLabel("Дополнительные действия с сообщением", { exact: true }).click();
       await transfer.click();
     }
     await expect.poll(() => receipt?.id).toBeTruthy();

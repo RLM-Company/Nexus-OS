@@ -46,7 +46,7 @@ test("Escape closes the mode menu from its buttons and after tabbing outside", a
   const trigger = page.getByLabel("Режимы Kosmora", { exact: true });
   const disclosure = page.locator(".workspace-mode-menu");
   await trigger.click();
-  const lastMode = disclosure.getByRole("button", { name: "Multi-Agent", exact: true });
+  const lastMode = disclosure.getByRole("button", { name: "Stars", exact: true });
   await lastMode.focus();
   await page.keyboard.press("Escape");
   await expect(disclosure).not.toHaveAttribute("open");

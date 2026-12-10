@@ -233,7 +233,7 @@ const SURFACE_TITLE: Record<WorkspaceSurface, string> = {
   video: "Видео",
   sound: "Sound",
   music: "Music",
-  "multi-agent": "Multi-Agent",
+  "multi-agent": "Stars",
   apps: "Интеграции",
   features: "Возможности",
   settings: "Настройки"
@@ -3677,6 +3677,40 @@ export default function Home() {
                         responseStatus={message.status}
                         actions={
                           <>
+                            {(chatMode === "kosmora" ||
+                              (chatMode === "work" && !activeLocalChat?.confidential)) &&
+                              activeLocalChatId &&
+                              message.role === "user" &&
+                              message.status === "completed" && (
+                                <details className="user-message-menu">
+                                  <summary
+                                    aria-label="Дополнительные действия с сообщением"
+                                    title="Дополнительные действия"
+                                  >
+                                    <WorkspaceIcon name="more" />
+                                  </summary>
+                                  <div className="user-message-menu-panel">
+                                    {chatMode === "kosmora" ? (
+                                      <button
+                                        type="button"
+                                        disabled={sending || loading || executionGate !== "clear"}
+                                        onClick={() =>
+                                          void submit(undefined, undefined, message.content)
+                                        }
+                                      >
+                                        <WorkspaceIcon name="search" /> Искать в интернете
+                                      </button>
+                                    ) : (
+                                      <ChatWorkHandoff
+                                        key={`${draftOwnerScope}:${message.id}`}
+                                        chatId={activeLocalChatId}
+                                        messageId={message.id}
+                                        disabled={loading || executionGate !== "clear"}
+                                      />
+                                    )}
+                                  </div>
+                                </details>
+                              )}
                             {message.role === "assistant" && message.status === "completed" && (
                               <CompactVoicePlayback text={message.content} />
                             )}
@@ -3735,6 +3769,7 @@ export default function Home() {
                           </details>
                         )}
                       {chatMode === "kosmora" &&
+                        message.role === "assistant" &&
                         message.status === "completed" &&
                         message.content.trim() && (
                           <button
@@ -3747,18 +3782,6 @@ export default function Home() {
                           </button>
                         )}
                       <ChatMessageAttachments files={message.attachments ?? []} />
-                      {chatMode === "work" &&
-                        activeLocalChatId &&
-                        !activeLocalChat?.confidential &&
-                        message.role === "user" &&
-                        message.status === "completed" && (
-                          <ChatWorkHandoff
-                            key={`${draftOwnerScope}:${message.id}`}
-                            chatId={activeLocalChatId}
-                            messageId={message.id}
-                            disabled={loading || executionGate !== "clear"}
-                          />
-                        )}
                       {chatMode === "kosmora" &&
                         activeLocalChatId &&
                         message.role === "user" &&

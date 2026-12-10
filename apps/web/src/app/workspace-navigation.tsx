@@ -16,7 +16,7 @@ const WORKSPACE_MODES = [
   { id: "manager", label: "Kosmora", icon: "chats", description: "Диалоги и идеи" },
   { id: "work", label: "Koswork", icon: "work", description: "Задачи и материалы" },
   { id: "code", label: "Koscode", icon: "code", description: "Код и репозитории" },
-  { id: "multi-agent", label: "Multi-Agent", icon: "multi-agent", description: "Команда и роли" }
+  { id: "multi-agent", label: "Stars", icon: "multi-agent", description: "Команда и роли" }
 ] as const;
 
 type Surface = "manager" | ToolSurface;
