@@ -294,3 +294,45 @@ test("embeds an image in site HTML, rejects SVG and preserves it through export 
     .click();
   await expect(source).toHaveValue(current);
 });
+
+
+test("studio panes use real project files and preserve the draft across view switches", async ({ page, request }) => {
+  const id = await project(request);
+  await page.goto(`/?surface=sites&project=${id}`);
+  await page.getByRole("combobox", { name: "Проект сайта", exact: true }).selectOption(id);
+  const studio = page.getByRole("region", { name: "Рабочая область Sites" });
+  const canvas = studio.getByRole("region", { name: "Редактор Canvas" });
+  const tree = canvas.getByRole("region", { name: "Дерево файлов сайта" });
+  const mode = canvas.getByRole("group", { name: "Режим редактора сайта" });
+  await expect(studio.getByRole("complementary", { name: "Агент разработки сайта" })).toBeVisible();
+  await canvas.getByRole("combobox", { name: "Формат", exact: true }).selectOption("code");
+  const source = canvas.getByLabel("Содержимое", { exact: true });
+  const doc = JSON.stringify({
+    format: "kosmora.site-project.v1",
+    title: "Тест студии",
+    html: "<html><body><h1>Главная</h1></body></html>",
+    blocks: [{ id: "hero", title: "Главная", html: "<h1>Главная</h1>" }],
+    pages: [{ slug: "about", title: "О нас", html: "<html><body><h1>О студии</h1></body></html>" }],
+    resources: []
+  });
+  await source.fill(doc);
+  await expect(tree.getByRole("button", { name: "about.html", exact: true })).toBeVisible();
+  await tree.getByRole("button", { name: "Страницы" }).click();
+  await expect(tree.getByRole("button", { name: "about.html", exact: true })).toHaveCount(0);
+  await tree.getByRole("button", { name: "Страницы" }).click();
+  await tree.getByRole("button", { name: "about.html", exact: true }).click();
+  await expect(canvas.getByRole("group", { name: "Режим редактора сайта" }).getByRole("button", { name: "Preview", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(canvas.frameLocator('iframe[title="Статический предпросмотр сайта"]').getByRole("heading", { name: "О студии" })).toBeVisible();
+  await mode.getByRole("button", { name: "Code", exact: true }).click();
+  await expect(source).toHaveValue(doc);
+  await mode.getByRole("button", { name: "Diff", exact: true }).click();
+  await expect(canvas.getByText("Сохраните первую версию сайта, чтобы сравнить изменения.")).toBeVisible();
+  await canvas.getByRole("button", { name: "Скрыть файлы" }).click();
+  await expect(tree).toBeHidden();
+  await canvas.getByRole("button", { name: "Показать файлы" }).click();
+  await expect(tree).toBeVisible();
+  await studio.getByRole("button", { name: "Скрыть агента" }).click();
+  await expect(studio.getByRole("complementary", { name: "Агент разработки сайта" })).toBeHidden();
+  await mode.getByRole("button", { name: "Обзор" }).click();
+  await expect(source).toHaveValue(doc);
+});
