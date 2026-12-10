@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { DocumentsV2, DocumentTemplateInput, StoredDocumentTemplate } from "@cosmora/contracts";
+import type { DocumentsV2, DocumentTemplateInput, StoredDocumentTemplate, DocumentLayoutSample } from "@cosmora/contracts";
 import {
   createDocumentDraft, documentRequest, documentsBase, jsonRequest, parseTemplateSections,
   templateInput, uploadTemplateReference, type Reference, type TemplateCatalog
@@ -23,6 +23,8 @@ export function DocumentsV2TemplatePanel({ projectId }: { projectId: string }) {
   const [title, setTitle] = useState("");
   const [locked, setLocked] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [sample, setSample] = useState<{ source_id: string; original_sha256: string; sample: DocumentLayoutSample } | null>(null);
+  const [analysisStatus, setAnalysisStatus] = useState("");
   const [created, setCreated] = useState<DocumentsV2 | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
@@ -57,12 +59,44 @@ export function DocumentsV2TemplatePanel({ projectId }: { projectId: string }) {
     setSectionText(input.sections.map((section) => section.heading).join("\n"));
     setReferences(input.references.map((reference) => ({ ...reference, name: reference.source_id })));
     setDirty(false);
+    setSample(null);
+    setAnalysisStatus("");
     setCreated(null);
   };
   const change = (next: DocumentTemplateInput) => {
     setDraft(next);
     setDirty(true);
     setCreated(null);
+  };
+  const analyze = (reference: Reference) => run(async (signal) => {
+    setSample(null);
+    setAnalysisStatus("");
+    const url = base + "/sources/" + encodeURIComponent(reference.source_id);
+    const read = () => documentRequest<{ result: { source_id: string; original_sha256: string; sample: DocumentLayoutSample } | null }>(url + "/layout", { signal });
+    let result = (await read()).result;
+    if (!result) {
+      const job = await documentRequest<{ status?: string }>(url + "/extract", jsonRequest("POST", {}, signal));
+      result = (await read()).result;
+      if (!result) {
+        setAnalysisStatus(job.status === "done" ? "В этой версии обработки параметры не сохранены. Загрузите новый референс после обновления обработчика." : "Обработка поставлена в очередь. Нажмите «Проверить оформление» повторно после завершения.");
+        return;
+      }
+    }
+    signal.throwIfAborted();
+    if (result.original_sha256 !== reference.sha256 || result.source_id !== reference.source_id)
+      throw Error("Референс изменился.");
+    setSample(result);
+  });
+  const applySample = () => {
+    if (!draft || !sample || !references.some((ref) => ref.source_id === sample.source_id && ref.sha256 === sample.original_sha256)) return;
+    const page_layout = { ...draft.page_layout, ...sample.sample.page_layout };
+    if (page_layout.margin_left_mm + page_layout.margin_right_mm >= page_layout.width_mm ||
+      page_layout.margin_top_mm + page_layout.margin_bottom_mm >= page_layout.height_mm) {
+      setError("Поля текущего шаблона не помещаются на найденной странице. Измените поля вручную.");
+      return;
+    }
+    change({ ...draft, page_layout, default_style: { ...draft.default_style, ...sample.sample.default_style } });
+    setSample(null);
   };
   const save = (newCopy: boolean) => run(async (signal) => {
     if (!draft || !selection) return;
@@ -125,8 +159,19 @@ export function DocumentsV2TemplatePanel({ projectId }: { projectId: string }) {
                 setReferences((old)=>[...old,reference]);setDirty(true);setCreated(null);
               });
             }}/></label>
-            <small>До 5 референсов. Файл сохраняется отдельно; автоматический перенос оформления пока недоступен.</small>
-            {references.map((reference,index)=><div className={styles.reference} key={reference.source_id}><span>{reference.name}</span><button type="button" onClick={()=>{setReferences((old)=>old.filter((_,i)=>i!==index));setDirty(true);setCreated(null);}}>Отвязать</button></div>)}
+            <small>До 5 референсов. Найденные параметры можно проверить и применить отдельно.</small>
+            {references.map((reference,index)=><div className={styles.reference} key={reference.source_id}><span>{reference.name}</span><button type="button" onClick={() => void analyze(reference)}>Проверить оформление</button><button type="button" onClick={()=>{setReferences((old)=>old.filter((_,i)=>i!==index));setDirty(true);setCreated(null);setSample(null);setAnalysisStatus("");}}>Отвязать</button></div>)}
+            {analysisStatus && <p role="status">{analysisStatus}</p>}
+            {sample && <section aria-label="Результат анализа оформления">
+              <strong>{sample.sample.method === "docx_declared" ? "Явные настройки DOCX" : "Размер первой страницы PDF"}</strong>
+              <small>DOCX: только общие явные параметры, без разрешения наследования стилей. PDF: поля и шрифт не определяются. Неизвестные значения сохранятся из текущего шаблона.</small>
+              <dl>
+                {dimensions.filter(({key}) => sample.sample.page_layout[key] !== undefined).map(({key,label}) => <div key={key}><dt>{label}, мм</dt><dd>{sample.sample.page_layout[key]}</dd></div>)}
+                {Object.entries(sample.sample.default_style).map(([key,value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
+              </dl>
+              <button type="button" disabled={Object.keys(sample.sample.page_layout).length + Object.keys(sample.sample.default_style).length === 0} onClick={applySample}>Применить найденные параметры</button>
+              <button type="button" onClick={() => setSample(null)}>Не применять</button>
+            </section>}
             <div className={styles.actions}>
               <button type="button" onClick={()=>void save(true)}>Сохранить как мой шаблон</button>
               {selection.custom && <button type="button" disabled={!dirty} onClick={()=>void save(false)}>Сохранить новую версию</button>}

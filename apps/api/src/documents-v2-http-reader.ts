@@ -1,4 +1,4 @@
-import { DocumentPageStore, DocumentSourceStore } from "@cosmora/db";
+import type { DocumentPageStore, DocumentSourceStore, DocumentLayoutStore } from "@cosmora/db";
 import type { ExtractedPage } from "@cosmora/core";
 import { persistDocumentExtraction } from "./documents-v2-extraction.js";
 import { UnconfirmedReaderCleanup, type IsolatedDocumentReader } from "./documents-v2-worker.js";
@@ -6,7 +6,8 @@ import { UnconfirmedReaderCleanup, type IsolatedDocumentReader } from "./documen
 export function createDocumentsV2HttpReader(
   sources: DocumentSourceStore,
   pages: DocumentPageStore,
-  config: { url: string; token: string; image: string }
+  config: { url: string; token: string; image: string },
+  layouts?: DocumentLayoutStore
 ): IsolatedDocumentReader {
   const origin = new URL(config.url);
   if (
@@ -80,7 +81,10 @@ export function createDocumentsV2HttpReader(
         throw Error("READER_BINDING_MISMATCH");
       return result;
     };
-    const total = source.format === "pdf" ? Number((await read("info", 0)).total_pages) : 1;
+    const metadata = source.format === "pdf" ? await read("info", 0) : await read("docx", 0);
+    const version = config.image + ":" + source.format;
+    if (metadata.layout_sample !== undefined) layouts?.put(claim.scope, source.id, version, metadata.layout_sample);
+    const total = source.format === "pdf" ? Number(metadata.total_pages) : 1;
     if (!Number.isSafeInteger(total) || total < 1 || total > 2000) throw Error("READER_PAGE_LIMIT");
     await persistDocumentExtraction(
       pages,
@@ -92,10 +96,7 @@ export function createDocumentsV2HttpReader(
         reader_version: config.image + ":" + source.format
       },
       async (page): Promise<ExtractedPage> => {
-        const result = await read(
-          source.format === "pdf" ? "page" : "docx",
-          source.format === "pdf" ? page : 0
-        );
+        const result = source.format === "pdf" ? await read("page", page) : metadata;
         if (
           typeof result.text !== "string" ||
           Buffer.byteLength(result.text) > 2_000_000 ||

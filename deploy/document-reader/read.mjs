@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { readDocxLayout, readPdfLayout } from "./layout.mjs";
 
 const [operation, pageArg, expected] = process.argv.slice(2);
 if (!["info", "page", "docx"].includes(operation) || !/^[a-f0-9]{64}$/.test(expected ?? ""))
@@ -35,7 +36,7 @@ try {
   if (operation === "docx") {
     const { extractOfficeText } = createRequire(import.meta.url)("./office-text.cjs");
     const text = extractOfficeText("source.docx", data, { allowEmpty: true }).text;
-    payload = { text, method: text.trim() ? "text" : "unreadable" };
+    payload = { text, method: text.trim() ? "text" : "unreadable", layout_sample: readDocxLayout(data) };
   } else {
     writeFileSync(file, data, { mode: 0o600, flag: "wx" });
     if (operation === "info") {
@@ -48,7 +49,7 @@ try {
         !/^Encrypted:\s+no\b/m.test(info)
       )
         throw Error("PDF_NOT_SUPPORTED");
-      payload = { total_pages: total };
+      payload = { total_pages: total, layout_sample: readPdfLayout(info) };
     } else {
       const index = String(page);
       let text = decode(

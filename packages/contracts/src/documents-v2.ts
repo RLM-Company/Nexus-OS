@@ -130,3 +130,10 @@ export const DocumentTemplateInputSchema = Type.Object({
 }, { additionalProperties: false });
 export type DocumentTemplateInput = Static<typeof DocumentTemplateInputSchema>;
 export type StoredDocumentTemplate = DocumentTemplateInput & { id: string; revision: number };
+
+export const DocumentLayoutSampleSchema = Type.Object({
+  method: Type.Union([Type.Literal("docx_declared"),Type.Literal("pdf_first_page")]),
+  page_layout: Type.Partial(DocumentsV2Schema.properties.page_layout, { additionalProperties: false }),
+  default_style: Type.Partial(style, { additionalProperties: false })
+}, { additionalProperties: false });
+export type DocumentLayoutSample = Static<typeof DocumentLayoutSampleSchema>;
