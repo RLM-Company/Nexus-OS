@@ -20,6 +20,7 @@ import { createDocxReport, createPdfReport, downloadReport } from "../studio-fil
 import { MarkdownToolbar } from "./markdown-toolbar";
 import { CanvasSearch } from "./canvas-search";
 import { SitePreview } from "../sites/site-preview";
+import { SiteReleasePanel } from "../sites/site-release-panel";
 import { SiteQualityPanel } from "../sites/site-quality-panel";
 import { SiteFormTester } from "../sites/site-form-tester";
 import { SiteInteractivePreview } from "../sites/site-interactive-preview";
@@ -1338,6 +1339,9 @@ function ScopedCanvasEditor({
             <SiteQualityPanel content={draft.content} format={draft.format} />
           )}
           {sitePreview && !revisionPreview && activeSitePreview !== null && siteMode === "preview" && <SiteFormTester content={activeSitePreview} />}
+          {sitePreview && !revisionPreview && draft.format === "code" && siteMode !== "code" && (
+            <SiteReleasePanel content={draft.content} disabled={working || loading || siteFilePending || conflict !== null} />
+          )}
           {sitePreview && siteMode === "diff" && !loaded && <p>Сохраните первую версию сайта, чтобы сравнить изменения.</p>}
           {loaded && (
             <section className={styles.history} hidden={sitePreview && (siteMode === "preview" || siteMode === "code")}>
