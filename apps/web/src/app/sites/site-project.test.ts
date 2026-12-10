@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editSiteBlock, editSiteResource, parseSiteProject } from "./site-project";
+import { addSiteBlock, removeSiteBlock, editSiteBlock, editSiteResource, parseSiteProject, siteProjectFiles } from "./site-project";
 
 const html = "<html><body><h1>Космический курьер</h1><p>Доставь груз за 60 секунд</p></body></html>";
 const source = JSON.stringify({
@@ -66,5 +66,62 @@ describe("addressable site project", () => {
         })
       )
     ).toThrow("INVALID_SITE_PROJECT");
+  });
+});
+
+
+describe("S01 canonical site integrity", () => {
+  it("keeps legacy drift readable but refuses an unresolvable section edit", () => {
+    const legacy = JSON.stringify({ ...parseSiteProject(source), html: html.replace("60 секунд", "30 секунд") });
+    expect(parseSiteProject(legacy).html).toContain("30 секунд");
+    expect(editSiteBlock(legacy, "features", { title: "Новая", html: "<p>45 секунд</p>" })).toEqual({
+      ok: false, error: "AMBIGUOUS_SECTION"
+    });
+  });
+
+  it("refuses edits targeting overlapping sections or fragments outside the body", () => {
+    const base = parseSiteProject(source);
+    const nested = JSON.stringify({
+      ...base,
+      blocks: [...base.blocks, { id: "inner", title: "Вложенный", html: "Космический курьер" }]
+    });
+    expect(editSiteBlock(nested, "hero", { title: "Новый", html: "<h1>Новый</h1>" })).toMatchObject({
+      ok: false, error: "AMBIGUOUS_SECTION"
+    });
+    const outside = JSON.stringify({
+      ...base,
+      html: html.replace("<body>", "<head><title>Мета</title></head><body>"),
+      blocks: [{ id: "meta", title: "Мета", html: "<title>Мета</title>" }]
+    });
+    expect(editSiteBlock(outside, "meta", { title: "Новый", html: "<title>Новый</title>" })).toMatchObject({
+      ok: false, error: "AMBIGUOUS_SECTION"
+    });
+  });
+
+  it("does not reuse generated block identifiers after deletion", () => {
+    const first = addSiteBlock(source);
+    if (!first.ok) throw Error(first.error);
+    const removed = removeSiteBlock(first.json, first.project.blocks.at(-1)!.id);
+    if (!removed.ok) throw Error(removed.error);
+    const second = addSiteBlock(removed.json);
+    if (!second.ok) throw Error(second.error);
+    expect(second.project.blocks.at(-1)?.id).toBe("section-2");
+    expect(second.project.html).not.toContain('data-kosmora-block="section-1"');
+  });
+
+  it("derives page and asset inventory without duplicated editable file contents", () => {
+    const project = parseSiteProject(source);
+    const files = siteProjectFiles({
+      ...project, pages: [{ slug: "about", title: "О нас", html }]
+    });
+    expect(files.map((file) => file.path)).toEqual(["index.html", "about.html", "resources/poster.png"]);
+    expect(files[0]?.content).toBe(project.html);
+    expect(files[2]?.encoding).toBe("base64");
+  });
+
+  it("rejects dot paths and case-insensitive resource collisions", () => {
+    for (const name of [".", "..", "POSTER.PNG"]) {
+      expect(editSiteResource(source, { name, media_type: "image/png", data_base64: "iVBORw0KGgo=" })).toMatchObject({ ok: false });
+    }
   });
 });
