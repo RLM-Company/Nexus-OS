@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
-import { DocumentSourceStore, DocumentPageStore, DocumentJobStore } from "@cosmora/db";
+import { DocumentSourceStore, DocumentPageStore, DocumentJobStore, DocumentTemplateStore, DocumentsV2Store } from "@cosmora/db";
 import { createDocumentsV2HttpReader } from "./documents-v2-http-reader.js";
 import { DocumentsV2Worker } from "./documents-v2-worker.js";
 import type { DocumentsV2RouteDependencies } from "./documents-v2-routes.js";
@@ -26,7 +26,7 @@ export function configuredDocumentsV2(sql: DatabaseSync, env: NodeJS.ProcessEnv 
           })
         )
       : undefined;
-  const routes: DocumentsV2RouteDependencies = { sources, pages, ...(worker ? { worker } : {}) };
+  const routes: DocumentsV2RouteDependencies = { sources, pages, templates: new DocumentTemplateStore(sql), documents: new DocumentsV2Store(sql), ...(worker ? { worker } : {}) };
   let timer: ReturnType<typeof setInterval> | undefined;
   const active = new Set<Promise<void>>();
   let stopped = false;

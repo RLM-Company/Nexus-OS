@@ -124,6 +124,7 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
         ),
         documents_v2_checkpoints: owned(this.sql, "documents_v2_checkpoints", owner),
         documents_v2_sources: owned(this.sql, "documents_v2_sources", owner),
+        documents_v2_templates: owned(this.sql, "documents_v2_templates", owner),
         documents_v2_source_chunks: sourceChunks,
         documents_v2_extractions: recordSet(
           this.sql,
@@ -184,6 +185,7 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
         .get(owner)?.n
     );
     const documents = purge(this.sql, "documents_v2", owner);
+    const templates = purge(this.sql, "documents_v2_templates", owner);
     const sourceRecords = Number(
       this.sql
         .prepare(
@@ -204,7 +206,8 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
         revisions +
         documents +
         sources +
-        sourceRecords
+        sourceRecords +
+        templates
     };
   }
 }
