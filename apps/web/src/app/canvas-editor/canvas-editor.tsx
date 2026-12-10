@@ -265,7 +265,7 @@ function ScopedCanvasEditor({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [siteMode, setSiteMode] = useState<"overview" | "preview" | "code" | "diff">("overview");
-  const [siteFilePath, setSiteFilePath] = useState("index.html");
+  const [siteFileSelection, setSiteFileSelection] = useState({ scope: "", path: "index.html" });
   const [siteFilesVisible, setSiteFilesVisible] = useState(true);
   // Runtime error of the last game launch, bound to the exact game.js version.
   // A diagnostic from an older run never presents itself as the current error.
@@ -826,6 +826,8 @@ function ScopedCanvasEditor({
     sitePreview && (previewFormat === "html" || previewFormat === "code")
       ? siteHtmlForPreview(preview)
       : null;
+  const siteFileScope = selected || initialDraft?.storageId || "new";
+  const siteFilePath = siteFileSelection.scope === siteFileScope ? siteFileSelection.path : "index.html";
   const siteSelectedFile = (() => {
     if (!sitePreview || draft.format !== "code" || siteFilePath === "index.html") return null;
     try {
@@ -902,7 +904,7 @@ function ScopedCanvasEditor({
           {sitePreview && (
             <SiteFileTree key={selected || initialDraft?.storageId || "new"} content={draft.content} format={draft.format} dirty={dirty}
               onOpen={(file) => {
-                setSiteFilePath(file.path);
+                setSiteFileSelection({ scope: siteFileScope, path: file.path });
                 setRevisionPreview(null);
                 setSiteMode(file.kind === "page" ? "preview" : "code");
               }}
