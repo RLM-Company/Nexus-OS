@@ -163,6 +163,11 @@
       "development": "./src/data-table-ai-edit.ts",
       "types": "./src/data-table-ai-edit.ts",
       "default": "./dist/data-table-ai-edit.js"
+    },
+    "./research-evidence": {
+      "development": "./src/research-evidence.ts",
+      "types": "./src/research-evidence.ts",
+      "default": "./dist/research-evidence.js"
     }
   },
   "files": [
