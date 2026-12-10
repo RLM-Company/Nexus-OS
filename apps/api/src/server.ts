@@ -9,6 +9,8 @@ import { ElevenLabsMediaAdapter, RuntimeClock } from "@cosmora/model-gateway";
 import {
   AgentBlueprintStore,
   DocumentLibraryStore,
+  DocumentSourceStore,
+  DocumentPageStore,
   CanvasArtifactStore,
   DocumentAnswerStore,
   ChatHistorySearchStore,
@@ -404,6 +406,9 @@ try {
       researchCoordinator = coordinator;
     },
     documentLibrary,
+    ...(process.env.KOSMORA_DOCUMENTS_V2_ENABLED === "true"
+      ? { documentsV2: { sources: new DocumentSourceStore(database.sqlite), pages: new DocumentPageStore(database.sqlite) } }
+      : {}),
     documentAnswerService,
     projectMembershipStore,
     starsCollaborationStore,
