@@ -151,6 +151,7 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
           owner
         ),
         documents_v2_checkpoints: owned(this.sql, "documents_v2_checkpoints", owner),
+        documents_v2_drafts: owned(this.sql, "documents_v2_drafts", owner),
         documents_v2_generation_jobs: owned(this.sql, "documents_v2_generation_jobs", owner),
         documents_v2_sources: owned(this.sql, "documents_v2_sources", owner),
         documents_v2_templates: owned(this.sql, "documents_v2_templates", owner),
@@ -223,6 +224,7 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
     epochValid(this.sql, owner, epoch);
     const count = this.answers.deleteOwner(owner);
     const checkpoints = purge(this.sql, "documents_v2_checkpoints", owner);
+    const drafts = purge(this.sql, "documents_v2_drafts", owner);
     const revisions = Number(
       this.sql
         .prepare(
@@ -252,6 +254,7 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
         count.answers +
         count.originals +
         checkpoints +
+        drafts +
         revisions +
         documents +
         sources +

@@ -498,7 +498,7 @@ export function DocumentsV2GenerationWorkspace({
   };
   const open = (id: string) =>
     run(async (signal) => {
-      if (dirty && !window.confirm("Отказаться от несохранённых изменений?")) return;
+      if (dirty && !window.confirm("Закрыть локальные изменения? Восстановится только подтверждённый сервером черновик.")) return;
       const document = await readDocument(projectId, id, signal);
       signal.throwIfAborted();
       setDirty(false);
@@ -557,7 +557,7 @@ export function DocumentsV2GenerationWorkspace({
               type="button"
               disabled={busy||editorBusy}
               onClick={() => {
-                if (!dirty || window.confirm("Отказаться от несохранённых изменений?")) {
+                if (!dirty || window.confirm("Закрыть локальные изменения? Восстановится только подтверждённый сервером черновик.")) {
                   setDirty(false);
                   setOpened(null);
                 }
