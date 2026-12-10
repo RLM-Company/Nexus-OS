@@ -6,7 +6,9 @@ import { runReader } from "./runner.mjs";
 
 const image = process.env.READER_TEST_IMAGE;
 test("isolated native PDF extraction and cleanup", { skip: !image }, async () => {
-  const data = readFileSync("docs/handoff/fixtures/koswork-full-integration/render/offer.koswork.pdf");
+  const data = readFileSync(
+    "docs/handoff/fixtures/koswork-full-integration/render/offer.koswork.pdf"
+  );
   const sha = createHash("sha256").update(data).digest("hex");
   const info = await runReader(image, "info", 0, sha, data);
   assert.equal(info.cleanup_verified, true);
