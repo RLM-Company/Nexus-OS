@@ -135,7 +135,7 @@ export function DocumentReviewPanel({
         r.last_page <= 10000
     ) &&
     ranges.reduce((n, r) => n + r.last_page - r.first_page + 1, 0) <=
-      (mode === "search" ? 100 : 12);
+      ((mode === "search" || mode === "semantic") ? 100 : 12);
   const validBlocks =
     Number.isSafeInteger(offset) &&
     Number.isSafeInteger(count) &&
@@ -155,7 +155,7 @@ export function DocumentReviewPanel({
     validBlocks &&
     (mode === "compare"
       ? new Set(ranges.map((r) => r.source_id)).size >= 2
-      : mode === "search"
+      : (mode === "search" || mode === "semantic")
         ? ranges.length > 0 && count === 0
         : count > 0);
   const updateRange = (i: number, patch: Partial<ReviewRange>) => {
@@ -179,11 +179,11 @@ export function DocumentReviewPanel({
             onChange={(event) => {
               const next = event.target.value as ReviewMode;
               setMode(next);
-              if (next === "search") {
+              if (next === "search" || next === "semantic") {
                 setCount(0);
                 setOffset(0);
                 setBrief("");
-              } else if (mode === "search") {
+              } else if (mode === "search" || mode === "semantic") {
                 setCount(Math.min(20, doc.blocks.length));
                 setBrief("");
               }
@@ -193,6 +193,7 @@ export function DocumentReviewPanel({
             <option value="critique">Проверить документ</option>
             <option value="compare">Сравнить источники</option>
             <option value="search">Поиск ответа по источникам с ИИ</option>
+            <option value="semantic">Локальный семантический поиск</option>
           </select>
         </label>
         <label>
@@ -283,7 +284,7 @@ export function DocumentReviewPanel({
           Добавить диапазон источника
         </button>
         <small>
-          {mode === "search"
+          {mode === "semantic" ? "Семантический поиск: до 96 отрывков по 600 символов, с перекрытием. Если локальный энкодер недоступен, используется лексический отбор. Большой диапазон разбейте на части." : mode === "search"
             ? "До 100 страниц и 8 МБ текста: локальный поиск по словам, затем ИИ анализирует до 12 найденных фрагментов. Это не полный смысловой индекс. При отсутствии результатов измените запрос."
             : "До 12 страниц и 24 000 символов извлечённого текста за запрос. Если объём превышен, сузьте диапазон."}{" "}
           Неизвлечённые страницы явно отмечаются.
@@ -342,7 +343,7 @@ export function DocumentReviewPanel({
       {reviewJobs.map((job) => (
         <div key={job.id} className={styles.toolbar}>
           <small>
-            {job.created_at.slice(0, 19)} UTC · {job.status}
+            {job.created_at.slice(0, 19)} UTC · {job.status}{job.error_code === "GENERATION_SEMANTIC_UNAVAILABLE" ? " — локальная модель недоступна, лексических совпадений нет" : ""}
           </small>
           <button
             type="button"
@@ -380,7 +381,7 @@ export function DocumentReviewPanel({
             Отчёт по версии {result.revision} ·{" "}
             {result.mode === "compare"
               ? "сравнение"
-              : result.mode === "search"
+              : (result.mode === "search" || result.mode === "semantic")
                 ? "поиск ответа"
                 : "критика"}
           </strong>
@@ -388,8 +389,7 @@ export function DocumentReviewPanel({
           {result.retrieval && (
             <small>
               Просмотрено локальным поиском фрагментов: {result.retrieval.scanned_fragments};
-              передано модели: {result.retrieval.selected_fragments}. Смысловые совпадения без общих
-              ключевых слов могут быть пропущены.
+              передано модели: {result.retrieval.selected_fragments}. Метод: {result.retrieval.method === "semantic_local" ? "локальная модель" : result.retrieval.method === "ranked_keywords_fallback" ? "лексический резервный режим (семантическая модель недоступна)" : "лексический поиск"}. {result.retrieval.method !== "semantic_local" && "Смысловые совпадения без общих ключевых слов могут быть пропущены."}
             </small>
           )}
           <small>

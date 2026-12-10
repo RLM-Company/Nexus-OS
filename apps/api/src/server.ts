@@ -253,6 +253,7 @@ try {
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
   const documentsV2 = configuredDocumentsV2(database.sqlite, process.env, {
+    ...(semanticRanker ? { semanticRanker } : {}),
     transport: createDocumentGenerationTransport(
       modelRuntime.gateway,
       modelRuntime.chat,
