@@ -9,6 +9,7 @@ import {
   removeSiteBlock
 } from "./site-project-compose";
 import { createSiteProjectArchive, readSiteProjectArchive } from "./site-project-archive";
+import { SiteMediaPicker } from "./site-media-picker";
 import { siteResourceFromBytes } from "./site-resource-upload";
 import { SitePreview } from "./site-preview";
 import styles from "./sites.module.css";
@@ -303,7 +304,11 @@ export function SiteProjectPanel({
           }).catch((cause) => setError(cause instanceof Error ? cause.message : "Загрузка не удалась.")).finally(() => setUploading(false));
         }} />
       </label>
-      <p className={styles.caption}>Добавьте путь resources/имя в HTML. Изображения из Image Studio можно сохранить локально и загрузить сюда.</p>
+      <SiteMediaPicker content={content} disabled={disabled || uploading} onImport={(resource) => {
+        if (resources.some((item) => item.name.toLowerCase() === resource.name.toLowerCase()) && !window.confirm("Заменить существующий ресурс?")) return;
+        apply(editSiteResource(content, resource));
+      }} />
+      <p className={styles.caption}>Добавьте путь resources/имя в HTML. Галерея импортирует уже сохранённые изображения без новой генерации.</p>
       {resources.map((resource) => (
         <div key={resource.name} className={styles.assetRow}>
           <span>
