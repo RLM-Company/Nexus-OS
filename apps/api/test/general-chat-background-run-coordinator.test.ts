@@ -275,7 +275,9 @@ describe("GeneralChatBackgroundRunCoordinator", () => {
     const request = stream.mock.calls[0]![0];
     expect(request.messages[0]?.content).toContain("ранней истории сокращена");
     expect(JSON.stringify(request.messages)).toContain("17 350.25");
-    expect(request.routing.estimated_input_tokens).toBeLessThanOrEqual(28000);
+    expect(request.routing.estimated_input_tokens).toBeLessThanOrEqual(
+      fast.chat.inputContextBudget
+    );
     expect(
       store.contextMemory.usage({ kind: "chat", id: seeded.chatId }, "local-owner").items
     ).toMatchObject([

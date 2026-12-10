@@ -3,6 +3,13 @@
   right: 0.4rem;
   top: 50%;
   transform: translateY(-50%);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease);
+}
+.pinnable-navigation-item:hover .menu,
+.pinnable-navigation-item:focus-within .menu,
+.menu[open] {
+  opacity: 1;
 }
 .menu summary {
   display: grid;

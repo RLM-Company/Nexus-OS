@@ -72,7 +72,8 @@ export function registerWorkDagRoutes(options: {
       r.method === "GET" ? "any" : "editor"
     );
     if (!access || access.ownerId !== scope.ownerId) return null;
-    if (access.role !== "owner") {
+    const identity = identityFor(r);
+    if (access.role !== "owner" || identity.actor_kind !== "owner" || identity.actor_id !== actor) {
       const graph = coordinator.get(r.params.id, scope.ownerId, scope.projectId);
       if (!graph || isStarsWorkDag(graph)) return null;
     }
@@ -111,7 +112,11 @@ export function registerWorkDagRoutes(options: {
       const items = coordinator.list(r.params.projectId, owner);
       return {
         items:
-          owner === identityFor(r).owner_id ? items : items.filter((item) => !isStarsWorkDag(item))
+          owner === identityFor(r).owner_id &&
+          identityFor(r).actor_kind === "owner" &&
+          identityFor(r).actor_id === owner
+            ? items
+            : items.filter((item) => !isStarsWorkDag(item))
       };
     }, reply);
   });

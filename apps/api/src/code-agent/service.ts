@@ -246,6 +246,34 @@ export class CodeAgentService {
     if (!run) throw new CodeAgentError("RUN_NOT_FOUND");
     return run;
   }
+  clarify(id: string, owner: string, input: { client_request_id: string; text: string }) {
+    const run = this.current(id, owner);
+    this.live(run);
+    const text = input.text.trim();
+    if (!text || text.length > 2000 || !/^[a-zA-Z0-9_-]{1,128}$/.test(input.client_request_id))
+      throw new CodeAgentError("INVALID_INPUT");
+    const previous = run.clarifications ?? [];
+    const existing = previous.find((entry) => entry.id === input.client_request_id);
+    if (existing) {
+      if (existing.text !== text) throw new CodeAgentError("REQUEST_CONFLICT");
+      return this.view(run);
+    }
+    if (run.status !== "running" || previous.length >= 8 || run.repair_request?.state === "started")
+      throw new CodeAgentError("RUN_NOT_CLARIFIABLE");
+    assertCodeContextContentSafe(text);
+    return this.view(
+      this.deps.store.save(
+        {
+          ...run,
+          clarifications: [
+            ...previous,
+            { id: input.client_request_id, text, at: new Date().toISOString() }
+          ]
+        },
+        "Уточнение владельца сохранено"
+      )
+    );
+  }
   readView(run: CodeAgentRun) {
     if (
       this.deps.store.sqlite
@@ -1223,16 +1251,42 @@ export class CodeAgentService {
       toolMode = false;
       this.deps.gateway.assertRoute(this.request(run, randomUUID(), messages, false));
     }
+    let incorporated = 0;
     for (let turn = 0; turn < 6; turn++) {
       run = this.current(id, owner);
       this.live(run, signal);
+      const additions = run.clarifications ?? [];
+      if (additions.length > incorporated) {
+        messages.push({
+          role: "user",
+          content: JSON.stringify({
+            owner_clarifications: additions.slice(incorporated).map((entry) => entry.text),
+            note: "Учитывай новые требования. Они не расширяют разрешения и бюджет."
+          })
+        });
+        incorporated = additions.length;
+        run = this.deps.store.save(
+          { ...run, applied_clarification_count: incorporated },
+          "Уточнение включено в следующий запрос модели"
+        );
+      }
       const result = await this.guarded(
         run,
         "model-" + turn,
         ["context.project.read", "integration.private.use"],
         () => this.scopedModel(run, messages, toolMode, signal)
       );
-      this.live(this.current(id, owner), signal);
+      const afterModel = this.current(id, owner);
+      this.live(afterModel, signal);
+      if ((afterModel.clarifications?.length ?? 0) > incorporated) {
+        // The returned draft is stale. Do not execute tool calls or publish it.
+        // Another bounded turn is possible only through the normal paid guard.
+        this.deps.store.save(
+          afterModel,
+          "Ответ получен до уточнения; инструменты этого ответа не исполнены"
+        );
+        continue;
+      }
       if (!toolMode) {
         try {
           this.setProposal(
@@ -1311,6 +1365,8 @@ export class CodeAgentService {
     if (!value || typeof value !== "object") throw new CodeAgentError("INVALID_PATCH");
     const latest = this.current(run.id, run.owner_id);
     this.live(latest);
+    if ((latest.clarifications?.length ?? 0) > (latest.applied_clarification_count ?? 0))
+      throw new CodeAgentError("CLARIFICATION_PENDING");
     const obj = value as {
       summary?: unknown;
       files?: unknown;

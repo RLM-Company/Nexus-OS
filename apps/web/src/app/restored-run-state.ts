@@ -18,6 +18,28 @@ export const restoredRunState = (
   messages: readonly RunMessage[],
   terminal: TerminalRunObservation | null = null
 ): RestoredRunState => {
+  const activeAssistant = messages.find(
+    (message) =>
+      message.role === "assistant" &&
+      message.run_id !== terminal?.runId &&
+      (message.status === "pending" || message.status === "streaming")
+  );
+  if (activeAssistant?.run_id)
+    return {
+      phase: activeAssistant.status === "pending" ? "running" : "streaming",
+      activeRunId: activeAssistant.run_id
+    };
+  const answered = new Set(
+    messages.filter((message) => message.role === "assistant").map((message) => message.run_id)
+  );
+  const queued = messages.find(
+    (message) =>
+      message.role === "user" &&
+      message.run_id &&
+      message.run_id !== terminal?.runId &&
+      !answered.has(message.run_id)
+  );
+  if (queued?.run_id) return { phase: "queued", activeRunId: queued.run_id };
   const latestRunMessage = [...messages].reverse().find((message) => message.run_id !== null);
   if (!latestRunMessage?.run_id) return { phase: "idle", activeRunId: null };
   const runId = latestRunMessage.run_id;

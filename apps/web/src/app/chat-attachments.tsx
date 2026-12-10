@@ -92,7 +92,8 @@ export function ChatAttachmentPicker({
   onAdd,
   onRemove,
   textOnly = false,
-  onOpenTool
+  onOpenTool,
+  onDeepSearch
 }: {
   files: ChatAttachment[];
   reading: boolean;
@@ -102,6 +103,7 @@ export function ChatAttachmentPicker({
   onRemove: (index: number) => void;
   textOnly?: boolean;
   onOpenTool?: (tool: "research" | "images" | "video") => void;
+  onDeepSearch?: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [open, setOpen] = useState(false);
@@ -171,6 +173,17 @@ export function ChatAttachmentPicker({
           <button type="button" disabled={!canAttach} onClick={() => pick(documents)}>
             Прикрепить файл
           </button>
+          {onDeepSearch && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onDeepSearch();
+              }}
+            >
+              Deep Search
+            </button>
+          )}
           {!textOnly && (
             <button type="button" disabled={!canAttach} onClick={() => pick(".png,.jpg,.jpeg")}>
               Прикрепить фото

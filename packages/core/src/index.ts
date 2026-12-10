@@ -14,6 +14,7 @@ export * from "./skill-correction-proposal.js";
 export * from "./skill-result-evaluation.js";
 export * from "./context-memory.js";
 export * from "./context-messages.js";
+export * from "./context-engine.js";
 export * from "./memory-usage.js";
 export * from "./history-compaction.js";
 export * from "./model-output-checkpoint.js";
@@ -58,3 +59,26 @@ export * from "./graph-citation-refresh.js";
 export * from "./specialization-compiler.js";
 export * from "./business-scenarios.js";
 export { formaModelingInstruction } from "./forma-modeling.js";
+
+export * from "./ai-evaluation.js";
+export * from "./adaptive-reasoning.js";
+
+export * from "./stars-organization.js";
+
+export * from "./stars-management.js";
+
+export * from "./stars-organization-messages.js";
+
+export * from "./stars-organization-tasks.js";
+
+export * from "./stars-organization-meetings.js";
+
+export * from "./stars-proactive.js";
+
+export * from "./documents-v2.js";
+export * from "./documents-v2-ingestion.js";
+export * from "./documents-v2-templates.js";
+export * from "./documents-v2-generation.js";
+export * from "./documents-v2-editor.js";
+export * from "./documents-v2-formatting.js";
+export * from "./documents-v2-pagination.js";

@@ -1,3 +1,4 @@
+import { adaptProjectReasoningRequest } from "./account-settings/adaptive-reasoning.js";
 import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; // Harness 2 wiring (2 lines)
 import { registerDocumentWorkspaceRoutes } from "./document-workspace-routes.js";
 import { registerGithubIssueRoutes } from "./github-issue-routes.js";
@@ -156,6 +157,7 @@ import {
   type AgentTeamRunStore,
   DemoManagerStoreValidationError,
   IdempotencyConflictError,
+  ProjectChatQueueFullError,
   PatternLibraryConflictError,
   PatternLibraryNotFoundError,
   PatternLibraryValidationError,
@@ -232,12 +234,25 @@ import { registerAccountRoutes } from "./account-settings/routes.js";
 import { registerPrivacyRoutes } from "./account-settings/privacy/routes.js";
 import type { OwnerPrivacyCoordinator } from "./account-settings/privacy/coordinator.js";
 import { registerDocumentLibraryRoutes } from "./document-library-routes.js";
+import {
+  registerDocumentsV2Routes,
+  type DocumentsV2RouteDependencies
+} from "./documents-v2-routes.js";
 import { registerDocumentAnswerRoutes } from "./document-answer-routes.js";
 import type { DocumentAnswerService } from "./document-answer-service.js";
 import { registerChatHistorySearchRoutes } from "./chat-history-search-routes.js";
 import { registerPresentationWorkRoutes } from "./presentation-work-routes.js";
 import { registerPresentationRoutes } from "./presentation-routes.js";
+import { registerPresentationSourceRoutes } from "./presentation-source-routes.js";
+import { registerPresentationReferenceRoutes } from "./presentation-reference-routes.js";
+import { registerPresentationReferenceSearchRoutes } from "./presentation-reference-search-routes.js";
+import { registerPresentationReferenceAnalysisRoutes } from "./presentation-reference-analysis.js";
+import { registerPresentationDesignRoutes } from "./presentation-design-routes.js";
+import { registerPresentationDesignAiRoutes } from "./presentation-design-ai-routes.js";
+import { registerPresentationPlanRoutes } from "./presentation-plan-routes.js";
+import { registerPresentationRenderRoutes } from "./presentation-render-routes.js";
 import { registerNotificationRoutes } from "./notification-routes.js";
+import { registerAdaptiveUIRoutes, type AdaptiveUIStore } from "./adaptive-ui-routes.js";
 import { registerScheduledDispatchRoutes } from "./scheduled-dispatch-routes.js";
 import { registerProjectCorrectionRuleRoutes } from "./project-correction-rule-routes.js";
 import { registerOwnerSkillRoutes } from "./owner-skill-routes.js";
@@ -251,6 +266,10 @@ import type {
   DocumentLibraryStore,
   ChatHistorySearchStore,
   PresentationStore,
+  PresentationManifestStore,
+  PresentationReferenceStore,
+  PresentationRenderStore,
+  ImageStudioStore,
   NotificationStore,
   OwnerSkillStore
 } from "@cosmora/db";
@@ -259,6 +278,10 @@ import { registerResearchRoutes } from "./research/research-routes.js";
 import type { ResearchCoordinator } from "./research/research-coordinator.js";
 import type { ResearchStore } from "./research/research-store.js";
 import { registerMediaRoutes } from "./media/media-routes.js";
+import { registerImageStudioWorkBriefRoutes } from "./media/image-studio-work-brief-routes.js";
+import { registerImageStudioLibraryRoutes } from "./media/image-studio-library-routes.js";
+import { registerImageStudioAssistantRoutes } from "./media/image-studio-assistant-routes.js";
+import { registerImageStudioCriticRoutes } from "./media/image-studio-critic-routes.js";
 import { registerCanvasRoutes } from "./canvas/canvas-routes.js";
 import { registerGameSiteEditRoutes } from "./games/games-sites-edit-routes.js";
 import type { CanvasArtifactStore } from "@cosmora/db";
@@ -287,9 +310,14 @@ export interface AppDependencies {
   accountStore?: AccountStore;
   ownerPrivacy?: OwnerPrivacyCoordinator;
   documentLibrary?: DocumentLibraryStore;
+  documentsV2?: DocumentsV2RouteDependencies;
   documentAnswerService?: DocumentAnswerService;
   chatHistorySearchStore?: ChatHistorySearchStore;
   presentationStore?: PresentationStore;
+  presentationManifestStore?: PresentationManifestStore;
+  presentationReferenceStore?: PresentationReferenceStore;
+  presentationRenderStore?: PresentationRenderStore;
+  imageStudioStore?: ImageStudioStore;
   notificationStore?: NotificationStore;
   ownerSkillStore?: OwnerSkillStore;
   researchBudget?: ResearchOwnerBudget;
@@ -298,6 +326,7 @@ export interface AppDependencies {
   researchCoordinatorCreated?: (coordinator: ResearchCoordinator) => void;
   accountModel?: { provider: string; model: string; capabilities: Record<string, boolean> };
   database: DatabaseHealth;
+  adaptiveUIStore?: AdaptiveUIStore;
   scheduledDispatchStore?: ScheduledDispatchStore;
   automationStore?: AutomationStore;
   projectCorrectionRuleStore?: ProjectCorrectionRuleStore;
@@ -1035,6 +1064,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     app.addHook("preClose", () => code.stop());
   }
   registerDocumentWorkspaceRoutes(app, identityFor);
+  if (dependencies.documentsV2)
+    registerDocumentsV2Routes(
+      app,
+      dependencies.documentsV2,
+      identityFor,
+      dependencies.mediaService
+    );
   if (dependencies.documentLibrary)
     registerDocumentLibraryRoutes(
       app,
@@ -1054,6 +1090,91 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerChatHistorySearchRoutes(app, dependencies.chatHistorySearchStore, identityFor);
   if (dependencies.presentationStore)
     registerPresentationRoutes(app, dependencies.presentationStore, identityFor);
+  if (dependencies.presentationStore && dependencies.presentationManifestStore)
+    registerPresentationSourceRoutes(
+      app,
+      dependencies.presentationStore,
+      dependencies.presentationManifestStore,
+      identityFor
+    );
+  if (
+    dependencies.presentationStore &&
+    dependencies.presentationManifestStore &&
+    dependencies.presentationReferenceStore
+  )
+    registerPresentationReferenceRoutes(
+      app,
+      dependencies.presentationStore,
+      dependencies.presentationManifestStore,
+      dependencies.presentationReferenceStore,
+      identityFor,
+      dependencies.mediaService
+    );
+  if (dependencies.presentationStore)
+    registerPresentationReferenceSearchRoutes(
+      app,
+      dependencies.presentationStore,
+      dependencies.webSearch ?? new WebSearch(),
+      identityFor
+    );
+  if (
+    dependencies.presentationStore &&
+    dependencies.presentationManifestStore &&
+    dependencies.presentationReferenceStore &&
+    dependencies.generalChatStore
+  )
+    registerPresentationReferenceAnalysisRoutes({
+      app,
+      decks: dependencies.presentationStore,
+      manifests: dependencies.presentationManifestStore,
+      refs: dependencies.presentationReferenceStore,
+      chats: dependencies.generalChatStore,
+      identityFor
+    });
+  if (dependencies.presentationStore && dependencies.presentationManifestStore)
+    registerPresentationDesignRoutes(
+      app,
+      dependencies.presentationStore,
+      dependencies.presentationManifestStore,
+      identityFor
+    );
+  if (
+    dependencies.presentationStore &&
+    dependencies.presentationManifestStore &&
+    dependencies.generalChatStore
+  )
+    registerPresentationDesignAiRoutes({
+      app,
+      decks: dependencies.presentationStore,
+      manifests: dependencies.presentationManifestStore,
+      chats: dependencies.generalChatStore,
+      identityFor
+    });
+  if (dependencies.presentationStore && dependencies.presentationManifestStore)
+    registerPresentationPlanRoutes({
+      app,
+      decks: dependencies.presentationStore,
+      manifests: dependencies.presentationManifestStore,
+      chats: dependencies.generalChatStore,
+      identityFor
+    });
+  if (
+    dependencies.presentationStore &&
+    dependencies.presentationManifestStore &&
+    dependencies.presentationReferenceStore &&
+    dependencies.presentationRenderStore &&
+    dependencies.mediaService
+  )
+    registerPresentationRenderRoutes({
+      app,
+      decks: dependencies.presentationStore,
+      manifests: dependencies.presentationManifestStore,
+      refs: dependencies.presentationReferenceStore,
+      renders: dependencies.presentationRenderStore,
+      media: dependencies.mediaService,
+      chats: dependencies.generalChatStore,
+      identityFor
+    });
   if (dependencies.presentationStore && dependencies.managerWorkStore && dependencies.projectStore)
     registerPresentationWorkRoutes({
       app,
@@ -1062,6 +1183,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       projects: dependencies.projectStore,
       identityFor
     });
+  if (dependencies.adaptiveUIStore)
+    registerAdaptiveUIRoutes(app, dependencies.adaptiveUIStore, identityFor);
   if (dependencies.notificationStore)
     registerNotificationRoutes(app, dependencies.notificationStore, identityFor);
   if (dependencies.ownerSkillStore)
@@ -1078,6 +1201,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       projects: dependencies.projectStore,
       ...(dependencies.managerWorkStore ? { works: dependencies.managerWorkStore } : {}),
       ...(dependencies.starsMissionStore ? { stars: dependencies.starsMissionStore } : {}),
+      ...(dependencies.githubIntegration ? { github: dependencies.githubIntegration } : {}),
       identityFor
     });
   if (
@@ -1125,7 +1249,31 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.researchCoordinatorCreated?.(coordinator);
     app.addHook("onClose", () => coordinator.stop());
   }
+  if (dependencies.managerWorkStore && dependencies.projectStore)
+    registerImageStudioWorkBriefRoutes(
+      app,
+      dependencies.managerWorkStore,
+      dependencies.projectStore,
+      identityFor
+    );
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
+  if (dependencies.imageStudioStore)
+    registerImageStudioLibraryRoutes(
+      app,
+      dependencies.imageStudioStore,
+      identityFor,
+      dependencies.mediaService
+    );
+  if (dependencies.mediaService && dependencies.generalChatStore) {
+    registerImageStudioAssistantRoutes(app, dependencies.generalChatStore, identityFor);
+    registerImageStudioCriticRoutes(
+      app,
+      dependencies.mediaService,
+      dependencies.generalChatStore,
+      identityFor,
+      dependencies.imageStudioStore
+    );
+  }
   if (dependencies.canvasStore) registerCanvasRoutes(app, dependencies.canvasStore, identityFor);
   if (dependencies.canvasStore)
     registerGameSiteEditRoutes(app, dependencies.canvasStore, identityFor);
@@ -3525,12 +3673,17 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
             .status(400)
             .send(errorBody(request.id, "VALIDATION_ERROR", "Invalid attachments"));
         }
+        if (request.body.enqueue && !managerRunsExecuteInBackground)
+          return reply
+            .status(409)
+            .send(errorBody(request.id, "CONFLICT", "Background queue unavailable"));
         const accepted = store.createMessage(
           request.params.projectId,
           request.body.content,
           request.body.client_message_id,
           identityFor(request).owner_id,
-          request.body.attachments
+          request.body.attachments,
+          managerRunsExecuteInBackground ? 8 : undefined
         );
         if (!accepted) {
           return reply
@@ -3894,12 +4047,22 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         runtimeMetrics.runStarted();
         const accountHolds = new Map<number, string>();
         try {
-          const modelRequest = manager.buildRequest({
+          const baseRequest = manager.buildRequest({
+            includeMessageTimes: true,
+            adaptiveUI: true,
+            visualResponses: true,
             projectId: run.project_id,
             runId: run.id,
             materials: store.getMaterialsForRun(run.id, ownerId),
             messages: conversation
           });
+          const modelRequest = adaptProjectReasoningRequest(
+            baseRequest,
+            conversation.findLast((message) => message.role === "user"),
+            ownerId,
+            dependencies.accountStore,
+            modelGateway
+          );
           for await (const event of streamWithServices(
             modelGateway,
             modelRequest,
@@ -4145,6 +4308,11 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       return reply
         .status(413)
         .send(errorBody(request.id, "VALIDATION_ERROR", "Request body is too large"));
+    }
+    if (error instanceof ProjectChatQueueFullError) {
+      return reply
+        .status(409)
+        .send(errorBody(request.id, "CONFLICT", "Project chat queue is full"));
     }
     if (error instanceof IdempotencyConflictError) {
       return reply

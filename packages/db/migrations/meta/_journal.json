@@ -617,6 +617,174 @@
       "when": 1796649600001,
       "tag": "0091_stars_collaboration",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "6",
+      "when": 1796649600002,
+      "tag": "0092_scheduled_task_occurrences",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "6",
+      "when": 1796649600003,
+      "tag": "0093_registration_display_name",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "6",
+      "when": 1796649600004,
+      "tag": "0094_adaptive_ui",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "6",
+      "when": 1796649600005,
+      "tag": "0095_stars_organization_messages",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "6",
+      "when": 1796649600006,
+      "tag": "0096_stars_organization_task_plans",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "6",
+      "when": 1796649600007,
+      "tag": "0097_stars_organization_meetings",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "6",
+      "when": 1796649600008,
+      "tag": "0098_stars_organization_members",
+      "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "6",
+      "when": 1796649600009,
+      "tag": "0099_stars_organization_memory",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "6",
+      "when": 1796649600010,
+      "tag": "0100_stars_proactive_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "6",
+      "when": 1796649600011,
+      "tag": "0101_presentation_renders",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "6",
+      "when": 1796649600012,
+      "tag": "0102_presentation_manifests",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "6",
+      "when": 1796649600013,
+      "tag": "0103_presentation_references",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "6",
+      "when": 1796649600014,
+      "tag": "0104_image_studio_library",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "6",
+      "when": 1796649600015,
+      "tag": "0105_image_studio_collections",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "6",
+      "when": 1796649600016,
+      "tag": "0106_documents_v2_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "6",
+      "when": 1796649600017,
+      "tag": "0107_documents_v2_sources",
+      "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "6",
+      "when": 1796649600018,
+      "tag": "0108_documents_v2_pages",
+      "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "6",
+      "when": 1796649600019,
+      "tag": "0109_documents_v2_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "6",
+      "when": 1796649600020,
+      "tag": "0110_documents_v2_templates",
+      "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "6",
+      "when": 1796649600021,
+      "tag": "0111_documents_v2_layout_samples",
+      "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "6",
+      "when": 1796649600022,
+      "tag": "0112_documents_v2_generation_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "6",
+      "when": 1796649600023,
+      "tag": "0113_documents_v2_image_assets",
+      "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "6",
+      "when": 1796649600024,
+      "tag": "0114_documents_v2_drafts",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "6",
+      "when": 1796649600025,
+      "tag": "0115_documents_v2_selection_jobs",
+      "breakpoints": true
     }
   ]
 }

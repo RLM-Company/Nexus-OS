@@ -44,7 +44,6 @@ export const TOOL_ITEMS: { id: ToolSurface; label: string; description: string }
   { id: "skills", label: "Skills", description: "Навыки и специализации" },
   { id: "files", label: "Анализ файлов", description: "Документы, данные и код" },
   { id: "images", label: "Изображения", description: "Кадр, стиль и композиция" },
-  { id: "video", label: "Видео", description: "Сцена и движение" },
   { id: "research", label: "Deep Research", description: "Поиск, источники и отчёты" },
   { id: "presentations", label: "Презентации", description: "Слайды и PPTX" },
   { id: "sites", label: "Сайты", description: "Идея, структура и реализация" },
@@ -54,7 +53,7 @@ export const TOOL_ITEMS: { id: ToolSurface; label: string; description: string }
   { id: "settings", label: "Настройки", description: "Ваше пространство" }
 ];
 export const STUDIO_ITEMS = TOOL_ITEMS.filter((item) =>
-  ["files", "images", "video", "research", "presentations", "sites", "games"].includes(item.id)
+  ["files", "images", "research", "presentations", "sites", "games"].includes(item.id)
 );
 export type UiPreferences = { compact: boolean; largeText: boolean };
 type OwnerSessionView = {

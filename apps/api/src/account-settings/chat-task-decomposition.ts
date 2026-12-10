@@ -52,7 +52,12 @@ export function decomposeChatTask(
   }
 ): ModelRequest {
   const { subject, turbo, routes, gateway } = options;
-  if (subject.attachments?.length) return request;
+  if (
+    subject.attachments?.length ||
+    request.tools?.length ||
+    request.messages.some((m) => m.role === "tool" || m.tool_calls?.length)
+  )
+    return request;
 
   const stepCount = numberedStepCount(subject.content);
   if (!stepCount || (!turbo && (stepCount < 3 || subject.content.length < 600))) return request;
@@ -96,7 +101,7 @@ export function decomposeChatTask(
       ? compact
       : full;
   const route = routes?.[turbo ? "fast" : "large"];
-  if (route) {
+  if (route && !request.routing.confidential) {
     const separator = route.indexOf(":");
     const candidate = {
       ...result,
@@ -107,8 +112,13 @@ export function decomposeChatTask(
       }
     };
     try {
-      gateway.assertRoute(candidate);
-      return candidate;
+      if (
+        candidate.routing.preferred_provider !== "mock" ||
+        request.routing.preferred_provider === "mock"
+      ) {
+        gateway.assertRoute(candidate);
+        return candidate;
+      }
     } catch (error) {
       if (!(error instanceof GatewayRunError)) throw error;
     }

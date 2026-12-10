@@ -57,6 +57,22 @@ export class StarsHandoffConflict extends Error {
   }
 }
 
+function validateReadyFiles(files: StarsFileRef[]): void {
+  if (
+    new Set(files.map((file) => file.name)).size !== files.length ||
+    files.some(
+      (file) =>
+        !/^[a-zA-Z0-9_.-]{1,120}$/.test(file.name) ||
+        file.name === "." ||
+        file.name === ".." ||
+        !/^[a-f0-9]{64}$/.test(file.sha256) ||
+        !Number.isSafeInteger(file.bytes) ||
+        file.bytes < 0
+    )
+  )
+    throw new StarsHandoffConflict("CHECKSUM_MISMATCH");
+}
+
 /** Verify that a handoff can be issued: no two active leases, target permissions
  * rechecked, all ready files content-addressed, and every external effect
  * already reconciled. The source lease is cancelled only on success. */
@@ -73,6 +89,8 @@ export function verifyEnvironmentHandoff(input: {
     handoff.task_id !== target.task_id ||
     handoff.source_lease_id !== source.lease_id ||
     handoff.target_lease_id !== target.lease_id ||
+    source.lease_id === target.lease_id ||
+    handoff.from === handoff.to ||
     !Object.keys(handoff.input_versions).length
   )
     throw new StarsHandoffConflict("INVALID_HANDOFF");
@@ -86,18 +104,16 @@ export function verifyEnvironmentHandoff(input: {
   const activeSameTask = active.filter(
     (lease) => lease.status === "active" && lease.task_id === handoff.task_id
   );
-  if (activeSameTask.some((lease) => lease.lease_id !== source.lease_id))
+  if (activeSameTask.length !== 1 || activeSameTask[0]?.lease_id !== source.lease_id)
     throw new StarsHandoffConflict("DOUBLE_LEASE");
   if (handoff.permission_check !== "granted") throw new StarsHandoffConflict("PERMISSION_DENIED");
-  if (handoff.external_effects.some((effect) => effect.status === "unknown"))
-    throw new StarsHandoffConflict("UNKNOWN_EXTERNAL_EFFECT");
   if (
-    handoff.ready_files.some(
-      (file) =>
-        !/^[a-f0-9]{64}$/.test(file.sha256) || !Number.isSafeInteger(file.bytes) || file.bytes < 0
+    handoff.external_effects.some(
+      (effect) => effect.status !== "verified_done" && effect.status !== "verified_not_done"
     )
   )
-    throw new StarsHandoffConflict("CHECKSUM_MISMATCH");
+    throw new StarsHandoffConflict("UNKNOWN_EXTERNAL_EFFECT");
+  validateReadyFiles(handoff.ready_files);
   return {
     source: { ...source, status: "cancelled" },
     target: { ...target, status: "active" }
@@ -128,11 +144,14 @@ export function mergeReadyFiles(
   handoff: StarsEnvironmentHandoff,
   produced: StarsFileRef[]
 ): StarsEnvironmentHandoff {
+  validateReadyFiles(handoff.ready_files);
+  validateReadyFiles(produced);
   const ready = [...handoff.ready_files];
   for (const file of produced) {
     const existing = ready.find((item) => item.name === file.name);
     if (existing) {
-      if (existing.sha256 !== file.sha256) throw new StarsHandoffConflict("CHECKSUM_MISMATCH");
+      if (existing.sha256 !== file.sha256 || existing.bytes !== file.bytes)
+        throw new StarsHandoffConflict("CHECKSUM_MISMATCH");
       continue;
     }
     ready.push(file);

@@ -1,6 +1,15 @@
 "use client";
 
-import { memo, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { contextualFollowUps } from "./chat-followups";
+import {
+  memo,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode
+} from "react";
 import Markdown, { type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { WorkspaceIcon } from "./workspace-icons";
@@ -8,6 +17,11 @@ import { LoadingDots } from "./ui/feedback";
 import styles from "./chat-code.module.css";
 import { CodeText } from "./ui/code-text";
 import { FormaWorkbench } from "./forma/forma-workbench";
+import { VisualResponse } from "./visual-response";
+import { VisualChatContext } from "./visual-response-state";
+import { AdaptiveProposal, AdaptiveProposalContext } from "./adaptive-ui/proposal";
+import { ChatScheduleProposal, ScheduleChatContext } from "./chat-schedule-proposal";
+import { liveResponseLabel, type LiveResponseStatus } from "./chat-live-state";
 
 export function downloadText(content: string, name: string, mimeType = "text/plain;charset=utf-8") {
   downloadBlob(new Blob([content], { type: mimeType }), name);
@@ -73,6 +87,7 @@ function CopyButton({
   );
 }
 function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
+  const { ready } = useContext(ScheduleChatContext);
   const first = node?.children[0];
   const code = first?.type === "element" ? first : undefined;
   const content = (code?.children ?? [])
@@ -82,6 +97,8 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
   const language = Array.isArray(classes)
     ? classes.find((item: unknown) => typeof item === "string" && item.startsWith("language-"))
     : undefined;
+  if (language === "language-kosmora-view")
+    return <VisualResponse raw={content} offset={node?.position?.start.offset} />;
   const name = language?.slice(9).replace(/[^a-z0-9]/gi, "") || "txt";
   const diff = name === "diff" || name === "patch";
   const lines = content.replace(/\n$/, "").split("\n");
@@ -91,7 +108,9 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
   const removed = diff
     ? lines.filter((line) => line.startsWith("-") && !line.startsWith("---")).length
     : 0;
-  if (["forma", "formapipe"].includes(name.toLowerCase()))
+  if (language === "language-kosmora-ui") return <AdaptiveProposal raw={content} />;
+  if (language === "language-kosmora-schedule") return <ChatScheduleProposal raw={content} />;
+  if (["forma", "formapipe"].includes(name.toLowerCase()) && ready)
     return <FormaWorkbench initialSource={content} />;
   return (
     <div className={styles.panel}>
@@ -196,79 +215,103 @@ const ResponseMarkdown = memo(function ResponseMarkdown({ content }: { content: 
   );
 });
 
+function MessageTime({ value }: { value?: string | undefined }) {
+  if (!value || !Number.isFinite(Date.parse(value))) return null;
+  const date = new Date(value);
+  return (
+    <time
+      className={styles.messageTime}
+      dateTime={value}
+      title={date.toLocaleString("ru-RU", { dateStyle: "medium", timeStyle: "short" })}
+    >
+      {date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
+    </time>
+  );
+}
+
+export { contextualFollowUps } from "./chat-followups";
+
 export function ChatResponse({
   content,
   assistant,
   complete = false,
   streaming = false,
+  responseStatus,
   onFollowUp,
+  createdAt,
+  scheduleChatId,
+  messageId,
   actions
 }: {
   content: string | null;
   assistant: boolean;
   complete?: boolean;
   streaming?: boolean;
+  responseStatus?: LiveResponseStatus;
   onFollowUp?: (prompt: string) => void;
+  createdAt?: string;
+  scheduleChatId?: string | undefined;
+  messageId?: string;
   actions?: ReactNode;
 }) {
-  if (!content) return <LoadingDots label="Формирую ответ" />;
+  const status = responseStatus ?? (complete ? "completed" : streaming ? "streaming" : "pending");
+  const liveLabel = assistant ? liveResponseLabel(status, Boolean(content)) : null;
+  if (!content) {
+    if (assistant && (status === "failed" || status === "cancelled"))
+      return <small className={styles.liveResponseLabel}>{liveLabel}</small>;
+    if (assistant && status === "completed") return <p>Ответ завершён без текста.</p>;
+    return <LoadingDots label="Формирую ответ" />;
+  }
   if (!assistant)
     return (
-      <div>
+      <div className="user-message-content">
         <p>{content}</p>
         {complete && (
           <div className={styles.userActions}>
             <CopyButton content={content} label="Копировать запрос" iconOnly />
             {actions}
+            <MessageTime value={createdAt} />
           </div>
         )}
       </div>
     );
   return (
     <div className="chat-response" data-streaming={streaming || undefined}>
-      <ResponseMarkdown content={content} />
+      {liveLabel && <small className={styles.liveResponseLabel}>{liveLabel}</small>}
+      <ScheduleChatContext.Provider
+        value={{ ready: complete && !streaming, chatId: scheduleChatId }}
+      >
+        <AdaptiveProposalContext.Provider value={complete && !streaming}>
+          <VisualChatContext.Provider
+            value={{
+              messageId: complete && !streaming ? messageId : undefined,
+              onFollowUp: complete && !streaming ? onFollowUp : undefined
+            }}
+          >
+            <ResponseMarkdown content={content} />
+          </VisualChatContext.Provider>
+        </AdaptiveProposalContext.Provider>
+      </ScheduleChatContext.Provider>
       {complete && (
         <div className="response-actions">
           <CopyButton content={content} label="Копировать ответ" iconOnly />
           {actions}
+          <MessageTime value={createdAt} />
+        </div>
+      )}
+      {!complete && !streaming && <MessageTime value={createdAt} />}
+      {!complete && (status === "failed" || status === "cancelled") && (
+        <div className="response-actions">
+          <CopyButton content={content} label="Копировать незавершённый ответ" />
         </div>
       )}
       {complete && onFollowUp && (
         <div className="response-followups" aria-label="Продолжить разговор">
-          <button
-            type="button"
-            onClick={() =>
-              onFollowUp(
-                "Оформи содержание предыдущего ответа в понятную сравнительную таблицу. Сохрани важные факты и отметь отсутствующие данные."
-              )
-            }
-          >
-            В таблицу <span aria-hidden="true">↗</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onFollowUp(
-                "Преврати предыдущий ответ в рабочий план: шаги, результат каждого шага, зависимости и критерии готовности. Не выдумывай выполненных действий."
-              )
-            }
-          >
-            Собрать план <span aria-hidden="true">↗</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onFollowUp("Объясни предыдущий ответ проще и приведи пример.")}
-          >
-            Объяснить проще <span aria-hidden="true">↗</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onFollowUp("Разверни предыдущий ответ: предложи конкретные следующие шаги.")
-            }
-          >
-            Следующие шаги <span aria-hidden="true">↗</span>
-          </button>
+          {contextualFollowUps(content).map((item) => (
+            <button key={item.label} type="button" onClick={() => onFollowUp(item.prompt)}>
+              {item.label} <span aria-hidden="true">↗</span>
+            </button>
+          ))}
         </div>
       )}
     </div>

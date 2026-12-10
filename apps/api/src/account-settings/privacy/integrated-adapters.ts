@@ -8,7 +8,14 @@ import type {
   BinaryStream,
   OriginalBinary
 } from "./coordinator.js";
-import type { DocumentAnswerStore, DocumentLibraryStore } from "@cosmora/db";
+import {
+  ImageStudioError,
+  type ImageStudioStore,
+  type DocumentAnswerStore,
+  type DocumentLibraryStore
+} from "@cosmora/db";
+import type { DocumentsV2GenerationService } from "../../documents-v2-generation-service.js";
+import type { DocumentsV2Worker } from "../../documents-v2-worker.js";
 import type { DocumentAnswerService } from "../../document-answer-service.js";
 import type { ManagerWorkCoordinator } from "../../manager-work-coordinator.js";
 import type { ResearchStore } from "../../research/research-store.js";
@@ -61,10 +68,30 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
     private readonly sql: DatabaseSync,
     private readonly library: DocumentLibraryStore,
     private readonly answers: DocumentAnswerStore,
-    private readonly worker: DocumentAnswerService
+    private readonly worker: DocumentAnswerService,
+    private readonly documentsV2Worker?: DocumentsV2Worker,
+    private readonly generation?: DocumentsV2GenerationService
   ) {}
   async quiesce(owner: string, epoch: number) {
     await this.worker.quiesce(owner);
+    await this.documentsV2Worker?.quiesce(owner);
+    await this.generation?.quiesce(owner);
+    if (
+      this.sql
+        .prepare(
+          "SELECT 1 FROM documents_v2_generation_jobs WHERE owner_id=? AND status IN ('running','cancelling') LIMIT 1"
+        )
+        .get(owner)
+    )
+      throw Error("GENERATION_DRAIN_UNCONFIRMED");
+    if (
+      this.sql
+        .prepare(
+          "SELECT 1 FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=? AND j.status IN ('running','cancelling') LIMIT 1"
+        )
+        .get(owner)
+    )
+      throw Error("READER_CLEANUP_UNCONFIRMED");
     return finish(epoch);
   }
   async resume(owner: string) {
@@ -80,13 +107,107 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
       sha256: String(row.sha256)
     }));
     if (rows.manifest.length !== rows.files.length) throw Error("INCOMPLETE_DOCUMENT_ORIGINALS");
+    const sourceChunks = recordSet(
+      this.sql,
+      "SELECT c.source_id,c.offset_bytes,c.sha256,length(c.data) bytes FROM documents_v2_source_chunks c JOIN documents_v2_sources s ON s.id=c.source_id WHERE s.owner_id=? ORDER BY c.source_id,c.offset_bytes",
+      owner
+    );
+    for (const chunk of sourceChunks) {
+      const id = `v2-${String(chunk.source_id)}-${Number(chunk.offset_bytes)}`;
+      originals.push({
+        id,
+        filename: id + ".bin",
+        content_type: "application/octet-stream",
+        size_bytes: Number(chunk.bytes),
+        sha256: String(chunk.sha256)
+      });
+    }
+    const imageAssets = recordSet(
+      this.sql,
+      "SELECT id,document_id,project_id,owner_id,mime,width,height,bytes,sha256,created_at FROM documents_v2_image_assets WHERE owner_id=?",
+      owner
+    );
+    for (const asset of imageAssets) {
+      const id = "v2img-" + String(asset.id);
+      const ext = asset.mime === "image/png" ? "png" : asset.mime === "image/jpeg" ? "jpg" : "webp";
+      originals.push({
+        id,
+        filename: id + "." + ext,
+        content_type: String(asset.mime),
+        size_bytes: Number(asset.bytes),
+        sha256: String(asset.sha256)
+      });
+    }
     return {
-      records: { files: rows.files, chunks: rows.chunks, answers: rows.answers },
+      records: {
+        documents_v2_image_assets: imageAssets,
+        files: rows.files,
+        chunks: rows.chunks,
+        answers: rows.answers,
+        documents_v2: owned(this.sql, "documents_v2", owner),
+        documents_v2_revisions: recordSet(
+          this.sql,
+          "SELECT r.* FROM documents_v2_revisions r JOIN documents_v2 d ON d.id=r.document_id WHERE d.owner_id=?",
+          owner
+        ),
+        documents_v2_checkpoints: owned(this.sql, "documents_v2_checkpoints", owner),
+        documents_v2_drafts: owned(this.sql, "documents_v2_drafts", owner),
+        documents_v2_generation_jobs: owned(this.sql, "documents_v2_generation_jobs", owner),
+        documents_v2_sources: owned(this.sql, "documents_v2_sources", owner),
+        documents_v2_templates: owned(this.sql, "documents_v2_templates", owner),
+        documents_v2_layout_samples: recordSet(
+          this.sql,
+          "SELECT l.* FROM documents_v2_layout_samples l JOIN documents_v2_sources s ON s.id=l.source_id WHERE s.owner_id=?",
+          owner
+        ),
+        documents_v2_source_chunks: sourceChunks,
+        documents_v2_extractions: recordSet(
+          this.sql,
+          "SELECT e.* FROM documents_v2_extractions e JOIN documents_v2_sources s ON s.id=e.source_id WHERE s.owner_id=?",
+          owner
+        ),
+        documents_v2_pages: recordSet(
+          this.sql,
+          "SELECT p.* FROM documents_v2_pages p JOIN documents_v2_sources s ON s.id=p.source_id WHERE s.owner_id=?",
+          owner
+        ),
+        documents_v2_jobs: recordSet(
+          this.sql,
+          "SELECT j.source_id,j.status,j.attempt,j.error_code,j.created_at,j.updated_at FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=?",
+          owner
+        )
+      },
       originals,
       complete: true
     };
   }
   async readBinary(owner: string, id: string): Promise<BinaryStream | null> {
+    const imageId = /^v2img-([a-f0-9-]{36})$/u.exec(id);
+    if (imageId) {
+      const asset = this.sql
+        .prepare("SELECT mime,data,sha256 FROM documents_v2_image_assets WHERE id=? AND owner_id=?")
+        .get(imageId[1]!, owner);
+      if (!asset) return null;
+      const data = Buffer.from(asset.data as Uint8Array);
+      const ext = asset.mime === "image/png" ? "png" : asset.mime === "image/jpeg" ? "jpg" : "webp";
+      const original = descriptor(id, id + "." + ext, String(asset.mime), data);
+      if (original.sha256 !== asset.sha256) throw Error("CORRUPT_DOCUMENT_IMAGE");
+      return { stream: Readable.from([data]), original };
+    }
+    const chunkId = /^v2-([a-f0-9-]{36})-(0|[1-9][0-9]{0,8})$/iu.exec(id);
+    if (chunkId) {
+      const chunk = this.sql
+        .prepare(
+          "SELECT c.data,c.sha256 FROM documents_v2_source_chunks c JOIN documents_v2_sources s ON s.id=c.source_id WHERE s.owner_id=? AND s.id=? AND c.offset_bytes=?"
+        )
+        .get(owner, chunkId[1]!, Number(chunkId[2])) as
+        { data: Uint8Array; sha256: string } | undefined;
+      if (!chunk) return null;
+      const data = Buffer.from(chunk.data);
+      const original = descriptor(id, id + ".bin", "application/octet-stream", data);
+      if (original.sha256 !== chunk.sha256) throw Error("CORRUPT_DOCUMENT_CHUNK");
+      return { stream: Readable.from([data]), original };
+    }
     const row = this.sql
       .prepare("SELECT project_id FROM document_library_files WHERE owner_id=? AND id=?")
       .get(owner, id) as { project_id: string } | undefined;
@@ -102,7 +223,46 @@ export class DocumentsPrivacyAdapter implements PrivacyAdapter {
   async delete(owner: string, epoch: number) {
     epochValid(this.sql, owner, epoch);
     const count = this.answers.deleteOwner(owner);
-    return { deleted_records: count.answers + count.originals };
+    const checkpoints = purge(this.sql, "documents_v2_checkpoints", owner);
+    const drafts = purge(this.sql, "documents_v2_drafts", owner);
+    const revisions = Number(
+      this.sql
+        .prepare(
+          "SELECT count(*) n FROM documents_v2_revisions r JOIN documents_v2 d ON d.id=r.document_id WHERE d.owner_id=?"
+        )
+        .get(owner)?.n
+    );
+    const generationJobs = purge(this.sql, "documents_v2_generation_jobs", owner);
+    const images = purge(this.sql, "documents_v2_image_assets", owner);
+    const documents = purge(this.sql, "documents_v2", owner);
+    const templates = purge(this.sql, "documents_v2_templates", owner);
+    const sourceRecords = Number(
+      this.sql
+        .prepare(
+          `SELECT
+      (SELECT count(*) FROM documents_v2_source_chunks c JOIN documents_v2_sources s ON s.id=c.source_id WHERE s.owner_id=?) +
+      (SELECT count(*) FROM documents_v2_extractions e JOIN documents_v2_sources s ON s.id=e.source_id WHERE s.owner_id=?) +
+      (SELECT count(*) FROM documents_v2_pages p JOIN documents_v2_sources s ON s.id=p.source_id WHERE s.owner_id=?) +
+      (SELECT count(*) FROM documents_v2_jobs j JOIN documents_v2_sources s ON s.id=j.source_id WHERE s.owner_id=?) +
+      (SELECT count(*) FROM documents_v2_layout_samples l JOIN documents_v2_sources s ON s.id=l.source_id WHERE s.owner_id=?) n`
+        )
+        .get(owner, owner, owner, owner, owner)?.n
+    );
+    const sources = purge(this.sql, "documents_v2_sources", owner);
+    return {
+      deleted_records:
+        count.answers +
+        count.originals +
+        checkpoints +
+        drafts +
+        revisions +
+        documents +
+        sources +
+        sourceRecords +
+        templates +
+        generationJobs +
+        images
+    };
   }
 }
 
@@ -253,7 +413,10 @@ export class ResearchIntegratedPrivacyAdapter implements PrivacyAdapter {
 
 export class MediaIntegratedPrivacyAdapter implements PrivacyAdapter {
   readonly id = "media";
-  constructor(private readonly service: MediaService) {}
+  constructor(
+    private readonly service: MediaService,
+    private readonly studio?: ImageStudioStore
+  ) {}
   async quiesce(owner: string, epoch: number) {
     if (!this.service.storageReady()) throw Error("MEDIA_STORAGE_UNAVAILABLE");
     await this.service.quiesce(owner);
@@ -273,11 +436,37 @@ export class MediaIntegratedPrivacyAdapter implements PrivacyAdapter {
       const label = `media-${job.id}.${asset.extension}`;
       originals.push(descriptor(job.id, label, asset.mime, asset.bytes));
     }
-    return { records: { media_jobs: jobs }, originals, complete: true };
+    const references = this.studio?.references(owner) ?? [];
+    for (const reference of references) {
+      const { bytes } = this.studio!.reference(owner, reference.id);
+      originals.push(descriptor(reference.id, reference.name, reference.mime, bytes));
+    }
+    return {
+      records: {
+        media_jobs: jobs,
+        image_studio_references: references,
+        image_studio_profiles: this.studio?.profiles(owner) ?? [],
+        image_studio_collections: this.studio?.collections(owner) ?? []
+      },
+      originals,
+      complete: true
+    };
   }
   async readBinary(owner: string, id: string): Promise<BinaryStream | null> {
     const asset = this.service.asset(id, owner);
-    if (!asset) return null;
+    if (!asset) {
+      if (!this.studio) return null;
+      try {
+        const { reference, bytes } = this.studio.reference(owner, id);
+        return {
+          stream: Readable.from([bytes]),
+          original: descriptor(id, reference.name, reference.mime, bytes)
+        };
+      } catch (error) {
+        if (error instanceof ImageStudioError && error.code === "NOT_FOUND") return null;
+        throw error;
+      }
+    }
     return {
       stream: Readable.from([asset.bytes]),
       original: descriptor(id, `media-${id}.${asset.extension}`, asset.mime, asset.bytes)
@@ -285,9 +474,8 @@ export class MediaIntegratedPrivacyAdapter implements PrivacyAdapter {
   }
   async delete(owner: string, epoch: number) {
     // The lifecycle fence is durable; service uses ownerActive to block late writes.
-    void epoch;
     const result = await this.service.deleteOwner(owner);
-    return { deleted_records: result.deleted_jobs };
+    return { deleted_records: result.deleted_jobs + (this.studio?.purge(owner, epoch) ?? 0) };
   }
 }
 

@@ -39,7 +39,15 @@ export function EffortSlider({
     <div className={styles.slider}>
       <div className={styles.heading}>
         <span>Усилия</span>
-        <output>{preview ? names[preview] : "Авто"}</output>
+        <output
+          title={
+            preview
+              ? "Ручной уровень"
+              : "Kosmora оценивает сложность запроса и подбирает усилия в обычном чате; Turbo и выбранный профиль учитываются."
+          }
+        >
+          {preview ? names[preview] : "Авто"}
+        </output>
       </div>
       <input
         type="range"

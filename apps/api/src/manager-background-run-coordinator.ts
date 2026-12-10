@@ -1,3 +1,4 @@
+import { adaptProjectReasoningRequest } from "./account-settings/adaptive-reasoning.js";
 import { ContextTooLargeError } from "@cosmora/core";
 import type { ManagerService } from "@cosmora/core";
 import {
@@ -121,6 +122,7 @@ export class ManagerBackgroundRunCoordinator {
 
   #tryLaunch(queued: QueuedManagerRun): void {
     if (this.#activeRuns.has(queued.run_id)) return;
+    if ([...this.#activeRuns.values()].some((run) => run.projectId === queued.project_id)) return;
     if (!this.#store.claimQueuedManagerRun(queued.run_id)) return;
 
     const assistant = this.#store.startAssistantMessage(queued.run_id, queued.owner_id);
@@ -188,12 +190,22 @@ export class ManagerBackgroundRunCoordinator {
         );
       }
 
-      const modelRequest = this.#manager.buildRequest({
+      const baseRequest = this.#manager.buildRequest({
+        includeMessageTimes: true,
+        adaptiveUI: true,
+        visualResponses: true,
         projectId: queued.project_id,
         runId: queued.run_id,
         materials: this.#store.getMaterialsForRun(queued.run_id, queued.owner_id),
         messages: conversation
       });
+      const modelRequest = adaptProjectReasoningRequest(
+        baseRequest,
+        conversation.findLast((message) => message.role === "user"),
+        queued.owner_id,
+        this.#accountStore,
+        this.#modelGateway
+      );
       let completed: Extract<ModelGatewayStreamEvent, { type: "response.completed" }> | undefined;
 
       for await (const event of this.#modelGateway.stream(modelRequest, controller.signal)) {

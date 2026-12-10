@@ -6,7 +6,7 @@ import { Buffer } from "node:buffer";
 import console from "node:console";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, basename, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -32,6 +32,9 @@ const emit = (source, target) => {
 const load = (target) => import(pathToFileURL(join(temp, target)));
 try {
   writeFileSync(join(temp, "package.json"), '{"type":"module"}');
+  // Real privacy adapters now load the presentation stores at runtime. Resolve
+  // their workspace dependencies just as the API does, without substituting mocks.
+  symlinkSync(resolve(root, "apps/api/node_modules"), join(temp, "node_modules"), "junction");
   for (const [src, dst] of [
     ["apps/api/src/account-settings/account-store.ts", "account-store.js"],
     ["packages/db/src/account-profile-upgrade.ts", "account-profile-upgrade.js"],

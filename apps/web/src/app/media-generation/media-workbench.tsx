@@ -16,12 +16,44 @@ import { CreativeMediaPanel } from "./creative-media-panel";
 import { TranscriptionPanel } from "./transcription-panel";
 import { VideoStoryboard } from "./video-storyboard";
 import { ImageGallery } from "./image-gallery";
+import { ImageStudioBatchPanel } from "./image-studio-batch-panel";
+import { ImageStudioLibrary, type StudioProfile } from "./image-studio-library";
+import { ImageStudioWorkBrief } from "./image-studio-work-brief";
+import { ImageStudioPromptAssistant } from "./image-studio-prompt-assistant";
+import { ImageStudioMaskCanvas } from "./image-studio-mask-canvas";
+import { ImageStudioTransformPanel, type ExpandedDraft } from "./image-studio-transform-panel";
+import type { ImageRatio } from "./media-image-options";
 import styles from "./media-workbench.module.css";
 
 type Reference = ChatImageAttachment & { id: string; url: string };
 export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sound" | "music" }) {
   const video = surface === "video";
   const [gallery, setGallery] = useState(false);
+  const [section, setSection] = useState<"create" | "edit" | "profiles">("create");
+  const navigation = useRef(false);
+  const editSection = useRef<HTMLDivElement>(null);
+  const profileSection = useRef<HTMLDivElement>(null);
+  const navigate = (next: "create" | "edit" | "profiles") => {
+    navigation.current = true;
+    setGallery(false);
+    setSection(next);
+  };
+  useEffect(() => {
+    if (gallery || !navigation.current) return;
+    navigation.current = false;
+    const target =
+      section === "edit"
+        ? editSection.current
+        : section === "profiles"
+          ? profileSection.current
+          : null;
+    if (!target) return;
+    const details = target.querySelector("details");
+    if (details) details.open = true;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "start" });
+  }, [gallery, section]);
+  const [studioProfile, setStudioProfile] = useState<StudioProfile | null>(null);
   const [prompt, setPrompt] = useState("");
   const [ratio, setRatio] = useState("1:1");
   const [quality, setQuality] = useState("low");
@@ -68,7 +100,17 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
           setRatio(value.ratio);
         if (
           typeof value.style === "string" &&
-          ["Авто", "Фотореализм", "Иллюстрация", "Кино", "Минимализм"].includes(value.style)
+          [
+            "Авто",
+            "Фотореализм",
+            "Иллюстрация",
+            "Кино",
+            "Минимализм",
+            "Аниме",
+            "3D",
+            "Акварель",
+            "Редакционный"
+          ].includes(value.style)
         )
           setStyle(value.style);
         if (typeof value.duration === "string" && ["5", "10", "15"].includes(value.duration))
@@ -190,7 +232,33 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
       if (sequence === epoch.current) setReading(false);
     }
   };
+  const applyExpanded = (draft: ExpandedDraft, nextRatio: ImageRatio) => {
+    epoch.current++;
+    refs.current.forEach((file) => URL.revokeObjectURL(file.url));
+    const id = crypto.randomUUID();
+    const reference = { ...draft.reference, id, url: URL.createObjectURL(draft.blob) };
+    refs.current = [reference];
+    setReferences([reference]);
+    setSource(undefined);
+    setStudioProfile(null);
+    setMask({
+      sourceId: id,
+      name: "expanded-mask.png",
+      base64: draft.mask,
+      sourceHash: draft.sourceHash
+    });
+    setRatio(nextRatio);
+    setReading(false);
+    setError("");
+    setPrompt((old) =>
+      old.trim()
+        ? old
+        : "Продолжи фон и окружение в выделенных краевых областях, сохрани центральный сюжет."
+    );
+  };
   const selectSource = useCallback((job: MediaJob) => {
+    setStudioProfile(null);
+    setSection("edit");
     epoch.current++;
     refs.current.forEach((file) => URL.revokeObjectURL(file.url));
     refs.current = [];
@@ -295,8 +363,26 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
       </header>
       {!video && (
         <div className={styles.views} role="group" aria-label="Раздел изображений">
-          <button type="button" aria-pressed={!gallery} onClick={() => setGallery(false)}>
+          <button
+            type="button"
+            aria-pressed={!gallery && section === "create"}
+            onClick={() => navigate("create")}
+          >
             <WorkspaceIcon name="plus" /> Создать
+          </button>
+          <button
+            type="button"
+            aria-pressed={!gallery && section === "edit"}
+            onClick={() => navigate("edit")}
+          >
+            Редактор
+          </button>
+          <button
+            type="button"
+            aria-pressed={!gallery && section === "profiles"}
+            onClick={() => navigate("profiles")}
+          >
+            Персонажи и стили
           </button>
           <button type="button" aria-pressed={gallery} onClick={() => setGallery(true)}>
             <WorkspaceIcon name="images" /> Галерея
@@ -331,6 +417,25 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                 onChange={(event) => setPrompt(event.target.value)}
               />
             </label>
+            {!video && <ImageStudioWorkBrief onApply={setPrompt} />}
+            {!video && studioProfile && (
+              <p role="status">
+                Профиль: {studioProfile.name} · v{studioProfile.version}
+              </p>
+            )}
+            {!video && capabilities?.image_generation && (
+              <p>
+                Модель: {capabilities.image_generation.model ?? "не подключена"} ·{" "}
+                {capabilities.image_generation.ready ? "доступна" : "недоступна"}
+              </p>
+            )}
+            {!video && (
+              <ImageStudioPromptAssistant
+                prompt={prompt}
+                disabled={!hydrated || reading}
+                onApply={setPrompt}
+              />
+            )}
             {!video && (
               <div className={styles.presets} aria-label="Идеи для изображения">
                 {[
@@ -359,7 +464,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               </div>
             )}
             {!video && (
-              <div className={styles.references}>
+              <div ref={editSection} tabIndex={-1} className={styles.references}>
                 <div className={styles.sectionTitle}>
                   <h3>Референсы</h3>
                   <span>{references.length + Number(Boolean(sourceId))} / 2</span>
@@ -414,6 +519,16 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                       {activeMask ? "Заменить маску" : "Добавить маску"}
                       <small>PNG с альфа-каналом · размер как у первого PNG-референса</small>
                     </button>
+                    {maskSourceId &&
+                      maskSourceMime === "image/png" &&
+                      (sourceId || firstReference) && (
+                        <ImageStudioMaskCanvas
+                          key={maskSourceId}
+                          src={sourceId ? mediaAssetUrl(sourceId) : firstReference!.url}
+                          disabled={reading || Boolean(studioProfile)}
+                          onMask={(file) => void readMask(file)}
+                        />
+                      )}
                     {activeMask && (
                       <button type="button" onClick={() => setMask(undefined)}>
                         Убрать маску {activeMask.name}
@@ -465,6 +580,20 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                     ))}
                   </div>
                 )}
+                {maskSourceId &&
+                  (maskSourceMime === "image/png" || maskSourceMime === "image/jpeg") &&
+                  (sourceId || firstReference) && (
+                    <ImageStudioTransformPanel
+                      key={maskSourceId}
+                      src={sourceId ? mediaAssetUrl(sourceId) : firstReference!.url}
+                      mime={maskSourceMime}
+                      canExpand={
+                        capabilities?.image_region_editing?.ready === true && !studioProfile
+                      }
+                      disabled={reading}
+                      onExpand={applyExpanded}
+                    />
+                  )}
                 <p className={styles.hint}>
                   {capabilities?.image_editing?.ready === true
                     ? "Референсы передаются только после явного запуска редактирования; исходные файлы остаются у вас."
@@ -528,7 +657,17 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                   value={style}
                   onChange={(event) => setStyle(event.target.value)}
                 >
-                  {["Авто", "Фотореализм", "Иллюстрация", "Кино", "Минимализм"].map((value) => (
+                  {[
+                    "Авто",
+                    "Фотореализм",
+                    "Иллюстрация",
+                    "Кино",
+                    "Минимализм",
+                    "Аниме",
+                    "3D",
+                    "Акварель",
+                    "Редакционный"
+                  ].map((value) => (
                     <option key={value}>{value}</option>
                   ))}
                 </select>
@@ -600,27 +739,65 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                 />
               </>
             ) : (
-              <MediaGenerationPanel
-                prompt={description}
-                blockedReason={blocked}
-                references={references.map(({ kind, name, media_type, data_base64 }) => ({
-                  kind,
-                  name,
-                  media_type,
-                  data_base64
-                }))}
-                onUseResult={selectSource}
-                sourceId={sourceId}
-                maskBase64={activeMask?.base64}
-                maskSourceHash={activeMask?.sourceHash}
-                onRestoreParameters={(saved) => {
-                  setRatio(saved.aspect_ratio);
-                  setQuality(saved.quality);
-                  setFormat(saved.format);
-                }}
-                capabilities={capabilities}
-                options={imageOptions}
-              />
+              <>
+                <div ref={profileSection} tabIndex={-1}>
+                  <ImageStudioLibrary
+                    selected={studioProfile}
+                    onSelect={setStudioProfile}
+                    onUseReference={(file) => void read([file])}
+                    disabled={!hydrated || reading}
+                  />
+                </div>
+                <ImageStudioBatchPanel
+                  profile={studioProfile}
+                  prompt={description}
+                  options={imageOptions}
+                  references={references.map(({ kind, name, media_type, data_base64 }) => ({
+                    kind,
+                    name,
+                    media_type,
+                    data_base64
+                  }))}
+                  sourceId={sourceId}
+                  maskBase64={activeMask?.base64}
+                  maskSourceHash={activeMask?.sourceHash}
+                  disabled={
+                    Boolean(blocked) ||
+                    !hydrated ||
+                    Boolean(
+                      (sourceId || references.length || studioProfile) &&
+                      capabilities?.image_editing?.ready !== true
+                    ) ||
+                    Boolean(studioProfile && (sourceId || references.length || activeMask))
+                  }
+                  onUseResult={selectSource}
+                />
+                <MediaGenerationPanel
+                  prompt={description}
+                  blockedReason={
+                    studioProfile
+                      ? "Активен профиль Image Studio. Используйте пакетный режим (от одного изображения) или отключите профиль."
+                      : blocked
+                  }
+                  references={references.map(({ kind, name, media_type, data_base64 }) => ({
+                    kind,
+                    name,
+                    media_type,
+                    data_base64
+                  }))}
+                  onUseResult={selectSource}
+                  sourceId={sourceId}
+                  maskBase64={activeMask?.base64}
+                  maskSourceHash={activeMask?.sourceHash}
+                  onRestoreParameters={(saved) => {
+                    setRatio(saved.aspect_ratio);
+                    setQuality(saved.quality);
+                    setFormat(saved.format);
+                  }}
+                  capabilities={capabilities}
+                  options={imageOptions}
+                />
+              </>
             )}
           </section>
         </div>

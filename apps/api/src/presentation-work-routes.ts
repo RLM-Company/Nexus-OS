@@ -82,7 +82,7 @@ export function registerPresentationWorkRoutes(options: {
       file.metadata.work_id !== ref.work_id
     )
       throw new ResultError(404, "WORK_RESULT_NOT_FOUND");
-    if (work.status !== "completed" || work.review?.verdict !== "PASS")
+    if (work.status !== "completed" || work.review?.verdict !== "PASS" || !file.metadata.published)
       throw new ResultError(409, "WORK_REVIEW_REQUIRED");
     if (file.metadata.version !== ref.version || file.metadata.sha256 !== ref.sha256)
       throw new ResultError(409, "WORK_RESULT_CHANGED");

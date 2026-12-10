@@ -1,5 +1,13 @@
 import type { FastifyBaseLogger } from "fastify";
-import type { AutomationStore, ScheduledDispatchStore, StarsMissionStore } from "@cosmora/db";
+import type {
+  AutomationStore,
+  GeneralChatStore,
+  ScheduledDispatchStore,
+  StarsMissionStore,
+  StarsOrgStore
+} from "@cosmora/db";
+import { canProposeOrganizationInitiative } from "@cosmora/core";
+import { dispatchScheduledChat } from "./scheduled-chat-dispatch.js";
 import { dispatchScheduledStars } from "./scheduled-stars-dispatch.js";
 import { tickStarsAutomation } from "./stars-automation-ticker.js";
 import type { AutomationRunner } from "./automation-runner.js";
@@ -10,6 +18,13 @@ export interface AutomationSchedulerOptions {
   runner: AutomationRunner;
   coordinator: ManagerWorkCoordinator;
   scheduledStars?: { schedules: ScheduledDispatchStore; missions: StarsMissionStore };
+  organizationInitiatives?: StarsOrgStore;
+  scheduledChats?: {
+    schedules: ScheduledDispatchStore;
+    chats: GeneralChatStore;
+    stopped: () => boolean;
+  };
+  externalTick?: (now: string) => Promise<void>;
   /** #06 Stars automation: cheap per-tick mission checks through the canonical
    * scheduler. No second timer; owner ids are supplied by the server. */
   starsAutomation?: { missions: StarsMissionStore; ownerIds: readonly string[] };
@@ -46,7 +61,10 @@ const asMessage = (cause: unknown): string =>
  */
 export class AutomationScheduler {
   readonly #store: AutomationStore;
+  readonly #externalTick: AutomationSchedulerOptions["externalTick"];
+  readonly #scheduledChats: AutomationSchedulerOptions["scheduledChats"];
   readonly #scheduledStars: AutomationSchedulerOptions["scheduledStars"];
+  readonly #organizationInitiatives: AutomationSchedulerOptions["organizationInitiatives"];
   readonly #starsAutomation: AutomationSchedulerOptions["starsAutomation"];
   readonly #runner: AutomationRunner;
   readonly #coordinator: ManagerWorkCoordinator;
@@ -61,6 +79,9 @@ export class AutomationScheduler {
   constructor(options: AutomationSchedulerOptions) {
     this.#store = options.store;
     this.#scheduledStars = options.scheduledStars;
+    this.#scheduledChats = options.scheduledChats;
+    this.#externalTick = options.externalTick;
+    this.#organizationInitiatives = options.organizationInitiatives;
     this.#starsAutomation = options.starsAutomation;
     this.#runner = options.runner;
     this.#coordinator = options.coordinator;
@@ -104,9 +125,16 @@ export class AutomationScheduler {
         this.#logger?.info(summary, "Automation tick");
     } catch (cause) {
       this.#logger?.error({ error: cause }, "Automation tick failed");
-    } finally {
-      this.#ticking = false;
     }
+    if (this.#externalTick) {
+      void this.#externalTick(this.#now())
+        .catch((cause: unknown) =>
+          this.#logger?.error({ error: cause }, "Scheduled external observation failed")
+        )
+        .finally(() => {
+          this.#ticking = false;
+        });
+    } else this.#ticking = false;
   }
 
   /**
@@ -149,6 +177,20 @@ export class AutomationScheduler {
       }
     }
 
+    if (this.#scheduledChats) {
+      const { schedules, chats, stopped } = this.#scheduledChats;
+      const now = this.#now();
+      if (!stopped()) {
+        for (const item of schedules.dueAutomatic(now)) {
+          try {
+            if (dispatchScheduledChat(schedules, chats, item, now, stopped)) summary.collected++;
+          } catch (cause) {
+            record(cause, `scheduled chat ${item.id}`);
+          }
+        }
+      }
+    }
+
     if (this.#scheduledStars) {
       const { schedules, missions } = this.#scheduledStars;
       const now = this.#now();
@@ -158,6 +200,36 @@ export class AutomationScheduler {
         } catch (cause) {
           record(cause, `scheduled Stars ${item.id}`);
         }
+      }
+    }
+
+    if (this.#organizationInitiatives) {
+      try {
+        summary.collected += this.#organizationInitiatives.collectProactiveRules(
+          this.#now(),
+          canProposeOrganizationInitiative
+        );
+        summary.started += this.#coordinator.dag.advanceScheduledInitiatives(
+          this.#organizationInitiatives,
+          this.#now()
+        );
+        summary.started += this.#coordinator.dag.advanceAutonomousCycles(
+          this.#organizationInitiatives,
+          this.#now()
+        );
+      } catch (cause) {
+        record(cause, "Organization initiatives");
+      }
+    }
+
+    if (this.#organizationInitiatives) {
+      try {
+        summary.started += this.#coordinator.dag.advanceMeetingRounds(
+          this.#organizationInitiatives,
+          this.#now()
+        );
+      } catch (cause) {
+        record(cause, "Organization meeting rounds");
       }
     }
 

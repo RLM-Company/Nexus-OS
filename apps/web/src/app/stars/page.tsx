@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { startVisibleReadPolling } from "../visible-read-poller";
 import { acceptsStarsProgress } from "../task-runtime-evidence";
@@ -419,6 +420,7 @@ export default function StarsPage() {
   return (
     <main className={styles.page} aria-label="Stars — команда агентов">
       <h1>Stars</h1>
+      <Link href="/stars/organizations">Организации · конструктор команд</Link>
       <section className={styles.setup}>
         <label>
           Проект команды

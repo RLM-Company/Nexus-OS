@@ -113,11 +113,14 @@ export const AutomationTriggerSchema = Type.Object(
             Type.Literal("once"),
             Type.Literal("daily"),
             Type.Literal("weekdays"),
-            Type.Literal("weekly")
+            Type.Literal("weekly"),
+            Type.Literal("interval")
           ]),
           time_zone: timeZone,
           local_time: Type.String({ minLength: 4, maxLength: 5 }),
           due_at: iso,
+          interval_minutes: Type.Optional(Type.Integer({ minimum: 1, maximum: 43200 })),
+          until_at: Type.Optional(iso),
           enabled: Type.Boolean()
         },
         { additionalProperties: false }

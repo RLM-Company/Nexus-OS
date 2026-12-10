@@ -1,5 +1,6 @@
 import { registerChatSkillRoutes } from "./chat-skill-routes.js";
 import { startChatStreamHeartbeat } from "./chat-stream-heartbeat.js";
+import { readRunProgress } from "./chat-run-progress.js";
 import { registerChatWorkspaceRoutes } from "./chat-workspace-routes.js";
 import {
   ContextTooLargeError,
@@ -53,6 +54,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { EmergencyStopActivatedError, type RuntimeMetrics } from "./operations.js";
 import type { AccountStore } from "./account-settings/account-store.js";
+import { ownerIdentityPrompt } from "./account-settings/owner-identity.js";
+import { MODEL_PROFILES } from "./account-settings/execution-profile.js";
 import type { WebSearch } from "./web-search.js";
 import { applyKosmoraActions, ChatActionError, searchSourcesMarkdown } from "./kosmora-actions.js";
 import { projectChatContext } from "./project-chat-context.js";
@@ -192,6 +195,7 @@ const observePersistedRun = async (
   let observedMessageId: string | null = null;
   let sentLength = 0;
   let sequence = 0;
+  let progressSequence = 0;
 
   const observeMessage = (run: StoredGeneralChatRun, message: StoredGeneralChatMessage): void => {
     if (observedMessageId !== message.id) {
@@ -275,6 +279,13 @@ const observePersistedRun = async (
       break;
     }
     if (run.status === "running" && message) observeMessage(run, message);
+    if (run.status === "running") {
+      const progress = readRunProgress(store, ownerId, run.id);
+      if (progress && progress.data.sequence > progressSequence) {
+        sendEvent(reply, progress);
+        progressSequence = progress.data.sequence;
+      }
+    }
 
     await waitForObserverPoll(signal);
   }
@@ -671,6 +682,10 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
           .status(400)
           .send(error(request.id, "VALIDATION_ERROR", "Invalid text attachments"));
       }
+      if (request.body.enqueue && !runsExecuteInBackground)
+        return reply
+          .status(409)
+          .send(error(request.id, "CONFLICT", "Background queue unavailable"));
       try {
         const accepted = options.store.createMessage(
           request.params.chatId,
@@ -681,7 +696,8 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
           {
             web_search: Boolean(request.body.web_search),
             text_action: request.body.text_action ?? null
-          }
+          },
+          runsExecuteInBackground && request.body.enqueue === true
         );
         if (!accepted) {
           return reply.status(404).send(error(request.id, "CHAT_NOT_FOUND", "Chat not found"));
@@ -851,6 +867,9 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
       try {
         let searchSources = "";
         let modelRequest = options.chat.buildRequest({
+          includeMessageTimes: true,
+          adaptiveUI: true,
+          visualResponses: true,
           chatId: run.chat_id,
           runId: run.id,
           messages: await applyKosmoraActions(
@@ -877,6 +896,18 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
           })(),
           memoryNotes:
             options.store.getChatMemory(run.chat_id, identity.owner_id)?.memory_notes ?? "",
+          ...(options.accountStore
+            ? {
+                identityPrompt: ownerIdentityPrompt(
+                  options.accountStore.get(identity.owner_id),
+                  MODEL_PROFILES.find(
+                    (profile) =>
+                      profile.id ===
+                      options.accountStore!.getExecution(identity.owner_id).model_profile
+                  )?.name ?? null
+                )
+              }
+            : {}),
           ...(options.projectStore && options.projectMemory
             ? {
                 projectContext: projectChatContext(run.chat_id, identity.owner_id, {
@@ -916,9 +947,8 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
               run.id,
               modelRequest,
               controller.signal,
+              conversation.findLast((message) => message.role === "user"),
               mode === "kosmora"
-                ? conversation.findLast((message) => message.role === "user")
-                : undefined
             )
           : { request: modelRequest, relay: false };
         modelRequest = prepared.request;
@@ -937,6 +967,7 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
             }
           );
         let pendingEnglish = "";
+        let progressSequence = 0;
         for await (const event of streamWithServices(
           options.modelGateway,
           modelRequest,
@@ -945,7 +976,12 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
           (request) => {
             modelRequest = request;
             usageSnapshot = contextMemoryUsage(request, originalMemoryRequest);
-          }
+          },
+          (stage) =>
+            sendEvent(reply, {
+              type: "run.progress",
+              data: { run_id: run.id, sequence: ++progressSequence, stage }
+            })
         )) {
           if (event.type === "route.selected") {
             options.runtimeMetrics.routeSelected();

@@ -1,3 +1,5 @@
+import { createDocumentGenerationTransport } from "./documents-v2-generation-transport.js";
+import { configuredDocumentsV2 } from "./documents-v2-runtime.js";
 import { meetingPrivacy } from "./meeting-privacy.js";
 import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
 import { configuredMcpDiscovery } from "./mcp-discovery.js";
@@ -5,12 +7,7 @@ import { configuredServiceConnections } from "./service-integrations.js";
 import { configuredServiceAccounts } from "./integrations/oauth-runtime.js";
 import { serviceAccountsPrivacy } from "./integrations/oauth-privacy.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
-import {
-  ElevenLabsMediaAdapter,
-  GeminiVideoMediaAdapter,
-  RuntimeClock,
-  validGeminiVideoProject
-} from "@cosmora/model-gateway";
+import { ElevenLabsMediaAdapter, RuntimeClock } from "@cosmora/model-gateway";
 import {
   AgentBlueprintStore,
   DocumentLibraryStore,
@@ -18,6 +15,10 @@ import {
   DocumentAnswerStore,
   ChatHistorySearchStore,
   PresentationStore,
+  PresentationManifestStore,
+  PresentationReferenceStore,
+  PresentationRenderStore,
+  ImageStudioStore,
   NotificationStore,
   OwnerSkillStore,
   SqliteIntelligenceGraphWorkspaceRepository,
@@ -108,11 +109,13 @@ import { configuredGoogleDrive } from "./cloud-storage/google-drive-runtime.js";
 import { sendWithLocalMta } from "./registration-routes.js";
 import { PresentationPrivacyAdapter } from "./presentation-privacy.js";
 import { NotificationPrivacyAdapter } from "./notification-privacy.js";
+import { AdaptiveUIStore } from "./adaptive-ui-routes.js";
 import { OwnerSkillPrivacyAdapter } from "./owner-skill-privacy.js";
 import { EmailChangePrivacyAdapter } from "./email-change-privacy.js";
 import { canvasPrivacyAdapter } from "./canvas/canvas-privacy.js";
 import { ProjectAutomationStore } from "@cosmora/db";
 import { AutomationScheduler } from "./automation-scheduler.js";
+import { ScheduledTaskEffects, configuredTaskMailer } from "./scheduled-task-effects.js";
 import { AutomationRunner } from "./automation-runner.js";
 import { PayStore } from "@cosmora/db";
 import { LocalMemoryRanker } from "./semantic-memory/local-ranker.js";
@@ -198,7 +201,12 @@ try {
   documentAnswerStore.recoverInterrupted();
   const chatHistorySearchStore = new ChatHistorySearchStore(database.sqlite);
   const presentationStore = new PresentationStore(database.sqlite);
+  const presentationManifestStore = new PresentationManifestStore(database.sqlite);
+  const presentationReferenceStore = new PresentationReferenceStore(database.sqlite);
+  const presentationRenderStore = new PresentationRenderStore(database.sqlite);
+  const imageStudioStore = new ImageStudioStore(database.sqlite);
   const notificationStore = new NotificationStore(database.sqlite);
+  const adaptiveUIStore = new AdaptiveUIStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
   const researchStore = new ResearchStore(database.sqlite);
   const meetingStore = new MeetingStore(database.sqlite);
@@ -244,6 +252,33 @@ try {
   managerWorkStore.contextMemory.semanticRanker = semanticRanker;
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
+  const documentsV2 = configuredDocumentsV2(database.sqlite, process.env, {
+    transport: createDocumentGenerationTransport(
+      modelRuntime.gateway,
+      modelRuntime.chat,
+      sharedBudget
+    ),
+    allowed: (scope) => {
+      if (
+        !projectStore.getProject(scope.project_id, scope.owner_id) ||
+        emergencyStopStore.getBlockingStop(scope.project_id, scope.owner_id)
+      )
+        return false;
+      const profile = policyStore.getProfile(scope.project_id);
+      // Conservative initial policy: no conditional, scoped or overridden grants.
+      // Manual model consent and confidential routing are additional requirements.
+      if (!profile || profile.overrides.length) return false;
+      return (["context.project.read", "workspace.write"] as const).every((capability) =>
+        profile.grants.some(
+          (grant) =>
+            grant.capability_id === capability &&
+            (grant.mode === "AUTONOMOUS" || grant.mode === "FULL") &&
+            !grant.scope.length &&
+            !grant.conditions.length
+        )
+      );
+    }
+  });
   managerWorkCoordinator = new ManagerWorkCoordinator({
     ...(config.managerTimeoutMs === 0 ? { operationTimeoutMs: 0 } : {}),
     ownerBudget: accountStore,
@@ -276,21 +311,17 @@ try {
     ownerBudget: sharedBudget
   });
   const elevenLabsCredential = process.env.KOSMORA_MEDIA_ELEVENLABS_API_KEY?.trim();
-  const videoProject = process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_PROJECT?.trim();
-  const videoCredential = process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_ACCESS_TOKEN?.trim();
   const localVideoAssembler = await videoAssembler(process.env.KOSMORA_MEDIA_FFMPEG);
   const mediaService = new MediaService({
     ...(localVideoAssembler ? { videoAssembler: localVideoAssembler } : {}),
-    ...(process.env.KOSMORA_MEDIA_GOOGLE_VIDEO_ENABLED === "true" &&
-    videoProject &&
-    validGeminiVideoProject(videoProject) &&
-    videoCredential
-      ? { video: new GeminiVideoMediaAdapter(videoProject, videoCredential) }
-      : {}),
+    // Video generation is retired in the product; historical media remains readable.
     ...(process.env.KOSMORA_MEDIA_ELEVENLABS_ENABLED === "true" && elevenLabsCredential
       ? { creativeAudio: new ElevenLabsMediaAdapter(elevenLabsCredential) }
       : {}),
     imageEditingEnabled: process.env.KOSMORA_MEDIA_EDIT_ENABLED === "true",
+    ...(process.env.KOSMORA_IMAGE_STUDIO_CONCURRENCY === undefined
+      ? {}
+      : { imageStudioConcurrency: Number(process.env.KOSMORA_IMAGE_STUDIO_CONCURRENCY) }),
     ownerBudget: new AccountMediaBudget(
       accountStore,
       process.env.KOSMORA_MEDIA_BASE_URL?.includes("cheapvibecode.ru") ? "cheapvibecode" : "openai"
@@ -325,14 +356,16 @@ try {
       database.sqlite,
       documentLibrary,
       documentAnswerStore,
-      documentAnswerService
+      documentAnswerService,
+      documentsV2?.worker,
+      documentsV2?.generation
     )
   );
   ownerPrivacy.register(new WorkPrivacyAdapter(database.sqlite, managerWorkCoordinator));
   ownerPrivacy.register(
     new ResearchIntegratedPrivacyAdapter(database.sqlite, researchStore, () => researchCoordinator)
   );
-  ownerPrivacy.register(new MediaIntegratedPrivacyAdapter(mediaService));
+  ownerPrivacy.register(new MediaIntegratedPrivacyAdapter(mediaService, imageStudioStore));
   ownerPrivacy.register(
     new CodeIntegratedPrivacyAdapter(database.sqlite, codeAgentService, githubDraftStore)
   );
@@ -345,7 +378,22 @@ try {
   ownerPrivacy.register(new SemanticMemoryPrivacy(database.sqlite, semanticIndex));
   ownerPrivacy.register(canvasPrivacyAdapter(canvasStore));
   ownerPrivacy.register(intelligenceGraphPrivacyAdapter(graphRepository));
-  ownerPrivacy.register(new ProjectAutomationPrivacy(database.sqlite));
+  const taskMailer = configuredTaskMailer(
+    process.env.KOSMORA_SENDMAIL_PATH,
+    process.env.KOSMORA_EMAIL_FROM,
+    config.webOrigin
+  );
+  const taskEffects = new ScheduledTaskEffects({
+    sql: database.sqlite,
+    schedules: scheduledDispatchStore,
+    chats: generalChatStore,
+    github: githubIntegration,
+    stopped: () => emergencyStopStore.getProcessStop() !== null,
+    ...(taskMailer ? { mailer: taskMailer } : {})
+  });
+  ownerPrivacy.register(
+    new ProjectAutomationPrivacy(database.sqlite, (owner) => taskEffects.quiesce(owner))
+  );
   const googleDrive = configuredGoogleDrive(database.sqlite, config.webOrigin);
   const serviceAccounts = configuredServiceAccounts(database.sqlite, config.webOrigin);
   if (serviceAccounts) ownerPrivacy.register(serviceAccountsPrivacy(serviceAccounts));
@@ -387,12 +435,18 @@ try {
       researchCoordinator = coordinator;
     },
     documentLibrary,
+    ...(documentsV2 ? { documentsV2: documentsV2.routes } : {}),
     documentAnswerService,
     projectMembershipStore,
     starsCollaborationStore,
     chatHistorySearchStore,
     presentationStore,
+    presentationManifestStore,
+    presentationReferenceStore,
+    presentationRenderStore,
+    imageStudioStore,
     notificationStore,
+    adaptiveUIStore,
     ownerSkillStore,
     ownerPrivacy,
     ownerBudget: sharedBudget,
@@ -426,6 +480,7 @@ try {
             origin: config.webOrigin,
             store: new RegistrationStore(database.sqlite),
             identity: identityStore,
+            accounts: accountStore,
             ...(process.env.KOSMORA_GOOGLE_CLIENT_ID && process.env.KOSMORA_GOOGLE_CLIENT_SECRET
               ? {
                   google: new GoogleIdentity(
@@ -520,6 +575,7 @@ try {
     await semanticRanker?.close();
   });
   app.addHook("preClose", async () => {
+    await documentsV2?.stop();
     await semanticIndex?.stop();
   });
   if (semanticRanker)
@@ -558,6 +614,7 @@ try {
     app.log.warn({ recoveredChatRuns }, "Recovered interrupted ordinary-chat runs after restart");
   }
   await app.listen({ host: config.apiHost, port: config.apiPort });
+  documentsV2?.start(() => app?.log.error("Documents V2 queue stopped after internal failure"));
   semanticIndex?.start();
   managerWorkCoordinator.start();
   managerBackgroundCoordinator.start();
@@ -565,6 +622,13 @@ try {
   automationScheduler = new AutomationScheduler({
     store: automationStore,
     scheduledStars: { schedules: scheduledDispatchStore, missions: starsMissionStore },
+    organizationInitiatives: new StarsOrgStore(database.sqlite),
+    externalTick: (now) => taskEffects.tick(now),
+    scheduledChats: {
+      schedules: scheduledDispatchStore,
+      chats: generalChatStore,
+      stopped: () => emergencyStopStore.getProcessStop() !== null
+    },
     starsAutomation: {
       missions: starsMissionStore,
       ownerIds: starsMissionStore.listActiveOwnerIds()

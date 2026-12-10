@@ -31,7 +31,9 @@ export class ManagerRuntimeProjectStore extends ProjectStore {
          FROM runs r
          JOIN projects p ON p.id = r.project_id
          WHERE r.status = 'queued' AND p.status = 'ACTIVE'
-         ORDER BY r.created_at ASC
+           AND NOT EXISTS (SELECT 1 FROM runs prior WHERE prior.project_id=r.project_id
+             AND (prior.status='running' OR (prior.status='queued' AND prior.rowid<r.rowid)))
+         ORDER BY r.created_at ASC,r.rowid ASC
          LIMIT ?`
       )
       .all(limit) as unknown as QueuedManagerRun[];
@@ -41,7 +43,9 @@ export class ManagerRuntimeProjectStore extends ProjectStore {
     const result = this.#runtimeSqlite
       .prepare(
         `UPDATE runs SET status = 'running', updated_at = ?
-         WHERE id = ? AND status = 'queued'`
+         WHERE id = ? AND status = 'queued'
+           AND NOT EXISTS (SELECT 1 FROM runs prior WHERE prior.project_id=runs.project_id
+             AND (prior.status='running' OR (prior.status='queued' AND prior.rowid<runs.rowid)))`
       )
       .run(new Date().toISOString(), runId);
     return Number(result.changes) === 1;

@@ -8,6 +8,18 @@ import {
   type WorkDagCreate,
   type WorkDagClone
 } from "@cosmora/contracts";
+function organizationNodeDefinition(node: WorkDag["nodes"][number]) {
+  const { status, blocked_reason, attempts, artifacts, result, organization_wait, ...definition } =
+    node;
+  void organization_wait;
+  void status;
+  void blocked_reason;
+  void attempts;
+  void artifacts;
+  void result;
+  return definition;
+}
+
 export class WorkDagConflict extends Error {}
 export class WorkDagStore {
   constructor(private readonly sqlite: DatabaseSync) {}
@@ -83,6 +95,8 @@ export class WorkDagStore {
     }
     const source = this.get(id, owner);
     if (!source || source.project_id !== sourceProject) throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (source.organization_stage || source.client_request_id.startsWith("org-stage:"))
+      throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
     if (source.version !== input.expected_version) throw new WorkDagConflict("STALE_DAG");
     const { nodes } = createWorkPlanPackage(source);
     return this.create(
@@ -106,9 +120,15 @@ export class WorkDagStore {
       fingerprint: string;
       copiedFrom: NonNullable<WorkDag["copied_from"]>;
       sourceGraph?: string;
-    }
+    },
+    organizationStage?: NonNullable<WorkDag["organization_stage"]>
   ): WorkDag {
     this.writable(owner);
+    if (input.client_request_id.startsWith("org-stage:") !== Boolean(organizationStage))
+      throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
+    const fingerprint = organizationStage
+      ? JSON.stringify([input, organizationStage])
+      : (admission?.fingerprint ?? JSON.stringify(input));
     if (!this.owned(project, owner)) throw new WorkDagConflict("PROJECT_NOT_FOUND");
     const previous = this.sqlite
       .prepare(
@@ -117,8 +137,7 @@ export class WorkDagStore {
       .get(project, owner, input.client_request_id) as
       { state_json: string; request_json: string } | undefined;
     if (previous) {
-      if (previous.request_json !== (admission?.fingerprint ?? JSON.stringify(input)))
-        throw new WorkDagConflict("IDEMPOTENCY_CONFLICT");
+      if (previous.request_json !== fingerprint) throw new WorkDagConflict("IDEMPOTENCY_CONFLICT");
       return JSON.parse(previous.state_json) as WorkDag;
     }
     const count = this.sqlite
@@ -138,11 +157,14 @@ export class WorkDagStore {
       title: input.title,
       mode,
       ...(admission ? { copied_from: admission.copiedFrom } : {}),
+      ...(organizationStage ? { organization_stage: organizationStage } : {}),
       nodes: input.nodes.map((n) => ({
         ...n,
-        status: mode === "paused" || n.depends_on.length ? "blocked" : "pending",
-        blocked_reason:
-          mode === "paused"
+        status:
+          organizationStage || mode === "paused" || n.depends_on.length ? "blocked" : "pending",
+        blocked_reason: organizationStage
+          ? "ORGANIZATION_RUNTIME_NOT_CONNECTED"
+          : mode === "paused"
             ? "PROJECT_PAUSED"
             : n.depends_on.length
               ? "DEPENDENCIES:" + n.depends_on.join(",")
@@ -164,7 +186,7 @@ export class WorkDagStore {
           input.client_request_id,
           1,
           JSON.stringify(graph),
-          admission?.fingerprint ?? JSON.stringify(input)
+          fingerprint
         );
       new WorkSkillStore(this.sqlite).capturePlan(graph.id, project, owner, admission?.sourceGraph);
       this.checkpoint(graph);
@@ -205,9 +227,141 @@ export class WorkDagStore {
         .all() as { state_json: string }[]
     ).map((r) => JSON.parse(r.state_json) as WorkDag);
   }
-  save(graph: WorkDag, message: string): WorkDag {
+  save(
+    graph: WorkDag,
+    message: string,
+    admitOrganizationDispatch = false,
+    changeOrganizationWait = false,
+    changeOrganizationCoordination = false,
+    admitOrganizationReassignment = false,
+    changeOrganizationParallel = false,
+    admitOrganizationQuality = false
+  ): WorkDag {
     this.writable(graph.owner_id);
     const next = structuredClone(graph);
+    const stored = this.get(next.id, next.owner_id);
+    if (
+      stored?.organization_stage ||
+      stored?.client_request_id.startsWith("org-stage:") ||
+      next.organization_stage ||
+      next.client_request_id.startsWith("org-stage:")
+    ) {
+      if (
+        !stored?.organization_stage ||
+        stored.client_request_id !== next.client_request_id ||
+        JSON.stringify(stored.organization_stage) !== JSON.stringify(next.organization_stage) ||
+        stored.project_id !== next.project_id ||
+        next.execution ||
+        (!changeOrganizationParallel &&
+          JSON.stringify(stored.organization_parallel) !==
+            JSON.stringify(next.organization_parallel)) ||
+        (stored.organization_parallel &&
+          (!next.organization_parallel ||
+            JSON.stringify({ ...stored.organization_parallel, status: null, reason: null }) !==
+              JSON.stringify({ ...next.organization_parallel, status: null, reason: null }))) ||
+        (!changeOrganizationCoordination &&
+          JSON.stringify(stored.organization_coordination) !==
+            JSON.stringify(next.organization_coordination)) ||
+        (stored.organization_coordination?.work_ids &&
+          JSON.stringify(stored.organization_coordination.work_ids) !==
+            JSON.stringify(next.organization_coordination?.work_ids)) ||
+        JSON.stringify(stored.nodes.map(organizationNodeDefinition)) !==
+          JSON.stringify(next.nodes.map(organizationNodeDefinition)) ||
+        next.nodes.some((node, index) => {
+          const prior = stored.nodes[index]!;
+          if (
+            !changeOrganizationWait &&
+            JSON.stringify(prior.organization_wait) !== JSON.stringify(node.organization_wait)
+          )
+            return true;
+          if (
+            prior.organization_wait?.status === "dispatched" &&
+            JSON.stringify(prior.organization_wait) !== JSON.stringify(node.organization_wait)
+          )
+            return true;
+          if (JSON.stringify(prior.attempts) === JSON.stringify(node.attempts)) return false;
+          if (
+            admitOrganizationReassignment &&
+            prior.attempts.length === 1 &&
+            node.attempts.length === 2 &&
+            JSON.stringify(prior.attempts[0]) === JSON.stringify(node.attempts[0]) &&
+            node.attempts[1]?.number === 2 &&
+            node.attempts[1].organization_reassignment?.previous_work_id ===
+              prior.attempts[0]?.work_id &&
+            !node.attempts[1].source_artifact_ids.length &&
+            !node.depends_on.length &&
+            !node.organization_wait &&
+            prior.status === "failed" &&
+            node.status === "running"
+          )
+            return false;
+          return (
+            !admitOrganizationDispatch ||
+            prior.attempts.length !== 0 ||
+            node.attempts.length !== 1 ||
+            node.attempts[0]?.number !== 1 ||
+            ((node.attempts[0]?.organization_quality ||
+              node.attempts[0]?.organization_quality_revision) &&
+              !admitOrganizationQuality) ||
+            (node.attempts[0]?.organization_quality &&
+              node.attempts[0]?.organization_quality_revision) ||
+            (node.depends_on.length !== 0 &&
+              !(
+                admitOrganizationQuality &&
+                node.depends_on.length === 1 &&
+                (node.attempts[0]?.organization_quality?.source_node_id === node.depends_on[0] ||
+                  node.attempts[0]?.organization_quality_revision?.review_node_id ===
+                    node.depends_on[0]) &&
+                !node.organization_wait &&
+                !stored.organization_parallel
+              ) &&
+              !(
+                changeOrganizationParallel &&
+                stored.organization_parallel?.status === "running" &&
+                stored.organization_parallel.node_ids.includes(node.id) &&
+                node.depends_on.every((id) => stored.organization_parallel!.node_ids.includes(id))
+              ) &&
+              (!changeOrganizationWait ||
+                prior.organization_wait?.status !== "waiting" ||
+                node.organization_wait?.status !== "dispatched" ||
+                !node.organization_wait.reply_sequence ||
+                node.depends_on.length !== 1 ||
+                node.depends_on[0] !== node.organization_wait.source_node_id))
+          );
+        })
+      )
+        throw new WorkDagConflict("ORGANIZATION_STAGE_LOCKED");
+      if (
+        next.organization_parallel?.status === "running" &&
+        (next.mode !== "active" || next.archived_at)
+      ) {
+        next.organization_parallel.status = "paused";
+        next.organization_parallel.reason = "PLAN_INACTIVE";
+      }
+      if (
+        next.organization_coordination?.status === "armed" &&
+        (next.mode !== "active" || next.archived_at)
+      ) {
+        next.organization_coordination.status = next.mode === "cancelled" ? "cancelled" : "paused";
+        next.organization_coordination.reason = "PLAN_INACTIVE";
+      }
+      for (const node of next.nodes) {
+        if (node.attempts.length) continue;
+        if (
+          node.organization_wait?.status === "waiting" &&
+          (next.mode !== "active" || next.archived_at)
+        ) {
+          node.organization_wait.status = next.mode === "cancelled" ? "cancelled" : "paused";
+          node.organization_wait.reason = "PLAN_INACTIVE";
+        }
+        node.status = next.mode === "cancelled" ? "cancelled" : "blocked";
+        node.blocked_reason = next.organization_parallel?.node_ids.includes(node.id)
+          ? "ORGANIZATION_PARALLEL_" + next.organization_parallel.status.toUpperCase()
+          : node.organization_wait
+            ? "ORGANIZATION_REPLY_" + node.organization_wait.status.toUpperCase()
+            : "OWNER_DISPATCH_REQUIRED";
+      }
+    }
     next.version++;
     next.updated_at = new Date().toISOString();
     next.events.push({ sequence: next.events.length + 1, message, at: next.updated_at });
@@ -254,6 +408,20 @@ export class WorkDagStore {
       if (g.execution && ["running", "waiting"].includes(g.execution.status)) {
         g.execution.status = "paused";
         g.execution.reason = "OWNER_QUIESCED";
+      }
+      if (g.organization_parallel?.status === "running") {
+        g.organization_parallel.status = "paused";
+        g.organization_parallel.reason = "OWNER_QUIESCED";
+      }
+      if (g.organization_coordination?.status === "armed") {
+        g.organization_coordination.status = "paused";
+        g.organization_coordination.reason = "OWNER_QUIESCED";
+      }
+      for (const n of g.nodes) {
+        if (n.organization_wait?.status === "waiting") {
+          n.organization_wait.status = "paused";
+          n.organization_wait.reason = "OWNER_QUIESCED";
+        }
       }
       for (const n of g.nodes)
         if (n.status === "running" || (n.attempts.length && n.status === "blocked")) {

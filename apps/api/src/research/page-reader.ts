@@ -246,6 +246,38 @@ export const pinnedTransport: Transport = (url, address, limit, signal) =>
     request.end();
   });
 
+/** Attempt-local cache of public robots policy only. Never cache DNS or page text. */
+export class ResearchRobotsCache {
+  private readonly entries = new Map<string, { status: number; body: string; expires: number }>();
+  private hits = 0;
+  get hitCount(): number {
+    return this.hits;
+  }
+  constructor(private readonly now: () => number = () => Date.now()) {}
+  private key(url: URL, address: ResolvedAddress): string {
+    return JSON.stringify([url.origin, address.family, address.address]);
+  }
+  get(url: URL, address: ResolvedAddress): { status: number; body: string } | undefined {
+    const key = this.key(url, address);
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    if (entry.expires <= this.now()) {
+      this.entries.delete(key);
+      return;
+    }
+    this.hits++;
+    return { status: entry.status, body: entry.body };
+  }
+  put(url: URL, address: ResolvedAddress, value: { status: number; body: string }): void {
+    if (![200, 404].includes(value.status) || value.body.length > RESEARCH_LIMITS.maxRobotsBytes)
+      return;
+    const key = this.key(url, address);
+    if (!this.entries.has(key) && this.entries.size >= 32)
+      this.entries.delete(this.entries.keys().next().value!);
+    this.entries.set(key, { status: value.status, body: value.body, expires: this.now() + 30_000 });
+  }
+}
+
 export interface ResearchPageReaderOptions {
   resolver?: Resolver;
   transport?: Transport;
@@ -257,7 +289,7 @@ export class ResearchPageReader {
     this.#resolver = options.resolver ?? systemResolver;
     this.#transport = options.transport ?? pinnedTransport;
   }
-  async read(rawUrl: string, signal: AbortSignal): Promise<string> {
+  async read(rawUrl: string, signal: AbortSignal, cache?: ResearchRobotsCache): Promise<string> {
     const canonical = canonicalResearchUrl(rawUrl);
     if (!canonical) return deny("NETWORK_DENIED");
     const url = new URL(canonical);
@@ -282,12 +314,13 @@ export class ResearchPageReader {
     });
     const robotsUrl = new URL("/robots.txt", url);
     // The same pinned address is used for robots.txt and the page. Never follow redirects.
-    const robots = await this.#transport(
-      robotsUrl,
-      address,
-      RESEARCH_LIMITS.maxRobotsBytes,
-      signal
-    );
+    signal.throwIfAborted();
+    let robots = cache?.get(robotsUrl, address);
+    if (!robots) {
+      robots = await this.#transport(robotsUrl, address, RESEARCH_LIMITS.maxRobotsBytes, signal);
+      signal.throwIfAborted();
+      cache?.put(robotsUrl, address, robots);
+    }
     if (temporaryStatus(robots.status)) deny("SOURCE_TEMPORARY");
     if (robots.status !== 404) {
       if (robots.status !== 200 || !robotsPermits(robots.body, url.pathname + url.search))

@@ -72,7 +72,8 @@ export async function* streamWithServices(
   original: ModelRequest,
   tools: readonly ProjectServiceTool[],
   signal: AbortSignal,
-  onRequest?: (request: ModelRequest) => void
+  onRequest?: (request: ModelRequest) => void,
+  onProgress?: (stage: "source_read_started" | "source_read_settled") => void
 ): AsyncGenerator<ModelGatewayStreamEvent> {
   if (!tools.length) {
     yield* gateway.stream(original, signal);
@@ -159,6 +160,7 @@ export async function* streamWithServices(
         }
         if (!input || typeof input !== "object" || Array.isArray(input))
           throw fail("Invalid service arguments");
+        onProgress?.("source_read_started");
         try {
           result = await known
             .get(call.function.name)!
@@ -170,6 +172,8 @@ export async function* streamWithServices(
           };
           blocked = true;
         }
+        signal.throwIfAborted();
+        onProgress?.("source_read_settled");
       }
       signal.throwIfAborted();
       if (

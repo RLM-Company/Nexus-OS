@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { DesktopLink } from "./adaptive-ui/widgets";
 import { useOrbitArrival } from "./ui/orbit-motion";
 import { OrbitModeSwitch } from "./ui/orbit-mode-switch";
 import { KoscodeNavigation } from "./koscode-navigation";
@@ -17,6 +18,7 @@ import { assessTaskComplexity, chooseGreeting, type TaskComplexity } from "./cha
 import { SidebarResize, useSidebarWidth, useSidebarCollapse } from "./sidebar-resize";
 import { InstallApp } from "./install-app";
 import { ChatResponse } from "./chat-response";
+import chatCodeStyles from "./chat-code.module.css";
 import { VoiceComposer } from "./voice/voice-composer";
 import { CompactVoicePlayback } from "./voice/voice-playback";
 import { VoiceAssistant } from "./voice/voice-assistant";
@@ -69,6 +71,12 @@ import { ProjectContextPanel } from "./project-context-panel";
 import { ProjectContextPreview } from "./project-context-preview";
 import { ManagerWorkPanel } from "./manager-work-panel";
 import { ChatWorkProgress } from "./chat-work-progress";
+import {
+  applyLiveDelta,
+  markLiveTerminal,
+  parseLiveProgress,
+  type LiveProgress
+} from "./chat-live-state";
 import { ChatWorkHandoff } from "./chat-work-handoff";
 import { canStartSupplierWork, SupplierWorkHandoff } from "./supplier-work-handoff";
 import { purgeLegacySupplierHandoffs } from "./supplier-office-draft";
@@ -460,8 +468,11 @@ const composerDraftStorageKey = (projectId: string | null, chatId: string | null
   `${COMPOSER_DRAFT_STORAGE_PREFIX}${projectId ? `project:${projectId}` : chatId ? `chat:${chatId}` : "new-chat"}`;
 
 const isToolSurface = (value: string | null): value is ToolSurface =>
-  // Hidden legacy audio links retain access to saved work; they are not navigation entries.
-  value === "sound" || value === "music" || TOOL_ITEMS.some((item) => item.id === value);
+  // Hidden legacy media links retain access to saved work; they are not navigation entries.
+  value === "sound" ||
+  value === "music" ||
+  value === "video" ||
+  TOOL_ITEMS.some((item) => item.id === value);
 /** Legacy `?surface=studio` links: the overview page was removed, so they open
  * the first real Studio tool. Keeps shared links working without the catalog. */
 const resolveToolSurface = (value: string | null): ToolSurface | null => {
@@ -608,6 +619,7 @@ export default function Home() {
   const [runtime, setRuntime] = useState<ModelRuntimeStatus | null>(null);
   const [, setLastCompletedRoute] = useState<CompletedRoute | null>(null);
   const [runPhase, setRunPhase] = useState<RunPhase>("idle");
+  const [liveProgress, setLiveProgress] = useState<LiveProgress | null>(null);
   const [projectView, setProjectView] = useState<ProjectView>("chat");
   /** Новый чат, который ещё не создан, но должен родиться в папке проекта. */
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
@@ -619,6 +631,16 @@ export default function Home() {
   }, []);
   const sidebarWidth = useSidebarWidth();
   const sidebarCollapse = useSidebarCollapse();
+  useEffect(() => {
+    const reopen = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        sidebarCollapse.toggle();
+      }
+    };
+    window.addEventListener("keydown", reopen);
+    return () => window.removeEventListener("keydown", reopen);
+  }, [sidebarCollapse.toggle]);
   const [surface, setSurface] = useState<WorkspaceSurface>("manager");
   const [chatMode, setChatMode] = useState<ChatMode>("kosmora");
   const [codeSpace, setCodeSpace] = useState(false);
@@ -693,6 +715,16 @@ export default function Home() {
     pins.projects
   );
   const localChatMessages = activeLocalChat?.messages ?? EMPTY_LOCAL_CHAT_MESSAGES;
+  const queueMessages = activeProject ? messages : localChatMessages;
+  const queuedChatMessages = queueMessages.filter(
+    (message) =>
+      message.role === "user" &&
+      message.run_id &&
+      message.run_id !== activeRunId &&
+      !queueMessages.some(
+        (candidate) => candidate.run_id === message.run_id && candidate.role === "assistant"
+      )
+  );
   const projectProposal = activeLocalChat?.projectProposal ?? null;
   const composerDraftKey = pendingProjectId
     ? `${COMPOSER_DRAFT_STORAGE_PREFIX}project-new-chat:${pendingProjectId}`
@@ -1402,6 +1434,22 @@ export default function Home() {
     return () => window.clearInterval(timer);
   }, [activeLocalChatId, activeProject, loadGeneralChatView, runPhase]);
 
+  useEffect(() => {
+    if (activeProject || !activeLocalChatId || sending || loading || !initialRouteReady) return;
+    let pending = false;
+    const chat = activeLocalChatId;
+    const timer = window.setInterval(() => {
+      if (pending || submitPendingRef.current || document.visibilityState !== "visible") return;
+      pending = true;
+      void loadGeneralChatView(chat)
+        .catch(() => undefined)
+        .finally(() => {
+          pending = false;
+        });
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [activeProject, activeLocalChatId, sending, loading, initialRouteReady, loadGeneralChatView]);
+
   const openProject = useCallback(
     async (
       projectId: string,
@@ -1609,6 +1657,7 @@ export default function Home() {
         const event = JSON.parse(String(raw.data)) as {
           data: { message_id: string; run_id: string };
         };
+        if (event.data.run_id !== accepted.run_id) return;
         assistantId = event.data.message_id;
         setMessages((current) => {
           if (current.some((message) => message.id === assistantId)) return current;
@@ -1635,14 +1684,7 @@ export default function Home() {
         assistantId = event.data.message_id;
         setRunPhase("streaming");
         setMessages((current) =>
-          current.map((message) =>
-            message.id === event.data.message_id
-              ? {
-                  ...message,
-                  content: content.length >= message.content.length ? content : message.content
-                }
-              : message
-          )
+          applyLiveDelta(current, accepted.run_id, event.data.message_id, content)
         );
       });
 
@@ -1682,6 +1724,7 @@ export default function Home() {
         setSending(false);
         setActiveRunId(null);
         setRunPhase("failed");
+        setMessages((current) => markLiveTerminal(current, accepted.run_id, "failed"));
         setError("Запуск завершился с ошибкой. Внутренние детали скрыты.");
         void refreshProject(accepted.project.id).catch(() => undefined);
       });
@@ -1695,6 +1738,7 @@ export default function Home() {
         setSending(false);
         setActiveRunId(null);
         setRunPhase("cancelled");
+        setMessages((current) => markLiveTerminal(current, accepted.run_id, "cancelled"));
         void refreshProject(accepted.project.id).catch(() => undefined);
       });
 
@@ -1741,6 +1785,14 @@ export default function Home() {
         source.close();
         if (streamRef.current === source) streamRef.current = null;
       };
+      source.addEventListener("run.progress", (raw) => {
+        if (!isCurrent()) return;
+        const next = parseLiveProgress(String(raw.data), accepted.run_id);
+        if (next)
+          setLiveProgress((current) =>
+            current?.runId === next.runId && current.sequence >= next.sequence ? current : next
+          );
+      });
       const updateMessages = (
         updater: (messages: LocalChatMessage[]) => LocalChatMessage[]
       ): void => {
@@ -1761,6 +1813,7 @@ export default function Home() {
         const event = JSON.parse(String(raw.data)) as {
           data: { message_id: string; run_id: string };
         };
+        if (event.data.run_id !== accepted.run_id) return;
         assistantId = event.data.message_id;
         updateMessages((current) =>
           current.some((message) => message.id === event.data.message_id)
@@ -1782,14 +1835,7 @@ export default function Home() {
         assistantId = event.data.message_id;
         setRunPhase("streaming");
         updateMessages((current) =>
-          current.map((message) =>
-            message.id === event.data.message_id
-              ? {
-                  ...message,
-                  content: content.length >= message.content.length ? content : message.content
-                }
-              : message
-          )
+          applyLiveDelta(current, accepted.run_id, event.data.message_id, content)
         );
       });
       source.addEventListener("run.completed", (raw) => {
@@ -1827,6 +1873,7 @@ export default function Home() {
         setSending(false);
         setActiveRunId(null);
         setRunPhase("failed");
+        updateMessages((current) => markLiveTerminal(current, accepted.run_id, "failed"));
         const code = failure.data.error_code;
         if (code === "USAGE_LIMIT_EXCEEDED") {
           // The quota is a cumulative owner setting without a reset period.
@@ -1868,6 +1915,7 @@ export default function Home() {
         setSending(false);
         setActiveRunId(null);
         setRunPhase("cancelled");
+        updateMessages((current) => markLiveTerminal(current, accepted.run_id, "cancelled"));
         void refreshGeneralChat(chatIdForRun).catch(() => undefined);
       });
       source.onerror = () => {
@@ -2063,10 +2111,15 @@ export default function Home() {
     event?.preventDefault();
     const recoverableDraft = searchMessage ?? voiceContent ?? latestDraftRef.current.text;
     const content = recoverableDraft.trim();
+    const queueing =
+      sending &&
+      Boolean(activeLocalChatId || activeProject) &&
+      searchMessage === undefined &&
+      voiceContent === undefined;
     if (
       !content ||
       (searchMessage !== undefined && (activeProject || !activeLocalChatId)) ||
-      sending ||
+      (sending && !queueing) ||
       loading ||
       !initialRouteReady ||
       draftStorageReadyKey !== attachmentScope ||
@@ -2173,10 +2226,12 @@ export default function Home() {
       if (!activeProject) {
         const assessment = assessTaskComplexity(content);
         const epoch = viewEpochRef.current;
-        setSending(true);
-        setRunPhase("queued");
+        if (!queueing) {
+          setSending(true);
+          setRunPhase("queued");
+          setLastCompletedRoute(null);
+        }
         setError(null);
-        setLastCompletedRoute(null);
         try {
           const path = activeLocalChatId
             ? `/api/v1/chats/${encodeURIComponent(activeLocalChatId)}/messages`
@@ -2188,7 +2243,8 @@ export default function Home() {
             attachments: searchMessage === undefined ? submitted.files : [],
             ...(!activeLocalChatId && pendingProjectId ? { project_id: pendingProjectId } : {}),
             ...(actions.web_search ? { web_search: true } : {}),
-            ...(actions.text_action ? { text_action: actions.text_action } : {})
+            ...(actions.text_action ? { text_action: actions.text_action } : {}),
+            ...(queueing ? { enqueue: true } : {})
           };
           const accepted = await postChatMessage<GeneralChatAcceptedResponse>(path, body);
           const clearedDraft = searchMessage === undefined && acknowledgeDraft();
@@ -2234,7 +2290,9 @@ export default function Home() {
           });
           setActiveLocalChatId(accepted.chat.id);
           replaceConsoleRoute(null, "chat", accepted.chat.id);
-          followGeneralChatStream(accepted);
+          if (queueing) {
+            void refreshGeneralChat(accepted.chat.id).catch(() => undefined);
+          } else followGeneralChatStream(accepted);
           void loadGeneralChats().catch(() => {
             if (epoch === viewEpochRef.current) {
               setError("Сообщение принято. Не удалось обновить список чатов.");
@@ -2243,8 +2301,10 @@ export default function Home() {
         } catch (cause) {
           if (epoch !== viewEpochRef.current) return;
           if (searchMessage === undefined) restoreRejectedDraft();
-          setSending(false);
-          setRunPhase("failed");
+          if (!queueing) {
+            setSending(false);
+            setRunPhase("failed");
+          }
           setError(
             `${cause instanceof Error ? cause.message : "Не удалось подтвердить отправку"} ` +
               "Если соединение прервалось и результат запроса неизвестен, повторите отправку здесь с тем же текстом и вложениями."
@@ -2255,15 +2315,17 @@ export default function Home() {
 
       const epoch = viewEpochRef.current;
 
-      setSending(true);
-      selectProjectView("chat");
-      setRunPhase("queued");
+      if (!queueing) {
+        setSending(true);
+        selectProjectView("chat");
+        setRunPhase("queued");
+        setLastCompletedRoute(null);
+      }
       setError(null);
-      setLastCompletedRoute(null);
       try {
         const accepted = await postChatMessage<AcceptedResponse>(
           `/api/v1/projects/${encodeURIComponent(activeProject.id)}/messages`,
-          { content, attachments: submitted.files }
+          { content, attachments: submitted.files, ...(queueing ? { enqueue: true } : {}) }
         );
 
         const clearedDraft = acknowledgeDraft();
@@ -2296,7 +2358,8 @@ export default function Home() {
           .catch(() => {
             if (epoch === viewEpochRef.current) setAutonomyProfile(null);
           });
-        followStream(accepted);
+        if (queueing) void refreshProject(accepted.project.id).catch(() => undefined);
+        else followStream(accepted);
         void loadProjects().catch(() => {
           if (epoch === viewEpochRef.current)
             setError("Запуск принят. Не удалось обновить список проектов.");
@@ -2304,8 +2367,10 @@ export default function Home() {
       } catch (cause) {
         if (epoch !== viewEpochRef.current) return;
         restoreRejectedDraft();
-        setSending(false);
-        setRunPhase("failed");
+        if (!queueing) {
+          setSending(false);
+          setRunPhase("failed");
+        }
         setError(
           `${cause instanceof Error ? cause.message : "Не удалось подтвердить отправку"} ` +
             "Если соединение прервалось и результат запроса неизвестен, повторите отправку здесь с тем же текстом и вложениями."
@@ -2950,6 +3015,7 @@ export default function Home() {
                 </button>
               </div>
             </nav>
+            <DesktopLink />
           </>
         )}
 
@@ -3460,51 +3526,54 @@ export default function Home() {
                     area.scrollHeight - area.scrollTop - area.clientHeight < 64;
                 }}
               >
-                {messages.map((message) => (
-                  <article
-                    key={message.id}
-                    id={`chat-message-${message.id}`}
-                    tabIndex={-1}
-                    className={`message ${message.role}`}
-                  >
-                    {message.role === "user" && (
-                      <span className="message-avatar">
-                        <WorkspaceIcon name="owner" />
-                      </span>
-                    )}
-                    <div>
-                      {message.role !== "assistant" && (
-                        <header>
-                          <strong>Вы</strong>
-                          <time>
-                            {new Date(message.created_at).toLocaleTimeString("ru", {
-                              hour: "2-digit",
-                              minute: "2-digit"
-                            })}
-                          </time>
-                        </header>
+                {messages
+                  .filter(
+                    (message) => !queuedChatMessages.some((queued) => queued.id === message.id)
+                  )
+                  .map((message) => (
+                    <article
+                      key={message.id}
+                      id={`chat-message-${message.id}`}
+                      tabIndex={-1}
+                      className={`message ${message.role}`}
+                    >
+                      {message.role === "user" && (
+                        <span className="message-avatar">
+                          <WorkspaceIcon name="owner" />
+                        </span>
                       )}
-                      <ChatResponse
-                        content={displayedContent(message)}
-                        assistant={message.role === "assistant"}
-                        complete={message.status === "completed" && message.role !== "system_event"}
-                        streaming={message.status === "streaming"}
-                        actions={
-                          message.role === "assistant" && message.status === "completed" ? (
-                            <CompactVoicePlayback text={message.content} />
-                          ) : null
-                        }
-                        onFollowUp={(prompt) => {
-                          setDraft((current) =>
-                            current.trim() ? `${current}\n\n${prompt}` : prompt
-                          );
-                          composerRef.current?.focus();
-                        }}
-                      />
-                      <ChatMessageAttachments files={message.attachments ?? []} />
-                    </div>
-                  </article>
-                ))}
+                      <div>
+                        {message.role !== "assistant" && (
+                          <header>
+                            <strong>Вы</strong>
+                          </header>
+                        )}
+                        <ChatResponse
+                          messageId={message.id}
+                          createdAt={message.created_at}
+                          content={displayedContent(message)}
+                          assistant={message.role === "assistant"}
+                          complete={
+                            message.status === "completed" && message.role !== "system_event"
+                          }
+                          streaming={message.status === "streaming"}
+                          responseStatus={message.status}
+                          actions={
+                            message.role === "assistant" && message.status === "completed" ? (
+                              <CompactVoicePlayback text={message.content} />
+                            ) : null
+                          }
+                          onFollowUp={(prompt) => {
+                            setDraft((current) =>
+                              current.trim() ? `${current}\n\n${prompt}` : prompt
+                            );
+                            composerRef.current?.focus();
+                          }}
+                        />
+                        <ChatMessageAttachments files={message.attachments ?? []} />
+                      </div>
+                    </article>
+                  ))}
                 <div ref={messagesEndRef} />
               </div>
               {canvasOpen && (
@@ -3551,6 +3620,9 @@ export default function Home() {
               <div>
                 <strong>Kosmora</strong>
                 <small>Переписка</small>
+                {liveProgress && liveProgress.runId === activeRunId && (
+                  <small>Последнее действие: {liveProgress.label}</small>
+                )}
               </div>
               <span className={`live-badge ${runPhase}`} role="status" aria-live="polite">
                 <i /> {CHAT_RUN_PHASE_LABEL[runPhase]}
@@ -3565,177 +3637,200 @@ export default function Home() {
                   area.scrollHeight - area.scrollTop - area.clientHeight < 64;
               }}
             >
-              {localChatMessages.map((message) => (
-                <article
-                  key={message.id}
-                  id={`chat-message-${message.id}`}
-                  tabIndex={-1}
-                  className={`message ${message.role}`}
-                >
-                  {message.role === "user" && (
-                    <span className="message-avatar">
-                      <WorkspaceIcon name="owner" />
-                    </span>
-                  )}
-                  <div>
+              {localChatMessages
+                .filter((message) => !queuedChatMessages.includes(message))
+                .map((message) => (
+                  <article
+                    key={message.id}
+                    id={`chat-message-${message.id}`}
+                    tabIndex={-1}
+                    className={`message ${message.role}`}
+                  >
                     {message.role === "user" && (
-                      <header>
-                        <strong>Вы</strong>
-                        <time>
-                          {new Date(message.created_at).toLocaleTimeString("ru", {
-                            hour: "2-digit",
-                            minute: "2-digit"
-                          })}
-                        </time>
-                      </header>
+                      <span className="message-avatar">
+                        <WorkspaceIcon name="owner" />
+                      </span>
                     )}
-                    {message.role === "assistant" &&
-                      message.run_id &&
-                      localChatMessages.some(
-                        (source) =>
-                          source.run_id === message.run_id &&
-                          source.role === "user" &&
-                          source.text_action?.kind === "rewrite"
-                      ) &&
-                      message.status === "completed" && <strong>Новая версия</strong>}
-                    <ChatResponse
-                      content={displayedGeneralContent(message)}
-                      assistant={message.role === "assistant"}
-                      complete={message.status === "completed"}
-                      streaming={message.status === "streaming"}
-                      actions={
-                        <>
-                          {message.role === "assistant" && message.status === "completed" && (
-                            <CompactVoicePlayback text={message.content} />
-                          )}
-                          {activeLocalChatId &&
-                            message.role === "assistant" &&
-                            message.status === "completed" && (
-                              <ChatToCanvas
-                                key={message.id}
-                                chatId={activeLocalChatId}
-                                message={message}
-                                projects={projects}
-                              />
-                            )}
-                          {activeLocalChatId &&
-                            message.status !== "streaming" &&
-                            message.status !== "pending" && (
-                              <ChatBranchButton
-                                assistant={message.role === "assistant"}
-                                disabled={sending || loading || executionGate !== "clear"}
-                                onClick={() =>
-                                  setBranchSelection({ chatId: activeLocalChatId, message })
-                                }
-                              />
-                            )}
-                          {chatMode === "kosmora" &&
-                            activeLocalChatId &&
-                            message.role === "assistant" &&
-                            message.status === "completed" && (
-                              <ChatForkButton
-                                key={activeLocalChatId + ":" + message.id}
-                                chatId={activeLocalChatId}
-                                messageId={message.id}
-                                confidential={activeLocalChat?.confidential ?? true}
-                                disabled={loading || executionGate !== "clear"}
-                                onOpen={(id) => void openChatBranch(id)}
-                                onError={setError}
-                              />
-                            )}
-                        </>
-                      }
-                      onFollowUp={(prompt) => {
-                        setDraft((current) =>
-                          current.trim() ? `${current}\n\n${prompt}` : prompt
-                        );
-                        composerRef.current?.focus();
-                      }}
-                    />
-                    {message.role === "user" &&
-                      message.text_action?.kind === "rewrite" &&
-                      message.text_action.selection && (
-                        <details>
-                          <summary>Исходный фрагмент</summary>
-                          <blockquote style={{ whiteSpace: "pre-wrap" }}>
-                            {message.text_action.selection}
-                          </blockquote>
-                        </details>
+                    <div>
+                      {message.role === "user" && (
+                        <header>
+                          <strong>Вы</strong>
+                        </header>
                       )}
-                    {chatMode === "kosmora" &&
-                      message.status === "completed" &&
-                      message.content.trim() && (
-                        <button
-                          type="button"
-                          className="kosmora-actions-trigger"
-                          disabled={sending || loading || executionGate !== "clear"}
-                          onClick={() => void submit(undefined, undefined, message.content)}
-                        >
-                          Искать в интернете
-                        </button>
-                      )}
-                    <ChatMessageAttachments files={message.attachments ?? []} />
-                    {chatMode === "work" &&
-                      activeLocalChatId &&
-                      !activeLocalChat?.confidential &&
-                      message.role === "user" &&
-                      message.status === "completed" && (
-                        <ChatWorkHandoff
-                          key={`${draftOwnerScope}:${message.id}`}
-                          chatId={activeLocalChatId}
-                          messageId={message.id}
-                          disabled={loading || executionGate !== "clear"}
-                        />
-                      )}
-                    {chatMode === "kosmora" &&
-                      activeLocalChatId &&
-                      message.role === "user" &&
-                      message.status === "completed" &&
-                      activeLocalChat &&
-                      !activeLocalChat.confidential && (
-                        <>
+                      {message.role === "assistant" &&
+                        message.run_id &&
+                        localChatMessages.some(
+                          (source) =>
+                            source.run_id === message.run_id &&
+                            source.role === "user" &&
+                            source.text_action?.kind === "rewrite"
+                        ) &&
+                        message.status === "completed" && <strong>Новая версия</strong>}
+                      <ChatResponse
+                        messageId={message.id}
+                        createdAt={message.created_at}
+                        scheduleChatId={activeLocalChatId ?? undefined}
+                        content={displayedGeneralContent(message)}
+                        assistant={message.role === "assistant"}
+                        complete={message.status === "completed"}
+                        streaming={message.status === "streaming"}
+                        responseStatus={message.status}
+                        actions={
+                          <>
+                            {(chatMode === "kosmora" ||
+                              (chatMode === "work" && !activeLocalChat?.confidential)) &&
+                              activeLocalChatId &&
+                              message.role === "user" &&
+                              message.status === "completed" && (
+                                <details className="user-message-menu">
+                                  <summary
+                                    aria-label="Дополнительные действия с сообщением"
+                                    title="Дополнительные действия"
+                                  >
+                                    <WorkspaceIcon name="more" />
+                                  </summary>
+                                  <div className="user-message-menu-panel">
+                                    {chatMode === "kosmora" ? (
+                                      <button
+                                        type="button"
+                                        disabled={sending || loading || executionGate !== "clear"}
+                                        onClick={() =>
+                                          void submit(undefined, undefined, message.content)
+                                        }
+                                      >
+                                        <WorkspaceIcon name="search" /> Искать в интернете
+                                      </button>
+                                    ) : (
+                                      <ChatWorkHandoff
+                                        key={`${draftOwnerScope}:${message.id}`}
+                                        chatId={activeLocalChatId}
+                                        messageId={message.id}
+                                        disabled={loading || executionGate !== "clear"}
+                                      />
+                                    )}
+                                  </div>
+                                </details>
+                              )}
+                            {message.role === "assistant" && message.status === "completed" && (
+                              <CompactVoicePlayback text={message.content} />
+                            )}
+                            {activeLocalChatId &&
+                              message.role === "assistant" &&
+                              message.status === "completed" && (
+                                <ChatToCanvas
+                                  key={message.id}
+                                  chatId={activeLocalChatId}
+                                  message={message}
+                                  projects={projects}
+                                />
+                              )}
+                            {activeLocalChatId &&
+                              message.status !== "streaming" &&
+                              message.status !== "pending" && (
+                                <ChatBranchButton
+                                  assistant={message.role === "assistant"}
+                                  disabled={sending || loading || executionGate !== "clear"}
+                                  onClick={() =>
+                                    setBranchSelection({ chatId: activeLocalChatId, message })
+                                  }
+                                />
+                              )}
+                            {chatMode === "kosmora" &&
+                              activeLocalChatId &&
+                              message.role === "assistant" &&
+                              message.status === "completed" && (
+                                <ChatForkButton
+                                  key={activeLocalChatId + ":" + message.id}
+                                  chatId={activeLocalChatId}
+                                  messageId={message.id}
+                                  confidential={activeLocalChat?.confidential ?? true}
+                                  disabled={loading || executionGate !== "clear"}
+                                  onOpen={(id) => void openChatBranch(id)}
+                                  onError={setError}
+                                />
+                              )}
+                          </>
+                        }
+                        onFollowUp={(prompt) => {
+                          setDraft((current) =>
+                            current.trim() ? `${current}\n\n${prompt}` : prompt
+                          );
+                          composerRef.current?.focus();
+                        }}
+                      />
+                      {message.role === "user" &&
+                        message.text_action?.kind === "rewrite" &&
+                        message.text_action.selection && (
+                          <details>
+                            <summary>Исходный фрагмент</summary>
+                            <blockquote style={{ whiteSpace: "pre-wrap" }}>
+                              {message.text_action.selection}
+                            </blockquote>
+                          </details>
+                        )}
+                      {chatMode === "kosmora" &&
+                        message.role === "assistant" &&
+                        message.status === "completed" &&
+                        message.content.trim() && (
                           <button
                             type="button"
                             className="kosmora-actions-trigger"
-                            disabled={loading || executionGate !== "clear"}
-                            onClick={() =>
-                              setSupplierSelection({
-                                chatId: activeLocalChatId,
-                                messageId: message.id
-                              })
-                            }
+                            disabled={sending || loading || executionGate !== "clear"}
+                            onClick={() => void submit(undefined, undefined, message.content)}
                           >
-                            {canStartSupplierWork(message)
-                              ? "Сравнить поставщиков в Koswork"
-                              : "Сравнить документы поставщиков в Koswork"}
+                            Искать в интернете
                           </button>
-                          {supplierSelection?.chatId === activeLocalChatId &&
-                            supplierSelection.messageId === message.id && (
-                              <SupplierWorkHandoff
-                                key={`${draftOwnerScope}:${message.id}`}
-                                chatId={activeLocalChatId}
-                                message={message}
-                                ownerScope={draftOwnerScope ?? null}
-                                navigationStamp={() =>
-                                  `${viewEpochRef.current}:${latestDraftRef.current.revision}`
-                                }
-                                projects={projects.filter(
-                                  (project) =>
-                                    project.status === "ACTIVE" || project.status === "DRAFT"
-                                )}
-                                restrictedProjectId={
-                                  localChats.find((chat) => chat.id === activeLocalChatId)
-                                    ?.project_id ?? null
-                                }
-                                disabled={loading || executionGate !== "clear"}
-                                onClose={() => setSupplierSelection(null)}
-                              />
-                            )}
-                        </>
-                      )}
-                  </div>
-                </article>
-              ))}
+                        )}
+                      <ChatMessageAttachments files={message.attachments ?? []} />
+                      {chatMode === "kosmora" &&
+                        activeLocalChatId &&
+                        message.role === "user" &&
+                        message.status === "completed" &&
+                        activeLocalChat &&
+                        !activeLocalChat.confidential && (
+                          <>
+                            <button
+                              type="button"
+                              className="kosmora-actions-trigger"
+                              disabled={loading || executionGate !== "clear"}
+                              onClick={() =>
+                                setSupplierSelection({
+                                  chatId: activeLocalChatId,
+                                  messageId: message.id
+                                })
+                              }
+                            >
+                              {canStartSupplierWork(message)
+                                ? "Сравнить поставщиков в Koswork"
+                                : "Сравнить документы поставщиков в Koswork"}
+                            </button>
+                            {supplierSelection?.chatId === activeLocalChatId &&
+                              supplierSelection.messageId === message.id && (
+                                <SupplierWorkHandoff
+                                  key={`${draftOwnerScope}:${message.id}`}
+                                  chatId={activeLocalChatId}
+                                  message={message}
+                                  ownerScope={draftOwnerScope ?? null}
+                                  navigationStamp={() =>
+                                    `${viewEpochRef.current}:${latestDraftRef.current.revision}`
+                                  }
+                                  projects={projects.filter(
+                                    (project) =>
+                                      project.status === "ACTIVE" || project.status === "DRAFT"
+                                  )}
+                                  restrictedProjectId={
+                                    localChats.find((chat) => chat.id === activeLocalChatId)
+                                      ?.project_id ?? null
+                                  }
+                                  disabled={loading || executionGate !== "clear"}
+                                  onClose={() => setSupplierSelection(null)}
+                                />
+                              )}
+                          </>
+                        )}
+                    </div>
+                  </article>
+                ))}
               {projectProposal && (
                 <aside className="project-proposal" aria-label="Предложение создать проект">
                   <span className="proposal-icon">
@@ -3840,6 +3935,45 @@ export default function Home() {
           />
         )}
 
+        {queuedChatMessages.length > 0 && (
+          <section aria-label="Очередь сообщений" className={chatCodeStyles.queuedMessages}>
+            <small>В очереди · {queuedChatMessages.length}</small>
+            {queuedChatMessages.map((message) => (
+              <div key={message.id}>
+                <span>{message.content.slice(0, 200)}</span>
+                <button
+                  type="button"
+                  className="message-action"
+                  aria-label="Отменить сообщение в очереди"
+                  onClick={() => {
+                    const epoch = viewEpochRef.current;
+                    const chatId = activeLocalChatId;
+                    const projectId = activeProject?.id;
+                    if ((!chatId && !projectId) || !message.run_id) return;
+                    const path = projectId ? "/api/v1/runs/" : "/api/v1/chat-runs/";
+                    void api<CancelledRun>(path + encodeURIComponent(message.run_id) + "/cancel", {
+                      method: "POST"
+                    })
+                      .then(() => {
+                        if (epoch === viewEpochRef.current)
+                          return projectId
+                            ? refreshProject(projectId)
+                            : refreshGeneralChat(chatId!);
+                      })
+                      .catch((cause) => {
+                        if (epoch === viewEpochRef.current)
+                          setError(
+                            cause instanceof Error ? cause.message : "Не удалось отменить сообщение"
+                          );
+                      });
+                  }}
+                >
+                  <WorkspaceIcon name="close" />
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
         <form
           autoComplete="off"
           className={
@@ -3902,7 +4036,10 @@ export default function Home() {
               }
             }}
             disabled={
-              sending || loading || !initialRouteReady || draftStorageReadyKey !== attachmentScope
+              (sending && !activeLocalChatId && !activeProject) ||
+              loading ||
+              !initialRouteReady ||
+              draftStorageReadyKey !== attachmentScope
             }
             placeholder={
               codeSpace
@@ -3926,6 +4063,13 @@ export default function Home() {
                     draftStorageReadyKey !== attachmentScope
                   }
                   onOpenTool={selectSurface}
+                  onDeepSearch={() => {
+                    updateDraftActions(composerDraftKey, {
+                      ...composerActions,
+                      web_search: true
+                    });
+                    document.querySelector<HTMLTextAreaElement>(".composer-input")?.focus();
+                  }}
                   onAdd={(files) => void chatAttachments.add(files)}
                   onRemove={(index) =>
                     chatAttachments.replace(
@@ -3957,6 +4101,22 @@ export default function Home() {
                 <LoadingDots label="Kosmora выполняет запуск" />
               ) : (
                 <span />
+              )}
+              {sending && (activeLocalChatId || activeProject) && draft.trim() && (
+                <button
+                  type="submit"
+                  className={chatCodeStyles.queuedSend}
+                  disabled={
+                    loading ||
+                    !initialRouteReady ||
+                    executionGate !== "clear" ||
+                    chatAttachments.reading
+                  }
+                  aria-label="Отправить в очередь"
+                  title="Отправить в очередь"
+                >
+                  <SendIcon />
+                </button>
               )}
               {sending ? (
                 <button

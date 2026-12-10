@@ -7,6 +7,9 @@ import { mediaAssetUrl, type MediaJob } from "./media-panel";
 import { parseImageGallery, type GalleryImage } from "./image-gallery-response";
 import { galleryActionsAvailable } from "./gallery-actions";
 import styles from "./image-gallery.module.css";
+import { ImageStudioGalleryProjects } from "./image-studio-gallery-projects";
+import { ImageStudioCritic } from "./image-studio-critic";
+import { ImageStudioHandoff } from "./image-studio-handoff";
 
 const dateLabel = (value: string) =>
   new Date(value).toLocaleString("ru-RU", {
@@ -151,6 +154,8 @@ export function ImageGallery({
           <WorkspaceIcon name="repeat" /> Обновить
         </button>
       </header>
+      <ImageStudioGalleryProjects editingReady={editingReady} onUseImage={onUseImage} />
+      <ImageStudioCritic />
       {loading && (
         <p className={styles.state} role="status">
           Загружаем галерею…
@@ -335,6 +340,7 @@ export function ImageGallery({
                 </button>
               )}
             </div>
+            <ImageStudioHandoff key={selected.id} job={selected} disabled={!actionsAvailable} />
             <p className={styles.details}>
               {selected.asset.width && selected.asset.height
                 ? `${selected.asset.width} × ${selected.asset.height} · `

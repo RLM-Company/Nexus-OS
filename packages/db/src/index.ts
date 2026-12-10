@@ -227,6 +227,14 @@ export * from "./developer-api-store.js";
 export * from "./semantic-memory-types.js";
 export * from "./semantic-index-store.js";
 export * from "./presentation-store.js";
+export * from "./presentation-render-store.js";
+export * from "./presentation-manifest-store.js";
+export * from "./presentation-reference-store.js";
+export * from "./presentation-reference-analysis.js";
+export * from "./presentation-design.js";
+export * from "./presentation-plan.js";
+export * from "./presentation-critic.js";
+export * from "./image-studio-store.js";
 export * from "./notification-store.js";
 export * from "./owner-skill-store.js";
 
@@ -242,3 +250,11 @@ export {
   upgradeAccountProfileColumns,
   upgradeAccountTaskDecomposition
 } from "./account-profile-upgrade.js";
+export * from "./documents-v2-store.js";
+export * from "./document-source-store.js";
+export * from "./document-page-store.js";
+export * from "./document-job-store.js";
+export * from "./document-template-store.js";
+export * from "./document-layout-store.js";
+export * from "./document-generation-store.js";
+export * from "./document-image-store.js";

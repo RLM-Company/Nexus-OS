@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 const MIN = 190,
   MAX = 420,
   DEFAULT = 244,
@@ -30,7 +30,8 @@ export function useSidebarCollapse() {
         /* Collapsing does not depend on local storage. */
       }
   }, [collapsed, hydrated]);
-  return { collapsed, toggle: () => setCollapsed((value) => !value) };
+  const toggle = useCallback(() => setCollapsed((value) => !value), []);
+  return { collapsed, toggle };
 }
 export function useSidebarWidth() {
   const [width, setWidth] = useState(DEFAULT);
@@ -88,7 +89,15 @@ export function SidebarResize({
         e.preventDefault();
       }}
       onPointerMove={(e) => {
-        if (start.current) onChange(start.current.width + e.clientX - start.current.x);
+        if (start.current)
+          onChange(
+            start.current.width +
+              (e.clientX - start.current.x) *
+                (document.documentElement.dataset.adaptiveSidebar === "right" &&
+                window.innerWidth > 860
+                  ? -1
+                  : 1)
+          );
       }}
       onPointerUp={(e) => {
         start.current = null;
@@ -112,7 +121,13 @@ export function SidebarResize({
             ? MIN
             : e.key === "End"
               ? MAX
-              : width + (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 32 : 8)
+              : width +
+                (e.key === "ArrowRight" ? 1 : -1) *
+                  (document.documentElement.dataset.adaptiveSidebar === "right" &&
+                  window.innerWidth > 860
+                    ? -1
+                    : 1) *
+                  (e.shiftKey ? 32 : 8)
         );
       }}
     />

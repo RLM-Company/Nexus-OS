@@ -11,6 +11,7 @@ import {
 import { MediaCapabilityError, type MediaAudioMime } from "@cosmora/model-gateway";
 import { VIDEO_ASSEMBLY_MAX_CLIPS } from "./video-assembly.js";
 import type { MediaService } from "./media-service.js";
+import { studioAssetHandoff } from "./image-studio-handoff.js";
 
 const bad = (
   reply: { code: (value: number) => { send: (value: unknown) => unknown } },
@@ -23,7 +24,7 @@ const params = Type.Object({ id: Type.String({ format: "uuid" }) });
 type Id = { id: string };
 const unsupported = { ready: false, model: null, reason: "REGISTRY_UNAVAILABLE" } as const;
 
-const extractHeaderRequestId = (request: FastifyRequest): string | undefined => {
+export const extractHeaderRequestId = (request: FastifyRequest): string | undefined => {
   const ids = [
     request.headers["x-client-request-id"],
     request.headers["idempotency-key"],
@@ -35,7 +36,7 @@ const extractHeaderRequestId = (request: FastifyRequest): string | undefined => 
   return ids[0] as string | undefined;
 };
 
-const mapMediaRouteError = (reply: FastifyReply, error: unknown, fallbackCode: string) => {
+export const mapMediaRouteError = (reply: FastifyReply, error: unknown, fallbackCode: string) => {
   if (error instanceof MediaCapabilityError) {
     return bad(reply, 400, error.code, error.reason);
   }
@@ -113,6 +114,20 @@ export function registerMediaRoutes(
     }
     done();
   });
+
+  app.get("/api/v1/media/image-studio/capabilities", () => service.imageStudioCapability());
+  app.get<{ Params: Id }>(
+    "/api/v1/media/image-studio/handoff/:id",
+    { schema: { params } },
+    (request, reply) => {
+      try {
+        return studioAssetHandoff(service, identityFor(request).owner_id, request.params.id)
+          .descriptor;
+      } catch (error) {
+        return mapMediaRouteError(reply, error, "MEDIA_FAILURE");
+      }
+    }
+  );
 
   app.get("/api/v1/media/capabilities", () => ({
     capabilities: {
@@ -343,6 +358,7 @@ export function registerMediaRoutes(
             source_sha256: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
             references: Type.Optional(Type.Array(ChatImageAttachmentSchema, { maxItems: 2 })),
             source_job_id: Type.Optional(Type.String({ format: "uuid" })),
+            studio_parallel: Type.Optional(Type.Boolean()),
             explicit_paid_consent: Type.Boolean(),
             client_request_id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
             size: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })),
@@ -368,6 +384,7 @@ export function registerMediaRoutes(
         source_sha256?: string;
         references?: ChatImageAttachment[];
         source_job_id?: string;
+        studio_parallel?: boolean;
         explicit_paid_consent: boolean;
         client_request_id?: string;
         size?: string;
@@ -392,6 +409,7 @@ export function registerMediaRoutes(
           {
             client_request_id: extractHeaderRequestId(request),
             source_job_id: body.source_job_id,
+            studio_parallel: body.studio_parallel,
             mask_base64: body.mask_base64,
             source_sha256: body.source_sha256,
             size: body.size,

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { ResearchRun, ResearchStatus } from "@cosmora/core";
+import type { ResearchRun, ResearchSearchMode, ResearchStatus } from "@cosmora/core";
 
 /** Tables must already be installed through managed migration 0028. No runtime DDL. */
 export class ResearchStore {
@@ -60,7 +60,8 @@ export class ResearchStore {
     id: string = randomUUID(),
     modelRequested?: boolean,
     parentRunId?: string,
-    reuseParentEvidence = false
+    reuseParentEvidence = false,
+    searchMode?: ResearchSearchMode
   ): ResearchRun {
     if (this.isFenced(ownerId)) throw Error("RESEARCH_OWNER_QUIESCED");
     const count = this.sqlite
@@ -74,6 +75,7 @@ export class ResearchStore {
       actor_id: actorId,
       project_id: projectId,
       question,
+      ...(searchMode ? { search_mode: searchMode, search_queries: [] } : {}),
       ...(parentRunId ? { parent_run_id: parentRunId } : {}),
       ...(reuseParentEvidence ? { reuse_parent_evidence: true } : {}),
       activity: { searches: 0, read_attempts: 0, reused: 0, model_dispatches: 0 },

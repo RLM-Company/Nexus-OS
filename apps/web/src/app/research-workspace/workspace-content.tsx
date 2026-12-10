@@ -8,8 +8,15 @@ import { ResearchComparison, type ResearchSourceSnapshot } from "./research-comp
 import { ResearchSourceRecheck, type SourceRecheckResult } from "./research-source-recheck";
 import { ResearchReceipts, ResearchSourceExclusion } from "./research-receipts";
 import { ResearchWorkSnapshot } from "./research-work-snapshot";
+import { VisualResponse } from "../visual-response";
+import { researchVisualSummary } from "./research-visual-summary";
 import { ResearchSourceOriginControl } from "./research-source-origin";
-import type { ResearchRun, ResearchSource, ResearchSourceReceipt } from "@cosmora/core";
+import type {
+  ResearchRun,
+  ResearchSearchMode,
+  ResearchSource,
+  ResearchSourceReceipt
+} from "@cosmora/core";
 import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
 
 type Project = { id: string; title: string };
@@ -24,18 +31,15 @@ type Source = ResearchSourceSnapshot & {
 };
 type Citation = { source_id: string; excerpt_id: string };
 type Claim = { text: string; citations: Citation[] };
-type Answer = {
-  summary: Claim[];
-  disagreements: Claim[];
-  gaps: string[];
-  follow_up_questions?: string[];
-};
+type Answer = NonNullable<ResearchRun["answer"]>;
 type Run = {
   id: string;
   project_id: string;
   question: string;
+  search_mode?: ResearchSearchMode;
+  search_queries?: string[];
   parent_run_id?: string;
-  activity?: ResearchRun["activity"];
+  activity?: NonNullable<ResearchRun["activity"]>;
   excluded_source_ids?: string[];
   status:
     | "queued"
@@ -63,7 +67,17 @@ type Run = {
 type ResearchStatus = {
   available: boolean;
   limits: { maxSources: number; maxRunMilliseconds: number };
+  profiles?: Record<
+    ResearchSearchMode,
+    { maxSources: number; maxRunMilliseconds: number; maxQueries: number }
+  >;
   model_usage: "accounted_gateway" | "unavailable";
+};
+
+const searchModeLabels: Record<ResearchSearchMode, string> = {
+  search: "Search",
+  deep_search: "Deep Search",
+  deep_research: "Deep Research"
 };
 
 const statuses: Record<Run["status"], string> = {
@@ -174,6 +188,12 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState("");
   const [question, setQuestion] = useState("");
+  const [searchMode, setSearchMode] = useState<ResearchSearchMode>("search");
+  const maxQuestionLength = searchMode === "search" ? 240 : 2000;
+  const profile = availability?.profiles?.[searchMode];
+  const maxSources = profile?.maxSources ?? availability?.limits.maxSources ?? 4;
+  const maxRunMilliseconds =
+    profile?.maxRunMilliseconds ?? availability?.limits.maxRunMilliseconds ?? 45_000;
   const [reuseParentEvidence, setReuseParentEvidence] = useState(false);
   const [refinement, setRefinement] = useState<Run | null>(null);
   const questionInput = useRef<HTMLTextAreaElement>(null);
@@ -250,6 +270,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
           if (draft !== null) {
             setRefinement(parent);
             setReuseParentEvidence(readRefinementReuse(parent.id));
+            setSearchMode(parent.search_mode ?? "search");
             setQuestion(draft);
           }
         }
@@ -305,12 +326,21 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
   const create = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const destination = refinement?.project_id ?? projectId;
-    if (busy || startInFlight.current || !destination || question.trim().length < 8) return;
+    if (
+      busy ||
+      startInFlight.current ||
+      !destination ||
+      question.trim().length < 8 ||
+      question.trim().length > maxQuestionLength ||
+      (searchMode !== "search" && !profile)
+    )
+      return;
     startInFlight.current = true;
     const body = {
       project_id: destination,
       question: question.trim(),
       synthesize,
+      ...(searchMode === "search" ? {} : { search_mode: searchMode }),
       ...(refinement
         ? {
             parent_run_id: refinement.id,
@@ -366,6 +396,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
     selectRun(run.id);
     setRefinement(run);
     setReuseParentEvidence(readRefinementReuse(run.id));
+    setSearchMode(run.search_mode ?? "search");
     setQuestion(draft);
     saveRefinementDraft(run.id, draft);
     questionInput.current?.focus();
@@ -449,6 +480,26 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               </select>
             </label>
             <label>
+              Режим поиска
+              <select
+                value={searchMode}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === "search" || value === "deep_search" || value === "deep_research")
+                    setSearchMode(value);
+                }}
+                disabled={busy}
+              >
+                <option value="search">Search · быстрый обзор</option>
+                <option value="deep_search" disabled={!availability?.profiles}>
+                  Deep Search · несколько циклов
+                </option>
+                <option value="deep_research" disabled={!availability?.profiles}>
+                  Deep Research · расширенное исследование
+                </option>
+              </select>
+            </label>
+            <label>
               Вопрос
               <textarea
                 ref={questionInput}
@@ -458,7 +509,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                   setQuestion(value);
                   if (refinement) saveRefinementDraft(refinement.id, value);
                 }}
-                maxLength={240}
+                maxLength={maxQuestionLength}
                 minLength={8}
                 rows={5}
                 placeholder="Как менялась технология…?"
@@ -497,10 +548,15 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 <summary>План поиска</summary>
                 <ol>
                   <li>Искать по вопросу «{question.trim()}» в SearxNG.</li>
+                  {searchMode !== "search" && profile && (
+                    <li>
+                      Уточнять запросы по пробелам в выдержках: до {profile.maxQueries} запросов.
+                    </li>
+                  )}
                   {refinement && reuseParentEvidence && (
                     <li>Сопоставить результаты с подходящими сохранёнными выдержками.</li>
                   )}
-                  <li>Прочитать до {availability?.limits.maxSources ?? 4} разрешённых страниц.</li>
+                  <li>Прочитать до {maxSources} разрешённых страниц.</li>
                   <li>
                     {synthesize
                       ? "Сопоставить выдержки, отметить расхождения и подготовить выводы со ссылками."
@@ -516,6 +572,8 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 !availability?.available ||
                 !(refinement?.project_id ?? projectId) ||
                 question.trim().length < 8 ||
+                question.trim().length > maxQuestionLength ||
+                (searchMode !== "search" && !profile) ||
                 question.trim() === refinement?.question
               }
               className={styles.primary}
@@ -538,9 +596,8 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
               <p>Создайте проект в главном чате, чтобы использовать его настройки веб-доступа.</p>
             )}
             <small>
-              До {availability?.limits.maxSources ?? 4} прочитанных страниц; до{" "}
-              {(availability?.limits.maxRunMilliseconds ?? 45000) / 1000} секунд за попытку. Для
-              проекта требуется разрешение на веб-чтение.
+              До {maxSources} прочитанных страниц; до {maxRunMilliseconds / 1000} секунд за попытку.
+              Для проекта требуется разрешение на веб-чтение.
             </small>
           </form>
           <div className={styles.history}>
@@ -585,6 +642,17 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
             <>
               <p className={styles.label}>ИССЛЕДОВАНИЕ · {statuses[current.status]}</p>
               <h2>{current.question}</h2>
+              <p>{searchModeLabels[current.search_mode ?? "search"]}</p>
+              {Boolean(current.search_queries?.length) && (
+                <details>
+                  <summary>Выполненные запросы ({current.search_queries?.length})</summary>
+                  <ol>
+                    {current.search_queries?.map((query) => (
+                      <li key={query}>{query}</li>
+                    ))}
+                  </ol>
+                </details>
+              )}
               {current.parent_run_id && (
                 <button
                   type="button"
@@ -628,6 +696,45 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 {current.next_index - sourceCount - duplicateCount} · не проверено из списка:{" "}
                 {current.candidates.length - current.next_index}
               </p>
+              <VisualResponse raw={JSON.stringify(researchVisualSummary(current))} />
+              {current.answer?.visuals?.map((chart, index) => (
+                <section key={index} aria-label={chart.title}>
+                  <VisualResponse
+                    raw={JSON.stringify({
+                      type: "chart",
+                      kind: "bar",
+                      title: chart.title,
+                      labels: chart.points.map((point) => point.label),
+                      series: [
+                        { label: chart.unit, values: chart.points.map((point) => point.value) }
+                      ],
+                      unit: chart.unit
+                    })}
+                  />
+                  <p className={styles.muted}>
+                    Числа из буквальных выдержек. Проверка сопоставимости и истинности остаётся
+                    необходимой.
+                  </p>
+                  <details>
+                    <summary>Источники числовых данных</summary>
+                    <ul>
+                      {chart.points.map((point, i) => (
+                        <li key={i}>
+                          {point.label}: {point.value} {chart.unit} ·{" "}
+                          {citationUrl(point) ? (
+                            <a href={citationUrl(point)!}>
+                              {point.source_id}:{point.excerpt_id}
+                            </a>
+                          ) : (
+                            <span>Выдержка недоступна</span>
+                          )}
+                          <blockquote>{point.quote}</blockquote>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                </section>
+              ))}
               <div className={styles.actions}>
                 {current.status === "completed" && (
                   <button
@@ -652,6 +759,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                     onClick={() => {
                       setRefinement(null);
                       setProjectId(current.project_id);
+                      setSearchMode(current.search_mode ?? "search");
                       setQuestion(current.question);
                       questionInput.current?.focus();
                     }}
@@ -739,6 +847,17 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                   Поиск: {current.activity.searches} · попыток чтения:{" "}
                   {current.activity.read_attempts} · повторно использовано:{" "}
                   {current.activity.reused} · резервов модели: {current.activity.model_dispatches}
+                </p>
+              )}
+              {current.activity?.warp && (
+                <p className={styles.muted} aria-label="Метрики WARP">
+                  WARP · параллельных пакетов: {current.activity.warp.parallel_batches} · максимум
+                  страниц в пакете: {current.activity.warp.max_batch_size} · время завершённых
+                  пакетов чтения: {(current.activity.warp.read_wall_ms / 1000).toFixed(2)} с ·
+                  суммарное время чтений: {(current.activity.warp.summed_read_ms / 1000).toFixed(2)}{" "}
+                  с · попаданий в кэш robots: {current.activity.warp.robots_cache_hits}
+                  {current.activity.warp.prepared_pages !== undefined &&
+                    ` · подготовлено страниц: ${current.activity.warp.prepared_pages} · кэш планирования: ${current.activity.warp.planning_cache_hits ?? 0} · пакетов со сниженным лимитом: ${current.activity.warp.throttled_batches ?? 0}`}
                 </p>
               )}
               {current.status === "completed" && (

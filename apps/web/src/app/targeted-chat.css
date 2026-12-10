@@ -209,6 +209,13 @@
 }
 .product-shell[data-sidebar-collapsed] .sidebar-collapse-toggle {
   left: 14px;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease);
+}
+.product-shell[data-sidebar-collapsed]:hover .sidebar-collapse-toggle,
+.product-shell[data-sidebar-collapsed]:focus-within .sidebar-collapse-toggle,
+.product-shell[data-sidebar-collapsed] .sidebar-collapse-toggle:focus-visible {
+  opacity: 1;
 }
 .product-shell[data-sidebar-collapsed] .workspace > header {
   padding-left: 58px;

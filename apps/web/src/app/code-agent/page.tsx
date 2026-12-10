@@ -12,6 +12,7 @@ import { CodeCheckEvidence, hasVerifiedCodeCheck } from "./check-evidence";
 import { VoiceComposer } from "../voice/voice-composer";
 import { FormaWorkbench } from "../forma/forma-workbench";
 import { TaskRuntimeInterval } from "../task-runtime-interval";
+import { GithubRunMonitor } from "./github-run-monitor";
 import { TerminalOutput } from "../ui/terminal-output";
 import { CodePatchEditor } from "./patch-editor";
 import { codePatchMessages, type CodePatchPreview } from "./patch-client";
@@ -60,6 +61,8 @@ type Run = {
     };
   };
   task: string;
+  clarifications?: Array<{ id: string; text: string; at: string }>;
+  applied_clarification_count?: number;
   repository?: string;
   base_branch: string;
   expected_base_sha?: string;
@@ -290,6 +293,8 @@ export default function CodeAgentPage() {
     .filter(Boolean);
   const [runs, setRuns] = useState<Run[]>([]);
   const [run, setRun] = useState<Run | null>(null);
+  const [clarification, setClarification] = useState("");
+  const [clarificationBusy, setClarificationBusy] = useState(false);
   const [edits, setEdits] = useState<Edit[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1155,6 +1160,7 @@ export default function CodeAgentPage() {
               <WorkspaceIcon name="files" />
               Изменения и проверки
             </div>
+            {connection?.configured && <GithubRunMonitor key={connection.repository} />}
             {!run && (
               <div className={styles.emptyWorkspace}>
                 <WorkspaceIcon name="code" />
@@ -1191,6 +1197,56 @@ export default function CodeAgentPage() {
                     >
                       Загрузить сохранённые правки
                     </button>
+                    {run.status === "running" && (
+                      <div>
+                        <label>
+                          Уточнить текущую задачу
+                          <textarea
+                            value={clarification}
+                            maxLength={2000}
+                            onChange={(event) => setClarification(event.target.value)}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={clarificationBusy || !clarification.trim()}
+                          onClick={() => {
+                            const id = run.id;
+                            const value = clarification.trim();
+                            setClarificationBusy(true);
+                            void api<Run>(`${root}/${encodeURIComponent(id)}/clarify`, {
+                              client_request_id: crypto.randomUUID(),
+                              text: value
+                            })
+                              .then(() => {
+                                if (activeRun.current === id)
+                                  setClarification((current) =>
+                                    current.trim() === value ? "" : current
+                                  );
+                              })
+                              .catch((cause) => {
+                                if (activeRun.current === id)
+                                  setError(
+                                    cause instanceof Error ? cause.message : "Уточнение не принято"
+                                  );
+                              })
+                              .finally(() => setClarificationBusy(false));
+                          }}
+                        >
+                          Передать уточнение
+                        </button>
+                        <small>
+                          Учитывается на следующей безопасной границе запроса модели. Дополнительный
+                          запрос может расходовать токены.
+                        </small>
+                      </div>
+                    )}
+                    {Boolean(run.clarifications?.length) && (
+                      <small>
+                        Уточнений: {run.clarifications?.length} · передано в контекст:{" "}
+                        {run.applied_clarification_count ?? 0}
+                      </small>
+                    )}
                     {["running", "checking"].includes(run.status) && (
                       <>
                         <button disabled={busy} onClick={() => cancelRun(run.id)}>

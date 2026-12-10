@@ -4,12 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { IdentityContext } from "@cosmora/contracts";
-import { registerStarsEnvironmentRoutes } from "../src/stars-environment-routes.js";
+import type { StarsEnvironmentHandoff } from "@cosmora/core";
+import { createHandoffStore } from "../src/stars-environment-handoff-store.js";
+import {
+  ownerEnvironmentRoot,
+  registerStarsEnvironmentRoutes
+} from "../src/stars-environment-routes.js";
 
 const root = mkdtempSync(join(tmpdir(), "stars-env-routes-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const identity: IdentityContext = {
+let identity: IdentityContext = {
   owner_id: "owner-a",
   actor_id: "owner-a",
   actor_kind: "owner",
@@ -30,7 +35,7 @@ function appFor() {
   return app;
 }
 
-const handoff = {
+const handoff: StarsEnvironmentHandoff = {
   format: "kosmora.stars-environment-handoff.v1",
   task_id: "task-r1",
   from: "local",
@@ -79,7 +84,7 @@ describe("Stars environment routes", () => {
         }
       }
     });
-    expect(bad.statusCode).toBe(409);
+    expect(bad.statusCode).toBe(503);
     const denied = await app.inject({
       method: "POST",
       url: "/api/v1/stars/environments/handoff",
@@ -88,30 +93,37 @@ describe("Stars environment routes", () => {
         handoff: { ...handoff, task_id: "task-r3", permission_check: "denied" }
       }
     });
-    expect(denied.statusCode).toBe(400);
+    expect(denied.statusCode).toBe(503);
     await app.close();
   });
 
-  it("prepares a handoff idempotently and exposes recovery state", async () => {
+  it("rejects client-asserted permission and isolates trusted recovery metadata", async () => {
     const app = appFor();
-    const payload = { task_id: "task-r1", handoff };
-    const first = await app.inject({
-      method: "POST",
-      url: "/api/v1/stars/environments/handoff",
-      payload
-    });
-    const replay = await app.inject({
-      method: "POST",
-      url: "/api/v1/stars/environments/handoff",
-      payload
-    });
-    expect(first.statusCode).toBe(202);
-    expect(replay.statusCode).toBe(202);
-    const recovered = await app.inject({
-      method: "GET",
-      url: "/api/v1/stars/environments/handoff/task-r1"
-    });
-    expect(recovered.json<{ state: string }>().state).toBe("prepared");
-    await app.close();
+    const original = identity;
+    try {
+      const first = await app.inject({
+        method: "POST",
+        url: "/api/v1/stars/environments/handoff",
+        payload: { task_id: handoff.task_id, handoff }
+      });
+      expect(first.statusCode).toBe(503);
+      const url = "/api/v1/stars/environments/handoff/" + handoff.task_id;
+      expect((await app.inject(url)).json<{ state: string }>().state).toBe("missing");
+      const store = createHandoffStore(
+        ownerEnvironmentRoot(join(root, "handoff"), identity.owner_id)
+      );
+      store.prepare(handoff, handoff.created_at);
+      const recovered = (await app.inject(url)).json<{ state: string; handoff?: unknown }>();
+      expect(recovered.state).toBe("prepared");
+      expect(recovered.handoff).toBeUndefined();
+      identity = { ...original, owner_id: "owner-b", actor_id: "owner-b" };
+      expect((await app.inject(url)).json<{ state: string }>().state).toBe("missing");
+      identity = { ...original, actor_id: "agent", actor_kind: "agent" };
+      expect((await app.inject(url)).statusCode).toBe(403);
+      expect((await app.inject("/api/v1/stars/environments")).statusCode).toBe(403);
+    } finally {
+      identity = original;
+      await app.close();
+    }
   });
 });

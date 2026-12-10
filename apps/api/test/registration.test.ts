@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { BearerSessionIdentityResolver } from "../src/identity.js";
 import { RegistrationStore } from "../src/registration-store.js";
+import { AccountStore } from "../src/account-settings/account-store.js";
 import { GoogleIdentity } from "../src/google-identity.js";
 
 const origin = "https://kosmora.example";
@@ -25,6 +26,7 @@ describe("registration and owner identity", () => {
         origin,
         store: new RegistrationStore(db.sqlite),
         identity,
+        accounts: new AccountStore(db.sqlite),
         sendVerification: (_email, link) => {
           sent.push(link);
           return Promise.resolve();
@@ -47,13 +49,20 @@ describe("registration and owner identity", () => {
       expect((await app.inject({ method: "GET", url: "/register" })).body).toContain(
         "/resend-verification"
       );
-      const unknown = await post("/auth/resend-verification", { email: address, password });
+      const unknown = await post("/auth/resend-verification", {
+        email: address,
+        password,
+        name: "Pending Owner"
+      });
       expect(unknown.statusCode).toBe(200);
       expect(sent).toHaveLength(0);
       expect(
         db.sqlite.prepare("SELECT 1 FROM auth_accounts WHERE email=?").get(address)
       ).toBeUndefined();
-      expect((await post("/auth/register", { email: address, password })).statusCode).toBe(200);
+      expect(
+        (await post("/auth/register", { email: address, password, name: "Pending Owner" }))
+          .statusCode
+      ).toBe(200);
       const oldToken = new URL(sent[0]!).searchParams.get("token")!;
       const wrong = await post("/auth/resend-verification", {
         email: address,
@@ -102,6 +111,7 @@ describe("registration and owner identity", () => {
         origin,
         store: registration,
         identity,
+        accounts: new AccountStore(db.sqlite),
         sendVerification: (email, link) => {
           sent.push({ email, link });
           return Promise.resolve();
@@ -121,7 +131,8 @@ describe("registration and owner identity", () => {
         (
           await post("/auth/register", {
             email: "Owner@Example.com",
-            password: "correct-horse-123"
+            password: "correct-horse-123",
+            name: "Владелец Пример"
           })
         ).statusCode
       ).toBe(200);
@@ -135,7 +146,7 @@ describe("registration and owner identity", () => {
         (
           await post(
             "/auth/register",
-            { email: "other@example.com", password: "correct-horse-123" },
+            { email: "other@example.com", password: "correct-horse-123", name: "Другой" },
             "https://evil.example"
           )
         ).statusCode
@@ -146,6 +157,13 @@ describe("registration and owner identity", () => {
       expect((await post("/auth/confirm", { token }, "https://evil.example")).statusCode).toBe(403);
       const confirmed = await post("/auth/confirm", { token });
       expect(confirmed.statusCode).toBe(303);
+      expect(
+        (
+          db.sqlite.prepare("SELECT display_name FROM kosmora_account_preferences").get() as {
+            display_name: string;
+          }
+        ).display_name
+      ).toBe("Владелец Пример");
       expect((await post("/auth/confirm", { token })).statusCode).toBe(400);
       const cookie = confirmed.headers["set-cookie"] as string;
       expect(cookie).toContain("Secure; HttpOnly; SameSite=Lax");
@@ -174,7 +192,11 @@ describe("registration and owner identity", () => {
       expect(registration.linkGoogle(ownerId!, "123456789012")).toBe(true);
       expect(registration.authenticateGoogle("owner@example.com", "123456789012")).toBe(ownerId);
       const secondEmail = "second@example.com";
-      await post("/auth/register", { email: secondEmail, password: "another-password-123" });
+      await post("/auth/register", {
+        email: secondEmail,
+        password: "another-password-123",
+        name: "Второй"
+      });
       const secondToken = new URL(sent[1]!.link).searchParams.get("token")!;
       const secondSession = await post("/auth/confirm", { token: secondToken });
       const secondVerify = await app.inject({

@@ -1,6 +1,13 @@
 import { Type, type Static } from "typebox";
+import type { AutonomyLevel } from "./policy.js";
 import type { WorkArtifactVersion } from "./work-runtime.js";
-import type { ManagerWork, StarsInputGrant } from "./manager-work.js";
+import type {
+  ManagerWork,
+  StarsInputGrant,
+  OrganizationReassignment,
+  OrganizationQualityGrant,
+  OrganizationQualityRevision
+} from "./manager-work.js";
 import { isWorkDeadline, isWorkPriority } from "@cosmora/contracts/work-schedule";
 export const WorkDagNodeInputSchema = Type.Object(
   {
@@ -98,8 +105,20 @@ export interface WorkDagAttempt {
   started_at: string;
   source_artifact_ids: string[];
   repair?: { rejected_attempt: number; reason: string };
+  organization_reassignment?: OrganizationReassignment;
+  organization_quality?: OrganizationQualityGrant;
+  organization_quality_revision?: OrganizationQualityRevision;
 }
+export type OrganizationReplyWait = {
+  request_sequence: number;
+  source_node_id: string;
+  status: "waiting" | "paused" | "dispatched" | "failed" | "cancelled";
+  expires_at: string;
+  reply_sequence?: number;
+  reason?: string;
+};
 export interface WorkDagNode extends WorkDagNodeInput {
+  organization_wait?: OrganizationReplyWait;
   stars_input_grants?: StarsInputGrant[];
   status: WorkDagStatus;
   blocked_reason: string | null;
@@ -125,6 +144,25 @@ export interface WorkDagNode extends WorkDagNodeInput {
     };
   };
 }
+/** A one-shot owner grant to apply a reviewed manager proposal. */
+export type OrganizationCoordination = {
+  manager_work_id: string;
+  target_node_ids: string[];
+  policy_version: number;
+  expires_at: string;
+  status: "armed" | "paused" | "cancelled" | "monitoring" | "completed" | "attention";
+  work_ids?: string[];
+  artifact_sha256?: string;
+  reason?: string;
+};
+export type OrganizationParallelExecution = {
+  node_ids: string[];
+  policy_version: number;
+  max_parallel: number;
+  expires_at: string;
+  status: "running" | "paused" | "stopped" | "completed";
+  reason?: string;
+};
 export interface WorkDag {
   id: string;
   project_id: string;
@@ -135,6 +173,21 @@ export interface WorkDag {
   title: string;
   mode: "active" | "paused" | "cancelled";
   archived_at?: string;
+  /** Immutable organization handoff; not an agent grant or execution authorization. */
+  organization_stage?: {
+    team_scope: string;
+    organization_version: number;
+    plan_id: string;
+    plan_version: number;
+    assignments: Array<{
+      node_id: string;
+      assignment_id: string;
+      participant_id: string;
+      effective_autonomy_ceiling: AutonomyLevel;
+    }>;
+  };
+  organization_coordination?: OrganizationCoordination;
+  organization_parallel?: OrganizationParallelExecution;
   copied_from?: { graph_id: string; version: number; skills: "source" | "project" };
   /** Project materials captured when the first step is admitted. */
   materials_snapshot?: NonNullable<ManagerWork["materials"]>;

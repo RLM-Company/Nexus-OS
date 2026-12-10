@@ -120,9 +120,7 @@ describe("Kosmora actions in the real chat dispatch", () => {
     expect(requests).toHaveLength(1);
     const messages = requests[0]?.messages;
     expect(messages?.[0]?.role).toBe("system");
-    expect(messages?.[0]?.content).toContain(
-      "Стиль, пунктуация и оценки детекторов не устанавливают автора."
-    );
+    expect(messages?.[0]?.content).toContain("сами по себе не устанавливают автора");
     expect(messages?.[0]?.content).toContain("соблюдай заданный жанр и формат");
     expect(messages?.at(-1)?.role).toBe("user");
     expect(messages?.at(-1)?.content).toContain(selection);

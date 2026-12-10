@@ -15,6 +15,10 @@ import {
 import { api, endpoint, json } from "./client";
 import { PresentationSearch } from "./presentation-search";
 import { PresentationWork } from "./presentation-work";
+import { PresentationSource } from "./presentation-source";
+import { PresentationReferences } from "./presentation-references";
+import { PresentationDesign } from "./presentation-design";
+import { PresentationImageWorkspace } from "./presentation-image-workspace";
 import {
   presentationWorkReference,
   type PresentationWorkReference
@@ -427,6 +431,35 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
         </p>
       )}
       <PresentationWork busy={busy} onImport={importWork} />
+      {deck && (
+        <PresentationSource
+          key={`source:${deck.id}:${deck.version}`}
+          deckId={deck.id}
+          disabled={busy || dirty}
+        />
+      )}
+      {deck && (
+        <PresentationReferences
+          key={`refs:${deck.id}:${deck.version}`}
+          deckId={deck.id}
+          disabled={busy || dirty}
+        />
+      )}
+      {deck && (
+        <PresentationDesign
+          key={`design:${deck.id}:${deck.version}`}
+          deckId={deck.id}
+          title={deck.title}
+          disabled={busy || dirty}
+        />
+      )}
+      {deck && (
+        <PresentationImageWorkspace
+          key={`images:${deck.id}:${deck.version}`}
+          deck={deck}
+          disabled={busy || dirty}
+        />
+      )}
       <div className={styles.workspace}>
         <aside className={styles.library}>
           <h2>Мои презентации</h2>

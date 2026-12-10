@@ -175,10 +175,10 @@ test("opens the image workspace and keeps generation local until a model is conn
   await expect(studio).toHaveAttribute("aria-expanded", "false");
   await studio.click();
   await expect(studio).toHaveAttribute("aria-expanded", "true");
-  for (const name of ["Изображения", "Видео", "Сайты", "Games"]) {
+  for (const name of ["Изображения", "Сайты", "Games"]) {
     await expect(tools.getByRole("button", { name, exact: true })).toBeVisible();
   }
-  for (const name of ["Sound", "Music"])
+  for (const name of ["Sound", "Music", "Видео"])
     await expect(tools.getByRole("button", { name, exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Изображения", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Создание изображений" })).toBeVisible();

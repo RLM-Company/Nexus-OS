@@ -46,6 +46,7 @@ export const ChatBranchListSchema = Type.Object(
       Type.Object(
         {
           chat_id: Type.String(),
+          parent_chat_id: Type.Optional(Type.String()),
           title: Type.String(),
           kind: Type.Union([
             Type.Literal("original"),

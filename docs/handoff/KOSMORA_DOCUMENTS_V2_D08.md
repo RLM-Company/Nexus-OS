@@ -1,0 +1,3 @@
+# D08 — source library and verified citations
+
+Authorized source catalog, general hashed upload, extraction request/status, page viewer and coverage; bounded literal case-sensitive search over verified fragments with continuation cursor and explicit counts. User-approved source anchor attachment/removal creates a new revision, independently checks exact source text/hash and Unicode boundaries; OCR requires original-page acknowledgement. Verification reads historical revision anchors without generating claims. No semantic/whole-document review or cross-fragment match guarantee; no model dispatch. CI and browser acceptance pending.

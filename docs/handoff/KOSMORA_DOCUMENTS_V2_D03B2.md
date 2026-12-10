@@ -1,0 +1,5 @@
+# Documents V2 D03b2 — durable page extraction
+
+Adds immutable page rows and source extraction metadata (original SHA-256, page count, reader version). Exact extracted text is stored once; the API-side internal adapter regenerates deterministic D03a UTF-16 fragments and resumes only pending pages. OCR remains identified as OCR, not verified transcription. Blank is distinct from empty extraction, which becomes unreadable. Failed/unreadable pages remain explicit; retrying terminal pages with different text requires a future extraction revision mechanism. Coverage never marks reviewed.
+
+Privacy export exposes original chunks as individually hashed owner-scoped binaries, including partial uploads; source rows and extracted text are in the manifest. The existing bounded export can fail closed for large datasets, pending segmented page export. Privacy deletion removes sources with cascading chunks/pages. No route or actual OCR/native reader is enabled; source reader authorization and proof of original input are still required. Tests are synthetic, not process-restart or real-file acceptance. No public limit change.

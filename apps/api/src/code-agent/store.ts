@@ -39,6 +39,9 @@ export interface CodeAgentRun {
   version: number;
   status: CodeAgentStatus;
   task: string;
+  /** Owner-authored additions; no change to execution authority. */
+  clarifications?: Array<{ id: string; text: string; at: string }>;
+  applied_clarification_count?: number;
   issue_context?: GithubIssueContext;
   base_branch: string;
   expected_base_sha?: string;

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -53,6 +53,10 @@ describe("durable Stars environment handoff store", () => {
     const store = createHandoffStore(join(root, "activate"));
     const fresh = { ...handoff, task_id: "task-activate" };
     store.prepare(fresh, fresh.created_at);
+    expect(() => store.activateTarget("task-activate", fresh.created_at)).toThrow(
+      "HANDOFF_INVALID_STATE"
+    );
+    store.markSourceCancelled("task-activate", fresh.created_at);
     expect(store.activateTarget("task-activate", "2026-12-08T12:00:02.000Z").state).toBe(
       "target_active"
     );
@@ -64,5 +68,28 @@ describe("durable Stars environment handoff store", () => {
 
   it("returns null for an unknown task and never fabricates a handoff", () => {
     expect(createHandoffStore(root).recover("missing")).toBeNull();
+  });
+
+  it("fences competing writers and refuses corrupt recovery or terminal rollback", () => {
+    const dir = join(root, "fenced");
+    const store = createHandoffStore(dir);
+    const fresh = { ...handoff, task_id: "task-fenced" };
+    store.prepare(fresh, fresh.created_at);
+    mkdirSync(join(dir, "task-fenced.json.lock"));
+    const other = createHandoffStore(dir);
+    expect(() => other.markSourceCancelled(fresh.task_id, fresh.created_at)).toThrow(
+      "HANDOFF_FENCED"
+    );
+    expect(() => other.recover(fresh.task_id)).toThrow("HANDOFF_FENCED");
+    rmSync(join(dir, "task-fenced.json.lock"), { recursive: true });
+    store.markSourceCancelled(fresh.task_id, fresh.created_at);
+    store.activateTarget(fresh.task_id, fresh.created_at);
+    expect(() => other.markSourceCancelled(fresh.task_id, fresh.created_at)).toThrow(
+      "HANDOFF_INVALID_STATE"
+    );
+    expect(() => other.fail(fresh.task_id, "late failure")).toThrow("HANDOFF_INVALID_STATE");
+    writeFileSync(join(dir, "corrupt.json"), "not-json");
+    expect(() => other.recover("corrupt")).toThrow();
+    expect(() => other.recover("../task-fenced")).toThrow("HANDOFF_INVALID_TASK");
   });
 });
