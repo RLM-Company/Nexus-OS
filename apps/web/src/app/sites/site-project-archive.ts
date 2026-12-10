@@ -41,9 +41,10 @@ export function createSiteProjectArchive(source: string): Uint8Array {
     )
   };
   for (const file of siteProjectFiles(project)) {
-    entries[file.path] = file.kind === "page"
-      ? strToU8(pageHtml(file.content, file.path.slice(0, -5)))
-      : Uint8Array.from(atob(file.content), (character) => character.charCodeAt(0));
+    entries[file.path] =
+      file.kind === "page"
+        ? strToU8(pageHtml(file.content, file.path.slice(0, -5)))
+        : Uint8Array.from(atob(file.content), (character) => character.charCodeAt(0));
   }
   return zipSync(entries, { level: 6 });
 }
