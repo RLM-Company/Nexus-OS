@@ -87,6 +87,7 @@ export const CreateManagerWorkSchema = Type.Object(
         Type.Object({
           kind: Type.Literal("website"),
           design: Type.Optional(SiteDesignBriefSchema),
+          edit_file: Type.Optional(Type.Object({ path: Type.String({ pattern: "^(?:[a-z][a-z0-9-]{0,39}\\.html|styles\\.css)$" }), input: Type.String({ minLength: 1, maxLength: 24000 }) }, { additionalProperties: false })),
           page_slugs: Type.Optional(Type.Array(Type.String({ pattern: "^[a-z][a-z0-9-]{0,39}$", not: { const: "index" } }), { minItems: 1, maxItems: 5, uniqueItems: true }))
         }, { additionalProperties: false }),
         Type.Object({ kind: Type.Literal("supplier_comparison") }, { additionalProperties: false }),
