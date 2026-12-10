@@ -1,3 +1,5 @@
+import { FORMULA_LIMIT, validateFormulaCells, type FormulaCell } from "./data-formulas.js";
+
 export type CsvTable = { delimiter: string; headers: string[]; rows: string[][] };
 export const DATA_LIMITS = {
   csvBytes: 8_000_000,
@@ -24,6 +26,7 @@ export type DataSettings = {
   group: number | null;
   measure: number;
   chart: DataChart;
+  formula_cells?: FormulaCell[];
 };
 export type DataWorkspace = {
   schema: "kosmora.studio.data";
@@ -94,6 +97,7 @@ export function validateDataSettings(value: unknown, width: number): asserts val
     )
       throw new Error("Недопустимые параметры фильтра.");
   }
+  if (value.formula_cells !== undefined && (!Array.isArray(value.formula_cells) || value.formula_cells.length > FORMULA_LIMIT || value.formula_cells.some(cell => !isRecord(cell) || !int(cell.row, DATA_LIMITS.rows) || !int(cell.column, width)))) throw Error("Некорректный список формул.");
   const sort = value.sort;
   if (
     sort !== null &&
@@ -134,5 +138,6 @@ export function parseDataWorkspace(source: string): DataWorkspace {
     throw new Error("Неизвестная версия или структура workspace.");
   validateDataTable(value.table);
   validateDataSettings(value.settings, value.table.headers.length);
+  validateFormulaCells(value.table, value.settings);
   return value as unknown as DataWorkspace;
 }

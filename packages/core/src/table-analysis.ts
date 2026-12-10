@@ -1,3 +1,4 @@
+import { calculateTableFormulas, materializeFormulaValues } from "@cosmora/contracts/data-formulas";
 import {
   parseDataWorkspace,
   type DataWorkspace,
@@ -28,11 +29,12 @@ export type TableSelection = {
   scope: TableScope;
 };
 
-/** Reads an immutable saved workspace. No SQL, expression evaluation, sampling or model call. */
+/** Reads an immutable saved workspace. Only explicitly marked bounded formulas; no SQL, sampling or model call. */
 export function selectTable(source: string, scope: TableScope): TableSelection {
   let workspace: DataWorkspace;
   try {
     workspace = parseDataWorkspace(source);
+    workspace = {...workspace,table:materializeFormulaValues(workspace.table,calculateTableFormulas(workspace.table,workspace.settings))};
   } catch {
     throw new TableAnalysisError("TABLE_WORKSPACE_INVALID");
   }

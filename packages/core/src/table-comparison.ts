@@ -103,6 +103,8 @@ export function compareTables(
     if (oldColumn?.name !== newColumn?.name || oldColumn?.type !== newColumn?.type)
       schemaChanges.push({ column: column + 1, before: oldColumn, after: newColumn });
   }
+  const beforeFormulas=new Set((before.settings.formula_cells??[]).map(cell=>cell.row+":"+cell.column));
+  const afterFormulas=new Set((after.settings.formula_cells??[]).map(cell=>cell.row+":"+cell.column));
   const summary = {
     added_rows: 0,
     removed_rows: 0,
@@ -141,7 +143,7 @@ export function compareTables(
       newRow = after.table.rows[newIndex]!;
     const changed: number[] = [];
     for (let column = 0; column < Math.max(oldRow.length, newRow.length); column++)
-      if (oldRow[column] !== newRow[column]) changed.push(column + 1);
+      if (oldRow[column] !== newRow[column] || beforeFormulas.has(oldIndex+":"+column)!==afterFormulas.has(newIndex+":"+column)) changed.push(column + 1);
     if (changed.length) {
       summary.changed_rows++;
       summary.changed_cells += changed.length;
