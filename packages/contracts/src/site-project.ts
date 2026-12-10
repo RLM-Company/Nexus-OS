@@ -397,3 +397,45 @@ export function generatedSiteProject(
   try { parseSiteProject(json); } catch { throw Error("INVALID_WEBSITE_RESULT"); }
   return json;
 }
+
+
+/** Replace one existing source file, with an explicit reindex opt-in if the
+ * main document no longer contains its addressable fragments. */
+export function replaceSiteSourceFile(
+  source: string,
+  path: string,
+  expected: string,
+  value: string,
+  rebuildMain = false
+): SiteEditResult {
+  try {
+    const project = parseSiteProject(source);
+    const file = siteProjectFiles(project).find((item) => item.path === path);
+    if (!file || file.kind === "asset") return { ok: false, error: "FILE_NOT_EDITABLE" };
+    if (file.content !== expected) return { ok: false, error: "STALE_FILE" };
+    if (value === expected) return { ok: true, json: source, project };
+    if (file.kind === "style") {
+      if (!validSiteStylesheet(value)) return { ok: false, error: "INVALID_STYLESHEET" };
+      return saveSiteProject({ ...project, stylesheet: value });
+    }
+    const html = validateWebsiteDocument(value);
+    if (path !== "index.html")
+      return saveSiteProject({
+        ...project,
+        pages: (project.pages ?? []).map((page) => page.slug + ".html" === path ? { ...page, html } : page)
+      });
+    const next = { ...project, html };
+    if (project.blocks.every((block) => blockRange(next, block) !== null))
+      return saveSiteProject(next);
+    if (!rebuildMain) return { ok: false, error: "REINDEX_REQUIRED" };
+    const body = /<body(?:\s[^>]*)?>([\s\S]*)<\/body\s*>\s*<\/html\s*>\s*$/iu.exec(html)?.[1];
+    if (!body?.trim()) return { ok: false, error: "RESULT_INVALID" };
+    const number = nextSiteBlockNumber(project);
+    if (!Number.isSafeInteger(number + 1)) return { ok: false, error: "RESULT_INVALID" };
+    const rebuilt = { ...next, blocks: [{ id: "section-" + number, title: "Главная", html: body }], next_block_id: number + 1 };
+    if (!blockRange(rebuilt, rebuilt.blocks[0]!)) return { ok: false, error: "AMBIGUOUS_SECTION" };
+    return saveSiteProject(rebuilt);
+  } catch {
+    return { ok: false, error: "RESULT_INVALID" };
+  }
+}
