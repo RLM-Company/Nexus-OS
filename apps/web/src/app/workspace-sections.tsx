@@ -1,7 +1,7 @@
 "use client";
 
 import { ResearchWorkspaceContent } from "./research-workspace/workspace-content";
-import OrganizationsPage from "./stars/organizations/page";
+import OrganizationsPage from "./stars/organizations/workspace-content";
 import { PresentationsPageContent } from "./presentations/workspace-content";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
