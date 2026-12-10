@@ -4,7 +4,17 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import type { CsvTable } from "./studio-csv";
 import { applyDataCellEdit, type DataCellEdit } from "./studio-data-edit";
-import { applyTableStructure, applyTableHistory, createTableState, makeCellHistory, makeStructureHistory, pushTableHistory, type TableState, type TableHistoryEntry, type TableStructureOperation } from "./studio-data-structure";
+import {
+  applyTableStructure,
+  applyTableHistory,
+  createTableState,
+  makeCellHistory,
+  makeStructureHistory,
+  pushTableHistory,
+  type TableState,
+  type TableHistoryEntry,
+  type TableStructureOperation
+} from "./studio-data-structure";
 import { TableCreatePanel, TableStructurePanel } from "./studio-data-structure-panel";
 import {
   DATA_LIMITS,
@@ -330,12 +340,23 @@ export function DataWorkbench({
     setCellEdit(null);
     setNotice("Таблица изменена. Сохраните её в проекте или выгрузите workspace JSON.");
   }
-  function createTable(title:string,rows:number,columns:number,preset:"blank"|"budget"|"tasks") {
-    if(busy||exporting||serverBusy)return;
-    try{
-      const next=createTableState(rows,columns,preset);
-      if((table||xlsxSheets)&&!window.confirm("Открыть новую таблицу? Несохранённые изменения текущей таблицы будут потеряны."))return;
-      setSourceEpoch(value=>value+1);
+  function createTable(
+    title: string,
+    rows: number,
+    columns: number,
+    preset: "blank" | "budget" | "tasks"
+  ) {
+    if (busy || exporting || serverBusy) return;
+    try {
+      const next = createTableState(rows, columns, preset);
+      if (
+        (table || xlsxSheets) &&
+        !window.confirm(
+          "Открыть новую таблицу? Несохранённые изменения текущей таблицы будут потеряны."
+        )
+      )
+        return;
+      setSourceEpoch((value) => value + 1);
       setName(title);
       setXlsxSheets(null);
       setXlsxSheet(-1);
@@ -343,40 +364,55 @@ export function DataWorkbench({
       setRedoEdits([]);
       setEditing(true);
       applyState(next);
-    }catch(reason){setError(reason instanceof Error?reason.message:"Не удалось создать таблицу.");}
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось создать таблицу.");
+    }
   }
-  function commitStructure(operation:TableStructureOperation){
-    if(!table||!settings||busy||exporting||serverBusy||cellEdit)return;
-    try{
-      const before={table,settings},after=applyTableStructure(before,operation);
-      if(after===before)return;
+  function commitStructure(operation: TableStructureOperation) {
+    if (!table || !settings || busy || exporting || serverBusy || cellEdit) return;
+    try {
+      const before = { table, settings },
+        after = applyTableStructure(before, operation);
+      if (after === before) return;
       applyState(after);
-      setUndoEdits(items=>pushTableHistory(items,makeStructureHistory(before,after)));
+      setUndoEdits((items) => pushTableHistory(items, makeStructureHistory(before, after)));
       setRedoEdits([]);
-    }catch(reason){setError(reason instanceof Error?reason.message:"Не удалось изменить структуру.");}
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось изменить структуру.");
+    }
   }
   function commitCell(edit: DataCellEdit) {
     if (!table || !settings || busy || exporting || serverBusy) return;
     try {
       const next = applyDataCellEdit(table, edit);
-      if (next === table) {setCellEdit(null);return;}
-      applyState({table:next,settings});
-      setUndoEdits(items=>pushTableHistory(items,makeCellHistory(edit)));
+      if (next === table) {
+        setCellEdit(null);
+        return;
+      }
+      applyState({ table: next, settings });
+      setUndoEdits((items) => pushTableHistory(items, makeCellHistory(edit)));
       setRedoEdits([]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось изменить ячейку.");
     }
   }
-  function moveHistory(undo:boolean) {
-    if(!table||!settings||busy||exporting||serverBusy||cellEdit)return;
-    const entries=undo?undoEdits:redoEdits;
-    const entry=entries[entries.length-1];
-    if(!entry)return;
-    try{
-      applyState(applyTableHistory({table,settings},entry,undo));
-      if(undo){setUndoEdits(items=>items.slice(0,-1));setRedoEdits(items=>pushTableHistory(items,entry));}
-      else{setRedoEdits(items=>items.slice(0,-1));setUndoEdits(items=>pushTableHistory(items,entry));}
-    }catch(reason){setError(reason instanceof Error?reason.message:"История недоступна.");}
+  function moveHistory(undo: boolean) {
+    if (!table || !settings || busy || exporting || serverBusy || cellEdit) return;
+    const entries = undo ? undoEdits : redoEdits;
+    const entry = entries[entries.length - 1];
+    if (!entry) return;
+    try {
+      applyState(applyTableHistory({ table, settings }, entry, undo));
+      if (undo) {
+        setUndoEdits((items) => items.slice(0, -1));
+        setRedoEdits((items) => pushTableHistory(items, entry));
+      } else {
+        setRedoEdits((items) => items.slice(0, -1));
+        setUndoEdits((items) => pushTableHistory(items, entry));
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "История недоступна.");
+    }
   }
 
   function update(next: (current: DataSettings) => DataSettings) {
@@ -555,7 +591,7 @@ export function DataWorkbench({
             <p>Фильтруйте данные, сравнивайте значения и сохраняйте результаты.</p>
           </div>
         </header>
-        <TableCreatePanel disabled={busy || exporting || serverBusy} onCreate={createTable}/>
+        <TableCreatePanel disabled={busy || exporting || serverBusy} onCreate={createTable} />
         <div className={styles.box}>
           <label className={styles.fileLabel} htmlFor="data-file">
             Открыть таблицу или сохранённый проект
@@ -637,7 +673,11 @@ export function DataWorkbench({
               {columns.length} колонок · после фильтра:{" "}
               {result ? result.indexes.length.toLocaleString("ru") : "пересчёт"}
             </div>
-            <TableStructurePanel table={table} disabled={busy || exporting || serverBusy || !!cellEdit} onChange={commitStructure}/>
+            <TableStructurePanel
+              table={table}
+              disabled={busy || exporting || serverBusy || !!cellEdit}
+              onChange={commitStructure}
+            />
             <div className={styles.box}>
               <h3>Столбцы и явные типы</h3>
               <p className={styles.muted}>
