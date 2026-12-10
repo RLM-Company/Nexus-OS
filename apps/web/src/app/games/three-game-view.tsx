@@ -33,7 +33,7 @@ export function ThreeGameView({
     const width = 800,
       height = 500;
     let renderer:THREE.WebGLRenderer;
-    try{renderer=new THREE.WebGLRenderer({ antialias:true,alpha:false });setError("");}catch{scene.traverse(object=>{if(object instanceof THREE.Mesh){object.geometry.dispose();for(const material of Array.isArray(object.material)?object.material:[object.material])material.dispose();}});setError("WebGL недоступен. Используйте статический просмотр OBJ.");return;}
+    try{renderer=new THREE.WebGLRenderer({ antialias:true,alpha:false });setError("");}catch{scene.traverse(object=>{if(object instanceof THREE.Mesh){(object.geometry as {dispose:()=>void}).dispose();for(const material of Array.isArray(object.material)?object.material:[object.material])(material as {dispose:()=>void}).dispose();}});setError("WebGL недоступен. Используйте статический просмотр OBJ.");return;}
     renderer.setSize(width, height, false);
     renderer.domElement.setAttribute("aria-label", "3D-сцена игры");
     node.append(renderer.domElement);

@@ -17,6 +17,8 @@ test("v2 source generation, file editing, scene and asset intake, actual Worker 
  const initial=await code.inputValue();await code.fill(initial+"\n// updated");await canvas.getByRole("button",{name:"Отменить правку файла",exact:true}).click();await expect(code).toHaveValue(initial);
  await canvas.getByRole("button",{name:"Повторить правку файла",exact:true}).click();await expect(code).toHaveValue(initial+"\n// updated");
  await canvas.getByRole("button",{name:"Добавить сцену",exact:true}).click();
+ await canvas.getByRole("button",{name:"Добавить объект",exact:true}).click();
+ await expect(canvas.getByRole("region",{name:"Визуальная карта 2D-сцены"}).getByLabel("Тип",{exact:true})).toHaveValue("decor");
  await canvas.getByLabel("Загрузить ресурс",{exact:true}).setInputFiles({name:"notes.txt",mimeType:"text/plain",buffer:Buffer.from("asset")});
  await expect(canvas.getByText("notes.txt — text/plain",{exact:true})).toBeVisible();
  await canvas.getByRole("button",{name:"Запустить игру",exact:true}).click();

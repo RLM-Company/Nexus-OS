@@ -133,6 +133,7 @@ export function parseGameProjectV2(source: string): GameProjectV2 {
     ) {
       throw Error("INVALID_GAME_PROJECT_V2");
     }
+    if(a.media_type==="audio/wav" && (data.length>87384 || !validGameWav(Uint8Array.from(atob(data),c=>c.charCodeAt(0)))))throw Error("INVALID_GAME_PROJECT_V2");
   }
   return project;
 }
@@ -185,4 +186,25 @@ export function worldGridReachable(world: GameWorld): boolean {
       seen.add(next);queue.push(next);
     }
   }return false;
+}
+
+/** Bounded PCM WAV container. No compressed codecs or external resource paths. */
+export function validGameWav(bytes:Uint8Array):boolean {
+ if(bytes.length<44||bytes.length>65536)return false;
+ const ascii=(offset:number)=>String.fromCharCode(...bytes.slice(offset,offset+4));
+ const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ if(ascii(0)!=="RIFF"||ascii(8)!=="WAVE"||view.getUint32(4,true)!==bytes.length-8)return false;
+ let format=false,dataLength=0,block=0;
+ for(let i=12;i+8<=bytes.length;){
+  const n=view.getUint32(i+4,true);if(n>bytes.length-i-8)return false;
+  const kind=ascii(i);
+  if(kind==="fmt "&&n>=16){
+    const channels=view.getUint16(i+10,true),rate=view.getUint32(i+12,true),bits=view.getUint16(i+22,true);
+    block=channels*bits/8;
+    format=view.getUint16(i+8,true)===1&&channels>=1&&channels<=2&&rate>=8000&&rate<=48000&&[8,16].includes(bits)&&view.getUint16(i+20,true)===block&&view.getUint32(i+16,true)===rate*block;
+  }
+  if(kind==="data"){if(dataLength)return false;dataLength=n;}
+  i+=8+n+(n%2);
+ }
+ return format&&dataLength>0&&block>0&&dataLength%block===0;
 }
