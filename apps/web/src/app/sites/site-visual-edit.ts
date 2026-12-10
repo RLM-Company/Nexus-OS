@@ -9,12 +9,15 @@ export function readVisualElements(html: string): Map<string, VisualElement> {
   const template = document.createElement("template");
   template.innerHTML = html;
   const result = new Map<string, VisualElement>();
+  const body = /<body(?:\s[^>]*)?>/iu.exec(html);
+  const end = /<\/body\s*>\s*<\/html\s*>\s*$/iu.exec(html);
+  if (!body || !end) return result;
   [...template.content.querySelectorAll("*")].forEach((element, index) => {
     if (!(element instanceof HTMLElement) || !visualTags.has(element.localName)) return;
     if (element.closest("script,iframe,object,embed,form,svg,math,template")) return;
     const fragment = element.outerHTML;
     const at = html.indexOf(fragment);
-    if (at < 0 || html.indexOf(fragment, at + 1) !== -1) return;
+    if (at < body.index + body[0].length || at + fragment.length > end.index || html.indexOf(fragment, at + 1) !== -1) return;
     result.set(String(index), {
       fragment, tag: element.localName, text: element.textContent ?? "",
       color: element.style.color, background: element.style.backgroundColor,
