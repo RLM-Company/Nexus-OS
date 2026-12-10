@@ -201,7 +201,7 @@ function SiteProject({
       try {
         const result = await api<{ items: ManagerWork[] }>(base, controller.signal);
         if (!controller.signal.aborted && version === mutation.current && !lock.current) {
-          setWorks(result.items.filter((work) => work.request.output_contract?.kind === kind));
+          setWorks(result.items.filter((work) => work.request.output_contract?.kind === kind && !(work.request.output_contract.kind === "website" && work.request.output_contract.edit_file)));
           setLoaded(true);
           setHistoryError("");
         }
