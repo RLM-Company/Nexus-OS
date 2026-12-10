@@ -250,3 +250,4 @@ export {
   upgradeAccountProfileColumns,
   upgradeAccountTaskDecomposition
 } from "./account-profile-upgrade.js";
+export * from "./documents-v2-store.js";
