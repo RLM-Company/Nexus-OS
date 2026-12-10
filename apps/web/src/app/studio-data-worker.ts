@@ -27,6 +27,7 @@ import {
   materializeFormulaValues
 } from "@cosmora/contracts/data-formulas";
 import { buildAdvancedChart } from "./studio-data-advanced-chart";
+import {analyzeQuality} from "./studio-data-quality";
 import { buildPivot } from "./studio-data-pivot";
 import type { CsvTable } from "./studio-csv";
 
@@ -37,7 +38,7 @@ type Message =
   | { id: number; kind: "xlsx-sheet"; sheetIndex: number; headerRow: number }
   | { id: number; kind: "xlsx-book"; headerRow: number }
   | { id: number; kind: "restore"; table: CsvTable; name: string }
-  | { id: number; kind: "query"; settings: DataSettings; book?: DataWorkbook };
+  | { id: number; kind: "query"; settings: DataSettings; book?: DataWorkbook; quality?:boolean };
 let table: CsvTable | null = null;
 let xlsxZip: SafeXlsxZip | null = null;
 let xlsxIndex: XlsxIndex | null = null;
@@ -203,7 +204,8 @@ scope.onmessage = async (event: MessageEvent<Message>) => {
     const result = queryData(materialized, req.settings);
     const advanced = buildAdvancedChart(materialized, req.settings, result.indexes);
     const pivot = buildPivot(materialized, req.settings, result.indexes);
-    scope.postMessage({ id: req.id, kind: "result", result, formulas, advanced, pivot });
+    const quality=req.quality?analyzeQuality(table,materialized,req.settings,result.indexes):null;
+    scope.postMessage({ id: req.id, kind: "result", result, formulas, advanced, pivot,quality });
   } catch (error) {
     scope.postMessage({
       id: req.id,
