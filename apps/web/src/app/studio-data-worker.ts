@@ -12,6 +12,7 @@ import {
   SafeXlsxZip,
   inspectXlsx,
   importXlsxSheet,
+  type XlsxImported,
   type XlsxIndex
 } from "./studio-data-xlsx-import";
 import {
@@ -30,6 +31,12 @@ import { buildAdvancedChart } from "./studio-data-advanced-chart";
 import { analyzeQuality } from "./studio-data-quality";
 import { buildPivot } from "./studio-data-pivot";
 import type { CsvTable } from "./studio-csv";
+
+function importedSettings(loaded:XlsxImported):DataSettings{
+  const settings=initialDataSettings(loaded.table);
+  for(const col of loaded.numericColumns)settings.types[col]="number";
+  return {...settings,...(loaded.styles.length?{cell_styles:loaded.styles}:{})};
+}
 
 type Message =
   | { id: number; kind: "csv"; buffer: ArrayBuffer; name: string }
@@ -77,7 +84,7 @@ scope.onmessage = async (event: MessageEvent<Message>) => {
           id: "sheet-" + (index + 1),
           name: sheet.name,
           table: loaded.table,
-          settings: initialDataSettings(loaded.table)
+          settings: importedSettings(loaded)
         });
         for (const warning of loaded.warnings)
           if (!warnings.includes(warning)) warnings.push(warning);
@@ -129,7 +136,7 @@ scope.onmessage = async (event: MessageEvent<Message>) => {
         kind: "loaded",
         name: `${xlsxName} — ${selectedName}`,
         table,
-        settings: initialDataSettings(table),
+        settings: importedSettings(loaded),
         warnings: loaded.warnings
       });
       return;

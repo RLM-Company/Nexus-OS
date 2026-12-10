@@ -1,3 +1,5 @@
+import {serializeDataWorkbook,type DataWorkbook} from "@cosmora/contracts/data-workbook";
+import {calculateWorkbookFormulas,formulaKey} from "@cosmora/contracts/data-formulas";
 import { makeXlsxStyles } from "./studio-data-xlsx-styles";
 import { validateStyleCells } from "@cosmora/contracts/data-cell-styles";
 import type { CsvTable } from "./studio-csv";
@@ -146,6 +148,10 @@ export async function exportDataXlsx(
   );
   add("xl/styles.xml", declaration + styles.xml());
   add("xl/worksheets/sheet1.xml", parts.join(""));
+  return zipWorkbook(files,signal);
+}
+
+async function zipWorkbook(files:Record<string,Uint8Array>,signal:AbortSignal):Promise<Blob>{
   const { zip } = await import("fflate");
   signal.throwIfAborted();
   const output = await new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
@@ -172,4 +178,61 @@ export async function exportDataXlsx(
   signal.throwIfAborted();
   if (output.byteLength > DATA_LIMITS.exportBytes) throw new Error("Архив XLSX превышает 32 МБ.");
   return new Blob([output], { type: XLSX_MIME });
+}
+
+/** Native formulas only on explicit request, from validated marked cells, with no external references.
+ * Excel may recalculate differently (numeric text, rounding and precedence). JSON is the lossless format. */
+export async function exportWorkbookXlsx(book:DataWorkbook,mode:"values"|"formulas",signal:AbortSignal,progress?:(rows:number)=>void):Promise<Blob>{
+  signal.throwIfAborted();serializeDataWorkbook(book);
+  if(mode!=="values"&&mode!=="formulas")throw Error("Неизвестный режим XLSX.");
+  const files:Record<string,Uint8Array>={};
+  let total=0,done=0;
+  const add=(name:string,xml:string)=>{
+    const bytes=encoder.encode(xml);total+=bytes.byteLength;
+    if(total>DATA_LIMITS.exportBytes)throw Error("Книга превышает 32 МБ XML. Используйте JSON.");
+    files[name]=bytes;
+  };
+  const registry=makeXlsxStyles(book.sheets[0]!.settings,main);
+  const attr=(raw:string)=>text(raw).replaceAll('"',"&quot;").replaceAll("'","&apos;");
+  const names=book.sheets.map((sheet,i)=>'<sheet name="'+attr(sheet.name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join("");
+  const count=book.sheets.length,active=book.sheets.findIndex(s=>s.id===book.active_sheet);
+  add("[Content_Types].xml",declaration+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+book.sheets.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join("")+'</Types>');
+  add("_rels/.rels",declaration+'<Relationships xmlns="'+packageRelations+'"><Relationship Id="rId1" Type="'+relations+'/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+  add("xl/workbook.xml",declaration+'<workbook xmlns="'+main+'" xmlns:r="'+relations+'"><bookViews><workbookView activeTab="'+active+'"/></bookViews><sheets>'+names+'</sheets>'+(mode==="formulas"?'<calcPr calcMode="auto" fullCalcOnLoad="1"/>':"")+'</workbook>');
+  add("xl/_rels/workbook.xml.rels",declaration+'<Relationships xmlns="'+packageRelations+'">'+book.sheets.map((_,i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+relations+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join("")+'<Relationship Id="rId'+(count+1)+'" Type="'+relations+'/styles" Target="styles.xml"/></Relationships>');
+  for(const [i,sheet] of book.sheets.entries()){
+    signal.throwIfAborted();
+    const {table,settings}=sheet;
+    const styleId=i===0?registry.id:registry.register(settings);
+    const formulas=new Map(calculateWorkbookFormulas(book.sheets,sheet.id).map(cell=>[formulaKey(cell.row,cell.column),cell.value]));
+    if(mode==="formulas"&&[...formulas.values()].some(value=>value.startsWith("#")))throw Error("В книге есть ошибки формул. Исправьте их или экспортируйте значения.");
+    const last=columnName(table.headers.length-1)+(table.rows.length+1),parts:string[]=[];
+    let sheetBytes=0;
+    const push=(part:string)=>{sheetBytes+=encoder.encode(part).byteLength;if(total+sheetBytes>DATA_LIMITS.exportBytes)throw Error("Книга превышает 32 МБ XML. Используйте JSON.");parts.push(part);};
+    push(declaration+'<worksheet xmlns="'+main+'"><dimension ref="A1:'+last+'"/><sheetViews><sheetView workbookViewId="0"'+(i===active?' tabSelected="1"':"")+'><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="'+table.headers.length+'" width="22" customWidth="1"/></cols><sheetData>');
+    function row(values:string[],r:number){
+      return '<row r="'+(r+2)+'">'+values.map((raw,c)=>{
+        const ref=columnName(c)+(r+2),style=styleId(r,c),s=style?' s="'+style+'"':"",calculated=formulas.get(formulaKey(r,c));
+        if(calculated!==undefined&&mode==="formulas"){
+          // The local parser has accepted the complete expression and all referenced sheets.
+          // Semicolons outside quoted sheet names become OOXML comma argument separators.
+          const expression=raw.slice(1).replace(/'[^']*'|;/gu,token=>token===";"?",":token);
+          const n=numberValue(calculated);
+          if(n===null)throw Error("Результат формулы не помещается в точность Excel. Используйте JSON или экспорт значений.");
+          return '<c r="'+ref+'" t="n"'+s+'><f>'+text(expression)+'</f><v>'+n+'</v></c>';
+        }
+        const value=calculated??raw,n=r>=0&&(calculated!==undefined||settings.types[c]==="number")?numberValue(value):null;
+        return n!==null?'<c r="'+ref+'" t="n"'+s+'><v>'+n+'</v></c>':'<c r="'+ref+'" t="inlineStr"'+s+'><is><t xml:space="preserve">'+text(value)+'</t></is></c>';
+      }).join("")+'</row>';
+    }
+    push(row(table.headers,-1));
+    for(const [r,values] of table.rows.entries()){
+      signal.throwIfAborted();push(row(values,r));done++;
+      if(done%256===0){progress?.(done);await new Promise<void>(resolve=>setTimeout(resolve,0));}
+    }
+    push('</sheetData><autoFilter ref="A1:'+last+'"/></worksheet>');
+    add("xl/worksheets/sheet"+(i+1)+".xml",parts.join(""));
+  }
+  add("xl/styles.xml",declaration+registry.xml());progress?.(done);
+  return zipWorkbook(files,signal);
 }

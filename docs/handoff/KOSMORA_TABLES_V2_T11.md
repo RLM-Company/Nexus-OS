@@ -1,0 +1,3 @@
+# T11 — workbook XLSX compatibility
+
+Export all sheets/all source rows and columns, shared direct cell styles, active sheet and cached numeric values. Default values-only export; explicit native formula export uses the bounded local parser and rejects errors. Excel recalculation semantics may differ; save lossless JSON too. External formula-like literal text remains inline text. Import supported direct style subset and infer columns that contain only native numeric cells. Imported formulas remain cached/inert by default, not activated; complex styles, custom formats, native charts/pivots, hidden sheets and formula reactivation remain limitations. CI and external Office roundtrip pending.

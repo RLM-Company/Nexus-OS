@@ -3,7 +3,6 @@ import type { DataSettings } from "./studio-data-core";
 
 const rgb = (hex: string) => "FF" + hex.slice(1).toUpperCase();
 export function makeXlsxStyles(settings: DataSettings, main: string) {
-  const map = styleMap(settings);
   const fonts = [
     '<font><sz val="11"/><name val="Calibri"/></font>',
     '<font><b/><sz val="11"/><name val="Calibri"/></font>'
@@ -31,7 +30,6 @@ export function makeXlsxStyles(settings: DataSettings, main: string) {
     ids.set(value, id);
     return id;
   };
-  const byCell = new Map<string, number>();
   function addStyle(style: CellStyle, header: boolean) {
     const font = intern(
       fonts,
@@ -92,9 +90,15 @@ export function makeXlsxStyles(settings: DataSettings, main: string) {
         "</xf>"
     );
   }
-  for (const [key, style] of map) byCell.set(key, addStyle(style, key.startsWith("-1:")));
+  function register(sheet:DataSettings){
+    const cells=new Map<string,number>();
+    for(const [key,style] of styleMap(sheet))cells.set(key,addStyle(style,key.startsWith("-1:")));
+    return (row:number,col:number)=>cells.get(styleKey(row,col))??(row===-1?1:0);
+  }
+  const id=register(settings);
   return {
-    id: (row: number, col: number) => byCell.get(styleKey(row, col)) ?? (row === -1 ? 1 : 0),
+    id,
+    register,
     xml: () =>
       '<styleSheet xmlns="' +
       main +
