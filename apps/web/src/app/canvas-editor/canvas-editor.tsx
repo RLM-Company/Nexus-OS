@@ -20,6 +20,8 @@ import { createDocxReport, createPdfReport, downloadReport } from "../studio-fil
 import { MarkdownToolbar } from "./markdown-toolbar";
 import { CanvasSearch } from "./canvas-search";
 import { SitePreview } from "../sites/site-preview";
+import { SiteQualityPanel } from "../sites/site-quality-panel";
+import { SiteFormTester } from "../sites/site-form-tester";
 import { SiteInteractivePreview } from "../sites/site-interactive-preview";
 import { editVisualElement, moveVisualElement } from "../sites/site-visual-edit";
 import { siteHtmlForPreview } from "../sites/site-preview-source";
@@ -1332,6 +1334,10 @@ function ScopedCanvasEditor({
               catch { return ["index.html"]; }
             })()} onNavigate={(path) => { setSiteFileSelection({ scope: siteFileScope, path }); }} />
           )}
+          {sitePreview && !revisionPreview && (draft.format === "html" || draft.format === "code") && siteMode !== "code" && (
+            <SiteQualityPanel content={draft.content} format={draft.format} />
+          )}
+          {sitePreview && !revisionPreview && activeSitePreview !== null && siteMode === "preview" && <SiteFormTester content={activeSitePreview} />}
           {sitePreview && siteMode === "diff" && !loaded && <p>Сохраните первую версию сайта, чтобы сравнить изменения.</p>}
           {loaded && (
             <section className={styles.history} hidden={sitePreview && (siteMode === "preview" || siteMode === "code")}>
