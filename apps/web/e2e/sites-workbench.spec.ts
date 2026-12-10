@@ -336,3 +336,26 @@ test("studio panes use real project files and preserve the draft across view swi
   await mode.getByRole("button", { name: "Обзор" }).click();
   await expect(source).toHaveValue(doc);
 });
+
+
+test("generates a multi-page Work bundle and opens the actual project and shared stylesheet", async ({ page, request }) => {
+  const id = await project(request);
+  await page.goto(`/?surface=sites&project=${id}`);
+  await page.getByRole("combobox", { name: "Проект сайта", exact: true }).selectOption(id);
+  await page.getByLabel("Что создаём?", { exact: true }).fill("E2E_WEBSITE_WORK_MULTI: сайт студии");
+  await page.getByRole("combobox", { name: "Тип сайта" }).selectOption("multi");
+  await page.getByLabel("Дополнительные страницы (адреса)").fill("about");
+  await page.getByLabel("Целевая аудитория").fill("Архитекторы");
+  await page.getByRole("button", { name: "Создать сайт", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Сайт подготовлен" })).toBeVisible();
+  await page.getByRole("button", { name: "Открыть сайт в редакторе", exact: true }).click();
+  const canvas = page.getByRole("region", { name: "Редактор Canvas" });
+  const tree = canvas.getByRole("region", { name: "Дерево файлов сайта" });
+  await expect(tree.getByRole("button", { name: "styles.css", exact: true })).toBeVisible();
+  await tree.getByRole("button", { name: "about.html", exact: true }).click();
+  const heading = canvas.frameLocator('iframe[title="Статический предпросмотр сайта"]').getByRole("heading", { name: "О студии" });
+  await expect(heading).toBeVisible();
+  await expect(heading).toHaveCSS("color", "rgb(25, 50, 75)");
+  await canvas.getByRole("button", { name: "Сохранить версию", exact: true }).click();
+  await expect(canvas.getByRole("status").filter({ hasText: "Артефакт создан" })).toBeVisible();
+});

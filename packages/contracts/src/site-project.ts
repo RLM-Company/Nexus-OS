@@ -33,6 +33,7 @@ export type SiteProject = {
   resources: SiteResource[];
   pages?: SitePage[];
   next_block_id?: number;
+  stylesheet?: string;
   html: string;
 };
 
@@ -62,6 +63,7 @@ export function parseSiteProject(source: string): SiteProject {
     !Array.isArray(project.resources) ||
     project.resources.length > 32 ||
     typeof project.html !== "string" ||
+    (project.stylesheet !== undefined && !validSiteStylesheet(project.stylesheet)) ||
     (project.next_block_id !== undefined &&
       (!Number.isSafeInteger(project.next_block_id) || project.next_block_id < 1))
   )
@@ -258,7 +260,7 @@ export function removeSiteBlock(source: string, id: string): SiteEditResult {
 
 export type SiteProjectFile = {
   path: string;
-  kind: "page" | "asset";
+  kind: "page" | "style" | "asset";
   mediaType: string;
   content: string;
   encoding: "utf8" | "base64";
@@ -281,6 +283,10 @@ export function siteProjectFiles(project: SiteProject): SiteProjectFile[] {
       content: page.html,
       encoding: "utf8"
     })),
+    ...(project.stylesheet === undefined ? [] : [{
+      path: "styles.css", kind: "style" as const, mediaType: "text/css",
+      content: project.stylesheet, encoding: "utf8" as const
+    }]),
     ...project.resources.map((resource): SiteProjectFile => ({
       path: "resources/" + resource.name,
       kind: "asset",
@@ -310,4 +316,84 @@ export function editSiteResource(source: string, resource: SiteResource) {
   } catch {
     return { ok: false as const, error: "RESULT_INVALID" };
   }
+}
+
+
+/** Static shared stylesheet. No markup termination or external CSS imports.
+ * This is a bounded format check, not a publication security audit. */
+export function validSiteStylesheet(value: unknown): value is string {
+  return typeof value === "string" && Boolean(value.trim()) &&
+    new TextEncoder().encode(value).length <= SITE_BLOCK_MAX_BYTES &&
+    !/[<>\u0000]/u.test(value) && !/@import\b|url\s*\(/iu.test(value);
+}
+
+export function sitePageForPreview(project: SiteProject, path = "index.html"): string | null {
+  const html = path === "index.html" ? project.html :
+    project.pages?.find((page) => page.slug + ".html" === path)?.html;
+  if (html === undefined) return null;
+  if (!project.stylesheet) return html;
+  // staticSiteDocument performs the actual inert parsing and sandboxing.
+  return html.replace(/<\/head\s*>/iu, (close) => "<style>" + project.stylesheet + "</style>" + close);
+}
+
+export const SITE_GENERATED_PAGE_LIMIT = 6;
+export const SITE_PAGE_SLUG_PATTERN = "^[a-z][a-z0-9-]{0,39}$";
+
+export function validSitePageSlugs(slugs: readonly string[]): boolean {
+  return slugs.length >= 1 && slugs.length <= SITE_GENERATED_PAGE_LIMIT - 1 &&
+    new Set(slugs).size === slugs.length &&
+    slugs.every((slug) => PAGE_SLUG.test(slug) && slug !== "index");
+}
+
+export function siteBundleInstruction(slugs: readonly string[]): string {
+  return "Generate a static multi-page website with exactly these files: " +
+    ["index.html", ...slugs.map((slug) => slug + ".html"), "styles.css"].join(", ") +
+    ". Return the normal files JSON envelope. Each HTML file is a complete document with head, title and body. Use shared styles.css; do not include link tags (the platform attaches CSS for preview and export), scripts, forms, external assets or inline event handlers. Link pages with relative file names. Provide distinct useful content on every page, semantic headings, responsive layouts and owner language. Do not claim hosting or deployment. CSS must not use @import, url() or markup. Keep each file below 64 KiB.";
+}
+
+/** Validate and derive the editable project from the exact returned files.
+ * The file inventory is canonical, not another separately generated copy. */
+export function generatedSiteProject(
+  files: readonly { name: string; content: string }[],
+  slugs: readonly string[],
+  title: string
+): string {
+  if (!validSitePageSlugs(slugs)) throw Error("INVALID_WEBSITE_RESULT");
+  const names = ["index.html", ...slugs.map((slug) => slug + ".html"), "styles.css"];
+  const byName = new Map(files.map((file) => [file.name, file.content]));
+  if (files.length !== names.length || byName.size !== names.length ||
+    names.some((name) => !byName.has(name))) throw Error("INVALID_WEBSITE_RESULT");
+  const stylesheet = byName.get("styles.css");
+  if (!validSiteStylesheet(stylesheet)) throw Error("INVALID_WEBSITE_RESULT");
+  const readPage = (name: string) => {
+    const html = validateWebsiteDocument(byName.get(name)!);
+    if (!/<head(?:\s|>)/iu.test(html) || !/<\/head\s*>/iu.test(html) ||
+      !/<title(?:\s|>)[\s\S]+?<\/title\s*>/iu.test(html) ||
+      /<(?:script|iframe|object|embed|form|base|link)(?:\s|>|\/)|\son[a-z]+\s*=|javascript\s*:/iu.test(html))
+      throw Error("INVALID_WEBSITE_RESULT");
+    for (const match of html.matchAll(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/giu)) {
+      const href = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+      if (href && !href.startsWith("#") && !names.includes(href.split("#")[0]!))
+        throw Error("INVALID_WEBSITE_RESULT");
+      if (href && !href.startsWith("#") && !href.split("#")[0]!.endsWith(".html"))
+        throw Error("INVALID_WEBSITE_RESULT");
+    }
+    return html;
+  };
+  const html = readPage("index.html");
+  const pages = slugs.map((slug) => {
+    const page = readPage(slug + ".html");
+    const pageTitle = /<title(?:\s[^>]*)?>([\s\S]+?)<\/title\s*>/iu.exec(page)?.[1]?.trim();
+    return { slug, title: (pageTitle || slug).slice(0, 120).toWellFormed(), html: page };
+  });
+  const body = /<body(?:\s[^>]*)?>([\s\S]*)<\/body\s*>\s*<\/html\s*>\s*$/iu.exec(html)?.[1];
+  if (!body?.trim()) throw Error("INVALID_WEBSITE_RESULT");
+  const project: SiteProject = {
+    format: SITE_PROJECT_FORMAT, title: title.slice(0, 120).toWellFormed() || "Сайт",
+    html, pages, stylesheet, resources: [],
+    blocks: [{ id: "section-1", title: "Главная", html: body }], next_block_id: 2
+  };
+  const json = JSON.stringify(project, null, 2);
+  try { parseSiteProject(json); } catch { throw Error("INVALID_WEBSITE_RESULT"); }
+  return json;
 }

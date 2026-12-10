@@ -8,6 +8,7 @@ import {
   validateGameProjectFiles,
   GAME_PROJECT_INSTRUCTION
 } from "@cosmora/contracts/game-project";
+import { generatedSiteProject, siteBundleInstruction } from "@cosmora/contracts/site-project";
 import {
   validateWebsiteDocument,
   WEBSITE_OUTPUT_INSTRUCTION
@@ -485,8 +486,8 @@ export class ManagerWorkCoordinator {
           (work.request.output_contract?.kind === "website"
             ? "\n" +
               (stage === "draft"
-                ? WEBSITE_OUTPUT_INSTRUCTION
-                : "The final website artifact is a self-contained static index.html file, not a public deployment. Keep the prescribed JSON schema for this current stage.")
+                ? (work.request.output_contract.page_slugs ? siteBundleInstruction(work.request.output_contract.page_slugs) : WEBSITE_OUTPUT_INSTRUCTION)
+                : (work.request.output_contract.page_slugs ? "Plan or review a static multi-page bundle with shared CSS and these page slugs: " + work.request.output_contract.page_slugs.join(", ") + ". No deployment. Keep the prescribed JSON schema." : "The final website artifact is a self-contained static index.html file, not a public deployment. Keep the prescribed JSON schema for this current stage."))
             : "") +
           (work.request.output_contract?.kind === "game"
             ? "\n" +
@@ -1070,9 +1071,13 @@ export class ManagerWorkCoordinator {
             }
           }
           if (work.request.output_contract?.kind === "website") {
-            if (value.files.length !== 1 || value.files[0]!.name !== "index.html")
-              throw new Error("INVALID_WEBSITE_RESULT");
-            validateWebsiteDocument(value.files[0]!.content);
+            if (work.request.output_contract.page_slugs) {
+              generatedSiteProject(value.files, work.request.output_contract.page_slugs, work.plan?.summary ?? "Сайт");
+            } else {
+              if (value.files.length !== 1 || value.files[0]!.name !== "index.html")
+                throw new Error("INVALID_WEBSITE_RESULT");
+              validateWebsiteDocument(value.files[0]!.content);
+            }
           }
           if (work.request.output_contract?.kind === "game_project") {
             validateGameProjectFiles(value.files);

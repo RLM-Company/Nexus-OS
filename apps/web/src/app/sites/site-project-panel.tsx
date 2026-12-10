@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { editSiteResource, parseSiteProject } from "./site-project";
+import { editSiteResource, parseSiteProject, sitePageForPreview } from "./site-project";
 import {
   addSiteBlock,
   editSiteSection,
@@ -278,7 +278,7 @@ export function SiteProjectPanel({
             >
               Применить HTML страницы
             </button>
-            <SitePreview content={activePage.html} />
+            <SitePreview content={sitePageForPreview(project, activePage.slug + ".html") ?? activePage.html} />
           </section>
         )}
       </details>
