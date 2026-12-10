@@ -53,6 +53,12 @@ test("S08–S13: bounded runtime, resource upload, form test, audit and verified
   });
   await expect.poll(async () => JSON.parse(await input.inputValue()).resources.length).toBe(1);
   await canvas.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(
+    canvas.frameLocator('iframe[title="Статический предпросмотр сайта"]').getByRole("heading", {
+      name: "Студия",
+      exact: true
+    })
+  ).toBeVisible();
   const runtime = canvas.getByRole("region", { name: "Интерактивный просмотр сайта" });
   await runtime.getByRole("button", { name: "Запустить интерактивный просмотр" }).click();
   const iframe = runtime.locator("iframe");

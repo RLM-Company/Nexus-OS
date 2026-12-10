@@ -317,7 +317,11 @@ export function SitePreview({
           />
         </div>
       ) : (
-        <p role="status">Обновляю предпросмотр…</p>
+        <div className={styles.frameArea} aria-busy="true">
+          <div className={`${styles.frame} ${styles[viewport]}`}>
+            <p role="status">Обновляю предпросмотр…</p>
+          </div>
+        </div>
       )}
     </section>
   );

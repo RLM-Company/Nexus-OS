@@ -74,7 +74,7 @@ test("Documents 2.0 creates, edits, reloads, exports and reviews evidence with a
     .getByText("Document Intelligence · сравнение источников и ИИ-критик", { exact: true })
     .click();
   const review = editor.locator("details").filter({
-    has: editor.getByText("Document Intelligence · сравнение источников и ИИ-критик", {
+    has: page.getByText("Document Intelligence · сравнение источников и ИИ-критик", {
       exact: true
     })
   });
