@@ -104,3 +104,5 @@ export * from "./stars-organization-members.js";
 export * from "./stars-organization-memory.js";
 
 export * from "./stars-proactive.js";
+
+export * from "./documents-v2.js";

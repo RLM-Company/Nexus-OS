@@ -1,0 +1,119 @@
+import { Type, type Static } from "typebox";
+
+const id = Type.String({ minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9._:-]+$" });
+const revision = Type.Integer({ minimum: 1 });
+const page = Type.Integer({ minimum: 1, maximum: 100_000 });
+const offset = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+const hash = Type.String({ pattern: "^[a-f0-9]{64}$" });
+const text = Type.String({ maxLength: 100_000 });
+const mm = Type.Number({ minimum: 0, maximum: 500 });
+const style = Type.Object(
+  {
+    font_family: Type.String({ minLength: 1, maxLength: 128 }),
+    font_pt: Type.Number({ minimum: 4, maximum: 144 }),
+    line_spacing: Type.Number({ minimum: 0.5, maximum: 4 }),
+    first_line_mm: mm,
+    alignment: Type.Union([
+      Type.Literal("left"),
+      Type.Literal("center"),
+      Type.Literal("right"),
+      Type.Literal("justify")
+    ])
+  },
+  { additionalProperties: false }
+);
+
+export const DocumentsV2AnchorSchema = Type.Object(
+  {
+    source_id: id,
+    source_revision: revision,
+    page: Type.Union([page, Type.Null()]),
+    fragment_id: id,
+    fragment_sha256: hash,
+    start_utf16: offset,
+    end_utf16: offset,
+    quote: Type.String({ minLength: 1, maxLength: 100_000 })
+  },
+  { additionalProperties: false }
+);
+export type DocumentsV2Anchor = Static<typeof DocumentsV2AnchorSchema>;
+
+const base = { id, style_id: Type.Optional(id) };
+const cell = Type.Array(text, { minItems: 1, maxItems: 100 });
+const headingLevel = Type.Integer({ minimum: 1, maximum: 6 });
+const tableRows = Type.Array(cell, { minItems: 1, maxItems: 1000 });
+export const DocumentsV2BlockSchema = Type.Union([
+  Type.Object({ ...base, kind: Type.Literal("paragraph"), text }, { additionalProperties: false }),
+  Type.Object(
+    { ...base, kind: Type.Literal("heading"), level: headingLevel, text },
+    { additionalProperties: false }
+  ),
+  Type.Object(
+    { ...base, kind: Type.Literal("table"), rows: tableRows },
+    { additionalProperties: false }
+  ),
+  Type.Object(
+    { ...base, kind: Type.Literal("image"), asset_id: id, alt: text },
+    { additionalProperties: false }
+  ),
+  Type.Object({ ...base, kind: Type.Literal("page_break") }, { additionalProperties: false })
+]);
+export type DocumentsV2Block = Static<typeof DocumentsV2BlockSchema>;
+
+const citationFields = { id, block_id: id, anchor: DocumentsV2AnchorSchema };
+const citationSchema = Type.Object(citationFields, { additionalProperties: false });
+
+export const DocumentsV2Schema = Type.Object(
+  {
+    format: Type.Literal("kosmora.document.v2"),
+    id,
+    revision,
+    title: Type.String({ minLength: 1, maxLength: 500 }),
+    page_layout: Type.Object(
+      {
+        width_mm: Type.Number({ minimum: 50, maximum: 500 }),
+        height_mm: Type.Number({ minimum: 50, maximum: 500 }),
+        margin_top_mm: mm,
+        margin_bottom_mm: mm,
+        margin_left_mm: mm,
+        margin_right_mm: mm
+      },
+      { additionalProperties: false }
+    ),
+    default_style: style,
+    formatting_locked: Type.Boolean(),
+    styles: Type.Array(Type.Object({ id, value: style }, { additionalProperties: false }), {
+      maxItems: 1000
+    }),
+    blocks: Type.Array(DocumentsV2BlockSchema, { maxItems: 100_000 }),
+    citations: Type.Array(citationSchema, { maxItems: 100_000 })
+  },
+  { additionalProperties: false }
+);
+export type DocumentsV2 = Static<typeof DocumentsV2Schema>;
+
+export const DocumentsV2CoverageSchema = Type.Object(
+  {
+    source_id: id,
+    source_revision: revision,
+    total_pages: page,
+    pages: Type.Array(
+      Type.Object(
+        {
+          page,
+          state: Type.Union([
+            Type.Literal("pending"),
+            Type.Literal("indexed"),
+            Type.Literal("reviewed"),
+            Type.Literal("unreadable"),
+            Type.Literal("failed")
+          ])
+        },
+        { additionalProperties: false }
+      ),
+      { maxItems: 100_000 }
+    )
+  },
+  { additionalProperties: false }
+);
+export type DocumentsV2Coverage = Static<typeof DocumentsV2CoverageSchema>;
