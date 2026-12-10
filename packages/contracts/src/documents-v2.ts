@@ -82,7 +82,10 @@ export const DocumentsV2Schema = Type.Object(
     }),
     blocks: Type.Array(DocumentsV2BlockSchema, { maxItems: 100_000 }),
     citations: Type.Array(
-      Type.Object({ id, block_id: id, anchor: DocumentsV2AnchorSchema }, { additionalProperties: false }),
+      Type.Object(
+        { id, block_id: id, anchor: DocumentsV2AnchorSchema },
+        { additionalProperties: false }
+      ),
       { maxItems: 100_000 }
     )
   },
