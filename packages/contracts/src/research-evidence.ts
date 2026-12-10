@@ -293,28 +293,24 @@ function numericTemplate(quote: string) {
 }
 /** A conservative review of saved evidence, not a publisher reputation rating or fact check. */
 export function reviewResearchSources(input: readonly ReviewSource[]): ResearchSourceReview {
-  const read = input
-    .slice(0, 30)
-    .flatMap((source, index) =>
-      source.status === "read"
-        ? [
-            {
-              source,
-              id: "S" + (index + 1),
-              host: hostOf(source.url),
-              excerpts: source.passages
-                .slice(0, 3)
-                .map((text, i) => ({
-                  text,
-                  id: "S" + (index + 1) + ":E" + (i + 1),
-                  normalized: exactText(text),
-                  shingles: shingles(text),
-                  numeric: numericTemplate(text)
-                }))
-            }
-          ]
-        : []
-    );
+  const read = input.slice(0, 30).flatMap((source, index) =>
+    source.status === "read"
+      ? [
+          {
+            source,
+            id: "S" + (index + 1),
+            host: hostOf(source.url),
+            excerpts: source.passages.slice(0, 3).map((text, i) => ({
+              text,
+              id: "S" + (index + 1) + ":E" + (i + 1),
+              normalized: exactText(text),
+              shingles: shingles(text),
+              numeric: numericTemplate(text)
+            }))
+          }
+        ]
+      : []
+  );
   const parents = read.map((_, i) => i);
   const root = (i: number): number => {
     while (parents[i] !== i) i = parents[i]!;
@@ -566,12 +562,22 @@ export function auditResearchClaims(
 
 export function claimAuditDetail(row: ResearchClaimAudit): string {
   return (
-    "Выдержек: " + row.references.length +
-    "; источников: " + row.sourceCount +
-    "; групп сходства: " + row.groupCount +
-    "; совпадение терминов в одной выдержке: " + row.matched + "/" + row.total +
-    "; недоступных ссылок: " + row.unavailable +
-    "; повторов: " + row.repeated +
-    "; возможных числовых расхождений: " + row.conflictCount + "."
+    "Выдержек: " +
+    row.references.length +
+    "; источников: " +
+    row.sourceCount +
+    "; групп сходства: " +
+    row.groupCount +
+    "; совпадение терминов в одной выдержке: " +
+    row.matched +
+    "/" +
+    row.total +
+    "; недоступных ссылок: " +
+    row.unavailable +
+    "; повторов: " +
+    row.repeated +
+    "; возможных числовых расхождений: " +
+    row.conflictCount +
+    "."
   );
 }
