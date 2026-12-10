@@ -916,7 +916,7 @@ function ScopedCanvasEditor({
       <div className={styles.layout} data-site-files={sitePreview && !siteFilesVisible ? "closed" : "open"}>
         <nav className={styles.files} aria-label="Артефакты проекта" hidden={sitePreview && !siteFilesVisible}>
           {sitePreview && (
-            <SiteFileTree key={selected || initialDraft?.storageId || "new"} content={draft.content} format={draft.format} dirty={dirty}
+            <SiteFileTree key={selected || initialDraft?.storageId || "new"} content={draft.content} format={draft.format} dirty={dirty} activePath={siteFilePath}
               onOpen={(file) => {
                 setSiteFileSelection({ scope: siteFileScope, path: file.path });
                 setRevisionPreview(null);
