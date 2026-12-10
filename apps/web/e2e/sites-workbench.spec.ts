@@ -450,3 +450,32 @@ test("visual selection preserves structured blocks and refuses ambiguous markup"
   await expect(inspector.getByText("Элемент не выбран.")).toBeVisible();
   await expect(source).toHaveValue(duplicate);
 });
+
+
+test("file editor applies CSS independently, supports undo redo and guards unapplied changes", async ({ page, request }) => {
+  const id = await project(request);
+  await page.goto(`/?surface=sites&project=${id}`);
+  await page.getByRole("combobox", { name: "Проект сайта", exact: true }).selectOption(id);
+  const canvas = page.getByRole("region", { name: "Редактор Canvas" });
+  await canvas.getByRole("combobox", { name: "Формат", exact: true }).selectOption("code");
+  const source = canvas.getByLabel("Содержимое", { exact: true });
+  const doc = { format: "kosmora.site-project.v1", title: "Тест", html: "<html><head><title>Главная</title></head><body><h1>Главная</h1></body></html>", blocks: [{ id: "hero", title: "Главная", html: "<h1>Главная</h1>" }], resources: [], stylesheet: "h1 { color: red; }" };
+  await source.fill(JSON.stringify(doc));
+  await canvas.getByRole("button", { name: "styles.css", exact: true }).click();
+  const editor = canvas.getByRole("region", { name: "Редактор файла сайта" });
+  await editor.getByRole("button", { name: "Контрольная точка" }).click();
+  await editor.getByLabel("Код выбранного файла").fill("h1 { color: blue; }");
+  await expect(canvas.getByRole("button", { name: "Сохранить версию", exact: true })).toBeDisabled();
+  await expect(editor.getByText("Правка не применена к проекту.")).toBeVisible();
+  await editor.getByRole("button", { name: "Применить файл" }).click();
+  await expect.poll(async () => JSON.parse(await source.inputValue()).stylesheet).toBe("h1 { color: blue; }");
+  expect(JSON.parse(await source.inputValue()).html).toBe(doc.html);
+  await editor.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(async () => JSON.parse(await source.inputValue()).stylesheet).toBe(doc.stylesheet);
+  await editor.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect.poll(async () => JSON.parse(await source.inputValue()).stylesheet).toBe("h1 { color: blue; }");
+  await editor.getByRole("button", { name: "Подсветка" }).click();
+  await expect(editor.getByLabel("Подсветка синтаксиса")).toContainText("blue");
+  await canvas.getByRole("button", { name: "Сохранить версию", exact: true }).click();
+  await expect(canvas.getByRole("status").filter({ hasText: "Артефакт создан" })).toBeVisible();
+});
