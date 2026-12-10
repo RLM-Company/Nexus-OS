@@ -12,6 +12,10 @@ for (const key of [
   "MODEL_API_KEY",
   "MODEL_BASE_URL",
   "MODEL_REGISTRY_PATH",
+  "KOSMORA_SEMANTIC_MODEL_DIR",
+  "DOCUMENT_READER_URL",
+  "DOCUMENT_READER_TOKEN_FILE",
+  "DOCUMENT_READER_IMAGE",
   "GITHUB_TOKEN",
   "GITHUB_API_TOKEN",
   "KOSMORA_SERVICE_CONNECTIONS_JSON",
@@ -37,6 +41,9 @@ if (process.env.KOSMORA_STUDIO_HTTP_IMAGE_FIXTURE === "1") {
 process.env.MODEL_PROVIDER = "mock";
 process.env.MODEL_PROVIDER_ID = "mock";
 process.env.MODEL_NAME = "manager";
+// Documents acceptance uses only the local mock transport and TXT extraction.
+process.env.KOSMORA_DOCUMENTS_V2_ENABLED = "true";
+process.env.KOSMORA_DOCUMENTS_V2_GENERATION_ENABLED = "true";
 // A separate synthetic owner may import a completed recording through the real HTTP route.
 const fixtureOwner = "e2e-chat-owner-b";
 const recordings = new MediaFileStore(media);
