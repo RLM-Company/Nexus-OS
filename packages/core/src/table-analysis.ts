@@ -34,7 +34,13 @@ export function selectTable(source: string, scope: TableScope): TableSelection {
   let workspace: DataWorkspace;
   try {
     workspace = parseDataWorkspace(source);
-    workspace = {...workspace,table:materializeFormulaValues(workspace.table,calculateTableFormulas(workspace.table,workspace.settings))};
+    workspace = {
+      ...workspace,
+      table: materializeFormulaValues(
+        workspace.table,
+        calculateTableFormulas(workspace.table, workspace.settings)
+      )
+    };
   } catch {
     throw new TableAnalysisError("TABLE_WORKSPACE_INVALID");
   }

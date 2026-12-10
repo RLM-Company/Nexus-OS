@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { formulaKey, spreadsheetAddress, materializeFormulaValues, type FormulaValue } from "@cosmora/contracts/data-formulas";
+import {
+  formulaKey,
+  spreadsheetAddress,
+  materializeFormulaValues,
+  type FormulaValue
+} from "@cosmora/contracts/data-formulas";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import type { CsvTable } from "./studio-csv";
 import type { DataCellEdit } from "./studio-data-edit";
@@ -146,10 +151,24 @@ export function DataWorkbench({
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState(false);
   const [cellEdit, setCellEdit] = useState<DataCellEdit | null>(null);
-  const [formulaEnabled,setFormulaEnabled]=useState(false);
-  const [formulaValues,setFormulaValues]=useState<FormulaValue[]>([]);
-  const calculated=useMemo(()=>table?materializeFormulaValues(table,formulaValues.filter(cell=>cell.row<table.rows.length&&cell.column<table.headers.length)):null,[table,formulaValues]);
-  const formulaMap=useMemo(()=>new Map(formulaValues.map(cell=>[formulaKey(cell.row,cell.column),cell.value])),[formulaValues]);
+  const [formulaEnabled, setFormulaEnabled] = useState(false);
+  const [formulaValues, setFormulaValues] = useState<FormulaValue[]>([]);
+  const calculated = useMemo(
+    () =>
+      table
+        ? materializeFormulaValues(
+            table,
+            formulaValues.filter(
+              (cell) => cell.row < table.rows.length && cell.column < table.headers.length
+            )
+          )
+        : null,
+    [table, formulaValues]
+  );
+  const formulaMap = useMemo(
+    () => new Map(formulaValues.map((cell) => [formulaKey(cell.row, cell.column), cell.value])),
+    [formulaValues]
+  );
   const [undoEdits, setUndoEdits] = useState<TableHistoryEntry[]>([]);
   const [redoEdits, setRedoEdits] = useState<TableHistoryEntry[]>([]);
   const [serverBusy, setServerBusy] = useState(false);
@@ -208,7 +227,7 @@ export function DataWorkbench({
         setTable(response.table);
         setSettings(response.settings);
         setFormulaValues([]);
-    setResult(null);
+        setResult(null);
         setBusy(false);
         setProgress("");
         setPage(0);
@@ -392,11 +411,19 @@ export function DataWorkbench({
   function commitCell(edit: DataCellEdit) {
     if (!table || !settings || busy || exporting || serverBusy) return;
     try {
-      const before={table,settings};
-      const next=applyFormulaEdit(before,edit,formulaEnabled);
-      if(next===before){setCellEdit(null);return;}
+      const before = { table, settings };
+      const next = applyFormulaEdit(before, edit, formulaEnabled);
+      if (next === before) {
+        setCellEdit(null);
+        return;
+      }
       applyState(next);
-      setUndoEdits(items=>pushTableHistory(items,next.settings===settings?makeCellHistory(edit):makeStructureHistory(before,next)));
+      setUndoEdits((items) =>
+        pushTableHistory(
+          items,
+          next.settings === settings ? makeCellHistory(edit) : makeStructureHistory(before, next)
+        )
+      );
       setRedoEdits([]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось изменить ячейку.");
@@ -477,10 +504,16 @@ export function DataWorkbench({
               signal: AbortSignal,
               progress: (rows: number) => void
             ) => exportData(table, indexes, settings, kind, signal, progress);
-      const blob = await exportRows(calculated ?? table, result.indexes, settings, controller.signal, (value) => {
-        if (!controller.signal.aborted)
-          setProgress(`Выгружено ${value} из ${result.indexes.length} строк`);
-      });
+      const blob = await exportRows(
+        calculated ?? table,
+        result.indexes,
+        settings,
+        controller.signal,
+        (value) => {
+          if (!controller.signal.aborted)
+            setProgress(`Выгружено ${value} из ${result.indexes.length} строк`);
+        }
+      );
       controller.signal.throwIfAborted();
       download(blob, `${cleanFilename(name)}-filtered.${kind}`);
       setNotice(`Экспортировано ${result.indexes.length} полных строк (${blob.size} байт).`);
@@ -1050,7 +1083,12 @@ export function DataWorkbench({
             </div>
             <div className={styles.box}>
               <h3>Таблица</h3>
-              <small>Формулы: {settings.formula_cells?.length??0} · ошибок: {formulaValues.filter(cell=>cell.value.startsWith("#")).length}. CSV/XLSX и отчёты содержат вычисленные значения; workspace JSON сохраняет формулы. При активных формулах изменение координат строк и столбцов заблокировано.</small>
+              <small>
+                Формулы: {settings.formula_cells?.length ?? 0} · ошибок:{" "}
+                {formulaValues.filter((cell) => cell.value.startsWith("#")).length}. CSV/XLSX и
+                отчёты содержат вычисленные значения; workspace JSON сохраняет формулы. При активных
+                формулах изменение координат строк и столбцов заблокировано.
+              </small>
               <div className={styles.controls}>
                 <label>
                   <input
@@ -1084,8 +1122,19 @@ export function DataWorkbench({
                     Строка {cellEdit.row + 1}, столбец {cellEdit.column + 1}:{" "}
                     {columns[cellEdit.column]}
                   </label>
-                  <label><input type="checkbox" checked={formulaEnabled} onChange={event=>setFormulaEnabled(event.target.checked)}/>Вычислять как формулу</label>
-                  <small>Адрес {spreadsheetAddress(cellEdit.row,cellEdit.column)}; строка 1 — заголовки, данные начинаются с A2. Например =SUM(A2:A5), =A2*B2. Десятичная точка; аргументы через запятую или точку с запятой.</small>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={formulaEnabled}
+                      onChange={(event) => setFormulaEnabled(event.target.checked)}
+                    />
+                    Вычислять как формулу
+                  </label>
+                  <small>
+                    Адрес {spreadsheetAddress(cellEdit.row, cellEdit.column)}; строка 1 — заголовки,
+                    данные начинаются с A2. Например =SUM(A2:A5), =A2*B2. Десятичная точка;
+                    аргументы через запятую или точку с запятой.
+                  </small>
                   <textarea
                     id="data-cell-value"
                     aria-label="Новое значение ячейки"
@@ -1137,7 +1186,11 @@ export function DataWorkbench({
                                 disabled={busy || exporting}
                                 aria-label={`Изменить ячейку: строка ${idx + 1}, столбец ${col + 1}`}
                                 onClick={() => {
-                                  setFormulaEnabled(settings.formula_cells?.some(cell=>cell.row===idx&&cell.column===col)??false);
+                                  setFormulaEnabled(
+                                    settings.formula_cells?.some(
+                                      (cell) => cell.row === idx && cell.column === col
+                                    ) ?? false
+                                  );
                                   setCellEdit({
                                     row: idx,
                                     column: col,
@@ -1146,10 +1199,11 @@ export function DataWorkbench({
                                   });
                                 }}
                               >
-                                {formulaMap.get(formulaKey(idx,col)) ?? (table.rows[idx]?.[col] || "—")}
+                                {formulaMap.get(formulaKey(idx, col)) ??
+                                  (table.rows[idx]?.[col] || "—")}
                               </button>
                             ) : (
-                              formulaMap.get(formulaKey(idx,col)) ?? table.rows[idx]?.[col]
+                              (formulaMap.get(formulaKey(idx, col)) ?? table.rows[idx]?.[col])
                             )}
                           </td>
                         ))}

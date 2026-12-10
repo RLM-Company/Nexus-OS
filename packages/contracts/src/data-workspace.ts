@@ -97,7 +97,15 @@ export function validateDataSettings(value: unknown, width: number): asserts val
     )
       throw new Error("Недопустимые параметры фильтра.");
   }
-  if (value.formula_cells !== undefined && (!Array.isArray(value.formula_cells) || value.formula_cells.length > FORMULA_LIMIT || value.formula_cells.some(cell => !isRecord(cell) || !int(cell.row, DATA_LIMITS.rows) || !int(cell.column, width)))) throw Error("Некорректный список формул.");
+  if (
+    value.formula_cells !== undefined &&
+    (!Array.isArray(value.formula_cells) ||
+      value.formula_cells.length > FORMULA_LIMIT ||
+      value.formula_cells.some(
+        (cell) => !isRecord(cell) || !int(cell.row, DATA_LIMITS.rows) || !int(cell.column, width)
+      ))
+  )
+    throw Error("Некорректный список формул.");
   const sort = value.sort;
   if (
     sort !== null &&
