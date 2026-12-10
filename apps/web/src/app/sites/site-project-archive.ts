@@ -17,7 +17,8 @@ document.addEventListener("click", event => {
   if (!target) return;
   target.hidden = match[1] === "hide" || (match[1] === "toggle" && !target.hidden);
 });`;
-const hasRuntime = (html: string) => /\bdata-site-action\s*=\s*["'](?:toggle|show|hide):[A-Za-z][A-Za-z0-9_-]{0,59}["']/u.test(html);
+const hasRuntime = (html: string) =>
+  /\bdata-site-action\s*=\s*["'](?:toggle|show|hide):[A-Za-z][A-Za-z0-9_-]{0,59}["']/u.test(html);
 
 /**
  * Publishable export of an addressable site project. `index.html` is the
@@ -33,8 +34,16 @@ export function createSiteProjectArchive(source: string): Uint8Array {
     ? [{ slug: "index", title: project.title || "Главная" }, ...project.pages]
     : [];
   const pageHtml = (html: string, slug: string) => {
-    if (hasRuntime(html)) html = html.replace(/<\/body\s*>/iu, (close) => '<script src="site-runtime.js" defer></script>' + close);
-    if (project.stylesheet) html = html.replace(/<\/head\s*>/iu, (close) => '<link rel="stylesheet" href="styles.css">' + close);
+    if (hasRuntime(html))
+      html = html.replace(
+        /<\/body\s*>/iu,
+        (close) => '<script src="site-runtime.js" defer></script>' + close
+      );
+    if (project.stylesheet)
+      html = html.replace(
+        /<\/head\s*>/iu,
+        (close) => '<link rel="stylesheet" href="styles.css">' + close
+      );
     if (!links.length) return html;
     const nav =
       '<nav aria-label="Страницы сайта"><ul>' +
@@ -57,12 +66,15 @@ export function createSiteProjectArchive(source: string): Uint8Array {
         "Статический хост не обрабатывает заявки. Для записи данных формы требуется настроенный обработчик.\n"
     )
   };
-  if ([project.html, ...(project.pages ?? []).map((page) => page.html)].some(hasRuntime)) entries[RUNTIME_ENTRY] = strToU8(RUNTIME_SOURCE);
+  if ([project.html, ...(project.pages ?? []).map((page) => page.html)].some(hasRuntime))
+    entries[RUNTIME_ENTRY] = strToU8(RUNTIME_SOURCE);
   for (const file of siteProjectFiles(project)) {
     entries[file.path] =
       file.kind === "page"
         ? strToU8(pageHtml(file.content, file.path.slice(0, -5)))
-        : file.encoding === "utf8" ? strToU8(file.content) : Uint8Array.from(atob(file.content), (character) => character.charCodeAt(0));
+        : file.encoding === "utf8"
+          ? strToU8(file.content)
+          : Uint8Array.from(atob(file.content), (character) => character.charCodeAt(0));
   }
   return zipSync(entries, { level: 6 });
 }
@@ -70,7 +82,9 @@ export function createSiteProjectArchive(source: string): Uint8Array {
 /** Restore only bounded canonical archives. Validate all entries before
  * extraction and compare source files with the canonical project snapshot. */
 export function readSiteProjectArchive(archive: Uint8Array): string {
-  const invalid = (): never => { throw Error("INVALID_SITE_ARCHIVE"); };
+  const invalid = (): never => {
+    throw Error("INVALID_SITE_ARCHIVE");
+  };
   if (!archive.byteLength || archive.byteLength > SITE_ARCHIVE_MAX_BYTES) return invalid();
   const names = new Set<string>();
   let total = 0;
@@ -78,11 +92,21 @@ export function readSiteProjectArchive(archive: Uint8Array): string {
     const entries = unzipSync(archive, {
       filter(info) {
         const name = info.name;
-        if (!/^(?:project\.json|README\.txt|[a-z][a-z0-9-]{0,39}\.html|styles\.css|site-runtime\.js|resources\/[A-Za-z0-9._-]{1,80})$/u.test(name) ||
-          name.endsWith("/.") || name.endsWith("/..") || names.has(name.toLowerCase()) ||
-          !Number.isSafeInteger(info.originalSize) || info.originalSize < 0 ||
-          !Number.isSafeInteger(info.size) || info.size < 0 || info.size > SITE_ARCHIVE_MAX_BYTES ||
-          (info.compression !== 0 && info.compression !== 8)) return invalid();
+        if (
+          !/^(?:project\.json|README\.txt|[a-z][a-z0-9-]{0,39}\.html|styles\.css|site-runtime\.js|resources\/[A-Za-z0-9._-]{1,80})$/u.test(
+            name
+          ) ||
+          name.endsWith("/.") ||
+          name.endsWith("/..") ||
+          names.has(name.toLowerCase()) ||
+          !Number.isSafeInteger(info.originalSize) ||
+          info.originalSize < 0 ||
+          !Number.isSafeInteger(info.size) ||
+          info.size < 0 ||
+          info.size > SITE_ARCHIVE_MAX_BYTES ||
+          (info.compression !== 0 && info.compression !== 8)
+        )
+          return invalid();
         names.add(name.toLowerCase());
         total += info.originalSize;
         if (names.size > 45 || total > 2 * SITE_ARCHIVE_MAX_BYTES) return invalid();
@@ -100,9 +124,12 @@ export function readSiteProjectArchive(archive: Uint8Array): string {
     for (const name of expectedNames) {
       // README may vary between versions. It is documentation, not executable source.
       if (name === "README.txt") continue;
-      const a = entries[name], b = expected[name];
+      const a = entries[name],
+        b = expected[name];
       if (!a || !b || a.length !== b.length || a.some((byte, i) => byte !== b[i])) return invalid();
     }
     return source;
-  } catch { return invalid(); }
+  } catch {
+    return invalid();
+  }
 }

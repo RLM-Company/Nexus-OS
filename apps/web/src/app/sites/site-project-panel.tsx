@@ -283,32 +283,67 @@ export function SiteProjectPanel({
             >
               Применить HTML страницы
             </button>
-            <SitePreview content={sitePageForPreview(project, activePage.slug + ".html") ?? activePage.html} />
+            <SitePreview
+              content={sitePageForPreview(project, activePage.slug + ".html") ?? activePage.html}
+            />
           </section>
         )}
       </details>
       <h4>Связанные ресурсы ({resources.length})</h4>
-      <label>Загрузить файл ресурса (PNG, JPEG, WebP, TXT)
-        <input type="file" accept=".png,.jpg,.jpeg,.webp,.txt,.md" disabled={disabled || uploading} onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-          if (!file) return;
-          const startedWith = content;
-          if (file.size > 64 * 1024) { setError("Ресурс превышает 64 КиБ."); return; }
-          setUploading(true);
-          void file.arrayBuffer().then((buffer) => {
-            if (latest.current !== startedWith) throw Error("Проект изменился во время загрузки. Повторите.");
-            const resource = siteResourceFromBytes(file.name, new Uint8Array(buffer));
-            if (resources.some((item) => item.name.toLowerCase() === resource.name.toLowerCase()) && !window.confirm("Заменить существующий ресурс?")) return;
-            apply(editSiteResource(startedWith, resource));
-          }).catch((cause) => setError(cause instanceof Error ? cause.message : "Загрузка не удалась.")).finally(() => setUploading(false));
-        }} />
+      <label>
+        Загрузить файл ресурса (PNG, JPEG, WebP, TXT)
+        <input
+          type="file"
+          accept=".png,.jpg,.jpeg,.webp,.txt,.md"
+          disabled={disabled || uploading}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (!file) return;
+            const startedWith = content;
+            if (file.size > 64 * 1024) {
+              setError("Ресурс превышает 64 КиБ.");
+              return;
+            }
+            setUploading(true);
+            void file
+              .arrayBuffer()
+              .then((buffer) => {
+                if (latest.current !== startedWith)
+                  throw Error("Проект изменился во время загрузки. Повторите.");
+                const resource = siteResourceFromBytes(file.name, new Uint8Array(buffer));
+                if (
+                  resources.some(
+                    (item) => item.name.toLowerCase() === resource.name.toLowerCase()
+                  ) &&
+                  !window.confirm("Заменить существующий ресурс?")
+                )
+                  return;
+                apply(editSiteResource(startedWith, resource));
+              })
+              .catch((cause) =>
+                setError(cause instanceof Error ? cause.message : "Загрузка не удалась.")
+              )
+              .finally(() => setUploading(false));
+          }}
+        />
       </label>
-      <SiteMediaPicker content={content} disabled={disabled || uploading} onImport={(resource) => {
-        if (resources.some((item) => item.name.toLowerCase() === resource.name.toLowerCase()) && !window.confirm("Заменить существующий ресурс?")) return;
-        apply(editSiteResource(content, resource));
-      }} />
-      <p className={styles.caption}>Добавьте путь resources/имя в HTML. Галерея импортирует уже сохранённые изображения без новой генерации.</p>
+      <SiteMediaPicker
+        content={content}
+        disabled={disabled || uploading}
+        onImport={(resource) => {
+          if (
+            resources.some((item) => item.name.toLowerCase() === resource.name.toLowerCase()) &&
+            !window.confirm("Заменить существующий ресурс?")
+          )
+            return;
+          apply(editSiteResource(content, resource));
+        }}
+      />
+      <p className={styles.caption}>
+        Добавьте путь resources/имя в HTML. Галерея импортирует уже сохранённые изображения без
+        новой генерации.
+      </p>
       {resources.map((resource) => (
         <div key={resource.name} className={styles.assetRow}>
           <span>
