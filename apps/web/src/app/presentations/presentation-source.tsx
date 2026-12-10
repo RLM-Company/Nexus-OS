@@ -129,6 +129,7 @@ export function PresentationSource({ deckId, disabled }: { deckId: string; disab
           <label>
             Подготовка содержания
             <select
+              aria-label="Подготовка содержания"
               value={source.source_mode}
               onChange={(event) =>
                 edit({ source_mode: event.target.value === "provided" ? "provided" : "generate" })

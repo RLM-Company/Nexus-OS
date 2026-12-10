@@ -1,0 +1,51 @@
+name: Temporary Documents v2 CI diagnostics
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.head_ref == 'fix/documents-v2-d03-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned formatter output
+        run: |
+          set -euo pipefail
+          pnpm exec prettier --write apps/api/src/account-settings/privacy/integrated-adapters.ts docs/handoff/KOSMORA_DOCUMENTS_V2_D02.md packages/core/src/documents-v2-ingestion.ts packages/core/test/documents-v2-ingestion.test.ts packages/db/src/documents-v2-store.ts packages/db/test/documents-v2-store.test.ts apps/web/src/app/media-generation/image-studio-batch-panel.tsx apps/web/src/app/presentations/presentation-source.tsx apps/web/e2e/image-studio-batch.spec.ts apps/web/e2e/presentation-image-workspace.spec.ts
+          git diff --name-only -z | while IFS= read -r -d '' f; do
+            printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+            base64 -w 120 "$f"
+            printf 'KOSMORA_FORMAT_END\n'
+          done
+      - run: pnpm typecheck
+      - run: pnpm lint
+        if: always()
+      - run: pnpm --filter @cosmora/core exec vitest run test/documents-v2-ingestion.test.ts
+        if: always()
+      - run: pnpm --filter @cosmora/db exec vitest run test/documents-v2-store.test.ts
+        if: always()
+      - run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+        if: always()
+      - name: Reproduce both browser regressions
+        if: always()
+        run: pnpm --filter @cosmora/web exec playwright test e2e/image-studio-batch.spec.ts e2e/presentation-image-workspace.spec.ts
+        env:
+          KOSMORA_E2E_PRODUCTION: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
