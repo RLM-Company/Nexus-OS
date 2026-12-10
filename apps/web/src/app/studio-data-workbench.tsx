@@ -3,7 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import type { CsvTable } from "./studio-csv";
-import { applyDataCellEdit, DATA_EDIT_HISTORY_LIMIT, type DataCellEdit } from "./studio-data-edit";
+import { applyDataCellEdit, type DataCellEdit } from "./studio-data-edit";
+import {
+  applyTableStructure,
+  applyTableHistory,
+  createTableState,
+  makeCellHistory,
+  makeStructureHistory,
+  pushTableHistory,
+  type TableState,
+  type TableHistoryEntry,
+  type TableStructureOperation
+} from "./studio-data-structure";
+import { TableCreatePanel, TableStructurePanel } from "./studio-data-structure-panel";
 import {
   DATA_LIMITS,
   type DataChart,
@@ -132,8 +144,8 @@ export function DataWorkbench({
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState(false);
   const [cellEdit, setCellEdit] = useState<DataCellEdit | null>(null);
-  const [undoEdits, setUndoEdits] = useState<DataCellEdit[]>([]);
-  const [redoEdits, setRedoEdits] = useState<DataCellEdit[]>([]);
+  const [undoEdits, setUndoEdits] = useState<TableHistoryEntry[]>([]);
+  const [redoEdits, setRedoEdits] = useState<TableHistoryEntry[]>([]);
   const [serverBusy, setServerBusy] = useState(false);
   const [sourceEpoch, setSourceEpoch] = useState(0);
   const [xlsxSheets, setXlsxSheets] = useState<XlsxSheet[] | null>(null);
@@ -319,31 +331,87 @@ export function DataWorkbench({
     // Settings are immutable; queries supersede stale results by id.
   }, [table, settings]);
 
-  function commitCell(edit: DataCellEdit, action: "edit" | "undo" | "redo" = "edit") {
-    if (!table || busy || exporting) return;
+  function applyState(next: TableState) {
+    stopAll();
+    setResult(null);
+    setBusy(true);
+    setTable(next.table);
+    setSettings(next.settings);
+    setCellEdit(null);
+    setNotice("Таблица изменена. Сохраните её в проекте или выгрузите workspace JSON.");
+  }
+  function createTable(
+    title: string,
+    rows: number,
+    columns: number,
+    preset: "blank" | "budget" | "tasks"
+  ) {
+    if (busy || exporting || serverBusy) return;
     try {
-      const next = applyDataCellEdit(table, edit, action === "undo");
+      const next = createTableState(rows, columns, preset);
+      if (
+        (table || xlsxSheets) &&
+        !window.confirm(
+          "Открыть новую таблицу? Несохранённые изменения текущей таблицы будут потеряны."
+        )
+      )
+        return;
+      setSourceEpoch((value) => value + 1);
+      setName(title);
+      setXlsxSheets(null);
+      setXlsxSheet(-1);
+      setUndoEdits([]);
+      setRedoEdits([]);
+      setEditing(true);
+      applyState(next);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось создать таблицу.");
+    }
+  }
+  function commitStructure(operation: TableStructureOperation) {
+    if (!table || !settings || busy || exporting || serverBusy || cellEdit) return;
+    try {
+      const before = { table, settings },
+        after = applyTableStructure(before, operation);
+      if (after === before) return;
+      applyState(after);
+      setUndoEdits((items) => pushTableHistory(items, makeStructureHistory(before, after)));
+      setRedoEdits([]);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось изменить структуру.");
+    }
+  }
+  function commitCell(edit: DataCellEdit) {
+    if (!table || !settings || busy || exporting || serverBusy) return;
+    try {
+      const next = applyDataCellEdit(table, edit);
       if (next === table) {
         setCellEdit(null);
         return;
       }
-      stopAll();
-      setResult(null);
-      setBusy(true);
-      setTable(next);
-      setCellEdit(null);
-      if (action === "undo") {
-        setUndoEdits((items) => items.slice(0, -1));
-        setRedoEdits((items) => [...items, edit]);
-      } else {
-        setUndoEdits((items) => [...items, edit].slice(-DATA_EDIT_HISTORY_LIMIT));
-        setRedoEdits((items) => (action === "redo" ? items.slice(0, -1) : []));
-      }
-      setNotice(
-        "Таблица изменена. Сохраните workspace JSON или выгрузите результат, чтобы сохранить правки."
-      );
+      applyState({ table: next, settings });
+      setUndoEdits((items) => pushTableHistory(items, makeCellHistory(edit)));
+      setRedoEdits([]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось изменить ячейку.");
+    }
+  }
+  function moveHistory(undo: boolean) {
+    if (!table || !settings || busy || exporting || serverBusy || cellEdit) return;
+    const entries = undo ? undoEdits : redoEdits;
+    const entry = entries[entries.length - 1];
+    if (!entry) return;
+    try {
+      applyState(applyTableHistory({ table, settings }, entry, undo));
+      if (undo) {
+        setUndoEdits((items) => items.slice(0, -1));
+        setRedoEdits((items) => pushTableHistory(items, entry));
+      } else {
+        setRedoEdits((items) => items.slice(0, -1));
+        setUndoEdits((items) => pushTableHistory(items, entry));
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "История недоступна.");
     }
   }
 
@@ -523,6 +591,7 @@ export function DataWorkbench({
             <p>Фильтруйте данные, сравнивайте значения и сохраняйте результаты.</p>
           </div>
         </header>
+        <TableCreatePanel disabled={busy || exporting || serverBusy} onCreate={createTable} />
         <div className={styles.box}>
           <label className={styles.fileLabel} htmlFor="data-file">
             Открыть таблицу или сохранённый проект
@@ -604,6 +673,11 @@ export function DataWorkbench({
               {columns.length} колонок · после фильтра:{" "}
               {result ? result.indexes.length.toLocaleString("ru") : "пересчёт"}
             </div>
+            <TableStructurePanel
+              table={table}
+              disabled={busy || exporting || serverBusy || !!cellEdit}
+              onChange={commitStructure}
+            />
             <div className={styles.box}>
               <h3>Столбцы и явные типы</h3>
               <p className={styles.muted}>
@@ -985,14 +1059,14 @@ export function DataWorkbench({
                 <button
                   type="button"
                   disabled={busy || exporting || !undoEdits.length || !!cellEdit}
-                  onClick={() => commitCell(undoEdits[undoEdits.length - 1]!, "undo")}
+                  onClick={() => moveHistory(true)}
                 >
                   Отменить правку
                 </button>
                 <button
                   type="button"
                   disabled={busy || exporting || !redoEdits.length || !!cellEdit}
-                  onClick={() => commitCell(redoEdits[redoEdits.length - 1]!, "redo")}
+                  onClick={() => moveHistory(false)}
                 >
                   Повторить правку
                 </button>

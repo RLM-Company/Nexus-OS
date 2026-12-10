@@ -1,0 +1,3 @@
+# Tables 2.0 T01 — creation and structural editing
+
+Reuses the validated workspace v1 format and local worker. New blank, budget and task templates; insert/delete rows and columns, rename columns, bounded TSV paste. Source-coordinate operations remap filters, grouping, types, sorting and chart axes. Shared bounded undo/redo history (20 actions, structural snapshot retention target 32 MB) covers cell and structural changes; structural undo restores settings as well. Existing local and project persistence/export remain compatible. Formula-looking text remains inert; formulas, multi-sheet workbooks, formatting, native charts and AI editing are later stages. No provider calls.
