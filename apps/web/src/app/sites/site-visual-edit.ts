@@ -108,5 +108,22 @@ export function moveVisualElement(content: string, format: string, path: string,
   if (leftAt < 0 || rightAt <= leftAt || html.indexOf(left, leftAt + 1) !== -1 || html.indexOf(right, rightAt + 1) !== -1) throw Error("AMBIGUOUS_ELEMENT");
   const gap = html.slice(leftAt + left.length, rightAt);
   if (gap.trim()) throw Error("NON_ADJACENT_BLOCK");
+  if (format === "code" && path === "index.html") {
+    const project = parseSiteProject(content);
+    const li = project.blocks.findIndex((block) => block.html === left);
+    const ri = project.blocks.findIndex((block) => block.html === right);
+    if (li >= 0 && ri === li + 1) {
+      const blocks = project.blocks.slice();
+      const leftBlock = blocks[li]!;
+      const rightBlock = blocks[ri]!;
+      blocks[li] = rightBlock;
+      blocks[ri] = leftBlock;
+      project.blocks = blocks;
+      project.html = validateWebsiteDocument(replace(html, left + gap + right, right + gap + left));
+      const json = JSON.stringify(project, null, 2);
+      parseSiteProject(json);
+      return json;
+    }
+  }
   return applySource(content, format, path, left + gap + right, right + gap + left);
 }
