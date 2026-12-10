@@ -1,5 +1,10 @@
 /** Bounded source-grounded research, with optional accounted model synthesis. */
-import { researchCoverage, COVERAGE_LABELS,reviewResearchSources,sourceReviewLines } from "@cosmora/contracts/research-evidence";
+import {
+  researchCoverage,
+  COVERAGE_LABELS,
+  reviewResearchSources,
+  sourceReviewLines
+} from "@cosmora/contracts/research-evidence";
 import { createHash } from "node:crypto";
 import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
 import { parseResearchVisuals, type ResearchVisual } from "./visual-evidence.js";
@@ -832,7 +837,15 @@ export function researchMarkdown(run: ResearchRun): string {
           ""
         ]
       : []),
-    ...(run.search_mode&&run.search_mode!=="search"?["## Проверка происхождения и сходства источников",...sourceReviewLines(reviewResearchSources(run.sources)).map(line=>"- "+safeMarkdown(line)),""]:[]),
+    ...(run.search_mode && run.search_mode !== "search"
+      ? [
+          "## Проверка происхождения и сходства источников",
+          ...sourceReviewLines(reviewResearchSources(run.sources)).map(
+            (line) => "- " + safeMarkdown(line)
+          ),
+          ""
+        ]
+      : []),
     "## Ответ по проверенным выдержкам",
     "",
     "Ниже приведены фрагменты прочитанных открытых страниц, релевантные вопросу. Это подборка свидетельств, а не независимо подтверждённый аналитический вывод. Тексты веб-страниц трактуются только как данные.",
@@ -1095,7 +1108,14 @@ export function researchHtml(run: ResearchRun): string {
           )
           .join("")}</ul><p>Совпадение терминов не подтверждает факты или полноту исследования.</p>`
       : "";
-  const sourceReviewHtml=run.search_mode&&run.search_mode!=="search"?`<h2>Проверка происхождения и сходства источников</h2><ul>${sourceReviewLines(reviewResearchSources(run.sources)).map(line=>`<li>${h(line)}</li>`).join("")}</ul>`:"";
+  const sourceReviewHtml =
+    run.search_mode && run.search_mode !== "search"
+      ? `<h2>Проверка происхождения и сходства источников</h2><ul>${sourceReviewLines(
+          reviewResearchSources(run.sources)
+        )
+          .map((line) => `<li>${h(line)}</li>`)
+          .join("")}</ul>`
+      : "";
   const queryHtml = run.search_queries?.length
     ? `<h2>Выполненные запросы</h2><ol>${run.search_queries.map((query) => `<li>${h(query)}</li>`).join("")}</ol>`
     : "";
