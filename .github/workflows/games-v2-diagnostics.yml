@@ -2,7 +2,7 @@ name: Games v2 CI diagnostics
 
 on:
   push:
-    branches: [integration/kosmora-games-release]
+    branches: [integration/kosmora-games-release, feat/release-b01-studio-media]
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'integration/kosmora-games-release' || github.ref_name == 'integration/kosmora-games-release'
+    if: github.head_ref == 'integration/kosmora-games-release' || github.ref_name == 'integration/kosmora-games-release' || github.head_ref == 'feat/release-b01-studio-media' || github.ref_name == 'feat/release-b01-studio-media'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
