@@ -25,7 +25,13 @@ it("counts distinct saved references without treating copied evidence as indepen
       summary: [
         {
           text: quote,
-          citations: [citation("S1"), citation("S1"), citation("S2"), citation("S3"), citation("S8")]
+          citations: [
+            citation("S1"),
+            citation("S1"),
+            citation("S2"),
+            citation("S3"),
+            citation("S8")
+          ]
         }
       ],
       disagreements: []
