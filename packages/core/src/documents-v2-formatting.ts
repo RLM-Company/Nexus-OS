@@ -118,19 +118,36 @@ export function replaceStyledText(block: StyledTextBlock, text: string): StyledT
 }
 
 /** Replace an explicit range without ambiguous prefix/suffix inference. */
-export function replaceDocumentTextRange(block: StyledTextBlock, start: number, end: number, replacement: string): StyledTextBlock {
-  if (!validTextSpans(block.text,block.spans) || !textBoundary(block.text,start) || !textBoundary(block.text,end) ||
-      start >= end || !replacement.isWellFormed() || replacement.includes(String.fromCharCode(0)))
+export function replaceDocumentTextRange(
+  block: StyledTextBlock,
+  start: number,
+  end: number,
+  replacement: string
+): StyledTextBlock {
+  if (
+    !validTextSpans(block.text, block.spans) ||
+    !textBoundary(block.text, start) ||
+    !textBoundary(block.text, end) ||
+    start >= end ||
+    !replacement.isWellFormed() ||
+    replacement.includes(String.fromCharCode(0))
+  )
     throw Error("DOCUMENT_EDIT_INVALID_RANGE");
-  const text = block.text.slice(0,start)+replacement+block.text.slice(end);
-  if(text.length>100000)throw Error("DOCUMENT_EDIT_TEXT_LIMIT");
-  const delta = replacement.length-(end-start);
-  const next: DocumentTextSpan[]=[];
-  for(const span of block.spans??[]){
-    if(span.start_utf16<start)next.push({...span,end_utf16:Math.min(start,span.end_utf16)});
-    if(span.end_utf16>end)next.push({...span,start_utf16:Math.max(end,span.start_utf16)+delta,end_utf16:span.end_utf16+delta});
-    if(replacement.length&&span.start_utf16<=start&&span.end_utf16>=end)
-      next.push({start_utf16:start,end_utf16:start+replacement.length,style:span.style});
+  const text = block.text.slice(0, start) + replacement + block.text.slice(end);
+  if (text.length > 100000) throw Error("DOCUMENT_EDIT_TEXT_LIMIT");
+  const delta = replacement.length - (end - start);
+  const next: DocumentTextSpan[] = [];
+  for (const span of block.spans ?? []) {
+    if (span.start_utf16 < start)
+      next.push({ ...span, end_utf16: Math.min(start, span.end_utf16) });
+    if (span.end_utf16 > end)
+      next.push({
+        ...span,
+        start_utf16: Math.max(end, span.start_utf16) + delta,
+        end_utf16: span.end_utf16 + delta
+      });
+    if (replacement.length && span.start_utf16 <= start && span.end_utf16 >= end)
+      next.push({ start_utf16: start, end_utf16: start + replacement.length, style: span.style });
   }
-  return {...block,text,spans:canonical(next)};
+  return { ...block, text, spans: canonical(next) };
 }

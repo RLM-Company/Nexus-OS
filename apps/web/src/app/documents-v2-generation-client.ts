@@ -3,7 +3,9 @@ import type {
   DocumentGenerationPlan,
   DocumentSectionProposal,
   DocumentSelectionProposal,
-  DocumentReview, ReviewMode, ReviewRange
+  DocumentReview,
+  ReviewMode,
+  ReviewRange
 } from "@cosmora/core";
 import { documentRequest, documentsBase, jsonRequest } from "./documents-v2-template-client";
 
@@ -20,7 +22,12 @@ export type JobSummary = {
   updated_at: string;
 };
 export type JobDetail = JobSummary & {
-  result: DocumentGenerationPlan | DocumentSectionProposal | DocumentSelectionProposal | DocumentReview | null;
+  result:
+    | DocumentGenerationPlan
+    | DocumentSectionProposal
+    | DocumentSelectionProposal
+    | DocumentReview
+    | null;
 };
 export type GenerationStatus = { available: boolean; jobs: JobSummary[] };
 export type GenerationSubmission = {

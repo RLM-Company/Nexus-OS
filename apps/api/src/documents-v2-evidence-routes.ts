@@ -325,12 +325,10 @@ export function registerDocumentsV2EvidenceRoutes(
           doc = documents.get(owner, req.params.documentId, req.query.revision);
         const offset = req.query.offset;
         // Five anchors per call bounds the number of hash-checked page reads.
-        const checks = doc.citations
-          .slice(offset, offset + 5)
-          .map((citation) => ({
-            id: citation.id,
-            ...verifySourceAnchor(pages, owner, citation.anchor)
-          }));
+        const checks = doc.citations.slice(offset, offset + 5).map((citation) => ({
+          id: citation.id,
+          ...verifySourceAnchor(pages, owner, citation.anchor)
+        }));
         return {
           revision: doc.revision,
           checks,
