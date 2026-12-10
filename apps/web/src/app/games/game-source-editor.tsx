@@ -8,6 +8,7 @@ import {
 } from "@cosmora/contracts/game-project";
 import { CanvasComparison } from "../canvas-editor/canvas-comparison";
 import { GAME_ARCHIVE_MAX_BYTES, readGameProjectArchive } from "./game-project-archive";
+import { GameQualityPanel } from "./game-quality-panel";
 import { SiteEditAgent } from "../sites/site-edit-agent";
 import { readGameSources } from "./game-project-sources";
 import { migrateGameProject, parseGameProjectV2, GAME_PROJECT_V2_FORMAT } from "@cosmora/contracts/game-project-v2";
@@ -198,6 +199,7 @@ export function GameSourceEditor({
   return (
     <section className={`${styles.editor} ${isV2 ? styles.workspace : ""}`} aria-label="Файлы игры">
       <div className={styles.sources}>
+        <details open className={styles.projectTree}><summary>Файлы проекта</summary>
         <div className={styles.tabs} role="group" aria-label="Исходники игры">
           {project?.files.map((item) => (
             <button
@@ -247,6 +249,7 @@ export function GameSourceEditor({
             Сравнить файл
           </button>
         </div>
+        </details>
         {!raw&&file&&<button type="button" disabled={disabled} onClick={()=>{setCheckpoint({path:selected,content:file.content});setShowDiff(true);}}>Контрольная точка файла</button>}
         <label>
           {!raw && file ? selected : "Исходный пакет игры"}
@@ -310,6 +313,7 @@ export function GameSourceEditor({
       </div>
       {isV2 && (
         <aside className={styles.scenePanel} aria-label="Правая панель сцены и механики">
+          <GameQualityPanel content={content}/>
           <V2ScenePanel
             modelScope={modelScope}
             content={content}

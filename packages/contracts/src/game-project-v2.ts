@@ -108,7 +108,7 @@ export function parseGameProjectV2(source: string): GameProjectV2 {
   }
   if (!Value.Check(GameProjectV2Schema, value)) throw Error("INVALID_GAME_PROJECT_V2");
   const project = value;
-  let total=0;for(const value of Object.values(project.files)){const bytes=new TextEncoder().encode(value).length;total+=bytes;if(bytes>64000||!value.isWellFormed()||value.includes("\\0")||total>128*1024)throw Error("INVALID_GAME_PROJECT_V2");}
+  let total=0;for(const value of Object.values(project.files)){const bytes=new TextEncoder().encode(value).length;total+=bytes;if(bytes>64000||!value.isWellFormed()||value.includes("\0")||total>128*1024)throw Error("INVALID_GAME_PROJECT_V2");}
   if (project.world) {
     if (project.launch.runtime !== "web3d_sandbox" || new Set(project.world.obstacles.map(o=>o.id)).size !== project.world.obstacles.length || !worldPointFree(project.world,project.world.player) || !worldPointFree(project.world,project.world.goal) || Math.hypot(project.world.player.x-project.world.goal.x,project.world.player.z-project.world.goal.z)<1) throw Error("INVALID_GAME_WORLD");
   }
@@ -162,4 +162,22 @@ export function validateGeneratedGameV2(files:readonly {name:string;content:stri
 export function gameV2Instruction(runtime:"canvas2d_worker"|"web3d_sandbox"):string{
   return GAME_PROJECT_V2_INSTRUCTION+" Return exactly one file game.json containing that JSON, not separate files. All three source strings must be nonempty; combined UTF-8 <=128KiB. launch.runtime must be "+runtime+". launch.auto_start=false. "+
   (runtime==="canvas2d_worker"?"Create actual custom playable game.js using game.ctx, game.keys, game.pointer, game.onUpdate(dt), game.onKey(key,down), game.onPointer(pointer). Canvas 800x500. No DOM/network/imports. Omit world. Optional game.getSprite(name) returns a decoded ImageBitmap or undefined; game.getScene(id) returns scene id/title or undefined.":"Create a data-only playable 3D maze: world={player:{x,z},goal:{x,z},speed:3,floor:'#26313c',obstacles:[{id,x,z,width,depth,height,color:'#65758c'}]}. Coordinates -9..9, dimensions .5..6, height .5..4, max32 obstacles, unique IDs, unobstructed player and goal, reachable goal, movement WASD/arrows. Fixed trusted renderer, game_js is a nonempty explanatory comment, not executed. model:null is supported. Do not claim arbitrary 3D code or physics.");
+}
+
+/** Conservative grid reachability diagnostic, not a proof of continuous path existence. */
+export function worldGridReachable(world: GameWorld): boolean {
+  const size=37,step=.5,origin=-9;
+  const point=(i:number)=>({x:origin+(i%size)*step,z:origin+Math.floor(i/size)*step});
+  const nearest=(target:{x:number;z:number})=>{let best=-1,distance=Infinity;for(let i=0;i<size*size;i++){const p=point(i),d=Math.hypot(p.x-target.x,p.z-target.z);if(d<distance&&worldPointFree(world,p)&&worldPointFree(world,{x:(p.x+target.x)/2,z:(p.z+target.z)/2})){distance=d;best=i;}}return distance<=.75?best:-1;};
+  const start=nearest(world.player),goal=nearest(world.goal);if(start<0||goal<0)return false;
+  const queue=[start],seen=new Set(queue);
+  for(let head=0;head<queue.length;head++){
+    const i=queue[head]!;if(i===goal)return true;
+    const row=Math.floor(i/size),col=i%size;
+    for(const next of [col>0?i-1:-1,col<size-1?i+1:-1,row>0?i-size:-1,row<size-1?i+size:-1]){
+      if(next<0||seen.has(next))continue;const a=point(i),b=point(next);
+      if(!worldPointFree(world,b)||!worldPointFree(world,{x:(a.x+b.x)/2,z:(a.z+b.z)/2}))continue;
+      seen.add(next);queue.push(next);
+    }
+  }return false;
 }
