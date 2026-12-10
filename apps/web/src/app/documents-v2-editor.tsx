@@ -6,6 +6,7 @@ import {
   readDocumentRevision, restoreDocumentRevision, type EditHistory, type RevisionSummary
 } from "./documents-v2-editor-client";
 import styles from "./documents-v2-editor.module.css";
+import { StyledTextEditor, DocumentPageFormatting } from "./documents-v2-formatting-panel";
 
 type Props = {
   projectId: string;
@@ -80,6 +81,7 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
       <button type="button" onClick={()=>insert("table")}>Таблица</button>
       <button type="button" onClick={()=>insert("page_break")}>Разрыв страницы</button>
     </fieldset>
+    <DocumentPageFormatting document={draft} disabled={busy} onChange={change}/>
     <div className={styles.paper} style={{
       fontFamily:draft.default_style.font_family,
       fontSize:Math.min(28,Math.max(10,draft.default_style.font_pt))+"px",
@@ -92,6 +94,14 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
       {draft.blocks.map((block,index)=>{
         const cited=draft.citations.some((citation)=>citation.block_id===block.id);
         const protectedBlock=cited||block.kind==="image";
+        let listNumber=1;
+        if(block.kind==="paragraph"&&block.list_kind==="number"){
+          for(let previous=index-1;previous>=0;previous--){
+            const item=draft.blocks[previous]!;
+            if(item.kind!=="paragraph"||item.list_kind!=="number")break;
+            listNumber++;
+          }
+        }
         return <article className={styles.block} key={block.id}>
           <div className={styles.toolbar}>
             <small>{block.kind==="heading"?"Заголовок":block.kind==="paragraph"?"Абзац":block.kind==="table"?"Таблица":block.kind==="image"?"Изображение":"Разрыв страницы"} · {index+1}</small>
@@ -101,11 +111,13 @@ export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
           </div>
           {cited&&<small>Текст с цитатами защищён до подключения редактора источников.</small>}
           {block.kind==="heading"&&<label className={styles.label}>Уровень заголовка<select disabled={busy||cited} value={block.level} onChange={(e)=>changeBlock(index,{...block,level:Number(e.target.value)})}>{[1,2,3,4,5,6].map((level)=><option key={level} value={level}>{level}</option>)}</select></label>}
-          {(block.kind==="heading"||block.kind==="paragraph")&&<textarea
-            aria-label={(block.kind==="heading"?"Заголовок ":"Абзац ")+(index+1)}
-            rows={block.kind==="heading"?2:Math.min(12,Math.max(3,Math.ceil(block.text.length/80)))}
-            value={block.text} maxLength={100000} disabled={busy||cited}
-            onChange={(e)=>changeBlock(index,{...block,text:e.target.value})}/>}
+          {block.kind==="paragraph"&&<label className={styles.label}>Список<select value={block.list_kind??""} disabled={busy||cited||draft.formatting_locked} onChange={(event)=>{
+            const {list_kind:previous,...rest}=block;void previous;
+            const value=event.target.value;
+            changeBlock(index,value==="bullet"||value==="number"?{...rest,list_kind:value}:rest);
+          }}><option value="">Обычный абзац</option><option value="bullet">Маркированный</option><option value="number">Нумерованный</option></select></label>}
+          {(block.kind==="heading"||block.kind==="paragraph")&&<StyledTextEditor block={block} listNumber={listNumber} label={(block.kind==="heading"?"Заголовок ":"Абзац ")+(index+1)} disabled={busy||cited} locked={draft.formatting_locked} onChange={(next)=>changeBlock(index,next)} onError={setError}/>}
+
           {block.kind==="table"&&(block.rows.length*(block.rows[0]?.length??0)<=1000?
             <><div className={styles.table}><table><tbody>{block.rows.map((row,ri)=><tr key={ri}>{row.map((cell,ci)=><td key={ci}><textarea
               aria-label={"Таблица "+(index+1)+", строка "+(ri+1)+", столбец "+(ci+1)}

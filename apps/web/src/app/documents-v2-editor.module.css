@@ -12,3 +12,12 @@
 .table td {min-width:90px;border:1px solid #ddd;}
 .revisionPreview {border:1px solid var(--line);padding:12px;border-radius:var(--radius-control);}
 .revisionPreview pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;}
+
+.textEditor {display:grid;gap:8px;min-width:0;}
+.formatTools {display:flex;flex-wrap:wrap;align-items:end;gap:6px;border:1px solid #ddd;}
+.formatTools label {display:grid;gap:4px;font-size:12px;max-width:145px;}
+.formatTools input[type="color"] {min-width:44px;height:30px;padding:2px;}
+.styledPreview {white-space:pre-wrap;overflow-wrap:anywhere;border:1px dashed #ccc;padding:10px;}
+.pageSettings {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;}
+.pageSettings label {display:grid;gap:4px;min-width:0;}
+.pageSettings input,.pageSettings select {width:100%;min-width:0;padding:6px;border:1px solid var(--line);border-radius:var(--radius-control);color:var(--text);background:var(--bg);}

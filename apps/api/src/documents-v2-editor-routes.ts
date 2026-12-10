@@ -14,11 +14,20 @@ const params = {
 const base = "/api/v1/projects/:projectId/documents-v2/documents/:documentId";
 function error(reply: FastifyReply, cause: unknown) {
   if (cause instanceof DocumentsV2StorageError) {
-    const status = { NOT_FOUND: 404, CONFLICT: 409, INVALID_DOCUMENT: 400, LIMIT: 413, OWNER_DATA_FENCED: 423, CORRUPT: 500 }[cause.code];
+    const status = {
+      NOT_FOUND: 404,
+      CONFLICT: 409,
+      INVALID_DOCUMENT: 400,
+      LIMIT: 413,
+      OWNER_DATA_FENCED: 423,
+      CORRUPT: 500
+    }[cause.code];
     return reply.code(status).send({ error: { code: cause.code } });
   }
   if (cause instanceof Error && /^DOCUMENT_EDIT_[A-Z_]+$/u.test(cause.message))
-    return reply.code(cause.message === "DOCUMENT_EDIT_INVALID" ? 400 : 409).send({ error: { code: cause.message } });
+    return reply
+      .code(cause.message === "DOCUMENT_EDIT_INVALID" ? 400 : 409)
+      .send({ error: { code: cause.message } });
   throw cause;
 }
 export function registerDocumentEditorRoutes(
@@ -27,53 +36,93 @@ export function registerDocumentEditorRoutes(
   identityFor: (request: FastifyRequest) => IdentityContext
 ) {
   const scope = (req: FastifyRequest<{ Params: Params }>) => ({
-    project_id: req.params.projectId, owner_id: identityFor(req).owner_id
+    project_id: req.params.projectId,
+    owner_id: identityFor(req).owner_id
   });
-  app.put<{ Params: Params; Body: DocumentsV2 }>(base, {
-    bodyLimit: 20_000_000,
-    schema: { params: Type.Object(params), body: DocumentsV2Schema }
-  }, (req,reply) => {
-    reply.header("Cache-Control", "private, no-store");
-    try {
-      const owner = scope(req);
-      const current = documents.get(owner,req.params.documentId);
-      const draft = prepareManualDocumentEdit(current,req.body);
-      return documents.save(owner,current.id,current.revision,draft);
-    } catch (cause) {
-      return error(reply,cause);
+  app.put<{ Params: Params; Body: DocumentsV2 }>(
+    base,
+    {
+      bodyLimit: 20_000_000,
+      schema: { params: Type.Object(params), body: DocumentsV2Schema }
+    },
+    (req, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      try {
+        const owner = scope(req);
+        const current = documents.get(owner, req.params.documentId);
+        const draft = prepareManualDocumentEdit(current, req.body);
+        return documents.save(owner, current.id, current.revision, draft);
+      } catch (cause) {
+        return error(reply, cause);
+      }
     }
-  });
-  app.get<{ Params: Params }>(base + "/revisions", { schema: { params: Type.Object(params) } }, (req,reply) => {
-    reply.header("Cache-Control", "private, no-store");
-    try { return { revisions: documents.history(scope(req),req.params.documentId) }; }
-    catch (cause) { return error(reply,cause); }
-  });
-  app.get<{ Params: Revision }>(base + "/revisions/:revision", {
-    schema: { params: Type.Object({ ...params, revision }) }
-  }, (req,reply) => {
-    reply.header("Cache-Control", "private, no-store");
-    try { return documents.get(scope(req),req.params.documentId,req.params.revision); }
-    catch (cause) { return error(reply,cause); }
-  });
-  app.post<{ Params: Params; Body: { expected_revision: number; target_revision: number; approved: true } }>(base + "/restore", {
-    bodyLimit: 4096,
-    schema: { params: Type.Object(params), body: Type.Object({
-      expected_revision: revision, target_revision: revision, approved: Type.Literal(true)
-    }, { additionalProperties: false }) }
-  }, (req,reply) => {
-    reply.header("Cache-Control", "private, no-store");
-    try {
-      const owner = scope(req);
-      const current = documents.get(owner,req.params.documentId);
-      if (current.revision !== req.body.expected_revision) throw new DocumentsV2StorageError("CONFLICT");
-      const target = documents.get(owner,current.id,req.body.target_revision);
-      // Restore is explicit history recovery, but cannot silently unlock current formatting.
-      if (current.formatting_locked && (!target.formatting_locked ||
-        JSON.stringify(current.page_layout) !== JSON.stringify(target.page_layout) ||
-        JSON.stringify(current.default_style) !== JSON.stringify(target.default_style) ||
-        JSON.stringify(current.styles) !== JSON.stringify(target.styles)))
-        throw Error("DOCUMENT_EDIT_FORMAT_LOCKED");
-      return documents.restore(owner,current.id,current.revision,target.revision);
-    } catch (cause) { return error(reply,cause); }
-  });
+  );
+  app.get<{ Params: Params }>(
+    base + "/revisions",
+    { schema: { params: Type.Object(params) } },
+    (req, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      try {
+        return { revisions: documents.history(scope(req), req.params.documentId) };
+      } catch (cause) {
+        return error(reply, cause);
+      }
+    }
+  );
+  app.get<{ Params: Revision }>(
+    base + "/revisions/:revision",
+    {
+      schema: { params: Type.Object({ ...params, revision }) }
+    },
+    (req, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      try {
+        return documents.get(scope(req), req.params.documentId, req.params.revision);
+      } catch (cause) {
+        return error(reply, cause);
+      }
+    }
+  );
+  app.post<{
+    Params: Params;
+    Body: { expected_revision: number; target_revision: number; approved: true };
+  }>(
+    base + "/restore",
+    {
+      bodyLimit: 4096,
+      schema: {
+        params: Type.Object(params),
+        body: Type.Object(
+          {
+            expected_revision: revision,
+            target_revision: revision,
+            approved: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (req, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      try {
+        const owner = scope(req);
+        const current = documents.get(owner, req.params.documentId);
+        if (current.revision !== req.body.expected_revision)
+          throw new DocumentsV2StorageError("CONFLICT");
+        const target = documents.get(owner, current.id, req.body.target_revision);
+        // Restore is explicit history recovery, but cannot silently unlock current formatting.
+        if (
+          current.formatting_locked &&
+          (!target.formatting_locked ||
+            JSON.stringify(current.page_layout) !== JSON.stringify(target.page_layout) ||
+            JSON.stringify(current.default_style) !== JSON.stringify(target.default_style) ||
+            JSON.stringify(current.styles) !== JSON.stringify(target.styles))
+        )
+          throw Error("DOCUMENT_EDIT_FORMAT_LOCKED");
+        return documents.restore(owner, current.id, current.revision, target.revision);
+      } catch (cause) {
+        return error(reply, cause);
+      }
+    }
+  );
 }
