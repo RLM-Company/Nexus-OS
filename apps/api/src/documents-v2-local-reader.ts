@@ -77,7 +77,12 @@ export async function extractWithLocalReader(
   if (!/^[A-Za-z0-9._:-]{1,90}$/u.test(config.version)) throw Error("READER_VERSION_INVALID");
   const source = sources.get(scope, sourceId);
   if (!source.sealed) throw Error("SOURCE_NOT_SEALED");
-  const cap = source.format === "pdf" ? MAX_PDF_BYTES : source.format === "docx" ? MAX_OFFICE_BYTES : MAX_NATIVE_OUTPUT;
+  const cap =
+    source.format === "pdf"
+      ? MAX_PDF_BYTES
+      : source.format === "docx"
+        ? MAX_OFFICE_BYTES
+        : MAX_NATIVE_OUTPUT;
   if (source.bytes > cap) throw Error("READER_FILE_LIMIT");
   const scratch = await mkdtemp(join(tmpdir(), "kosmora-doc-v2-"));
   const file = join(scratch, "original." + source.format);
@@ -97,14 +102,22 @@ export async function extractWithLocalReader(
       let text: string;
       const limitations = ["One logical text unit, not a physical page count."];
       if (source.format === "docx") {
-        const enginePath = existsSync(new URL("./document-workspace/office-text.cjs", import.meta.url))
+        const enginePath = existsSync(
+          new URL("./document-workspace/office-text.cjs", import.meta.url)
+        )
           ? new URL("./document-workspace/office-text.cjs", import.meta.url)
           : new URL("../../../desktop/windows/workspace/office-text.cjs", import.meta.url);
         const engine = require(fileURLToPath(enginePath)) as {
-          extractOfficeText: (name: string, bytes: Buffer, options: { allowEmpty: boolean }) => { text: string };
+          extractOfficeText: (
+            name: string,
+            bytes: Buffer,
+            options: { allowEmpty: boolean }
+          ) => { text: string };
         };
         text = engine.extractOfficeText("original.docx", bytes, { allowEmpty: true }).text;
-        limitations.push("DOCX main-body text only; no physical pagination, headers, notes or image OCR.");
+        limitations.push(
+          "DOCX main-body text only; no physical pagination, headers, notes or image OCR."
+        );
       } else {
         text = decode(bytes);
       }
@@ -112,7 +125,12 @@ export async function extractWithLocalReader(
         coverage: await persistDocumentExtraction(
           pages,
           scope,
-          { source_id: sourceId, original_sha256: source.sha256, total_pages: 1, reader_version: config.version + ":" + source.format },
+          {
+            source_id: sourceId,
+            original_sha256: source.sha256,
+            total_pages: 1,
+            reader_version: config.version + ":" + source.format
+          },
           () => Promise.resolve(textPage(1, "text", text)),
           signal
         ),
@@ -131,16 +149,35 @@ export async function extractWithLocalReader(
       coverage: await persistDocumentExtraction(
         pages,
         scope,
-        { source_id: sourceId, original_sha256: source.sha256, total_pages: pageCount, reader_version: config.version + ":pdf" },
+        {
+          source_id: sourceId,
+          original_sha256: source.sha256,
+          total_pages: pageCount,
+          reader_version: config.version + ":pdf"
+        },
         async (page, abort) => {
           const index = String(page);
-          const native = decode(await run(pdftotext, ["-f", index, "-l", index, "-enc", "UTF-8", "-nopgbrk", file, "-"], scratch, abort));
+          const native = decode(
+            await run(
+              pdftotext,
+              ["-f", index, "-l", index, "-enc", "UTF-8", "-nopgbrk", file, "-"],
+              scratch,
+              abort
+            )
+          );
           if (native.trim()) return textPage(page, "text", native);
           const prefix = join(scratch, "scan");
           const png = prefix + ".png";
           try {
-            await run(pdftoppm, ["-f", index, "-l", index, "-scale-to", "1800", "-singlefile", "-png", file, prefix], scratch, abort);
-            const recognized = decode(await run(tesseract, [png, "stdout", "-l", "rus+eng", "--psm", "3"], scratch, abort));
+            await run(
+              pdftoppm,
+              ["-f", index, "-l", index, "-scale-to", "1800", "-singlefile", "-png", file, prefix],
+              scratch,
+              abort
+            );
+            const recognized = decode(
+              await run(tesseract, [png, "stdout", "-l", "rus+eng", "--psm", "3"], scratch, abort)
+            );
             return textPage(page, "ocr", recognized);
           } finally {
             await rm(png, { force: true });

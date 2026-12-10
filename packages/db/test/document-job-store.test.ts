@@ -1,6 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DocumentJobStore, DocumentSourceStore, openDatabase, runMigrations } from "../src/index.js";
+import {
+  DocumentJobStore,
+  DocumentSourceStore,
+  openDatabase,
+  runMigrations
+} from "../src/index.js";
 
 const scope = { project_id: "p", owner_id: "owner" };
 describe("durable documents job queue", () => {
@@ -10,7 +15,11 @@ describe("durable documents job queue", () => {
   beforeEach(async () => {
     db = openDatabase(":memory:");
     await runMigrations(db);
-    db.sqlite.prepare("INSERT INTO projects(id,owner_id,title,status,created_at,updated_at) VALUES(?,?,?,'ACTIVE','now','now')").run("p", "owner", "Test");
+    db.sqlite
+      .prepare(
+        "INSERT INTO projects(id,owner_id,title,status,created_at,updated_at) VALUES(?,?,?,'ACTIVE','now','now')"
+      )
+      .run("p", "owner", "Test");
     jobs = new DocumentJobStore(db.sqlite);
     sources = new DocumentSourceStore(db.sqlite);
   });
@@ -53,7 +62,10 @@ describe("durable documents job queue", () => {
     expect(reopened.get(scope, id)?.status).toBe("running");
     expect(reopened.claim()).toBeNull();
     expect(reopened.recoverAfterExclusiveRestart()).toBe(1);
-    expect(reopened.get(scope, id)).toMatchObject({ status: "failed", error_code: "READER_INTERRUPTED" });
+    expect(reopened.get(scope, id)).toMatchObject({
+      status: "failed",
+      error_code: "READER_INTERRUPTED"
+    });
     expect(reopened.claim()).toBeNull();
     expect(reopened.finish(claim, "done")).toBe(false);
     reopened.enqueue(scope, id);

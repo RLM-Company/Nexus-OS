@@ -6,7 +6,10 @@ import {
 } from "@cosmora/db";
 
 /** The caller must supply an isolated reader that honors cancellation and drains all child work. */
-export type IsolatedDocumentReader = (claim: DocumentJobClaim, signal: AbortSignal) => Promise<void>;
+export type IsolatedDocumentReader = (
+  claim: DocumentJobClaim,
+  signal: AbortSignal
+) => Promise<void>;
 export class UnconfirmedReaderCleanup extends Error {
   constructor() {
     super("READER_CLEANUP_UNCONFIRMED");
@@ -52,7 +55,8 @@ export class DocumentsV2Worker {
         await this.reader(claim, controller.signal);
         controller.signal.throwIfAborted();
         const coverage = this.pages.coverage(claim.scope, claim.source_id);
-        if (coverage.pages.some((page) => page.state === "pending")) throw Error("INCOMPLETE_EXTRACTION");
+        if (coverage.pages.some((page) => page.state === "pending"))
+          throw Error("INCOMPLETE_EXTRACTION");
         result = "done";
       } catch (error) {
         if (error instanceof UnconfirmedReaderCleanup) cleanupConfirmed = false;

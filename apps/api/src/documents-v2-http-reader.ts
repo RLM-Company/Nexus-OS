@@ -9,9 +9,16 @@ export function createDocumentsV2HttpReader(
   config: { url: string; token: string; image: string }
 ): IsolatedDocumentReader {
   const origin = new URL(config.url);
-  if (!["http:", "https:"].includes(origin.protocol) || origin.username || origin.password ||
-    origin.pathname !== "/" || origin.search || origin.hash ||
-    !/^[A-Za-z0-9_-]{32,256}$/u.test(config.token) || !/^sha256:[a-f0-9]{64}$/u.test(config.image))
+  if (
+    !["http:", "https:"].includes(origin.protocol) ||
+    origin.username ||
+    origin.password ||
+    origin.pathname !== "/" ||
+    origin.search ||
+    origin.hash ||
+    !/^[A-Za-z0-9_-]{32,256}$/u.test(config.token) ||
+    !/^sha256:[a-f0-9]{64}$/u.test(config.image)
+  )
     throw Error("READER_CONFIGURATION_INVALID");
   return async (claim, signal) => {
     signal.throwIfAborted();
@@ -26,9 +33,14 @@ export function createDocumentsV2HttpReader(
         // Wait for verified cleanup even on user cancellation.
         const response = await fetch(new URL("/v1/read/" + operation + "/" + page, origin), {
           method: "POST",
-          headers: { authorization: "Bearer " + config.token, "content-type": "application/octet-stream",
-            "x-original-sha256": source.sha256 },
-          body: new Uint8Array(data), redirect: "error", signal: AbortSignal.timeout(155_000)
+          headers: {
+            authorization: "Bearer " + config.token,
+            "content-type": "application/octet-stream",
+            "x-original-sha256": source.sha256
+          },
+          body: new Uint8Array(data),
+          redirect: "error",
+          signal: AbortSignal.timeout(155_000)
         });
         if (!response.body) throw Error("NO_RESPONSE");
         const reader = response.body.getReader();
@@ -48,7 +60,9 @@ export function createDocumentsV2HttpReader(
         } finally {
           reader.releaseLock();
         }
-        envelope = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))) as Record<string, unknown>;
+        envelope = JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))
+        ) as Record<string, unknown>;
         if (!envelope || envelope.cleanup_verified !== true) throw Error("UNCONFIRMED");
       } catch {
         throw new UnconfirmedReaderCleanup();
@@ -56,23 +70,43 @@ export function createDocumentsV2HttpReader(
       signal.throwIfAborted();
       if (envelope.ok !== true) throw Error("READER_FAILED");
       const result = envelope.result as Record<string, unknown> | undefined;
-      if (!result || result.operation !== operation || result.page !== page || result.sha256 !== source.sha256 ||
-          result.image !== config.image)
+      if (
+        !result ||
+        result.operation !== operation ||
+        result.page !== page ||
+        result.sha256 !== source.sha256 ||
+        result.image !== config.image
+      )
         throw Error("READER_BINDING_MISMATCH");
       return result;
     };
     const total = source.format === "pdf" ? Number((await read("info", 0)).total_pages) : 1;
     if (!Number.isSafeInteger(total) || total < 1 || total > 2000) throw Error("READER_PAGE_LIMIT");
-    await persistDocumentExtraction(pages, claim.scope, {
-      source_id: source.id, original_sha256: source.sha256, total_pages: total,
-      reader_version: config.image + ":" + source.format
-    }, async (page): Promise<ExtractedPage> => {
-      const result = await read(source.format === "pdf" ? "page" : "docx", source.format === "pdf" ? page : 0);
-      if (typeof result.text !== "string" || Buffer.byteLength(result.text) > 2_000_000 ||
-          !["text", "ocr", "unreadable"].includes(String(result.method)))
-        throw Error("READER_RESULT_INVALID");
-      if (result.method === "unreadable" || !result.text.trim()) return { page, state: "unreadable" };
-      return { page, state: result.method === "ocr" ? "ocr" : "text", text: result.text };
-    }, signal);
+    await persistDocumentExtraction(
+      pages,
+      claim.scope,
+      {
+        source_id: source.id,
+        original_sha256: source.sha256,
+        total_pages: total,
+        reader_version: config.image + ":" + source.format
+      },
+      async (page): Promise<ExtractedPage> => {
+        const result = await read(
+          source.format === "pdf" ? "page" : "docx",
+          source.format === "pdf" ? page : 0
+        );
+        if (
+          typeof result.text !== "string" ||
+          Buffer.byteLength(result.text) > 2_000_000 ||
+          !["text", "ocr", "unreadable"].includes(String(result.method))
+        )
+          throw Error("READER_RESULT_INVALID");
+        if (result.method === "unreadable" || !result.text.trim())
+          return { page, state: "unreadable" };
+        return { page, state: result.method === "ocr" ? "ocr" : "text", text: result.text };
+      },
+      signal
+    );
   };
 }

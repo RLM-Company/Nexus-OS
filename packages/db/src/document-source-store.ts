@@ -19,7 +19,8 @@ export type DocumentSource = UploadInput & {
   sealed: number;
 };
 type Chunk = { offset_bytes: number; sha256: string; data: Uint8Array };
-type ErrorCode = "NOT_FOUND" | "CONFLICT" | "INVALID_FILE" | "LIMIT" | "OWNER_DATA_FENCED" | "CORRUPT";
+type ErrorCode =
+  "NOT_FOUND" | "CONFLICT" | "INVALID_FILE" | "LIMIT" | "OWNER_DATA_FENCED" | "CORRUPT";
 export class DocumentSourceError extends Error {
   constructor(readonly code: ErrorCode) {
     super(code);
@@ -34,9 +35,17 @@ export class DocumentSourceStore {
   constructor(private readonly sql: DatabaseSync) {}
 
   private authorize(scope: DocumentSourceScope): void {
-    if (!this.sql.prepare("SELECT 1 FROM projects WHERE id=? AND owner_id=?").get(scope.project_id, scope.owner_id))
+    if (
+      !this.sql
+        .prepare("SELECT 1 FROM projects WHERE id=? AND owner_id=?")
+        .get(scope.project_id, scope.owner_id)
+    )
       throw new DocumentSourceError("NOT_FOUND");
-    if (this.sql.prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'").get(scope.owner_id))
+    if (
+      this.sql
+        .prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'")
+        .get(scope.owner_id)
+    )
       throw new DocumentSourceError("OWNER_DATA_FENCED");
   }
 
@@ -54,7 +63,10 @@ export class DocumentSourceStore {
   }
 
   private lookup(scope: DocumentSourceScope, id: string): DocumentSource | undefined {
-    return this.sql.prepare("SELECT id,name,format,bytes,sha256,received,sealed FROM documents_v2_sources WHERE id=? AND project_id=? AND owner_id=?")
+    return this.sql
+      .prepare(
+        "SELECT id,name,format,bytes,sha256,received,sealed FROM documents_v2_sources WHERE id=? AND project_id=? AND owner_id=?"
+      )
       .get(id, scope.project_id, scope.owner_id) as DocumentSource | undefined;
   }
 
@@ -67,64 +79,134 @@ export class DocumentSourceStore {
 
   begin(scope: DocumentSourceScope, input: UploadInput): DocumentSource {
     const format = input.name.split(".").at(-1)?.toLowerCase() as Format;
-    if (!idPattern.test(input.id) || !/^[^/\\\u0000-\u001f\u007f]{1,180}\.(pdf|docx|txt|csv)$/iu.test(input.name) ||
-      !shaPattern.test(input.sha256) || !Number.isSafeInteger(input.bytes) || input.bytes < 1)
+    if (
+      !idPattern.test(input.id) ||
+      !/^[^/\\]{1,180}\.(pdf|docx|txt|csv)$/iu.test(input.name) ||
+      Array.from(input.name).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) ||
+      !shaPattern.test(input.sha256) ||
+      !Number.isSafeInteger(input.bytes) ||
+      input.bytes < 1
+    )
       throw new DocumentSourceError("INVALID_FILE");
     if (input.bytes > DOCUMENT_SOURCE_LIMITS.fileBytes) throw new DocumentSourceError("LIMIT");
     return this.tx(scope, () => {
       const prior = this.lookup(scope, input.id);
       if (prior) {
-        if (prior.name !== input.name || prior.bytes !== input.bytes || prior.sha256 !== input.sha256)
+        if (
+          prior.name !== input.name ||
+          prior.bytes !== input.bytes ||
+          prior.sha256 !== input.sha256
+        )
           throw new DocumentSourceError("CONFLICT");
         return prior;
       }
       // Reserve declared bytes, not uploaded bytes; incomplete sessions consume quota.
-      const owner = this.sql.prepare("SELECT count(*) n,coalesce(sum(bytes),0) bytes FROM documents_v2_sources WHERE owner_id=?").get(scope.owner_id);
-      const project = this.sql.prepare("SELECT count(*) n,coalesce(sum(bytes),0) bytes FROM documents_v2_sources WHERE owner_id=? AND project_id=?").get(scope.owner_id, scope.project_id);
-      if (Number(owner?.n) >= DOCUMENT_SOURCE_LIMITS.ownerFiles || Number(owner?.bytes) + input.bytes > DOCUMENT_SOURCE_LIMITS.ownerBytes ||
-        Number(project?.n) >= DOCUMENT_SOURCE_LIMITS.projectFiles || Number(project?.bytes) + input.bytes > DOCUMENT_SOURCE_LIMITS.projectBytes)
+      const owner = this.sql
+        .prepare(
+          "SELECT count(*) n,coalesce(sum(bytes),0) bytes FROM documents_v2_sources WHERE owner_id=?"
+        )
+        .get(scope.owner_id);
+      const project = this.sql
+        .prepare(
+          "SELECT count(*) n,coalesce(sum(bytes),0) bytes FROM documents_v2_sources WHERE owner_id=? AND project_id=?"
+        )
+        .get(scope.owner_id, scope.project_id);
+      if (
+        Number(owner?.n) >= DOCUMENT_SOURCE_LIMITS.ownerFiles ||
+        Number(owner?.bytes) + input.bytes > DOCUMENT_SOURCE_LIMITS.ownerBytes ||
+        Number(project?.n) >= DOCUMENT_SOURCE_LIMITS.projectFiles ||
+        Number(project?.bytes) + input.bytes > DOCUMENT_SOURCE_LIMITS.projectBytes
+      )
         throw new DocumentSourceError("LIMIT");
       if (this.sql.prepare("SELECT 1 FROM documents_v2_sources WHERE id=?").get(input.id))
         throw new DocumentSourceError("CONFLICT");
-      this.sql.prepare("INSERT INTO documents_v2_sources(id,project_id,owner_id,name,format,bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?)")
-        .run(input.id, scope.project_id, scope.owner_id, input.name, format, input.bytes, input.sha256, new Date().toISOString());
+      this.sql
+        .prepare(
+          "INSERT INTO documents_v2_sources(id,project_id,owner_id,name,format,bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?)"
+        )
+        .run(
+          input.id,
+          scope.project_id,
+          scope.owner_id,
+          input.name,
+          format,
+          input.bytes,
+          input.sha256,
+          new Date().toISOString()
+        );
       return this.get(scope, input.id);
     });
   }
 
-  append(scope: DocumentSourceScope, id: string, offset: number, data: Uint8Array, sha256: string): DocumentSource {
-    if (!Number.isSafeInteger(offset) || offset < 0 || !shaPattern.test(sha256) ||
-      data.byteLength < 1 || data.byteLength > DOCUMENT_SOURCE_LIMITS.chunkBytes || hash(data) !== sha256)
+  append(
+    scope: DocumentSourceScope,
+    id: string,
+    offset: number,
+    data: Uint8Array,
+    sha256: string
+  ): DocumentSource {
+    if (
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      !shaPattern.test(sha256) ||
+      data.byteLength < 1 ||
+      data.byteLength > DOCUMENT_SOURCE_LIMITS.chunkBytes ||
+      hash(data) !== sha256
+    )
       throw new DocumentSourceError("INVALID_FILE");
     return this.tx(scope, () => {
       const row = this.get(scope, id);
       // Fixed-size chunks except the last; retrying an accepted chunk is harmless.
-      if (offset >= row.bytes || offset % DOCUMENT_SOURCE_LIMITS.chunkBytes !== 0 ||
-        data.byteLength !== Math.min(DOCUMENT_SOURCE_LIMITS.chunkBytes, row.bytes - offset))
+      if (
+        offset >= row.bytes ||
+        offset % DOCUMENT_SOURCE_LIMITS.chunkBytes !== 0 ||
+        data.byteLength !== Math.min(DOCUMENT_SOURCE_LIMITS.chunkBytes, row.bytes - offset)
+      )
         throw new DocumentSourceError("INVALID_FILE");
       if (offset < row.received) {
-        const previous = this.sql.prepare("SELECT sha256,data FROM documents_v2_source_chunks WHERE source_id=? AND offset_bytes=?").get(id, offset) as Omit<Chunk, "offset_bytes"> | undefined;
-        if (!previous || previous.sha256 !== sha256 || !Buffer.from(previous.data).equals(Buffer.from(data)))
+        const previous = this.sql
+          .prepare(
+            "SELECT sha256,data FROM documents_v2_source_chunks WHERE source_id=? AND offset_bytes=?"
+          )
+          .get(id, offset) as Omit<Chunk, "offset_bytes"> | undefined;
+        if (
+          !previous ||
+          previous.sha256 !== sha256 ||
+          !Buffer.from(previous.data).equals(Buffer.from(data))
+        )
           throw new DocumentSourceError("CONFLICT");
         return row;
       }
       if (row.sealed || offset !== row.received) throw new DocumentSourceError("CONFLICT");
-      this.sql.prepare("INSERT INTO documents_v2_source_chunks(source_id,offset_bytes,sha256,data) VALUES(?,?,?,?)").run(id, offset, sha256, data);
-      this.sql.prepare("UPDATE documents_v2_sources SET received=? WHERE id=?").run(offset + data.byteLength, id);
+      this.sql
+        .prepare(
+          "INSERT INTO documents_v2_source_chunks(source_id,offset_bytes,sha256,data) VALUES(?,?,?,?)"
+        )
+        .run(id, offset, sha256, data);
+      this.sql
+        .prepare("UPDATE documents_v2_sources SET received=? WHERE id=?")
+        .run(offset + data.byteLength, id);
       return this.get(scope, id);
     });
   }
 
   private *chunks(id: string): IterableIterator<Chunk> {
-    for (const raw of this.sql.prepare("SELECT offset_bytes,sha256,data FROM documents_v2_source_chunks WHERE source_id=? ORDER BY offset_bytes").iterate(id))
+    for (const raw of this.sql
+      .prepare(
+        "SELECT offset_bytes,sha256,data FROM documents_v2_source_chunks WHERE source_id=? ORDER BY offset_bytes"
+      )
+      .iterate(id))
       yield raw as Chunk;
   }
 
   private *verifiedChunks(row: DocumentSource): IterableIterator<Uint8Array> {
     let offset = 0;
     for (const chunk of this.chunks(row.id)) {
-      if (chunk.offset_bytes !== offset || hash(chunk.data) !== chunk.sha256 ||
-        chunk.data.byteLength !== Math.min(DOCUMENT_SOURCE_LIMITS.chunkBytes, row.bytes - offset))
+      if (
+        chunk.offset_bytes !== offset ||
+        hash(chunk.data) !== chunk.sha256 ||
+        chunk.data.byteLength !== Math.min(DOCUMENT_SOURCE_LIMITS.chunkBytes, row.bytes - offset)
+      )
         throw new DocumentSourceError("CORRUPT");
       offset += chunk.data.byteLength;
       yield chunk.data;
@@ -138,13 +220,19 @@ export class DocumentSourceStore {
       if (row.sealed) return row;
       if (row.received !== row.bytes) throw new DocumentSourceError("CONFLICT");
       const digest = createHash("sha256");
-      const decoder = row.format === "txt" || row.format === "csv" ? new TextDecoder("utf-8", { fatal: true }) : null;
+      const decoder =
+        row.format === "txt" || row.format === "csv"
+          ? new TextDecoder("utf-8", { fatal: true })
+          : null;
       let first = true;
       for (const data of this.verifiedChunks(row)) {
         if (first) {
           if (row.format === "pdf" && Buffer.from(data.subarray(0, 5)).toString() !== "%PDF-")
             throw new DocumentSourceError("INVALID_FILE");
-          if (row.format === "docx" && Buffer.from(data.subarray(0, 4)).toString("hex") !== "504b0304")
+          if (
+            row.format === "docx" &&
+            Buffer.from(data.subarray(0, 4)).toString("hex") !== "504b0304"
+          )
             throw new DocumentSourceError("INVALID_FILE");
           first = false;
         }
@@ -182,7 +270,9 @@ export class DocumentSourceStore {
   cancel(scope: DocumentSourceScope, id: string): void {
     this.tx(scope, () => {
       if (this.get(scope, id).sealed) throw new DocumentSourceError("CONFLICT");
-      this.sql.prepare("DELETE FROM documents_v2_sources WHERE id=? AND project_id=? AND owner_id=?").run(id, scope.project_id, scope.owner_id);
+      this.sql
+        .prepare("DELETE FROM documents_v2_sources WHERE id=? AND project_id=? AND owner_id=?")
+        .run(id, scope.project_id, scope.owner_id);
     });
   }
 }

@@ -13,12 +13,29 @@ export function readerContainerArgs(image, name, operation, page, sha256) {
   )
     throw Error("INVALID_READER_ARGUMENTS");
   return [
-    "create", "--pull=never", "--name", name, "--label", "kosmora.document-reader=true",
-    "--interactive", "--network=none", "--read-only", "--cap-drop=ALL",
-    "--security-opt=no-new-privileges", "--user=65534:65534", "--pids-limit=64",
-    "--memory=512m", "--memory-swap=512m", "--cpus=1", "--log-driver=none",
-    "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
-    image, operation, String(page), sha256
+    "create",
+    "--pull=never",
+    "--name",
+    name,
+    "--label",
+    "kosmora.document-reader=true",
+    "--interactive",
+    "--network=none",
+    "--read-only",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--user=65534:65534",
+    "--pids-limit=64",
+    "--memory=512m",
+    "--memory-swap=512m",
+    "--cpus=1",
+    "--log-driver=none",
+    "--tmpfs",
+    "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
+    image,
+    operation,
+    String(page),
+    sha256
   ];
 }
 
@@ -46,8 +63,12 @@ function command(args, { input, timeout = 10000, max = 65536 } = {}) {
       count += chunk.length;
       if (count > max) stop();
     });
-    child.stdin.on("error", () => { failed = true; });
-    child.on("error", () => { failed = true; });
+    child.stdin.on("error", () => {
+      failed = true;
+    });
+    child.on("error", () => {
+      failed = true;
+    });
     child.on("close", (code) => {
       clearTimeout(timer);
       resolve({ ok: !failed && code === 0, output: Buffer.concat(output) });

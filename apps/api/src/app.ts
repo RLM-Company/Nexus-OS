@@ -234,7 +234,10 @@ import { registerAccountRoutes } from "./account-settings/routes.js";
 import { registerPrivacyRoutes } from "./account-settings/privacy/routes.js";
 import type { OwnerPrivacyCoordinator } from "./account-settings/privacy/coordinator.js";
 import { registerDocumentLibraryRoutes } from "./document-library-routes.js";
-import { registerDocumentsV2Routes, type DocumentsV2RouteDependencies } from "./documents-v2-routes.js";
+import {
+  registerDocumentsV2Routes,
+  type DocumentsV2RouteDependencies
+} from "./documents-v2-routes.js";
 import { registerDocumentAnswerRoutes } from "./document-answer-routes.js";
 import type { DocumentAnswerService } from "./document-answer-service.js";
 import { registerChatHistorySearchRoutes } from "./chat-history-search-routes.js";
@@ -1061,7 +1064,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     app.addHook("preClose", () => code.stop());
   }
   registerDocumentWorkspaceRoutes(app, identityFor);
-  if (dependencies.documentsV2) registerDocumentsV2Routes(app, dependencies.documentsV2, identityFor);
+  if (dependencies.documentsV2)
+    registerDocumentsV2Routes(app, dependencies.documentsV2, identityFor);
   if (dependencies.documentLibrary)
     registerDocumentLibraryRoutes(
       app,
