@@ -1,0 +1,143 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import type { DocumentsV2, DocumentsV2Block } from "@cosmora/contracts";
+import {
+  editHistory, pushEdit, undoEdit, redoEdit, saveEditedDocument, readDocumentHistory,
+  readDocumentRevision, restoreDocumentRevision, type EditHistory, type RevisionSummary
+} from "./documents-v2-editor-client";
+import styles from "./documents-v2-editor.module.css";
+
+type Props = {
+  projectId: string;
+  document: DocumentsV2;
+  onSaved: (document: DocumentsV2) => void;
+  onDirty: (dirty: boolean) => void;
+};
+export function DocumentsV2Editor({projectId,document,onSaved,onDirty}: Props) {
+  const [history,setHistory] = useState(() => editHistory(document));
+  const [versions,setVersions] = useState<RevisionSummary[]|null>(null);
+  const [preview,setPreview] = useState<DocumentsV2|null>(null);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const pending = useRef<AbortController|null>(null);
+  const draft = history.present;
+  const dirty = draft !== document;
+  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload",warn);
+    return () => window.removeEventListener("beforeunload",warn);
+  },[dirty]);
+  const update = (next: EditHistory) => {
+    setHistory(next);
+    onDirty(next.present !== document);
+    setError("");
+  };
+  const change = (next: DocumentsV2) => update(pushEdit(history,next));
+  const changeBlock = (index: number, block: DocumentsV2Block) => change({
+    ...draft,blocks:draft.blocks.map((old,i) => i===index ? block : old)
+  });
+  const insert = (kind: "paragraph"|"heading"|"table"|"page_break") => {
+    const id = crypto.randomUUID();
+    const block: DocumentsV2Block = kind==="heading" ? {id,kind,level:1,text:""} :
+      kind==="paragraph" ? {id,kind,text:""} : kind==="table" ? {id,kind,rows:[["",""],["",""]]} : {id,kind};
+    change({...draft,blocks:[...draft.blocks,block]});
+  };
+  const move = (index:number,delta:number) => {
+    const blocks=[...draft.blocks],target=index+delta;
+    if(target<0||target>=blocks.length)return;
+    const item=blocks[index]!;
+    blocks[index]=blocks[target]!;
+    blocks[target]=item;
+    change({...draft,blocks});
+  };
+  const run = async(action:(signal:AbortSignal)=>Promise<void>) => {
+    if(pending.current)return;
+    const controller=new AbortController();
+    pending.current=controller;setBusy(true);setError("");
+    try{await action(controller.signal);}
+    catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:"Ошибка сохранения.");}
+    finally{if(!controller.signal.aborted)setBusy(false);if(pending.current===controller)pending.current=null;}
+  };
+  const save = () => run(async(signal) => {
+    const saved=await saveEditedDocument(projectId,draft,signal);
+    signal.throwIfAborted();onDirty(false);onSaved(saved);
+  });
+  return <section className={styles.editor} aria-label="Редактор Documents 2.0">
+    <header className={styles.toolbar}>
+      <strong>Редактор · версия {document.revision}</strong>
+      <span role="status">{dirty?"Есть несохранённые изменения":"Все изменения сохранены"}</span>
+      <button type="button" disabled={busy||!history.past.length} onClick={()=>update(undoEdit(history))}>Отменить</button>
+      <button type="button" disabled={busy||!history.future.length} onClick={()=>update(redoEdit(history))}>Повторить</button>
+      <button type="button" disabled={busy||!dirty||!draft.title.trim()} onClick={()=>void save()}>Сохранить версию</button>
+    </header>
+    {error&&<p role="alert">{error} Локальные изменения сохранены в редакторе; обновление версии не выполнено или не подтверждено.</p>}
+    <fieldset className={styles.toolbar} disabled={busy}>
+      <legend>Добавить блок в конец документа</legend>
+      <button type="button" onClick={()=>insert("heading")}>Заголовок</button>
+      <button type="button" onClick={()=>insert("paragraph")}>Абзац</button>
+      <button type="button" onClick={()=>insert("table")}>Таблица</button>
+      <button type="button" onClick={()=>insert("page_break")}>Разрыв страницы</button>
+    </fieldset>
+    <div className={styles.paper} style={{
+      fontFamily:draft.default_style.font_family,
+      fontSize:Math.min(28,Math.max(10,draft.default_style.font_pt))+"px",
+      lineHeight:draft.default_style.line_spacing,
+      textAlign:draft.default_style.alignment
+    }}>
+      <label className={styles.label}>Название документа
+        <input aria-label="Название редактируемого документа" value={draft.title} maxLength={500} disabled={busy} onChange={(e)=>change({...draft,title:e.target.value})}/>
+      </label>
+      {draft.blocks.map((block,index)=>{
+        const cited=draft.citations.some((citation)=>citation.block_id===block.id);
+        const protectedBlock=cited||block.kind==="image";
+        return <article className={styles.block} key={block.id}>
+          <div className={styles.toolbar}>
+            <small>{block.kind==="heading"?"Заголовок":block.kind==="paragraph"?"Абзац":block.kind==="table"?"Таблица":block.kind==="image"?"Изображение":"Разрыв страницы"} · {index+1}</small>
+            <button type="button" aria-label={"Переместить блок "+(index+1)+" вверх"} disabled={busy||index===0} onClick={()=>move(index,-1)}>↑</button>
+            <button type="button" aria-label={"Переместить блок "+(index+1)+" вниз"} disabled={busy||index===draft.blocks.length-1} onClick={()=>move(index,1)}>↓</button>
+            <button type="button" disabled={busy||protectedBlock} onClick={()=>change({...draft,blocks:draft.blocks.filter((item)=>item.id!==block.id)})}>Удалить блок</button>
+          </div>
+          {cited&&<small>Текст с цитатами защищён до подключения редактора источников.</small>}
+          {block.kind==="heading"&&<label className={styles.label}>Уровень заголовка<select disabled={busy||cited} value={block.level} onChange={(e)=>changeBlock(index,{...block,level:Number(e.target.value)})}>{[1,2,3,4,5,6].map((level)=><option key={level} value={level}>{level}</option>)}</select></label>}
+          {(block.kind==="heading"||block.kind==="paragraph")&&<textarea
+            aria-label={(block.kind==="heading"?"Заголовок ":"Абзац ")+(index+1)}
+            rows={block.kind==="heading"?2:Math.min(12,Math.max(3,Math.ceil(block.text.length/80)))}
+            value={block.text} maxLength={100000} disabled={busy||cited}
+            onChange={(e)=>changeBlock(index,{...block,text:e.target.value})}/>}
+          {block.kind==="table"&&(block.rows.length*(block.rows[0]?.length??0)<=1000?
+            <><div className={styles.table}><table><tbody>{block.rows.map((row,ri)=><tr key={ri}>{row.map((cell,ci)=><td key={ci}><textarea
+              aria-label={"Таблица "+(index+1)+", строка "+(ri+1)+", столбец "+(ci+1)}
+              rows={2} value={cell} maxLength={100000} disabled={busy||cited}
+              onChange={(e)=>changeBlock(index,{...block,rows:block.rows.map((r,rIndex)=>rIndex===ri?r.map((v,cIndex)=>cIndex===ci?e.target.value:v):r)})}/></td>)}</tr>)}</tbody></table></div>
+              <div className={styles.toolbar}>
+                <button type="button" disabled={busy||cited||block.rows.length>=20} onClick={()=>changeBlock(index,{...block,rows:[...block.rows,Array(block.rows[0]!.length).fill("") as string[]]})}>Добавить строку</button>
+                <button type="button" disabled={busy||cited||(block.rows[0]?.length??0)>=20} onClick={()=>changeBlock(index,{...block,rows:block.rows.map((row)=>[...row,""])})}>Добавить столбец</button>
+              </div></>:<small>Большая таблица сохранена без изменений. Расширенный редактор будет подключён отдельно.</small>)}
+          {block.kind==="image"&&<small>Изображение: {block.alt||block.asset_id} (защищённый ресурс)</small>}
+          {block.kind==="page_break"&&<hr/>}
+        </article>;
+      })}
+    </div>
+    <section className={styles.history} aria-label="История версий">
+      <div className={styles.toolbar}><strong>История версий</strong><button type="button" disabled={busy} onClick={()=>void run(async(signal)=>{
+        const result=await readDocumentHistory(projectId,document.id,signal);signal.throwIfAborted();setVersions(result.revisions);
+      })}>Показать историю</button></div>
+      {versions?.map((version)=><div className={styles.toolbar} key={version.revision}><small>Версия {version.revision} · {version.created_at.slice(0,19).replace("T"," ")} UTC</small>
+        <button type="button" disabled={busy} onClick={()=>void run(async(signal)=>{
+          const result=await readDocumentRevision(projectId,document.id,version.revision,signal);signal.throwIfAborted();setPreview(result);
+        })}>Предпросмотр версии {version.revision}</button></div>)}
+      {preview&&<div className={styles.revisionPreview}><strong>{preview.title} · версия {preview.revision}</strong>
+        <p>Блоков: {preview.blocks.length}. Предпросмотр первых 4000 символов текста.</p>
+        <pre>{preview.blocks.map((block)=>block.kind==="heading"||block.kind==="paragraph"?block.text:"["+block.kind+"]").join("\n\n").slice(0,4000)}</pre>
+        <button type="button" disabled={busy||dirty||preview.revision===document.revision} onClick={()=>void run(async(signal)=>{
+          if(!window.confirm("Восстановить эту версию как новую? Текущая версия останется в истории."))return;
+          const saved=await restoreDocumentRevision(projectId,document,preview.revision,signal);
+          signal.throwIfAborted();onDirty(false);onSaved(saved);
+        })}>Восстановить как новую версию</button>
+        {dirty&&<small>Сначала сохраните или отмените локальные изменения.</small>}
+      </div>}
+    </section>
+  </section>;
+}
