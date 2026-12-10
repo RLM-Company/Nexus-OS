@@ -206,3 +206,76 @@ export const COVERAGE_LABELS = {
   partial: "Частичное совпадение",
   lexical_match: "Все термины в одной выдержке"
 } as const;
+
+
+export type ReviewSource=CoverageSource&{content_digest?:string;reused_from_run_id?:string;origin?:{role:"primary"|"independent";note:string}};
+export type SourceReview={id:string;host:string;transport:"https"|"http"|"unknown";snapshot:boolean;reused:boolean;ownerRole:"primary"|"independent"|null;excerptCount:number;group:string};
+export type SimilarEvidence={left:string;right:string;kind:"same_snapshot"|"same_excerpt"|"similar_excerpt";similarity:number};
+export type NumericDifference={left:string;right:string;leftQuote:string;rightQuote:string;leftValue:string;rightValue:string;unit:string};
+export type ResearchSourceReview={sources:SourceReview[];hostCount:number;groupCount:number;similar:SimilarEvidence[];differences:NumericDifference[];similarCount:number;differenceCount:number};
+const exactText=(text:string)=>text.normalize("NFC").toLowerCase().replace(/\s+/gu," ").trim();
+const shingles=(text:string)=>{
+  const words=exactText(text).match(/[\p{L}\p{N}]+/gu)??[];
+  return new Set(words.slice(0,-2).map((_,i)=>words.slice(i,i+3).join(" ")));
+};
+function similarity(a:Set<string>,b:Set<string>){
+  if(a.size<5||b.size<5)return 0;
+  let common=0;for(const term of a)if(b.has(term))common++;
+  return common/(a.size+b.size-common);
+}
+function hostOf(raw:string){try{return new URL(raw).hostname.toLowerCase().replace(/\.$/u,"");}catch{return "";}}
+function protocolOf(raw:string):SourceReview["transport"]{try{const p=new URL(raw).protocol;return p==="https:"?"https":p==="http:"?"http":"unknown";}catch{return "unknown";}}
+/** One explicit number + same unit + same surrounding statement; never infer equivalence of different wording or units. */
+function numericTemplate(quote:string){
+  const clean=exactText(quote);
+  const hits=[...clean.matchAll(/(?<![\p{L}\p{N}.,+-])(-?\d+(?:[.,]\d+)?)\s*(%|рублей|рубля|рубль|руб\.|₽|usd|eur|долларов|евро|кг|гб|мб|км|часов|дней)(?![\p{L}\p{N}])/gu)];
+  if(hits.length!==1)return null;
+  const hit=hits[0]!,before=clean.slice(0,hit.index),after=clean.slice(hit.index+hit[0].length);
+  // Other numbers may denote dates, ranges, denominators or different conditions. Do not compare.
+  if(/\p{N}/u.test(before+after)||evidenceTerms(before+after).length<3)return null;
+  const value=Number(hit[1]!.replace(",","."));
+  if(!Number.isFinite(value)||Math.abs(value)>Number.MAX_SAFE_INTEGER)return null;
+  return {key:before+"{value}"+hit[2]+after,value,raw:hit[1]!,unit:hit[2]!};
+}
+/** A conservative review of saved evidence, not a publisher reputation rating or fact check. */
+export function reviewResearchSources(input:readonly ReviewSource[]):ResearchSourceReview{
+  const read=input.slice(0,30).flatMap((source,index)=>source.status==="read"?[{source,id:"S"+(index+1),host:hostOf(source.url),excerpts:source.passages.slice(0,3).map((text,i)=>({text,id:"S"+(index+1)+":E"+(i+1),normalized:exactText(text),shingles:shingles(text),numeric:numericTemplate(text)}))}]:[]);
+  const parents=read.map((_,i)=>i);
+  const root=(i:number):number=>{while(parents[i]!==i)i=parents[i]!;return i;};
+  const union=(a:number,b:number)=>{const x=root(a),y=root(b);if(x!==y)parents[Math.max(x,y)]=Math.min(x,y);};
+  const similar:SimilarEvidence[]=[],differences:NumericDifference[]=[];
+  let similarCount=0,differenceCount=0;
+  for(let i=0;i<read.length;i++)for(let j=i+1;j<read.length;j++){
+    const a=read[i]!,b=read[j]!;
+    if(a.host&&a.host===b.host)union(i,j);
+    let relation:SimilarEvidence|undefined;
+    if(a.source.content_digest&&a.source.content_digest===b.source.content_digest){
+      relation={left:a.id,right:b.id,kind:"same_snapshot",similarity:1};
+    }else{
+      for(const x of a.excerpts)for(const y of b.excerpts){
+        const same=x.normalized.length>=30&&x.normalized===y.normalized;
+        const score=same?1:similarity(x.shingles,y.shingles);
+        if(score>=.8&&(!relation||score>relation.similarity))relation={left:x.id,right:y.id,kind:same?"same_excerpt":"similar_excerpt",similarity:score};
+      }
+    }
+    if(relation){union(i,j);similarCount++;if(similar.length<30)similar.push(relation);}
+    // Keep distinct numerical statements visible even if the texts look alike.
+    for(const x of a.excerpts)for(const y of b.excerpts){
+      if(x.numeric&&y.numeric&&x.numeric.key===y.numeric.key&&x.numeric.value!==y.numeric.value){
+        differenceCount++;
+        if(differences.length<30)differences.push({left:x.id,right:y.id,leftQuote:x.text,rightQuote:y.text,leftValue:x.numeric.raw,rightValue:y.numeric.raw,unit:x.numeric.unit});
+      }
+    }
+  }
+  const sources=read.map(({source,id,host,excerpts},i):SourceReview=>({id,host,transport:protocolOf(source.url),snapshot:!!source.content_digest,reused:!!source.reused_from_run_id,ownerRole:source.origin?.role??null,excerptCount:excerpts.length,group:"G"+(root(i)+1)}));
+  return {sources,hostCount:new Set(sources.map(s=>s.host).filter(Boolean)).size,groupCount:new Set(sources.map(s=>s.group)).size,similar,differences,similarCount,differenceCount};
+}
+export function sourceReviewLines(review:ResearchSourceReview):string[]{
+  return [
+    "Прочитано: "+review.sources.length+"; разных хостов: "+review.hostCount+"; условных групп сходства: "+review.groupCount+".",
+    ...review.sources.map(s=>s.id+" · "+s.host+" · "+s.transport+" · "+s.group+" · выдержек: "+s.excerptCount+(s.snapshot?" · дайджест сохранён":" · без дайджеста")+(s.reused?" · повторно использован":"")+(s.ownerRole?" · отметка владельца: "+(s.ownerRole==="primary"?"первичный":"независимый"):"")),
+    ...review.similar.map(pair=>pair.left+" / "+pair.right+" — "+(pair.kind==="same_snapshot"?"одинаковый дайджест":pair.kind==="same_excerpt"?"одинаковая выдержка":"сходство выдержек "+Math.round(pair.similarity*100)+"%")),
+    ...review.differences.map(pair=>pair.left+" / "+pair.right+" — возможное числовое расхождение: "+pair.leftValue+" и "+pair.rightValue+" "+pair.unit+". Сверьте контекст."),
+    "Показано пар сходства: "+review.similar.length+" из "+review.similarCount+"; числовых расхождений: "+review.differences.length+" из "+review.differenceCount+". Группы, HTTPS и отметки владельца не доказывают достоверность или независимость. Отсутствие сигнала не доказывает согласие."
+  ];
+}
