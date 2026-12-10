@@ -49,7 +49,7 @@ describe("documents v2 original upload storage", () => {
     reopened.append(scope, file.id, a.length, b, hash(b));
     expect(reopened.seal(scope, file.id).sealed).toBe(1);
     expect(reopened.seal(scope, file.id).sealed).toBe(1);
-    expect(Buffer.concat([...reopened.original(scope, file.id)])).toEqual(data);
+    expect(Buffer.concat([...reopened.original(scope, file.id)]).equals(data)).toBe(true);
     expect(() => reopened.cancel(scope, file.id)).toThrow("CONFLICT");
     expect(() => db.sqlite.prepare("UPDATE documents_v2_sources SET name='changed'").run()).toThrow(
       "IMMUTABLE_SOURCE"

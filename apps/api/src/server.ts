@@ -1,3 +1,4 @@
+import { createDocumentGenerationTransport } from "./documents-v2-generation-transport.js";
 import { configuredDocumentsV2 } from "./documents-v2-runtime.js";
 import { meetingPrivacy } from "./meeting-privacy.js";
 import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
@@ -186,7 +187,6 @@ try {
   generalChatStore.contextMemory.indexedRecall = semanticIndex;
   const sharedBudget = new SharedOwnerBudget(accountStore, projectStore);
   const documentLibrary = new DocumentLibraryStore(database.sqlite);
-  const documentsV2 = configuredDocumentsV2(database.sqlite);
   const projectMembershipStore = new ProjectMembershipStore(database.sqlite);
   const starsCollaborationStore = new StarsCollaborationStore(database.sqlite);
   const canvasStore = new CanvasArtifactStore(database.sqlite);
@@ -252,6 +252,22 @@ try {
   managerWorkStore.contextMemory.semanticRanker = semanticRanker;
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
+  const documentsV2 = configuredDocumentsV2(database.sqlite, process.env, {
+    transport: createDocumentGenerationTransport(modelRuntime.gateway, modelRuntime.chat, sharedBudget),
+    allowed: (scope) => {
+      if (!projectStore.getProject(scope.project_id,scope.owner_id) ||
+          emergencyStopStore.getBlockingStop(scope.project_id,scope.owner_id)) return false;
+      const profile = policyStore.getProfile(scope.project_id);
+      // Conservative initial policy: no conditional, scoped or overridden grants.
+      // Manual model consent and confidential routing are additional requirements.
+      if (!profile || profile.overrides.length) return false;
+      return (["context.project.read","workspace.write"] as const).every((capability) =>
+        profile.grants.some((grant) => grant.capability_id === capability &&
+          (grant.mode === "AUTONOMOUS" || grant.mode === "FULL") &&
+          !grant.scope.length && !grant.conditions.length)
+      );
+    }
+  });
   managerWorkCoordinator = new ManagerWorkCoordinator({
     ...(config.managerTimeoutMs === 0 ? { operationTimeoutMs: 0 } : {}),
     ownerBudget: accountStore,
@@ -330,7 +346,8 @@ try {
       documentLibrary,
       documentAnswerStore,
       documentAnswerService,
-      documentsV2?.worker
+      documentsV2?.worker,
+      documentsV2?.generation
     )
   );
   ownerPrivacy.register(new WorkPrivacyAdapter(database.sqlite, managerWorkCoordinator));
@@ -547,6 +564,7 @@ try {
     await semanticRanker?.close();
   });
   app.addHook("preClose", async () => {
+    await documentsV2?.stop();
     await semanticIndex?.stop();
   });
   if (semanticRanker)

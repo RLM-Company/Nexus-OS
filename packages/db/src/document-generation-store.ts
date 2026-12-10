@@ -49,6 +49,10 @@ export class DocumentGenerationStore {
     if (!row || row.document_id !== documentId) throw new DocumentsV2StorageError("NOT_FOUND");
     return this.expose(row);
   }
+  list(scope: DocumentSourceScope, documentId: string) {
+    this.documents.get(scope,documentId);
+    return this.sql.prepare("SELECT id,document_id,revision,kind,block_id,status,error_code,created_at,updated_at FROM documents_v2_generation_jobs WHERE project_id=? AND owner_id=? AND document_id=? ORDER BY created_at DESC,id LIMIT 100").all(scope.project_id,scope.owner_id,documentId);
+  }
   begin(scope: DocumentSourceScope, input: DocumentGenerationInput) {
     if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(input.id) ||
       !/^[a-f0-9]{64}$/u.test(input.input_sha256) ||

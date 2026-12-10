@@ -29,6 +29,7 @@ export function createDocumentGenerationTransport(
     ];
     request.routing.required_features = ["streaming"];
     request.routing.fallback_allowed = false;
+    request.routing.confidential = true;
     request.routing.estimated_input_tokens = estimateInputTokensUpperBound(request.messages);
     request.constraints.max_output_tokens = Math.min(request.constraints.max_output_tokens, 4096);
     request.constraints.timeout_ms = Math.min(request.constraints.timeout_ms || 90_000, 90_000);

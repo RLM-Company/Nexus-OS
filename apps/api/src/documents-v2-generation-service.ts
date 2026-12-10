@@ -33,12 +33,15 @@ export class DocumentsV2GenerationService {
     /** Must enforce current project policy and emergency stop; never infer permission from consent alone. */
     private readonly dispatchAllowed: (scope: DocumentSourceScope) => boolean
   ) {}
-  private allowed(scope: DocumentSourceScope) {
-    if (this.stopped || !this.dispatchAllowed(scope)) throw Error("GENERATION_DISPATCH_DENIED");
+  available(scope: DocumentSourceScope): boolean {
+    return !this.stopped && this.dispatchAllowed(scope);
+  }
+  assertAllowed(scope: DocumentSourceScope): void {
+    if (!this.available(scope)) throw Error("GENERATION_DISPATCH_DENIED");
   }
   startPlan(scope: DocumentSourceScope, input: Base) {
     if (input.consent !== true) throw Error("GENERATION_CONSENT_REQUIRED");
-    this.allowed(scope);
+    this.assertAllowed(scope);
     const doc = this.documents.get(scope, input.document_id, input.revision);
     const prompt = buildDocumentPlanPrompt(doc, input.brief);
     return this.start(scope, doc, { id: input.id, document_id: doc.id, revision: doc.revision,
@@ -46,7 +49,7 @@ export class DocumentsV2GenerationService {
   }
   startSection(scope: DocumentSourceScope, input: Base & { plan_id: string; block_id: string; approved: true }) {
     if (input.consent !== true || input.approved !== true) throw Error("GENERATION_CONSENT_REQUIRED");
-    this.allowed(scope);
+    this.assertAllowed(scope);
     const doc = this.documents.get(scope, input.document_id, input.revision);
     const planJob = this.jobs.get(scope, doc.id, input.plan_id);
     if (planJob.kind !== "plan" || planJob.status !== "succeeded" || planJob.revision !== doc.revision ||
@@ -64,7 +67,7 @@ export class DocumentsV2GenerationService {
     const controller = new AbortController();
     const ensure = () => {
       controller.signal.throwIfAborted();
-      this.allowed(scope);
+      this.assertAllowed(scope);
       if (!this.jobs.active(scope,input.id) || this.documents.get(scope,document.id).revision !== document.revision)
         throw Error("GENERATION_INTERRUPTED");
     };
