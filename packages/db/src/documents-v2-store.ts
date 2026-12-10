@@ -141,6 +141,15 @@ export class DocumentsV2Store {
       throw new DocumentsV2StorageError("CORRUPT");
     return result;
   }
+  list(scope: Scope) {
+    this.scope(scope);
+    return this.sql.prepare(`SELECT d.id,d.current_revision revision,d.updated_at,
+      json_extract(r.content_json,'$.title') title
+      FROM documents_v2 d JOIN documents_v2_revisions r
+      ON r.document_id=d.id AND r.revision=d.current_revision
+      WHERE d.owner_id=? AND d.project_id=?
+      ORDER BY d.updated_at DESC,d.id LIMIT 100`).all(scope.owner_id,scope.project_id);
+  }
   history(scope: Scope, id: string) {
     this.scope(scope);
     this.current(scope, id);

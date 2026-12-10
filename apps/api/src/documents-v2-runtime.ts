@@ -1,6 +1,15 @@
 import { readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
-import { DocumentSourceStore, DocumentPageStore, DocumentJobStore, DocumentTemplateStore, DocumentsV2Store, DocumentLayoutStore, DocumentGenerationStore, type DocumentSourceScope } from "@cosmora/db";
+import {
+  DocumentSourceStore,
+  DocumentPageStore,
+  DocumentJobStore,
+  DocumentTemplateStore,
+  DocumentsV2Store,
+  DocumentLayoutStore,
+  DocumentGenerationStore,
+  type DocumentSourceScope
+} from "@cosmora/db";
 import { createDocumentsV2HttpReader } from "./documents-v2-http-reader.js";
 import { DocumentsV2Worker } from "./documents-v2-worker.js";
 import { DocumentsV2GenerationService } from "./documents-v2-generation-service.js";
@@ -10,7 +19,10 @@ import type { DocumentsV2RouteDependencies } from "./documents-v2-routes.js";
 export function configuredDocumentsV2(
   sql: DatabaseSync,
   env: NodeJS.ProcessEnv = process.env,
-  model?: { transport: DocumentGenerationTransport; allowed: (scope: DocumentSourceScope) => boolean }
+  model?: {
+    transport: DocumentGenerationTransport;
+    allowed: (scope: DocumentSourceScope) => boolean;
+  }
 ) {
   if (env.KOSMORA_DOCUMENTS_V2_ENABLED !== "true") return undefined;
   const sources = new DocumentSourceStore(sql);
@@ -26,19 +38,34 @@ export function configuredDocumentsV2(
       ? new DocumentsV2Worker(
           new DocumentJobStore(sql),
           pages,
-          createDocumentsV2HttpReader(sources, pages, {
-            url,
-            image,
-            token: readFileSync(tokenFile, "utf8").trim()
-          }, layouts)
+          createDocumentsV2HttpReader(
+            sources,
+            pages,
+            {
+              url,
+              image,
+              token: readFileSync(tokenFile, "utf8").trim()
+            },
+            layouts
+          )
         )
       : undefined;
   const documents = new DocumentsV2Store(sql);
-  const generation = env.KOSMORA_DOCUMENTS_V2_GENERATION_ENABLED === "true" && model
-    ? new DocumentsV2GenerationService(documents, new DocumentGenerationStore(sql, documents), model.transport, model.allowed)
-    : undefined;
+  const generation =
+    env.KOSMORA_DOCUMENTS_V2_GENERATION_ENABLED === "true" && model
+      ? new DocumentsV2GenerationService(
+          documents,
+          new DocumentGenerationStore(sql, documents),
+          model.transport,
+          model.allowed
+        )
+      : undefined;
   const routes: DocumentsV2RouteDependencies = {
-    sources, pages, layouts, templates: new DocumentTemplateStore(sql), documents,
+    sources,
+    pages,
+    layouts,
+    templates: new DocumentTemplateStore(sql),
+    documents,
     ...(worker ? { worker } : {}),
     ...(generation ? { generation } : {})
   };

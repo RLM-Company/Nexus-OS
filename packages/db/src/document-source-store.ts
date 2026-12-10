@@ -82,7 +82,9 @@ export class DocumentSourceStore {
     if (
       !idPattern.test(input.id) ||
       !/^[^/\\]{1,180}\.(pdf|docx|txt|csv)$/iu.test(input.name) ||
-      Array.from(input.name).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) ||
+      Array.from(input.name).some(
+        (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
+      ) ||
       !shaPattern.test(input.sha256) ||
       !Number.isSafeInteger(input.bytes) ||
       input.bytes < 1

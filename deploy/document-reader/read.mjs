@@ -36,7 +36,11 @@ try {
   if (operation === "docx") {
     const { extractOfficeText } = createRequire(import.meta.url)("./office-text.cjs");
     const text = extractOfficeText("source.docx", data, { allowEmpty: true }).text;
-    payload = { text, method: text.trim() ? "text" : "unreadable", layout_sample: readDocxLayout(data) };
+    payload = {
+      text,
+      method: text.trim() ? "text" : "unreadable",
+      layout_sample: readDocxLayout(data)
+    };
   } else {
     writeFileSync(file, data, { mode: 0o600, flag: "wx" });
     if (operation === "info") {

@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/documents-v2-d05b2-generation-api'
+    if: github.head_ref == 'feat/documents-v2-d05c-generation-ui'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -44,7 +44,7 @@ jobs:
         if: always()
       - run: pnpm --filter @cosmora/api exec vitest run test/documents-v2-api.test.ts test/documents-v2-worker.test.ts test/documents-v2-local-reader.test.ts test/documents-v2-generation-service.test.ts test/documents-v2-generation-api.test.ts
         if: always()
-      - run: pnpm --filter @cosmora/web exec vitest run src/app/documents-v2-template-client.test.ts
+      - run: pnpm --filter @cosmora/web exec vitest run src/app/documents-v2-template-client.test.ts src/app/documents-v2-generation-client.test.ts
         if: always()
       - run: node --test deploy/document-reader/runner.test.mjs deploy/document-reader/layout.test.mjs
         if: always()

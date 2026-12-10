@@ -253,18 +253,29 @@ try {
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
   const documentsV2 = configuredDocumentsV2(database.sqlite, process.env, {
-    transport: createDocumentGenerationTransport(modelRuntime.gateway, modelRuntime.chat, sharedBudget),
+    transport: createDocumentGenerationTransport(
+      modelRuntime.gateway,
+      modelRuntime.chat,
+      sharedBudget
+    ),
     allowed: (scope) => {
-      if (!projectStore.getProject(scope.project_id,scope.owner_id) ||
-          emergencyStopStore.getBlockingStop(scope.project_id,scope.owner_id)) return false;
+      if (
+        !projectStore.getProject(scope.project_id, scope.owner_id) ||
+        emergencyStopStore.getBlockingStop(scope.project_id, scope.owner_id)
+      )
+        return false;
       const profile = policyStore.getProfile(scope.project_id);
       // Conservative initial policy: no conditional, scoped or overridden grants.
       // Manual model consent and confidential routing are additional requirements.
       if (!profile || profile.overrides.length) return false;
-      return (["context.project.read","workspace.write"] as const).every((capability) =>
-        profile.grants.some((grant) => grant.capability_id === capability &&
-          (grant.mode === "AUTONOMOUS" || grant.mode === "FULL") &&
-          !grant.scope.length && !grant.conditions.length)
+      return (["context.project.read", "workspace.write"] as const).every((capability) =>
+        profile.grants.some(
+          (grant) =>
+            grant.capability_id === capability &&
+            (grant.mode === "AUTONOMOUS" || grant.mode === "FULL") &&
+            !grant.scope.length &&
+            !grant.conditions.length
+        )
       );
     }
   });
