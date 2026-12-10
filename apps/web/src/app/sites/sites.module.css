@@ -238,3 +238,9 @@
 .paletteFields input[type="color"] { padding:2px; height:30px; }
 .referenceRow { display:grid; gap:4px; border:1px solid var(--line); padding:7px; border-radius:6px; overflow-wrap:anywhere; }
 .referenceImage { min-height:110px; background-size:contain; background-position:center; background-repeat:no-repeat; border:1px solid var(--line); border-radius:6px; }
+
+.visualInspector { display:grid; gap:9px; margin:10px 0; padding:12px; border:1px solid var(--line); border-radius:8px; background:var(--panel); }
+.visualInspector p { margin:0; font-size:12px; color:var(--muted); }
+.visualFields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.visualFields input { width:100%; min-width:0; }
+.visualInspector textarea { min-height:58px; }
