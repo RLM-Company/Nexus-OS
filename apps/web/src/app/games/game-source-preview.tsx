@@ -12,6 +12,7 @@ import {
 } from "./game-error-diagnostic";
 import styles from "../sites/sites.module.css";
 import { v2SceneDescriptor } from "./game-project-v2-edits";
+import { GameWorldView } from "./game-world-view";
 import { ThreeGameView } from "./three-game-view";
 
 type RuntimeDiagnostic = { line: number | null; message: string; sourceVersion: string };
@@ -46,7 +47,7 @@ export function GameSourcePreview({
         text?: string;
       } | null;
       if (
-        !session ||
+        !session || session.source!==content || event.origin!=="null" ||
         event.source !== sessionFrame.current?.contentWindow ||
         !payload ||
         payload.type !== "kosmora-game-diagnostic" ||
@@ -70,7 +71,7 @@ export function GameSourcePreview({
     };
     window.addEventListener("message", listener);
     return () => window.removeEventListener("message", listener);
-  }, [session, project, onDiagnostic]);
+  }, [session, project, onDiagnostic, content]);
   const sessionFrame = useRef<HTMLIFrameElement | null>(null);
   // Unmounting a frame on an edit stops its Worker. Invalidate the old launch as well:
   // reverting the text must never silently re-execute an earlier srcDoc session.
@@ -81,6 +82,7 @@ export function GameSourcePreview({
     setViewMode("static");
   }, [content]);
   const running = !!project && session?.source === content;
+  const world = project?.v2?.world;
   const objScene = project?.v2?.launch.runtime === "web3d_sandbox";
   const threeModel =
     running && project?.v2?.model?.format === "obj-lite" ? project.v2.model.data : null;
@@ -96,7 +98,7 @@ export function GameSourcePreview({
             try {
               setSession({
                 source: content,
-                document: createGameProjectHtml(
+                document: world ? "" : createGameProjectHtml(
                   { format: "kosmora.game-project.v1", files: project.files },
                   true,
                   project.v2
@@ -110,12 +112,12 @@ export function GameSourcePreview({
             }
           }}
         >
-          {objScene ? "Показать модель и сцену" : running ? "Перезапустить игру" : "Запустить игру"}
+          {world ? running ? "Перезапустить 3D-игру" : "Запустить 3D-игру" : objScene ? "Показать модель и сцену" : running ? "Перезапустить игру" : "Запустить игру"}
         </button>
         <button type="button" disabled={!running} onClick={() => setSession(null)}>
           Остановить игру
         </button>
-        {objScene && (
+        {objScene && !world && (
           <button
             type="button"
             disabled={!project}
@@ -178,7 +180,7 @@ export function GameSourcePreview({
         </button>
       </div>
       <p className={styles.caption}>
-        {objScene
+        {world ? "Игровой мир: WASD, цель и коллизии. ZIP содержит резервную автономную 2D-карту мира." : objScene
           ? viewMode === "webgl"
             ? "Редактируемая 3D-сцена на three.js: модель, поворот, масштаб, камера и свет берутся из проекта. game.js в этом режиме не выполняется."
             : "Статический снимок OBJ-lite с учётом поворота и масштаба проекта. Для настоящего WebGL-просмотра нажмите «3D-просмотр (WebGL)»."
@@ -187,7 +189,7 @@ export function GameSourcePreview({
       {error && <p role="alert">{error}</p>}
       {!project ? (
         <p>Откройте поддерживаемый пакет игры или проверьте исходный JSON.</p>
-      ) : running && session && objScene && threeModel && descriptor && viewMode === "webgl" ? (
+      ) : running && session && world ? <GameWorldView key={session.id} world={world} /> : running && session && objScene && threeModel && descriptor && viewMode === "webgl" ? (
         <div className={styles.frame} role="region" aria-label="3D-сцена Kosmora">
           <ThreeGameView model={threeModel} descriptor={descriptor} />
           <p>Настоящий 3D-рантайм three.js. Исходная модель не изменяется.</p>

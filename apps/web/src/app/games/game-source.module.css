@@ -80,3 +80,5 @@
   outline: 2px solid currentColor;
   outline-offset: 3px;
 }
+
+.worldMap{width:100%;max-width:320px;border:1px solid var(--line);border-radius:8px;display:block;margin:8px 0;}.playWorld canvas{width:100%;max-width:800px;height:auto;display:block;touch-action:none;}.playWorld{outline-offset:3px;}.scenePanel textarea{min-height:100px;}.scenePanel fieldset{min-width:0;margin:8px 0;}

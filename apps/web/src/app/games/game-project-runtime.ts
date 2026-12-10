@@ -1,6 +1,7 @@
 import { parseGameProject, type GameProject } from "@cosmora/contracts/game-project";
 import { staticSiteDocument } from "../sites/site-preview";
 import type { GameProjectV2 } from "@cosmora/contracts/game-project-v2";
+import { createOfflineWorldDocument } from "./game-world-offline";
 import { createObjSceneDocument, gameProjectResources } from "./game-project-v2-preview";
 
 // Only this fixed program executes in the iframe. Project JavaScript executes in a worker,
@@ -9,7 +10,7 @@ export const GAME_SOURCE_RUNTIME = String.raw`
 const data = JSON.parse(document.getElementById('project-data').textContent);
 const canvas = document.getElementById('game-stage');
 let worker = null, stage = canvas, frame = 0, last = 0, sentAt = 0, waiting = false, timer = 0;
-let messages = 0, activeAt = 0, messageWindow = 0, windowMessages = 0;
+let ready = false, messages = 0, activeAt = 0, messageWindow = 0, windowMessages = 0;
 const status = document.getElementById('game-status');
 const log = document.getElementById('game-log');
 function report(kind, text) {
@@ -32,7 +33,7 @@ function tick() {
   waiting=true; sentAt=performance.now(); worker.postMessage({type:'frame',dt});
 }
 function start() {
-  stop(); messages=0; messageWindow=performance.now(); windowMessages=0; log.replaceChildren();
+  stop(); ready=false; messages=0; messageWindow=performance.now(); windowMessages=0; log.replaceChildren();
   if(!HTMLCanvasElement.prototype.transferControlToOffscreen) { status.textContent='Браузер не поддерживает запуск Canvas в Worker'; return; }
   const next=document.createElement('canvas'); next.id='game-stage'; next.width=800; next.height=500; next.tabIndex=0;
   next.setAttribute('aria-label','Игровое поле'); stage.replaceWith(next); stage=next;
@@ -40,19 +41,20 @@ function start() {
   try {
     url=URL.createObjectURL(new Blob([data.worker],{type:'text/javascript'}));
     worker=new Worker(url); URL.revokeObjectURL(url);
-    worker.onerror=(event)=>{ event.preventDefault(); report('Ошибка',event.message+' · строка '+event.lineno); diagnostic(event.message+' · строка '+event.lineno,event.lineno); stop('Ошибка в game.js'); };
+    const launched=worker;
+    worker.onerror=(event)=>{ if(worker!==launched)return; event.preventDefault(); report('Ошибка',event.message+' · строка '+event.lineno); diagnostic(event.message+' · строка '+event.lineno,event.lineno); stop('Ошибка в game.js'); };
     worker.onmessage=(event)=>{
-      if(!worker) return;
+      if(!worker || worker!==launched) return;
       const now=performance.now(); if(now-messageWindow>1000){messageWindow=now;windowMessages=0;}
       if(++windowMessages>240){stop('Слишком много сообщений от игрового кода');return;}
       if(++messages>200000) { stop('Достигнут предел сообщений запуска'); return; }
       const message=event.data;
       if(!message || typeof message !== 'object') return;
-      if(message.type==='ready') {
+      if(message.type==='ready' && !ready) { ready=true;
         status.textContent='Игра запущена'; waiting=false; last=0;
         tick(); frame=setInterval(tick, 1000/60);
       }
-      else if(message.type==='done') waiting=false;
+      else if(message.type==='done' && ready && waiting) waiting=false;
       else if(message.type==='error') { report('Ошибка',message.text); diagnostic(message.text,message.worker_line); stop('Ошибка в game.js'); }
       else if(message.type==='log') report('Консоль',message.text);
     };
@@ -65,7 +67,7 @@ function start() {
     });
     const offscreen=stage.transferControlToOffscreen();
     waiting=true; sentAt=performance.now(); activeAt=sentAt;
-    worker.postMessage({type:'init',canvas:offscreen},[offscreen]);
+    worker.postMessage({type:'init',canvas:offscreen,assets:data.assets,scenes:data.scenes},[offscreen]);
     timer=setInterval(()=>{ const now=performance.now(); if(waiting && now-sentAt>3000) stop('Код не отвечает: запуск остановлен'); else if(now-activeAt>600000) stop('Завершён 10-минутный запуск. Можно запустить снова.'); },500);
     stage.focus();
   } catch(error) { if(url) URL.revokeObjectURL(url); report('Ошибка',error.message); stop('Запуск недоступен'); }
@@ -85,11 +87,11 @@ let logged=0;
 for(const level of ['log','info','warn','error']) console[level]=(...items)=>{
   if(logged++<100) send({type:'log',text:items.map(item=>String(item).slice(0,500)).join(' ').slice(0,1000)});
 };
-self.onmessage=(event)=>{
+self.onmessage=async(event)=>{
   const message=event.data;
   try {
     if(message.type==='init') {
-      game={canvas:message.canvas,ctx:message.canvas.getContext('2d'),keys:new Set(),pointer:{x:0,y:0,down:false},onUpdate:null,onKey:null,onPointer:null};
+      const sprites=new Map();for(const asset of (message.assets||[])){if(!['image/png','image/jpeg','image/webp'].includes(asset.media_type))continue;try{const bytes=Uint8Array.from(atob(asset.data_base64),c=>c.charCodeAt(0));const image=await createImageBitmap(new Blob([bytes],{type:asset.media_type}));if(image.width<=2048&&image.height<=2048)sprites.set(asset.name,image);else image.close();}catch{}}\n      const scenes=new Map((message.scenes||[]).map(s=>[s.id,Object.freeze({id:s.id,title:s.title})]));\n      game={canvas:message.canvas,ctx:message.canvas.getContext('2d'),keys:new Set(),pointer:{x:0,y:0,down:false},onUpdate:null,onKey:null,onPointer:null,getSprite:name=>sprites.get(name),getScene:id=>scenes.get(id)};
       (function(){
 ` +
     code +
@@ -112,6 +114,7 @@ export function createGameProjectHtml(
   autoStart = false,
   v2?: GameProjectV2
 ): string {
+  if (v2?.world) return createOfflineWorldDocument(v2.world, v2.title);
   if (v2?.launch.runtime === "web3d_sandbox") return createObjSceneDocument(v2);
   const parsed = parseGameProject(JSON.stringify(project));
   const file = (name: string) => parsed.files.find((item) => item.name === name)!.content;
@@ -156,7 +159,9 @@ export function createGameProjectHtml(
   data.id = "project-data";
   data.textContent = JSON.stringify({
     worker: gameWorkerSource(file("game.js")),
-    autoStart
+    autoStart,
+    assets: v2?.assets ?? [],
+    scenes: v2?.scenes ?? []
   }).replace(
     /[<>&\u2028\u2029]/g,
     (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`

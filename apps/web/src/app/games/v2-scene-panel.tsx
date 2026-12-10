@@ -1,9 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { parseGameProjectV2 } from "@cosmora/contracts/game-project-v2";
 import { applyV2FieldEdit, readV2Editable } from "./game-project-v2-edits";
 import { importObjModel } from "./game-model-import";
+import { GameWorldEditor } from "./game-world-editor";
+import { SiteMediaPicker } from "../sites/site-media-picker";
+import { siteResourceFromBytes } from "../sites/site-resource-upload";
 import { FormaWorkbench } from "../forma/forma-workbench";
 import styles from "./game-source.module.css";
 
@@ -26,6 +29,7 @@ export function V2ScenePanel({
   const [assetData, setAssetData] = useState("");
   const [modelError, setModelError] = useState("");
   const [importing, setImporting] = useState(false);
+  const latest=useRef(content);latest.current=content;
   if (!editable.ok) return null;
   const { title, launch, scenes, transform, render, modelName, assets } = editable;
   const current = scenes.find((scene) => scene.id === sceneId) ?? scenes[0];
@@ -41,6 +45,9 @@ export function V2ScenePanel({
   return (
     <section className={styles.editor} aria-label="Сцена и механика игры">
       <h3>Сцена и механика</h3>
+      <GameWorldEditor content={content} disabled={disabled} onChange={onChange}/>
+      <button type="button" disabled={disabled||scenes.length>=32} onClick={()=>{try{const project=parseGameProjectV2(content);const id="scene-"+crypto.randomUUID().slice(0,12);const next=JSON.stringify({...project,scenes:[...project.scenes,{id,title:"Новая сцена",html:"<section><h2>Новая сцена</h2></section>"}]},null,2);parseGameProjectV2(next);onChange(next);setSceneId(id);}catch{setError("Лимит проекта");}}}>Добавить сцену</button>
+      {current&&<button type="button" disabled={disabled} onClick={()=>{if(!window.confirm("Удалить выбранную сцену?"))return;const project=parseGameProjectV2(content);onChange(JSON.stringify({...project,scenes:project.scenes.filter(s=>s.id!==current.id)},null,2));}}>Удалить сцену</button>}
       {modelScope && (
         <FormaWorkbench
           scope={modelScope}
@@ -298,6 +305,8 @@ export function V2ScenePanel({
       )}
       <div>
         <p>Связанные ресурсы проекта ({assets.length})</p>
+        <label>Загрузить ресурс<input type="file" accept=".png,.jpg,.jpeg,.webp,.txt,.md" disabled={disabled||importing} onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(!file)return;if(file.size>65536){setError("Лимит загрузки 64 КиБ");return;}const before=content;setImporting(true);void file.arrayBuffer().then(buffer=>{if(latest.current!==before)throw Error("Проект изменился");apply({field:"asset_add",value:siteResourceFromBytes(file.name,new Uint8Array(buffer))});}).catch(()=>setError("Ресурс отклонён")).finally(()=>setImporting(false));}}/></label>
+        <SiteMediaPicker content={content} disabled={disabled||importing} onImport={resource=>apply({field:"asset_add",value:resource})}/>
         {assets.map((asset) => (
           <div key={asset.name} className={styles.assetRow}>
             <span>
