@@ -612,7 +612,11 @@ const reportItem = (text: string, references: string[] = []): StructuredReportIt
 
 /** A deterministic report outline for UI and exports, including incomplete runs. */
 export function structuredResearchReport(run: StructuredReportInput): StructuredReportSection[] {
-  const coverage = researchCoverage(run);
+  const coverage = researchCoverage({
+    question: run.question,
+    sources: run.sources,
+    ...(run.planned_queries ? { planned_queries: run.planned_queries } : {})
+  });
   const review = reviewResearchSources(run.sources);
   const audits = run.answer ? auditResearchClaims(run.sources, run.answer) : [];
   const completed = run.status === "completed";
