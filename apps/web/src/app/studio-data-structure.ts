@@ -18,7 +18,7 @@ import {
   type CellStyle,
   type StyleRange
 } from "@cosmora/contracts/data-cell-styles";
-import {remapPivot} from "@cosmora/contracts/data-pivot";
+import { remapPivot } from "@cosmora/contracts/data-pivot";
 import { remapAdvancedChart } from "@cosmora/contracts/data-chart";
 import { initialDataSettings } from "./studio-data-core";
 import { applyDataCellEdit, type DataCellEdit, DATA_EDIT_HISTORY_LIMIT } from "./studio-data-edit";
@@ -105,11 +105,11 @@ function remapSettings(settings: DataSettings, index: number, insert: boolean): 
   columns.sort((a, b) => a - b);
   const sortColumn = settings.sort === null ? null : map(settings.sort.column);
   const advancedChart = remapAdvancedChart(settings.advanced_chart, index, insert, width);
-  const {pivot:previousPivot,...base}=settings;
-  const pivot=remapPivot(previousPivot,index,insert);
+  const { pivot: previousPivot, ...base } = settings;
+  const pivot = remapPivot(previousPivot, index, insert);
   return {
     ...base,
-    ...(pivot?{pivot}:{}),
+    ...(pivot ? { pivot } : {}),
     ...(advancedChart ? { advanced_chart: advancedChart } : {}),
     types,
     columns,
