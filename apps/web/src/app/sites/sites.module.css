@@ -221,3 +221,20 @@
 .generationSettings legend { font-weight:600; padding:0 4px; }
 .generationSettings textarea { min-height:72px; }
 .generationSettings input { min-width:0; width:100%; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:inherit; font:inherit; padding:8px; }
+
+.designPanel { border:1px solid var(--line); border-radius:8px; padding:10px; min-width:0; }
+.designPanel summary { cursor:pointer; font-weight:600; }
+.designPanel > :not(summary) { margin-top:10px; }
+.designPanel input:not([type="checkbox"]) { width:100%; min-width:0; }
+.designPanel label:has(input[type="checkbox"]) { display:flex; align-items:center; justify-content:space-between; }
+.designPanel textarea { min-height:64px; }
+.designVariants { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
+.designVariants button { padding:3px; min-width:0; font-size:10px; overflow-wrap:anywhere; }
+.designVariants button[aria-pressed="true"] { border-color:var(--text); background:var(--surface-hover); }
+.designSample { display:grid; padding:8px 2px; gap:4px; place-items:center; border-radius:4px; }
+.designSample strong { font-size:21px; line-height:1; }
+.designSample i { width:60%; height:5px; border-radius:3px; }
+.paletteFields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.paletteFields input[type="color"] { padding:2px; height:30px; }
+.referenceRow { display:grid; gap:4px; border:1px solid var(--line); padding:7px; border-radius:6px; overflow-wrap:anywhere; }
+.referenceImage { min-height:110px; background-size:contain; background-position:center; background-repeat:no-repeat; border:1px solid var(--line); border-radius:6px; }
