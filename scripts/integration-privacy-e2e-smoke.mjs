@@ -71,6 +71,10 @@ try {
     ["packages/db/src/canvas-artifact-store.ts", "canvas-artifact-store.js"],
     ["packages/contracts/src/canvas-artifacts.ts", "canvas-artifacts.js"],
     ["packages/contracts/src/data-workspace.ts", "data-workspace.js"],
+    ["packages/contracts/src/data-pivot.ts", "data-pivot.js"],
+    ["packages/contracts/src/data-chart.ts", "data-chart.js"],
+    ["packages/contracts/src/data-cell-styles.ts", "data-cell-styles.js"],
+    ["packages/contracts/src/data-formulas.ts", "data-formulas.js"],
     ["apps/api/src/canvas/canvas-privacy.ts", "canvas-privacy.js"],
     ["packages/db/src/document-answer-store.ts", "document-answer-store.js"]
   ])
