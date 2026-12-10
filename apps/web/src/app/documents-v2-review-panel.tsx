@@ -12,7 +12,11 @@ import {
   type GenerationStatus,
   type GenerationSubmission
 } from "./documents-v2-generation-client";
-import { DocumentRequestError, documentRequest, documentsBase } from "./documents-v2-template-client";
+import {
+  DocumentRequestError,
+  documentRequest,
+  documentsBase
+} from "./documents-v2-template-client";
 import styles from "./documents-v2-editor.module.css";
 
 type Source = { id: string; name: string; sealed: number };
@@ -100,7 +104,10 @@ export function DocumentReviewPanel({
       } catch (cause) {
         // Definite pre-dispatch validation denials may be corrected. Unknown transport
         // failures retain the original idempotency key and explicit retry.
-        if (cause instanceof DocumentRequestError && [400,403,404,413,423].includes(cause.status)) {
+        if (
+          cause instanceof DocumentRequestError &&
+          [400, 403, 404, 413, 423].includes(cause.status)
+        ) {
           setUncertain(null);
           setConsent(false);
         }
@@ -126,7 +133,9 @@ export function DocumentReviewPanel({
         r.first_page > 0 &&
         r.last_page >= r.first_page &&
         r.last_page <= 10000
-    ) && ranges.reduce((n, r) => n + r.last_page - r.first_page + 1, 0) <= (mode === "search" ? 100 : 12);
+    ) &&
+    ranges.reduce((n, r) => n + r.last_page - r.first_page + 1, 0) <=
+      (mode === "search" ? 100 : 12);
   const validBlocks =
     Number.isSafeInteger(offset) &&
     Number.isSafeInteger(count) &&
@@ -144,7 +153,11 @@ export function DocumentReviewPanel({
     brief.trim() &&
     validRanges &&
     validBlocks &&
-    (mode === "compare" ? new Set(ranges.map((r) => r.source_id)).size >= 2 : mode === "search" ? ranges.length>0&&count===0 : count > 0);
+    (mode === "compare"
+      ? new Set(ranges.map((r) => r.source_id)).size >= 2
+      : mode === "search"
+        ? ranges.length > 0 && count === 0
+        : count > 0);
   const updateRange = (i: number, patch: Partial<ReviewRange>) => {
     setRanges((old) => old.map((r, j) => (i === j ? { ...r, ...patch } : r)));
     setConsent(false);
@@ -164,10 +177,16 @@ export function DocumentReviewPanel({
           <select
             value={mode}
             onChange={(event) => {
-              const next=event.target.value as ReviewMode;
+              const next = event.target.value as ReviewMode;
               setMode(next);
-              if(next==="search"){setCount(0);setOffset(0);setBrief("");}
-              else if(mode==="search"){setCount(Math.min(20,doc.blocks.length));setBrief("");}
+              if (next === "search") {
+                setCount(0);
+                setOffset(0);
+                setBrief("");
+              } else if (mode === "search") {
+                setCount(Math.min(20, doc.blocks.length));
+                setBrief("");
+              }
               setConsent(false);
             }}
           >
@@ -264,7 +283,10 @@ export function DocumentReviewPanel({
           Добавить диапазон источника
         </button>
         <small>
-          {mode==="search"?"До 100 страниц и 8 МБ текста: локальный поиск по словам, затем ИИ анализирует до 12 найденных фрагментов. Это не полный смысловой индекс. При отсутствии результатов измените запрос.":"До 12 страниц и 24 000 символов извлечённого текста за запрос. Если объём превышен, сузьте диапазон."} Неизвлечённые страницы явно отмечаются.
+          {mode === "search"
+            ? "До 100 страниц и 8 МБ текста: локальный поиск по словам, затем ИИ анализирует до 12 найденных фрагментов. Это не полный смысловой индекс. При отсутствии результатов измените запрос."
+            : "До 12 страниц и 24 000 символов извлечённого текста за запрос. Если объём превышен, сузьте диапазон."}{" "}
+          Неизвлечённые страницы явно отмечаются.
         </small>
         <label>
           Задание
@@ -356,10 +378,20 @@ export function DocumentReviewPanel({
         <section aria-label="Отчёт рецензента">
           <strong>
             Отчёт по версии {result.revision} ·{" "}
-            {result.mode === "compare" ? "сравнение" : result.mode==="search"?"поиск ответа":"критика"}
+            {result.mode === "compare"
+              ? "сравнение"
+              : result.mode === "search"
+                ? "поиск ответа"
+                : "критика"}
           </strong>
           <p>{result.summary}</p>
-          {result.retrieval&&<small>Просмотрено локальным поиском фрагментов: {result.retrieval.scanned_fragments}; передано модели: {result.retrieval.selected_fragments}. Смысловые совпадения без общих ключевых слов могут быть пропущены.</small>}
+          {result.retrieval && (
+            <small>
+              Просмотрено локальным поиском фрагментов: {result.retrieval.scanned_fragments};
+              передано модели: {result.retrieval.selected_fragments}. Смысловые совпадения без общих
+              ключевых слов могут быть пропущены.
+            </small>
+          )}
           <small>
             Передано блоков: {result.supplied_blocks.length} из {result.total_blocks}. Это область
             входных данных, не доказательство полного прочтения моделью.

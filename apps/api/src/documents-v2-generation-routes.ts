@@ -211,7 +211,11 @@ export function registerDocumentGenerationRoutes(
         body: Type.Object(
           {
             ...start,
-            mode: Type.Union([Type.Literal("compare"), Type.Literal("critique"), Type.Literal("search")]),
+            mode: Type.Union([
+              Type.Literal("compare"),
+              Type.Literal("critique"),
+              Type.Literal("search")
+            ]),
             ranges: Type.Array(
               Type.Object(
                 {

@@ -11,14 +11,19 @@ export const documentsBase = (projectId: string) =>
   "/api/v1/projects/" + encodeURIComponent(projectId) + "/documents-v2";
 
 export class DocumentRequestError extends Error {
-  constructor(readonly status: number, readonly code: string | null) {
-    super(code === "DOCUMENT_GENERATION_NO_MATCHES"
-      ? "Совпадений не найдено. Измените запрос или диапазоны источников."
-      : code === "DOCUMENT_GENERATION_REVIEW_QUERY"
-        ? "Добавьте содержательные ключевые слова в вопрос."
-        : status === 404
-          ? "Documents 2.0 недоступен в этом проекте."
-          : "Запрос отклонён (" + status + "). Проверьте права, параметры и квоты.");
+  constructor(
+    readonly status: number,
+    readonly code: string | null
+  ) {
+    super(
+      code === "DOCUMENT_GENERATION_NO_MATCHES"
+        ? "Совпадений не найдено. Измените запрос или диапазоны источников."
+        : code === "DOCUMENT_GENERATION_REVIEW_QUERY"
+          ? "Добавьте содержательные ключевые слова в вопрос."
+          : status === 404
+            ? "Documents 2.0 недоступен в этом проекте."
+            : "Запрос отклонён (" + status + "). Проверьте права, параметры и квоты."
+    );
   }
 }
 export async function documentRequest<T>(url: string, init?: RequestInit): Promise<T> {
@@ -26,7 +31,10 @@ export async function documentRequest<T>(url: string, init?: RequestInit): Promi
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null);
     const error = body && typeof body === "object" && "error" in body ? body.error : null;
-    const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : null;
+    const code =
+      error && typeof error === "object" && "code" in error && typeof error.code === "string"
+        ? error.code
+        : null;
     throw new DocumentRequestError(response.status, code);
   }
   return (await response.json()) as T;

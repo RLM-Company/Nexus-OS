@@ -48,9 +48,10 @@ export function prepareDocumentReview(
   let chars = 0,
     pageCount = 0;
   const seen = new Set<string>();
-  const terms=input.mode==="search"?documentRetrievalTerms(input.brief):null;
-  const ranked:{score:number;order:number;evidence:ReviewEvidence}[]=[];
-  let scanned=0,bytes=0;
+  const terms = input.mode === "search" ? documentRetrievalTerms(input.brief) : null;
+  const ranked: { score: number; order: number; evidence: ReviewEvidence }[] = [];
+  let scanned = 0,
+    bytes = 0;
   for (const range of input.ranges) {
     const extraction = pages.get(scope, range.source_id);
     if (
@@ -72,17 +73,33 @@ export function prepareDocumentReview(
       if (seen.has(key)) throw new DocumentSourceError("INVALID_FILE");
       seen.add(key);
       const data = readDocumentExtractionPage(pages, scope, range.source_id, page);
-      if(terms){bytes+=data?.text_bytes??0;if(bytes>8_000_000)throw new DocumentSourceError("LIMIT");}
+      if (terms) {
+        bytes += data?.text_bytes ?? 0;
+        if (bytes > 8_000_000) throw new DocumentSourceError("LIMIT");
+      }
       coverage.pages.push({
         page,
         state: data?.state ?? "pending",
-        supplied_fragments: terms ? 0 : data?.fragments.length ?? 0
+        supplied_fragments: terms ? 0 : (data?.fragments.length ?? 0)
       });
       for (const fragment of data?.fragments ?? []) {
-        if(terms){
-          const order=scanned++;
-          const match=rankDocumentFragment(fragment.text,terms);
-          if(match)retainRankedDocumentCandidate(ranked,{score:match.score,order,evidence:{key:"e"+(order+1),anchor:anchorIngestionFragment(fragment,match.start,match.end),extraction:fragment.extraction}},12);
+        if (terms) {
+          const order = scanned++;
+          const match = rankDocumentFragment(fragment.text, terms);
+          if (match)
+            retainRankedDocumentCandidate(
+              ranked,
+              {
+                score: match.score,
+                order,
+                evidence: {
+                  key: "e" + (order + 1),
+                  anchor: anchorIngestionFragment(fragment, match.start, match.end),
+                  extraction: fragment.extraction
+                }
+              },
+              12
+            );
           continue;
         }
         chars += fragment.text.length;
@@ -96,14 +113,25 @@ export function prepareDocumentReview(
     }
     result.coverage.push(coverage);
   }
-  if(terms){
-    if(!ranked.length)throw Error("DOCUMENT_GENERATION_NO_MATCHES");
-    result.evidence=ranked.map(item=>item.evidence);
-    for(const evidence of result.evidence){
-      const page=result.coverage.find(range=>range.source_id===evidence.anchor.source_id&&range.first_page<=evidence.anchor.page!&&range.last_page>=evidence.anchor.page!)?.pages.find(p=>p.page===evidence.anchor.page);
-      if(page)page.supplied_fragments++;
+  if (terms) {
+    if (!ranked.length) throw Error("DOCUMENT_GENERATION_NO_MATCHES");
+    result.evidence = ranked.map((item) => item.evidence);
+    for (const evidence of result.evidence) {
+      const page = result.coverage
+        .find(
+          (range) =>
+            range.source_id === evidence.anchor.source_id &&
+            range.first_page <= evidence.anchor.page! &&
+            range.last_page >= evidence.anchor.page!
+        )
+        ?.pages.find((p) => p.page === evidence.anchor.page);
+      if (page) page.supplied_fragments++;
     }
-    result.retrieval={method:"ranked_keywords",scanned_fragments:scanned,selected_fragments:result.evidence.length};
+    result.retrieval = {
+      method: "ranked_keywords",
+      scanned_fragments: scanned,
+      selected_fragments: result.evidence.length
+    };
   }
   if (
     input.mode === "compare" &&
