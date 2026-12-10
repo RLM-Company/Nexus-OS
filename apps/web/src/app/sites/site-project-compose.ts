@@ -49,7 +49,9 @@ export function siteProjectFromDocument(title: string, html: string): string {
   }
   if (!blocks.length || blocks.some((block) => !unique(block.html))) {
     if (!unique(bodySource)) throw Error("AMBIGUOUS_SECTION");
-    blocks = [{ id: "section-1", title: title.slice(0, 120).toWellFormed() || "Раздел 1", html: bodySource }];
+    blocks = [
+      { id: "section-1", title: title.slice(0, 120).toWellFormed() || "Раздел 1", html: bodySource }
+    ];
   }
   const project: SiteProject = {
     format: SITE_PROJECT_FORMAT,
