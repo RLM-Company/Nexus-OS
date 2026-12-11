@@ -37,7 +37,11 @@ it("uses the existing transcription budget, binds the session and never executes
       }
     }
   });
-  const sessions = new VoiceSessions(media, () => epoch, () => false);
+  const sessions = new VoiceSessions(
+    media,
+    () => epoch,
+    () => false
+  );
   const { session_id: id } = sessions.create(identity);
   try {
     expect(sessions.status().assistant.configured).toBe(false);
@@ -51,9 +55,9 @@ it("uses the existing transcription budget, binds the session and never executes
     );
     const job = sessions.submit(identity, id, "turn", input, true);
     expect(sessions.submit(identity, id, "turn", input, true).job_id).toBe(job.job_id);
-    expect(() =>
-      sessions.get({ ...identity, session_id: "different-browser" }, id)
-    ).toThrow("VOICE_SESSION_NOT_FOUND");
+    expect(() => sessions.get({ ...identity, session_id: "different-browser" }, id)).toThrow(
+      "VOICE_SESSION_NOT_FOUND"
+    );
     await vi.waitFor(() => expect(media.get(job.job_id, identity.owner_id)?.status).toBe("done"));
     expect(sessions.handoff(identity, id, job.job_id)).toMatchObject({
       transcript: "Open my project",

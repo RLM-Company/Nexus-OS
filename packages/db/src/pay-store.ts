@@ -119,6 +119,14 @@ export class PayStore {
         this.sqlite.exec("COMMIT;");
         return existing;
       }
+      // A new HTTP idempotency key cannot bypass an outstanding checkout.
+      // Scope to the same owner, customer reference and plan, not other purchases.
+      const unresolved = this.sqlite
+        .prepare(
+          "SELECT id FROM pay_orders WHERE owner_id=? AND customer_ref=? AND plan_code=? AND status IN ('created','pending') LIMIT 1"
+        )
+        .get(input.ownerId, input.customerRef, input.planCode);
+      if (unresolved) throw new PayConflictError("PAYMENT_OUTSTANDING: reconcile the original order");
       const timestamp = new Date().toISOString();
       const id = randomUUID();
       this.sqlite
@@ -224,7 +232,8 @@ export class PayStore {
         !Number.isSafeInteger(remote.amountMinor) ||
         order.amount_minor !== remote.amountMinor ||
         order.currency !== remote.currency ||
-        (remote.status === "succeeded" && remote.paid !== true)
+        (remote.status === "succeeded" && remote.paid !== true) ||
+        (remote.status === "canceled" && remote.paid !== false)
       )
         throw new PayConflictError("Provider payment evidence does not match order");
 

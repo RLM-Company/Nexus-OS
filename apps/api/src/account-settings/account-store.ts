@@ -94,7 +94,34 @@ const CANONICAL_HOLD_EVIDENCE = `SELECT owner_id,run_id,attempt FROM (
   AND currency IN ('USD','RUB')`;
 
 export class AccountStore {
-  constructor(readonly sqlite: DatabaseSync) {}
+  constructor(
+    readonly sqlite: DatabaseSync,
+    private readonly operatorTokenCeiling: number | null = null
+  ) {
+    boundedLimit(operatorTokenCeiling);
+  }
+
+  effectiveTokenLimit(owner: string): number | null {
+    const preference = this.get(owner).max_total_tokens;
+    if (this.operatorTokenCeiling === null) return preference;
+    return preference === null
+      ? this.operatorTokenCeiling
+      : Math.min(preference, this.operatorTokenCeiling);
+  }
+
+  quotaStatus(owner: string) {
+    const used = this.summary(owner).total_counted_tokens;
+    const effective = this.effectiveTokenLimit(owner);
+    return {
+      operator_ceiling_tokens: this.operatorTokenCeiling,
+      owner_limit_tokens: this.get(owner).max_total_tokens,
+      effective_limit_tokens: effective,
+      counted_tokens: used,
+      remaining_tokens: effective === null ? null : Math.max(0, effective - used),
+      scope: "lifetime" as const,
+      monetary_ceiling_enforced: false
+    };
+  }
   /** Deliberately separate from the main Drizzle migration journal: integrator may apply SQL in its own migration. */
   migrate(): void {
     this.sqlite.exec(EXECUTION_SCHEMA);
@@ -406,11 +433,13 @@ export class AccountStore {
           return prior.id;
         }
       }
-      const row = this.get(owner);
-      const current = this.summary(owner);
+      const limit = this.effectiveTokenLimit(owner);
+      const counted = this.summary(owner).total_counted_tokens;
       if (
-        row.max_total_tokens !== null &&
-        current.total_counted_tokens + maxTokens > row.max_total_tokens
+        !Number.isSafeInteger(counted) ||
+        counted < 0 ||
+        !Number.isSafeInteger(counted + maxTokens) ||
+        (limit !== null && counted + maxTokens > limit)
       )
         throw new QuotaExceededError("Token budget would be exceeded");
       if (kind === "main") {

@@ -168,7 +168,13 @@ process.once("SIGTERM", () => void shutdown("SIGTERM"));
 try {
   await runMigrations(database);
   upgradeAccountProfileColumns(database.sqlite);
-  const accountStore = new AccountStore(database.sqlite);
+  const operatorTokenCeiling = process.env.KOSMORA_OWNER_TOKEN_CEILING;
+  if (operatorTokenCeiling !== undefined && !/^[1-9][0-9]{0,9}$/u.test(operatorTokenCeiling))
+    throw Error("Invalid KOSMORA_OWNER_TOKEN_CEILING");
+  const accountStore = new AccountStore(
+    database.sqlite,
+    operatorTokenCeiling === undefined ? null : Number(operatorTokenCeiling)
+  );
   const scheduledDispatchStore = new ScheduledDispatchStore(database.sqlite);
   const automationStore = new AutomationStore(database.sqlite);
   const projectCorrectionRuleStore = new ProjectCorrectionRuleStore(database.sqlite);

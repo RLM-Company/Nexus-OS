@@ -233,6 +233,30 @@ describe("Kosmora Pay MVP: owner-only billing with verified receipts", () => {
     expect(store.summary("local-owner").succeeded_gross_minor).toBe(0);
   });
 
+  it("blocks a second checkout key while the first payment outcome is uncertain", async () => {
+    const spy = vi.spyOn(bank, "createPayment").mockRejectedValue(Error("synthetic timeout"));
+    expect((await checkout()).statusCode).toBe(502);
+    const duplicate = await app.inject({
+      method: "POST",
+      url: "/api/v1/pay/checkout",
+      headers: { "idempotency-key": "different-order-key-123" },
+      payload
+    });
+    expect(duplicate.statusCode).toBe(409);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(store.summary("local-owner").orders_total).toBe(1);
+  });
+
+  it("publishes only configured prices without enabling subscriptions", async () => {
+    const response = await app.inject("/api/v1/pay/plans");
+    expect(response.json()).toMatchObject({
+      currency: "RUB",
+      automatic_subscriptions: false,
+      items: [{ plan_code: "pro", amount_minor: 99000 }]
+    });
+    expect(bank.createCalls).toBe(0);
+  });
+
   it("admits only one concurrent create and joins it before closing the API", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {

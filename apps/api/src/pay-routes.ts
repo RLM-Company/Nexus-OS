@@ -44,6 +44,21 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
     automatic_subscriptions: false
   }));
 
+  app.get("/api/v1/pay/plans", () => ({
+    currency: "RUB",
+    automatic_subscriptions: false,
+    checkout_enabled: Boolean(gateway) && !closing && !options.stopped?.(),
+    items: Object.entries(plans)
+      .filter(
+        ([code, price]) =>
+          /^[a-zA-Z0-9_-]{1,64}$/u.test(code) &&
+          Number.isSafeInteger(price) &&
+          price >= 100 &&
+          price <= 100_000_000
+      )
+      .map(([plan_code, amount_minor]) => ({ plan_code, amount_minor }))
+  }));
+
   app.get("/api/v1/pay/summary", (request) => store.summary(identityFor(request).owner_id));
 
   app.get<{ Querystring: { limit?: number } }>(
@@ -124,6 +139,8 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
             .send(errorBody(request.id, "VALIDATION_ERROR", "Plan is not configured"));
         }
         const identity = identityFor(request);
+        if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+          return reply.code(403).send(errorBody(request.id, "OWNER_REQUIRED", "Owner required"));
         let order;
         try {
           order = store.createOrder({
@@ -194,6 +211,8 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
     async (request, reply) =>
       admitted(async () => {
         const identity = identityFor(request);
+        if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+          return reply.code(403).send(errorBody(request.id, "OWNER_REQUIRED", "Owner required"));
         try {
           store.assertWritable(identity.owner_id);
         } catch {

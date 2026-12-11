@@ -3,7 +3,10 @@ import type { IdentityContext } from "@cosmora/contracts";
 import type { MediaAudioMime } from "@cosmora/model-gateway";
 import type { MediaService } from "../media/media-service.js";
 
-type Media = Pick<MediaService, "enqueue" | "enqueueTranscription" | "get" | "cancel" | "capabilities">;
+type Media = Pick<
+  MediaService,
+  "enqueue" | "enqueueTranscription" | "get" | "cancel" | "capabilities"
+>;
 type Job = NonNullable<ReturnType<Media["get"]>>;
 export type VoiceInput =
   | { kind: "transcription"; mime: MediaAudioMime; audio_base64: string; language?: string }
@@ -18,7 +21,10 @@ type Session = {
   turns: Map<string, Turn>;
 };
 export class VoiceError extends Error {
-  constructor(readonly code: string, readonly status: number) {
+  constructor(
+    readonly code: string,
+    readonly status: number
+  ) {
     super(code);
   }
 }
@@ -132,7 +138,13 @@ export class VoiceSessions {
     return this.view(this.find(identity, id));
   }
 
-  submit(identity: IdentityContext, id: string, requestId: string, input: VoiceInput, consent: boolean) {
+  submit(
+    identity: IdentityContext,
+    id: string,
+    requestId: string,
+    input: VoiceInput,
+    consent: boolean
+  ) {
     const session = this.find(identity, id);
     if (!consent) throw new VoiceError("VOICE_CONSENT_REQUIRED", 403);
     if (!this.media) throw new VoiceError("MEDIA_UNAVAILABLE", 503);

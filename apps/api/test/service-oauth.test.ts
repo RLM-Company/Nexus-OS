@@ -782,10 +782,9 @@ it("uses the same guarded project sources and commits every background Manager m
     projects.cancelRun(f.seedRun.id, owner);
     const run = projects.createMessage(f.project.id, "Find my plan", randomUUID())!.run;
     coordinator.start();
-    await vi.waitFor(
-      () => expect(projects.getRun(run.id)?.status).toMatch(/succeeded|failed/),
-      { timeout: 3000 }
-    );
+    await vi.waitFor(() => expect(projects.getRun(run.id)?.status).toMatch(/succeeded|failed/), {
+      timeout: 3000
+    });
     expect(projects.getRun(run.id)?.status).toBe("succeeded");
     expect(remote).toBe(1);
     expect(rounds).toBe(2);
