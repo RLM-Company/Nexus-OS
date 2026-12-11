@@ -29,7 +29,10 @@ const patterns = [
   { name: "OpenAI-style key", value: /\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b/ },
   { name: "GitHub token", value: /\bgh[opsur]_[A-Za-z0-9]{30,}\b/ },
   { name: "GitHub fine-grained token", value: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/ },
-  { name: "AWS access key", value: /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/ }
+  { name: "AWS access key", value: /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/ },
+  { name: "Google API key", value: /\bAIza[A-Za-z0-9_-]{35}\b/ },
+  { name: "Slack token", value: /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/ },
+  { name: "NVIDIA API key", value: /\bnvapi-[A-Za-z0-9_-]{24,}\b/ }
 ];
 
 // Scan tracked files (including force-added ignored files) and new source files.
@@ -79,11 +82,12 @@ const scanSource = (relativeFile, source, suffix = "") => {
       findings.push(`${relativeFile}${suffix}: ${pattern.name}`);
     }
   }
-  if (
-    isDotenvFileName(relativeFile.split(/[\\/]/u).at(-1) ?? "") &&
-    /^MODEL_API_KEY=(?!\s*$|your-|replace-|example)/m.test(source)
-  ) {
-    findings.push(`${relativeFile}${suffix}: configured model credential`);
+  if (isDotenvFileName(relativeFile.split(/[\\/]/u).at(-1) ?? "")) {
+    for (const match of source.matchAll(/^\s*(?:export\s+)?(MODEL_API_KEY|MODEL_PROVIDER_KEY_[A-Z0-9_]+|KOSMORA_MFA_KEY|KOSMORA_MCP_SERVER_KEY_[A-Z0-9_]+|KOSMORA_[A-Z0-9_]*(?:CLIENT_SECRET|API_KEY|BOT_TOKEN|ENCRYPTION_KEY))\s*=([^\r\n]*)/gm)) {
+      const value = match[2].trim().replace(/^["']|["']$/g, "");
+      if (!value || /^(?:your-|replace-|example)/i.test(value)) continue;
+      findings.push(`${relativeFile}${suffix}: configured ${match[1] === "MODEL_API_KEY" ? "model credential" : "runtime credential"}`);
+    }
   }
 };
 for (const path of files) {

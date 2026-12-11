@@ -62,7 +62,12 @@ export function registerMcpRoutes(
     return generation ? `${pilot.revision}.${generation}` : pilot.revision;
   };
   const guard = (project: string, owner: string, expected: string) => () => {
-    if (!enabled(project, owner) || stopped(project, owner) || revision() !== expected)
+    if (
+      !enabled(project, owner) ||
+      !projects?.getProject(project, owner) ||
+      stopped(project, owner) ||
+      revision() !== expected
+    )
       throw Error("MCP_CONNECTION_CHANGED");
   };
   if (registry && pilot && configured) {
@@ -98,6 +103,7 @@ export function registerMcpRoutes(
       for (const tool of pilot.approvedTools ?? []) {
         registry.bindTransport(connectorToolId("mcp", tool.id), {
           requiresConfirmation: tool.kind === "write",
+          bindInputToIntent: tool.kind === "write",
           async execute(input, context) {
             const call = input as { revision: string; args: Record<string, unknown> };
             const active = guard(context.projectId, context.actorId, call.revision);

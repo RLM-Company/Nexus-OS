@@ -57,14 +57,19 @@ export class RegistrationStore {
       this.db.prepare("DELETE FROM auth_rate_buckets WHERE expires_ms<=?").run(at);
       const prior = this.db.prepare("SELECT count FROM auth_rate_buckets WHERE key=?").get(key);
       const count = Number(prior?.count ?? 0);
-      if (count >= limit ||
-          (!prior && Number(this.db.prepare("SELECT COUNT(*) n FROM auth_rate_buckets").get()?.n) >= 8192)) {
+      if (
+        count >= limit ||
+        (!prior &&
+          Number(this.db.prepare("SELECT COUNT(*) n FROM auth_rate_buckets").get()?.n) >= 8192)
+      ) {
         this.db.exec("COMMIT");
         return false;
       }
-      this.db.prepare(
-        "INSERT INTO auth_rate_buckets(key,count,expires_ms) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1"
-      ).run(key, until);
+      this.db
+        .prepare(
+          "INSERT INTO auth_rate_buckets(key,count,expires_ms) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1"
+        )
+        .run(key, until);
       this.db.exec("COMMIT");
       return true;
     } catch (error) {
@@ -75,9 +80,14 @@ export class RegistrationStore {
 
   verifyOwnerPassword(ownerId: string, password: string): boolean {
     const row = this.db
-      .prepare("SELECT password_hash FROM auth_accounts WHERE owner_id=? AND verified_at IS NOT NULL")
+      .prepare(
+        "SELECT password_hash FROM auth_accounts WHERE owner_id=? AND verified_at IS NOT NULL"
+      )
       .get(ownerId);
-    return verifyPassword(password, typeof row?.password_hash === "string" ? row.password_hash : null);
+    return verifyPassword(
+      password,
+      typeof row?.password_hash === "string" ? row.password_hash : null
+    );
   }
 
   requestEmailVerification(
@@ -460,7 +470,13 @@ export class RegistrationStore {
     if (!/^[A-Za-z0-9_-]{43}$/u.test(token)) return false;
     if (password.length < 12 || password.length > 512) throw Error("INVALID_PASSWORD");
     // Reject invalid tokens before expensive password hashing, then recheck in the transaction.
-    if (!this.db.prepare("SELECT 1 FROM auth_password_resets WHERE token_hash=? AND consumed_at IS NULL AND expires_at>?").get(tokenHash(token), new Date(this.now()).toISOString()))
+    if (
+      !this.db
+        .prepare(
+          "SELECT 1 FROM auth_password_resets WHERE token_hash=? AND consumed_at IS NULL AND expires_at>?"
+        )
+        .get(tokenHash(token), new Date(this.now()).toISOString())
+    )
       return false;
     const passwordHash = hashPassword(password);
     this.db.exec("BEGIN IMMEDIATE");
