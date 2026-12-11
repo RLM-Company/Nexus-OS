@@ -126,7 +126,10 @@ export async function runChatCancellation(env, fetchImpl = globalThis.fetch) {
       while ((boundary = /\r?\n\r?\n/.exec(pending))) {
         const frame = pending.slice(0, boundary.index).split(/\r?\n/);
         pending = pending.slice(boundary.index + boundary[0].length);
-        const type = frame.find((line) => line.startsWith("event:"))?.slice(6).trim();
+        const type = frame
+          .find((line) => line.startsWith("event:"))
+          ?.slice(6)
+          .trim();
         const data = frame
           .filter((line) => line.startsWith("data:"))
           .map((line) => line.slice(5).trimStart())
