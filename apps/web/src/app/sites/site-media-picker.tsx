@@ -2,7 +2,12 @@
 import { useEffect, useRef, useState } from "react";
 import { mediaAssetUrl, type MediaJob } from "../media-generation/media-panel";
 import { parseMediaJobListResponse } from "../media-generation/media-job-response";
-import { siteResourceFromBytes } from "./site-resource-upload";
+import {
+  optimizeStudioImage,
+  readStudioImage,
+  STUDIO_IMAGE_INPUT_MAX
+} from "./site-image-optimizer";
+import { SITE_IMAGE_MAX_BYTES } from "./site-inline-image";
 import type { SiteResource } from "./site-project";
 import styles from "./sites.module.css";
 
@@ -20,6 +25,9 @@ export function SiteMediaPicker({
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const enabledNow = useRef(!disabled);
+  enabledNow.current = !disabled;
   const active = useRef<AbortController | null>(null);
   const latest = useRef(content);
   latest.current = content;
@@ -30,6 +38,7 @@ export function SiteMediaPicker({
     active.current = controller;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       await operation(AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]));
     } catch (cause) {
@@ -45,7 +54,9 @@ export function SiteMediaPicker({
   const pick = jobs.find((job) => job.id === selected);
   const eligible = Boolean(
     pick?.asset &&
-    pick.asset.bytes <= 64 * 1024 &&
+    Number.isSafeInteger(pick.asset.bytes) &&
+    pick.asset.bytes > 0 &&
+    pick.asset.bytes <= STUDIO_IMAGE_INPUT_MAX &&
     ["image/png", "image/jpeg", "image/webp"].includes(pick.asset.mime)
   );
   return (
@@ -92,7 +103,13 @@ export function SiteMediaPicker({
           </label>
           {pick && !eligible && (
             <p className={styles.caption}>
-              Нужен PNG/JPEG/WebP до 64 КиБ. Уменьшите изображение перед загрузкой.
+              Нужен PNG/JPEG/WebP до 5 МиБ. Выберите другой исходник.
+            </p>
+          )}
+          {eligible && (pick?.asset?.bytes ?? 0) > SITE_IMAGE_MAX_BYTES && (
+            <p className={styles.caption}>
+              Будет создана уменьшенная копия WebP до 64 КиБ в браузере. Оригинал в галерее
+              сохранится; качество и разрешение копии могут снизиться.
             </p>
           )}
           <button
@@ -104,23 +121,29 @@ export function SiteMediaPicker({
                 const startedWith = content;
                 const response = await fetch(mediaAssetUrl(pick.id), { cache: "no-store", signal });
                 if (!response.ok) throw Error("Изображение недоступно");
-                const bytes = new Uint8Array(await response.arrayBuffer());
-                signal.throwIfAborted();
-                if (latest.current !== startedWith)
-                  throw Error("Проект изменился. Повторите импорт.");
-                const resource = siteResourceFromBytes(
+                const bytes = await readStudioImage(response, signal);
+                const result = await optimizeStudioImage(
                   "studio-" + pick.id.slice(0, 12) + ".png",
-                  bytes
+                  bytes,
+                  signal
                 );
-                onImport(resource);
+                signal.throwIfAborted();
+                if (latest.current !== startedWith || !enabledNow.current)
+                  throw Error("Проект или разрешения изменились. Повторите импорт.");
+                onImport(result.resource);
+                if (result.optimized)
+                  setNotice("Подготовлена оптимизированная копия WebP до 64 КиБ.");
               })
             }
           >
-            Добавить изображение в проект
+            {eligible && (pick?.asset?.bytes ?? 0) > SITE_IMAGE_MAX_BYTES
+              ? "Оптимизировать и добавить"
+              : "Добавить изображение в проект"}
           </button>
         </>
       )}
       {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
     </details>
   );
 }

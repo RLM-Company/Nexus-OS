@@ -2,7 +2,7 @@ name: Games v2 CI diagnostics
 
 on:
   push:
-    branches: [integration/kosmora-games-release]
+    branches: [integration/kosmora-games-release, feat/release-b01-studio-media]
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.head_ref == 'integration/kosmora-games-release' || github.ref_name == 'integration/kosmora-games-release'
+    if: github.head_ref == 'integration/kosmora-games-release' || github.ref_name == 'integration/kosmora-games-release' || github.head_ref == 'feat/release-b01-studio-media' || github.ref_name == 'feat/release-b01-studio-media'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -46,6 +46,8 @@ jobs:
       - run: pnpm --filter @cosmora/api exec vitest run test/site-design-brief.test.ts test/games-sites-edits.test.ts
         if: always()
       - name: Install Chromium for standalone design prototype
+        id: chromium
+        if: always() && !cancelled()
         run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
       - name: Verify standalone Sites prototype
         run: pnpm --filter @cosmora/web exec node scripts/sites-v2-prototype-check.mjs
@@ -59,3 +61,21 @@ jobs:
         env:
           KOSMORA_E2E_PRODUCTION: "1"
           NEXT_TELEMETRY_DISABLED: "1"
+      - name: Verify office artifact roundtrips
+        if: always() && !cancelled() && steps.chromium.outcome == 'success'
+        run: pnpm --filter @cosmora/web exec playwright test e2e/documents-v2-acceptance.spec.ts e2e/tables-v2-acceptance.spec.ts e2e/presentation-history.spec.ts e2e/presentation-editing.spec.ts e2e/presentation-work.spec.ts e2e/presentation-visuals.spec.ts --workers=1
+        env:
+          KOSMORA_E2E_PRODUCTION: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Preserve synthetic office acceptance outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: office-b02-proof
+          path: |
+            apps/web/test-results/**/*.docx
+            apps/web/test-results/**/*.txt
+            apps/web/test-results/**/*.xlsx
+            apps/web/test-results/**/*.pptx
+          if-no-files-found: warn
+          retention-days: 7

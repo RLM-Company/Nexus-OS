@@ -13,7 +13,9 @@ export function interactiveSiteDocument(html: string, nonce: string, pages: stri
   const source = document.createElement("template");
   source.innerHTML = html;
   const used = new Set([...source.content.querySelectorAll("[id]")].map((node) => node.id));
-  for (const [index, node] of [...source.content.querySelectorAll("a[href]")].entries()) {
+  for (const [index, node] of [
+    ...source.content.querySelectorAll("a[href],button[data-site-action],[hidden]")
+  ].entries()) {
     if (!node.id) {
       let id = "kosmora-nav-" + index;
       while (used.has(id)) id += "-";
@@ -26,7 +28,8 @@ export function interactiveSiteDocument(html: string, nonce: string, pages: stri
   // Sanitize each original action independently. Reconstruct only allowed
   // attributes using the exact unique HTML id, not arbitrary selectors.
   const allowed = new Set(pages);
-  const elements = [...source.content.querySelectorAll("*")].slice(0, 3000);
+  const elements = [...source.content.querySelectorAll("*")];
+  if (elements.length > 3000) throw Error("SITE_RUNTIME_ELEMENT_LIMIT");
   const rendered = [...sanitized.content.querySelectorAll("[id]")];
   const ids = new Map<string, Element[]>();
   for (const element of rendered) {
@@ -84,19 +87,32 @@ export function interactiveSiteDocument(html: string, nonce: string, pages: stri
 export function SiteInteractivePreview({
   content,
   pages,
+  projectSource,
+  pagePath,
   onNavigate
 }: {
   content: string;
   pages: string[];
-  onNavigate: (path: string) => void;
+  projectSource: string;
+  pagePath: string;
+  onNavigate: (path: string) => string | null;
 }) {
-  const [session, setSession] = useState<{ source: string; nonce: string; html: string } | null>(
-    null
-  );
+  const [session, setSession] = useState<{
+    source: string;
+    projectSource: string;
+    path: string;
+    nonce: string;
+    html: string;
+  } | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [error, setError] = useState("");
   const frame = useRef<HTMLIFrameElement>(null);
-  const active = session?.source === content ? session : null;
+  const active =
+    session?.source === content &&
+    session.projectSource === projectSource &&
+    session.path === pagePath
+      ? session
+      : null;
   useEffect(() => {
     if (!active) return;
     const receive = (event: MessageEvent) => {
@@ -115,19 +131,43 @@ export function SiteInteractivePreview({
         data.value.length > 240
       )
         return;
-      if (data.kind === "navigate" && pages.includes(data.value)) onNavigate(data.value);
-      else if (data.kind === "log" || data.kind === "error") {
+      const value = data.value;
+      if (data.kind === "navigate" && pages.includes(value)) {
+        try {
+          const next = onNavigate(value);
+          if (next === null) throw Error("PAGE_NOT_FOUND");
+          const nonce = crypto.randomUUID();
+          setSession({
+            source: next,
+            projectSource,
+            path: value,
+            nonce,
+            html: interactiveSiteDocument(next, nonce, pages)
+          });
+          setLogs((old) => [...old.slice(-29), "Страница: " + value]);
+          setError("");
+        } catch {
+          setSession(null);
+          setError("Не удалось открыть страницу в песочнице.");
+        }
+      } else if (data.kind === "log" || data.kind === "error") {
         const message = (data.kind === "error" ? "Ошибка: " : "") + data.value;
         setLogs((old) => [...old.slice(-29), message]);
       }
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [active, pages, onNavigate]);
+  }, [active, pages, onNavigate, projectSource]);
   const start = () => {
     try {
       const nonce = crypto.randomUUID();
-      setSession({ source: content, nonce, html: interactiveSiteDocument(content, nonce, pages) });
+      setSession({
+        source: content,
+        projectSource,
+        path: pagePath,
+        nonce,
+        html: interactiveSiteDocument(content, nonce, pages)
+      });
       setLogs([]);
       setError("");
     } catch {
@@ -154,6 +194,7 @@ export function SiteInteractivePreview({
       {error && <p role="alert">{error}</p>}
       {active && (
         <iframe
+          key={active.nonce}
           ref={frame}
           title="Интерактивный предпросмотр сайта"
           className={styles.frame}

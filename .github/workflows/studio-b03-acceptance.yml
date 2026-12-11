@@ -1,0 +1,68 @@
+name: Studio B03 acceptance
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-b03-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.head_ref == 'feat/release-b01-studio-media' || github.ref_name == 'feat/release-b01-studio-media'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned formatter output
+        run: |
+          set -euo pipefail
+          git diff --name-only --diff-filter=ACMRT -z 900c62c8 -- apps packages RELEASE_1_0 | xargs -0 -r pnpm exec prettier --write --ignore-unknown
+          git diff --name-only -z | while IFS= read -r -d '' f; do
+            printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+            base64 -w 120 "$f"
+            printf '\nKOSMORA_FORMAT_END\n'
+          done
+      - run: pnpm typecheck
+      - run: pnpm lint
+        if: always()
+      - name: Image Studio and research UI unit tests
+        if: always()
+        run: pnpm --filter @cosmora/web exec vitest run src/app/media-generation src/app/research-workspace src/app/sites/site-image-optimizer.test.ts
+      - name: Image Studio API and handoff contracts
+        if: always()
+        run: pnpm --filter @cosmora/api exec vitest run test/image-studio-admission.test.ts test/image-studio-library.test.ts test/image-studio-assistant.test.ts test/image-studio-critic.test.ts test/image-studio-handoff.test.ts test/presentation-image-pipeline.test.ts test/studio-candidate.test.ts
+      - name: Deep Research evidence and snapshot contracts
+        if: always()
+        run: pnpm --filter @cosmora/api exec vitest run test/research-continuation-v2.test.ts test/research-structured-report-v2.test.ts test/research-claim-audit-v2.test.ts test/research-source-review-v2.test.ts test/research-evidence-v2.test.ts test/research-search-v2.test.ts test/research-workflow.test.ts test/research-synthesis.test.ts test/research-report-export.test.ts test/warp-research.test.ts
+      - run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+      - name: Image Studio and Deep Research browser acceptance
+        run: pnpm --filter @cosmora/web exec playwright test e2e/image-studio-batch.spec.ts e2e/research-v2-acceptance.spec.ts --workers=1
+        env:
+          KOSMORA_E2E_PRODUCTION: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Preserve synthetic browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-b03-browser-evidence
+          path: apps/web/test-results/
+          if-no-files-found: warn
+          retention-days: 7
