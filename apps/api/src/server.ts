@@ -75,6 +75,7 @@ import { parseSpendPolicy } from "./account-settings/spend-policy.js";
 import { parseEntitlementPolicy } from "./account-settings/entitlements.js";
 import { PayFulfillment, parsePayOffers } from "./pay-fulfillment.js";
 import { parseFinanceAdmins } from "./finance-control-routes.js";
+import { parseSecurityAdmins, parseLegalDocuments } from "./security-legal-routes.js";
 import { loadModelRegistryDocument } from "./model-runtime.js";
 import { ResearchStore } from "./research/research-store.js";
 import { MediaService } from "./media/media-service.js";
@@ -584,6 +585,8 @@ try {
     // Merchant activation is a separate release. This integration exposes read-only accounting and a disabled checkout.
     payStore: new PayStore(database.sqlite),
     financeAdmins,
+    securityAdmins: parseSecurityAdmins(process.env.KOSMORA_SECURITY_ADMIN_IDS),
+    legalDocuments: parseLegalDocuments(process.env.KOSMORA_APPROVED_LEGAL_DOCUMENTS_JSON),
     ...(payOffers
       ? {
           payFulfillment: new PayFulfillment(database.sqlite, payOffers),

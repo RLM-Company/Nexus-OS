@@ -312,11 +312,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     process.stdout.write("Continuity bundle verified\n");
   } else if (action === "restore" && (args.length === 2 || args.length === 3)) {
     process.stdout.write(
-      (await restoreContinuityBackup({
-        bundle: args[0],
-        parent: args[1],
-        expectedManifestSha256: args[2]
-      })).directory + "\n"
+      (
+        await restoreContinuityBackup({
+          bundle: args[0],
+          parent: args[1],
+          expectedManifestSha256: args[2]
+        })
+      ).directory + "\n"
     );
   } else {
     throw new Error(

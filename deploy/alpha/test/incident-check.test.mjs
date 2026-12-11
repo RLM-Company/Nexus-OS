@@ -27,7 +27,9 @@ test("reports stale backup and API failure without exposing exception content", 
   const report = await inspectIncidents({
     ...base,
     verify: async () => ({ manifest: { created_at: "2026-12-01T10:00:00Z" } }),
-    request: async () => { throw Error("private fixture detail"); }
+    request: async () => {
+      throw Error("private fixture detail");
+    }
   });
   assert.deepEqual(report.alerts, ["BACKUP_STALE", "API_UNHEALTHY"]);
   assert.equal(report.healthy, false);
@@ -36,8 +38,13 @@ test("reports stale backup and API failure without exposing exception content", 
 test("rejects unknown backup and invalid trust anchor", async () => {
   const report = await inspectIncidents({
     ...base,
-    verify: async () => { throw Error("untrusted backup"); }
+    verify: async () => {
+      throw Error("untrusted backup");
+    }
   });
   assert.deepEqual(report.alerts, ["BACKUP_UNVERIFIED"]);
-  await assert.rejects(inspectIncidents({ ...base, trustedManifestSha256: "" }), /INCIDENT_CONFIG_INVALID/u);
+  await assert.rejects(
+    inspectIncidents({ ...base, trustedManifestSha256: "" }),
+    /INCIDENT_CONFIG_INVALID/u
+  );
 });

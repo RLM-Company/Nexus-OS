@@ -60,11 +60,25 @@ test("quarantines only a pinned restored copy; original sessions and proofs rema
   const copy = new DatabaseSync(pinned.databasePath, { readOnly: true });
   const live = new DatabaseSync(f.database, { readOnly: true });
   try {
-    assert.equal(copy.prepare("SELECT COUNT(*) n FROM identity_sessions WHERE status='active'").get().n, 0);
-    assert.equal(live.prepare("SELECT COUNT(*) n FROM identity_sessions WHERE status='active'").get().n, 1);
-    assert.equal(copy.prepare("SELECT active FROM emergency_stops WHERE scope_key='process'").get().active, 1);
+    assert.equal(
+      copy.prepare("SELECT COUNT(*) n FROM identity_sessions WHERE status='active'").get().n,
+      0
+    );
+    assert.equal(
+      live.prepare("SELECT COUNT(*) n FROM identity_sessions WHERE status='active'").get().n,
+      1
+    );
+    assert.equal(
+      copy.prepare("SELECT active FROM emergency_stops WHERE scope_key='process'").get().active,
+      1
+    );
     assert.equal(live.prepare("SELECT COUNT(*) n FROM emergency_stops").get().n, 0);
-    for (const table of ["auth_mfa_logins", "auth_mfa_enrollments", "auth_password_resets", "kosmora_data_delete_challenges"]) {
+    for (const table of [
+      "auth_mfa_logins",
+      "auth_mfa_enrollments",
+      "auth_password_resets",
+      "kosmora_data_delete_challenges"
+    ]) {
       assert.equal(copy.prepare("SELECT COUNT(*) n FROM " + table).get().n, 0);
       assert.equal(live.prepare("SELECT COUNT(*) n FROM " + table).get().n, 1);
     }
@@ -88,7 +102,10 @@ test("rolls back quarantine when a required proof table is absent", async (t) =>
   try {
     db.exec("DROP TABLE auth_mfa_logins");
     assert.throws(() => quarantineRecovery(pinned.directory), /no such table/u);
-    assert.equal(db.prepare("SELECT COUNT(*) n FROM identity_sessions WHERE status='active'").get().n, 1);
+    assert.equal(
+      db.prepare("SELECT COUNT(*) n FROM identity_sessions WHERE status='active'").get().n,
+      1
+    );
     assert.ok(!existsSync(join(pinned.directory, "quarantine-complete.json")));
   } finally {
     db.close();
