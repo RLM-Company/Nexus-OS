@@ -94,7 +94,7 @@ it("uses the optional fixed fallback once while preserving query parameters", as
   const search = new WebSearch(
     "http://search:8080",
     (url) => {
-      const target = new URL(String(url));
+      const target = new URL(typeof url === "string" ? url : url instanceof URL ? url.href : url.url);
       calls.push(target);
       return Promise.resolve(
         Response.json(
