@@ -49,7 +49,8 @@ export class AccountMediaBudget implements OwnerMediaBudget {
       "main",
       "",
       provider,
-      input.model
+      input.model,
+      `media:${input.kind}`
     );
     this.account.sqlite
       .prepare(

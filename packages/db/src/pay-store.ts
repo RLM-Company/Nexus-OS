@@ -126,7 +126,8 @@ export class PayStore {
           "SELECT id FROM pay_orders WHERE owner_id=? AND customer_ref=? AND plan_code=? AND status IN ('created','pending') LIMIT 1"
         )
         .get(input.ownerId, input.customerRef, input.planCode);
-      if (unresolved) throw new PayConflictError("PAYMENT_OUTSTANDING: reconcile the original order");
+      if (unresolved)
+        throw new PayConflictError("PAYMENT_OUTSTANDING: reconcile the original order");
       const timestamp = new Date().toISOString();
       const id = randomUUID();
       this.sqlite
