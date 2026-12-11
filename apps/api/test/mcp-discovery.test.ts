@@ -874,3 +874,58 @@ it.each([
     expect(configuredMcpDiscovery({ ...multipleWikiEnv, ...changes })?.documents).toBeUndefined();
   }
 );
+
+it("isolates same-named tools and credentials across explicitly configured MCP servers", async () => {
+  const calls: string[] = [];
+  const env = {
+    KOSMORA_MCP_PROJECT: "project",
+    KOSMORA_MCP_OWNER: "owner",
+    KOSMORA_MCP_SERVER_KEY_FIRST: "fixture-first",
+    KOSMORA_MCP_SERVER_KEY_SECOND: "fixture-second",
+    KOSMORA_MCP_SERVERS_JSON: JSON.stringify([
+      {
+        id: "first",
+        url: "https://first.example/mcp",
+        bearer_env: "KOSMORA_MCP_SERVER_KEY_FIRST",
+        tools: [{ name: "search", kind: "read" }]
+      },
+      {
+        id: "second",
+        url: "https://second.example/mcp",
+        bearer_env: "KOSMORA_MCP_SERVER_KEY_SECOND",
+        tools: [{ name: "search", kind: "read" }]
+      }
+    ])
+  };
+  const pool = configuredMcpDiscovery(env, (input, init) => {
+    const host = new URL(String(input)).hostname;
+    const message = JSON.parse(String(init?.body)) as {
+      id: string;
+      method: string;
+      params?: { name?: string };
+    };
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      host === "first.example" ? "Bearer fixture-first" : "Bearer fixture-second"
+    );
+    if (message.method === "notifications/initialized")
+      return Promise.resolve(new Response(null, { status: 202 }));
+    if (message.method === "tools/call") {
+      calls.push(host);
+      expect(message.params?.name).toBe("search");
+    }
+    const result =
+      message.method === "initialize"
+        ? { protocolVersion: "2025-11-25", capabilities: { tools: {} } }
+        : message.method === "tools/list"
+          ? { tools: [{ name: "search" }] }
+          : { content: [{ type: "text", text: host }] };
+    return Promise.resolve(Response.json({ jsonrpc: "2.0", id: message.id, result }));
+  })!;
+  expect(pool.approvedTools?.map((tool) => tool.name)).toEqual(["first.search", "second.search"]);
+  expect(new Set(pool.approvedTools?.map((tool) => tool.id)).size).toBe(2);
+  expect((await pool.discover()).tools).toEqual(["first.search", "second.search"]);
+  await pool.callTool!(pool.approvedTools![1]!.id, {});
+  expect(calls).toEqual(["second.example"]);
+  await expect(pool.callTool!("unknown", {})).rejects.toThrow("MCP_TOOL_NOT_APPROVED");
+  expect(configuredMcpDiscovery({ ...env, KOSMORA_MCP_URL: "https://other.example/mcp" })).toBeUndefined();
+});

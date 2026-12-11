@@ -24,6 +24,7 @@ export type DriveFinish = { state: string; proof: string; code?: string; denied?
 export class GoogleDriveConnection {
   readonly #pending = new Map<string, Pending>();
   readonly #finishing = new Map<string, Promise<unknown>>();
+  readonly #disconnecting = new Map<string, Promise<{ remote_revoked: boolean }>>();
   readonly #blocked = new Set<string>();
   readonly #rate = new Map<string, { count: number; until: number }>();
   constructor(
@@ -44,6 +45,7 @@ export class GoogleDriveConnection {
   }
   private allowed(identity: IdentityContext) {
     if (this.#blocked.has(identity.owner_id)) throw new DriveStorageError("OWNER_DATA_FENCED");
+    if (this.#disconnecting.has(identity.owner_id)) throw new DriveStorageError("DRIVE_AUTH_BUSY");
     this.prune();
     const key = hash(identity.owner_id + "\0" + identity.session_id);
     const rate = this.#rate.get(key) ?? { count: 0, until: this.now() + 60_000 };
@@ -172,6 +174,18 @@ export class GoogleDriveConnection {
       }
   }
   async disconnect(ownerId: string): Promise<{ remote_revoked: boolean }> {
+    const existing = this.#disconnecting.get(ownerId);
+    if (existing) return existing;
+    const job = this.disconnectOnce(ownerId);
+    this.#disconnecting.set(ownerId, job);
+    try {
+      return await job;
+    } finally {
+      if (this.#disconnecting.get(ownerId) === job) this.#disconnecting.delete(ownerId);
+    }
+  }
+
+  private async disconnectOnce(ownerId: string): Promise<{ remote_revoked: boolean }> {
     let token: string | undefined;
     try {
       const { grant } = this.store.readGrant(this.store.context(ownerId));
@@ -204,7 +218,8 @@ export class GoogleDriveConnection {
     this.cancelOwner(ownerId);
     await Promise.all([
       this.backups.quiesce(ownerId),
-      this.#finishing.get(ownerId)?.catch(() => {})
+      this.#finishing.get(ownerId)?.catch(() => {}),
+      this.#disconnecting.get(ownerId)?.catch(() => {})
     ]);
   }
   resume(ownerId: string) {

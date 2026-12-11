@@ -32,6 +32,7 @@ type Pending = {
 export class ServiceAccounts {
   private readonly pending = new Map<string, Pending>();
   private readonly refreshes = new Map<string, Promise<string>>();
+  private readonly refreshOwners = new Map<string, string>();
   private readonly finishing = new Map<string, Promise<void>>();
   private readonly blocked = new Set<string>();
   private readonly writes = new Map<string, Set<Promise<Response>>>();
@@ -128,8 +129,8 @@ export class ServiceAccounts {
   begin(identity: IdentityContext, projectId: string, service: ServiceId, write = false) {
     const scope = { ownerId: identity.owner_id, projectId, service };
     this.active(scope);
-    if (this.finishing.has([identity.owner_id, projectId, service].join(":")))
-      throw Error("SERVICE_OAUTH_BUSY");
+    const slot = JSON.stringify([identity.owner_id, projectId, service]);
+    if (this.finishing.has(slot)) throw Error("SERVICE_OAUTH_BUSY");
     const provider = this.providers.find((item) => item.id === serviceProvider(service));
     if (!provider || (write && !serviceWriteScope(service)))
       throw Error("SERVICE_OAUTH_UNAVAILABLE");
@@ -214,7 +215,7 @@ export class ServiceAccounts {
     this.pending.delete(hash(input.state));
     if (input.denied) return { state: "cancelled" };
     if (!input.code || input.code.length > 2048) throw Error("SERVICE_OAUTH_FAILED");
-    const slot = [identity.owner_id, projectId, item.ticket.service].join(":");
+    const slot = JSON.stringify([identity.owner_id, projectId, item.ticket.service]);
     if (this.finishing.has(slot) || this.finishing.size >= 16) throw Error("SERVICE_OAUTH_BUSY");
     const job = (async () => {
       this.active(item.ticket);
@@ -313,11 +314,14 @@ export class ServiceAccounts {
       }
     })();
     this.refreshes.set(context.connectionId, job);
+    this.refreshOwners.set(context.connectionId, context.ownerId);
     try {
       return await job;
     } finally {
-      if (this.refreshes.get(context.connectionId) === job)
+      if (this.refreshes.get(context.connectionId) === job) {
         this.refreshes.delete(context.connectionId);
+        this.refreshOwners.delete(context.connectionId);
+      }
     }
   }
   async quiesce(owner: string) {
@@ -325,8 +329,12 @@ export class ServiceAccounts {
     for (const [key, item] of this.pending)
       if (item.ticket.ownerId === owner) this.pending.delete(key);
     await Promise.allSettled([
-      ...this.finishing.values(),
-      ...this.refreshes.values(),
+      ...[...this.finishing.entries()]
+        .filter(([slot]) => (JSON.parse(slot) as string[])[0] === owner)
+        .map(([, job]) => job),
+      ...[...this.refreshes.entries()]
+        .filter(([connectionId]) => this.refreshOwners.get(connectionId) === owner)
+        .map(([, job]) => job),
       ...(this.writes.get(owner) ?? [])
     ]);
   }

@@ -7,18 +7,27 @@ import type { GithubIntegration } from "./github-integration.js";
  * to the descriptor/catalog. Draft PR publication remains owned by the existing
  * Koscode confirmation flow and is deliberately NOT bound here.
  */
-export function githubConnectorTransports(github: GithubIntegration): ConnectorTransport {
+export function githubConnectorTransports(
+  github: GithubIntegration,
+  active: (ownerId: string, projectId: string) => boolean = () => true
+): ConnectorTransport {
   return {
-    async execute(input: unknown) {
+    async execute(input, context) {
+      const allowed = () =>
+        github.configured &&
+        context.actorId === github.ownerId &&
+        active(context.actorId, context.projectId);
+      if (!allowed()) throw new Error("GITHUB_ACCESS_DENIED");
       const value = input as { ref?: string; path?: string };
       const path = value?.path;
       if (typeof path !== "string" || !path || path.includes("..") || path.startsWith("/"))
         throw new Error("GITHUB_INVALID_PATH");
       const branch = typeof value.ref === "string" && value.ref ? value.ref : "main";
-      const tree = await github.tree(branch, { allowed: () => true });
+      const tree = await github.tree(branch, { allowed });
       const match = tree.items.find((entry) => entry.path === path && entry.type === "blob");
       if (!match) throw new Error("GITHUB_FILE_NOT_FOUND");
-      const file = await github.file(match.sha, { allowed: () => true });
+      const file = await github.file(match.sha, { allowed });
+      if (!allowed()) throw new Error("GITHUB_ACCESS_DENIED");
       return {
         path,
         ref: branch,

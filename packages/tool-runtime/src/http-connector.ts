@@ -62,10 +62,16 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
     (base.protocol !== "https:" && base.protocol !== "http:") ||
     base.username ||
     base.password ||
+    base.search ||
     base.hash
   )
     throw new Error("INVALID_CONNECTOR_BASE_URL");
   const prefixes = options.allowedPrefixes ?? [base.pathname.replace(/\/$/, "") + "/"];
+  if (
+    !prefixes.length ||
+    prefixes.some((prefix) => !prefix.startsWith("/") || !prefix.endsWith("/") || prefix.includes(".."))
+  )
+    throw new Error("INVALID_CONNECTOR_PREFIX");
   const methods = new Set(options.allowedMethods ?? ["GET"]);
   if (!methods.size || [...methods].some((method) => !SAFE_METHODS.has(method)))
     throw new Error("INVALID_CONNECTOR_METHOD");
@@ -121,7 +127,12 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
             "host",
             "x-http-method-override",
             "x-method-override",
-            "x-http-method"
+            "x-http-method",
+            "forwarded",
+            "x-forwarded-host",
+            "x-original-url",
+            "x-rewrite-url",
+            "x-original-uri"
           ].includes(name.toLowerCase())
         )
           continue;

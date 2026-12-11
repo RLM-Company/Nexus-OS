@@ -336,3 +336,19 @@ describe("HTTP/MCP-compatible connector transport", () => {
     }
   });
 });
+
+it("rejects credential-bearing base queries and ambiguous path prefixes", () => {
+  expect(() =>
+    createHttpConnectorTransport({
+      baseUrl: "https://api.example.test/v1/?secret=fixture",
+      fetchImpl: emptyFetch
+    })
+  ).toThrow("INVALID_CONNECTOR_BASE_URL");
+  expect(() =>
+    createHttpConnectorTransport({
+      baseUrl: "https://api.example.test/v1/",
+      allowedPrefixes: ["/v1"],
+      fetchImpl: emptyFetch
+    })
+  ).toThrow("INVALID_CONNECTOR_PREFIX");
+});

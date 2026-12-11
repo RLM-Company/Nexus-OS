@@ -66,12 +66,7 @@ export class WebSearch {
     } catch (error) {
       // Read-only, opt-in fallback through the same configured SearXNG instance.
       // Never change a specifically selected engine or retry an aborted request.
-      if (
-        !this.engineFallback ||
-        engine ||
-        options.category === "images" ||
-        combined.aborted
-      )
+      if (!this.engineFallback || engine || options.category === "images" || combined.aborted)
         throw error;
       params.set("engines", "duckduckgo");
       return this.#searchOnce(params, combined, "duckduckgo", options.category, limit);
