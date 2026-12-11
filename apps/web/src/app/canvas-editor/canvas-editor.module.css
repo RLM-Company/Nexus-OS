@@ -390,6 +390,8 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .siteStudio .files {
+  min-width: 0;
+  overflow-wrap: anywhere;
   grid-column: 2;
   grid-row: 1;
   border-right: 0;
@@ -484,4 +486,13 @@
   .siteStudio button {
     transition: none;
   }
+}
+
+.siteStudio .files > *,
+.siteStudio .files details,
+.siteStudio .files textarea,
+.siteStudio .files select {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
