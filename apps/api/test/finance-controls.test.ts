@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { openDatabase, PayStore, runMigrations } from "@cosmora/db";
 import type { IdentityContext } from "@cosmora/contracts";
 import { PayFulfillment, parsePayOffers } from "../src/pay-fulfillment.js";
@@ -8,7 +8,7 @@ import { registerFinanceControlRoutes, parseFinanceAdmins } from "../src/finance
 import { LOCAL_DEVELOPMENT_IDENTITY } from "../src/identity.js";
 
 const dbs: ReturnType<typeof openDatabase>[] = [];
-const apps: ReturnType<typeof Fastify>[] = [];
+const apps: FastifyInstance[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.close();
   for (const db of dbs.splice(0)) db.close();
