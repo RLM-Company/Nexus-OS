@@ -46,6 +46,8 @@ jobs:
       - run: pnpm --filter @cosmora/api exec vitest run test/site-design-brief.test.ts test/games-sites-edits.test.ts
         if: always()
       - name: Install Chromium for standalone design prototype
+        id: chromium
+        if: always() && !cancelled()
         run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
       - name: Verify standalone Sites prototype
         run: pnpm --filter @cosmora/web exec node scripts/sites-v2-prototype-check.mjs
@@ -60,8 +62,8 @@ jobs:
           KOSMORA_E2E_PRODUCTION: "1"
           NEXT_TELEMETRY_DISABLED: "1"
       - name: Verify office artifact roundtrips
-        if: always()
-        run: pnpm --filter @cosmora/web exec playwright test e2e/documents-v2-acceptance.spec.ts e2e/tables-v2-acceptance.spec.ts e2e/presentation-history.spec.ts e2e/presentation-editing.spec.ts e2e/presentation-work.spec.ts --workers=1
+        if: always() && !cancelled() && steps.chromium.outcome == 'success'
+        run: pnpm --filter @cosmora/web exec playwright test e2e/documents-v2-acceptance.spec.ts e2e/tables-v2-acceptance.spec.ts e2e/presentation-history.spec.ts e2e/presentation-editing.spec.ts e2e/presentation-work.spec.ts e2e/presentation-visuals.spec.ts --workers=1
         env:
           KOSMORA_E2E_PRODUCTION: "1"
           NEXT_TELEMETRY_DISABLED: "1"

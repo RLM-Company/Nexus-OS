@@ -73,7 +73,11 @@ test("v2 source generation, file editing, scene and asset intake, actual Worker 
   await canvas.getByRole("button", { name: "Скачать проект ZIP", exact: true }).click();
   expect((await download).suggestedFilename()).toBe("kosmora-game-source.zip");
 });
-test("generated 3D world can be played to goal and restarted", async ({ page, request, browser }, info) => {
+test("generated 3D world can be played to goal and restarted", async ({
+  page,
+  request,
+  browser
+}, info) => {
   const canvas = await open(page, request, "web3d_sandbox", "E2E_GAME_SOURCE_WORLD");
   await canvas.getByRole("button", { name: "Запустить 3D-игру", exact: true }).click();
   const game = canvas.getByRole("region", { name: "Игровая 3D-среда" });

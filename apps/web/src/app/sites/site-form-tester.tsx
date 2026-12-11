@@ -76,12 +76,10 @@ export function inspectSiteForms(html: string): FormDefinition[] {
         );
         if (options.length > 50)
           limitations.push("Проверяются только первые 50 вариантов " + name + ".");
-        field.options = options
-          .slice(0, 50)
-          .map((option) => ({
-            value: option.value.slice(0, 500),
-            label: (option.label || option.textContent || "").slice(0, 200)
-          }));
+        field.options = options.slice(0, 50).map((option) => ({
+          value: option.value.slice(0, 500),
+          label: (option.label || option.textContent || "").slice(0, 200)
+        }));
       }
       fields.push(field);
     }

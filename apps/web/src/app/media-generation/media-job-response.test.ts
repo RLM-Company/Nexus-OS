@@ -35,8 +35,16 @@ describe("owner-scoped media history response validation", () => {
       }
     };
     expect(parseMediaJobListResponse({ items: [done] })).toEqual([done]);
-    const { extension: _extension, ...legacyAsset } = done.asset;
-    const legacy = { ...done, asset: legacyAsset };
+    const legacy = {
+      ...done,
+      asset: {
+        mime: done.asset.mime,
+        bytes: done.asset.bytes,
+        width: done.asset.width,
+        height: done.asset.height,
+        sha256: done.asset.sha256
+      }
+    };
     expect(parseMediaJobListResponse({ items: [legacy] })).toEqual([legacy]);
   });
 
