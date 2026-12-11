@@ -10,17 +10,17 @@ Main at `b79d451f97ea6b81fd8d0fe15a82edd14c17754a` is incorporated as a second p
 
 Run all of the following on the final head (not a previous SHA or a formatter-modified checkout). The main CI, identity, Windows and native Office workflows check out the PR head explicitly. Existing targeted workflows are enabled for this same-repository integration branch. Existing rollback rehearsal already recognizes integration branches. No paid/live steps are enabled.
 
-| Gate | Required evidence |
-| --- | --- |
-| Monorepo | CI quality gate, local mock rehearsal, all browser suites, actual isolated OCI executor |
-| Studio | Games/Sites/Office artifact roundtrips; Image/Research acceptance; native DOCX interoperability |
-| Runtime | C Chat/Work/STARS/WARP/schedule/UI acceptance |
-| Execution | D sandbox/desktop/STARS acceptance, Windows installer and upgrade/uninstall on disposable runner |
-| Providers | E consolidated provider/search/media/integration and agent tests |
-| Voice | F media/session fixtures only; Jarvis and realtime are deferred |
-| Economy | G consolidated ledger, quotas, payments and finance controls |
-| Security | H consolidated identity, recovery, isolation, privacy, backup and scanner |
-| Continuity | Release rehearsal: two-build rollback, independent readback and browser handoff |
+| Gate       | Required evidence                                                                                |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| Monorepo   | CI quality gate, local mock rehearsal, all browser suites, actual isolated OCI executor          |
+| Studio     | Games/Sites/Office artifact roundtrips; Image/Research acceptance; native DOCX interoperability  |
+| Runtime    | C Chat/Work/STARS/WARP/schedule/UI acceptance                                                    |
+| Execution  | D sandbox/desktop/STARS acceptance, Windows installer and upgrade/uninstall on disposable runner |
+| Providers  | E consolidated provider/search/media/integration and agent tests                                 |
+| Voice      | F media/session fixtures only; Jarvis and realtime are deferred                                  |
+| Economy    | G consolidated ledger, quotas, payments and finance controls                                     |
+| Security   | H consolidated identity, recovery, isolation, privacy, backup and scanner                        |
+| Continuity | Release rehearsal: two-build rollback, independent readback and browser handoff                  |
 
 No gate is PASS until the exact SHA run and its required jobs are successful. Skipped, missing, cancelled or stale runs are not acceptance. Any candidate update invalidates earlier evidence for the final SHA. Preserve CI links and synthetic artifacts. Independent review remains required.
 
@@ -28,17 +28,17 @@ No gate is PASS until the exact SHA run and its required jobs are successful. Sk
 
 The historical 3 December acceptance documents earlier deployments and limited actual Work/STARS generation. It cannot certify this candidate. No real credentials, payment, external model request, device operation or VPS deployment is authorized by this change.
 
-| ID | Scenario | Required live evidence | Initial state |
-| --- | --- | --- | --- |
-| I02 | Model runtime and Chat | configured non-mock route, current registry, real streamed response, actual usage and cancellation; bounded approved budget | blocked: staging/approved route |
-| I03 | Koswork and STARS | verified artifacts, critic, explicit retry, cancellation, two independently authenticated collaborators | blocked: staging/accounts/model |
-| I04 | Koscode and computer | one reviewed scoped Draft PR in disposable repo; physical Windows install, reconnect, revoke and recovery | blocked: product credentials/device |
-| I05 | Studio (seven modules) | actual generated/editable files, reopen, export/readback, references; Sites/Games supported runtime only | blocked: staging/model/media |
-| I06 | Deep Research and integrations | real sources and evidence, configured search, Drive/GitHub/MCP and service scopes/revoke; no unapproved writes | blocked: external setup |
-| I07 | Voice | real microphone, STT/TTS and cancellation; Jarvis and full duplex deferred by owner | deferred/blocked |
-| I08 | Economics | verified current rates, actual usage reconciliation, test-mode merchant receipt and exact-once fulfillment; no real charge without approval | blocked: pricing/merchant |
-| I09 | Identity and privacy | two real test accounts, email/OAuth, MFA/recovery, owner isolation, export/delete, full-volume backup and incident delivery | blocked: staging/mail/accounts |
-| I10 | Release readiness | agreed P0/P1 closure, independent review, exact build, isolated recovery and verified rollback | pending I01 and live matrix |
+| ID  | Scenario                       | Required live evidence                                                                                                                      | Initial state                       |
+| --- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| I02 | Model runtime and Chat         | configured non-mock route, current registry, real streamed response, actual usage and cancellation; bounded approved budget                 | blocked: staging/approved route     |
+| I03 | Koswork and STARS              | verified artifacts, critic, explicit retry, cancellation, two independently authenticated collaborators                                     | blocked: staging/accounts/model     |
+| I04 | Koscode and computer           | one reviewed scoped Draft PR in disposable repo; physical Windows install, reconnect, revoke and recovery                                   | blocked: product credentials/device |
+| I05 | Studio (seven modules)         | actual generated/editable files, reopen, export/readback, references; Sites/Games supported runtime only                                    | blocked: staging/model/media        |
+| I06 | Deep Research and integrations | real sources and evidence, configured search, Drive/GitHub/MCP and service scopes/revoke; no unapproved writes                              | blocked: external setup             |
+| I07 | Voice                          | real microphone, STT/TTS and cancellation; Jarvis and full duplex deferred by owner                                                         | deferred/blocked                    |
+| I08 | Economics                      | verified current rates, actual usage reconciliation, test-mode merchant receipt and exact-once fulfillment; no real charge without approval | blocked: pricing/merchant           |
+| I09 | Identity and privacy           | two real test accounts, email/OAuth, MFA/recovery, owner isolation, export/delete, full-volume backup and incident delivery                 | blocked: staging/mail/accounts      |
+| I10 | Release readiness              | agreed P0/P1 closure, independent review, exact build, isolated recovery and verified rollback                                              | pending I01 and live matrix         |
 
 Each live receipt needs scenario ID, exact source/build SHA, operator approval reference (where needed), execution environment, observed result, bounded resource use, sanitized artifact digest, and explicit limitations. Never put secrets, private customer data or raw session tokens in Git. For unavailable services, report blocked/deferred, not synthetic PASS. No automated retries of uncertain external effects.
 
