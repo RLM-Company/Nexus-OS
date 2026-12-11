@@ -2,7 +2,10 @@ import type { DocumentsV2 } from "@cosmora/contracts";
 import type {
   DocumentGenerationPlan,
   DocumentSectionProposal,
-  DocumentSelectionProposal
+  DocumentSelectionProposal,
+  DocumentReview,
+  ReviewMode,
+  ReviewRange
 } from "@cosmora/core";
 import { documentRequest, documentsBase, jsonRequest } from "./documents-v2-template-client";
 
@@ -11,7 +14,7 @@ export type JobSummary = {
   id: string;
   document_id: string;
   revision: number;
-  kind: "plan" | "section" | "selection";
+  kind: "plan" | "section" | "selection" | "review";
   block_id: string | null;
   status: "running" | "cancelling" | "succeeded" | "failed" | "cancelled";
   error_code: string | null;
@@ -19,11 +22,16 @@ export type JobSummary = {
   updated_at: string;
 };
 export type JobDetail = JobSummary & {
-  result: DocumentGenerationPlan | DocumentSectionProposal | DocumentSelectionProposal | null;
+  result:
+    | DocumentGenerationPlan
+    | DocumentSectionProposal
+    | DocumentSelectionProposal
+    | DocumentReview
+    | null;
 };
 export type GenerationStatus = { available: boolean; jobs: JobSummary[] };
 export type GenerationSubmission = {
-  kind: "plan" | "section" | "selection";
+  kind: "plan" | "section" | "selection" | "review";
   body: {
     id: string;
     revision: number;
@@ -34,6 +42,10 @@ export type GenerationSubmission = {
     approved?: true;
     start_utf16?: number;
     end_utf16?: number;
+    mode?: ReviewMode;
+    ranges?: ReviewRange[];
+    block_offset?: number;
+    block_count?: number;
   };
 };
 

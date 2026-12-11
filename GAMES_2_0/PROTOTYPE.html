@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Kosmora Games — G02</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #111214;
+        --panel: #191a1d;
+        --line: #34363a;
+        --fg: #f0f1f3;
+        --muted: #a1a5ad;
+        --accent: #a9c5ff;
+        font: 13px system-ui;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      button,
+      input,
+      textarea {
+        font: inherit;
+        color: inherit;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 8px;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--accent);
+      }
+      button[aria-pressed="true"] {
+        background: #34425a;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      main {
+        display: grid;
+        grid-template-columns: 235px minmax(0, 1fr) 250px;
+        min-height: calc(100vh - 57px);
+      }
+      aside {
+        background: var(--panel);
+        padding: 14px;
+        border: 1px solid var(--line);
+      }
+      article {
+        padding: 14px;
+        min-width: 0;
+      }
+      h3 {
+        font-size: 13px;
+      }
+      p,
+      small {
+        color: var(--muted);
+      }
+      nav {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      details {
+        margin: 12px 0;
+      }
+      details button {
+        display: block;
+        width: 100%;
+        text-align: left;
+        margin: 5px 0;
+      }
+      canvas {
+        width: 100%;
+        max-width: 900px;
+        aspect-ratio: 8/5;
+        border: 1px solid var(--line);
+        background: #101722;
+        border-radius: 8px;
+      }
+      textarea,
+      pre {
+        width: 100%;
+        min-height: 100px;
+        white-space: pre-wrap;
+      }
+      label {
+        display: grid;
+        gap: 6px;
+        margin: 10px 0;
+      }
+      .console {
+        margin-top: 16px;
+        border-top: 1px solid var(--line);
+        padding: 8px;
+      }
+      section[hidden] {
+        display: none;
+      }
+      @media (max-width: 850px) {
+        main {
+          grid-template-columns: 1fr;
+        }
+        aside {
+          border-left: 0;
+          border-right: 0;
+        }
+        article {
+          grid-row: 1;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          scroll-behavior: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header><strong>◉ Kosmora / Games</strong><small>ORBIT · локальный прототип G02</small></header>
+    <main>
+      <aside>
+        <h3>Агент разработки</h3>
+        <p>Создай игру с исследованием мира и препятствиями.</p>
+        <p>✓ Структура · ✓ Сцена · ✓ Управление</p>
+        <textarea id="prompt" placeholder="Изменить механику…"></textarea
+        ><button id="send">Добавить запрос</button>
+        <p id="reply"></p>
+        <small>Без модели и внешних API.</small>
+      </aside>
+      <article>
+        <nav id="modes">
+          <button data-mode="scene" aria-pressed="true">Scene</button
+          ><button data-mode="play" aria-pressed="false">Play</button
+          ><button data-mode="code" aria-pressed="false">Code</button
+          ><button data-mode="diff" aria-pressed="false">Diff</button>
+        </nav>
+        <section id="visual">
+          <h3 id="mode-label">Карта уровня</h3>
+          <canvas
+            id="canvas"
+            width="800"
+            height="500"
+            tabindex="0"
+            aria-label="Демонстрационная карта"
+          ></canvas>
+          <p>В режиме Play используйте стрелки. В Scene выберите стену и измените координаты.</p>
+          <button id="reset">Перезапуск</button>
+        </section>
+        <section id="code" hidden>
+          <h3 id="file-name">game.js</h3>
+          <pre id="source"></pre>
+        </section>
+        <section id="diff" hidden>
+          <h3>Изменения уровня</h3>
+          <pre id="changes"></pre>
+        </section>
+        <div class="console">
+          <strong>Консоль</strong>
+          <p id="log" role="status">Готово · без сети</p>
+        </div>
+      </article>
+      <aside>
+        <h3>Проект</h3>
+        <details open>
+          <summary>Sources</summary>
+          <button data-file="scene.html">scene.html</button
+          ><button data-file="styles.css">styles.css</button
+          ><button data-file="game.js">game.js</button>
+        </details>
+        <details open>
+          <summary>Scenes</summary>
+          <button id="scene">main</button>
+        </details>
+        <details open>
+          <summary>Assets</summary>
+          <small>Нет загруженных файлов</small>
+        </details>
+        <h3>Инспектор препятствия</h3>
+        <label>X<input id="x" type="range" min="-6" max="6" step=".5" value="0" /></label
+        ><label>Z<input id="z" type="range" min="-6" max="6" step=".5" value="0" /></label
+        ><label>Цвет<input id="color" type="color" value="#64748b" /></label>
+      </aside>
+    </main>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id),
+        ctx = $("canvas").getContext("2d");
+      let mode = "scene",
+        player = { x: -7, z: -7 },
+        wall = { x: 0, z: 0, color: "#64748b" },
+        keys = new Set(),
+        last = 0;
+      const originals = { ...wall };
+      const files = {
+        "scene.html": "<main>ORBIT</main>",
+        "styles.css": "body { background:#111214; }",
+        "game.js": "// Prototype: movement is handled by the local demo."
+      };
+      function setMode(m) {
+        mode = m;
+        document
+          .querySelectorAll("[data-mode]")
+          .forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
+        $("visual").hidden = m === "code" || m === "diff";
+        $("code").hidden = m !== "code";
+        $("diff").hidden = m !== "diff";
+        $("mode-label").textContent = m === "play" ? "Игровой тест" : "Карта уровня";
+        $("changes").textContent = JSON.stringify({ before: originals, after: wall }, null, 2);
+        if (m === "play") $("canvas").focus();
+      }
+      document
+        .querySelectorAll("[data-mode]")
+        .forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+      document.querySelectorAll("[data-file]").forEach(
+        (b) =>
+          (b.onclick = () => {
+            $("file-name").textContent = b.dataset.file;
+            $("source").textContent = files[b.dataset.file];
+            setMode("code");
+          })
+      );
+      $("scene").onclick = () => setMode("scene");
+      for (const key of ["x", "z", "color"])
+        $(key).oninput = () => {
+          wall[key] = key === "color" ? $(key).value : Number($(key).value);
+          $("log").textContent = "Изменено свойство " + key;
+        };
+      $("reset").onclick = () => {
+        player = { x: -7, z: -7 };
+        $("log").textContent = "Перезапуск";
+        $("canvas").focus();
+      };
+      $("send").onclick = () => {
+        $("reply").textContent = "Демо-запрос записан: " + $("prompt").value;
+        $("prompt").value = "";
+      };
+      $("canvas").onkeydown = (e) => {
+        if (e.key.startsWith("Arrow")) {
+          e.preventDefault();
+          keys.add(e.key);
+        }
+      };
+      $("canvas").onkeyup = (e) => keys.delete(e.key);
+      $("canvas").onblur = () => keys.clear();
+      function draw(t) {
+        const dt = Math.min(0.05, last ? (t - last) / 1000 : 0);
+        last = t;
+        if (mode === "play") {
+          const x =
+              player.x + (Number(keys.has("ArrowRight")) - Number(keys.has("ArrowLeft"))) * dt * 4,
+            z = player.z + (Number(keys.has("ArrowDown")) - Number(keys.has("ArrowUp"))) * dt * 4;
+          if (
+            Math.abs(x) < 9 &&
+            Math.abs(z) < 9 &&
+            (Math.abs(x - wall.x) > 2.3 || Math.abs(z - wall.z) > 1.3)
+          )
+            player = { x, z };
+          if (Math.hypot(player.x - 7, player.z - 7) < 0.7)
+            $("log").textContent = "Цель достигнута";
+        }
+        ctx.fillStyle = "#101722";
+        ctx.fillRect(0, 0, 800, 500);
+        ctx.fillStyle = "#334155";
+        ctx.fillRect(162.5, 12.5, 475, 475);
+        ctx.fillStyle = wall.color;
+        ctx.fillRect(400 + (wall.x - 2) * 25, 250 + (wall.z - 1) * 25, 100, 50);
+        ctx.fillStyle = "#86efac";
+        ctx.fillRect(565, 415, 20, 20);
+        ctx.fillStyle = "#f8d36a";
+        ctx.beginPath();
+        ctx.arc(400 + player.x * 25, 250 + player.z * 25, 8, 0, Math.PI * 2);
+        ctx.fill();
+        requestAnimationFrame(draw);
+      }
+      requestAnimationFrame(draw);
+    </script>
+  </body>
+</html>

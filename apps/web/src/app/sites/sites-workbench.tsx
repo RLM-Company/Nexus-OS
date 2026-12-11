@@ -1,8 +1,11 @@
 "use client";
+import { validateGeneratedGameV2 } from "@cosmora/contracts/game-project-v2";
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import type { CreateManagerWork, ManagerWork } from "@cosmora/contracts";
+import { SiteDesignPanel } from "./site-design-brief";
+import type { CreateManagerWork, ManagerWork, SiteDesignBrief } from "@cosmora/contracts";
+import { generatedSiteProject, validSitePageSlugs } from "@cosmora/contracts/site-project";
 import type { GameGenre } from "@cosmora/contracts/game-package";
 import { sellingSiteGoal } from "../games/game-site-link";
 import { gameFixGoal, type GameDiagnosticState } from "../games/game-diagnostic-fix";
@@ -97,7 +100,7 @@ export function SitesWorkbench({
             ? kind === "game_project"
               ? "Разрабатывайте браузерные игры: собственная механика, исходники, запуск, консоль и версии проекта."
               : "Быстрые прототипы на готовых механиках: настройте правила и скачайте игру."
-            : "Создайте страницу с ИИ, отредактируйте код и сохраните готовый HTML."}
+            : "Создавайте сайты с ИИ, редактируйте исходники, проверяйте результат и сохраняйте версии."}
         </p>
       </header>
       <label>
@@ -110,7 +113,7 @@ export function SitesWorkbench({
             if (
               editorDirty &&
               !window.confirm(
-                "Несохранённые изменения остаются только в черновике браузера. Сначала сохраните версию или скачайте файл. Всё равно переключить проект?"
+                "Несохранённые изменения: применённые правки могут остаться в черновике браузера; неприменённые правки файла будут потеряны. Сначала примените и сохраните их. Всё равно переключить проект?"
               )
             )
               return;
@@ -165,8 +168,23 @@ function SiteProject({
   const statusLabels = game
     ? { ...labels, running: "Создаём игру", completed: "Прототип готов" }
     : labels;
+  const [gameRuntime, setGameRuntime] = useState<"legacy" | "canvas2d_worker" | "web3d_sandbox">(
+    "legacy"
+  );
+  const [gameMechanics, setGameMechanics] = useState("");
+  const [gameStyle, setGameStyle] = useState("");
   const [genre, setGenre] = useState<GameGenre>("arcade");
   const [brief, setBrief] = useState("");
+  const [multiPage, setMultiPage] = useState(false);
+  const [pageList, setPageList] = useState("about\ncontact");
+  const [siteAudience, setSiteAudience] = useState("");
+  const [siteStyle, setSiteStyle] = useState("");
+  const [design, setDesign] = useState<SiteDesignBrief | null>(null);
+  const slugs = pageList
+    .split(/[,\n]/u)
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const multiValid = !multiPage || validSitePageSlugs(slugs);
   const [works, setWorks] = useState<ManagerWork[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -192,7 +210,17 @@ function SiteProject({
       try {
         const result = await api<{ items: ManagerWork[] }>(base, controller.signal);
         if (!controller.signal.aborted && version === mutation.current && !lock.current) {
-          setWorks(result.items.filter((work) => work.request.output_contract?.kind === kind));
+          setWorks(
+            result.items.filter(
+              (work) =>
+                work.request.output_contract?.kind === kind &&
+                !(
+                  (work.request.output_contract.kind === "website" ||
+                    work.request.output_contract.kind === "game_project") &&
+                  work.request.output_contract.edit_file
+                )
+            )
+          );
           setLoaded(true);
           setHistoryError("");
         }
@@ -237,17 +265,44 @@ function SiteProject({
   };
   const create = () =>
     action(async (signal) => {
-      if (!canGenerate || !loaded || gate !== "clear" || running) return;
+      if (!canGenerate || !loaded || gate !== "clear" || running || (!game && !multiValid)) return;
       if (!pending.current)
         pending.current = {
           client_request_id: crypto.randomUUID(),
-          goal: brief.trim(),
+          goal: sourceProject
+            ? [
+                brief.trim(),
+                gameMechanics.trim() && "Механики: " + gameMechanics.trim(),
+                gameStyle.trim() && "Стиль: " + gameStyle.trim()
+              ]
+                .filter(Boolean)
+                .join("\n")
+                .slice(0, 8000)
+                .toWellFormed()
+            : game || !multiPage
+              ? brief.trim()
+              : [
+                  brief.trim(),
+                  siteAudience.trim() && "Аудитория: " + siteAudience.trim(),
+                  siteStyle.trim() && "Стиль: " + siteStyle.trim()
+                ]
+                  .filter(Boolean)
+                  .join("\n")
+                  .slice(0, 8000)
+                  .toWellFormed(),
           worker_role: "analyst",
           output_contract: sourceProject
-            ? { kind: "game_project" }
+            ? {
+                kind: "game_project",
+                ...(gameRuntime === "legacy" ? {} : { runtime: gameRuntime })
+              }
             : game
               ? { kind: "game", genre }
-              : { kind: "website" },
+              : {
+                  kind: "website",
+                  ...(multiPage ? { page_slugs: slugs } : {}),
+                  ...(design ? { design } : {})
+                },
           require_critic: false
         };
       try {
@@ -365,7 +420,8 @@ function SiteProject({
         throw cause;
       }
     });
-  return (
+  const [agentVisible, setAgentVisible] = useState(true);
+  const agent = (
     <>
       <form
         className={styles.form}
@@ -405,12 +461,116 @@ function SiteProject({
             }
           />
         </label>
+        {sourceProject && (
+          <fieldset className={styles.generationSettings}>
+            <legend>Игровой проект</legend>
+            <label>
+              Движок
+              <select
+                aria-label="Движок игры"
+                value={gameRuntime}
+                disabled={busy || uncertain}
+                onChange={(e) => setGameRuntime(e.target.value as typeof gameRuntime)}
+              >
+                <option value="legacy">Совместимый Canvas 2D (v1)</option>
+                <option value="canvas2d_worker">Canvas 2D (v2)</option>
+                <option value="web3d_sandbox">3D — лабиринт и коллизии (v2)</option>
+              </select>
+            </label>
+            <label>
+              Механики и управление
+              <textarea
+                maxLength={400}
+                value={gameMechanics}
+                disabled={busy || uncertain}
+                onChange={(e) => setGameMechanics(e.target.value)}
+              />
+            </label>
+            <label>
+              Стиль игры
+              <input
+                maxLength={400}
+                value={gameStyle}
+                disabled={busy || uncertain}
+                onChange={(e) => setGameStyle(e.target.value)}
+              />
+            </label>
+          </fieldset>
+        )}
+        {!game && (
+          <fieldset className={styles.generationSettings}>
+            <legend>Структура сайта</legend>
+            <label>
+              <select
+                aria-label="Тип сайта"
+                value={multiPage ? "multi" : "single"}
+                disabled={busy || uncertain}
+                onChange={(event) => setMultiPage(event.target.value === "multi")}
+              >
+                <option value="single">Одна HTML-страница</option>
+                <option value="multi">Несколько страниц + общий CSS</option>
+              </select>
+            </label>
+            {multiPage && (
+              <>
+                <label>
+                  Дополнительные страницы (адреса)
+                  <textarea
+                    rows={3}
+                    value={pageList}
+                    maxLength={210}
+                    disabled={busy || uncertain}
+                    onChange={(event) => setPageList(event.target.value)}
+                  />
+                </label>
+                <small className={styles.caption}>
+                  index.html добавляется автоматически. До пяти дополнительных адресов латиницей, по
+                  одному на строку.
+                </small>
+                {!multiValid && <p role="alert">Укажите от 1 до 5 уникальных адресов без index.</p>}
+                <label>
+                  Целевая аудитория
+                  <input
+                    value={siteAudience}
+                    maxLength={400}
+                    disabled={busy || uncertain}
+                    onChange={(event) => setSiteAudience(event.target.value)}
+                  />
+                </label>
+                <label>
+                  Визуальный стиль
+                  <input
+                    value={siteStyle}
+                    maxLength={400}
+                    disabled={busy || uncertain}
+                    onChange={(event) => setSiteStyle(event.target.value)}
+                  />
+                </label>
+              </>
+            )}
+          </fieldset>
+        )}
+        {!game && (
+          <SiteDesignPanel
+            projectId={projectId}
+            enabled={canGenerate && gate === "clear"}
+            disabled={busy || uncertain}
+            value={design}
+            onChange={setDesign}
+          />
+        )}
         <div className={styles.row}>
           <button
             type="submit"
             className={styles.primary}
             disabled={
-              !brief.trim() || !loaded || !canGenerate || busy || running || gate !== "clear"
+              !brief.trim() ||
+              !loaded ||
+              !canGenerate ||
+              busy ||
+              running ||
+              gate !== "clear" ||
+              (!game && !multiValid)
             }
           >
             {uncertain
@@ -427,7 +587,7 @@ function SiteProject({
         </div>
         <p className={styles.caption}>
           {sourceProject
-            ? "ИИ создаст scene.html, styles.css и game.js. Исходники можно менять, запускать в браузере, сохранять версиями и экспортировать целым проектом. Пока поддерживается Canvas 2D без внешних библиотек."
+            ? "ИИ создаст scene.html, styles.css и game.js. Исходники можно менять, запускать в браузере, сохранять версиями и экспортировать целым проектом. Выберите v2 для структурированного проекта или ограниченного игрового 3D-мира."
             : game
               ? "До трёх обращений к ИИ: план, данные игры и проверка по сложности. После создания можно играть без новых запросов к модели."
               : "До трёх обращений к ИИ: план, HTML/CSS и проверка по сложности. Результат сохраняется в проекте; публикация в интернете выполняется отдельно."}
@@ -504,7 +664,9 @@ function SiteProject({
                 {selected.status === "completed" &&
                   !!selected.draft &&
                   (sourceProject ||
-                    selected.draft.files[0]?.name === (game ? "game.json" : "index.html")) && (
+                    selected.draft.files.some(
+                      (file) => file.name === (game ? "game.json" : "index.html")
+                    )) && (
                     <button
                       type="button"
                       disabled={busy}
@@ -516,22 +678,67 @@ function SiteProject({
                         if (
                           editorDirty &&
                           !window.confirm(
-                            "Есть несохранённые изменения. Сохраните версию или скачайте исходники перед открытием другого результата. Всё равно открыть?"
+                            "Есть несохранённые изменения. Неприменённые правки файла будут потеряны. Сначала примените их и сохраните версию. Всё равно открыть?"
                           )
                         )
                           return;
                         onEditorDirtyChange(false);
+                        const bundle =
+                          selected.request.output_contract?.kind === "website"
+                            ? selected.request.output_contract.page_slugs
+                            : undefined;
+                        let projectContent: string | undefined;
+                        if (bundle) {
+                          try {
+                            projectContent = generatedSiteProject(
+                              selected.draft!.files,
+                              bundle,
+                              selected.plan?.summary ?? "Сайт"
+                            );
+                          } catch {
+                            setError(
+                              "Не удалось открыть многостраничный результат: набор файлов не прошёл проверку."
+                            );
+                            return;
+                          }
+                        }
+                        if (
+                          sourceProject &&
+                          selected.request.output_contract?.kind === "game_project" &&
+                          selected.request.output_contract.runtime
+                        ) {
+                          try {
+                            projectContent = JSON.stringify(
+                              validateGeneratedGameV2(
+                                selected.draft!.files,
+                                selected.request.output_contract.runtime
+                              ),
+                              null,
+                              2
+                            );
+                          } catch {
+                            setError("Пакет Games v2 не прошёл проверку.");
+                            return;
+                          }
+                        }
                         setSeed({
                           storageId,
                           title: selected.plan?.summary.slice(0, 60) || (game ? "Игра" : "Сайт"),
-                          format: game ? "code" : "html",
-                          content: sourceProject
-                            ? JSON.stringify(
-                                { format: "kosmora.game-project.v1", files: selected.draft!.files },
-                                null,
-                                2
-                              )
-                            : selected.draft!.files[0]!.content
+                          format: game || bundle ? "code" : "html",
+                          content:
+                            projectContent ??
+                            (sourceProject
+                              ? JSON.stringify(
+                                  {
+                                    format: "kosmora.game-project.v1",
+                                    files: selected.draft!.files
+                                  },
+                                  null,
+                                  2
+                                )
+                              : selected.draft!.files.find(
+                                  (file) => file.name === (game ? "game.json" : "index.html")
+                                )!.content)
                         });
                       }}
                     >
@@ -554,16 +761,59 @@ function SiteProject({
           )}
         </section>
       )}
-      <CanvasEditor
-        key={seed?.storageId ?? `${kind}-library`}
-        projectId={projectId}
-        onDirtyChange={onEditorDirtyChange}
-        sitePreview={!game}
-        gamePreview={kind === "game"}
-        gameSource={sourceProject}
-        {...(sourceProject ? { onGameFixRequest: (d) => void createRepair(d) } : {})}
-        {...(seed ? { initialDraft: seed } : {})}
-      />
     </>
+  );
+  const editor = (
+    <CanvasEditor
+      key={seed?.storageId ?? `${kind}-library`}
+      projectId={projectId}
+      onDirtyChange={onEditorDirtyChange}
+      sitePreview={!game}
+      gamePreview={kind === "game"}
+      gameSource={sourceProject}
+      {...(sourceProject ? { onGameFixRequest: (d) => void createRepair(d) } : {})}
+      {...(seed ? { initialDraft: seed } : {})}
+    />
+  );
+  if (game && !sourceProject)
+    return (
+      <>
+        {agent}
+        {editor}
+      </>
+    );
+  return (
+    <section
+      className={styles.studioShell}
+      aria-label={sourceProject ? "Рабочая область Games" : "Рабочая область Sites"}
+    >
+      <div className={styles.studioBar}>
+        <strong>{sourceProject ? "Games / Студия" : "Sites / Студия"}</strong>
+        <span className={styles.caption}>
+          {editorDirty ? "Есть несохранённые изменения" : "Нет несохранённых изменений"}
+        </span>
+        <button
+          type="button"
+          aria-expanded={agentVisible}
+          onClick={() => setAgentVisible((value) => !value)}
+        >
+          {agentVisible ? "Скрыть агента" : "Показать агента"}
+        </button>
+      </div>
+      <div className={styles.studioGrid} data-agent={agentVisible ? "open" : "closed"}>
+        <aside
+          className={styles.agentPane}
+          aria-label={sourceProject ? "Агент разработки игры" : "Агент разработки сайта"}
+          hidden={!agentVisible}
+        >
+          <div className={styles.agentHeading}>
+            <strong>Агент разработки</strong>
+            <small>Work</small>
+          </div>
+          {agent}
+        </aside>
+        <div className={styles.studioEditor}>{editor}</div>
+      </div>
+    </section>
   );
 }

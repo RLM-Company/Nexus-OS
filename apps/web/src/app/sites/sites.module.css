@@ -23,6 +23,8 @@
 .form,
 .task {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   padding: 20px;
   border: 1px solid var(--line);
@@ -107,7 +109,9 @@
   margin: 8px 0 12px;
 }
 .frameArea {
+  min-width: 0;
   max-width: 100%;
+  contain: inline-size;
   overflow: auto;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -186,4 +190,313 @@
   background: var(--bg, #fff);
   border: 1px solid var(--line);
   border-radius: var(--radius-control, 9px);
+}
+
+/* S03: real Work / Canvas studio; Games retain the original layout. */
+.studioShell {
+  container-type: inline-size;
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel, 12px);
+  overflow: clip;
+  background: var(--bg);
+}
+.studioBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.studioBar > button {
+  margin-left: auto;
+}
+.studioBar .caption {
+  margin: 0;
+}
+.studioGrid {
+  display: grid;
+  grid-template-columns: minmax(210px, 250px) minmax(0, 1fr);
+  align-items: start;
+}
+.studioGrid[data-agent="closed"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.agentPane {
+  min-width: 0;
+  padding: 12px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.agentPane[hidden] {
+  display: none;
+}
+.agentHeading,
+.treeHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.agentHeading small,
+.treeHeading small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.agentPane .form,
+.agentPane .task {
+  padding: 12px 0;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+  background: transparent;
+}
+.agentPane .task {
+  border-top: 1px solid var(--line);
+}
+.agentPane textarea {
+  min-height: 112px;
+}
+.studioEditor {
+  min-width: 0;
+  padding: 0 12px;
+}
+.fileTree {
+  display: grid;
+  gap: 9px;
+  border: 1px solid var(--line);
+  padding: 10px;
+  border-radius: 8px;
+  min-width: 0;
+  background: var(--panel);
+}
+.fileTree input {
+  width: 100%;
+  min-width: 0;
+}
+.fileTree .folderRow,
+.fileTree .fileRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px;
+  min-height: 30px;
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.folderRow small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.fileRows {
+  padding-left: 12px;
+  display: grid;
+  gap: 3px;
+}
+.fileRow span:last-child {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.fileRow[aria-current="true"] {
+  background: var(--surface-hover);
+  border-color: var(--line);
+}
+.filePath {
+  overflow-wrap: anywhere;
+  font-family: monospace;
+  color: var(--muted);
+}
+.fileTree .caption {
+  margin: 0;
+  font-size: 11px;
+}
+@container (max-width: 760px) {
+  .studioGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agentPane {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
+
+.generationSettings {
+  display: grid;
+  gap: 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  min-width: 0;
+  margin: 0;
+}
+.generationSettings legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+.generationSettings textarea {
+  min-height: 72px;
+}
+.generationSettings input {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  padding: 8px;
+}
+
+.designPanel {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  min-width: 0;
+}
+.designPanel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.designPanel > :not(summary) {
+  margin-top: 10px;
+}
+.designPanel input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+}
+.designPanel label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.designPanel textarea {
+  min-height: 64px;
+}
+.designVariants {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.designVariants button {
+  padding: 3px;
+  min-width: 0;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.designVariants button[aria-pressed="true"] {
+  border-color: var(--text);
+  background: var(--surface-hover);
+}
+.designSample {
+  display: grid;
+  padding: 8px 2px;
+  gap: 4px;
+  place-items: center;
+  border-radius: 4px;
+}
+.designSample strong {
+  font-size: 21px;
+  line-height: 1;
+}
+.designSample i {
+  width: 60%;
+  height: 5px;
+  border-radius: 3px;
+}
+.paletteFields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.paletteFields input[type="color"] {
+  padding: 2px;
+  height: 30px;
+}
+.referenceRow {
+  display: grid;
+  gap: 4px;
+  border: 1px solid var(--line);
+  padding: 7px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.referenceImage {
+  min-height: 110px;
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.visualInspector {
+  display: grid;
+  gap: 9px;
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.visualInspector p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.visualFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.visualFields input {
+  width: 100%;
+  min-width: 0;
+}
+.visualInspector textarea {
+  min-height: 58px;
+}
+
+.codeEditor {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+}
+.codeEditor textarea {
+  width: 100%;
+  min-height: 260px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  line-height: 1.55;
+  tab-size: 2;
+}
+.codeHighlight {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
+  background: var(--panel);
+  padding: 12px;
+  border-radius: 6px;
+  font: 12px/1.6 monospace;
+}
+.codeHighlight [data-token="syntax"] {
+  color: #597aca;
+  font-weight: 600;
+}
+
+.task > *,
+.task details > *,
+.task label {
+  min-width: 0;
+  max-width: 100%;
 }

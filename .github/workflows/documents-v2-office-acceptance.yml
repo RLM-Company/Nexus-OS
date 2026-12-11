@@ -1,0 +1,32 @@
+name: Documents v2 Office acceptance
+
+on:
+  pull_request:
+    paths:
+      - "apps/web/src/app/documents-v2-**"
+      - "packages/core/src/documents-v2-**"
+      - ".github/workflows/documents-v2-office-acceptance.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  libreoffice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-writer poppler-utils fonts-liberation fonts-dejavu-core
+      - name: Native DOCX interoperability (real LibreOffice)
+        env:
+          KOSMORA_DOCUMENTS_OFFICE_ACCEPTANCE: "1"
+        run: pnpm --filter @cosmora/web exec vitest run src/app/documents-v2-office.test.ts

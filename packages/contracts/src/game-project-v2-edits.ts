@@ -162,7 +162,12 @@ export function applyV2FieldEdit(source: string, edit: V2FieldEdit): V2EditResul
     case "scene": {
       const index = next.scenes.findIndex((scene) => scene.id === edit.id);
       if (index < 0) return { ok: false, error: "SCENE_NOT_FOUND" };
-      next.scenes[index] = { id: edit.id, title: edit.value.title, html: edit.value.html };
+      next.scenes[index] = {
+        ...next.scenes[index]!,
+        id: edit.id,
+        title: edit.value.title,
+        html: edit.value.html
+      };
       break;
     }
     case "model_transform": {

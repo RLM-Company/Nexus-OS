@@ -1,0 +1,3 @@
+# D14 — bounded ranked retrieval and AI answer
+
+Search mode scans explicitly selected ranges of up to 100 pages and 8 MB of immutable extraction locally; ranks exact token matches and conservative prefix matches, sends only top 12 bounded snippets to the existing protected review dispatch. Server-generated anchors retain original UTF-16 offsets and hash; AI output quotes must match a supplied snippet. No-match and oversize inputs fail explicitly, OCR is labeled, and coverage distinguishes local scan from model input. This is not vector retrieval or exhaustive semantic search. Existing compare/critique stay unchanged. No paid calls or deployment.

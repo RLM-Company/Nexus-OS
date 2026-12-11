@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { CanvasArtifact, CanvasRevision } from "@cosmora/contracts/canvas-artifacts";
-import { DATA_SERVER_BYTES, parseDataWorkspace } from "@cosmora/contracts/data-workspace";
+import { parseDataArtifact } from "@cosmora/contracts/data-workbook";
+import { DATA_SERVER_BYTES } from "@cosmora/contracts/data-workspace";
 import { CanvasEditor } from "./canvas-editor/canvas-editor";
 import styles from "./studio-data-workbench.module.css";
 import { SystemMessage } from "./ui/kosmora-controls";
@@ -78,7 +79,8 @@ export function ProjectTables(props: Props) {
     before: CanvasRevision;
     after: CanvasRevision;
     localContent: string;
-    comparison: DataComparison;
+    comparison: DataComparison | null;
+    workbookSummary?: { beforeSheets: string[]; afterSheets: string[]; changed: string[] };
   } | null>(null);
   const [allowLimitedRestore, setAllowLimitedRestore] = useState(false);
   const [working, setWorking] = useState(false);
@@ -185,7 +187,7 @@ export function ProjectTables(props: Props) {
       const content = await props.snapshot();
       if (new TextEncoder().encode(content).byteLength > DATA_SERVER_BYTES)
         throw new Error("DATA_WORKSPACE_SIZE_LIMIT");
-      const workspace = parseDataWorkspace(content);
+      const workspace = parseDataArtifact(content);
       const title = Array.from(workspace.name || "Таблица")
         .slice(0, 60)
         .join("");
@@ -241,7 +243,7 @@ export function ProjectTables(props: Props) {
       return;
     void run(async () => {
       const value = await request<Full>(`${base(project)}/${choice}`);
-      parseDataWorkspace(value.revision.content);
+      parseDataArtifact(value.revision.content);
       await accept(value, project, true);
       saveAttempt.current = null;
       setNotice(`Открыта версия ${value.artifact.version}.`);
@@ -259,16 +261,42 @@ export function ProjectTables(props: Props) {
         ),
         props.snapshot()
       ]);
-      setReview({
+      const before = parseDataArtifact(current.revision.content),
+        after = parseDataArtifact(target.content);
+      const common = {
         artifactId: loaded.artifact.id,
         before: current.revision,
         after: target,
-        localContent,
-        comparison: compareDataWorkspaces(
-          parseDataWorkspace(current.revision.content),
-          parseDataWorkspace(target.content)
-        )
-      });
+        localContent
+      };
+      if (before.schema === "kosmora.studio.data" && after.schema === "kosmora.studio.data") {
+        setReview({ ...common, comparison: compareDataWorkspaces(before, after) });
+      } else {
+        const list = (value: typeof before) =>
+          value.schema === "kosmora.studio.workbook"
+            ? value.sheets.map((sheet) => ({
+                id: sheet.id,
+                name: sheet.name,
+                content: JSON.stringify(sheet)
+              }))
+            : [{ id: "single", name: value.name || "Таблица", content: JSON.stringify(value) }];
+        const a = list(before),
+          b = list(after),
+          am = new Map(a.map((sheet) => [sheet.id, sheet])),
+          bm = new Map(b.map((sheet) => [sheet.id, sheet]));
+        const changed = [...new Set([...am.keys(), ...bm.keys()])]
+          .filter((id) => am.get(id)?.content !== bm.get(id)?.content)
+          .map((id) => bm.get(id)?.name ?? am.get(id)!.name);
+        setReview({
+          ...common,
+          comparison: null,
+          workbookSummary: {
+            beforeSheets: a.map((s) => s.name),
+            afterSheets: b.map((s) => s.name),
+            changed
+          }
+        });
+      }
     });
   };
   const restore = () => {
@@ -279,7 +307,7 @@ export function ProjectTables(props: Props) {
       review.artifactId !== loaded.artifact.id ||
       review.after.version !== Number(historyVersion) ||
       review.after.version === review.before.version ||
-      (!review.comparison.complete && !allowLimitedRestore)
+      (!review.comparison?.complete && !allowLimitedRestore)
     )
       return;
     if (
@@ -493,11 +521,31 @@ export function ProjectTables(props: Props) {
             </div>
             {review && (
               <>
-                <StudioDataComparison
-                  before={review.before}
-                  after={review.after}
-                  comparison={review.comparison}
-                />
+                {review.comparison ? (
+                  <StudioDataComparison
+                    before={review.before}
+                    after={review.after}
+                    comparison={review.comparison}
+                  />
+                ) : (
+                  review.workbookSummary && (
+                    <section aria-label="Сравнение версий книги">
+                      <h4>
+                        Серверная v{review.before.version} → выбранная v{review.after.version}
+                      </h4>
+                      <p>Листы до: {review.workbookSummary.beforeSheets.join(", ")}.</p>
+                      <p>Листы после: {review.workbookSummary.afterSheets.join(", ")}.</p>
+                      <p>
+                        Изменённые, добавленные или удалённые листы:{" "}
+                        {review.workbookSummary.changed.join(", ") || "нет"}.
+                      </p>
+                      <small>
+                        Сравнение книг ограничено списком листов. Скачайте обе полные версии для
+                        проверки ячеек, оформления и настроек перед восстановлением.
+                      </small>
+                    </section>
+                  )
+                )}
                 <div className={styles.controls}>
                   <a
                     href={`${base(project!)}/${review.artifactId}/revisions/${review.before.version}/download`}
@@ -521,7 +569,7 @@ export function ProjectTables(props: Props) {
                     Выбрана текущая серверная версия. Её можно скачать; восстановление не требуется.
                   </p>
                 )}
-                {!review.comparison.complete && (
+                {!review.comparison?.complete && (
                   <label>
                     <input
                       type="checkbox"
@@ -538,7 +586,7 @@ export function ProjectTables(props: Props) {
                     working ||
                     props.blocked ||
                     review.after.version === review.before.version ||
-                    (!review.comparison.complete && !allowLimitedRestore)
+                    (!review.comparison?.complete && !allowLimitedRestore)
                   }
                   onClick={restore}
                 >

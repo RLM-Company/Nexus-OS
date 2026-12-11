@@ -233,7 +233,7 @@ const SURFACE_TITLE: Record<WorkspaceSurface, string> = {
   video: "Видео",
   sound: "Sound",
   music: "Music",
-  "multi-agent": "Multi-Agent",
+  "multi-agent": "Stars",
   apps: "Интеграции",
   features: "Возможности",
   settings: "Настройки"
@@ -2731,9 +2731,10 @@ export default function Home() {
                 <button
                   type="button"
                   aria-label="Очистить поиск"
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
+                    navigationSearchRef.current?.focus({ preventScroll: true });
                     setNavigationQuery("");
-                    navigationSearchRef.current?.focus();
                   }}
                 >
                   <WorkspaceIcon name="close" />
@@ -4281,6 +4282,7 @@ export default function Home() {
               void loadProjects().catch(() => undefined);
               void openProject(id, "chat", "files");
             }}
+            dataRecoveryOwner={draftOwnerScope ?? null}
             onDataProjectAvailable={() => {
               void loadProjects().catch(() => undefined);
             }}

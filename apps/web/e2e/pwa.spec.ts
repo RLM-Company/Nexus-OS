@@ -162,7 +162,7 @@ test("opens the image workspace and keeps generation local until a model is conn
   const modeTrigger = page.getByLabel("Режимы Kosmora", { exact: true });
   const modeMenu = page.locator(".workspace-mode-menu");
   await modeTrigger.click();
-  for (const name of ["Koswork", "Koscode", "Multi-Agent"]) {
+  for (const name of ["Koswork", "Koscode", "Stars"]) {
     await expect(modeMenu.getByRole("button", { name, exact: true })).toBeVisible();
     await expect(tools.getByRole("button", { name, exact: true })).toHaveCount(0);
   }

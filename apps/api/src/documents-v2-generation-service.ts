@@ -5,7 +5,10 @@ import {
   parseDocumentSectionProposal,
   buildDocumentSelectionPrompt,
   parseDocumentSelectionProposal,
-  type DocumentSelection
+  type DocumentSelection,
+  buildDocumentReviewPrompt,
+  parseDocumentReview,
+  type ReviewContext
 } from "@cosmora/core";
 import {
   documentGenerationFingerprint,
@@ -19,6 +22,11 @@ import type {
   DocumentGenerationTransport,
   GenerationPrompt
 } from "./documents-v2-generation-transport.js";
+
+import {
+  resolveDocumentSemanticContext,
+  type DocumentSemanticRanker
+} from "./documents-v2-semantic.js";
 
 type Base = {
   id: string;
@@ -37,7 +45,8 @@ export class DocumentsV2GenerationService {
     readonly jobs: DocumentGenerationStore,
     private readonly transport: DocumentGenerationTransport,
     /** Must enforce current project policy and emergency stop; never infer permission from consent alone. */
-    private readonly dispatchAllowed: (scope: DocumentSourceScope) => boolean
+    private readonly dispatchAllowed: (scope: DocumentSourceScope) => boolean,
+    private readonly semanticRanker?: DocumentSemanticRanker
   ) {}
   available(scope: DocumentSourceScope): boolean {
     return !this.stopped && this.dispatchAllowed(scope);
@@ -123,12 +132,50 @@ export class DocumentsV2GenerationService {
       (raw) => parseDocumentSelectionProposal(document, selection, raw)
     );
   }
+  startReview(scope: DocumentSourceScope, input: Base, context: ReviewContext) {
+    if (input.consent !== true) throw Error("GENERATION_CONSENT_REQUIRED");
+    this.assertAllowed(scope);
+    const doc = this.documents.get(scope, input.document_id, input.revision);
+    const prompt = buildDocumentReviewPrompt(doc, context);
+    let resolved = context;
+    return this.start(
+      scope,
+      doc,
+      {
+        id: input.id,
+        document_id: doc.id,
+        revision: doc.revision,
+        kind: "review",
+        block_id: null,
+        input_sha256: documentGenerationFingerprint(
+          context.semantic_candidates
+            ? {
+                ...prompt,
+                input: JSON.stringify({
+                  prompt: prompt.input,
+                  candidates: context.semantic_candidates
+                })
+              }
+            : prompt
+        )
+      },
+      prompt,
+      (raw) => parseDocumentReview(doc, resolved, raw),
+      context.semantic_candidates
+        ? async (signal) => {
+            resolved = await resolveDocumentSemanticContext(context, this.semanticRanker, signal);
+            return buildDocumentReviewPrompt(doc, resolved);
+          }
+        : undefined
+    );
+  }
   private start(
     scope: DocumentSourceScope,
     document: DocumentsV2,
     input: DocumentGenerationInput,
     prompt: GenerationPrompt,
-    parseSelection?: (raw: unknown) => unknown
+    parseSelection?: (raw: unknown) => unknown,
+    preparePrompt?: (signal: AbortSignal) => Promise<GenerationPrompt>
   ) {
     const accepted = this.jobs.begin(scope, input);
     if (accepted.duplicate) return accepted.job;
@@ -154,10 +201,12 @@ export class DocumentsV2GenerationService {
           }
         }, 250);
         timer.unref();
+        const dispatchPrompt = preparePrompt ? await preparePrompt(controller.signal) : prompt;
+        ensure();
         const raw = await this.transport({
           scope,
           jobId: input.id,
-          prompt,
+          prompt: dispatchPrompt,
           signal: controller.signal,
           assertAllowed: ensure
         });
@@ -171,12 +220,16 @@ export class DocumentsV2GenerationService {
             : parseDocumentSectionProposal(document, input.block_id!, parsed);
         ensure();
         this.jobs.finish(scope, input.id, result, null);
-      } catch {
+      } catch (cause) {
         this.jobs.finish(
           scope,
           input.id,
           null,
-          controller.signal.aborted ? "INTERRUPTED" : "GENERATION_FAILED"
+          controller.signal.aborted
+            ? "INTERRUPTED"
+            : cause instanceof Error && cause.message === "GENERATION_SEMANTIC_UNAVAILABLE"
+              ? cause.message
+              : "GENERATION_FAILED"
         );
       } finally {
         if (timer) clearInterval(timer);
@@ -197,6 +250,7 @@ export class DocumentsV2GenerationService {
     const jobs = [...this.active.values()].filter((job) => job.owner === owner);
     for (const job of jobs) job.controller.abort();
     await Promise.all(jobs.map((job) => job.done));
+    await this.semanticRanker?.drain();
     if (this.jobs.hasActiveOwner(owner)) throw Error("GENERATION_DRAIN_UNCONFIRMED");
   }
   async stop() {
@@ -204,5 +258,6 @@ export class DocumentsV2GenerationService {
     const jobs = [...this.active.values()];
     for (const job of jobs) job.controller.abort();
     await Promise.all(jobs.map((job) => job.done));
+    await this.semanticRanker?.drain();
   }
 }

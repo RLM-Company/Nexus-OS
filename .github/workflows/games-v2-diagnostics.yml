@@ -1,0 +1,61 @@
+name: Games v2 CI diagnostics
+
+on:
+  push:
+    branches: [integration/kosmora-games-release]
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.head_ref == 'integration/kosmora-games-release' || github.ref_name == 'integration/kosmora-games-release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pinned formatter output
+        run: |
+          set -euo pipefail
+          git diff --name-only --diff-filter=ACMRT -z 899da4d3 -- apps packages scripts GAMES_2_0 RELEASE_1_0 docs/design | xargs -0 -r pnpm exec prettier --write --ignore-unknown
+          git diff --name-only -z | while IFS= read -r -d '' f; do
+            printf 'KOSMORA_FORMAT_BEGIN %s\n' "$f"
+            base64 -w 120 "$f"
+            printf '\nKOSMORA_FORMAT_END\n'
+          done
+      - run: pnpm typecheck
+      - run: pnpm lint
+        if: always()
+      - run: pnpm --filter @cosmora/web exec vitest run src/app/games src/app/sites
+        if: always()
+
+      - run: pnpm --filter @cosmora/api exec vitest run test/site-design-brief.test.ts test/games-sites-edits.test.ts
+        if: always()
+      - name: Install Chromium for standalone design prototype
+        run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+      - name: Verify standalone Sites prototype
+        run: pnpm --filter @cosmora/web exec node scripts/sites-v2-prototype-check.mjs
+
+      - name: Verify standalone Games prototype
+        run: pnpm --filter @cosmora/web exec node scripts/games-v2-prototype-check.mjs
+      - run: pnpm --filter @cosmora/contracts exec vitest run src/game-project-v2.test.ts
+        if: always()
+      - name: Verify Games and Sites browser acceptance
+        run: pnpm --filter @cosmora/web exec playwright test e2e/games-v2-acceptance.spec.ts e2e/game-development.spec.ts e2e/games-workbench.spec.ts e2e/games-sites-acceptance.spec.ts e2e/sites-release.spec.ts e2e/documents-v2-acceptance.spec.ts e2e/organization-canvas.spec.ts --workers=1
+        env:
+          KOSMORA_E2E_PRODUCTION: "1"
+          NEXT_TELEMETRY_DISABLED: "1"

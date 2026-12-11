@@ -11,6 +11,13 @@ export function installGameWorkFixture() {
     const sourceProject = request.messages.some((message) =>
       message.content.includes("E2E_GAME_SOURCE")
     );
+    const v2 = request.messages.some((message) => message.content.includes("E2E_GAME_SOURCE_V2"));
+    const edit = request.messages.some((message) =>
+      message.content.includes("E2E_GAME_SOURCE_EDIT")
+    );
+    const world = request.messages.some((message) =>
+      message.content.includes("E2E_GAME_SOURCE_WORLD")
+    );
     const genre = request.messages
       .map((message) => message.content)
       .join("\n")
@@ -32,7 +39,55 @@ export function installGameWorkFixture() {
           }
         : request.task_type === "manager_work_draft"
           ? sourceProject
-            ? { files: GAME_SOURCE_FILES }
+            ? edit
+              ? {
+                  files: [
+                    {
+                      name: "game.js",
+                      content: "game.onUpdate=()=>{game.ctx.fillRect(0,0,20,20)};"
+                    }
+                  ]
+                }
+              : v2 || world
+                ? {
+                    files: [
+                      {
+                        name: "game.json",
+                        content: JSON.stringify({
+                          format: "kosmora.game-project.v2",
+                          title: "Звёздный пилот v2",
+                          files: {
+                            scene_html: GAME_SOURCE_FILES.find((f) => f.name === "scene.html")!
+                              .content,
+                            styles_css: GAME_SOURCE_FILES.find((f) => f.name === "styles.css")!
+                              .content,
+                            game_js: world
+                              ? "// trusted 3D world"
+                              : GAME_SOURCE_FILES.find((f) => f.name === "game.js")!.content
+                          },
+                          launch: {
+                            runtime: world ? "web3d_sandbox" : "canvas2d_worker",
+                            auto_start: false
+                          },
+                          assets: [],
+                          scenes: [],
+                          model: null,
+                          ...(world
+                            ? {
+                                world: {
+                                  player: { x: 0, z: 0 },
+                                  goal: { x: 2, z: 0 },
+                                  obstacles: [],
+                                  speed: 6,
+                                  floor: "#334155"
+                                }
+                              }
+                            : {})
+                        })
+                      }
+                    ]
+                  }
+                : { files: GAME_SOURCE_FILES }
             : { files: [{ name: "game.json", content: JSON.stringify(game, null, 2) }] }
           : { verdict: "PASS", reason: "Synthetic game fixture" };
     yield { type: "text.delta", delta: JSON.stringify(value) };

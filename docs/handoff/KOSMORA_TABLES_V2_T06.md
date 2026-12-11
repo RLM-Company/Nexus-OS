@@ -1,0 +1,3 @@
+# T06 — pivot tables
+
+Persisted per-sheet pivot configuration with one or two row dimensions, optional column dimension, up to three measures (row count, numeric count, sum, weighted average, min, max). Worker scans all filtered calculated rows and tracks missing/invalid coverage; exact category keys, independent row/column/grand totals, bounded 100 row groups and 20 column groups with explicit errors instead of truncation. Paginated UI and complete formula-safe CSV export. Column insertions remap settings; deletion of a referenced field disables pivot to prevent accidental reassignment. No provider calls. Native Excel pivot objects and workbook-wide pivot data sources deferred.

@@ -7,7 +7,7 @@ const mobileWorkspaces = [
   { button: "Koscode", heading: "Новый чат" },
   { button: "Koswork", heading: "Новый чат" },
   { button: "Изображения", heading: "Создание изображений" },
-  { button: "Multi-Agent", heading: "Multi-Agent" }
+  { button: "Stars", heading: "Stars" }
 ] as const;
 
 test("keeps every main workspace usable at 390x844", async ({ page }) => {
@@ -18,7 +18,7 @@ test("keeps every main workspace usable at 390x844", async ({ page }) => {
   await expect(mobileNav).toBeVisible();
 
   for (const workspace of mobileWorkspaces) {
-    const isMode = ["Koscode", "Koswork", "Multi-Agent"].includes(workspace.button);
+    const isMode = ["Koscode", "Koswork", "Stars"].includes(workspace.button);
     await mobileNav
       .getByRole("button", { name: isMode ? "Режимы" : "Все разделы", exact: true })
       .click();

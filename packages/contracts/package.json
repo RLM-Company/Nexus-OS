@@ -128,6 +128,46 @@
       "development": "./src/automation.ts",
       "types": "./src/automation.ts",
       "default": "./dist/automation.js"
+    },
+    "./data-formulas": {
+      "development": "./src/data-formulas.ts",
+      "types": "./src/data-formulas.ts",
+      "default": "./dist/data-formulas.js"
+    },
+    "./data-workbook": {
+      "development": "./src/data-workbook.ts",
+      "types": "./src/data-workbook.ts",
+      "default": "./dist/data-workbook.js"
+    },
+    "./data-cell-styles": {
+      "development": "./src/data-cell-styles.ts",
+      "types": "./src/data-cell-styles.ts",
+      "default": "./dist/data-cell-styles.js"
+    },
+    "./data-chart": {
+      "development": "./src/data-chart.ts",
+      "types": "./src/data-chart.ts",
+      "default": "./dist/data-chart.js"
+    },
+    "./data-pivot": {
+      "development": "./src/data-pivot.ts",
+      "types": "./src/data-pivot.ts",
+      "default": "./dist/data-pivot.js"
+    },
+    "./data-table-generation": {
+      "development": "./src/data-table-generation.ts",
+      "types": "./src/data-table-generation.ts",
+      "default": "./dist/data-table-generation.js"
+    },
+    "./data-table-ai-edit": {
+      "development": "./src/data-table-ai-edit.ts",
+      "types": "./src/data-table-ai-edit.ts",
+      "default": "./dist/data-table-ai-edit.js"
+    },
+    "./research-evidence": {
+      "development": "./src/research-evidence.ts",
+      "types": "./src/research-evidence.ts",
+      "default": "./dist/research-evidence.js"
     }
   },
   "files": [

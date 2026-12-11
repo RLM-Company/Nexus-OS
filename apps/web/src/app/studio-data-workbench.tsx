@@ -1,9 +1,59 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  formulaKey,
+  spreadsheetAddress,
+  materializeFormulaValues,
+  type FormulaValue
+} from "@cosmora/contracts/data-formulas";
+import {
+  replaceWorkbookSheet,
+  changeWorkbookSheet,
+  serializeDataWorkbook,
+  workbookHasFormulas,
+  WORKBOOK_SHEETS,
+  type DataWorkbook
+} from "@cosmora/contracts/data-workbook";
+import { TableGenerationPanel } from "./studio-data-generation-panel";
+import { QualityPanel } from "./studio-data-quality-panel";
+import {
+  applyQualityCleaning,
+  removeQualityDuplicates,
+  type QualityResult
+} from "./studio-data-quality";
+import { TableAiEditPanel } from "./studio-data-ai-edit-panel";
+import { applyAiEdit } from "./studio-data-ai-edit";
+import { TableRecoveryPanel } from "./studio-data-recovery-panel";
+import { parseRecoveryContent } from "./studio-data-recovery";
+import { WorkbookPanel } from "./studio-data-workbook-panel";
+import {
+  formattedCell,
+  styleMap,
+  styleKey,
+  type CellStyle
+} from "@cosmora/contracts/data-cell-styles";
+import { TableFormatPanel, cellCss } from "./studio-data-format-panel";
+import { AdvancedChartPanel } from "./studio-data-advanced-chart-panel";
+import type { AdvancedChartResult } from "./studio-data-advanced-chart";
+import { PivotPanel } from "./studio-data-pivot-panel";
+import type { PivotResult } from "./studio-data-pivot";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import type { CsvTable } from "./studio-csv";
-import { applyDataCellEdit, DATA_EDIT_HISTORY_LIMIT, type DataCellEdit } from "./studio-data-edit";
+import type { DataCellEdit } from "./studio-data-edit";
+import {
+  applyTableStructure,
+  applyFormulaEdit,
+  applyTableHistory,
+  createTableState,
+  makeCellHistory,
+  makeStructureHistory,
+  pushTableHistory,
+  type TableState,
+  type TableHistoryEntry,
+  type TableStructureOperation
+} from "./studio-data-structure";
+import { TableCreatePanel, TableStructurePanel } from "./studio-data-structure-panel";
 import {
   DATA_LIMITS,
   type DataChart,
@@ -35,9 +85,18 @@ type Response =
       table: CsvTable;
       settings: DataSettings;
       warnings?: string[];
+      book?: DataWorkbook;
     }
   | { id: number; kind: "xlsx-index"; sheets: XlsxSheet[] }
-  | { id: number; kind: "result"; result: DataResult }
+  | {
+      id: number;
+      kind: "result";
+      result: DataResult;
+      formulas: FormulaValue[];
+      advanced: AdvancedChartResult | null;
+      pivot: PivotResult | null;
+      quality: QualityResult | null;
+    }
   | { id: number; kind: "restored" }
   | { id: number; kind: "progress"; message: string }
   | { id: number; kind: "error"; message: string };
@@ -59,10 +118,12 @@ export function StudioDataSurface({
   onCompose,
   projectId,
   onProjectCreated,
-  onProjectAvailable
+  onProjectAvailable,
+  recoveryOwner = null
 }: {
   onCompose: (prompt: string, files?: ChatAttachment[]) => void;
   projectId: string | null;
+  recoveryOwner?: string | null;
   onProjectCreated?: (id: string) => void;
   onProjectAvailable?: () => void;
 }) {
@@ -89,6 +150,7 @@ export function StudioDataSurface({
         <DataWorkbench
           onCompose={onCompose}
           projectId={projectId}
+          recoveryOwner={recoveryOwner}
           {...(onProjectAvailable ? { onProjectAvailable } : {})}
         />
       </div>
@@ -106,10 +168,12 @@ export function StudioDataSurface({
 export function DataWorkbench({
   onCompose,
   projectId = null,
-  onProjectAvailable
+  onProjectAvailable,
+  recoveryOwner = null
 }: {
   onCompose: (prompt: string, files?: ChatAttachment[]) => void;
   projectId?: string | null;
+  recoveryOwner?: string | null;
   onProjectAvailable?: () => void;
 }) {
   const workerRef = useRef<Worker | null>(null);
@@ -120,7 +184,14 @@ export function DataWorkbench({
   const [table, setTable] = useState<CsvTable | null>(null);
   const [settings, setSettings] = useState<DataSettings | null>(null);
   const [name, setName] = useState("");
+  const [book, setBook] = useState<DataWorkbook | null>(null);
+  const currentBook =
+    book && table && settings ? replaceWorkbookSheet(book, table, settings) : null;
   const [result, setResult] = useState<DataResult | null>(null);
+  const [advanced, setAdvanced] = useState<AdvancedChartResult | null>(null);
+  const [pivot, setPivot] = useState<PivotResult | null>(null);
+  const [qualityEnabled, setQualityEnabled] = useState(false);
+  const [quality, setQuality] = useState<QualityResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState("");
@@ -132,8 +203,30 @@ export function DataWorkbench({
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState(false);
   const [cellEdit, setCellEdit] = useState<DataCellEdit | null>(null);
-  const [undoEdits, setUndoEdits] = useState<DataCellEdit[]>([]);
-  const [redoEdits, setRedoEdits] = useState<DataCellEdit[]>([]);
+  const [formulaEnabled, setFormulaEnabled] = useState(false);
+  const [formulaValues, setFormulaValues] = useState<FormulaValue[]>([]);
+  const cellStyles = useMemo(
+    () => (settings ? styleMap(settings) : new Map<string, CellStyle>()),
+    [settings]
+  );
+  const calculated = useMemo(
+    () =>
+      table
+        ? materializeFormulaValues(
+            table,
+            formulaValues.filter(
+              (cell) => cell.row < table.rows.length && cell.column < table.headers.length
+            )
+          )
+        : null,
+    [table, formulaValues]
+  );
+  const formulaMap = useMemo(
+    () => new Map(formulaValues.map((cell) => [formulaKey(cell.row, cell.column), cell.value])),
+    [formulaValues]
+  );
+  const [undoEdits, setUndoEdits] = useState<TableHistoryEntry[]>([]);
+  const [redoEdits, setRedoEdits] = useState<TableHistoryEntry[]>([]);
   const [serverBusy, setServerBusy] = useState(false);
   const [sourceEpoch, setSourceEpoch] = useState(0);
   const [xlsxSheets, setXlsxSheets] = useState<XlsxSheet[] | null>(null);
@@ -186,14 +279,20 @@ export function DataWorkbench({
       if (response.kind === "loaded") {
         setXlsxSheets(null);
         if (response.warnings?.length) setNotice(response.warnings.join(" "));
+        setBook(response.book ?? null);
         setName(response.name);
         setTable(response.table);
         setSettings(response.settings);
+        setFormulaValues([]);
         setResult(null);
         setBusy(false);
         setProgress("");
         setPage(0);
       } else if (response.kind === "result" && response.id === queryId.current) {
+        setFormulaValues(response.formulas);
+        setAdvanced(response.advanced);
+        setPivot(response.pivot);
+        setQuality(response.quality);
         setResult(response.result);
         setBusy(false);
         setProgress("");
@@ -212,7 +311,14 @@ export function DataWorkbench({
   }
 
   async function loadFile(file: File, fromProject = false) {
+    if (
+      book &&
+      !fromProject &&
+      !window.confirm("Закрыть текущую книгу? Сначала сохраните её JSON, если правки нужны.")
+    )
+      return;
     if (!fromProject) setSourceEpoch((value) => value + 1);
+    setBook(null);
     stopAll();
     setBusy(false);
     setExporting(false);
@@ -307,7 +413,13 @@ export function DataWorkbench({
       }
       const id = ++nextId.current;
       queryId.current = id;
-      worker.postMessage({ id, kind: "query", settings });
+      worker.postMessage({
+        id,
+        kind: "query",
+        settings,
+        quality: qualityEnabled,
+        ...(currentBook ? { book: currentBook } : {})
+      });
     } catch {
       stopAll();
       setBusy(false);
@@ -317,33 +429,209 @@ export function DataWorkbench({
       );
     }
     // Settings are immutable; queries supersede stale results by id.
-  }, [table, settings]);
+  }, [table, settings, book, qualityEnabled]);
 
-  function commitCell(edit: DataCellEdit, action: "edit" | "undo" | "redo" = "edit") {
-    if (!table || busy || exporting) return;
+  function activateWorkbook(next: DataWorkbook) {
+    serializeDataWorkbook(next);
+    const sheet = next.sheets.find((item) => item.id === next.active_sheet)!;
+    stopAll();
+    setBook(next);
+    setName(next.name);
+    setFormulaValues([]);
+    setResult(null);
+    setTable(sheet.table);
+    setSettings(sheet.settings);
+    setBusy(true);
+    setCellEdit(null);
+    setUndoEdits([]);
+    setRedoEdits([]);
+    setPage(0);
+  }
+  function workbookAction(
+    action:
+      "start" | "add" | "select" | "rename" | "delete" | "save" | "xlsx-values" | "xlsx-formulas",
+    value?: string
+  ) {
+    if (!table || !settings || busy || exporting || serverBusy || cellEdit) return;
     try {
-      const next = applyDataCellEdit(table, edit, action === "undo");
-      if (next === table) {
+      if (action === "start") {
+        if (book) return;
+        setSourceEpoch((epoch) => epoch + 1);
+        activateWorkbook({
+          schema: "kosmora.studio.workbook",
+          version: 1,
+          name: name || "Книга",
+          active_sheet: "sheet-1",
+          sheets: [{ id: "sheet-1", name: "Лист 1", table, settings }]
+        });
+        return;
+      }
+      if (!currentBook) return;
+      if (action === "xlsx-values" || action === "xlsx-formulas") {
+        void saveBookXlsx(action === "xlsx-formulas" ? "formulas" : "values");
+        return;
+      }
+      if (action === "save") {
+        const json = serializeDataWorkbook(currentBook);
+        download(
+          new Blob([json], { type: "application/json;charset=utf-8" }),
+          cleanFilename(currentBook.name) + ".workbook.json"
+        );
+        setNotice("Вся книга сохранена локально, включая формулы и настройки листов.");
+        return;
+      }
+      if (action === "add") {
+        const sheet = createTableState(10, 5, "blank");
+        activateWorkbook(
+          changeWorkbookSheet(currentBook, {
+            kind: "add",
+            sheet: { id: crypto.randomUUID(), name: value ?? "", ...sheet }
+          })
+        );
+      } else if (action === "select") {
+        if (value !== currentBook.active_sheet)
+          activateWorkbook(changeWorkbookSheet(currentBook, { kind: "select", id: value ?? "" }));
+      } else if (action === "rename") {
+        activateWorkbook(
+          changeWorkbookSheet(currentBook, {
+            kind: "rename",
+            id: currentBook.active_sheet,
+            name: value ?? ""
+          })
+        );
+      } else if (action === "delete") {
+        if (window.confirm("Удалить активный лист и его данные?"))
+          activateWorkbook(
+            changeWorkbookSheet(currentBook, { kind: "delete", id: currentBook.active_sheet })
+          );
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Ошибка книги.");
+    }
+  }
+  function openXlsxBook() {
+    if (
+      !xlsxSheets ||
+      !workerRef.current ||
+      busy ||
+      !Number.isInteger(xlsxHeader) ||
+      xlsxHeader < 1 ||
+      xlsxHeader > 80000
+    )
+      return;
+    setError("");
+    setBusy(true);
+    setProgress("Импортирую все видимые листы…");
+    workerRef.current.postMessage({
+      id: ++nextId.current,
+      kind: "xlsx-book",
+      headerRow: xlsxHeader
+    });
+  }
+
+  function applyState(next: TableState) {
+    if (book) serializeDataWorkbook(replaceWorkbookSheet(book, next.table, next.settings));
+    setFormulaValues([]);
+    stopAll();
+    setResult(null);
+    setBusy(true);
+    setTable(next.table);
+    setSettings(next.settings);
+    setCellEdit(null);
+    setNotice("Таблица изменена. Сохраните её в проекте или выгрузите workspace JSON.");
+  }
+  function createTable(
+    title: string,
+    rows: number,
+    columns: number,
+    preset: "blank" | "budget" | "tasks"
+  ) {
+    if (busy || exporting || serverBusy) return;
+    try {
+      const next = createTableState(rows, columns, preset);
+      if (
+        (table || xlsxSheets) &&
+        !window.confirm(
+          "Открыть новую таблицу? Несохранённые изменения текущей таблицы будут потеряны."
+        )
+      )
+        return;
+      setSourceEpoch((value) => value + 1);
+      setBook(null);
+      setName(title);
+      setXlsxSheets(null);
+      setXlsxSheet(-1);
+      setUndoEdits([]);
+      setRedoEdits([]);
+      setEditing(true);
+      stopAll();
+      setFormulaValues([]);
+      setResult(null);
+      setBusy(true);
+      setTable(next.table);
+      setSettings(next.settings);
+      setCellEdit(null);
+      setNotice("Новая таблица создана.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось создать таблицу.");
+    }
+  }
+  function commitStructure(operation: TableStructureOperation) {
+    if (!table || !settings || busy || exporting || serverBusy || cellEdit) return;
+    try {
+      if (
+        currentBook &&
+        workbookHasFormulas(currentBook) &&
+        ["insert_row", "delete_row", "insert_column", "delete_column"].includes(operation.kind)
+      )
+        throw Error("Отключите формулы во всех листах перед изменением координат.");
+      const before = { table, settings },
+        after = applyTableStructure(before, operation);
+      if (after === before) return;
+      applyState(after);
+      setUndoEdits((items) => pushTableHistory(items, makeStructureHistory(before, after)));
+      setRedoEdits([]);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось изменить структуру.");
+    }
+  }
+  function commitCell(edit: DataCellEdit) {
+    if (!table || !settings || busy || exporting || serverBusy) return;
+    try {
+      const before = { table, settings };
+      const next = applyFormulaEdit(before, edit, formulaEnabled);
+      if (next === before) {
         setCellEdit(null);
         return;
       }
-      stopAll();
-      setResult(null);
-      setBusy(true);
-      setTable(next);
-      setCellEdit(null);
-      if (action === "undo") {
-        setUndoEdits((items) => items.slice(0, -1));
-        setRedoEdits((items) => [...items, edit]);
-      } else {
-        setUndoEdits((items) => [...items, edit].slice(-DATA_EDIT_HISTORY_LIMIT));
-        setRedoEdits((items) => (action === "redo" ? items.slice(0, -1) : []));
-      }
-      setNotice(
-        "Таблица изменена. Сохраните workspace JSON или выгрузите результат, чтобы сохранить правки."
+      applyState(next);
+      setUndoEdits((items) =>
+        pushTableHistory(
+          items,
+          next.settings === settings ? makeCellHistory(edit) : makeStructureHistory(before, next)
+        )
       );
+      setRedoEdits([]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось изменить ячейку.");
+    }
+  }
+  function moveHistory(undo: boolean) {
+    if (!table || !settings || busy || exporting || serverBusy || cellEdit) return;
+    const entries = undo ? undoEdits : redoEdits;
+    const entry = entries[entries.length - 1];
+    if (!entry) return;
+    try {
+      applyState(applyTableHistory({ table, settings }, entry, undo));
+      if (undo) {
+        setUndoEdits((items) => items.slice(0, -1));
+        setRedoEdits((items) => pushTableHistory(items, entry));
+      } else {
+        setRedoEdits((items) => items.slice(0, -1));
+        setUndoEdits((items) => pushTableHistory(items, entry));
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "История недоступна.");
     }
   }
 
@@ -403,10 +691,16 @@ export function DataWorkbench({
               signal: AbortSignal,
               progress: (rows: number) => void
             ) => exportData(table, indexes, settings, kind, signal, progress);
-      const blob = await exportRows(table, result.indexes, settings, controller.signal, (value) => {
-        if (!controller.signal.aborted)
-          setProgress(`Выгружено ${value} из ${result.indexes.length} строк`);
-      });
+      const blob = await exportRows(
+        calculated ?? table,
+        result.indexes,
+        settings,
+        controller.signal,
+        (value) => {
+          if (!controller.signal.aborted)
+            setProgress(`Выгружено ${value} из ${result.indexes.length} строк`);
+        }
+      );
       controller.signal.throwIfAborted();
       download(blob, `${cleanFilename(name)}-filtered.${kind}`);
       setNotice(`Экспортировано ${result.indexes.length} полных строк (${blob.size} байт).`);
@@ -421,7 +715,45 @@ export function DataWorkbench({
       }
     }
   }
+  async function saveBookXlsx(mode: "values" | "formulas") {
+    if (!currentBook || busy || exporting || serverBusy || cellEdit) return;
+    if (
+      mode === "formulas" &&
+      !window.confirm(
+        "Экспортировать активные формулы Excel? Excel может иначе вычислять числовой текст, округление и приоритет операций. Сохраните также JSON."
+      )
+    )
+      return;
+    const controller = new AbortController();
+    exportRef.current = controller;
+    setExporting(true);
+    setError("");
+    setProgress("Экспортирую всю книгу XLSX…");
+    try {
+      const blob = await (
+        await import("./studio-data-xlsx")
+      ).exportWorkbookXlsx(currentBook, mode, controller.signal, (n) => {
+        if (!controller.signal.aborted) setProgress("Строк экспортировано: " + n);
+      });
+      controller.signal.throwIfAborted();
+      download(blob, cleanFilename(currentBook.name) + ".xlsx");
+      setNotice("Вся книга XLSX сохранена. JSON остаётся форматом без потерь.");
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setError(cause instanceof Error ? cause.message : "Ошибка XLSX.");
+    } finally {
+      if (exportRef.current === controller) {
+        exportRef.current = null;
+        setExporting(false);
+        setProgress("");
+      }
+    }
+  }
   async function saveWorkspace() {
+    if (currentBook) {
+      workbookAction("save");
+      return;
+    }
     if (!table || !settings || busy || exporting) return;
     const controller = new AbortController();
     exportRef.current = controller;
@@ -450,7 +782,7 @@ export function DataWorkbench({
   function attach() {
     if (!table || !settings || !result || !question.trim() || busy) return;
     try {
-      const attach = attachmentData(table, result.indexes, settings.columns);
+      const attach = attachmentData(calculated ?? table, result.indexes, settings.columns);
       if (result.indexes.length && attach.includedRows === 0)
         throw new Error(
           "Ни одна полная строка не помещается во вложение. Выберите меньше столбцов."
@@ -498,13 +830,14 @@ export function DataWorkbench({
         {...(onProjectAvailable ? { onProjectAvailable } : {})}
         snapshot={async () => {
           if (!table || !settings) throw new Error("Сначала откройте таблицу.");
+          if (currentBook) return serializeDataWorkbook(currentBook);
           return (
             await exportWorkspace(name, table, settings, new AbortController().signal)
           ).text();
         }}
         report={() => {
           if (!table || !settings || !result) throw new Error("Сначала дождитесь пересчёта.");
-          return dataReport(name, table, settings, result);
+          return dataReport(name, calculated ?? table, settings, result);
         }}
         onLoad={(content) =>
           void loadFile(
@@ -523,6 +856,87 @@ export function DataWorkbench({
             <p>Фильтруйте данные, сравнивайте значения и сохраняйте результаты.</p>
           </div>
         </header>
+        <TableRecoveryPanel
+          owner={recoveryOwner}
+          projectId={projectId}
+          name={name}
+          state={table && settings ? { table, settings } : null}
+          book={currentBook}
+          disabled={busy || exporting || serverBusy || !!cellEdit}
+          onRestore={(content) => {
+            if (
+              (table || xlsxSheets) &&
+              !window.confirm("Восстановить снимок вместо текущих несохранённых данных?")
+            )
+              return false;
+            try {
+              const recovered = parseRecoveryContent(content);
+              if (recovered.schema === "kosmora.studio.workbook") {
+                activateWorkbook(recovered);
+              } else {
+                stopAll();
+                setBook(null);
+                setName(recovered.name);
+                setTable(recovered.table);
+                setSettings(recovered.settings);
+                setFormulaValues([]);
+                setResult(null);
+                setBusy(true);
+                setCellEdit(null);
+                setUndoEdits([]);
+                setRedoEdits([]);
+                setPage(0);
+              }
+              setSourceEpoch((epoch) => epoch + 1);
+              setXlsxSheets(null);
+              setXlsxSheet(-1);
+              setEditing(true);
+              setNotice("Локальный снимок восстановлен. Проверьте и сохраните данные явно.");
+              return true;
+            } catch (cause) {
+              setError(cause instanceof Error ? cause.message : "Ошибка восстановления.");
+              return false;
+            }
+          }}
+        />
+        <TableGenerationPanel
+          projectId={projectId}
+          disabled={busy || exporting || serverBusy || !!cellEdit}
+          onApply={(next) => {
+            if (
+              (table || xlsxSheets) &&
+              !window.confirm(
+                "Открыть новую книгу? Несохранённые изменения текущей таблицы будут потеряны."
+              )
+            )
+              return;
+            try {
+              activateWorkbook(next);
+              setSourceEpoch((epoch) => epoch + 1);
+              setXlsxSheets(null);
+              setXlsxSheet(-1);
+              setEditing(true);
+              setNotice("Черновик ИИ открыт. Проверьте значения и сохраните книгу явно.");
+            } catch (reason) {
+              setError(reason instanceof Error ? reason.message : "Ошибка черновика.");
+            }
+          }}
+        />
+        <TableCreatePanel disabled={busy || exporting || serverBusy} onCreate={createTable} />
+        {table && settings && (
+          <WorkbookPanel
+            book={currentBook}
+            disabled={busy || exporting || serverBusy || !!cellEdit}
+            onAction={workbookAction}
+          />
+        )}
+        {book && (
+          <small>
+            Книга сохраняется целиком в workbook JSON. Версии всей книги можно сохранять в проекте
+            до 2 МиБ. История отмены относится к текущему листу. CSV/XLSX и отчёты ниже относятся
+            только к активному листу.
+          </small>
+        )}
         <div className={styles.box}>
           <label className={styles.fileLabel} htmlFor="data-file">
             Открыть таблицу или сохранённый проект
@@ -573,8 +987,19 @@ export function DataWorkbench({
               <button type="button" disabled={busy || xlsxSheet < 0} onClick={openXlsxSheet}>
                 Импортировать выбранный лист
               </button>
+              <button
+                type="button"
+                disabled={
+                  busy || xlsxSheets.filter((sheet) => !sheet.hidden).length > WORKBOOK_SHEETS
+                }
+                onClick={openXlsxBook}
+              >
+                Импортировать все видимые листы в книгу
+              </button>
               <small>
-                Форматы дат и чисел Excel не применяются. Числа остаются текстом до выбора типа.
+                Поддерживаемое прямое оформление и однозначно числовые столбцы импортируются.
+                Формулы Excel не активируются; используются сохранённые значения. Даты и сложные
+                форматы требуют проверки.
               </small>
             </div>
           )}
@@ -600,10 +1025,21 @@ export function DataWorkbench({
         {table && settings && (
           <>
             <div className={styles.summary}>
-              <strong>{name}</strong> · {table.rows.length.toLocaleString("ru")} строк ·{" "}
-              {columns.length} колонок · после фильтра:{" "}
-              {result ? result.indexes.length.toLocaleString("ru") : "пересчёт"}
+              <strong>
+                {name}
+                {currentBook
+                  ? " / " +
+                    currentBook.sheets.find((sheet) => sheet.id === currentBook.active_sheet)?.name
+                  : ""}
+              </strong>{" "}
+              · {table.rows.length.toLocaleString("ru")} строк · {columns.length} колонок · после
+              фильтра: {result ? result.indexes.length.toLocaleString("ru") : "пересчёт"}
             </div>
+            <TableStructurePanel
+              table={table}
+              disabled={busy || exporting || serverBusy || !!cellEdit}
+              onChange={commitStructure}
+            />
             <div className={styles.box}>
               <h3>Столбцы и явные типы</h3>
               <p className={styles.muted}>
@@ -880,96 +1316,204 @@ export function DataWorkbench({
                 )
               )}
             </div>
+            <PivotPanel
+              settings={settings}
+              headers={columns}
+              result={result ? pivot : null}
+              disabled={busy || exporting || serverBusy || !!cellEdit}
+              onChange={(next) =>
+                update((s) => {
+                  const { pivot: previous, ...rest } = s;
+                  void previous;
+                  return next ? { ...rest, pivot: next } : rest;
+                })
+              }
+            />
             <div className={styles.box}>
               <h3>Диаграмма</h3>
-              <div className={styles.controls}>
-                <label>
-                  Вид{" "}
-                  <select
-                    value={settings.chart.kind}
-                    onChange={(e) =>
-                      update((s) => ({
-                        ...s,
-                        chart: { ...s.chart, kind: e.target.value as DataChart["kind"] }
-                      }))
-                    }
-                  >
-                    <option value="bar">Столбчатая</option>
-                    <option value="line">Линейная</option>
-                    <option value="scatter">Точечная (scatter)</option>
-                  </select>
-                </label>
-                {(["x", "y"] as const).map((axis) => (
-                  <label key={axis}>
-                    Ось {axis.toUpperCase()}{" "}
-                    <select
-                      value={
-                        settings.columns.includes(settings.chart[axis]) &&
-                        numericColumns.includes(settings.chart[axis])
-                          ? settings.chart[axis]
-                          : ""
-                      }
-                      onChange={(e) => {
-                        if (e.target.value !== "")
+              <AdvancedChartPanel
+                settings={settings}
+                headers={columns}
+                result={result ? advanced : null}
+                disabled={busy || exporting || serverBusy}
+                onChange={(chart) =>
+                  update((s) => {
+                    const { advanced_chart: previous, ...rest } = s;
+                    void previous;
+                    return chart ? { ...rest, advanced_chart: chart } : rest;
+                  })
+                }
+              />
+              {!settings.advanced_chart && (
+                <>
+                  <div className={styles.controls}>
+                    <label>
+                      Вид{" "}
+                      <select
+                        value={settings.chart.kind}
+                        onChange={(e) =>
                           update((s) => ({
                             ...s,
-                            chart: { ...s.chart, [axis]: Number(e.target.value) }
-                          }));
-                      }}
-                    >
-                      <option value="">Выберите числовую колонку</option>
-                      {settings.columns
-                        .filter((col) => numericColumns.includes(col))
-                        .map((i) => (
-                          <option key={i} value={i}>
-                            {i + 1}. {columns[i]}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                ))}
-              </div>
-              {!chartReady ? (
-                <p role="status">
-                  Выберите две числовые колонки среди отмеченных и укажите оси X и Y.
-                </p>
-              ) : (
-                chartText && (
-                  <>
-                    <div
-                      className={styles.chart}
-                      role="img"
-                      aria-label={`${settings.chart.kind}: ${columns[settings.chart.x]} по X, ${columns[settings.chart.y]} по Y`}
-                      dangerouslySetInnerHTML={{
-                        __html: chartText.replace(/^<\?xml[^>]*>\s*/u, "")
-                      }}
-                    />
-                    <p>
-                      Числовых пар: {result?.plot.valid}; пропусков: {result?.plot.missing}; ошибок:{" "}
-                      {result?.plot.invalid}; точек на графике: {result?.plot.points.length}
-                      {result?.plot.sampled
-                        ? " (визуальная выборка, полный экспорт не ограничен)"
-                        : ""}
-                      . Линия упорядочена по X.
+                            chart: { ...s.chart, kind: e.target.value as DataChart["kind"] }
+                          }))
+                        }
+                      >
+                        <option value="bar">Столбчатая</option>
+                        <option value="line">Линейная</option>
+                        <option value="scatter">Точечная (scatter)</option>
+                      </select>
+                    </label>
+                    {(["x", "y"] as const).map((axis) => (
+                      <label key={axis}>
+                        Ось {axis.toUpperCase()}{" "}
+                        <select
+                          value={
+                            settings.columns.includes(settings.chart[axis]) &&
+                            numericColumns.includes(settings.chart[axis])
+                              ? settings.chart[axis]
+                              : ""
+                          }
+                          onChange={(e) => {
+                            if (e.target.value !== "")
+                              update((s) => ({
+                                ...s,
+                                chart: { ...s.chart, [axis]: Number(e.target.value) }
+                              }));
+                          }}
+                        >
+                          <option value="">Выберите числовую колонку</option>
+                          {settings.columns
+                            .filter((col) => numericColumns.includes(col))
+                            .map((i) => (
+                              <option key={i} value={i}>
+                                {i + 1}. {columns[i]}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                  {!chartReady ? (
+                    <p role="status">
+                      Выберите две числовые колонки среди отмеченных и укажите оси X и Y.
                     </p>
-                    <button
-                      type="button"
-                      disabled={busy || exporting}
-                      onClick={() =>
-                        download(
-                          new Blob([chartText], { type: "image/svg+xml" }),
-                          `${cleanFilename(name)}-chart.svg`
-                        )
-                      }
-                    >
-                      Скачать SVG
-                    </button>
-                  </>
-                )
+                  ) : (
+                    chartText && (
+                      <>
+                        <div
+                          className={styles.chart}
+                          role="img"
+                          aria-label={`${settings.chart.kind}: ${columns[settings.chart.x]} по X, ${columns[settings.chart.y]} по Y`}
+                          dangerouslySetInnerHTML={{
+                            __html: chartText.replace(/^<\?xml[^>]*>\s*/u, "")
+                          }}
+                        />
+                        <p>
+                          Числовых пар: {result?.plot.valid}; пропусков: {result?.plot.missing};
+                          ошибок: {result?.plot.invalid}; точек на графике:{" "}
+                          {result?.plot.points.length}
+                          {result?.plot.sampled
+                            ? " (визуальная выборка, полный экспорт не ограничен)"
+                            : ""}
+                          . Линия упорядочена по X.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={busy || exporting}
+                          onClick={() =>
+                            download(
+                              new Blob([chartText], { type: "image/svg+xml" }),
+                              `${cleanFilename(name)}-chart.svg`
+                            )
+                          }
+                        >
+                          Скачать SVG
+                        </button>
+                      </>
+                    )
+                  )}
+                </>
               )}
             </div>
             <div className={styles.box}>
               <h3>Таблица</h3>
+              <QualityPanel
+                state={{ table, settings }}
+                enabled={qualityEnabled}
+                onEnable={setQualityEnabled}
+                result={result ? quality : null}
+                disabled={busy || exporting || serverBusy || !!cellEdit}
+                hasFormulas={
+                  currentBook ? workbookHasFormulas(currentBook) : !!settings.formula_cells?.length
+                }
+                onApply={(plan) => {
+                  if (busy || exporting || serverBusy || cellEdit) return false;
+                  try {
+                    const before = { table, settings };
+                    const after =
+                      plan.kind === "duplicates"
+                        ? removeQualityDuplicates(before, plan.duplicates, currentBook)
+                        : applyQualityCleaning(before, plan.changes, plan.kind, currentBook);
+                    applyState(after);
+                    setUndoEdits((items) =>
+                      pushTableHistory(items, makeStructureHistory(before, after))
+                    );
+                    setRedoEdits([]);
+                    setNotice("Очистка применена одной операцией. Её можно отменить.");
+                    return true;
+                  } catch (cause) {
+                    setError(cause instanceof Error ? cause.message : "Очистка отклонена.");
+                    return false;
+                  }
+                }}
+              />
+              <TableAiEditPanel
+                projectId={projectId}
+                state={{ table, settings }}
+                book={book}
+                disabled={busy || exporting || serverBusy || !!cellEdit}
+                onApply={(draft) => {
+                  if (
+                    draft.table !== table ||
+                    draft.settings !== settings ||
+                    draft.book !== book ||
+                    busy ||
+                    exporting ||
+                    serverBusy ||
+                    cellEdit
+                  ) {
+                    setError("Таблица изменилась.");
+                    return false;
+                  }
+                  try {
+                    const before = { table, settings };
+                    const after = applyAiEdit(before, draft.input, draft.proposal, currentBook);
+                    if (after === before) return true;
+                    applyState(after);
+                    setUndoEdits((items) =>
+                      pushTableHistory(items, makeStructureHistory(before, after))
+                    );
+                    setRedoEdits([]);
+                    setNotice("Правки ИИ применены одной операцией. Их можно отменить.");
+                    return true;
+                  } catch (cause) {
+                    setError(cause instanceof Error ? cause.message : "Правки отклонены.");
+                    return false;
+                  }
+                }}
+              />
+              <TableFormatPanel
+                height={table.rows.length}
+                width={table.headers.length}
+                disabled={busy || exporting || serverBusy || !!cellEdit}
+                onApply={(range, style) => commitStructure({ kind: "format", range, style })}
+              />
+              <small>
+                Формулы: {settings.formula_cells?.length ?? 0} · ошибок:{" "}
+                {formulaValues.filter((cell) => cell.value.startsWith("#")).length}. CSV/XLSX и
+                отчёты содержат вычисленные значения; workspace JSON сохраняет формулы. При активных
+                формулах изменение координат строк и столбцов заблокировано.
+              </small>
               <div className={styles.controls}>
                 <label>
                   <input
@@ -985,14 +1529,14 @@ export function DataWorkbench({
                 <button
                   type="button"
                   disabled={busy || exporting || !undoEdits.length || !!cellEdit}
-                  onClick={() => commitCell(undoEdits[undoEdits.length - 1]!, "undo")}
+                  onClick={() => moveHistory(true)}
                 >
                   Отменить правку
                 </button>
                 <button
                   type="button"
                   disabled={busy || exporting || !redoEdits.length || !!cellEdit}
-                  onClick={() => commitCell(redoEdits[redoEdits.length - 1]!, "redo")}
+                  onClick={() => moveHistory(false)}
                 >
                   Повторить правку
                 </button>
@@ -1003,6 +1547,19 @@ export function DataWorkbench({
                     Строка {cellEdit.row + 1}, столбец {cellEdit.column + 1}:{" "}
                     {columns[cellEdit.column]}
                   </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={formulaEnabled}
+                      onChange={(event) => setFormulaEnabled(event.target.checked)}
+                    />
+                    Вычислять как формулу
+                  </label>
+                  <small>
+                    Адрес {spreadsheetAddress(cellEdit.row, cellEdit.column)}; строка 1 — заголовки,
+                    данные начинаются с A2. Например =SUM(A2:A5), =A2*B2. Десятичная точка;
+                    аргументы через запятую или точку с запятой.
+                  </small>
                   <textarea
                     id="data-cell-value"
                     aria-label="Новое значение ячейки"
@@ -1035,7 +1592,11 @@ export function DataWorkbench({
                     <tr>
                       <th scope="col">Строка</th>
                       {settings.columns.map((col) => (
-                        <th key={col} scope="col">
+                        <th
+                          key={col}
+                          scope="col"
+                          style={cellCss(cellStyles.get(styleKey(-1, col)))}
+                        >
                           {col + 1}. {columns[col]}
                         </th>
                       ))}
@@ -1046,26 +1607,43 @@ export function DataWorkbench({
                       <tr key={idx}>
                         <th scope="row">{idx + 1}</th>
                         {settings.columns.map((col) => (
-                          <td key={col}>
+                          <td key={col} style={cellCss(cellStyles.get(styleKey(idx, col)))}>
                             {editing ? (
                               <button
                                 type="button"
                                 className={styles.cellButton}
+                                style={cellCss(cellStyles.get(styleKey(idx, col)))}
                                 disabled={busy || exporting}
                                 aria-label={`Изменить ячейку: строка ${idx + 1}, столбец ${col + 1}`}
-                                onClick={() =>
+                                onClick={() => {
+                                  setFormulaEnabled(
+                                    settings.formula_cells?.some(
+                                      (cell) => cell.row === idx && cell.column === col
+                                    ) ?? false
+                                  );
                                   setCellEdit({
                                     row: idx,
                                     column: col,
                                     before: table.rows[idx]![col]!,
                                     after: table.rows[idx]![col]!
-                                  })
-                                }
+                                  });
+                                }}
                               >
-                                {table.rows[idx]?.[col] || "—"}
+                                {formattedCell(
+                                  formulaMap.get(formulaKey(idx, col)) ??
+                                    (table.rows[idx]?.[col] || "—"),
+                                  cellStyles.get(styleKey(idx, col)),
+                                  settings.types[col] === "number"
+                                )}
                               </button>
                             ) : (
-                              table.rows[idx]?.[col]
+                              formattedCell(
+                                formulaMap.get(formulaKey(idx, col)) ??
+                                  table.rows[idx]?.[col] ??
+                                  "",
+                                cellStyles.get(styleKey(idx, col)),
+                                settings.types[col] === "number"
+                              )
                             )}
                           </td>
                         ))}
@@ -1129,7 +1707,7 @@ export function DataWorkbench({
                   disabled={!result || busy || exporting}
                   onClick={() =>
                     download(
-                      new Blob([dataReport(name, table, settings, result!)], {
+                      new Blob([dataReport(name, calculated ?? table, settings, result!)], {
                         type: "text/markdown;charset=utf-8"
                       }),
                       `${cleanFilename(name)}-report.md`
@@ -1143,7 +1721,7 @@ export function DataWorkbench({
                   disabled={busy || exporting}
                   onClick={() => void saveWorkspace()}
                 >
-                  Сохранить workspace JSON
+                  {book ? "Сохранить книгу JSON" : "Сохранить workspace JSON"}
                 </button>
               </div>
               <p className={styles.muted}>
