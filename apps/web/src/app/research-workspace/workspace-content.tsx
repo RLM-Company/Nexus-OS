@@ -1220,10 +1220,16 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                     Удалить
                   </button>
                 )}
-                <a download href={`/api/v1/research/${current.id}/export/md?version=${encodeURIComponent(current.updated_at)}`}>
+                <a
+                  download
+                  href={`/api/v1/research/${current.id}/export/md?version=${encodeURIComponent(current.updated_at)}`}
+                >
                   Markdown ↓
                 </a>
-                <a download href={`/api/v1/research/${current.id}/export/html?version=${encodeURIComponent(current.updated_at)}`}>
+                <a
+                  download
+                  href={`/api/v1/research/${current.id}/export/html?version=${encodeURIComponent(current.updated_at)}`}
+                >
                   HTML ↓
                 </a>
                 {["completed", "failed", "cancelled", "paused"].includes(current.status) && (

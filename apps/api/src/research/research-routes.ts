@@ -546,7 +546,10 @@ export function registerResearchRoutes(options: {
           },
           { additionalProperties: false }
         ),
-        querystring: Type.Object({ version: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })) }, { additionalProperties: false })
+        querystring: Type.Object(
+          { version: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })) },
+          { additionalProperties: false }
+        )
       }
     },
     (request, reply) => {

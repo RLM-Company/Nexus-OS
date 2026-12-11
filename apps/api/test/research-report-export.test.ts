@@ -239,7 +239,9 @@ describe("saved research report snapshots", () => {
           })
         ).statusCode
       ).toBe(412);
-      const pinned = await app.inject({ url: path + "?version=" + encodeURIComponent(saved.updated_at) });
+      const pinned = await app.inject({
+        url: path + "?version=" + encodeURIComponent(saved.updated_at)
+      });
       expect(pinned.statusCode).toBe(200);
       expect(pinned.body).toBe(result.body);
       expect((await app.inject({ url: path + "?version=stale" })).statusCode).toBe(412);

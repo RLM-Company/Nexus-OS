@@ -51,7 +51,8 @@ function validAssetSummary(value: unknown): boolean {
     (asset.sha256 === undefined ||
       (typeof asset.sha256 === "string" && /^[a-f0-9]{64}$/i.test(asset.sha256))) &&
     [asset.width, asset.height].every(
-      (size) => size === undefined || (typeof size === "number" && Number.isSafeInteger(size) && size > 0)
+      (size) =>
+        size === undefined || (typeof size === "number" && Number.isSafeInteger(size) && size > 0)
     )
   );
 }

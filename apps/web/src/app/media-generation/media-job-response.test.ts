@@ -25,7 +25,14 @@ describe("owner-scoped media history response validation", () => {
     const done = {
       ...job,
       status: "done",
-      asset: { mime: "image/png", extension: "png", bytes: 2000, width: 32, height: 32, sha256: "a".repeat(64) }
+      asset: {
+        mime: "image/png",
+        extension: "png",
+        bytes: 2000,
+        width: 32,
+        height: 32,
+        sha256: "a".repeat(64)
+      }
     };
     expect(parseMediaJobListResponse({ items: [done] })).toEqual([done]);
   });
@@ -45,7 +52,11 @@ describe("owner-scoped media history response validation", () => {
       { items: [{ ...job, asset: "broken" }] },
       { items: [{ ...job, asset: { mime: "image/png", extension: "png", bytes: -1 } }] },
       { items: [{ ...job, asset: { mime: "image/png", extension: "../png", bytes: 42 } }] },
-      { items: [{ ...job, asset: { mime: "image/png", extension: "png", bytes: 42, sha256: "wrong" } }] }
+      {
+        items: [
+          { ...job, asset: { mime: "image/png", extension: "png", bytes: 42, sha256: "wrong" } }
+        ]
+      }
     ]) {
       expect(() => parseMediaJobListResponse(response)).toThrow();
     }
