@@ -759,8 +759,12 @@ export class AccountStore {
       usage_holds: query("SELECT * FROM kosmora_usage_holds WHERE owner_id=?"),
       spend_admissions: query("SELECT * FROM kosmora_spend_admissions WHERE owner_id=?"),
       entitlement_terms: query("SELECT * FROM kosmora_entitlement_terms WHERE owner_id=?"),
-      entitlement_admissions: query("SELECT * FROM kosmora_entitlement_admissions WHERE owner_id=?"),
+      entitlement_admissions: query(
+        "SELECT * FROM kosmora_entitlement_admissions WHERE owner_id=?"
+      ),
       token_credit_grants: query("SELECT * FROM kosmora_token_credit_grants WHERE owner_id=?"),
+      pay_offers: query("SELECT * FROM kosmora_pay_offers WHERE owner_id=?"),
+      pay_fulfillments: query("SELECT * FROM kosmora_pay_fulfillments WHERE owner_id=?"),
       note: "Authentication sessions, immutable security audits, and unrelated external provider data are not included."
     };
   }
