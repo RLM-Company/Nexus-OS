@@ -30,9 +30,13 @@ export async function runStarsPreflight({
     ok: false
   };
   const save = () =>
-    writeFileSync(join(evidence, live ? "stars-live.json" : "stars-preflight.json"), JSON.stringify(report, null, 2), {
-      mode: 0o600
-    });
+    writeFileSync(
+      join(evidence, live ? "stars-live.json" : "stars-preflight.json"),
+      JSON.stringify(report, null, 2),
+      {
+        mode: 0o600
+      }
+    );
   const phase = (name) => {
     report.checks.push(name);
     save();
@@ -170,7 +174,8 @@ export async function runStarsPreflight({
     const usage = await request("/api/v1/personal-settings/usage", token);
     check(Array.isArray(usage.rows) && usage.rows.length === 0, "UNEXPECTED_MODEL_USAGE");
     phase("zero_model_usage");
-    if (live) await executeStars({ request, post, token, project, mission, delegated, phase, report });
+    if (live)
+      await executeStars({ request, post, token, project, mission, delegated, phase, report });
     report.ok = true;
   } finally {
     save();
@@ -205,7 +210,10 @@ async function executeStars({ request, post, token, project, mission, delegated,
         : "Read the verified dependency artifact a.json. Create only b.json with its exact marker and sum. Do not invent missing values."
   }));
   const edited = await request(graphPath, token, "PUT", { version: graph.version, nodes });
-  check(edited.nodes.every((n) => n.requires_critic), "CRITIC_REQUIRED");
+  check(
+    edited.nodes.every((n) => n.requires_critic),
+    "CRITIC_REQUIRED"
+  );
   phase("owner_scoped_policy_and_critic_plan");
   const armed = await post(mission + "/delegation/execute", token, {
     expected_version: delegated.mission_version,
@@ -226,7 +234,10 @@ async function executeStars({ request, post, token, project, mission, delegated,
       reason: n.blocked_reason,
       attempts: n.attempts.length
     }));
-    check(state.nodes.every((n) => n.attempts.length <= 1), "UNEXPECTED_RETRY");
+    check(
+      state.nodes.every((n) => n.attempts.length <= 1),
+      "UNEXPECTED_RETRY"
+    );
     if (state.nodes.every((n) => n.status === "completed")) break;
     check(
       !state.nodes.some((n) => ["failed", "cancelled"].includes(n.status)),
@@ -235,8 +246,14 @@ async function executeStars({ request, post, token, project, mission, delegated,
     check(state.execution?.status !== "stopped", "STARS_PLAN_STOPPED");
     await delay(500);
   }
-  check(state?.nodes.every((n) => n.status === "completed"), "STARS_WAIT_TIMEOUT");
-  check(state.nodes.every((n) => n.result?.review?.verdict === "PASS"), "STARS_CRITIC_FAILED");
+  check(
+    state?.nodes.every((n) => n.status === "completed"),
+    "STARS_WAIT_TIMEOUT"
+  );
+  check(
+    state.nodes.every((n) => n.result?.review?.verdict === "PASS"),
+    "STARS_CRITIC_FAILED"
+  );
   const first = state.nodes.find((n) => n.id === "a");
   const second = state.nodes.find((n) => n.id === "b");
   check(first.artifacts.length === 1 && second.artifacts.length === 1, "STARS_ARTIFACT_COUNT");
@@ -276,7 +293,12 @@ async function executeStars({ request, post, token, project, mission, delegated,
       summary: "Synthetic artifact verified by readback",
       artifact_ref: "work:" + state.id + ":" + receipt.artifact_id
     });
-    await event({ type: "verify", agent_id: receipt.node, verdict: "verified", verified_by: "chief" });
+    await event({
+      type: "verify",
+      agent_id: receipt.node,
+      verdict: "verified",
+      verified_by: "chief"
+    });
   }
   await event({ type: "combine", summary: "Both synthetic results verified" });
   check(current.stage === "completed", "STARS_COMBINE_FAILED");

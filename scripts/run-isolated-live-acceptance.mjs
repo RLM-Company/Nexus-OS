@@ -34,9 +34,14 @@ async function main() {
     "SHA_MISMATCH"
   );
   check(
-    ["preflight", "chat-work", "work-only", "cancellation", "stars-preflight", "stars-live"].includes(
-      mode
-    ),
+    [
+      "preflight",
+      "chat-work",
+      "work-only",
+      "cancellation",
+      "stars-preflight",
+      "stars-live"
+    ].includes(mode),
     "SCENARIO_REQUIRED"
   );
   check(/^\d+$/.test(env.GITHUB_RUN_ID ?? ""), "RUN_ID_REQUIRED");
@@ -60,7 +65,15 @@ async function main() {
     provider: env.MODEL_PROVIDER_ID,
     model: env.MODEL_NAME,
     max_model_requests:
-      mode === "chat-work" ? 5 : mode === "work-only" ? 3 : mode === "cancellation" ? 1 : starsLive ? 6 : 0,
+      mode === "chat-work"
+        ? 5
+        : mode === "work-only"
+          ? 3
+          : mode === "cancellation"
+            ? 1
+            : starsLive
+              ? 6
+              : 0,
     max_output_tokens_per_request: 1200,
     environment: "disposable GitHub Actions runner",
     authentication: "synthetic local identity/session; not external login",
