@@ -2731,9 +2731,10 @@ export default function Home() {
                 <button
                   type="button"
                   aria-label="Очистить поиск"
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
+                    navigationSearchRef.current?.focus({ preventScroll: true });
                     setNavigationQuery("");
-                    navigationSearchRef.current?.focus();
                   }}
                 >
                   <WorkspaceIcon name="close" />
