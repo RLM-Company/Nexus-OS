@@ -371,15 +371,18 @@ it("uses segment-boundary prefixes and denies unsafe forwarding and framing head
     transport.execute({ path: "/v1", headers: { "x-test": "a\r\nb" } }, context)
   ).rejects.toThrow("INVALID_CONNECTOR_HEADER");
   expect(fetchImpl).not.toHaveBeenCalled();
-  await transport.execute({
-    path: "/v1",
-    headers: {
-      "X-Forwarded-For": "fixture",
-      "X-Kosmora-Authorization": "fixture",
-      "Content-Length": "999",
-      "Connection": "upgrade",
-      "X-Test": "ok"
-    }
-  }, context);
+  await transport.execute(
+    {
+      path: "/v1",
+      headers: {
+        "X-Forwarded-For": "fixture",
+        "X-Kosmora-Authorization": "fixture",
+        "Content-Length": "999",
+        Connection: "upgrade",
+        "X-Test": "ok"
+      }
+    },
+    context
+  );
   expect(fetchImpl.mock.calls[0]?.[1].headers).toEqual({ "x-test": "ok" });
 });

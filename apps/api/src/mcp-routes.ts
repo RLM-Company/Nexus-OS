@@ -5,7 +5,10 @@ import type { EmergencyStopStore, PolicyStore, ProjectStore } from "@cosmora/db"
 import { connectorToolId, type ConnectorRegistry } from "@cosmora/tool-runtime";
 import { registerMcpDocumentRoutes } from "./mcp-document-routes.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
-import { integrationArgumentHash } from "./integration-request-key.js";
+import {
+  canonicalIntegrationArguments,
+  integrationArgumentHash
+} from "./integration-request-key.js";
 
 const descriptor = parseConnectorDescriptor({
   id: "mcp",
@@ -247,7 +250,7 @@ export function registerMcpRoutes(
         objectIds: [project, "mcp:" + current, request.params.toolId, "arguments:" + fingerprint],
         purpose: "Call an approved MCP integration tool",
         idempotencyKey: `mcp-call:${request.params.toolId}:${request.body.request_id}`,
-        input: { revision: current, args: request.body.arguments }
+        input: { revision: current, args: canonicalIntegrationArguments(request.body.arguments) }
       });
       if (stopped(project, identity.owner_id))
         return reply.code(409).send({ error: { code: "MCP_STOPPED" } });

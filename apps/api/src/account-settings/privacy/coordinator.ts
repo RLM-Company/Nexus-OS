@@ -103,6 +103,9 @@ const retained = [
   "provider credentials",
   "system security audit",
   "canonical and retained usage accounting",
+  "payment orders, frozen offers, fulfillment and finance approval evidence",
+  "prospective spend, plan terms, entitlements and token credit receipts",
+  "enrolled authentication factors and recovery-code hashes",
   "uncertain budget holds",
   "user-managed Google Drive archive copies"
 ];
@@ -550,13 +553,13 @@ export class OwnerPrivacyCoordinator {
         )
         .run(iso(), ownerId, epoch);
       return { deleted: true, by_store: report, retained, epoch };
-    } catch (e) {
+    } catch {
       // Never report success on partial deletion. Keep state fenced to block late writes.
       this.sqlite
         .prepare(
           "UPDATE kosmora_owner_data_lifecycle SET state='error',last_error=?,updated_at=? WHERE owner_id=? AND epoch=?"
         )
-        .run(e instanceof Error ? e.message.slice(0, 180) : "unknown", iso(), ownerId, epoch);
+        .run("PRIVACY_DELETE_INCOMPLETE", iso(), ownerId, epoch);
       throw new PrivacyOperationError(
         "Privacy deletion incomplete; owner remains fenced pending integrator recovery"
       );

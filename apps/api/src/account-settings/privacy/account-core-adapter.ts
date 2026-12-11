@@ -174,6 +174,9 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
         "SELECT * FROM kosmora_entitlement_admissions WHERE owner_id=?"
       ),
       token_credit_grants: select("SELECT * FROM kosmora_token_credit_grants WHERE owner_id=?"),
+      payment_orders: select(
+        "SELECT id,owner_id,plan_code,amount_minor,currency,status,created_at,updated_at FROM pay_orders WHERE owner_id=?"
+      ),
       pay_offers: select("SELECT * FROM kosmora_pay_offers WHERE owner_id=?"),
       pay_fulfillments: select("SELECT * FROM kosmora_pay_fulfillments WHERE owner_id=?"),
       retained_accounting: select("SELECT * FROM kosmora_retained_accounting WHERE owner_id=?"),
@@ -293,6 +296,11 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
       deleted += n("DELETE FROM kosmora_execution_preferences WHERE owner_id=?");
       // Media rows contain billing counters only; retain them alongside canonical usage.
       deleted += n("DELETE FROM kosmora_data_delete_challenges WHERE owner_id=?");
+      // A pending login/enrollment must not survive deletion. Enrolled factors and
+      // identity records remain part of the explicitly retained security data.
+      deleted += n("DELETE FROM auth_mfa_logins WHERE owner_id=?");
+      deleted += n("DELETE FROM auth_mfa_enrollments WHERE owner_id=?");
+      deleted += n("DELETE FROM auth_password_resets WHERE owner_id=?");
       // Keep all canonical usage that migrated to retained accounting BEFORE FK cascades.
       this.sqlite.exec("COMMIT");
       return { deleted_records: deleted };

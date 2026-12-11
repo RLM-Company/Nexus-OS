@@ -83,10 +83,14 @@ const scanSource = (relativeFile, source, suffix = "") => {
     }
   }
   if (isDotenvFileName(relativeFile.split(/[\\/]/u).at(-1) ?? "")) {
-    for (const match of source.matchAll(/^\s*(?:export\s+)?(MODEL_API_KEY|MODEL_PROVIDER_KEY_[A-Z0-9_]+|KOSMORA_MFA_KEY|KOSMORA_MCP_SERVER_KEY_[A-Z0-9_]+|KOSMORA_[A-Z0-9_]*(?:CLIENT_SECRET|API_KEY|BOT_TOKEN|ENCRYPTION_KEY))\s*=([^\r\n]*)/gm)) {
+    for (const match of source.matchAll(
+      /^\s*(?:export\s+)?(MODEL_API_KEY|MODEL_PROVIDER_KEY_[A-Z0-9_]+|KOSMORA_MFA_KEY|KOSMORA_MCP_SERVER_KEY_[A-Z0-9_]+|KOSMORA_[A-Z0-9_]*(?:CLIENT_SECRET|API_KEY|BOT_TOKEN|ENCRYPTION_KEY))\s*=([^\r\n]*)/gm
+    )) {
       const value = match[2].trim().replace(/^["']|["']$/g, "");
       if (!value || /^(?:your-|replace-|example)/i.test(value)) continue;
-      findings.push(`${relativeFile}${suffix}: configured ${match[1] === "MODEL_API_KEY" ? "model credential" : "runtime credential"}`);
+      findings.push(
+        `${relativeFile}${suffix}: configured ${match[1] === "MODEL_API_KEY" ? "model credential" : "runtime credential"}`
+      );
     }
   }
 };

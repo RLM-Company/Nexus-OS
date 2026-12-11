@@ -189,7 +189,9 @@ it("rotates encrypted MFA secrets atomically and invalidates outstanding session
     assurance: "single_factor",
     ttlMs: 3600000
   });
-  const secret = decodeBase32(registration.mfa.beginEnrollment(owner, original.session.session_id)!);
+  const secret = decodeBase32(
+    registration.mfa.beginEnrollment(owner, original.session.session_id)!
+  );
   const codes = registration.mfa.confirmEnrollment(
     owner,
     original.session.session_id,
@@ -205,8 +207,8 @@ it("rotates encrypted MFA secrets atomically and invalidates outstanding session
     ttlMs: 3600000
   });
   const ciphertext = () =>
-    db.sqlite.prepare("SELECT encrypted_secret FROM auth_mfa_factors WHERE owner_id=?")
-      .get(owner)?.encrypted_secret;
+    db.sqlite.prepare("SELECT encrypted_secret FROM auth_mfa_factors WHERE owner_id=?").get(owner)
+      ?.encrypted_secret;
   const before = ciphertext();
   const nextKey = randomBytes(32).toString("hex");
   expect(() =>
@@ -228,6 +230,8 @@ it("rotates encrypted MFA secrets atomically and invalidates outstanding session
   expect(rotated.challengeOwner(pending)).toBeNull();
   advance(30000);
   const next = rotated.beginLogin(owner)!;
-  expect(rotated.finishLogin(next, totp(secret, Math.floor(now() / 30000)), (id) => id)).toBe(owner);
+  expect(rotated.finishLogin(next, totp(secret, Math.floor(now() / 30000)), (id) => id)).toBe(
+    owner
+  );
   expect(db.sqlite.prepare("SELECT COUNT(*) n FROM auth_mfa_recovery").get()?.n).toBe(10);
 });

@@ -3,6 +3,7 @@ import {
   chmodSync,
   createReadStream,
   mkdirSync,
+  lstatSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -74,9 +75,14 @@ export const createBackup = async (databaseUrl, directory) => {
 };
 
 export const verifyBackup = async (manifestPath) => {
+  const manifestStat = lstatSync(manifestPath);
+  if (!manifestStat.isFile() || manifestStat.nlink !== 1 || manifestStat.size > 16384)
+    throw new Error("Invalid SQLite backup manifest file");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   if (
     manifest.version !== 1 ||
+    typeof manifest.created_at !== "string" ||
+    !Number.isFinite(Date.parse(manifest.created_at)) ||
     typeof manifest.file !== "string" ||
     !/^cosmora-[\w-]+\.sqlite$/u.test(manifest.file) ||
     basename(manifest.file) !== manifest.file ||
@@ -87,7 +93,10 @@ export const verifyBackup = async (manifestPath) => {
     throw new Error("Invalid SQLite backup manifest");
   }
   const directory = realpathSync(dirname(resolve(manifestPath)));
-  const file = realpathSync(join(directory, manifest.file));
+  const candidate = join(directory, manifest.file);
+  const info = lstatSync(candidate);
+  if (!info.isFile() || info.nlink !== 1) throw new Error("Backup must be a regular file");
+  const file = realpathSync(candidate);
   if (dirname(file) !== directory) throw new Error("Backup must remain in its manifest directory");
   if (statSync(file).size !== manifest.bytes || (await sha256(file)) !== manifest.sha256) {
     throw new Error("SQLite backup checksum mismatch");

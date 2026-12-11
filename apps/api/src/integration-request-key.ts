@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 /** JSON object order is not part of an operation's identity. Array order is. */
-export function integrationArgumentHash(value: unknown): string {
+export function canonicalIntegrationArguments(value: unknown): unknown {
   const canonical = (item: unknown, depth = 0): unknown => {
     if (depth > 64) throw Error("INTEGRATION_ARGUMENT_DEPTH");
     if (Array.isArray(item)) return item.map((child) => canonical(child, depth + 1));
@@ -13,7 +13,11 @@ export function integrationArgumentHash(value: unknown): string {
       );
     return item;
   };
+  return canonical(value);
+}
+
+export function integrationArgumentHash(value: unknown): string {
   return createHash("sha256")
-    .update(JSON.stringify(canonical(value)))
+    .update(JSON.stringify(canonicalIntegrationArguments(value)))
     .digest("hex");
 }
