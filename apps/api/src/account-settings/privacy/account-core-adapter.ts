@@ -168,6 +168,7 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
       execution_preferences: select("SELECT * FROM kosmora_execution_preferences WHERE owner_id=?"),
       media_usage: select("SELECT * FROM kosmora_media_usage WHERE owner_id=?"),
       token_holds: select("SELECT * FROM kosmora_usage_holds WHERE owner_id=?"),
+      spend_admissions: select("SELECT * FROM kosmora_spend_admissions WHERE owner_id=?"),
       retained_accounting: select("SELECT * FROM kosmora_retained_accounting WHERE owner_id=?"),
       chat_usage: select(
         "SELECT u.* FROM general_chat_model_usage u JOIN general_chats c ON c.id=u.chat_id WHERE c.owner_id=?"

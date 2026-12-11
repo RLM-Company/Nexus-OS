@@ -282,12 +282,10 @@ it("enforces the operator ceiling even if the owner removes their own limit", as
     counted_tokens: 60,
     remaining_tokens: 40
   });
-  expect(() =>
-    store.reserve("owner", "run-2", 0, 41, "main", "c1", "fixture", "model")
-  ).toThrow(QuotaExceededError);
-  expect(store.reserve("owner", "run-1", 0, 60, "main", "c1", "fixture", "model")).toBe(
-    first
+  expect(() => store.reserve("owner", "run-2", 0, 41, "main", "c1", "fixture", "model")).toThrow(
+    QuotaExceededError
   );
+  expect(store.reserve("owner", "run-1", 0, 60, "main", "c1", "fixture", "model")).toBe(first);
   expect(store.quotaStatus("other").remaining_tokens).toBe(100);
   store.update("owner", {
     ...preferenceUpdate,

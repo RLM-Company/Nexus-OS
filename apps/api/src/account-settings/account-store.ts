@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { upgradeAccountProfileColumns, upgradeAccountTaskDecomposition } from "@cosmora/db";
 import { ACCOUNT_MIGRATION_SQL } from "./migration.js";
+import { admitSpend, spendStatus, type SpendPolicy, type SpendMeter } from "./spend-policy.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
   EXECUTION_SCHEMA,
@@ -96,7 +97,8 @@ const CANONICAL_HOLD_EVIDENCE = `SELECT owner_id,run_id,attempt FROM (
 export class AccountStore {
   constructor(
     readonly sqlite: DatabaseSync,
-    private readonly operatorTokenCeiling: number | null = null
+    private readonly operatorTokenCeiling: number | null = null,
+    private readonly spendPolicy: SpendPolicy | null = null
   ) {
     boundedLimit(operatorTokenCeiling);
   }
@@ -119,7 +121,8 @@ export class AccountStore {
       counted_tokens: used,
       remaining_tokens: effective === null ? null : Math.max(0, effective - used),
       scope: "lifetime" as const,
-      monetary_ceiling_enforced: false
+      monetary_ceiling_enforced: this.spendPolicy !== null,
+      monetary_admission: spendStatus(this.sqlite, owner, this.spendPolicy)
     };
   }
   /** Deliberately separate from the main Drizzle migration journal: integrator may apply SQL in its own migration. */
@@ -379,7 +382,8 @@ export class AccountStore {
     kind: "main" | "to_en" | "from_en",
     chatId: string,
     provider: string,
-    model: string
+    model: string,
+    meter: SpendMeter = "model_tokens"
   ): string {
     if (!Number.isSafeInteger(maxTokens) || maxTokens < 1) throw new Error("Invalid reservation");
     if (!Number.isSafeInteger(attempt) || attempt < 0)
@@ -393,6 +397,26 @@ export class AccountStore {
         )
         .get(owner);
       if (fence) throw new Error("OWNER_DATA_FENCED");
+      // A paid attempt already admitted under a monetary policy cannot be dispatched again.
+      // This also fences old token-only holds created before policy activation.
+      if (
+        this.spendPolicy &&
+        (this.sqlite
+          .prepare(
+            "SELECT 1 FROM kosmora_spend_admissions WHERE run_id=? AND attempt=? AND stage=?"
+          )
+          .get(runId, attempt, kind) ||
+          (kind === "main"
+            ? this.sqlite
+                .prepare("SELECT 1 FROM kosmora_usage_holds WHERE run_id=? AND attempt=?")
+                .get(runId, attempt)
+            : this.sqlite
+                .prepare(
+                  "SELECT 1 FROM kosmora_relay_usage WHERE run_id=? AND attempt=? AND stage=?"
+                )
+                .get(runId, attempt, kind)))
+      )
+        throw new QuotaExceededError("Spend admission already exists; no redispatch");
       if (kind === "main") {
         const existing = this.sqlite
           .prepare(
@@ -442,18 +466,24 @@ export class AccountStore {
         (limit !== null && counted + maxTokens > limit)
       )
         throw new QuotaExceededError("Token budget would be exceeded");
-      if (kind === "main") {
-        const existing = this.sqlite
-          .prepare(
-            "SELECT id,owner_id,max_tokens FROM kosmora_usage_holds WHERE run_id=? AND attempt=?"
-          )
-          .get(runId, attempt) as { id: string; owner_id: string; max_tokens: number } | undefined;
-        if (existing) {
-          if (existing.owner_id !== owner || existing.max_tokens !== maxTokens)
-            throw new Error("RESERVATION_CONFLICT");
-          this.sqlite.exec("COMMIT");
-          return existing.id;
+      if (this.spendPolicy) {
+        try {
+          admitSpend(this.sqlite, this.spendPolicy, {
+            id,
+            owner,
+            runId,
+            attempt,
+            stage: kind,
+            provider,
+            model,
+            meter,
+            units: meter === "model_tokens" ? maxTokens : 1
+          });
+        } catch {
+          throw new QuotaExceededError("Monetary admission denied");
         }
+      }
+      if (kind === "main") {
         this.sqlite
           .prepare(
             `INSERT INTO kosmora_usage_holds(id,owner_id,run_id,attempt,max_tokens,status,created_at) VALUES(?,?,?,?,?,'reserved',?)`
@@ -704,6 +734,7 @@ export class AccountStore {
       github_change_drafts: query("SELECT * FROM github_change_drafts WHERE owner_id=?"),
       relay_usage: query("SELECT * FROM kosmora_relay_usage WHERE owner_id=?"),
       usage_holds: query("SELECT * FROM kosmora_usage_holds WHERE owner_id=?"),
+      spend_admissions: query("SELECT * FROM kosmora_spend_admissions WHERE owner_id=?"),
       note: "Authentication sessions, immutable security audits, and unrelated external provider data are not included."
     };
   }
