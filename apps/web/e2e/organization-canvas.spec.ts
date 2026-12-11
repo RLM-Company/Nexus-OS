@@ -88,4 +88,16 @@ test("edits a multi-department organization and preserves a stale draft", async 
   expect((await request.get(url, { headers: { "x-kosmora-e2e-chat-owner": "b" } })).status()).toBe(
     404
   );
+  await page.goto("/?surface=multi-agent&team=" + encodeURIComponent(id));
+  const map = page.getByRole("img", { name: "Звёздная карта должностей" });
+  await expect(map).toBeVisible();
+  // The embedded workspace's generic icon rule must not shrink the star canvas.
+  const widthRatio = () =>
+    map.evaluate(
+      (svg) => svg.getBoundingClientRect().width / svg.parentElement!.getBoundingClientRect().width
+    );
+  await expect.poll(widthRatio).toBeGreaterThan(0.98);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(widthRatio).toBeGreaterThan(0.98);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
