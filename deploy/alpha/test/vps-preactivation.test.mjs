@@ -89,10 +89,16 @@ test("preactivation refuses a changed copy, live sidecars, backup aliases and ta
   );
   const linked = join(f.root, "linked.sqlite");
   linkSync(file, linked);
-  await assert.rejects(
-    verifyVpsPreactivation({ database: linked, backupManifest: f.backupManifest }),
-    /INDEPENDENT_COPY/
-  );
+  try {
+    // The backup verifier rejects multiple links before the rehearsal checks
+    // whether the input and backup refer to the same inode.
+    await assert.rejects(
+      verifyVpsPreactivation({ database: linked, backupManifest: f.backupManifest }),
+      { message: "Backup must be a regular file" }
+    );
+  } finally {
+    rmSync(linked);
+  }
   writeFileSync(`${f.file}-wal`, "busy");
   await assert.rejects(
     verifyVpsPreactivation({ database: f.file, backupManifest: f.backupManifest }),
