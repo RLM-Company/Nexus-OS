@@ -669,21 +669,24 @@ export function verifyResearchClaim(input: ResearchClaimCheckInput): ResearchCla
   // negation copied into claim_text would match the very excerpt that contains it.
   if (/(?<!\p{L})(?:не|никогда|кроме|исключ|без)(?!\p{L})/iu.test(claim_text))
     return fail("Отрицание требует явной проверки источника.");
-  if (!evidence.excerpt.includes(claim_text.trim()))
-    return fail("Текст утверждения отсутствует в доверенной выдержке.");
+  const claim = claim_text.trim();
+  const claimStart = evidence.excerpt.indexOf(claim);
+  if (claimStart < 0) return fail("Текст утверждения отсутствует в доверенной выдержке.");
 
   // Compare the numeric literal WITH boundaries and its unit. Never multiply by
   // 1000/1024/12 or accept a substring match such as "50" inside "5000".
   const wanted = expected_value.trim();
   const unit = expected_unit.trim();
   let found = false;
-  for (const match of evidence.excerpt.matchAll(NUMBER_WITH_UNIT)) {
+  // Only the cited claim may supply its value and unit, not an adjacent sentence.
+  for (const match of claim.matchAll(NUMBER_WITH_UNIT)) {
     const value = match[1]!.replace(/[\s\u00a0\u202f]/g, "");
     const matchedUnit = (match[2] ?? "").replace(/[.,;:!?]+$/u, "");
     if (value !== wanted || matchedUnit !== unit) continue;
     // A number is only unambiguous when it is not part of a longer literal.
-    const before = evidence.excerpt.slice(0, match.index).match(/[\p{L}\p{N}]+$/u);
-    const after = evidence.excerpt.slice(match.index + match[0].length).match(/^[\p{L}\p{N}]+/u);
+    const offset = claimStart + match.index;
+    const before = evidence.excerpt.slice(0, offset).match(/[\p{L}\p{N}.,+−–—-]$/u);
+    const after = evidence.excerpt.slice(offset + match[0].length).match(/^[\p{L}\p{N}]/u);
     if (before || after) continue;
     found = true;
     break;
