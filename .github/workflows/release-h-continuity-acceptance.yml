@@ -42,10 +42,10 @@ jobs:
         run: pnpm --filter @cosmora/tool-runtime exec vitest run test/http-connector.test.ts test/connector-registry.test.ts
       - name: Backup and local incident checks
         if: always()
-        run: node --test deploy/alpha/test/sqlite-backup.test.mjs deploy/alpha/test/continuity-backup.test.mjs deploy/alpha/test/incident-check.test.mjs
+        run: node --test deploy/alpha/test/sqlite-backup.test.mjs deploy/alpha/test/continuity-backup.test.mjs deploy/alpha/test/incident-check.test.mjs deploy/alpha/test/recovery-quarantine.test.mjs
       - name: Formatting diagnostics
         if: always()
         run: |
-          pnpm exec prettier --write apps/api/src/integration-request-key.ts apps/api/src/mcp-routes.ts apps/api/src/account-settings/privacy/account-core-adapter.ts apps/api/src/account-settings/privacy/coordinator.ts deploy/alpha/sqlite-backup.mjs deploy/alpha/continuity-backup.mjs deploy/alpha/recovery-quarantine.mjs deploy/alpha/incident-check.mjs deploy/alpha/test/continuity-backup.test.mjs deploy/alpha/test/incident-check.test.mjs RELEASE_1_0/H09_H12_ACCEPTANCE.md
+          pnpm exec prettier --write apps/api/src/integration-request-key.ts apps/api/src/mcp-routes.ts apps/api/src/account-settings/privacy/account-core-adapter.ts apps/api/src/account-settings/privacy/coordinator.ts deploy/alpha/sqlite-backup.mjs deploy/alpha/continuity-backup.mjs deploy/alpha/recovery-quarantine.mjs deploy/alpha/incident-check.mjs deploy/alpha/test/continuity-backup.test.mjs deploy/alpha/test/incident-check.test.mjs deploy/alpha/test/recovery-quarantine.test.mjs RELEASE_1_0/H09_H12_ACCEPTANCE.md
           git diff
           git diff --exit-code
