@@ -898,7 +898,8 @@ it("isolates same-named tools and credentials across explicitly configured MCP s
     ])
   };
   const pool = configuredMcpDiscovery(env, (input, init) => {
-    const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const target =
+      typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const host = new URL(target).hostname;
     if (typeof init?.body !== "string") throw new Error("Expected JSON request body");
     const message = JSON.parse(init.body) as {
