@@ -189,11 +189,8 @@ export class StarsLocalRuntime {
     for (const entry of dropped)
       this.settleRevoked(entry, "cancelled", "STARS_LEASE_TRANSFERRED");
     for (const entry of this.active) {
-      if (
-        fromHolder &&
-        entry.holder === fromHolder &&
-        !this.receipts.has(entry.request.request_id!)
-      )
+      const alreadySettled = this.receipts.has(entry.request.request_id!);
+      if (fromHolder && entry.holder === fromHolder && !alreadySettled)
         this.settleRevoked(entry, "uncertain", "STARS_LEASE_TRANSFERRED");
     }
     if (![...this.active].some((entry) => entry.native)) this.holder = toHolder;

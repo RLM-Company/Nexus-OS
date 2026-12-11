@@ -1,0 +1,57 @@
+name: Release E Studio provider acceptance
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-e-studio-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.head_ref == 'feat/release-e05-studio-provider' || github.ref_name == 'feat/release-e05-studio-provider'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: E05 routes
+        run: |
+          pnpm --filter @cosmora/model-gateway exec vitest run
+          pnpm --filter @cosmora/api exec vitest run test/model-runtime.test.ts test/health.test.ts
+      - name: E06 Search and Research
+        if: always()
+        run: >-
+          pnpm --filter @cosmora/api exec vitest run test/web-search.test.ts
+          test/research-search-v2.test.ts test/research-workflow.test.ts test/warp-research.test.ts
+      - name: E07 and E08 Studio and image delivery
+        if: always()
+        run: >-
+          pnpm --filter @cosmora/api exec vitest run test/media-api.test.ts
+          test/chat-images.test.ts test/studio-candidate.test.ts test/media-durable-lifecycle.test.ts
+          test/image-studio-admission.test.ts test/image-studio-handoff.test.ts
+          test/presentation-image-pipeline.test.ts test/presentation-reference-search.test.ts
+          test/games-sites-edits.test.ts
+      - name: Formatting diagnostics
+        if: always()
+        shell: bash
+        run: |
+          files=(apps/api/src/model-runtime.ts apps/api/src/stars-local-runtime.ts apps/api/test/model-runtime.test.ts packages/model-gateway/src/model-registry.ts packages/model-gateway/src/router.ts packages/model-gateway/test/router.test.ts apps/api/src/web-search.ts apps/api/test/web-search.test.ts apps/api/src/server.ts apps/api/src/app.ts apps/api/test/health.test.ts apps/api/src/media/media-service.ts apps/api/src/media/chat-images.ts apps/api/src/media/chat-studio.ts apps/api/test/media-api.test.ts RELEASE_1_0/E05_E08_ACCEPTANCE.md)
+          pnpm exec prettier --write "${files[@]}"
+          git diff -- "${files[@]}"
+          git diff --exit-code -- "${files[@]}"

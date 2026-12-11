@@ -515,7 +515,8 @@ export class MediaService {
   }
 
   imageStudioCapability() {
-    const image = this.capabilities().image_generation;
+    const capabilities = this.capabilities();
+    const image = capabilities.image_generation;
     return {
       ready: image.ready,
       provider: image.provider,
@@ -526,6 +527,9 @@ export class MediaService {
       global_slots: 4,
       max_variants: 8,
       reference_limit: 2,
+      editing_ready: capabilities.image_editing.ready,
+      editing_reason: capabilities.image_editing.reason,
+      live_probe_performed: false,
       native_count: 1,
       queue_mode: "client_explicit" as const
     };

@@ -476,7 +476,11 @@ try {
     ownerBudget: sharedBudget,
     codeAgentService,
     mediaService,
-    webSearch: new WebSearch(process.env.WEB_SEARCH_ORIGIN),
+    webSearch: new WebSearch(
+      process.env.WEB_SEARCH_ORIGIN,
+      fetch,
+      process.env.WEB_SEARCH_ENGINE_FALLBACK === "true"
+    ),
     githubIntegration,
     githubDraftStore,
     config,
@@ -621,7 +625,11 @@ try {
     studio: (owner, run, prompt, signal) => runChatStudio(mediaService, owner, run, prompt, signal),
     imageGeneration: (owner, prompt, signal, references, run) =>
       generateChatImage(mediaService, owner, prompt, signal, references, run),
-    search: new WebSearch(process.env.WEB_SEARCH_ORIGIN),
+    search: new WebSearch(
+      process.env.WEB_SEARCH_ORIGIN,
+      fetch,
+      process.env.WEB_SEARCH_ENGINE_FALLBACK === "true"
+    ),
     store: generalChatStore,
     projectContext: { projects: projectStore, memory: managerWorkStore.memory },
     modelGateway: modelRuntime.gateway,
