@@ -340,3 +340,49 @@ describe("buildModelRuntime", () => {
     ).rejects.toThrow("External model provider configuration is incomplete");
   });
 });
+
+it("loads several models and providers with isolated credentials without making any network request", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const routes = [
+      { providerId: "vibecode", modelId: "second-model", protocol: "openai-compatible", baseUrl: "https://provider.example/v1", secretEnv: "MODEL_PROVIDER_KEY_SECOND", enabled: true },
+      { providerId: "reserve", modelId: "reserve-model", protocol: "openai-compatible", baseUrl: "https://reserve.example/v1", secretEnv: "MODEL_PROVIDER_KEY_RESERVE", enabled: true },
+      { providerId: "disabled", modelId: "unavailable-model", protocol: "openai-compatible", baseUrl: "https://disabled.example/v1", secretEnv: "MODEL_PROVIDER_KEY_DISABLED", enabled: false }
+    ];
+    const config = loadServerConfig({
+      NODE_ENV: "test",
+      MODEL_PROVIDER: "openai-compatible",
+      MODEL_PROVIDER_ID: "vibecode",
+      MODEL_BASE_URL: "https://provider.example/v1",
+      MODEL_API_KEY: "fixture-primary",
+      MODEL_NAME: "manager-model",
+      MODEL_FALLBACK_TO_MOCK: "false",
+      MODEL_ADDITIONAL_ROUTES: JSON.stringify(routes),
+      MODEL_FALLBACK_PROVIDERS: "reserve"
+    });
+    const resolve = vi.fn((name: string) => Promise.resolve("fixture-" + name));
+    const runtime = await buildModelRuntime(config, {
+      registryDocument: registry([
+        externalEntry(),
+        externalEntry({ model_id: "second-model", aliases: [] }),
+        externalEntry({ provider_id: "reserve", model_id: "reserve-model", aliases: [] })
+      ]),
+      secretResolver,
+      additionalSecretResolver: resolve
+    });
+    expect(runtime.gateway.configuredRoutes().filter((r) => r.provider_id !== "mock")).toEqual([
+      { provider_id: "vibecode", model_id: "manager-model", configured: true, live_verified: false },
+      { provider_id: "vibecode", model_id: "second-model", configured: true, live_verified: false },
+      { provider_id: "reserve", model_id: "reserve-model", configured: true, live_verified: false }
+    ]);
+    const req = runtime.manager.buildRequest({ projectId: "fixture", runId: "fixture", messages: [] });
+    expect(req.routing.fallback_allowed).toBe(true);
+    req.routing.preferred_model_alias = "second-model";
+    expect(() => runtime.gateway.assertRoute(req)).not.toThrow();
+    expect(resolve.mock.calls).toEqual([["MODEL_PROVIDER_KEY_SECOND"], ["MODEL_PROVIDER_KEY_RESERVE"]]);
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -60,6 +60,8 @@ const sleep = (delayMs: number, signal?: AbortSignal): Promise<void> =>
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
+const routeKey = (provider: string, model: string) => JSON.stringify([provider, model]);
+
 interface CircuitState {
   failures: number;
   openedAt: number | null;
@@ -74,6 +76,8 @@ export class ModelGateway {
   readonly #now: () => number;
   readonly #sleep: (delayMs: number, signal?: AbortSignal) => Promise<void>;
   readonly #circuits = new Map<string, CircuitState>();
+  readonly #inFlight = new Map<string, number>();
+  readonly #admissions = new Map<string, number[]>();
   readonly #completionPolicy = new TaskCompletionPolicy();
 
   constructor(
@@ -83,15 +87,17 @@ export class ModelGateway {
     reliability: Partial<ModelGatewayReliabilityOptions> = {},
     private readonly runtimeClock?: RuntimeClock
   ) {
-    if (new Set(adapters.map((adapter) => adapter.id)).size !== adapters.length) {
-      throw new Error("Model provider adapter IDs must be unique");
+    if (new Set(adapters.map((adapter) => routeKey(adapter.id, adapter.modelId))).size !== adapters.length) {
+      throw new Error("Model provider adapter IDs must be unique per model");
     }
-    this.#adapters = new Map(adapters.map((adapter) => [adapter.id, adapter]));
+    this.#adapters = new Map(
+      adapters.map((adapter) => [routeKey(adapter.id, adapter.modelId), adapter])
+    );
     this.#router = router;
     this.#fallbackOrder = fallbackOrder;
     this.#reliability = { ...DEFAULT_RELIABILITY, ...reliability };
     for (const [name, value] of Object.entries(this.#reliability)) {
-      if (name === "now" || name === "sleep") continue;
+      if (name === "now" || name === "sleep" || name === "noReplayAfterDispatch") continue;
       if (!Number.isInteger(value) || Number(value) < 0) {
         throw new Error(`Invalid Model Gateway reliability option: ${name}`);
       }
@@ -102,12 +108,47 @@ export class ModelGateway {
     ) {
       throw new Error("Model Gateway reliability attempts and threshold must be positive");
     }
+    for (const limit of [reliability.providerMaxConcurrent, reliability.providerRequestsPerMinute]) {
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1))
+        throw new Error("Invalid Model Gateway admission limit");
+    }
     this.#now = reliability.now ?? Date.now;
     this.#sleep = reliability.sleep ?? sleep;
   }
 
   hasProvider(providerId: string): boolean {
-    return this.#adapters.has(providerId);
+    return [...this.#adapters.values()].some((adapter) => adapter.id === providerId);
+  }
+
+  configuredRoutes() {
+    return [...this.#adapters.values()].map((adapter) => ({
+      provider_id: adapter.id,
+      model_id: adapter.modelId,
+      configured: true,
+      // Configuration does not establish a successful live connection.
+      live_verified: false
+    }));
+  }
+
+  #admit(providerId: string): (() => void) | null {
+    if (providerId === "mock") return () => undefined;
+    const active = this.#inFlight.get(providerId) ?? 0;
+    const limit = this.#reliability.providerMaxConcurrent;
+    if (limit !== undefined && active >= limit) return null;
+    const rate = this.#reliability.providerRequestsPerMinute;
+    if (rate !== undefined) {
+      const now = this.#now();
+      const admissions = (this.#admissions.get(providerId) ?? []).filter((at) => at > now - 60_000);
+      if (admissions.length >= rate) return null;
+      admissions.push(now);
+      this.#admissions.set(providerId, admissions);
+    }
+    this.#inFlight.set(providerId, active + 1);
+    return () => {
+      const remaining = (this.#inFlight.get(providerId) ?? 1) - 1;
+      if (remaining > 0) this.#inFlight.set(providerId, remaining);
+      else this.#inFlight.delete(providerId);
+    };
   }
 
   private prepare(request: ModelRequest): ModelRequest {
@@ -148,7 +189,7 @@ export class ModelGateway {
         continue;
       }
       const { adapter, modelRoute } = resolved;
-      const circuitKey = `${modelRoute.provider_id}:${modelRoute.model_id}`;
+      const circuitKey = routeKey(modelRoute.provider_id, modelRoute.model_id);
 
       for (
         let routeAttempt = 0;
@@ -173,6 +214,19 @@ export class ModelGateway {
             errorCode: lastError.code,
             retryable: lastError.retryable
           };
+          break;
+        }
+
+        const releaseAdmission = this.#admit(providerId);
+        if (!releaseAdmission) {
+          if (circuitAccess === "probe") this.#releaseCircuitProbe(circuitKey);
+          lastError = new GatewayRunError(
+            "ROUTE_UNAVAILABLE",
+            providerId,
+            "Provider admission limit reached before dispatch",
+            true
+          );
+          yield { type: "route.failed", route, errorCode: lastError.code, retryable: true };
           break;
         }
 
@@ -302,7 +356,12 @@ export class ModelGateway {
             retryable: normalized.retryable,
             ...(normalized.diagnostic ? { diagnostic: normalized.diagnostic } : {})
           };
-          if (emittedOutput || normalized.code === "INTERRUPTED") throw normalized;
+          if (
+            emittedOutput ||
+            normalized.code === "INTERRUPTED" ||
+            (this.#reliability.noReplayAfterDispatch && providerId !== "mock")
+          )
+            throw normalized;
           lastError = normalized;
 
           const canRetry =
@@ -319,6 +378,7 @@ export class ModelGateway {
             throw this.#normalizeError(sleepError, providerId, externalSignal);
           }
         } finally {
+          releaseAdmission();
           if (!circuitRecorded && circuitAccess === "probe") {
             this.#releaseCircuitProbe(circuitKey);
           }
@@ -359,7 +419,9 @@ export class ModelGateway {
 
     let modelRoute: ModelRoute;
     try {
-      modelRoute = this.#router.resolve(routeRequest);
+      modelRoute = this.#router.resolve(routeRequest, (entry) =>
+        this.#adapters.has(routeKey(entry.provider_id, entry.model_id))
+      );
     } catch (error) {
       if (error instanceof ModelRouteError) {
         return new GatewayRunError("ROUTE_UNAVAILABLE", providerId, error.message, false, {
@@ -369,7 +431,7 @@ export class ModelGateway {
       throw error;
     }
 
-    const adapter = this.#adapters.get(modelRoute.provider_id);
+    const adapter = this.#adapters.get(routeKey(modelRoute.provider_id, modelRoute.model_id));
     if (!adapter || adapter.modelId !== modelRoute.model_id) {
       return new GatewayRunError(
         "ROUTE_UNAVAILABLE",
@@ -416,7 +478,16 @@ export class ModelGateway {
           }, timeoutMs);
 
     try {
-      for await (const event of adapter.stream(request, controller.signal)) yield event;
+      for await (const event of adapter.stream(request, controller.signal)) {
+        if (controller.signal.aborted) {
+          if (timedOut)
+            throw new GatewayRunError("PROVIDER_TIMEOUT", adapter.id, "Model provider timed out", true);
+          throw new GatewayRunError("INTERRUPTED", adapter.id, "Model run was interrupted", false);
+        }
+        yield event;
+      }
+      if (externalSignal?.aborted)
+        throw new GatewayRunError("INTERRUPTED", adapter.id, "Model run was interrupted", false);
       if (timedOut) {
         throw new GatewayRunError("PROVIDER_TIMEOUT", adapter.id, "Model provider timed out", true);
       }
