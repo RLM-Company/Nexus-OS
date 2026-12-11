@@ -189,7 +189,10 @@ test("reasoning-only stream reports bounded diagnostics without leaking provider
     "data: [DONE]\n\n";
   const api = fixture({ balance: 100, generation: () => stream(body) });
   await assert.rejects(checkProviderConnection(liveEnv, api.fetch), (error) => {
-    assert.match(error.message, /frames=3, text=false, reasoning=true, terminal=true, finish=length/);
+    assert.match(
+      error.message,
+      /frames=3, text=false, reasoning=true, terminal=true, finish=length/
+    );
     assert.ok(!error.message.includes("private reasoning"));
     return true;
   });
@@ -197,8 +200,7 @@ test("reasoning-only stream reports bounded diagnostics without leaking provider
 });
 
 test("unknown finish reasons are never copied to diagnostics", async () => {
-  const body =
-    'data: {"choices":[{"delta":{},"finish_reason":"private provider data"}]}\n\n';
+  const body = 'data: {"choices":[{"delta":{},"finish_reason":"private provider data"}]}\n\n';
   const api = fixture({ balance: 100, generation: () => stream(body) });
   await assert.rejects(checkProviderConnection(liveEnv, api.fetch), (error) => {
     assert.match(error.message, /finish=other/);

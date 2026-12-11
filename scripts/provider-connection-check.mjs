@@ -86,9 +86,13 @@ function verifyStream(body, protocol) {
           reasoning = true;
         if (choice.finish_reason != null) {
           completed = true;
-          finishReason = ["stop", "length", "content_filter", "tool_calls", "function_call"].includes(
-            choice.finish_reason
-          )
+          finishReason = [
+            "stop",
+            "length",
+            "content_filter",
+            "tool_calls",
+            "function_call"
+          ].includes(choice.finish_reason)
             ? choice.finish_reason
             : "other";
         }
