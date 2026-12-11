@@ -5,7 +5,12 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
-import { IdentityStore, ProjectStore, openDatabase, runMigrations } from "../packages/db/dist/index.js";
+import {
+  IdentityStore,
+  ProjectStore,
+  openDatabase,
+  runMigrations
+} from "../packages/db/dist/index.js";
 import { checkProviderConnection } from "./provider-connection-check.mjs";
 import { runLiveAcceptance } from "./live-ai-work-acceptance.mjs";
 import { runChatCancellation } from "./i02-chat-cancellation.mjs";
@@ -19,6 +24,7 @@ async function main() {
   const env = process.env;
   const mode = env.ACCEPTANCE_MODE;
   const sha = env.GITHUB_SHA;
+  const starsLive = mode === "stars-live";
   check(env.GITHUB_ACTIONS === "true", "RUNNER_REQUIRED");
   check(env.GITHUB_RUN_ATTEMPT === "1", "NO_PAID_RERUN");
   check(env.GITHUB_REF === "refs/heads/integration/kosmora-1.0-acceptance", "BRANCH_REQUIRED");
@@ -28,7 +34,9 @@ async function main() {
     "SHA_MISMATCH"
   );
   check(
-    ["preflight", "chat-work", "work-only", "cancellation", "stars-preflight"].includes(mode),
+    ["preflight", "chat-work", "work-only", "cancellation", "stars-preflight", "stars-live"].includes(
+      mode
+    ),
     "SCENARIO_REQUIRED"
   );
   check(/^\d+$/.test(env.GITHUB_RUN_ID ?? ""), "RUN_ID_REQUIRED");
@@ -52,7 +60,7 @@ async function main() {
     provider: env.MODEL_PROVIDER_ID,
     model: env.MODEL_NAME,
     max_model_requests:
-      mode === "chat-work" ? 5 : mode === "work-only" ? 3 : mode === "cancellation" ? 1 : 0,
+      mode === "chat-work" ? 5 : mode === "work-only" ? 3 : mode === "cancellation" ? 1 : starsLive ? 6 : 0,
     max_output_tokens_per_request: 1200,
     environment: "disposable GitHub Actions runner",
     authentication: "synthetic local identity/session; not external login",
@@ -138,7 +146,7 @@ async function main() {
         assurance: "single_factor",
         ttlMs: 1200000
       }).token;
-      if (mode === "stars-preflight") {
+      if (mode === "stars-preflight" || starsLive) {
         // A draft project cannot own a WorkDAG. Seed an active synthetic project
         // without admitting a chat run or changing the production API contract.
         starsProject = randomUUID();
@@ -231,14 +239,15 @@ async function main() {
       metadata.ok = true;
       return;
     }
-    if (mode === "stars-preflight") {
+    if (mode === "stars-preflight" || starsLive) {
       await runStarsPreflight({
         origin,
         token,
         collaboratorToken,
         collaborator,
         evidence,
-        project: starsProject
+        project: starsProject,
+        liveApproval: starsLive ? "RUN_SIX_BOUNDED_STARS_REQUESTS" : undefined
       });
       metadata.ok = true;
       return;
