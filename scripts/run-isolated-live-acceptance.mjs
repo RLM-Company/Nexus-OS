@@ -15,6 +15,7 @@ import { checkProviderConnection } from "./provider-connection-check.mjs";
 import { runLiveAcceptance } from "./live-ai-work-acceptance.mjs";
 import { runChatCancellation } from "./i02-chat-cancellation.mjs";
 import { runStarsPreflight } from "./i03-stars-preflight.mjs";
+import { releaseBatchReadiness } from "./release-batch-readiness.mjs";
 
 const check = (condition, code) => {
   if (!condition) throw new Error(code);
@@ -24,7 +25,8 @@ async function main() {
   const env = process.env;
   const mode = env.ACCEPTANCE_MODE;
   const sha = env.GITHUB_SHA;
-  const starsLive = mode === "stars-live";
+  const releaseBatch = mode === "release-batch";
+  const starsLive = mode === "stars-live" || releaseBatch;
   check(env.GITHUB_ACTIONS === "true", "RUNNER_REQUIRED");
   check(env.GITHUB_RUN_ATTEMPT === "1", "NO_PAID_RERUN");
   check(env.GITHUB_REF === "refs/heads/integration/kosmora-1.0-acceptance", "BRANCH_REQUIRED");
@@ -40,7 +42,8 @@ async function main() {
       "work-only",
       "cancellation",
       "stars-preflight",
-      "stars-live"
+      "stars-live",
+      "release-batch"
     ].includes(mode),
     "SCENARIO_REQUIRED"
   );
@@ -248,6 +251,12 @@ async function main() {
     const privacy = await inspect("/api/v1/personal-settings/privacy");
     check(privacy.ready && privacy.lifecycle === "active", "OWNER_NOT_READY");
     metadata.preflight_ok = true;
+    if (releaseBatch) {
+      const readiness = await releaseBatchReadiness(inspect);
+      writeFileSync(join(evidence, "release-readiness.json"), JSON.stringify(readiness, null, 2), {
+        mode: 0o600
+      });
+    }
     if (mode === "preflight") {
       metadata.ok = true;
       return;
@@ -263,6 +272,7 @@ async function main() {
         liveApproval: starsLive ? "RUN_SIX_BOUNDED_STARS_REQUESTS" : undefined
       });
       metadata.ok = true;
+      if (releaseBatch) metadata.scope = "STARS live and local release contracts only";
       return;
     }
     const runEnv = {

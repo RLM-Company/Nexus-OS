@@ -44,6 +44,12 @@ Each live receipt needs scenario ID, exact source/build SHA, operator approval r
 
 Existing scripts: `scripts/manager-live-preflight.mjs`, `scripts/live-ai-work-acceptance.mjs`, `scripts/live-coscode-acceptance.mjs`, `scripts/media-live-acceptance.mjs`, `scripts/presentation-v2-live-acceptance.mjs`, `scripts/run-computer-control-live.mjs`, and `scripts/vps-live-acceptance.mjs`. Inspect their explicit scope and admission controls before operator use; do not invoke paid or device-mutating paths automatically.
 
+## Consolidated operator batch
+
+The `release-batch` selection in Model provider connection check runs the remaining locally executable acceptance contracts for I03–I09, then the bounded six-request STARS scenario. The separate API tests use fixtures without provider credentials. Only the isolated live step receives the existing model key. It checks read-only media/search readiness and empty usage before executing STARS. I02 is not repeated automatically; historical receipts are retained with their own exact source SHA. The batch stops at the first failing step and never automatically retries an uncertain paid request.
+
+The batch is not a public release or a substitute for the live matrix. In particular it does not authorize an external repository write, Windows device access, media generation, external search, OAuth, payment, account recovery or backup. The readiness inventory reports these gaps even when the batch succeeds. The existing per-scenario choices remain available for explicit targeted recovery.
+
 ## Exit criteria
 
 I01 green, required live scenarios verified or explicitly removed from public scope, zero unresolved P0/P1 for that scope, independent review, and operator authorization before staging promotion. Until then this is an internal candidate only. No main merge, production rollout or release date guarantee.
