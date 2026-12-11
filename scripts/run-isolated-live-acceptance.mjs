@@ -222,7 +222,11 @@ async function main() {
             COSMORA_CHAT_CANCEL_ACCEPTANCE: "RUN_ONE_BOUNDED_CHAT_CANCELLATION"
           });
     metadata.ok = result.ok === true;
-    check(metadata.ok, "SCENARIO_FAILED");
+    metadata.scenario_error =
+      typeof result.error === "string" && /^[A-Z0-9_]{1,120}$/.test(result.error)
+        ? result.error
+        : null;
+    check(metadata.ok, metadata.scenario_error ?? "SCENARIO_FAILED");
   } finally {
     if (api && api.exitCode === null) {
       api.kill("SIGTERM");

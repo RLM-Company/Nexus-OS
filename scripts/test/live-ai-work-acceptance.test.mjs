@@ -174,3 +174,73 @@ for (const [name, runtime, error] of [
       }
     }
   );
+
+test("completed chat replay requires HTTP 200 and preserves the exact run identity", async () => {
+  const f = fixture();
+  const posts = [];
+  const chatId = "fixture-chat";
+  const runId = "fixture-run";
+  let initial;
+  const accepted = {
+    chat: { id: chatId },
+    run_id: runId,
+    stream_url: "/api/v1/chat-runs/" + runId + "/events"
+  };
+  try {
+    const result = await runLiveAcceptance(f.env, async (url, init) => {
+      const route = url.pathname;
+      if (route === "/api/v1/model-runtime")
+        return Response.json({
+          mode: "openai-compatible",
+          provider: "fixture",
+          credential_configured: true,
+          fallback_to_mock: false,
+          max_attempts_per_route: 1,
+          max_output_tokens: 1200
+        });
+      if (route === "/api/v1/operations/status") return Response.json({ process_stop: null });
+      if (route === "/api/v1/personal-settings/privacy")
+        return Response.json({ ready: true, lifecycle: "active" });
+      if (route === "/api/v1/chats" && init.method === "POST") {
+        const body = JSON.parse(init.body);
+        posts.push(body);
+        if (!initial) {
+          initial = body;
+          return Response.json(accepted, { status: 201 });
+        }
+        assert.deepEqual(body, initial);
+        return Response.json(accepted, { status: 200 });
+      }
+      if (route === accepted.stream_url) {
+        const data = { run_id: runId, provider: "fixture", model_resolved: "real" };
+        const frame = JSON.stringify({ type: "run.completed", data });
+        return new Response("event: run.completed\ndata: " + frame + "\n\n", {
+          headers: { "content-type": "text/event-stream" }
+        });
+      }
+      if (route === "/api/v1/chats/" + chatId) {
+        const content = initial.attachments[0].content;
+        const marker = content.match(/marker=(KOSMORA_[a-f0-9]+)/)[1];
+        return Response.json({
+          messages: [
+            { role: "user", attachments: initial.attachments },
+            {
+              role: "assistant",
+              run_id: runId,
+              status: "completed",
+              content: JSON.stringify({ marker, sum: 42, deadline: "2030-02-17" })
+            }
+          ]
+        });
+      }
+      if (route === "/api/v1/chats/" + chatId + "/messages")
+        return Response.json({}, { status: 503 });
+      throw Error("Unexpected route");
+    });
+    assert.equal(result.error, "HTTP_503");
+    assert.equal(posts.length, 2);
+    assert.ok(result.phases.some((p) => p.name === "chat_attachment_and_exact_replay"));
+  } finally {
+    f.cleanup();
+  }
+});

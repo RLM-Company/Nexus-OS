@@ -297,7 +297,7 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
       };
       report.recovered_existing_first_request = true;
       save();
-    } else first = await post("/api/v1/chats", chatBody, [201, 202]);
+    } else first = await post("/api/v1/chats", chatBody, [201]);
     report.chat_id = first.chat.id;
     report.chat_runs.push(first.run_id);
     save();
@@ -313,8 +313,9 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
       detail.messages.find((m) => m.role === "user")?.attachments?.[0]?.content === content,
       "ATTACHMENT_NOT_SAVED"
     );
+    phase("chat_attachment_verified", timing);
     if (!adopted) {
-      const replay = await post("/api/v1/chats", chatBody, [201, 202]);
+      const replay = await post("/api/v1/chats", chatBody, [200]);
       check(
         replay.run_id === first.run_id && replay.chat.id === first.chat.id,
         "CHAT_REPLAY_DUPLICATED"
