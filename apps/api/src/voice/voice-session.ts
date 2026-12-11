@@ -161,7 +161,9 @@ export class VoiceSessions {
     if (session.turns.size >= 32) throw new VoiceError("VOICE_TURN_LIMIT", 409);
     for (const turn of session.turns.values()) {
       const job = this.media.get(turn.jobId, session.owner);
-      if (job?.status === "queued" || job?.status === "running")
+      // A missing receipt is not evidence that an earlier dispatch has settled.
+      if (!job) throw new VoiceError("VOICE_JOB_UNAVAILABLE", 409);
+      if (job.status === "queued" || job.status === "running")
         throw new VoiceError("VOICE_TURN_BUSY", 409);
     }
     const client_request_id = "voice:" + id + ":" + requestId;
