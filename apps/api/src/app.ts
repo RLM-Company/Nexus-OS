@@ -29,10 +29,7 @@ import type { PayGateway } from "./pay-gateway.js";
 import { registerPayRoutes } from "./pay-routes.js";
 import type { PayFulfillment } from "./pay-fulfillment.js";
 import { registerFinanceControlRoutes } from "./finance-control-routes.js";
-import {
-  registerSecurityAndLegalRoutes,
-  type LegalDocument
-} from "./security-legal-routes.js";
+import { registerSecurityAndLegalRoutes, type LegalDocument } from "./security-legal-routes.js";
 import { RuntimeClock } from "@cosmora/model-gateway";
 import { ContextTooLargeError } from "@cosmora/core";
 import { TypeBoxValidatorCompiler, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
