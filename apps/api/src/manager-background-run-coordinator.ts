@@ -19,9 +19,11 @@ import type {
 import { EmergencyStopActivatedError } from "./operations.js";
 import type { RuntimeMetrics } from "./operations.js";
 import { QuotaExceededError, type AccountStore } from "./account-settings/account-store.js";
+import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
 
 export interface ManagerBackgroundRunCoordinatorOptions {
   store: ManagerRuntimeProjectStore;
+  serviceTools?: ServiceToolAccess;
   modelGateway: ModelGateway;
   manager: ManagerService;
   runtimeMetrics: RuntimeMetrics;
@@ -45,6 +47,7 @@ const positiveInteger = (value: number | undefined, fallback: number): number =>
 
 export class ManagerBackgroundRunCoordinator {
   readonly #store: ManagerRuntimeProjectStore;
+  readonly #serviceTools: ServiceToolAccess | undefined;
   readonly #modelGateway: ModelGateway;
   readonly #manager: ManagerService;
   readonly #runtimeMetrics: RuntimeMetrics;
@@ -61,6 +64,7 @@ export class ManagerBackgroundRunCoordinator {
 
   constructor(options: ManagerBackgroundRunCoordinatorOptions) {
     this.#store = options.store;
+    this.#serviceTools = options.serviceTools;
     this.#modelGateway = options.modelGateway;
     this.#manager = options.manager;
     this.#runtimeMetrics = options.runtimeMetrics;
@@ -208,7 +212,13 @@ export class ManagerBackgroundRunCoordinator {
       );
       let completed: Extract<ModelGatewayStreamEvent, { type: "response.completed" }> | undefined;
 
-      for await (const event of this.#modelGateway.stream(modelRequest, controller.signal)) {
+      const tools = this.#serviceTools?.forChat(queued.owner_id, queued.project_id) ?? [];
+      for await (const event of streamWithServices(
+        this.#modelGateway,
+        modelRequest,
+        tools,
+        controller.signal
+      )) {
         if (controller.signal.reason instanceof EmergencyStopActivatedError) {
           throw controller.signal.reason;
         }
@@ -277,7 +287,28 @@ export class ManagerBackgroundRunCoordinator {
         } else if (event.type === "text.delta") {
           this.#store.appendAssistantDelta(assistant.id, event.delta);
         } else if (event.type === "response.completed") {
-          completed = event;
+          if (event.finishReason === "tool_calls") {
+            if (
+              !this.#store.commitModelTurn(queued.run_id, queued.owner_id, event.model, event.usage, {
+                attempt: event.route.attempt,
+                calculatedCost: event.calculatedCost
+              })
+            )
+              throw new GatewayRunError(
+                "INTERRUPTED",
+                "integrations",
+                "Run is no longer active",
+                false
+              );
+            const hold = accountHolds.get(event.route.attempt);
+            if (hold)
+              this.#accountStore?.completeReservation(
+                hold,
+                "main",
+                event.usage.inputTokens,
+                event.usage.outputTokens
+              );
+          } else completed = event;
         }
       }
 

@@ -69,7 +69,9 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
   const prefixes = options.allowedPrefixes ?? [base.pathname.replace(/\/$/, "") + "/"];
   if (
     !prefixes.length ||
-    prefixes.some((prefix) => !prefix.startsWith("/") || !prefix.endsWith("/") || prefix.includes(".."))
+    prefixes.some(
+      (prefix) => !prefix.startsWith("/") || !prefix.endsWith("/") || prefix.includes("..")
+    )
   )
     throw new Error("INVALID_CONNECTOR_PREFIX");
   const methods = new Set(options.allowedMethods ?? ["GET"]);

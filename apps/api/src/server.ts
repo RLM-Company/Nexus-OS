@@ -612,6 +612,7 @@ try {
       app?.log.info({ semantic_memory_ready: ready }, "Local memory encoder readiness");
     });
   managerBackgroundCoordinator = new ManagerBackgroundRunCoordinator({
+    ...(integrationServiceTools ? { serviceTools: integrationServiceTools } : {}),
     accountStore,
     store: projectStore,
     modelGateway: modelRuntime.gateway,

@@ -405,7 +405,6 @@ export function configuredMcpDiscovery(
   };
 }
 
-
 /** Multiple operator-approved servers, within the existing single project/owner
  * policy boundary. No endpoint, credentials or tool names come from a caller. */
 function configuredMcpPool(
@@ -437,7 +436,10 @@ function configuredMcpPool(
     const servers = new Map<string, McpDiscovery>();
     const endpoints = new Set<string>();
     const secrets = new Set<string>();
-    const tools = new Map<string, { tool: McpApprovedTool; remote: string; server: McpDiscovery }>();
+    const tools = new Map<
+      string,
+      { tool: McpApprovedTool; remote: string; server: McpDiscovery }
+    >();
     for (const item of raw as unknown[]) {
       const value = record(item);
       const { id, url, bearer_env, tools: allowlist } = value;
