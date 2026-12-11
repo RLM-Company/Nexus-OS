@@ -43,5 +43,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Check connection (discovery by default; no retries)
         run: node scripts/provider-connection-check.mjs
