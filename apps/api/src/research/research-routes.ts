@@ -535,7 +535,7 @@ export function registerResearchRoutes(options: {
       };
     }
   );
-  app.get<{ Params: Params & { format: "md" | "html" } }>(
+  app.get<{ Params: Params & { format: "md" | "html" }; Querystring: { version?: string } }>(
     "/api/v1/research/:id/export/:format",
     {
       schema: {
@@ -545,7 +545,8 @@ export function registerResearchRoutes(options: {
             format: Type.Union([Type.Literal("md"), Type.Literal("html")])
           },
           { additionalProperties: false }
-        )
+        ),
+        querystring: Type.Object({ version: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })) }, { additionalProperties: false })
       }
     },
     (request, reply) => {
@@ -555,6 +556,7 @@ export function registerResearchRoutes(options: {
       const body = isHtml ? researchHtml(run) : researchMarkdown(run);
       const revision = `"${createHash("sha256").update(body).digest("hex")}"`;
       if (
+        (request.query.version !== undefined && request.query.version !== run.updated_at) ||
         (request.headers["x-research-updated-at"] !== undefined &&
           request.headers["x-research-updated-at"] !== run.updated_at) ||
         (request.headers["if-match"] !== undefined && request.headers["if-match"] !== revision)

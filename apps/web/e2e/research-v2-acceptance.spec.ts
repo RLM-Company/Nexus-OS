@@ -56,6 +56,12 @@ test("Deep Research v2 preserves plan, structured evidence and explicit continua
   await page.goto("/research-workspace?run_id=" + before.id);
   const report = page.getByRole("region", { name: "Структурированный отчёт" });
   await expect(report).toBeVisible();
+  const markdown = page.getByRole("link", { name: "Markdown ↓", exact: true });
+  await expect(markdown).toHaveAttribute("href", root + "/" + before.id + "/export/md?version=" + encodeURIComponent(before.updated_at));
+  const saved = await request.get((await markdown.getAttribute("href"))!);
+  expect(saved).toBeOK();
+  expect(await saved.text()).toBe(originalMarkdown);
+  expect((await request.get(root + "/" + before.id + "/export/md?version=stale")).status()).toBe(412);
   await expect(
     report.getByRole("link", { name: "Реестр свидетельств", exact: true })
   ).toHaveAttribute("href", "#report-" + before.id + "-evidence");

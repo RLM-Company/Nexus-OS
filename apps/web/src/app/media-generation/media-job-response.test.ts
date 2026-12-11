@@ -14,11 +14,20 @@ describe("owner-scoped media history response validation", () => {
     expect(parseMediaJobListResponse({ items: [] })).toEqual([]);
     const items = [
       job,
-      { ...job, kind: "video" },
-      { ...job, kind: "sfx" },
-      { ...job, kind: "music" }
+      { ...job, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", kind: "video" },
+      { ...job, id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", kind: "sfx" },
+      { ...job, id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", kind: "music" }
     ];
     expect(parseMediaJobListResponse({ items })).toEqual(items);
+  });
+
+  it("accepts a completed image with valid metadata", () => {
+    const done = {
+      ...job,
+      status: "done",
+      asset: { mime: "image/png", extension: "png", bytes: 2000, width: 32, height: 32, sha256: "a".repeat(64) }
+    };
+    expect(parseMediaJobListResponse({ items: [done] })).toEqual([done]);
   });
 
   it("rejects malformed HTTP 200 results rather than treating paid work as absent", () => {
@@ -31,7 +40,12 @@ describe("owner-scoped media history response validation", () => {
       { items: [{ ...job, id: "foreign-invalid-id" }] },
       { items: [job, { ...job, kind: "unsupported-kind" }] },
       { items: [{ ...job, status: "hidden" }] },
-      { items: [{ ...job, client_request_id: 12 }] }
+      { items: [{ ...job, client_request_id: 12 }] },
+      { items: [job, job] },
+      { items: [{ ...job, asset: "broken" }] },
+      { items: [{ ...job, asset: { mime: "image/png", extension: "png", bytes: -1 } }] },
+      { items: [{ ...job, asset: { mime: "image/png", extension: "../png", bytes: 42 } }] },
+      { items: [{ ...job, asset: { mime: "image/png", extension: "png", bytes: 42, sha256: "wrong" } }] }
     ]) {
       expect(() => parseMediaJobListResponse(response)).toThrow();
     }
