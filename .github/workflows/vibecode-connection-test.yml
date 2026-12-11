@@ -24,6 +24,7 @@ on:
           - "chat-work"
           - "work-only"
           - "cancellation"
+          - "stars-preflight"
         default: "none"
   push:
     branches:
@@ -70,7 +71,7 @@ jobs:
         run: node scripts/provider-connection-check.mjs
 
   isolated-acceptance:
-    if: github.event_name == 'workflow_dispatch' && (inputs.acceptance_trial == 'preflight' || inputs.acceptance_trial == 'chat-work' || inputs.acceptance_trial == 'work-only' || inputs.acceptance_trial == 'cancellation')
+    if: github.event_name == 'workflow_dispatch' && (inputs.acceptance_trial == 'preflight' || inputs.acceptance_trial == 'chat-work' || inputs.acceptance_trial == 'work-only' || inputs.acceptance_trial == 'cancellation' || inputs.acceptance_trial == 'stars-preflight')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

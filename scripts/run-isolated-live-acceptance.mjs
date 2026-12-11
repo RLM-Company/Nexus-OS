@@ -8,6 +8,7 @@ import { IdentityStore, openDatabase, runMigrations } from "../packages/db/dist/
 import { checkProviderConnection } from "./provider-connection-check.mjs";
 import { runLiveAcceptance } from "./live-ai-work-acceptance.mjs";
 import { runChatCancellation } from "./i02-chat-cancellation.mjs";
+import { runStarsPreflight } from "./i03-stars-preflight.mjs";
 
 const check = (condition, code) => {
   if (!condition) throw new Error(code);
@@ -26,7 +27,7 @@ async function main() {
     "SHA_MISMATCH"
   );
   check(
-    ["preflight", "chat-work", "work-only", "cancellation"].includes(mode),
+    ["preflight", "chat-work", "work-only", "cancellation", "stars-preflight"].includes(mode),
     "SCENARIO_REQUIRED"
   );
   check(/^\d+$/.test(env.GITHUB_RUN_ID ?? ""), "RUN_ID_REQUIRED");
@@ -122,6 +123,8 @@ async function main() {
     const databaseUrl = "file:" + join(temp, "cosmora.db");
     const db = openDatabase(databaseUrl);
     let token;
+    let collaboratorToken;
+    const collaborator = "isolated-acceptance-collaborator";
     try {
       await runMigrations(db);
       const identity = new IdentityStore(db.sqlite);
@@ -133,6 +136,15 @@ async function main() {
         assurance: "single_factor",
         ttlMs: 1200000
       }).token;
+      if (mode === "stars-preflight") {
+        identity.registerActor(collaborator, collaborator, "owner");
+        collaboratorToken = identity.issueSession({
+          ownerId: collaborator,
+          actorId: collaborator,
+          assurance: "single_factor",
+          ttlMs: 1200000
+        }).token;
+      }
     } finally {
       db.close();
     }
@@ -205,6 +217,11 @@ async function main() {
     check(privacy.ready && privacy.lifecycle === "active", "OWNER_NOT_READY");
     metadata.preflight_ok = true;
     if (mode === "preflight") {
+      metadata.ok = true;
+      return;
+    }
+    if (mode === "stars-preflight") {
+      await runStarsPreflight({ origin, token, collaboratorToken, collaborator, evidence });
       metadata.ok = true;
       return;
     }

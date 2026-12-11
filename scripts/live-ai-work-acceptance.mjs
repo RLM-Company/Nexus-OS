@@ -414,7 +414,7 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
       worker_role: "analyst",
       require_critic: true,
       max_model_requests: 3,
-      max_input_tokens: 32000,
+      max_input_tokens: 48000,
       max_output_tokens: 3 * runtime.max_output_tokens
     };
     report.work_budget = {
