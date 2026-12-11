@@ -76,14 +76,14 @@ export function parseProviderPool(
       if (seen.has(key)) throw Error();
       seen.add(key);
       // A secret may be reused across models of one provider at the exact same API base.
-      const binding = JSON.stringify([route.providerId, url.href.replace(/\\/+$/u, ""), route.protocol]);
+      const binding = JSON.stringify([route.providerId, url.href.replace(/\/+$/u, ""), route.protocol]);
       if (secrets.has(route.secretEnv) && secrets.get(route.secretEnv) !== binding) throw Error();
       secrets.set(route.secretEnv, binding);
       return {
         providerId: route.providerId,
         modelId: route.modelId,
         protocol: route.protocol,
-        baseUrl: url.href.replace(/\\/+$/u, ""),
+        baseUrl: url.href.replace(/\/+$/u, ""),
         secretEnv: route.secretEnv,
         enabled: route.enabled === true
       };

@@ -133,7 +133,7 @@ export const buildModelRuntime = async (
     const apiKey = options.additionalSecretResolver
       ? await options.additionalSecretResolver(route.secretEnv)
       : process.env[route.secretEnv];
-    if (!apiKey || !/^[^\\s\\u0000-\\u001f\\u007f]+$/u.test(apiKey))
+    if (!apiKey || !/^[^\s\u0000-\u001f\u007f]+$/u.test(apiKey))
       throw Error("Additional model provider credential unavailable");
     const binding = {
       id: route.providerId,
@@ -154,7 +154,7 @@ export const buildModelRuntime = async (
     ...fallbackProviders,
     ...(allowMockFallback && preferredProvider !== "mock" ? ["mock"] : [])
   ];
-  const fallbackAllowed = fallbackOrder.length > 0;
+  const fallbackAllowed = fallbackOrder.length > 0 || (preferredProvider === "mock" && allowMockFallback);
 
   return {
     clock,

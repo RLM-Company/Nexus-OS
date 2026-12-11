@@ -87,7 +87,9 @@ export class ModelGateway {
     reliability: Partial<ModelGatewayReliabilityOptions> = {},
     private readonly runtimeClock?: RuntimeClock
   ) {
-    if (new Set(adapters.map((adapter) => routeKey(adapter.id, adapter.modelId))).size !== adapters.length) {
+    if (
+      new Set(adapters.map((adapter) => routeKey(adapter.id, adapter.modelId))).size !== adapters.length
+    ) {
       throw new Error("Model provider adapter IDs must be unique per model");
     }
     this.#adapters = new Map(
