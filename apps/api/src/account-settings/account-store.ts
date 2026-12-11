@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { upgradeAccountProfileColumns, upgradeAccountTaskDecomposition } from "@cosmora/db";
 import { ACCOUNT_MIGRATION_SQL } from "./migration.js";
 import { admitSpend, spendStatus, type SpendPolicy, type SpendMeter } from "./spend-policy.js";
+import { admitEntitlement, entitlementStatus, type EntitlementPolicy } from "./entitlements.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
   EXECUTION_SCHEMA,
@@ -98,7 +99,8 @@ export class AccountStore {
   constructor(
     readonly sqlite: DatabaseSync,
     private readonly operatorTokenCeiling: number | null = null,
-    private readonly spendPolicy: SpendPolicy | null = null
+    private readonly spendPolicy: SpendPolicy | null = null,
+    private readonly entitlementPolicy: EntitlementPolicy | null = null
   ) {
     boundedLimit(operatorTokenCeiling);
   }
@@ -122,7 +124,8 @@ export class AccountStore {
       remaining_tokens: effective === null ? null : Math.max(0, effective - used),
       scope: "lifetime" as const,
       monetary_ceiling_enforced: this.spendPolicy !== null,
-      monetary_admission: spendStatus(this.sqlite, owner, this.spendPolicy)
+      monetary_admission: spendStatus(this.sqlite, owner, this.spendPolicy),
+      entitlement: entitlementStatus(this.sqlite, owner, this.entitlementPolicy)
     };
   }
   /** Deliberately separate from the main Drizzle migration journal: integrator may apply SQL in its own migration. */
@@ -397,15 +400,20 @@ export class AccountStore {
         )
         .get(owner);
       if (fence) throw new Error("OWNER_DATA_FENCED");
-      // A paid attempt already admitted under a monetary policy cannot be dispatched again.
-      // This also fences old token-only holds created before policy activation.
+      // Policy-controlled admissions are one-shot and persist after settlement.
+      // Existing token-only holds cannot be redispatched under a newly enabled policy.
       if (
-        this.spendPolicy &&
+        (this.spendPolicy || this.entitlementPolicy) &&
         (this.sqlite
           .prepare(
             "SELECT 1 FROM kosmora_spend_admissions WHERE run_id=? AND attempt=? AND stage=?"
           )
           .get(runId, attempt, kind) ||
+          this.sqlite
+            .prepare(
+              "SELECT 1 FROM kosmora_entitlement_admissions WHERE run_id=? AND attempt=? AND stage=?"
+            )
+            .get(runId, attempt, kind) ||
           (kind === "main"
             ? this.sqlite
                 .prepare("SELECT 1 FROM kosmora_usage_holds WHERE run_id=? AND attempt=?")
@@ -466,6 +474,21 @@ export class AccountStore {
         (limit !== null && counted + maxTokens > limit)
       )
         throw new QuotaExceededError("Token budget would be exceeded");
+      if (this.entitlementPolicy) {
+        try {
+          admitEntitlement(this.sqlite, this.entitlementPolicy, {
+            id,
+            owner,
+            runId,
+            attempt,
+            stage: kind,
+            meter,
+            units: meter === "model_tokens" ? maxTokens : 1
+          });
+        } catch {
+          throw new QuotaExceededError("Plan entitlement denied");
+        }
+      }
       if (this.spendPolicy) {
         try {
           admitSpend(this.sqlite, this.spendPolicy, {
@@ -735,6 +758,9 @@ export class AccountStore {
       relay_usage: query("SELECT * FROM kosmora_relay_usage WHERE owner_id=?"),
       usage_holds: query("SELECT * FROM kosmora_usage_holds WHERE owner_id=?"),
       spend_admissions: query("SELECT * FROM kosmora_spend_admissions WHERE owner_id=?"),
+      entitlement_terms: query("SELECT * FROM kosmora_entitlement_terms WHERE owner_id=?"),
+      entitlement_admissions: query("SELECT * FROM kosmora_entitlement_admissions WHERE owner_id=?"),
+      token_credit_grants: query("SELECT * FROM kosmora_token_credit_grants WHERE owner_id=?"),
       note: "Authentication sessions, immutable security audits, and unrelated external provider data are not included."
     };
   }

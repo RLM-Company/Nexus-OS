@@ -1,0 +1,312 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { SpendMeter } from "./spend-policy.js";
+
+const meters: readonly SpendMeter[] = [
+  "model_tokens",
+  "media:image",
+  "media:speech",
+  "media:transcription",
+  "media:sfx",
+  "media:music",
+  "media:video"
+];
+type Limit = { meter: SpendMeter; daily: number; monthly: number };
+type Plan = { code: string; version: number; limits: Limit[] };
+export type EntitlementPolicy = { default_plan: string; plans: Plan[] };
+const invalid = () => Error("INVALID_ENTITLEMENT_POLICY");
+const record = (value: unknown): Record<string, unknown> => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
+  return value as Record<string, unknown>;
+};
+const keys = (value: Record<string, unknown>, expected: string[]) => {
+  if (
+    Object.keys(value).length !== expected.length ||
+    expected.some((key) => !Object.hasOwn(value, key))
+  )
+    throw invalid();
+};
+const number = (value: unknown, min = 1): number => {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > 2e9)
+    throw invalid();
+  return value;
+};
+const code = (value: unknown): string => {
+  if (typeof value !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/u.test(value)) throw invalid();
+  return value;
+};
+function parsePlan(raw: unknown): Plan {
+  const value = record(raw);
+  keys(value, ["code", "version", "limits"]);
+  if (!Array.isArray(value.limits) || value.limits.length > meters.length) throw invalid();
+  const used = new Set<string>();
+  const limits = value.limits.map((item: unknown) => {
+    const row = record(item);
+    keys(row, ["meter", "daily", "monthly"]);
+    const meter = row.meter as SpendMeter;
+    if (!meters.includes(meter) || used.has(meter)) throw invalid();
+    used.add(meter);
+    return { meter, daily: number(row.daily), monthly: number(row.monthly) };
+  });
+  return { code: code(value.code), version: number(value.version), limits };
+}
+
+export function parseEntitlementPolicy(raw: string | undefined): EntitlementPolicy | null {
+  if (raw === undefined) return null;
+  if (!raw || raw.length > 64000) throw invalid();
+  const value = record(JSON.parse(raw));
+  keys(value, ["default_plan", "plans"]);
+  const defaultPlan = code(value.default_plan);
+  if (!Array.isArray(value.plans) || !value.plans.length || value.plans.length > 32)
+    throw invalid();
+  const plans = value.plans.map(parsePlan);
+  if (
+    new Set(plans.map((plan) => plan.code)).size !== plans.length ||
+    !plans.some((plan) => plan.code === defaultPlan)
+  )
+    throw invalid();
+  return { default_plan: defaultPlan, plans };
+}
+
+const total = (row: unknown): number => {
+  const value = (row as { total: number }).total;
+  if (!Number.isSafeInteger(value) || value < 0) throw invalid();
+  return value;
+};
+const iso = (value: string): string => {
+  if (!Number.isFinite(Date.parse(value)) || new Date(value).toISOString() !== value)
+    throw invalid();
+  return value;
+};
+function writable(sqlite: DatabaseSync, owner: string) {
+  if (
+    !owner ||
+    owner.length > 256 ||
+    sqlite
+      .prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'")
+      .get(owner)
+  )
+    throw Error("ENTITLEMENT_OWNER_FENCED");
+}
+function sourceRef(value: string) {
+  if (!/^[a-zA-Z0-9:_-]{1,128}$/u.test(value)) throw invalid();
+}
+function creditBalance(sqlite: DatabaseSync, owner: string) {
+  const granted = total(
+    sqlite
+      .prepare(
+        "SELECT COALESCE(SUM(units),0) total FROM kosmora_token_credit_grants WHERE owner_id=?"
+      )
+      .get(owner)
+  );
+  const consumed = total(
+    sqlite
+      .prepare(
+        "SELECT COALESCE(SUM(credit_units),0) total FROM kosmora_entitlement_admissions WHERE owner_id=?"
+      )
+      .get(owner)
+  );
+  if (consumed > granted) throw invalid();
+  return { granted, consumed, available: granted - consumed };
+}
+
+/** Internal provisioning only. No public grant endpoint, no real money or payment inference.
+ * A source reference can be used once; a repeated exact request is a no-op. */
+export function grantTokenCredits(
+  sqlite: DatabaseSync,
+  owner: string,
+  source: string,
+  units: number
+): void {
+  sourceRef(source);
+  number(units);
+  sqlite.exec("BEGIN IMMEDIATE");
+  try {
+    writable(sqlite, owner);
+    const prior = sqlite
+      .prepare("SELECT owner_id,units FROM kosmora_token_credit_grants WHERE source_ref=?")
+      .get(source);
+    if (prior) {
+      if (prior.owner_id !== owner || prior.units !== units) throw Error("CREDIT_GRANT_CONFLICT");
+    } else {
+      if (creditBalance(sqlite, owner).granted + units > Number.MAX_SAFE_INTEGER)
+        throw invalid();
+      sqlite
+        .prepare(
+          "INSERT INTO kosmora_token_credit_grants(source_ref,owner_id,units,created_at) VALUES(?,?,?,?)"
+        )
+        .run(source, owner, units, new Date().toISOString());
+    }
+    sqlite.exec("COMMIT");
+  } catch (error) {
+    sqlite.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Internal term grant with frozen plan revision. Renewal/change is a subsequent,
+ * non-overlapping term; never schedules payment or grants rights from browser input. */
+export function grantPlanTerm(
+  sqlite: DatabaseSync,
+  policy: EntitlementPolicy,
+  input: { owner: string; source: string; plan: string; startsAt: string; endsAt: string }
+): void {
+  sourceRef(input.source);
+  const start = iso(input.startsAt);
+  const end = iso(input.endsAt);
+  if (start >= end || Date.parse(end) - Date.parse(start) > 366 * 86400000) throw invalid();
+  const plan = policy.plans.find((item) => item.code === input.plan);
+  if (!plan) throw invalid();
+  const snapshot = JSON.stringify(plan);
+  sqlite.exec("BEGIN IMMEDIATE");
+  try {
+    writable(sqlite, input.owner);
+    const prior = sqlite
+      .prepare("SELECT * FROM kosmora_entitlement_terms WHERE source_ref=?")
+      .get(input.source);
+    if (prior) {
+      if (
+        prior.owner_id !== input.owner ||
+        prior.plan_code !== plan.code ||
+        prior.snapshot_json !== snapshot ||
+        prior.starts_at !== start ||
+        prior.ends_at !== end
+      )
+        throw Error("PLAN_TERM_CONFLICT");
+    } else {
+      if (
+        sqlite
+          .prepare(
+            "SELECT 1 FROM kosmora_entitlement_terms WHERE owner_id=? AND starts_at<? AND ends_at>? LIMIT 1"
+          )
+          .get(input.owner, end, start)
+      )
+        throw Error("PLAN_TERM_OVERLAP");
+      sqlite
+        .prepare(
+          "INSERT INTO kosmora_entitlement_terms(source_ref,owner_id,plan_code,plan_version,snapshot_json,starts_at,ends_at,created_at) VALUES(?,?,?,?,?,?,?,?)"
+        )
+        .run(input.source, input.owner, plan.code, plan.version, snapshot, start, end, new Date().toISOString());
+    }
+    sqlite.exec("COMMIT");
+  } catch (error) {
+    sqlite.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function activePlan(sqlite: DatabaseSync, policy: EntitlementPolicy, owner: string, time: string) {
+  const term = sqlite
+    .prepare(
+      "SELECT snapshot_json,plan_code,plan_version,ends_at FROM kosmora_entitlement_terms WHERE owner_id=? AND starts_at<=? AND ends_at>? ORDER BY starts_at DESC LIMIT 2"
+    )
+    .all(owner, time, time);
+  if (term.length > 1) throw invalid();
+  if (term[0]) {
+    const plan = parsePlan(JSON.parse(String(term[0].snapshot_json)));
+    if (plan.code !== term[0].plan_code || plan.version !== term[0].plan_version) throw invalid();
+    return { plan, endsAt: String(term[0].ends_at) };
+  }
+  const plan = policy.plans.find((item) => item.code === policy.default_plan);
+  if (!plan) throw invalid();
+  return { plan, endsAt: null };
+}
+
+function usedUnits(sqlite: DatabaseSync, owner: string, meter: SpendMeter, time: string) {
+  const daily = total(
+    sqlite
+      .prepare(
+        "SELECT COALESCE(SUM(units),0) total FROM kosmora_entitlement_admissions WHERE owner_id=? AND meter=? AND day_utc=?"
+      )
+      .get(owner, meter, time.slice(0, 10))
+  );
+  const monthly = total(
+    sqlite
+      .prepare(
+        "SELECT COALESCE(SUM(included_units),0) total FROM kosmora_entitlement_admissions WHERE owner_id=? AND meter=? AND month_utc=?"
+      )
+      .get(owner, meter, time.slice(0, 7))
+  );
+  return { daily, monthly };
+}
+
+type Admission = {
+  id: string;
+  owner: string;
+  runId: string;
+  attempt: number;
+  stage: "main" | "to_en" | "from_en";
+  meter: SpendMeter;
+  units: number;
+};
+
+/** Called inside AccountStore's existing admission transaction. Prospective
+ * allowances are deliberately not refunded automatically after cancellation. */
+export function admitEntitlement(
+  sqlite: DatabaseSync,
+  policy: EntitlementPolicy,
+  input: Admission,
+  time = new Date().toISOString()
+): void {
+  number(input.units);
+  iso(time);
+  const { plan } = activePlan(sqlite, policy, input.owner, time);
+  const limit = plan.limits.find((item) => item.meter === input.meter);
+  if (!limit) throw Error("PLAN_METER_FORBIDDEN");
+  const used = usedUnits(sqlite, input.owner, input.meter, time);
+  if (input.units > limit.daily - used.daily) throw Error("PLAN_DAILY_LIMIT");
+  const included = Math.min(input.units, Math.max(0, limit.monthly - used.monthly));
+  const credit = input.units - included;
+  if (
+    credit &&
+    (input.meter !== "model_tokens" || credit > creditBalance(sqlite, input.owner).available)
+  )
+    throw Error("PLAN_MONTHLY_LIMIT");
+  sqlite
+    .prepare(
+      "INSERT INTO kosmora_entitlement_admissions(id,owner_id,run_id,attempt,stage,meter,units,included_units,credit_units,plan_code,plan_version,day_utc,month_utc,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+    )
+    .run(
+      input.id,
+      input.owner,
+      input.runId,
+      input.attempt,
+      input.stage,
+      input.meter,
+      input.units,
+      included,
+      credit,
+      plan.code,
+      plan.version,
+      time.slice(0, 10),
+      time.slice(0, 7),
+      time
+    );
+}
+
+export function entitlementStatus(
+  sqlite: DatabaseSync,
+  owner: string,
+  policy: EntitlementPolicy | null,
+  time = new Date().toISOString()
+) {
+  if (!policy) return { enabled: false, automatic_renewal: false };
+  const { plan, endsAt } = activePlan(sqlite, policy, owner, time);
+  return {
+    enabled: true,
+    plan_code: plan.code,
+    plan_version: plan.version,
+    term_ends_at: endsAt,
+    automatic_renewal: false,
+    calendar: "UTC",
+    basis: "prospective_admission",
+    credits: { unit: "model_tokens", ...creditBalance(sqlite, owner) },
+    limits: plan.limits.map((limit) => {
+      const used = usedUnits(sqlite, owner, limit.meter, time);
+      return {
+        ...limit,
+        daily_remaining: Math.max(0, limit.daily - used.daily),
+        monthly_remaining: Math.max(0, limit.monthly - used.monthly)
+      };
+    })
+  };
+}
