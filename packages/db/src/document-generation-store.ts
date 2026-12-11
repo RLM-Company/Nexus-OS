@@ -7,7 +7,7 @@ export type DocumentGenerationInput = {
   id: string;
   document_id: string;
   revision: number;
-  kind: "plan" | "section" | "selection";
+  kind: "plan" | "section" | "selection" | "review";
   block_id: string | null;
   input_sha256: string;
 };
@@ -67,8 +67,11 @@ export class DocumentGenerationStore {
       !/^[a-f0-9]{64}$/u.test(input.input_sha256) ||
       !Number.isSafeInteger(input.revision) ||
       input.revision < 1 ||
-      (input.kind !== "plan" && input.kind !== "section" && input.kind !== "selection") ||
-      (input.kind === "plan"
+      (input.kind !== "plan" &&
+        input.kind !== "section" &&
+        input.kind !== "selection" &&
+        input.kind !== "review") ||
+      (input.kind === "plan" || input.kind === "review"
         ? input.block_id !== null
         : !input.block_id || !/^[A-Za-z0-9._:-]{1,128}$/u.test(input.block_id))
     )
@@ -93,6 +96,7 @@ export class DocumentGenerationStore {
       if (doc.revision !== input.revision) throw new DocumentsV2StorageError("CONFLICT");
       if (
         input.kind !== "plan" &&
+        input.kind !== "review" &&
         !doc.blocks.some(
           (b) =>
             b.id === input.block_id &&

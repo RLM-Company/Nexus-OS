@@ -109,7 +109,7 @@ test("saves proposal-only Agent Studio team changes without activation", async (
   await page.getByLabel("Режимы Kosmora", { exact: true }).click();
   await page
     .locator(".workspace-mode-menu")
-    .getByRole("button", { name: "Multi-Agent", exact: true })
+    .getByRole("button", { name: "Stars", exact: true })
     .click();
   await expect(page.getByRole("link", { name: "Agent Studio", exact: true })).toHaveAttribute(
     "href",

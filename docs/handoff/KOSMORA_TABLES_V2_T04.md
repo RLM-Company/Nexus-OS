@@ -1,0 +1,3 @@
+# T04 — cell and range styles
+
+Explicit sparse styles for header/data cells, bounded to 10,000 styled cells per book. Font family/size, bold/italic/underline, foreground/background colors, border, horizontal alignment, text wrap, number display formats (general, integer, decimal, percent, RUB). Source values and computations remain unchanged. Styles follow row/column edits and shared undo/redo; local workspace/book JSON preserves them. Single-sheet XLSX exports native style records based on source coordinates even when rows/columns are filtered/reordered. Original Excel style import, conditional formats, custom number formats and full workbook XLSX are deferred. No provider calls.

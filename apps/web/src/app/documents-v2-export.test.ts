@@ -53,3 +53,44 @@ describe("editable DOCX and text exports", () => {
     expect(strFromU8(zip["word/document.xml"]!)).toContain('r:embed="rIdImage1"');
   });
 });
+
+it("exports native square wrapping for supported images and preserves fallback captions", () => {
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+  const asset = { bytes, mime: "image/png" as const, width: 100, height: 80 };
+  const image = {
+    kind: "image" as const,
+    id: "i",
+    asset_id: "asset",
+    alt: "Photo",
+    wrap: "around" as const,
+    placement: "left" as const,
+    width_percent: 40
+  };
+  const after = { kind: "paragraph" as const, id: "p", text: "A paragraph beside the picture" };
+  const zip = unzipSync(
+    buildDocumentDocx({ ...doc, blocks: [image, after] }, new Map([["asset", asset]]))
+  );
+  expect(strFromU8(zip["word/document.xml"]!)).toContain('<wp:wrapSquare wrapText="bothSides"/>');
+  const fallback = unzipSync(
+    buildDocumentDocx(
+      { ...doc, blocks: [{ ...image, caption: "Caption" }, after] },
+      new Map([["asset", asset]])
+    )
+  );
+  expect(strFromU8(fallback["word/document.xml"]!)).not.toContain("<wp:anchor");
+  expect(strFromU8(fallback["word/document.xml"]!)).toContain("Caption");
+});
+it("exports 2000 native paragraphs and about two million characters without losing end content", () => {
+  const blocks: DocumentsV2["blocks"] = Array.from({ length: 2000 }, (_, i) => ({
+    id: "large-" + i,
+    kind: "paragraph",
+    text: "x".repeat(995) + " " + i
+  }));
+  const big = { ...doc, blocks };
+  const plain = documentPlainText(big);
+  expect(plain).toContain("x".repeat(995) + " 1999");
+  const zip = unzipSync(buildDocumentDocx(big, new Map()));
+  const main = strFromU8(zip["word/document.xml"]!);
+  expect(main.match(/<w:p>/g)).toHaveLength(2000);
+  expect(main).toContain("x".repeat(995) + " 1999");
+}, 15000);

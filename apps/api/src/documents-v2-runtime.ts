@@ -15,6 +15,7 @@ import { createDocumentsV2HttpReader } from "./documents-v2-http-reader.js";
 import { DocumentsV2Worker } from "./documents-v2-worker.js";
 import { DocumentsV2GenerationService } from "./documents-v2-generation-service.js";
 import type { DocumentGenerationTransport } from "./documents-v2-generation-transport.js";
+import type { DocumentSemanticRanker } from "./documents-v2-semantic.js";
 import type { DocumentsV2RouteDependencies } from "./documents-v2-routes.js";
 
 export function configuredDocumentsV2(
@@ -23,6 +24,7 @@ export function configuredDocumentsV2(
   model?: {
     transport: DocumentGenerationTransport;
     allowed: (scope: DocumentSourceScope) => boolean;
+    semanticRanker?: DocumentSemanticRanker;
   }
 ) {
   if (env.KOSMORA_DOCUMENTS_V2_ENABLED !== "true") return undefined;
@@ -58,7 +60,8 @@ export function configuredDocumentsV2(
           documents,
           new DocumentGenerationStore(sql, documents),
           model.transport,
-          model.allowed
+          model.allowed,
+          model.semanticRanker
         )
       : undefined;
   const routes: DocumentsV2RouteDependencies = {

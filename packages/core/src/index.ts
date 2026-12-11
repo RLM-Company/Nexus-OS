@@ -82,3 +82,7 @@ export * from "./documents-v2-generation.js";
 export * from "./documents-v2-editor.js";
 export * from "./documents-v2-formatting.js";
 export * from "./documents-v2-pagination.js";
+
+export * from "./documents-v2-review.js";
+
+export * from "./documents-v2-retrieval.js";
