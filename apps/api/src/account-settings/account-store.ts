@@ -416,9 +416,7 @@ export class AccountStore {
               .prepare("SELECT 1 FROM kosmora_usage_holds WHERE run_id=? AND attempt=?")
               .get(runId, attempt)
           : this.sqlite
-              .prepare(
-                "SELECT 1 FROM kosmora_relay_usage WHERE run_id=? AND attempt=? AND stage=?"
-              )
+              .prepare("SELECT 1 FROM kosmora_relay_usage WHERE run_id=? AND attempt=? AND stage=?")
               .get(runId, attempt, kind))
       )
         throw new QuotaExceededError("Spend admission already exists; no redispatch");

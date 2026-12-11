@@ -80,13 +80,16 @@ export function EconomicsSimulator() {
           <p>Расчётный результат: {money(result.modeled_result_minor)}</p>
           <p>
             Рентабельность по чистым поступлениям:{" "}
-            {result.result_margin_bps === null ? "Не определена" : result.result_margin_bps / 100 + "%"}
+            {result.result_margin_bps === null
+              ? "Не определена"
+              : result.result_margin_bps / 100 + "%"}
           </p>
           <p>
             Консервативная оценка безубыточности:{" "}
             {result.conservative_break_even_users === null
               ? "Нет положительного вклада от подписчика"
-              : result.conservative_break_even_users.toLocaleString("ru-RU") + " платных пользователей"}
+              : result.conservative_break_even_users.toLocaleString("ru-RU") +
+                " платных пользователей"}
           </p>
         </div>
       )}

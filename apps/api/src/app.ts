@@ -788,7 +788,9 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
                 const port = request.raw?.socket?.remotePort;
                 return {
                   method: request.method,
-                  url: safeDriveLogUrl(request.url),
+                  url: request.url.startsWith("/auth/")
+                    ? request.url.split("?", 1)[0]
+                    : safeDriveLogUrl(request.url),
                   hostname: request.hostname,
                   remoteAddress: request.ip,
                   ...(port === undefined ? {} : { remotePort: port })
@@ -842,6 +844,10 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         path === "/auth/google" ||
         path === "/auth/google/link" ||
         path === "/auth/google/callback" ||
+        path === "/auth/microsoft" ||
+        path === "/auth/microsoft/link" ||
+        path === "/auth/microsoft/callback" ||
+        path === "/auth/telegram" ||
         path === "/auth/account" ||
         path === "/auth/account/email" ||
         path === "/auth/account/password" ||
@@ -851,6 +857,10 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         path === "/auth/account/email-change/request" ||
         path === "/auth/account/email-change/confirm" ||
         path === "/auth/account/activity" ||
+        path === "/auth/account/mfa" ||
+        path === "/auth/account/mfa/start" ||
+        path === "/auth/account/mfa/confirm" ||
+        path === "/auth/mfa" ||
         path === "/auth/logout" ||
         path === "/auth/verify")
     )
