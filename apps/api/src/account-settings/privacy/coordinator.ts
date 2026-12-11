@@ -106,6 +106,7 @@ const retained = [
   "payment orders, frozen offers, fulfillment and finance approval evidence",
   "prospective spend, plan terms, entitlements and token credit receipts",
   "enrolled authentication factors and recovery-code hashes",
+  "versioned legal acknowledgment evidence",
   "uncertain budget holds",
   "user-managed Google Drive archive copies"
 ];

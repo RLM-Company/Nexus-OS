@@ -3,12 +3,22 @@ import { pathToFileURL } from "node:url";
 
 /** Read-only local incident check. No provider or notification credential. */
 export async function inspectIncidents({
-  bundle, trustedManifestSha256, port = 3100, maxAgeMs = 86400000,
-  now = Date.now, request = fetch, verify = verifyContinuityBackup
+  bundle,
+  trustedManifestSha256,
+  port = 3100,
+  maxAgeMs = 86400000,
+  now = Date.now,
+  request = fetch,
+  verify = verifyContinuityBackup
 }) {
-  if (!Number.isInteger(port) || port < 1 || port > 65535 ||
-      !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 60000 ||
-      !/^[a-f0-9]{64}$/u.test(trustedManifestSha256 ?? ""))
+  if (
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535 ||
+    !Number.isSafeInteger(maxAgeMs) ||
+    maxAgeMs < 60000 ||
+    !/^[a-f0-9]{64}$/u.test(trustedManifestSha256 ?? "")
+  )
     throw Error("INCIDENT_CONFIG_INVALID");
   const alerts = [];
   let backupAgeMs = null;
@@ -23,7 +33,8 @@ export async function inspectIncidents({
   }
   try {
     const response = await request("http://127.0.0.1:" + port + "/api/v1/health", {
-      signal: AbortSignal.timeout(4000), redirect: "error"
+      signal: AbortSignal.timeout(4000),
+      redirect: "error"
     });
     if (!response.ok) {
       await response.body?.cancel();
