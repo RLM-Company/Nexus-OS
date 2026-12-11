@@ -9,8 +9,7 @@ import {
 
 type Plan = EntitlementPolicy["plans"][number];
 type Offer = { code: string; amount_minor: number } & (
-  | { kind: "tokens"; units: number }
-  | { kind: "term"; days: number; plan: Plan }
+  { kind: "tokens"; units: number } | { kind: "term"; days: number; plan: Plan }
 );
 const invalid = () => new PayConflictError("INVALID_FULFILLMENT_OFFER");
 const record = (value: unknown): Record<string, unknown> => {

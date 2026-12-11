@@ -143,3 +143,14 @@ it("rolls back plan consumption when monetary admission rejects the same operati
     limits: [{ daily_remaining: 60 }]
   });
 });
+
+it("keeps a previously admitted attempt fenced even when policies are switched off", async () => {
+  const { db, account } = await fixture();
+  const id = account.reserve("a", "once", 0, 20, "main", "p", "mock", "m");
+  account.releaseBeforeDispatch(id);
+  const disabled = new AccountStore(db.sqlite);
+  expect(() => disabled.reserve("a", "once", 0, 20, "main", "p", "mock", "m")).toThrow(
+    QuotaExceededError
+  );
+  expect(disabled.reserve("a", "new", 0, 20, "main", "p", "mock", "m")).toBeTruthy();
+});
