@@ -289,10 +289,16 @@ export class ManagerBackgroundRunCoordinator {
         } else if (event.type === "response.completed") {
           if (event.finishReason === "tool_calls") {
             if (
-              !this.#store.commitModelTurn(queued.run_id, queued.owner_id, event.model, event.usage, {
-                attempt: event.route.attempt,
-                calculatedCost: event.calculatedCost
-              })
+              !this.#store.commitModelTurn(
+                queued.run_id,
+                queued.owner_id,
+                event.model,
+                event.usage,
+                {
+                  attempt: event.route.attempt,
+                  calculatedCost: event.calculatedCost
+                }
+              )
             )
               throw new GatewayRunError(
                 "INTERRUPTED",

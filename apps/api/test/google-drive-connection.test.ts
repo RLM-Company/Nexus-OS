@@ -126,7 +126,8 @@ describe("owner-only Drive connection API", () => {
   it("blocks reconnect and coalesces disconnect while the old grant is being revoked", async () => {
     expect((await finish(await begin())).statusCode).toBe(200);
     const transport = request.getMockImplementation()!;
-    const started = deferred(), gate = deferred();
+    const started = deferred(),
+      gate = deferred();
     let revocations = 0;
     request.mockImplementation((input, init) => {
       if (input !== "https://oauth2.googleapis.com/revoke") return transport(input, init);

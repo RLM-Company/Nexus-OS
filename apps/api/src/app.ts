@@ -280,6 +280,7 @@ import { registerResearchRoutes } from "./research/research-routes.js";
 import type { ResearchCoordinator } from "./research/research-coordinator.js";
 import type { ResearchStore } from "./research/research-store.js";
 import { registerMediaRoutes } from "./media/media-routes.js";
+import { registerVoiceRoutes } from "./voice/voice-routes.js";
 import { registerImageStudioWorkBriefRoutes } from "./media/image-studio-work-brief-routes.js";
 import { registerImageStudioLibraryRoutes } from "./media/image-studio-library-routes.js";
 import { registerImageStudioAssistantRoutes } from "./media/image-studio-assistant-routes.js";
@@ -1262,6 +1263,16 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       identityFor
     );
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
+  registerVoiceRoutes(app, {
+    media: dependencies.mediaService,
+    identityFor,
+    origin: dependencies.config.webOrigin,
+    epoch: (ownerId) => {
+      const overview = dependencies.ownerPrivacy?.overview(ownerId);
+      return overview && overview.lifecycle !== "active" ? null : (overview?.epoch ?? 0);
+    },
+    stopped: () => Boolean(dependencies.emergencyStopStore?.getProcessStop())
+  });
   if (dependencies.imageStudioStore)
     registerImageStudioLibraryRoutes(
       app,

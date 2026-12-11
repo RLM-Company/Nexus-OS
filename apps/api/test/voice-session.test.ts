@@ -1,0 +1,95 @@
+import { afterEach, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MediaService } from "../src/media/media-service.js";
+import { VoiceSessions } from "../src/voice/voice-session.js";
+import { LOCAL_DEVELOPMENT_IDENTITY as identity } from "../src/identity.js";
+import { loadServerConfig } from "@cosmora/config";
+import { buildApp } from "../src/app.js";
+import { vi } from "vitest";
+import { pcmWav } from "./fixtures/media.js";
+
+const folders: string[] = [];
+afterEach(() => {
+  for (const path of folders.splice(0)) rmSync(path, { recursive: true, force: true });
+});
+
+it("uses the existing transcription budget, binds the session and never executes a transcript", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "voice-session-"));
+  folders.push(directory);
+  let calls = 0;
+  let epoch = 0;
+  const media = new MediaService({
+    directory,
+    paidEnabled: true,
+    ownerBudget: {
+      reserve: () => Promise.resolve(),
+      reconcile: () => Promise.resolve(),
+      uncertain: () => Promise.resolve()
+    },
+    adapter: {
+      generateImage: () => Promise.reject(Error("unexpected")),
+      speak: () => Promise.reject(Error("unexpected")),
+      transcribe: () => {
+        calls++;
+        return Promise.resolve("Open my project");
+      }
+    }
+  });
+  const sessions = new VoiceSessions(media, () => epoch, () => false);
+  const { session_id: id } = sessions.create(identity);
+  try {
+    expect(sessions.status().assistant.configured).toBe(false);
+    const input = {
+      kind: "transcription" as const,
+      mime: "audio/wav" as const,
+      audio_base64: Buffer.from(pcmWav()).toString("base64")
+    };
+    expect(() => sessions.submit(identity, id, "turn", input, false)).toThrow(
+      "VOICE_CONSENT_REQUIRED"
+    );
+    const job = sessions.submit(identity, id, "turn", input, true);
+    expect(sessions.submit(identity, id, "turn", input, true).job_id).toBe(job.job_id);
+    expect(() =>
+      sessions.get({ ...identity, session_id: "different-browser" }, id)
+    ).toThrow("VOICE_SESSION_NOT_FOUND");
+    await vi.waitFor(() => expect(media.get(job.job_id, identity.owner_id)?.status).toBe("done"));
+    expect(sessions.handoff(identity, id, job.job_id)).toMatchObject({
+      transcript: "Open my project",
+      execution_authorized: false
+    });
+    expect(calls).toBe(1);
+    epoch++;
+    expect(() => sessions.get(identity, id)).toThrow("VOICE_SESSION_NOT_FOUND");
+  } finally {
+    sessions.stop();
+    media.stop();
+  }
+});
+
+it("exposes honest capabilities and refuses cross-origin voice session creation", async () => {
+  const app = buildApp({
+    config: loadServerConfig({ NODE_ENV: "test", WEB_ORIGIN: "https://kosmora.example" }),
+    database: { ping: () => undefined }
+  });
+  try {
+    const response = await app.inject("/api/v1/voice/capabilities");
+    expect(response.json()).toMatchObject({
+      assistant: { configured: false },
+      transcription: { ready: false },
+      realtime: false
+    });
+    const path = "/api/v1/voice/sessions";
+    expect((await app.inject({ method: "POST", url: path })).statusCode).toBe(403);
+    const created = await app.inject({
+      method: "POST",
+      url: path,
+      headers: { origin: "https://kosmora.example", "x-kosmora-voice-consent": "explicit" }
+    });
+    expect(created.statusCode).toBe(200);
+    expect(created.json()).toMatchObject({ assistant_configured: false, turns: [] });
+  } finally {
+    await app.close();
+  }
+});
