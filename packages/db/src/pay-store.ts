@@ -233,6 +233,7 @@ export class PayStore {
   ): PayOrder {
     this.sqlite.exec("BEGIN IMMEDIATE;");
     try {
+      this.assertWritable(ownerId);
       const order = this.getOrder(ownerId, id);
       if (!order || !order.provider_payment_id) throw new PayConflictError("Unbound payment order");
       if (
