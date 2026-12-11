@@ -66,7 +66,7 @@ async function fixture() {
     fileURLToPath(new URL("../../../packages/db/migrations", import.meta.url))
   );
   const projects = new ProjectStore(db.sqlite);
-  const { project } = projects.createProject("OAuth fixture", randomUUID());
+  const { project, run: seedRun } = projects.createProject("OAuth fixture", randomUUID());
   const store = new ServiceAccountStore(
     db.sqlite,
     new ServiceGrantCipher(new Uint8Array(32).fill(17))
@@ -75,6 +75,7 @@ async function fixture() {
     db,
     projects,
     project,
+    seedRun,
     store,
     scope: { ownerId: owner, projectId: project.id, service: "gmail" as const }
   };
@@ -778,11 +779,14 @@ it("uses the same guarded project sources and commits every background Manager m
       baseLevel: "A5",
       overrides: []
     });
+    projects.cancelRun(f.seedRun.id, owner);
     const run = projects.createMessage(f.project.id, "Find my plan", randomUUID())!.run;
     coordinator.start();
-    await vi.waitFor(() => expect(projects.getRun(run.id)?.status).toBe("succeeded"), {
-      timeout: 5000
-    });
+    await vi.waitFor(
+      () => expect(projects.getRun(run.id)?.status).toMatch(/succeeded|failed/),
+      { timeout: 3000 }
+    );
+    expect(projects.getRun(run.id)?.status).toBe("succeeded");
     expect(remote).toBe(1);
     expect(rounds).toBe(2);
     expect(projects.getRun(run.id)).toMatchObject({ input_tokens: 30, output_tokens: 11 });
