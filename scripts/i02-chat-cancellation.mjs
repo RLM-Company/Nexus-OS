@@ -13,10 +13,8 @@ const check = (condition, code) => {
 export async function runChatCancellation(env, fetchImpl = globalThis.fetch) {
   check(env.COSMORA_CHAT_CANCEL_ACCEPTANCE === OPT_IN, "CANCEL_OPT_IN_REQUIRED");
   check(/^[a-f0-9]{40}$/.test(env.COSMORA_CANDIDATE_SHA ?? ""), "CANDIDATE_SHA_REQUIRED");
-  check(
-    /^[A-Za-z0-9_-]{1,80}$/.test(env.COSMORA_APPROVAL_REF ?? ""),
-    "APPROVAL_REFERENCE_REQUIRED"
-  );
+  const approvalRef = env.COSMORA_APPROVAL_REF ?? "";
+  check(/^[A-Za-z0-9_-]{1,80}$/.test(approvalRef), "APPROVAL_REFERENCE_REQUIRED");
   const config = acceptanceConfiguration({
     ...env,
     COSMORA_LIVE_ACCEPTANCE: "RUN_FIVE_BOUNDED_MODEL_REQUESTS"
@@ -60,7 +58,10 @@ export async function runChatCancellation(env, fetchImpl = globalThis.fetch) {
     report.cancel_attempted = true;
     save();
     const result = await json("/api/v1/chat-runs/" + report.run_id + "/cancel", undefined, "POST");
-    check(result.run_id === report.run_id && result.status === "cancelled", "CANCEL_NOT_ACKNOWLEDGED");
+    check(
+      result.run_id === report.run_id && result.status === "cancelled",
+      "CANCEL_NOT_ACKNOWLEDGED"
+    );
     report.cancel_acknowledged = true;
     save();
   };
