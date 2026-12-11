@@ -92,7 +92,7 @@ export function SiteReleasePanel({ content, disabled }: { content: string; disab
           </button>
           <p>Архив для хостинга содержит только файлы сайта, без project.json и README.txt. Он не подходит для восстановления редактора. Исходный HTML может содержать активные скрипты или внешние ссылки; проверка ZIP не гарантирует безопасность.</p>
           <small style={{ overflowWrap: "anywhere" }}>SHA-256 хостинга: {current.hostingSha256}</small>
-          {current.errors > 0 && <p role="status">Ошибок локального аудита: {current.errors}. Проверьте их перед развёртыванием.</p>}
+          {current.errors > 0 && <p>Ошибок локального аудита: {current.errors}. Проверьте их перед развёртыванием.</p>}
           <button type="button" disabled={disabled} onClick={() => {
             if (!window.confirm("Скачать файлы для ручного размещения? Проверьте HTML, скрипты, ресурсы и формы перед публикацией. Ничего не будет отправлено на хостинг.")) return;
             const url = URL.createObjectURL(new Blob([new Uint8Array(current.hostingBytes).buffer], { type: "application/zip" }));
