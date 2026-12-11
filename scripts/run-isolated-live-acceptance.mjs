@@ -21,8 +21,11 @@ async function main() {
   check(env.GITHUB_RUN_ATTEMPT === "1", "NO_PAID_RERUN");
   check(env.GITHUB_REF === "refs/heads/integration/kosmora-1.0-acceptance", "BRANCH_REQUIRED");
   check(/^[a-f0-9]{40}$/.test(sha ?? ""), "CANDIDATE_SHA_REQUIRED");
-  check(execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() === sha, "SHA_MISMATCH");
-  check(["chat-work", "cancellation"].includes(mode), "SCENARIO_REQUIRED");
+  check(
+    execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() === sha,
+    "SHA_MISMATCH"
+  );
+  check(["preflight", "chat-work", "cancellation"].includes(mode), "SCENARIO_REQUIRED");
   check(/^\d+$/.test(env.GITHUB_RUN_ID ?? ""), "RUN_ID_REQUIRED");
   check(env.RUNNER_TEMP, "RUNNER_TEMP_REQUIRED");
   check(env.MODEL_PROVIDER === "openai-compatible", "PROTOCOL_REQUIRED");
@@ -43,7 +46,7 @@ async function main() {
     scenario: mode,
     provider: env.MODEL_PROVIDER_ID,
     model: env.MODEL_NAME,
-    max_model_requests: mode === "chat-work" ? 5 : 1,
+    max_model_requests: mode === "chat-work" ? 5 : mode === "cancellation" ? 1 : 0,
     max_output_tokens_per_request: 1200,
     environment: "disposable GitHub Actions runner",
     authentication: "synthetic local identity/session; not external login",
@@ -78,7 +81,13 @@ async function main() {
           protocol: env.MODEL_PROVIDER,
           status: "active",
           roles: ["manager", "assistant", "analyst", "critic"],
-          task_types: ["project_chat", "chat_response", "manager_work_plan", "manager_work_draft", "manager_work_review"],
+          task_types: [
+            "project_chat",
+            "chat_response",
+            "manager_work_plan",
+            "manager_work_draft",
+            "manager_work_review"
+          ],
           capabilities: {
             streaming: true,
             structured_output: false,
@@ -90,7 +99,11 @@ async function main() {
           quality_tier: 1,
           latency_tier: 1,
           pricing: null,
-          privacy: { confidential_compatible: false, training_usage: "unknown", retention: "unknown" },
+          privacy: {
+            confidential_compatible: false,
+            training_usage: "unknown",
+            retention: "unknown"
+          },
           source: {
             kind: "authorized_discovery",
             verified_at: verifiedAt.toISOString(),
@@ -133,14 +146,18 @@ async function main() {
         API_PORT: String(port),
         DATABASE_URL: databaseUrl,
         MODEL_REGISTRY_PATH: registryPath,
-        MODEL_ADDITIONAL_ROUTES: "",
+        MODEL_ADDITIONAL_ROUTES: "[]",
         MODEL_FALLBACK_PROVIDERS: "",
         MANAGER_MAX_OUTPUT_TOKENS: "1200",
         KOSMORA_MEDIA_DIR: join(temp, "media"),
         KOSMORA_MEDIA_PAID_ENABLED: "false",
         KOSMORA_MEDIA_OPENAI_API_KEY: ""
       },
-      stdio: "ignore"
+      stdio: ["ignore", "ignore", "pipe"]
+    });
+    let startupError = "";
+    api.stderr.on("data", (chunk) => {
+      startupError = (startupError + String(chunk)).slice(-16000);
     });
     let ready = false;
     for (let i = 0; i < 120 && api.exitCode === null; i++) {
@@ -152,8 +169,41 @@ async function main() {
       }
       await delay(250);
     }
-    check(ready, "LOCAL_API_NOT_READY");
+    if (!ready) {
+      const field = startupError.match(/Invalid server configuration: \/([A-Z_]+)/)?.[1];
+      metadata.startup_error = field ? "INVALID_CONFIGURATION_" + field : "LOCAL_API_NOT_READY";
+      metadata.api_exit_code = api.exitCode;
+      throw new Error(metadata.startup_error);
+    }
     check((await fetch(origin + "/api/v1/projects")).status === 401, "AUTH_BOUNDARY_REQUIRED");
+    const inspect = async (route) => {
+      const response = await fetch(origin + route, {
+        headers: { Authorization: "Bearer " + token },
+        redirect: "error",
+        signal: AbortSignal.timeout(10000)
+      });
+      check(response.ok, "PREFLIGHT_HTTP_FAILURE");
+      return response.json();
+    };
+    const runtime = await inspect("/api/v1/model-runtime");
+    check(
+      runtime.provider === env.MODEL_PROVIDER_ID &&
+        runtime.model === env.MODEL_NAME &&
+        runtime.credential_configured === true &&
+        runtime.fallback_to_mock === false &&
+        runtime.max_attempts_per_route === 1 &&
+        runtime.max_output_tokens === 1200,
+      "LIVE_RUNTIME_MISMATCH"
+    );
+    const operations = await inspect("/api/v1/operations/status");
+    check(operations.process_stop === null, "STOP_ACTIVE");
+    const privacy = await inspect("/api/v1/personal-settings/privacy");
+    check(privacy.ready && privacy.lifecycle === "active", "OWNER_NOT_READY");
+    metadata.preflight_ok = true;
+    if (mode === "preflight") {
+      metadata.ok = true;
+      return;
+    }
     const runEnv = {
       COSMORA_API_ORIGIN: origin,
       COSMORA_OWNER_SESSION_TOKEN: token,
@@ -188,6 +238,10 @@ try {
   await main();
   console.log("Isolated live acceptance completed.");
 } catch (error) {
-  console.error(error instanceof Error && /^[A-Z0-9_]+$/.test(error.message) ? error.message : "ISOLATED_ACCEPTANCE_FAILED");
+  console.error(
+    error instanceof Error && /^[A-Z0-9_]+$/.test(error.message)
+      ? error.message
+      : "ISOLATED_ACCEPTANCE_FAILED"
+  );
   process.exitCode = 1;
 }
