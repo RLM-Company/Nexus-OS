@@ -197,8 +197,7 @@ const verifyIndex = async (dir, index, expectedManifestSha256) => {
   const manifestSha256 = createHash("sha256").update(manifestBytes).digest("hex");
   if (
     expectedManifestSha256 !== undefined &&
-    (!/^[a-f0-9]{64}$/u.test(expectedManifestSha256) ||
-      manifestSha256 !== expectedManifestSha256)
+    (!/^[a-f0-9]{64}$/u.test(expectedManifestSha256) || manifestSha256 !== expectedManifestSha256)
   )
     throw new Error("Continuity manifest trust anchor mismatch");
   const manifest = JSON.parse(manifestBytes.toString("utf8"));
