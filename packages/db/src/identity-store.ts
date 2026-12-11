@@ -209,7 +209,9 @@ export class IdentityStore {
     if (
       row.actor_kind === "owner" &&
       row.assurance !== "multi_factor" &&
-      this.#sqlite.prepare("SELECT 1 FROM auth_mfa_factors WHERE owner_id=?").get(String(row.owner_id))
+      this.#sqlite
+        .prepare("SELECT 1 FROM auth_mfa_factors WHERE owner_id=?")
+        .get(String(row.owner_id))
     )
       return null;
 

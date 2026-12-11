@@ -347,8 +347,39 @@ it("rejects credential-bearing base queries and ambiguous path prefixes", () => 
   expect(() =>
     createHttpConnectorTransport({
       baseUrl: "https://api.example.test/v1/",
-      allowedPrefixes: ["/v1"],
+      allowedPrefixes: ["/v1/../other"],
       fetchImpl: emptyFetch
     })
   ).toThrow("INVALID_CONNECTOR_PREFIX");
+});
+
+it("uses segment-boundary prefixes and denies unsafe forwarding and framing headers", async () => {
+  const fetchImpl = vi.fn(emptyFetch);
+  const transport = createHttpConnectorTransport({
+    baseUrl: "https://api.example.test",
+    allowedPrefixes: ["/v1"],
+    fetchImpl
+  });
+  const context = {} as Parameters<typeof transport.execute>[1];
+  await expect(transport.execute({ path: "/v10" }, context)).rejects.toThrow(
+    "CONNECTOR_PATH_NOT_ALLOWED"
+  );
+  await expect(transport.execute({ path: "/v1/items?_METHOD=DELETE" }, context)).rejects.toThrow(
+    "CONNECTOR_PATH_NOT_ALLOWED"
+  );
+  await expect(
+    transport.execute({ path: "/v1", headers: { "x-test": "a\r\nb" } }, context)
+  ).rejects.toThrow("INVALID_CONNECTOR_HEADER");
+  expect(fetchImpl).not.toHaveBeenCalled();
+  await transport.execute({
+    path: "/v1",
+    headers: {
+      "X-Forwarded-For": "fixture",
+      "X-Kosmora-Authorization": "fixture",
+      "Content-Length": "999",
+      "Connection": "upgrade",
+      "X-Test": "ok"
+    }
+  }, context);
+  expect(fetchImpl.mock.calls[0]?.[1].headers).toEqual({ "x-test": "ok" });
 });

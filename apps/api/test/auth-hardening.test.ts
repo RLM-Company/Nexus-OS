@@ -38,8 +38,17 @@ const fixture = async () => {
     return app;
   };
   return {
-    db, registration, identity, password, email, owner, now, createApp,
-    advance: (ms: number) => { clock += ms; }
+    db,
+    registration,
+    identity,
+    password,
+    email,
+    owner,
+    now,
+    createApp,
+    advance: (ms: number) => {
+      clock += ms;
+    }
   };
 };
 const cookie = (value: string | string[] | undefined, name: string) => {
@@ -77,35 +86,60 @@ it("persists admission across store instances, expires windows and rejects passw
 });
 
 it("requires a second factor after enrollment, rotates sessions and prevents replay", async () => {
-  const { db, registration, identity, owner, email, password, now, advance, createApp } = await fixture();
+  const { db, registration, identity, owner, email, password, now, advance, createApp } =
+    await fixture();
   const app = createApp();
   const original = identity.issueSession({
-    ownerId: owner, actorId: owner, assurance: "single_factor", ttlMs: 3600000
+    ownerId: owner,
+    actorId: owner,
+    assurance: "single_factor",
+    ttlMs: 3600000
   });
   const originalCookie = "__Host-kosmora-session=" + original.token;
-  const post = (url: string, values: Record<string, string>, sessionCookie = "") => app.inject({
-    method: "POST", url,
-    headers: { origin, "content-type": "application/x-www-form-urlencoded", cookie: sessionCookie },
-    payload: new URLSearchParams(values).toString()
-  });
+  const post = (url: string, values: Record<string, string>, sessionCookie = "") =>
+    app.inject({
+      method: "POST",
+      url,
+      headers: {
+        origin,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: sessionCookie
+      },
+      payload: new URLSearchParams(values).toString()
+    });
   const begin = await post("/auth/account/mfa/start", { password }, originalCookie);
   expect(begin.statusCode, begin.body).toBe(200);
   const secretText = /<code>([A-Z2-7]{32})<\/code>/u.exec(begin.body)?.[1];
   expect(secretText).toBeTruthy();
   const secret = decodeBase32(secretText!);
-  const enrolled = await post("/auth/account/mfa/confirm", {
-    code: totp(secret, Math.floor(now()/30000))
-  }, originalCookie);
+  const enrolled = await post(
+    "/auth/account/mfa/confirm",
+    {
+      code: totp(secret, Math.floor(now() / 30000))
+    },
+    originalCookie
+  );
   expect(enrolled.statusCode, enrolled.body).toBe(200);
   expect(enrolled.headers["cache-control"]).toBe("no-store");
-  const codes = [...enrolled.body.matchAll(/<code>([a-f0-9]{32})<\/code>/gu)].map((match) => match[1]!);
+  const codes = [...enrolled.body.matchAll(/<code>([a-f0-9]{32})<\/code>/gu)].map(
+    (match) => match[1]!
+  );
   expect(codes).toHaveLength(10);
   expect(identity.resolveSession(original.token)).toBeNull();
-  expect(() => identity.issueSession({
-    ownerId: owner, actorId: owner, assurance: "single_factor", ttlMs: 3600000
-  })).toThrow("Second factor required");
-  expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM auth_mfa_factors").all())).not.toContain(secretText);
-  expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM auth_mfa_recovery").all())).not.toContain(codes[0]);
+  expect(() =>
+    identity.issueSession({
+      ownerId: owner,
+      actorId: owner,
+      assurance: "single_factor",
+      ttlMs: 3600000
+    })
+  ).toThrow("Second factor required");
+  expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM auth_mfa_factors").all())).not.toContain(
+    secretText
+  );
+  expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM auth_mfa_recovery").all())).not.toContain(
+    codes[0]
+  );
   const login = async () => {
     const response = await post("/auth/login", { email, password, remember: "on" });
     expect(response.statusCode).toBe(303);
@@ -114,13 +148,19 @@ it("requires a second factor after enrollment, rotates sessions and prevents rep
   };
   let pending = await login();
   expect(pending).not.toBe("");
-  expect((await app.inject({
-    url: "/auth/verify",
-    headers: { cookie: pending, "x-forwarded-uri": "/api/v1/identity/sessions" }
-  })).statusCode).toBe(401);
-  expect((await post("/auth/mfa", { code: totp(secret, Math.floor(now()/30000)) }, pending)).statusCode).toBe(403);
+  expect(
+    (
+      await app.inject({
+        url: "/auth/verify",
+        headers: { cookie: pending, "x-forwarded-uri": "/api/v1/identity/sessions" }
+      })
+    ).statusCode
+  ).toBe(401);
+  expect(
+    (await post("/auth/mfa", { code: totp(secret, Math.floor(now() / 30000)) }, pending)).statusCode
+  ).toBe(403);
   advance(30000);
-  const code = totp(secret, Math.floor(now()/30000));
+  const code = totp(secret, Math.floor(now() / 30000));
   const complete = await post("/auth/mfa", { code }, pending);
   expect(complete.statusCode, complete.body).toBe(303);
   const full = cookie(complete.headers["set-cookie"], "__Host-kosmora-session");
@@ -131,7 +171,9 @@ it("requires a second factor after enrollment, rotates sessions and prevents rep
   expect((await post("/auth/mfa", { code: codes[0]! }, pending)).statusCode).toBe(303);
   expect(registration.mfa.challengeOwner(pending.split("=")[1]!)).toBeNull();
   pending = await login();
-  expect(registration.mfa.finishLogin(pending.split("=")[1]!, codes[0]!, () => "unexpected")).toBeNull();
+  expect(
+    registration.mfa.finishLogin(pending.split("=")[1]!, codes[0]!, () => "unexpected")
+  ).toBeNull();
   expect(db.sqlite.prepare("SELECT COUNT(*) n FROM auth_mfa_recovery").get()?.n).toBe(9);
 });
 

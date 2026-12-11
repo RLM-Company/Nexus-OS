@@ -89,7 +89,10 @@ export class WebSearch {
       await response.body?.cancel().catch(() => undefined);
       signal.throwIfAborted();
     }
-    if (!response.ok || !response.body) throw new Error("Search unavailable");
+    if (!response.ok || !response.body) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error("Search unavailable");
+    }
     const reader = response.body.getReader();
     const parts: Uint8Array[] = [];
     let size = 0;
