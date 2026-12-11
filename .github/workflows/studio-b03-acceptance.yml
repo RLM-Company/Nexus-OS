@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/release-b01-studio-media' || github.ref_name == 'feat/release-b01-studio-media'
+    if: github.head_ref == 'feat/release-b01-studio-media' || github.ref_name == 'feat/release-b01-studio-media' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/kosmora-1.0-acceptance') || (github.event_name == 'workflow_dispatch' && github.ref_name == 'integration/kosmora-1.0-acceptance')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -40,6 +40,8 @@ jobs:
             base64 -w 120 "$f"
             printf '\nKOSMORA_FORMAT_END\n'
           done
+          # Never accept a formatter-modified checkout as the final candidate.
+          git diff --exit-code
       - run: pnpm typecheck
       - run: pnpm lint
         if: always()

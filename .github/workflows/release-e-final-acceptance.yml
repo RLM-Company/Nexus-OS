@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.head_ref == 'feat/release-e13-acceptance' || github.ref_name == 'feat/release-e13-acceptance'
+    if: github.head_ref == 'feat/release-e13-acceptance' || github.ref_name == 'feat/release-e13-acceptance' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/kosmora-1.0-acceptance') || (github.event_name == 'workflow_dispatch' && github.ref_name == 'integration/kosmora-1.0-acceptance')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
