@@ -348,3 +348,15 @@ describe("unknown pricing routing tie (live NaN regression)", () => {
     );
   });
 });
+
+it("expires external routing evidence without requiring a process restart", () => {
+  let now = Date.parse("2026-08-24T00:00:00.000Z");
+  const expiration = "2026-08-25T00:00:00.000Z";
+  const candidate = entry();
+  candidate.source.valid_until = expiration;
+  const registry = new ModelRegistry(document([candidate]), { now: () => now });
+  const router = new ModelRouter(registry);
+  expect(router.resolve(request()).model_id).toBe("model-a");
+  now = Date.parse(expiration);
+  expectRouteError(() => router.resolve(request()), "NO_ENABLED_MODEL");
+});

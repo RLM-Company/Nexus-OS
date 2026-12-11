@@ -1765,6 +1765,42 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     };
   });
 
+  app.get("/api/v1/studio/provider-status", (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const identity = identityFor(request);
+    if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+      return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
+    const textRoute = (vision: boolean) => {
+      if (dependencies.config.modelProvider === "mock")
+        return { configured: false, reason: "FIXTURE_ONLY" };
+      if (!dependencies.modelGateway || !dependencies.chat)
+        return { configured: false, reason: "ROUTE_UNAVAILABLE" };
+      try {
+        const probe = dependencies.chat.buildRequest({
+          chatId: randomUUID(),
+          runId: randomUUID(),
+          messages: []
+        });
+        probe.routing.fallback_allowed = false;
+        if (vision) probe.routing.required_features.push("vision");
+        dependencies.modelGateway.assertRoute(probe);
+        return { configured: true, reason: null };
+      } catch {
+        return { configured: false, reason: "ROUTE_UNAVAILABLE" };
+      }
+    };
+    return {
+      text: textRoute(false),
+      vision: textRoute(true),
+      search: { configured: dependencies.webSearch?.configured ?? false },
+      image: dependencies.mediaService?.imageStudioCapability() ?? {
+        ready: false,
+        reason: "MEDIA_UNAVAILABLE"
+      },
+      live_probe_performed: false
+    };
+  });
+
   app.get(
     "/api/v1/model-runtime",
     { schema: { response: { 200: ModelRuntimeStatusSchema } } },

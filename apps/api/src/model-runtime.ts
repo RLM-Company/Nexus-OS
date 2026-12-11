@@ -128,9 +128,10 @@ export const buildModelRuntime = async (
     const registered = registry.get(route.providerId, route.modelId);
     if (!registered || registered.status !== "active" || registered.protocol !== route.protocol)
       throw Error("Additional model route is not active in Model Registry");
-    if (
-      adapters.some((adapter) => adapter.id === route.providerId && adapter.modelId === route.modelId)
-    )
+    const duplicate = adapters.some(
+      (adapter) => adapter.id === route.providerId && adapter.modelId === route.modelId
+    );
+    if (duplicate)
       throw Error("Duplicate configured model route");
     const apiKey = options.additionalSecretResolver
       ? await options.additionalSecretResolver(route.secretEnv)

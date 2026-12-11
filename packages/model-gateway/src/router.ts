@@ -76,8 +76,8 @@ export class ModelRouter {
     configured: (entry: ModelRegistryEntry) => boolean = () => true
   ): ModelRoute {
     let candidates = this.#registry
-      .list()
-      .filter((entry) => entry.status === "active" && configured(entry));
+      .activeEntries()
+      .filter(configured);
     if (candidates.length === 0) throw new ModelRouteError("NO_ENABLED_MODEL");
 
     candidates = candidates.filter(

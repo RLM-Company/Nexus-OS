@@ -213,3 +213,19 @@ describe("media gateway without paid network", () => {
     ).toThrow("AUDIO_FORMAT_INVALID");
   });
 });
+
+it("reports the editing gate separately from image generation configuration", () => {
+  const service = new MediaService({
+    directory: temp(),
+    paidEnabled: true,
+    imageEditingEnabled: false,
+    ownerBudget: fakeBudget(),
+    adapter: new OpenAIMediaAdapter("fixture")
+  });
+  expect(service.imageStudioCapability()).toMatchObject({
+    ready: true,
+    editing_ready: false,
+    editing_reason: "EDITING_UNAVAILABLE",
+    live_probe_performed: false
+  });
+});

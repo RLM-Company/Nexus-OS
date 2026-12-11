@@ -19,7 +19,11 @@ export interface WebSearchOptions {
 export class WebSearch {
   readonly #origin: string;
   readonly #fetch: typeof fetch;
-  constructor(origin = "", fetchImplementation: typeof fetch = fetch) {
+  constructor(
+    origin = "",
+    fetchImplementation: typeof fetch = fetch,
+    private readonly engineFallback = false
+  ) {
     if (origin && !["http://search:8080", "http://127.0.0.1:8080"].includes(origin))
       throw new Error("Invalid internal search origin");
     this.#origin = origin;
@@ -55,12 +59,41 @@ export class WebSearch {
     if (engine) params.set("engines", engine);
     if (options.language) params.set("language", options.language);
     if (options.timeRange) params.set("time_range", options.timeRange);
+    const deadline = AbortSignal.timeout(12_000);
+    const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    try {
+      return await this.#searchOnce(params, combined, engine, options.category, limit);
+    } catch (error) {
+      // Read-only, opt-in fallback through the same configured SearXNG instance.
+      // Never change a specifically selected engine or retry an aborted request.
+      if (
+        !this.engineFallback ||
+        engine ||
+        options.category === "images" ||
+        combined.aborted
+      )
+        throw error;
+      params.set("engines", "duckduckgo");
+      return this.#searchOnce(params, combined, "duckduckgo", options.category, limit);
+    }
+  }
+
+  async #searchOnce(
+    params: URLSearchParams,
+    signal: AbortSignal,
+    engine: "duckduckgo" | undefined,
+    category: WebSearchOptions["category"],
+    limit: number
+  ) {
+    signal.throwIfAborted();
     const response = await this.#fetch(`${this.#origin}/search?${params}`, {
       redirect: "error",
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(12_000)])
-        : AbortSignal.timeout(12_000)
+      signal
     });
+    if (signal.aborted) {
+      await response.body?.cancel().catch(() => undefined);
+      signal.throwIfAborted();
+    }
     if (!response.ok || !response.body) throw new Error("Search unavailable");
     const reader = response.body.getReader();
     const parts: Uint8Array[] = [];
@@ -68,6 +101,7 @@ export class WebSearch {
     try {
       while (true) {
         const { value, done } = await reader.read();
+        signal.throwIfAborted();
         if (done) break;
         size += value.length;
         if (size > 400_000) {
@@ -77,6 +111,7 @@ export class WebSearch {
         parts.push(value);
       }
     } finally {
+      if (signal.aborted) await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
     const body = JSON.parse(Buffer.concat(parts).toString("utf8")) as {
@@ -126,7 +161,7 @@ export class WebSearch {
             .slice(0, limit);
         let imageUrl: string | undefined;
         if (
-          options.category === "images" &&
+          category === "images" &&
           typeof item.img_src === "string" &&
           item.img_src.length <= 1500
         ) {
@@ -152,7 +187,7 @@ export class WebSearch {
       }
     }
     return {
-      query: query.trim(),
+      query: params.get("q")!,
       searched_at: new Date().toISOString(),
       items,
       result_count: body.results.length

@@ -397,11 +397,7 @@ it("loads several models and providers with isolated credentials without making 
       { provider_id: "vibecode", model_id: "second-model", configured: true, live_verified: false },
       { provider_id: "reserve", model_id: "reserve-model", configured: true, live_verified: false }
     ]);
-    const req = runtime.manager.buildRequest({
-      projectId: "fixture",
-      runId: "fixture",
-      messages: []
-    });
+    const req = runtime.manager.buildRequest({ projectId: "p", runId: "r", messages: [] });
     expect(req.routing.fallback_allowed).toBe(true);
     req.routing.preferred_model_alias = "second-model";
     expect(() => runtime.gateway.assertRoute(req)).not.toThrow();
