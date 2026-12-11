@@ -59,3 +59,21 @@ jobs:
         env:
           KOSMORA_E2E_PRODUCTION: "1"
           NEXT_TELEMETRY_DISABLED: "1"
+      - name: Verify office artifact roundtrips
+        if: always()
+        run: pnpm --filter @cosmora/web exec playwright test e2e/documents-v2-acceptance.spec.ts e2e/tables-v2-acceptance.spec.ts e2e/presentation-history.spec.ts e2e/presentation-editing.spec.ts e2e/presentation-work.spec.ts --workers=1
+        env:
+          KOSMORA_E2E_PRODUCTION: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Preserve synthetic office acceptance outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: office-b02-proof
+          path: |
+            apps/web/test-results/**/*.docx
+            apps/web/test-results/**/*.txt
+            apps/web/test-results/**/*.xlsx
+            apps/web/test-results/**/*.pptx
+          if-no-files-found: warn
+          retention-days: 7
