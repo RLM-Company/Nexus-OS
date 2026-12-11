@@ -7,10 +7,18 @@ const check = (condition, code) => {
 };
 
 // No execution is armed here. Only synthetic accounts and a persisted draft graph.
-export async function runStarsPreflight({ origin, token, collaboratorToken, collaborator, evidence }) {
+export async function runStarsPreflight({
+  origin,
+  token,
+  collaboratorToken,
+  collaborator,
+  evidence,
+  project
+}) {
   const url = new URL(origin);
   check(url.protocol === "http:" && url.hostname === "127.0.0.1", "LOOPBACK_REQUIRED");
   check(token && collaboratorToken && token !== collaboratorToken, "TWO_SESSIONS_REQUIRED");
+  check(/^[a-f0-9-]{36}$/.test(project ?? ""), "ACTIVE_FIXTURE_REQUIRED");
   const report = { scenario: "I03-stars-preflight", max_model_requests: 0, checks: [], ok: false };
   const save = () =>
     writeFileSync(join(evidence, "stars-preflight.json"), JSON.stringify(report, null, 2), {
@@ -32,19 +40,27 @@ export async function runStarsPreflight({ origin, token, collaboratorToken, coll
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(10000)
     });
-    check(response.status === status, "STARS_HTTP_" + method + "_" + response.status);
+    if (response.status !== status) {
+      report.failure = { route, method, expected_status: status, actual_status: response.status };
+      try {
+        const body = await response.json();
+        const code = typeof body.error === "string" ? body.error : body.error?.code;
+        if (typeof code === "string" && /^[A-Z0-9_]{1,80}$/.test(code))
+          report.failure.code = code;
+      } catch {
+        // Never preserve raw response bodies.
+      }
+      save();
+      throw new Error(report.failure.code ?? "STARS_HTTP_" + method + "_" + response.status);
+    }
     return response.json();
   };
   const post = (route, auth, body, status = 200) => request(route, auth, "POST", body, status);
   save();
   try {
-    const project = randomUUID();
-    await post(
-      "/api/v1/projects/empty",
-      token,
-      { client_project_id: project, title: "Synthetic STARS preflight" },
-      201
-    );
+    const detail = await request("/api/v1/projects/" + project, token);
+    check(detail.project?.status === "ACTIVE", "ACTIVE_FIXTURE_REQUIRED");
+    phase("active_synthetic_project");
     const members = "/api/v1/projects/" + project + "/members";
     await request(members, collaboratorToken, "GET", undefined, 404);
     await post(members + "/invite", token, { account_id: collaborator, role: "viewer" });
@@ -96,6 +112,7 @@ export async function runStarsPreflight({ origin, token, collaboratorToken, coll
       },
       201
     );
+    phase("hierarchy_created");
     const created = await post("/api/v1/stars/missions", token, {
       client_request_id: randomUUID(),
       team_scope: scope,
@@ -117,19 +134,24 @@ export async function runStarsPreflight({ origin, token, collaboratorToken, coll
       dependencies: { b: ["a"] },
       expected_version: brief.version
     });
+    phase("mission_plan_created");
     const body = { project_id: project, zones: { a: "research", b: "delivery" } };
     const delegated = await post(mission + "/delegation", token, body);
     const graph = delegated.graph;
     check(graph.nodes.length === 2, "TWO_NODES_REQUIRED");
     check(graph.nodes.find((n) => n.id === "b")?.depends_on.includes("a"), "DEPENDENCY_REQUIRED");
-    check(graph.nodes.every((n) => n.attempts.length === 0), "UNEXPECTED_EXECUTION");
+    check(
+      graph.nodes.every((n) => n.attempts.length === 0),
+      "UNEXPECTED_EXECUTION"
+    );
+    phase("dependent_graph_created_without_execution");
     const replay = await post(mission + "/delegation", token, body);
     check(replay.graph.id === graph.id, "DELEGATION_REPLAY_DUPLICATED");
     await request(mission, collaboratorToken, "GET", undefined, 404);
     await post(
-      mission + "/delegation/execute",
+      mission + "/events",
       collaboratorToken,
-      { expected_version: delegated.mission_version, max_model_requests: 6 },
+      { type: "pause", expected_version: delegated.mission_version },
       404
     );
     phase("hierarchy_delegation_dependency_replay_and_private_mission_isolation");

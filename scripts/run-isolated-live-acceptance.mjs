@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { IdentityStore, openDatabase, runMigrations } from "../packages/db/dist/index.js";
+import { randomUUID } from "node:crypto";
+import { IdentityStore, ProjectStore, openDatabase, runMigrations } from "../packages/db/dist/index.js";
 import { checkProviderConnection } from "./provider-connection-check.mjs";
 import { runLiveAcceptance } from "./live-ai-work-acceptance.mjs";
 import { runChatCancellation } from "./i02-chat-cancellation.mjs";
@@ -124,6 +125,7 @@ async function main() {
     const db = openDatabase(databaseUrl);
     let token;
     let collaboratorToken;
+    let starsProject;
     const collaborator = "isolated-acceptance-collaborator";
     try {
       await runMigrations(db);
@@ -137,6 +139,15 @@ async function main() {
         ttlMs: 1200000
       }).token;
       if (mode === "stars-preflight") {
+        // A draft project cannot own a WorkDAG. Seed an active synthetic project
+        // without admitting a chat run or changing the production API contract.
+        starsProject = randomUUID();
+        new ProjectStore(db.sqlite).createEmptyProject(
+          starsProject,
+          "Synthetic STARS preflight",
+          owner,
+          "ACTIVE"
+        );
         identity.registerActor(collaborator, collaborator, "owner");
         collaboratorToken = identity.issueSession({
           ownerId: collaborator,
@@ -221,7 +232,14 @@ async function main() {
       return;
     }
     if (mode === "stars-preflight") {
-      await runStarsPreflight({ origin, token, collaboratorToken, collaborator, evidence });
+      await runStarsPreflight({
+        origin,
+        token,
+        collaboratorToken,
+        collaborator,
+        evidence,
+        project: starsProject
+      });
       metadata.ok = true;
       return;
     }
