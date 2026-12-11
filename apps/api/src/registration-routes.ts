@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { isIP } from "node:net";
 import type { IdentityStore } from "@cosmora/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
@@ -79,6 +80,7 @@ const readCookie = (request: FastifyRequest, name: string): string | null => {
 
 export interface RegistrationOptions {
   origin: string;
+  trustProxyClientIp?: boolean;
   store: RegistrationStore;
   identity: IdentityStore;
   accounts?: AccountStore;
@@ -126,26 +128,23 @@ export function registerRegistrationRoutes(
 ): void {
   if (new URL(options.origin).origin !== options.origin || !options.origin.startsWith("https://"))
     throw Error("Registration requires an exact HTTPS origin");
-  const buckets = new Map<string, { count: number; until: number }>();
   const allowed = (request: FastifyRequest) => {
-    const now = Date.now();
-    for (const [key, value] of buckets) if (value.until <= now) buckets.delete(key);
+    const forwarded = request.headers["x-kosmora-client-ip"];
     const ip =
-      typeof request.headers["x-kosmora-client-ip"] === "string"
-        ? request.headers["x-kosmora-client-ip"].slice(0, 100)
+      options.trustProxyClientIp && typeof forwarded === "string" && isIP(forwarded)
+        ? forwarded
         : request.ip;
-    if (buckets.size >= 4096 && !buckets.has(ip)) return false;
-    let permitted = true;
-    for (const [key, limit] of [
-      ["all", 120],
-      [ip, 10]
-    ] as const) {
-      const current = buckets.get(key) ?? { count: 0, until: now + 15 * 60 * 1000 };
-      current.count++;
-      buckets.set(key, current);
-      if (current.count > limit) permitted = false;
-    }
-    return permitted;
+    const scope = request.url.split("?", 1)[0] ?? "";
+    const email = request.body instanceof URLSearchParams
+      ? normalizedEmail(request.body.get("email") ?? "")
+      : null;
+    // Global budget first bounds both expensive work and unique persisted keys.
+    return (
+      options.store.admitAuthAttempt("global", "all", 120) &&
+      options.store.admitAuthAttempt("ip", ip, 60) &&
+      options.store.admitAuthAttempt("route:" + scope, ip, 10) &&
+      (!email || options.store.admitAuthAttempt("email:" + scope, email, 10))
+    );
   };
   const ownOrigin = (request: FastifyRequest) => request.headers.origin === options.origin;
   const redirect = (reply: FastifyReply, destination: string, cookies?: string | string[]) =>
@@ -256,8 +255,8 @@ export function registerRegistrationRoutes(
           email,
           `${options.origin}/auth/recovery/reset?token=${encodeURIComponent(token)}`
         );
-    } catch (cause) {
-      request.log.error({ cause }, "Password reset delivery failed");
+    } catch {
+      request.log.error({ requestId: request.id }, "Password reset delivery failed");
     }
     return reply.headers(publicHeaders).type("text/html")
       .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Проверьте почту</title>
@@ -278,6 +277,7 @@ export function registerRegistrationRoutes(
   app.post("/auth/recovery/reset", async (request, reply) => {
     if (!options.sendPasswordReset) return reply.code(404).send();
     if (!ownOrigin(request)) return reply.code(403).send();
+    if (!allowed(request)) return reply.code(429).header("retry-after", "900").send();
     const form = request.body as Form;
     if (
       !(form instanceof URLSearchParams) ||
@@ -405,6 +405,7 @@ export function registerRegistrationRoutes(
   });
   app.post("/auth/confirm", async (request, reply) => {
     if (!ownOrigin(request)) return reply.code(403).send();
+    if (!allowed(request)) return reply.code(429).header("retry-after", "900").send();
     const form = request.body as Form;
     const ownerId =
       form instanceof URLSearchParams && form.getAll("token").length === 1
@@ -688,8 +689,8 @@ export function registerRegistrationRoutes(
           email,
           `${options.origin}/auth/account/email-change/confirm?token=${encodeURIComponent(token)}`
         );
-    } catch (cause) {
-      request.log.error({ cause }, "Email change request failed");
+    } catch {
+      request.log.error({ requestId: request.id }, "Email change request failed");
       return reply.code(503).send("Не удалось отправить подтверждение.");
     }
     return reply
@@ -716,6 +717,7 @@ export function registerRegistrationRoutes(
   app.post("/auth/account/email-change/confirm", async (request, reply) => {
     if (!options.sendEmailChange) return reply.code(404).send();
     if (!ownOrigin(request)) return reply.code(403).send();
+    if (!allowed(request)) return reply.code(429).header("retry-after", "900").send();
     const form = request.body as Form;
     if (!(form instanceof URLSearchParams) || form.getAll("token").length !== 1)
       return reply.code(400).send();
@@ -856,6 +858,7 @@ export function registerRegistrationRoutes(
   });
   app.post("/auth/account/email", async (request, reply) => {
     if (!ownOrigin(request)) return reply.code(403).send();
+    if (!allowed(request)) return reply.code(429).header("retry-after", "900").send();
     const token = readCookie(request, SESSION_COOKIE);
     const current = token ? options.identity.resolveSession(token) : null;
     const form = request.body as Form;

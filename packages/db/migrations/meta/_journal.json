@@ -813,6 +813,13 @@
       "when": 1796649600029,
       "tag": "0119_finance_controls",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "6",
+      "when": 1796649600030,
+      "tag": "0120_auth_security",
+      "breakpoints": true
     }
   ]
 }

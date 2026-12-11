@@ -521,6 +521,7 @@ try {
       ? {
           registration: {
             origin: config.webOrigin,
+            trustProxyClientIp: process.env.KOSMORA_TRUST_AUTH_PROXY_IP === "1",
             store: new RegistrationStore(database.sqlite),
             identity: identityStore,
             accounts: accountStore,
