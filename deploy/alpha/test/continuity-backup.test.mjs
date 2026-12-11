@@ -164,3 +164,25 @@ test(
     await assert.rejects(verifyContinuityBackup(directory), /inventory mismatch/u);
   }
 );
+
+test("independently pinned manifest is required for a trusted recovery receipt", async (t) => {
+  const f = fixture(t);
+  const created = await createContinuityBackup(f);
+  assert.match(created.manifestSha256, /^[a-f0-9]{64}$/u);
+  const restored = await restoreContinuityBackup({
+    bundle: created.directory,
+    parent: f.parent,
+    expectedManifestSha256: created.manifestSha256
+  });
+  const receipt = JSON.parse(readFileSync(join(restored.directory, "restore-complete.json"), "utf8"));
+  assert.equal(receipt.independently_pinned, true);
+  assert.equal(receipt.production_promotion_authorized, false);
+  await assert.rejects(
+    restoreContinuityBackup({
+      bundle: created.directory,
+      parent: f.parent,
+      expectedManifestSha256: "0".repeat(64)
+    }),
+    /trust anchor mismatch/u
+  );
+});
