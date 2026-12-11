@@ -133,3 +133,16 @@ export function readSiteProjectArchive(archive: Uint8Array): string {
     return invalid();
   }
 }
+
+
+/** Deployment files only, not a restorable project. Preserve the existing
+ * backup format and validate the original archive before removing metadata. */
+export function createSiteHostingArchive(archive: Uint8Array): Uint8Array {
+  readSiteProjectArchive(archive);
+  const entries = unzipSync(archive);
+  delete entries[PROJECT_ENTRY];
+  delete entries["README.txt"];
+  const output = zipSync(entries, { level: 6 });
+  if (output.byteLength > SITE_ARCHIVE_MAX_BYTES) throw Error("HOSTING_ARCHIVE_LIMIT");
+  return output;
+}

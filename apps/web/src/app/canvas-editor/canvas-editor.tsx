@@ -1474,6 +1474,8 @@ function ScopedCanvasEditor({
             siteMode === "preview" && (
               <SiteInteractivePreview
                 content={activeSitePreview}
+                projectSource={draft.content}
+                pagePath={siteSelectedFile?.kind === "page" ? siteSelectedFile.path : "index.html"}
                 pages={(() => {
                   try {
                     return draft.format === "code"
@@ -1486,7 +1488,10 @@ function ScopedCanvasEditor({
                   }
                 })()}
                 onNavigate={(path) => {
-                  setSiteFileSelection({ scope: siteFileScope, path });
+                  if (draft.format !== "code") return path === "index.html" ? activeSitePreview : null;
+                  const next = sitePageForPreview(parseSiteProject(draft.content), path);
+                  if (next !== null) setSiteFileSelection({ scope: siteFileScope, path });
+                  return next;
                 }}
               />
             )}
