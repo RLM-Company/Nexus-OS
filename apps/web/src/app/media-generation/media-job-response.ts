@@ -43,8 +43,8 @@ function validAssetSummary(value: unknown): boolean {
   return (
     typeof asset.mime === "string" &&
     /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(asset.mime) &&
-    typeof asset.extension === "string" &&
-    /^[a-z0-9]{1,12}$/i.test(asset.extension) &&
+    (asset.extension === undefined ||
+      (typeof asset.extension === "string" && /^[a-z0-9]{1,12}$/i.test(asset.extension))) &&
     typeof asset.bytes === "number" &&
     Number.isSafeInteger(asset.bytes) &&
     asset.bytes > 0 &&

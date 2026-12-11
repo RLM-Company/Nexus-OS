@@ -1489,7 +1489,8 @@ function ScopedCanvasEditor({
                   }
                 })()}
                 onNavigate={(path) => {
-                  if (draft.format !== "code") return path === "index.html" ? activeSitePreview : null;
+                  if (draft.format !== "code")
+                    return path === "index.html" ? activeSitePreview : null;
                   const next = sitePageForPreview(parseSiteProject(draft.content), path);
                   if (next !== null) setSiteFileSelection({ scope: siteFileScope, path });
                   return next;

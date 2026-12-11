@@ -28,7 +28,7 @@ const source = JSON.stringify({
     {
       slug: "about",
       title: "О нас",
-      html: "<html><head><title>О нас</title></head><body><h1>О студии</h1><a href=\"index.html\">На главную</a></body></html>"
+      html: '<html><head><title>О нас</title></head><body><h1>О студии</h1><a href="index.html">На главную</a></body></html>'
     }
   ],
   resources: [],

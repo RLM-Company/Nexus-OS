@@ -42,11 +42,20 @@ export function inspectSiteForms(html: string): FormDefinition[] {
         continue;
       }
       seen.add(name);
-      const field: Field = { name, type: type as Field["type"], required: control.hasAttribute("required") };
+      const field: Field = {
+        name,
+        type: type as Field["type"],
+        required: control.hasAttribute("required")
+      };
       if (type === "number") {
         for (const key of ["min", "max", "step"] as const) {
           const value = control.getAttribute(key);
-          if (value !== null && (value === "any" && key === "step" || value.trim() !== "" && Number.isFinite(Number(value)))) field[key] = value;
+          if (
+            value !== null &&
+            ((value === "any" && key === "step") ||
+              (value.trim() !== "" && Number.isFinite(Number(value))))
+          )
+            field[key] = value;
         }
       }
       if (type === "text" || type === "email" || type === "textarea") {
@@ -54,15 +63,25 @@ export function inspectSiteForms(html: string): FormDefinition[] {
           const value = control.getAttribute(key.toLowerCase());
           if (value !== null && /^\d{1,6}$/.test(value)) {
             field[key] = Math.min(500, Number(value));
-            if (Number(value) > 500) limitations.push("Длина поля " + name + " ограничена 500 символами в тесте.");
+            if (Number(value) > 500)
+              limitations.push("Длина поля " + name + " ограничена 500 символами в тесте.");
           }
         }
       }
-      if (control.hasAttribute("pattern") || control.hasAttribute("readonly")) limitations.push("Специальные ограничения поля " + name + " не моделируются.");
+      if (control.hasAttribute("pattern") || control.hasAttribute("readonly"))
+        limitations.push("Специальные ограничения поля " + name + " не моделируются.");
       if (type === "select") {
-        const options = [...control.querySelectorAll("option")].filter((option) => !option.matches(":disabled"));
-        if (options.length > 50) limitations.push("Проверяются только первые 50 вариантов " + name + ".");
-        field.options = options.slice(0, 50).map((option) => ({ value: option.value.slice(0, 500), label: (option.label || option.textContent || "").slice(0, 200) }));
+        const options = [...control.querySelectorAll("option")].filter(
+          (option) => !option.matches(":disabled")
+        );
+        if (options.length > 50)
+          limitations.push("Проверяются только первые 50 вариантов " + name + ".");
+        field.options = options
+          .slice(0, 50)
+          .map((option) => ({
+            value: option.value.slice(0, 500),
+            label: (option.label || option.textContent || "").slice(0, 200)
+          }));
       }
       fields.push(field);
     }
@@ -114,14 +133,32 @@ export function SiteFormTester({ content }: { content: string }) {
               {field.name}
               {field.required ? " *" : ""}
               {field.type === "textarea" ? (
-                <textarea aria-label={field.name} maxLength={field.maxLength ?? 500} minLength={field.minLength} required={field.required} />
+                <textarea
+                  aria-label={field.name}
+                  maxLength={field.maxLength ?? 500}
+                  minLength={field.minLength}
+                  required={field.required}
+                />
               ) : field.type === "select" ? (
                 <select aria-label={field.name} required={field.required} defaultValue="">
                   <option value="">Выберите вариант</option>
-                  {field.options?.map((option, i) => <option key={i} value={option.value}>{option.label}</option>)}
+                  {field.options?.map((option, i) => (
+                    <option key={i} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
                 </select>
               ) : (
-                <input aria-label={field.name} type={field.type} required={field.required} maxLength={field.maxLength ?? 500} minLength={field.minLength} min={field.min} max={field.max} step={field.step} />
+                <input
+                  aria-label={field.name}
+                  type={field.type}
+                  required={field.required}
+                  maxLength={field.maxLength ?? 500}
+                  minLength={field.minLength}
+                  min={field.min}
+                  max={field.max}
+                  step={field.step}
+                />
               )}
             </label>
           ))}
@@ -132,8 +169,8 @@ export function SiteFormTester({ content }: { content: string }) {
       ))}
       {result?.source === content && (
         <p role="status">
-          Локальная валидация поддерживаемых полей пройдена: {result.form}, поля {result.fields.join(", ")}. Данные не
-          отправлены и не сохранены.
+          Локальная валидация поддерживаемых полей пройдена: {result.form}, поля{" "}
+          {result.fields.join(", ")}. Данные не отправлены и не сохранены.
         </p>
       )}
       <details>

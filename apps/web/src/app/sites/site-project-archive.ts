@@ -134,7 +134,6 @@ export function readSiteProjectArchive(archive: Uint8Array): string {
   }
 }
 
-
 /** Deployment files only, not a restorable project. Preserve the existing
  * backup format and validate the original archive before removing metadata. */
 export function createSiteHostingArchive(archive: Uint8Array): Uint8Array {

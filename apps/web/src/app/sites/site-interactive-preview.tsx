@@ -13,7 +13,9 @@ export function interactiveSiteDocument(html: string, nonce: string, pages: stri
   const source = document.createElement("template");
   source.innerHTML = html;
   const used = new Set([...source.content.querySelectorAll("[id]")].map((node) => node.id));
-  for (const [index, node] of [...source.content.querySelectorAll("a[href],button[data-site-action],[hidden]")].entries()) {
+  for (const [index, node] of [
+    ...source.content.querySelectorAll("a[href],button[data-site-action],[hidden]")
+  ].entries()) {
     if (!node.id) {
       let id = "kosmora-nav-" + index;
       while (used.has(id)) id += "-";
@@ -95,14 +97,20 @@ export function SiteInteractivePreview({
   pagePath: string;
   onNavigate: (path: string) => string | null;
 }) {
-  const [session, setSession] = useState<{ source: string; projectSource: string; path: string; nonce: string; html: string } | null>(
-    null
-  );
+  const [session, setSession] = useState<{
+    source: string;
+    projectSource: string;
+    path: string;
+    nonce: string;
+    html: string;
+  } | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [error, setError] = useState("");
   const frame = useRef<HTMLIFrameElement>(null);
   const active =
-    session?.source === content && session.projectSource === projectSource && session.path === pagePath
+    session?.source === content &&
+    session.projectSource === projectSource &&
+    session.path === pagePath
       ? session
       : null;
   useEffect(() => {
@@ -123,20 +131,26 @@ export function SiteInteractivePreview({
         data.value.length > 240
       )
         return;
-      if (data.kind === "navigate" && pages.includes(data.value)) {
+      const value = data.value;
+      if (data.kind === "navigate" && pages.includes(value)) {
         try {
-          const next = onNavigate(data.value);
+          const next = onNavigate(value);
           if (next === null) throw Error("PAGE_NOT_FOUND");
           const nonce = crypto.randomUUID();
-          setSession({ source: next, projectSource, path: data.value, nonce, html: interactiveSiteDocument(next, nonce, pages) });
-          setLogs((old) => [...old.slice(-29), "Страница: " + data.value]);
+          setSession({
+            source: next,
+            projectSource,
+            path: value,
+            nonce,
+            html: interactiveSiteDocument(next, nonce, pages)
+          });
+          setLogs((old) => [...old.slice(-29), "Страница: " + value]);
           setError("");
         } catch {
           setSession(null);
           setError("Не удалось открыть страницу в песочнице.");
         }
-      }
-      else if (data.kind === "log" || data.kind === "error") {
+      } else if (data.kind === "log" || data.kind === "error") {
         const message = (data.kind === "error" ? "Ошибка: " : "") + data.value;
         setLogs((old) => [...old.slice(-29), message]);
       }
@@ -147,7 +161,13 @@ export function SiteInteractivePreview({
   const start = () => {
     try {
       const nonce = crypto.randomUUID();
-      setSession({ source: content, projectSource, path: pagePath, nonce, html: interactiveSiteDocument(content, nonce, pages) });
+      setSession({
+        source: content,
+        projectSource,
+        path: pagePath,
+        nonce,
+        html: interactiveSiteDocument(content, nonce, pages)
+      });
       setLogs([]);
       setError("");
     } catch {

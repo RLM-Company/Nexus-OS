@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { createSiteHostingArchive, createSiteProjectArchive, readSiteProjectArchive } from "./site-project-archive";
+import {
+  createSiteHostingArchive,
+  createSiteProjectArchive,
+  readSiteProjectArchive
+} from "./site-project-archive";
 import { siteResourceFromBytes } from "./site-resource-upload";
 import { editSiteResource, parseSiteProject, sitePageForPreview } from "./site-project";
 
@@ -34,7 +38,9 @@ describe("Sites release integrity", () => {
     expect(published["README.txt"]).toBeUndefined();
     expect(published["index.html"]).toEqual(original["index.html"]);
     expect(readSiteProjectArchive(backup)).toBe(source);
-    expect(() => createSiteHostingArchive(zipSync({ ...original, "index.html": strToU8("wrong") }))).toThrow("INVALID_SITE_ARCHIVE");
+    expect(() =>
+      createSiteHostingArchive(zipSync({ ...original, "index.html": strToU8("wrong") }))
+    ).toThrow("INVALID_SITE_ARCHIVE");
   });
   it("refuses tampered files and unexpected archive paths", () => {
     const entries = unzipSync(createSiteProjectArchive(source));
