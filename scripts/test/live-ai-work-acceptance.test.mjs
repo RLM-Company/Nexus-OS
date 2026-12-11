@@ -276,7 +276,10 @@ test("work-only opt-in is explicit and cannot silently dispatch chat", async () 
     assert.equal(result.error, "HTTP_503");
     assert.equal(result.max_model_requests, 3);
     assert.deepEqual(result.chat_runs, []);
-    assert.equal(calls.some((route) => route.includes("/chats")), false);
+    assert.equal(
+      calls.some((route) => route.includes("/chats")),
+      false
+    );
     assert.ok(result.phases.some((p) => p.name === "work_only_chat_not_dispatched"));
   } finally {
     f.cleanup();

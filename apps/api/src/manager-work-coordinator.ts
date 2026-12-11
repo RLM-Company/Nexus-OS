@@ -791,6 +791,16 @@ export class ManagerWorkCoordinator {
           }
           work = this.current(work.id, work.owner_id);
           if (!signal.aborted && work.status === "running" && !this.isStopped(work)) {
+            // Preserve conservative reservations, but never undercount verified provider usage.
+            // The current call is already billed; the updated ceiling gates subsequent stages.
+            work.reserved_input_tokens += Math.max(
+              0,
+              (completion.usage.inputTokens ?? 0) - completion.route.estimated_input_tokens
+            );
+            work.reserved_output_tokens += Math.max(
+              0,
+              (completion.usage.outputTokens ?? 0) - completion.route.max_output_tokens
+            );
             // The Gateway measured the completed provider call. Exclude
             // context preparation, budget admission and response validation
             // after the receipt; this is not provider reasoning time.
@@ -822,6 +832,13 @@ export class ManagerWorkCoordinator {
           }
         ]
       });
+      // Keep the committed usage even when a provider reports more than the reservation.
+      // Do not publish or dispatch another stage after the task ceiling is exceeded.
+      if (
+        work.reserved_input_tokens > (work.request.max_input_tokens ?? Infinity) ||
+        work.reserved_output_tokens > (work.request.max_output_tokens ?? Infinity)
+      )
+        throw new Error("EXECUTION_BUDGET_EXCEEDED");
       // Empty/invalid output can fail Work without discarding verified provider usage.
       if (!content.trim()) throw new Error("INVALID_MODEL_OUTPUT");
       return content;

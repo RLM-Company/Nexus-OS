@@ -37,10 +37,7 @@ export function acceptanceStreamData(type, text, runId) {
 
 export function acceptanceConfiguration(env) {
   const workOnly = env.COSMORA_ACCEPTANCE_SCOPE === "work-only";
-  check(
-    env.COSMORA_ACCEPTANCE_SCOPE === undefined || workOnly,
-    "INVALID_ACCEPTANCE_SCOPE"
-  );
+  check(env.COSMORA_ACCEPTANCE_SCOPE === undefined || workOnly, "INVALID_ACCEPTANCE_SCOPE");
   check(
     env.COSMORA_LIVE_ACCEPTANCE === (workOnly ? WORK_OPT_IN : OPT_IN),
     "LIVE_ACCEPTANCE_OPT_IN_REQUIRED"
@@ -316,7 +313,8 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
       report.chat_runs.push(first.run_id);
       save();
       let timing = await stream(first, start);
-      if (adopted) timing = { replay_read_ms: timing.total_ms, first_delta_ms: null, total_ms: null };
+      if (adopted)
+        timing = { replay_read_ms: timing.total_ms, first_delta_ms: null, total_ms: null };
       const detail = await json("/api/v1/chats/" + first.chat.id);
       const answer = detail.messages.find(
         (m) => m.role === "assistant" && m.run_id === first.run_id && m.status === "completed"
@@ -563,6 +561,12 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
     check(
       rows.every((r) => Number.isInteger(r.input_tokens) && Number.isInteger(r.output_tokens)),
       "UNKNOWN_USAGE"
+    );
+    const workRows = rows.filter((r) => report.work_runs.includes(r.run_id));
+    check(
+      workRows.reduce((n, r) => n + r.input_tokens, 0) <= workBody.max_input_tokens &&
+        workRows.reduce((n, r) => n + r.output_tokens, 0) <= workBody.max_output_tokens,
+      "ACTUAL_WORK_BUDGET_EXCEEDED"
     );
     phase(
       config.workOnly

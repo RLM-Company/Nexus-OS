@@ -1579,6 +1579,21 @@ describe("durable Manager work", () => {
     expect(f.accountStore.summary("local-owner").total_counted_tokens).toBe(0);
   });
 
+  it("retains actual provider overage and stops Work before another stage", async () => {
+    const f = await fixture({ usage: { inputTokens: 33000, outputTokens: 100 } });
+    await f.coordinator.execute(f.work.id, "local-owner");
+    expect(f.get()).toMatchObject({
+      status: "failed",
+      error_code: "EXECUTION_BUDGET_EXCEEDED",
+      reserved_input_tokens: 33000,
+      model_requests: 1,
+      owner_budget_hold_id: null
+    });
+    expect(f.calls).toEqual(["manager_work_plan"]);
+    expect(f.accountStore.summary("local-owner").total_counted_tokens).toBe(33100);
+    expect(f.store.file(f.work.id, "local-owner", "result.md")).toBeNull();
+  });
+
   it("applies the real owner account ceiling to Work and deduplicates its canonical project usage", async () => {
     const limited = await fixture();
     limited.accountStore.update("local-owner", {

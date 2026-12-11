@@ -12,19 +12,19 @@ on:
         description: Maximum output tokens for the single live request
         type: choice
         options:
-          - '8'
-          - '64'
-        default: '8'
+          - "8"
+          - "64"
+        default: "8"
       acceptance_trial:
         description: Run isolated Kosmora acceptance instead of the provider smoke
         type: choice
         options:
-          - 'none'
-          - 'preflight'
-          - 'chat-work'
-          - 'work-only'
-          - 'cancellation'
-        default: 'none'
+          - "none"
+          - "preflight"
+          - "chat-work"
+          - "work-only"
+          - "cancellation"
+        default: "none"
   push:
     branches:
       - feat/b0-2-model-registry-router
