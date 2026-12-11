@@ -128,7 +128,9 @@ export const buildModelRuntime = async (
     const registered = registry.get(route.providerId, route.modelId);
     if (!registered || registered.status !== "active" || registered.protocol !== route.protocol)
       throw Error("Additional model route is not active in Model Registry");
-    if (adapters.some((adapter) => adapter.id === route.providerId && adapter.modelId === route.modelId))
+    if (
+      adapters.some((adapter) => adapter.id === route.providerId && adapter.modelId === route.modelId)
+    )
       throw Error("Duplicate configured model route");
     const apiKey = options.additionalSecretResolver
       ? await options.additionalSecretResolver(route.secretEnv)
@@ -154,7 +156,8 @@ export const buildModelRuntime = async (
     ...fallbackProviders,
     ...(allowMockFallback && preferredProvider !== "mock" ? ["mock"] : [])
   ];
-  const fallbackAllowed = fallbackOrder.length > 0 || (preferredProvider === "mock" && allowMockFallback);
+  const fallbackAllowed =
+    fallbackOrder.length > 0 || (preferredProvider === "mock" && allowMockFallback);
 
   return {
     clock,

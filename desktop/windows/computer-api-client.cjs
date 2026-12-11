@@ -163,7 +163,8 @@ function createComputerApiClient({ identity, getSession, recovery = null }) {
             throw Error("COMPUTER_LIVE_MODEL_REQUIRED");
           if (executionMode !== "computer" && result.execution_mode !== executionMode)
             throw Error("COMPUTER_LIVE_MODEL_REQUIRED");
-          if (result.supports_browser_text_reads === true) session.supports_browser_text_reads = true;
+          if (result.supports_browser_text_reads === true)
+            session.supports_browser_text_reads = true;
           if (result.supports_browser_text_find === true) session.supports_browser_text_find = true;
           if (result.supports_work_reference === true) session.supports_work_reference = true;
           if (result.supports_work_corrections === true) session.supports_work_corrections = true;

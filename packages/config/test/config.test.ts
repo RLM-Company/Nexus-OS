@@ -250,6 +250,10 @@ it("validates optional pool metadata without reading or serializing credentials"
     { ...route, baseUrl: "https://reserve.example/v1?secret=bad" },
     { ...route, secretEnv: "MODEL_API_KEY" }
   ])
-    expect(() => loadServerConfig({ ...primary, MODEL_ADDITIONAL_ROUTES: JSON.stringify([invalid]) })).toThrow("/MODEL_ADDITIONAL_ROUTES");
-  expect(() => loadServerConfig({ ...primary, MODEL_FALLBACK_PROVIDERS: "unknown" })).toThrow("/MODEL_FALLBACK_PROVIDERS");
+    expect(() =>
+      loadServerConfig({ ...primary, MODEL_ADDITIONAL_ROUTES: JSON.stringify([invalid]) })
+    ).toThrow("/MODEL_ADDITIONAL_ROUTES");
+  expect(() => loadServerConfig({ ...primary, MODEL_FALLBACK_PROVIDERS: "unknown" })).toThrow(
+    "/MODEL_FALLBACK_PROVIDERS"
+  );
 });

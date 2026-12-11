@@ -88,7 +88,8 @@ export class ModelGateway {
     private readonly runtimeClock?: RuntimeClock
   ) {
     if (
-      new Set(adapters.map((adapter) => routeKey(adapter.id, adapter.modelId))).size !== adapters.length
+      new Set(adapters.map((adapter) => routeKey(adapter.id, adapter.modelId))).size !==
+      adapters.length
     ) {
       throw new Error("Model provider adapter IDs must be unique per model");
     }
@@ -110,7 +111,10 @@ export class ModelGateway {
     ) {
       throw new Error("Model Gateway reliability attempts and threshold must be positive");
     }
-    for (const limit of [reliability.providerMaxConcurrent, reliability.providerRequestsPerMinute]) {
+    for (const limit of [
+      reliability.providerMaxConcurrent,
+      reliability.providerRequestsPerMinute
+    ]) {
       if (limit !== undefined && (!Number.isInteger(limit) || limit < 1))
         throw new Error("Invalid Model Gateway admission limit");
     }
@@ -483,7 +487,12 @@ export class ModelGateway {
       for await (const event of adapter.stream(request, controller.signal)) {
         if (controller.signal.aborted) {
           if (timedOut)
-            throw new GatewayRunError("PROVIDER_TIMEOUT", adapter.id, "Model provider timed out", true);
+            throw new GatewayRunError(
+              "PROVIDER_TIMEOUT",
+              adapter.id,
+              "Model provider timed out",
+              true
+            );
           throw new GatewayRunError("INTERRUPTED", adapter.id, "Model run was interrupted", false);
         }
         yield event;

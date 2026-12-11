@@ -48,7 +48,8 @@ export function parseProviderPool(
       const route = item as Record<string, unknown>;
       if (
         Object.keys(route).some(
-          (key) => !["providerId", "modelId", "protocol", "baseUrl", "secretEnv", "enabled"].includes(key)
+          (key) =>
+            !["providerId", "modelId", "protocol", "baseUrl", "secretEnv", "enabled"].includes(key)
         ) ||
         typeof route.providerId !== "string" ||
         !providerId.test(route.providerId) ||
@@ -76,7 +77,11 @@ export function parseProviderPool(
       if (seen.has(key)) throw Error();
       seen.add(key);
       // A secret may be reused across models of one provider at the exact same API base.
-      const binding = JSON.stringify([route.providerId, url.href.replace(/\/+$/u, ""), route.protocol]);
+      const binding = JSON.stringify([
+        route.providerId,
+        url.href.replace(/\/+$/u, ""),
+        route.protocol
+      ]);
       if (secrets.has(route.secretEnv) && secrets.get(route.secretEnv) !== binding) throw Error();
       secrets.set(route.secretEnv, binding);
       return {
@@ -100,7 +105,8 @@ export function parseProviderPool(
     fallbackProviders.length > 16 ||
     new Set(fallbackProviders).size !== fallbackProviders.length ||
     fallbackProviders.some(
-      (id) => !providerId.test(id) || !routes.some((route) => route.enabled && route.providerId === id)
+      (id) =>
+        !providerId.test(id) || !routes.some((route) => route.enabled && route.providerId === id)
     )
   )
     throw invalid("MODEL_FALLBACK_PROVIDERS");

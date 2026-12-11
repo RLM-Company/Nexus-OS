@@ -892,14 +892,19 @@ it("does not resend an external operation with an uncertain outcome to any provi
   };
   const gateway = new ModelGateway(
     [failing, new MockProviderAdapter()],
-    router([entry({ provider_id: "external", model_id: "external-model", protocol: "openai-compatible" }), entry()]),
+    router([
+      entry({ provider_id: "external", model_id: "external-model", protocol: "openai-compatible" }),
+      entry()
+    ]),
     ["mock"],
     { maxAttemptsPerRoute: 3, noReplayAfterDispatch: true }
   );
   const input = request();
   input.routing.preferred_provider = "external";
   input.routing.preferred_model_alias = "external-model";
-  await expect(collectGateway(gateway.stream(input))).rejects.toMatchObject({ code: "PROVIDER_TIMEOUT" });
+  await expect(collectGateway(gateway.stream(input))).rejects.toMatchObject({
+    code: "PROVIDER_TIMEOUT"
+  });
   expect(calls).toEqual(["external"]);
 });
 
@@ -911,7 +916,13 @@ it("selects a configured model and enforces a provider-wide admission limit", as
     async *stream() {
       calls.push(modelId);
       await Promise.resolve();
-      yield { type: "response.completed", provider: "external", model: modelId, finishReason: "stop", usage: { inputTokens: 1, outputTokens: 1 } };
+      yield {
+        type: "response.completed",
+        provider: "external",
+        model: modelId,
+        finishReason: "stop",
+        usage: { inputTokens: 1, outputTokens: 1 }
+      };
     }
   });
   const gateway = new ModelGateway(
@@ -919,7 +930,12 @@ it("selects a configured model and enforces a provider-wide admission limit", as
     router([
       entry({ provider_id: "external", model_id: "a", protocol: "openai-compatible" }),
       entry({ provider_id: "external", model_id: "b", protocol: "openai-compatible" }),
-      entry({ provider_id: "external", model_id: "unconfigured", protocol: "openai-compatible", quality_tier: 5 })
+      entry({
+        provider_id: "external",
+        model_id: "unconfigured",
+        protocol: "openai-compatible",
+        quality_tier: 5
+      })
     ]),
     [],
     { providerRequestsPerMinute: 1, now: () => 1000 }
@@ -929,6 +945,8 @@ it("selects a configured model and enforces a provider-wide admission limit", as
   input.routing.preferred_model_alias = "b";
   expect((await collectGateway(gateway.stream(input))).at(-1)).toMatchObject({ model: "b" });
   input.routing.preferred_model_alias = "a";
-  await expect(collectGateway(gateway.stream(input))).rejects.toMatchObject({ code: "ROUTE_UNAVAILABLE" });
+  await expect(collectGateway(gateway.stream(input))).rejects.toMatchObject({
+    code: "ROUTE_UNAVAILABLE"
+  });
   expect(calls).toEqual(["b"]);
 });
