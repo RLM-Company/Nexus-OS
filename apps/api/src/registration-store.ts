@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { AuthMfaStore } from "./auth-mfa-store.js";
 
 const SCRYPT = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const VERIFY_TTL = 30 * 60 * 1000;
@@ -37,10 +38,14 @@ export const verifyPassword = (password: string, hash: string | null): boolean =
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export class RegistrationStore {
+  readonly mfa: AuthMfaStore;
   constructor(
     private readonly db: DatabaseSync,
-    private readonly now: () => number = Date.now
-  ) {}
+    private readonly now: () => number = Date.now,
+    mfaKey?: string
+  ) {
+    this.mfa = new AuthMfaStore(db, now, mfaKey);
+  }
 
   /** Durable bounded fixed-window admission. Keys are hashes, not email or IP strings. */
   admitAuthAttempt(scope: string, subject: string, limit: number): boolean {

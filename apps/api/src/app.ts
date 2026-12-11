@@ -855,6 +855,10 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         path === "/auth/account/email-change/request" ||
         path === "/auth/account/email-change/confirm" ||
         path === "/auth/account/activity" ||
+        path === "/auth/account/mfa" ||
+        path === "/auth/account/mfa/start" ||
+        path === "/auth/account/mfa/confirm" ||
+        path === "/auth/mfa" ||
         path === "/auth/logout" ||
         path === "/auth/verify")
     )

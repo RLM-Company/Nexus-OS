@@ -522,7 +522,7 @@ try {
           registration: {
             origin: config.webOrigin,
             trustProxyClientIp: process.env.KOSMORA_TRUST_AUTH_PROXY_IP === "1",
-            store: new RegistrationStore(database.sqlite),
+            store: new RegistrationStore(database.sqlite, Date.now, process.env.KOSMORA_MFA_KEY),
             identity: identityStore,
             accounts: accountStore,
             ...(process.env.KOSMORA_GOOGLE_CLIENT_ID && process.env.KOSMORA_GOOGLE_CLIENT_SECRET

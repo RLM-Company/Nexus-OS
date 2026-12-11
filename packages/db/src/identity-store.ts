@@ -144,6 +144,12 @@ export class IdentityStore {
 
     this.#sqlite.exec("BEGIN IMMEDIATE;");
     try {
+      if (
+        actor.kind === "owner" &&
+        input.assurance !== "multi_factor" &&
+        this.#sqlite.prepare("SELECT 1 FROM auth_mfa_factors WHERE owner_id=?").get(input.ownerId)
+      )
+        throw new IdentityStoreConflictError("Second factor required");
       this.#sqlite
         .prepare(
           `INSERT INTO identity_sessions
@@ -194,6 +200,12 @@ export class IdentityStore {
       )
       .get(hashIdentitySessionToken(token)) as SqlRow | undefined;
     if (!row || row.status !== "active" || row.actor_status !== "active") return null;
+    if (
+      row.actor_kind === "owner" &&
+      row.assurance !== "multi_factor" &&
+      this.#sqlite.prepare("SELECT 1 FROM auth_mfa_factors WHERE owner_id=?").get(String(row.owner_id))
+    )
+      return null;
 
     const nowMs = this.#nowMs();
     if (Date.parse(String(row.expires_at)) <= nowMs) {
@@ -327,6 +339,8 @@ export class IdentityStore {
   }
 
   revokeAllOwnerSessions(ownerId: string, revokedBy: string, reason: string): number {
+    this.#sqlite.prepare("DELETE FROM auth_mfa_logins WHERE owner_id=?").run(ownerId);
+    this.#sqlite.prepare("DELETE FROM auth_mfa_enrollments WHERE owner_id=?").run(ownerId);
     const timestamp = this.#nowIso();
     const result = this.#sqlite
       .prepare(

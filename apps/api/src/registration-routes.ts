@@ -23,6 +23,7 @@ import {
 const SESSION_COOKIE = "__Host-kosmora-session";
 const OAUTH_COOKIE = "__Host-kosmora-oauth";
 const MS_OAUTH_COOKIE = "__Host-kosmora-ms-oauth";
+const MFA_COOKIE = "__Host-kosmora-mfa";
 const SESSION_TTL = 8 * 60 * 60 * 1000;
 const REMEMBER_TTL = 30 * 24 * 60 * 60 * 1000;
 const COOKIE_OPTIONS = "Path=/; Secure; HttpOnly; SameSite=Lax";
@@ -153,15 +154,25 @@ export function registerRegistrationRoutes(
       .header("location", destination)
       .header("set-cookie", cookies ?? [])
       .send();
-  const session = (ownerId: string, remember = false) => {
-    const ttl = remember ? REMEMBER_TTL : SESSION_TTL;
+  const session = (ownerId: string, remember = false, mfa = false) => {
+    const ttl = remember && !mfa ? REMEMBER_TTL : SESSION_TTL;
     const issued = options.identity.issueSession({
       ownerId,
       actorId: ownerId,
-      assurance: "single_factor",
+      assurance: mfa ? "multi_factor" : "single_factor",
       ttlMs: ttl
     });
     return cookie(SESSION_COOKIE, issued.token, ttl / 1000);
+  };
+  const login = (reply: FastifyReply, ownerId: string, remember = false, extra: string[] = []) => {
+    if (options.store.mfa.enabled(ownerId)) {
+      const challenge = options.store.mfa.beginLogin(ownerId);
+      if (!challenge) return reply.code(503).headers(noStore).send("Второй фактор недоступен.");
+      return redirect(reply, "/auth/mfa", [
+        ...extra, cookie(SESSION_COOKIE, "", 0), cookie(MFA_COOKIE, challenge, 300)
+      ]);
+    }
+    return redirect(reply, "/", [...extra, cookie(MFA_COOKIE, "", 0), session(ownerId, remember)]);
   };
   const publicHeaders = {
     ...noStore,
@@ -346,7 +357,7 @@ export function registerRegistrationRoutes(
     } catch (cause) {
       if (cause instanceof Error && cause.message === "INVALID_PASSWORD")
         return reply.code(400).send("Пароль должен содержать от 12 до 512 символов.");
-      request.log.error({ cause }, "Email registration failed");
+      request.log.error({ requestId: request.id }, "Email registration failed");
       return reply.code(503).send("Не удалось отправить подтверждение.");
     }
   });
@@ -373,7 +384,7 @@ export function registerRegistrationRoutes(
     } catch (cause) {
       if (cause instanceof Error && cause.message === "INVALID_PASSWORD")
         return reply.code(400).send("Пароль должен содержать от 12 до 512 символов.");
-      request.log.error({ cause }, "Email verification resend failed");
+      request.log.error({ requestId: request.id }, "Email verification resend failed");
       return reply.code(503).send("Не удалось отправить подтверждение.");
     }
     return reply
@@ -435,7 +446,7 @@ export function registerRegistrationRoutes(
             Boolean(options.telegram)
           )
         );
-    return redirect(reply, "/", session(ownerId));
+    return login(reply, ownerId);
   });
   app.post("/auth/login", async (request, reply) => {
     if (!ownOrigin(request)) return reply.code(403).send();
@@ -469,7 +480,7 @@ export function registerRegistrationRoutes(
             Boolean(options.telegram)
           )
         );
-    return redirect(reply, "/", session(ownerId, form.get("remember") === "on"));
+    return login(reply, ownerId, form.get("remember") === "on");
   });
   app.get("/auth/google", async (_request, reply) => {
     if (!options.google) return reply.code(404).send();
@@ -536,7 +547,7 @@ export function registerRegistrationRoutes(
         }
         const ownerId = options.store.authenticateGoogle(profile.email, profile.subject);
         if (!ownerId) throw Error("ACCOUNT_CONFLICT");
-        return redirect(reply, "/", [cookie(OAUTH_COOKIE, "", 0), session(ownerId)]);
+        return login(reply, ownerId, false, [cookie(OAUTH_COOKIE, "", 0)]);
       } catch {
         return redirect(reply, "/login?error=google", cookie(OAUTH_COOKIE, "", 0));
       }
@@ -589,7 +600,7 @@ export function registerRegistrationRoutes(
           email: profile.email
         });
         if (!ownerId) throw Error("ACCOUNT_CONFLICT");
-        return redirect(reply, "/", [cookie(MS_OAUTH_COOKIE, "", 0), session(ownerId)]);
+        return login(reply, ownerId, false, [cookie(MS_OAUTH_COOKIE, "", 0)]);
       } catch {
         return redirect(reply, "/login?error=microsoft", cookie(MS_OAUTH_COOKIE, "", 0));
       }
@@ -607,6 +618,13 @@ export function registerRegistrationRoutes(
     if (!subject) return reply.code(401).send({ error: "TELEGRAM_VERIFICATION_FAILED" });
     const ownerId = options.store.authenticateExternal({ provider: "telegram", subject });
     if (!ownerId) return reply.code(409).send({ error: "ACCOUNT_CONFLICT" });
+    if (options.store.mfa.enabled(ownerId)) {
+      const challenge = options.store.mfa.beginLogin(ownerId);
+      if (!challenge) return reply.code(503).headers(noStore).send({ error: "MFA_UNAVAILABLE" });
+      return reply.headers(noStore).header("set-cookie", [
+        cookie(SESSION_COOKIE, "", 0), cookie(MFA_COOKIE, challenge, 300)
+      ]).send({ ok: false, mfa_required: true, next: "/auth/mfa" });
+    }
     return reply.header("set-cookie", session(ownerId)).send({ ok: true });
   });
   app.get("/auth/account", async (request, reply) => {
@@ -629,10 +647,68 @@ export function registerRegistrationRoutes(
       ${methods.email ? '<form action="/auth/account/password" method="post"><h2>Сменить пароль</h2><label for="current-password">Текущий пароль</label><input id="current-password" name="current" type="password" autocomplete="current-password" required><label for="changed-password">Новый пароль</label><input id="changed-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><button type="submit">Сменить пароль и завершить старые сеансы</button></form>' : ""}
       ${methods.email && options.sendEmailChange ? '<form action="/auth/account/email-change/request" method="post"><h2>Сменить email</h2><label for="new-email">Новый email</label><input id="new-email" name="email" type="email" autocomplete="email" maxlength="254" required><label for="email-change-password">Текущий пароль</label><input id="email-change-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отправить подтверждение</button></form>' : ""}
       ${methods.email && methods.google ? '<form action="/auth/account/method/remove" method="post"><h2>Способы входа</h2><label for="method">Отключить способ входа</label><select id="method" name="method"><option value="google">Google</option><option value="email">Пароль</option></select><label for="proof-password">Текущий пароль для подтверждения</label><input id="proof-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отключить и завершить старые сеансы</button></form>' : ""}
+      ${options.store.mfa.configured && methods.email ? '<p><a href="/auth/account/mfa">Двухфакторная аутентификация</a></p>' : ""}
       <p><a href="/auth/account/sessions">Активные сеансы</a></p>
       <p><a href="/auth/account/activity">Активность доступа</a></p>
       <p><a href="/">Вернуться в Kosmora</a></p>
       <form action="/auth/logout" method="post"><button type="submit">Выйти</button></form></main></html>`);
+  });
+  app.get("/auth/account/mfa", async (request, reply) => {
+    const current = account(request);
+    if (!current) return redirect(reply, "/login");
+    const enabled = options.store.mfa.enabled(current.owner_id);
+    return reply.headers(publicHeaders).type("text/html").send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Второй фактор</title><main><h1>Двухфакторная аутентификация</h1>
+      ${enabled ? "<p>Второй фактор включён. Для входа используйте приложение-аутентификатор или резервный код. Отключение пока недоступно.</p>" : options.store.mfa.configured ? '<form method="post" action="/auth/account/mfa/start"><label>Текущий пароль <input name="password" type="password" autocomplete="current-password" maxlength="512" required></label><button>Настроить второй фактор</button></form>' : "<p>Второй фактор не настроен на сервере.</p>"}<a href="/auth/account">К аккаунту</a></main></html>`);
+  });
+  app.post("/auth/account/mfa/start", async (request, reply) => {
+    if (!ownOrigin(request)) return reply.code(403).send();
+    const current = account(request);
+    if (!current || current.assurance === "local") return reply.code(401).send();
+    if (!allowed(request) || !options.store.admitAuthAttempt("mfa-enrollment", current.owner_id, 5))
+      return reply.code(429).header("retry-after", "900").send();
+    const form = request.body as Form;
+    if (!(form instanceof URLSearchParams) || form.getAll("password").length !== 1)
+      return reply.code(400).send();
+    if (!options.store.verifyOwnerPassword(current.owner_id, form.get("password") ?? ""))
+      return reply.code(403).headers(noStore).send();
+    const secret = options.store.mfa.beginEnrollment(current.owner_id, current.session_id);
+    if (!secret) return reply.code(409).headers(noStore).send("Настройка недоступна.");
+    return reply.headers(publicHeaders).type("text/html").send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Настройка второго фактора</title><main><h1>Добавьте ключ в приложение-аутентификатор</h1><p>Тип TOTP, SHA-1, 6 цифр, период 30 секунд.</p><code>${secret}</code><p>Ключ конфиденциален. Настройка действительна 10 минут.</p><form method="post" action="/auth/account/mfa/confirm"><label>Код <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label><button>Подтвердить</button></form></main></html>`);
+  });
+  app.post("/auth/account/mfa/confirm", async (request, reply) => {
+    if (!ownOrigin(request)) return reply.code(403).send();
+    const current = account(request);
+    if (!current || current.assurance === "local") return reply.code(401).send();
+    if (!allowed(request) || !options.store.admitAuthAttempt("mfa-enrollment-confirm", current.owner_id, 5))
+      return reply.code(429).header("retry-after", "900").send();
+    const form = request.body as Form;
+    if (!(form instanceof URLSearchParams) || form.getAll("code").length !== 1)
+      return reply.code(400).send();
+    const codes = options.store.mfa.confirmEnrollment(
+      current.owner_id, current.session_id, form.get("code") ?? "",
+      () => revoke(current.owner_id, "mfa_enrolled")
+    );
+    if (!codes) return reply.code(403).headers(noStore).send("Неверный код или настройка истекла.");
+    return reply.headers(publicHeaders).header("set-cookie", cookie(SESSION_COOKIE, "", 0))
+      .type("text/html").send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Резервные коды</title><main><h1>Сохраните резервные коды</h1><p>Каждый код используется один раз. Они показываются только сейчас. Все старые сеансы завершены.</p><ul>${codes.map((code) => "<li><code>" + code + "</code></li>").join("")}</ul><a href="/login">Войти заново</a></main></html>`);
+  });
+  app.get("/auth/mfa", async (request, reply) => {
+    if (!readCookie(request, MFA_COOKIE)) return redirect(reply, "/login");
+    return reply.headers(publicHeaders).type("text/html").send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Второй фактор</title><main><h1>Подтвердите вход</h1><form method="post" action="/auth/mfa"><label>Код приложения или резервный код <input name="code" maxlength="32" autocomplete="one-time-code" required></label><button>Войти</button></form><a href="/login">Вернуться к входу</a></main></html>`);
+  });
+  app.post("/auth/mfa", async (request, reply) => {
+    if (!ownOrigin(request)) return reply.code(403).send();
+    if (!allowed(request)) return reply.code(429).header("retry-after", "900").send();
+    const form = request.body as Form;
+    const token = readCookie(request, MFA_COOKIE);
+    if (!token || !(form instanceof URLSearchParams) || form.getAll("code").length !== 1)
+      return reply.code(400).send();
+    const owner = options.store.mfa.challengeOwner(token);
+    if (!owner || !options.store.admitAuthAttempt("mfa-login", owner, 5))
+      return reply.code(403).headers(noStore).send("Вход не подтверждён.");
+    const verified = options.store.mfa.finishLogin(token, form.get("code") ?? "");
+    if (!verified) return reply.code(403).headers(noStore).send("Вход не подтверждён.");
+    return redirect(reply, "/", [cookie(MFA_COOKIE, "", 0), session(verified, false, true)]);
   });
   app.get("/auth/account/activity", async (request, reply) => {
     const current = account(request);
@@ -884,7 +960,9 @@ export function registerRegistrationRoutes(
         current.actor_id,
         "owner_logout"
       );
-    return redirect(reply, "/login", cookie(SESSION_COOKIE, "", 0));
+    const pending = readCookie(request, MFA_COOKIE);
+    if (pending) options.store.mfa.cancelLogin(pending);
+    return redirect(reply, "/login", [cookie(SESSION_COOKIE, "", 0), cookie(MFA_COOKIE, "", 0)]);
   });
   app.get("/auth/verify", async (request, reply) => {
     const method = String(request.headers["x-forwarded-method"] ?? "GET").toUpperCase();
