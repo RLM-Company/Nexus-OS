@@ -927,5 +927,7 @@ it("isolates same-named tools and credentials across explicitly configured MCP s
   await pool.callTool!(pool.approvedTools![1]!.id, {});
   expect(calls).toEqual(["second.example"]);
   await expect(pool.callTool!("unknown", {})).rejects.toThrow("MCP_TOOL_NOT_APPROVED");
-  expect(configuredMcpDiscovery({ ...env, KOSMORA_MCP_URL: "https://other.example/mcp" })).toBeUndefined();
+  expect(
+    configuredMcpDiscovery({ ...env, KOSMORA_MCP_URL: "https://other.example/mcp" })
+  ).toBeUndefined();
 });
