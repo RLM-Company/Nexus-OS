@@ -227,6 +227,10 @@
   touch-action: none;
   cursor: grab;
 }
+/* The surrounding Studio workspace also sizes icon SVGs. This is a canvas. */
+.page .starMap > svg {
+  width: 100%;
+}
 .starTools,
 .starFooter {
   position: absolute;
