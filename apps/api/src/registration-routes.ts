@@ -147,6 +147,10 @@ export function registerRegistrationRoutes(
       (!email || options.store.admitAuthAttempt("email:" + scope, email, 10))
     );
   };
+  app.addHook("onSend", async (request, reply, payload) => {
+    if (request.url.startsWith("/auth/")) reply.headers(noStore);
+    return payload;
+  });
   const ownOrigin = (request: FastifyRequest) => request.headers.origin === options.origin;
   const redirect = (reply: FastifyReply, destination: string, cookies?: string | string[]) =>
     reply
@@ -156,12 +160,15 @@ export function registerRegistrationRoutes(
       .send();
   const session = (ownerId: string, remember = false, mfa = false) => {
     const ttl = remember && !mfa ? REMEMBER_TTL : SESSION_TTL;
-    const issued = options.identity.issueSession({
+    const input = {
       ownerId,
       actorId: ownerId,
-      assurance: mfa ? "multi_factor" : "single_factor",
+      assurance: mfa ? ("multi_factor" as const) : ("single_factor" as const),
       ttlMs: ttl
-    });
+    };
+    const issued = mfa
+      ? options.identity.issueSessionInTransaction(input)
+      : options.identity.issueSession(input);
     return cookie(SESSION_COOKIE, issued.token, ttl / 1000);
   };
   const login = (reply: FastifyReply, ownerId: string, remember = false, extra: string[] = []) => {
@@ -172,7 +179,8 @@ export function registerRegistrationRoutes(
         ...extra, cookie(SESSION_COOKIE, "", 0), cookie(MFA_COOKIE, challenge, 300)
       ]);
     }
-    return redirect(reply, "/", [...extra, cookie(MFA_COOKIE, "", 0), session(ownerId, remember)]);
+    const issued = session(ownerId, remember);
+    return redirect(reply, "/", extra.length ? [...extra, issued] : issued);
   };
   const publicHeaders = {
     ...noStore,
@@ -693,11 +701,12 @@ export function registerRegistrationRoutes(
       .type("text/html").send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Резервные коды</title><main><h1>Сохраните резервные коды</h1><p>Каждый код используется один раз. Они показываются только сейчас. Все старые сеансы завершены.</p><ul>${codes.map((code) => "<li><code>" + code + "</code></li>").join("")}</ul><a href="/login">Войти заново</a></main></html>`);
   });
   app.get("/auth/mfa", async (request, reply) => {
+    if (account(request)) return redirect(reply, "/");
     if (!readCookie(request, MFA_COOKIE)) return redirect(reply, "/login");
     return reply.headers(publicHeaders).type("text/html").send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Второй фактор</title><main><h1>Подтвердите вход</h1><form method="post" action="/auth/mfa"><label>Код приложения или резервный код <input name="code" maxlength="32" autocomplete="one-time-code" required></label><button>Войти</button></form><a href="/login">Вернуться к входу</a></main></html>`);
   });
   app.post("/auth/mfa", async (request, reply) => {
-    if (!ownOrigin(request)) return reply.code(403).send();
+    if (!ownOrigin(request) || account(request)) return reply.code(403).send();
     if (!allowed(request)) return reply.code(429).header("retry-after", "900").send();
     const form = request.body as Form;
     const token = readCookie(request, MFA_COOKIE);
@@ -706,9 +715,11 @@ export function registerRegistrationRoutes(
     const owner = options.store.mfa.challengeOwner(token);
     if (!owner || !options.store.admitAuthAttempt("mfa-login", owner, 5))
       return reply.code(403).headers(noStore).send("Вход не подтверждён.");
-    const verified = options.store.mfa.finishLogin(token, form.get("code") ?? "");
+    const verified = options.store.mfa.finishLogin(
+      token, form.get("code") ?? "", (ownerId) => session(ownerId, false, true)
+    );
     if (!verified) return reply.code(403).headers(noStore).send("Вход не подтверждён.");
-    return redirect(reply, "/", [cookie(MFA_COOKIE, "", 0), session(verified, false, true)]);
+    return redirect(reply, "/", [cookie(MFA_COOKIE, "", 0), verified]);
   });
   app.get("/auth/account/activity", async (request, reply) => {
     const current = account(request);
@@ -962,7 +973,9 @@ export function registerRegistrationRoutes(
       );
     const pending = readCookie(request, MFA_COOKIE);
     if (pending) options.store.mfa.cancelLogin(pending);
-    return redirect(reply, "/login", [cookie(SESSION_COOKIE, "", 0), cookie(MFA_COOKIE, "", 0)]);
+    return redirect(reply, "/login", pending
+      ? [cookie(SESSION_COOKIE, "", 0), cookie(MFA_COOKIE, "", 0)]
+      : cookie(SESSION_COOKIE, "", 0));
   });
   app.get("/auth/verify", async (request, reply) => {
     const method = String(request.headers["x-forwarded-method"] ?? "GET").toUpperCase();

@@ -788,7 +788,9 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
                 const port = request.raw?.socket?.remotePort;
                 return {
                   method: request.method,
-                  url: safeDriveLogUrl(request.url),
+                  url: request.url.startsWith("/auth/")
+                    ? request.url.split("?", 1)[0]
+                    : safeDriveLogUrl(request.url),
                   hostname: request.hostname,
                   remoteAddress: request.ip,
                   ...(port === undefined ? {} : { remotePort: port })

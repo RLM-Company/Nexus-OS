@@ -99,6 +99,7 @@ export class AuthMfaStore {
       ).get(owner, session, this.now());
       const step = row ? this.matchingStep(owner, String(row.encrypted_secret), code, -1) : null;
       if (!row || step === null || this.enabled(owner) || !this.active(owner) ||
+          !this.db.prepare("SELECT 1 FROM identity_sessions WHERE session_id=? AND owner_id=? AND actor_id=? AND status='active' AND expires_at>?").get(session, owner, owner, new Date(this.now()).toISOString()) ||
           this.db.prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'").get(owner)) {
         this.db.exec("ROLLBACK");
         return null;
@@ -135,7 +136,7 @@ export class AuthMfaStore {
     if (/^[A-Za-z0-9_-]{43}$/u.test(token))
       this.db.prepare("DELETE FROM auth_mfa_logins WHERE token_hash=?").run(digest(token));
   }
-  finishLogin(token: string, code: string): string | null {
+  finishLogin<T>(token: string, code: string, issue: (owner: string) => T): T | null {
     if (!this.key) return null;
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -155,8 +156,9 @@ export class AuthMfaStore {
       if (step !== null)
         this.db.prepare("UPDATE auth_mfa_factors SET last_step=? WHERE owner_id=?").run(step, owner);
       this.cancelLogin(token);
+      const issued = issue(owner);
       this.db.exec("COMMIT");
-      return owner;
+      return issued;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
