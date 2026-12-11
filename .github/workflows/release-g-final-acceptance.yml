@@ -1,0 +1,53 @@
+name: Release G consolidated acceptance
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-g-final-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.head_ref == 'feat/release-g13-final-acceptance' || github.ref_name == 'feat/release-g13-final-acceptance'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: G01-G12 quota, finance, payment and approval
+        run: >-
+          pnpm --filter @cosmora/api exec vitest run test/spend-policy.test.ts
+          test/entitlements.test.ts test/finance-controls.test.ts test/pay-core.test.ts
+          test/account-finance.test.ts test/account-settings.test.ts test/usage.test.ts
+          test/relay-main-accounting.test.ts test/media-durable-lifecycle.test.ts
+          test/live-smoke-budget.test.ts test/privacy-segments.test.ts
+      - name: Canonical ledger and contracts
+        if: always()
+        run: |
+          pnpm --filter @cosmora/db exec vitest run test/usage-limits.test.ts test/usage-store.test.ts test/usage-failure-holds.test.ts test/general-chat-usage-commit.test.ts
+          pnpm --filter @cosmora/contracts exec vitest run test/account-finance.test.ts
+      - name: G13 economics calculation
+        if: always()
+        run: pnpm --filter @cosmora/web exec vitest run src/app/finance-admin/economics-model.test.ts
+      - name: Formatting diagnostics
+        if: always()
+        run: |
+          pnpm exec prettier --write apps/api/src/finance-control-routes.ts apps/api/src/account-settings/account-store.ts apps/api/test/entitlements.test.ts apps/web/src/app/finance-admin RELEASE_1_0/G13_G14_ACCEPTANCE.md
+          git diff
+          git diff --exit-code

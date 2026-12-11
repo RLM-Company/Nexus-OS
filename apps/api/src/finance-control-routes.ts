@@ -10,7 +10,9 @@ export function parseFinanceAdmins(raw: string | undefined): string[] {
   if (
     !Array.isArray(values) ||
     values.length !== 2 ||
-    values.some((value: unknown) => typeof value !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/u.test(value)) ||
+    values.some(
+      (value: unknown) => typeof value !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/u.test(value)
+    ) ||
     new Set(values).size !== 2
   )
     throw Error("INVALID_FINANCE_ADMIN_IDS");
@@ -68,15 +70,16 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
           pending_orders: sqlite
             .prepare("SELECT COUNT(*) total FROM pay_orders WHERE status IN ('created','pending')")
             .get()?.total,
-          fulfilled_orders: sqlite.prepare("SELECT COUNT(*) total FROM kosmora_pay_fulfillments").get()?.total,
+          fulfilled_orders: sqlite
+            .prepare("SELECT COUNT(*) total FROM kosmora_pay_fulfillments")
+            .get()?.total,
           admitted_costs: sqlite
             .prepare(
               "SELECT currency,meter,SUM(ceiling_micros) admitted_micros,COUNT(*) attempts FROM kosmora_spend_admissions GROUP BY currency,meter ORDER BY currency,meter"
             )
             .all(),
-          unsettled_holds: sqlite
-            .prepare("SELECT COUNT(*) total FROM kosmora_usage_holds")
-            .get()?.total,
+          unsettled_holds: sqlite.prepare("SELECT COUNT(*) total FROM kosmora_usage_holds").get()
+            ?.total,
           invoices_reconciled: false,
           actual_profit: null,
           bank_balance: null,
@@ -99,16 +102,24 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
         .all(admins[0]!, admins[1]!)
         .map((row) => ({
           ...row,
-          state: Number(row.approvals) > 0
-            ? "approved_for_manual_review"
-            : String(row.expires_at) <= new Date().toISOString()
+          state:
+            String(row.expires_at) <= new Date().toISOString()
               ? "expired"
-              : "awaiting_second_admin",
+              : !admins.includes(String(row.created_by))
+                ? "administrator_changed"
+                : Number(row.approvals) > 0
+                  ? "approved_for_manual_review"
+                  : "awaiting_second_admin",
           executed: false
         }))
     }))
   );
-  type Body = { kind: "refund_review" | "payout_review"; order_id?: string; amount_minor: number; reason: string };
+  type Body = {
+    kind: "refund_review" | "payout_review";
+    order_id?: string;
+    amount_minor: number;
+    reason: string;
+  };
   app.post<{ Body: Body }>(
     path + "/proposals",
     {
@@ -132,7 +143,9 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
         if (
           body.kind === "refund_review" &&
           !sqlite
-            .prepare("SELECT 1 FROM pay_orders WHERE id=? AND status='succeeded' AND amount_minor=?")
+            .prepare(
+              "SELECT 1 FROM pay_orders WHERE id=? AND status='succeeded' AND amount_minor=?"
+            )
             .get(body.order_id!, body.amount_minor)
         )
           return { accepted: false, error: "VERIFIED_FULL_ORDER_REQUIRED" };
@@ -144,8 +157,14 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
               "INSERT INTO kosmora_finance_proposals(id,kind,order_id,amount_minor,currency,reason,created_by,created_at,expires_at) VALUES(?,?,?,?,'RUB',?,?,?,?)"
             )
             .run(
-              id, body.kind, body.order_id ?? null, body.amount_minor, body.reason.trim(),
-              actor, new Date(time).toISOString(), new Date(time + 86400000).toISOString()
+              id,
+              body.kind,
+              body.order_id ?? null,
+              body.amount_minor,
+              body.reason.trim(),
+              actor,
+              new Date(time).toISOString(),
+              new Date(time + 86400000).toISOString()
             );
           return { accepted: true, id, state: "awaiting_second_admin", executed: false };
         } catch {

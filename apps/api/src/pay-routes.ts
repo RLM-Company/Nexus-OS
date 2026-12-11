@@ -75,10 +75,12 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
       }
     },
     (request) => ({
-      items: store.listOrders(identityFor(request).owner_id, request.query.limit ?? 50).map((order) => ({
-        ...order,
-        fulfillment: options.fulfillment?.status(order.owner_id, order.id) ?? "not_configured"
-      }))
+      items: store
+        .listOrders(identityFor(request).owner_id, request.query.limit ?? 50)
+        .map((order) => ({
+          ...order,
+          fulfillment: options.fulfillment?.status(order.owner_id, order.id) ?? "not_configured"
+        }))
     })
   );
 
@@ -255,7 +257,8 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
             options.fulfillment?.settle(identity.owner_id, order.id);
           return {
             ...verified,
-            fulfillment: options.fulfillment?.status(identity.owner_id, order.id) ?? "not_configured"
+            fulfillment:
+              options.fulfillment?.status(identity.owner_id, order.id) ?? "not_configured"
           };
         } catch (error) {
           if (error instanceof PayConflictError) {

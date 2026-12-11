@@ -400,29 +400,26 @@ export class AccountStore {
         )
         .get(owner);
       if (fence) throw new Error("OWNER_DATA_FENCED");
-      // Policy-controlled admissions are one-shot and persist after settlement.
-      // Existing token-only holds cannot be redispatched under a newly enabled policy.
+      // Prior policy-controlled admissions remain one-shot after policy disablement.
+      const priorAdmission = this.sqlite
+        .prepare(
+          `SELECT 1 FROM kosmora_spend_admissions WHERE run_id=? AND attempt=? AND stage=?
+           UNION ALL SELECT 1 FROM kosmora_entitlement_admissions WHERE run_id=? AND attempt=? AND stage=? LIMIT 1`
+        )
+        .get(runId, attempt, kind, runId, attempt, kind);
+      if (priorAdmission)
+        throw new QuotaExceededError("Spend admission already exists; no redispatch");
       if (
         (this.spendPolicy || this.entitlementPolicy) &&
-        (this.sqlite
-          .prepare(
-            "SELECT 1 FROM kosmora_spend_admissions WHERE run_id=? AND attempt=? AND stage=?"
-          )
-          .get(runId, attempt, kind) ||
-          this.sqlite
-            .prepare(
-              "SELECT 1 FROM kosmora_entitlement_admissions WHERE run_id=? AND attempt=? AND stage=?"
-            )
-            .get(runId, attempt, kind) ||
-          (kind === "main"
-            ? this.sqlite
-                .prepare("SELECT 1 FROM kosmora_usage_holds WHERE run_id=? AND attempt=?")
-                .get(runId, attempt)
-            : this.sqlite
-                .prepare(
-                  "SELECT 1 FROM kosmora_relay_usage WHERE run_id=? AND attempt=? AND stage=?"
-                )
-                .get(runId, attempt, kind)))
+        (kind === "main"
+          ? this.sqlite
+              .prepare("SELECT 1 FROM kosmora_usage_holds WHERE run_id=? AND attempt=?")
+              .get(runId, attempt)
+          : this.sqlite
+              .prepare(
+                "SELECT 1 FROM kosmora_relay_usage WHERE run_id=? AND attempt=? AND stage=?"
+              )
+              .get(runId, attempt, kind))
       )
         throw new QuotaExceededError("Spend admission already exists; no redispatch");
       if (kind === "main") {
