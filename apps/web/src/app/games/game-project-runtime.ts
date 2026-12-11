@@ -62,14 +62,15 @@ function start() {
       else if(message.type==='log') report('Консоль',message.text);
       else if(message.type==='sound')playSound(message.name);
     };
-    stage.addEventListener('keydown',event=>{ event.preventDefault(); worker?.postMessage({type:'key',key:event.key.toLowerCase(),down:true}); });
-    stage.addEventListener('keyup',event=>{ event.preventDefault(); worker?.postMessage({type:'key',key:event.key.toLowerCase(),down:false}); });
+    stage.addEventListener('keydown',event=>{ if(event.key==='Tab'||event.ctrlKey||event.metaKey||event.altKey)return; event.preventDefault(); if(!event.repeat)worker?.postMessage({type:'key',key:event.key.toLowerCase(),down:true}); });
+    stage.addEventListener('keyup',event=>{ if(event.key==='Tab')return; event.preventDefault(); worker?.postMessage({type:'key',key:event.key.toLowerCase(),down:false}); });
     stage.addEventListener('blur',()=>worker?.postMessage({type:'reset-input'}));
     for(const name of ['pointerdown','pointermove','pointerup','pointercancel']) stage.addEventListener(name,event=>{
       if(name==='pointermove' && performance.now()-pointerAt<16)return;pointerAt=performance.now();
       if(name==='pointerdown') { stage.focus(); stage.setPointerCapture(event.pointerId); }
-      const rect=stage.getBoundingClientRect(); worker?.postMessage({type:'pointer',x:(event.clientX-rect.left)*800/rect.width,y:(event.clientY-rect.top)*500/rect.height,down:(event.buttons&1)!==0});
+      const rect=stage.getBoundingClientRect(); worker?.postMessage({type:'pointer',x:(event.clientX-rect.left)*800/rect.width,y:(event.clientY-rect.top)*500/rect.height,down:name!=='pointercancel'&&name!=='pointerup'&&(event.buttons&1)!==0});
     });
+    stage.addEventListener('lostpointercapture',()=>worker?.postMessage({type:'reset-input'}));
     const offscreen=stage.transferControlToOffscreen();
     waiting=true; sentAt=performance.now(); activeAt=sentAt;
     worker.postMessage({type:'init',canvas:offscreen,assets:data.assets,scenes:data.scenes},[offscreen]);
@@ -80,7 +81,9 @@ function start() {
 document.getElementById('game-audio').addEventListener('change',event=>{if(!event.target.checked)stopSound();});
 document.getElementById('game-start').addEventListener('click',start);
 document.getElementById('game-stop').addEventListener('click',()=>stop());
-document.addEventListener('visibilitychange',()=>worker?.postMessage({type:'reset-input'}));
+document.addEventListener('visibilitychange',()=>{worker?.postMessage({type:'reset-input'});if(document.hidden)stopSound();});
+window.addEventListener('blur',()=>worker?.postMessage({type:'reset-input'}));
+window.addEventListener('pagehide',()=>stop());
 if(data.autoStart) start();
 `;
 

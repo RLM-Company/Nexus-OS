@@ -59,6 +59,8 @@ export function GameSourceEditor({
   const mounted = useRef(true);
   const currentSource = useRef(content);
   currentSource.current = content;
+  const canEdit = useRef(!disabled);
+  canEdit.current = !disabled;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -172,8 +174,9 @@ export function GameSourceEditor({
         )
       )
         return;
-      if (!mounted.current || currentSource.current !== startedWith) return;
+      if (!mounted.current || !canEdit.current || currentSource.current !== startedWith) return;
       setHistories({});
+      setCheckpoint(null);
       setRaw(false);
       setShowDiff(false);
       lastInput.current = null;

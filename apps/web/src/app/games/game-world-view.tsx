@@ -139,8 +139,13 @@ export function GameWorldView({ world }: { world: GameWorld }) {
       }
       if (!won.current) frame = requestAnimationFrame(tick);
     };
+    const resetInput = () => input.current.clear();
+    window.addEventListener("blur", resetInput);
+    document.addEventListener("visibilitychange", resetInput);
     frame = requestAnimationFrame(tick);
     return () => {
+      window.removeEventListener("blur", resetInput);
+      document.removeEventListener("visibilitychange", resetInput);
       cancelAnimationFrame(frame);
       dispose();
       input.current.clear();
@@ -159,7 +164,9 @@ export function GameWorldView({ world }: { world: GameWorld }) {
         }
       }}
       onKeyUp={(e) => input.current.delete(e.key.toLowerCase())}
-      onBlur={() => input.current.clear()}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) input.current.clear();
+      }}
     >
       <div ref={host} />
       <p role="status">
@@ -187,6 +194,8 @@ export function GameWorldView({ world }: { world: GameWorld }) {
             }}
             onPointerUp={() => input.current.delete(key!)}
             onPointerCancel={() => input.current.delete(key!)}
+            onLostPointerCapture={() => input.current.delete(key!)}
+            style={{ touchAction: "none" }}
           >
             {label}
           </button>
