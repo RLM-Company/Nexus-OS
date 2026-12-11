@@ -175,10 +175,12 @@ export const createContinuityBackup = async ({ database, artifacts, parent, offl
       artifacts: inventory
     };
     const partial = prepareIndex(root, manifest);
-    await verifyIndex(root, INDEX + ".partial");
+    const verified = await verifyIndex(root, INDEX + ".partial");
     const manifestPath = join(root, INDEX);
     renameSync(partial, manifestPath);
-    return { manifestPath, directory: root, manifestSha256: await sha256(manifestPath) };
+    if ((await sha256(manifestPath)) !== verified.manifestSha256)
+      throw new Error("Continuity manifest changed during publication");
+    return { manifestPath, directory: root, manifestSha256: verified.manifestSha256 };
   } catch (error) {
     rmSync(root, { recursive: true, force: true });
     throw error;
@@ -187,10 +189,19 @@ export const createContinuityBackup = async ({ database, artifacts, parent, offl
   }
 };
 
-const verifyIndex = async (dir, index) => {
+const verifyIndex = async (dir, index, expectedManifestSha256) => {
   const root = canonical(dir, "isDirectory");
   const manifestPath = canonical(join(root, index), "isFile");
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  // Parse and authenticate the very same bytes before trusting any inventory entry.
+  const manifestBytes = readFileSync(manifestPath);
+  const manifestSha256 = createHash("sha256").update(manifestBytes).digest("hex");
+  if (
+    expectedManifestSha256 !== undefined &&
+    (!/^[a-f0-9]{64}$/u.test(expectedManifestSha256) ||
+      manifestSha256 !== expectedManifestSha256)
+  )
+    throw new Error("Continuity manifest trust anchor mismatch");
+  const manifest = JSON.parse(manifestBytes.toString("utf8"));
   if (
     manifest?.version !== 1 ||
     typeof manifest.created_at !== "string" ||
@@ -230,20 +241,15 @@ const verifyIndex = async (dir, index) => {
     )
       throw new Error("Artifact checksum mismatch");
   }
-  return { manifestPath, manifest, sqlite, files, directory: root };
+  if ((await sha256(manifestPath)) !== manifestSha256)
+    throw new Error("Continuity manifest changed during verification");
+  return { manifestPath, manifest, manifestSha256, sqlite, files, directory: root };
 };
 
 /** Trusted digest must be saved independently of the backup bundle.
  * Internal checksums alone detect corruption, not malicious manifest replacement. */
 export const verifyContinuityBackup = async (dir, expectedManifestSha256) => {
-  const verified = await verifyIndex(dir, INDEX);
-  const digest = await sha256(verified.manifestPath);
-  if (
-    expectedManifestSha256 !== undefined &&
-    (!/^[a-f0-9]{64}$/u.test(expectedManifestSha256) || digest !== expectedManifestSha256)
-  )
-    throw new Error("Continuity manifest trust anchor mismatch");
-  return { ...verified, manifestSha256: digest };
+  return verifyIndex(dir, INDEX, expectedManifestSha256);
 };
 
 export const restoreContinuityBackup = async ({ bundle, parent, expectedManifestSha256 }) => {
