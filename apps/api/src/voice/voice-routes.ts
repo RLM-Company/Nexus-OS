@@ -71,7 +71,10 @@ export function registerVoiceRoutes(app: FastifyInstance, dependencies: Dependen
                 { additionalProperties: false }
               ),
               Type.Object(
-                { kind: Type.Literal("speech"), text: Type.String({ minLength: 1, maxLength: 4096 }) },
+                {
+                  kind: Type.Literal("speech"),
+                  text: Type.String({ minLength: 1, maxLength: 4096 })
+                },
                 { additionalProperties: false }
               )
             ])
@@ -100,7 +103,9 @@ export function registerVoiceRoutes(app: FastifyInstance, dependencies: Dependen
       )
   );
   app.delete<{ Params: Params }>(path + "/sessions/:id", { schema: { params } }, (request, reply) =>
-    mutation(request, reply, () => sessions.close(dependencies.identityFor(request), request.params.id))
+    mutation(request, reply, () =>
+      sessions.close(dependencies.identityFor(request), request.params.id)
+    )
   );
   app.addHook("onClose", (_app, done) => {
     sessions.stop();
