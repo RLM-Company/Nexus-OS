@@ -12,15 +12,23 @@ function png(width: number, height: number) {
 
 describe("Studio image import bounds", () => {
   it("reads raster dimensions before decoding and rejects oversized images", () => {
-    expect(studioImageSize(png(1200, 800))).toEqual({ mime: "image/png", width: 1200, height: 800 });
+    expect(studioImageSize(png(1200, 800))).toEqual({
+      mime: "image/png",
+      width: 1200,
+      height: 800
+    });
     expect(() => studioImageSize(png(4096, 4096))).toThrow();
     expect(() => studioImageSize(png(0, 100))).toThrow();
-    expect(() => studioImageSize(new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>"))).toThrow();
+    expect(() =>
+      studioImageSize(new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>"))
+    ).toThrow();
   });
 
   it("bounds actual streamed bytes even without Content-Length", async () => {
     const signal = new AbortController().signal;
-    expect(await readStudioImage(new Response(new Uint8Array([1, 2, 3])), signal)).toEqual(new Uint8Array([1, 2, 3]));
+    expect(await readStudioImage(new Response(new Uint8Array([1, 2, 3])), signal)).toEqual(
+      new Uint8Array([1, 2, 3])
+    );
     const oversized = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array(STUDIO_IMAGE_INPUT_MAX));
@@ -31,6 +39,8 @@ describe("Studio image import bounds", () => {
     await expect(readStudioImage(new Response(oversized), signal)).rejects.toThrow("5 МиБ");
     const abort = new AbortController();
     abort.abort();
-    await expect(readStudioImage(new Response(new Uint8Array([1])), abort.signal)).rejects.toThrow();
+    await expect(
+      readStudioImage(new Response(new Uint8Array([1])), abort.signal)
+    ).rejects.toThrow();
   });
 });

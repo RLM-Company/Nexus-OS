@@ -117,8 +117,10 @@ test("S10: Work proposes one CSS edit, displays diff, and applies only after exp
   expect(JSON.parse(await input.inputValue()).html).toBe(html);
 });
 
-
-test("B01: gallery import optimizes a large raster locally without a new generation", async ({ page, request }) => {
+test("B01: gallery import optimizes a large raster locally without a new generation", async ({
+  page,
+  request
+}) => {
   const id = await project(request);
   await page.goto(`/?surface=sites&project=${id}`);
   const data = await page.evaluate(() => {
@@ -142,7 +144,20 @@ test("B01: gallery import optimizes a large raster locally without a new generat
   const job = randomUUID();
   await page.route("**/api/v1/media/jobs", async (route) => {
     expect(route.request().method()).toBe("GET");
-    await route.fulfill({ json: { items: [{ id: job, kind: "image", status: "done", error_code: null, created_at: "2026-12-10T00:00:00Z", asset: { mime: "image/png", extension: "png", bytes: image.length } }] } });
+    await route.fulfill({
+      json: {
+        items: [
+          {
+            id: job,
+            kind: "image",
+            status: "done",
+            error_code: null,
+            created_at: "2026-12-10T00:00:00Z",
+            asset: { mime: "image/png", extension: "png", bytes: image.length }
+          }
+        ]
+      }
+    });
   });
   await page.route("**/api/v1/media/assets/" + job, async (route) => {
     expect(route.request().method()).toBe("GET");
@@ -153,7 +168,9 @@ test("B01: gallery import optimizes a large raster locally without a new generat
   await canvas.getByRole("combobox", { name: "Формат", exact: true }).selectOption("code");
   const input = canvas.getByLabel("Содержимое", { exact: true });
   await input.fill(source);
-  const picker = canvas.locator("details").filter({ has: page.getByText("Импорт из Image Studio", { exact: true }) });
+  const picker = canvas
+    .locator("details")
+    .filter({ has: page.getByText("Импорт из Image Studio", { exact: true }) });
   await picker.getByText("Импорт из Image Studio", { exact: true }).click();
   await picker.getByRole("button", { name: "Загрузить галерею" }).click();
   await picker.getByRole("combobox").selectOption(job);

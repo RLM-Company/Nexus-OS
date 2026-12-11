@@ -2,7 +2,11 @@
 import { useEffect, useRef, useState } from "react";
 import { mediaAssetUrl, type MediaJob } from "../media-generation/media-panel";
 import { parseMediaJobListResponse } from "../media-generation/media-job-response";
-import { optimizeStudioImage, readStudioImage, STUDIO_IMAGE_INPUT_MAX } from "./site-image-optimizer";
+import {
+  optimizeStudioImage,
+  readStudioImage,
+  STUDIO_IMAGE_INPUT_MAX
+} from "./site-image-optimizer";
 import { SITE_IMAGE_MAX_BYTES } from "./site-inline-image";
 import type { SiteResource } from "./site-project";
 import styles from "./sites.module.css";
@@ -118,12 +122,17 @@ export function SiteMediaPicker({
                 const response = await fetch(mediaAssetUrl(pick.id), { cache: "no-store", signal });
                 if (!response.ok) throw Error("Изображение недоступно");
                 const bytes = await readStudioImage(response, signal);
-                const result = await optimizeStudioImage("studio-" + pick.id.slice(0, 12) + ".png", bytes, signal);
+                const result = await optimizeStudioImage(
+                  "studio-" + pick.id.slice(0, 12) + ".png",
+                  bytes,
+                  signal
+                );
                 signal.throwIfAborted();
                 if (latest.current !== startedWith || !enabledNow.current)
                   throw Error("Проект или разрешения изменились. Повторите импорт.");
                 onImport(result.resource);
-                if (result.optimized) setNotice("Подготовлена оптимизированная копия WebP до 64 КиБ.");
+                if (result.optimized)
+                  setNotice("Подготовлена оптимизированная копия WebP до 64 КиБ.");
               })
             }
           >
