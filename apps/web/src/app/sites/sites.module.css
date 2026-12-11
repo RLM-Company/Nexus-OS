@@ -23,6 +23,8 @@
 .form,
 .task {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   padding: 20px;
   border: 1px solid var(--line);
@@ -107,7 +109,9 @@
   margin: 8px 0 12px;
 }
 .frameArea {
+  min-width: 0;
   max-width: 100%;
+  contain: inline-size;
   overflow: auto;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -488,4 +492,11 @@
 .codeHighlight [data-token="syntax"] {
   color: #597aca;
   font-weight: 600;
+}
+
+.task > *,
+.task details > *,
+.task label {
+  min-width: 0;
+  max-width: 100%;
 }

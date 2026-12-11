@@ -168,7 +168,7 @@ export function DocumentReviewPanel({
     setConsent(false);
   };
   return (
-    <details onToggle={(event) => setOpened(event.currentTarget.open)}>
+    <details aria-label="Рецензирование документа" onToggle={(event) => setOpened(event.currentTarget.open)}>
       <summary>Document Intelligence · сравнение источников и ИИ-критик</summary>
       {disabled && <p>Сначала сохраните документ.</p>}
       {error && <p role="alert">{error}</p>}
