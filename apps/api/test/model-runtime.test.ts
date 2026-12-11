@@ -393,7 +393,12 @@ it("loads several models and providers with isolated credentials without making 
       additionalSecretResolver: resolve
     });
     expect(runtime.gateway.configuredRoutes().filter((r) => r.provider_id !== "mock")).toEqual([
-      { provider_id: "vibecode", model_id: "manager-model", configured: true, live_verified: false },
+      {
+        provider_id: "vibecode",
+        model_id: "manager-model",
+        configured: true,
+        live_verified: false
+      },
       { provider_id: "vibecode", model_id: "second-model", configured: true, live_verified: false },
       { provider_id: "reserve", model_id: "reserve-model", configured: true, live_verified: false }
     ]);

@@ -186,8 +186,7 @@ export class StarsLocalRuntime {
     this.queue.length = 0;
     this.queue.push(...kept);
     for (const entry of kept) entry.generation = this.generation;
-    for (const entry of dropped)
-      this.settleRevoked(entry, "cancelled", "STARS_LEASE_TRANSFERRED");
+    for (const entry of dropped) this.settleRevoked(entry, "cancelled", "STARS_LEASE_TRANSFERRED");
     for (const entry of this.active) {
       const alreadySettled = this.receipts.has(entry.request.request_id!);
       if (fromHolder && entry.holder === fromHolder && !alreadySettled)
@@ -235,9 +234,7 @@ export class StarsLocalRuntime {
         throw new StarsLocalRuntimeError("STARS_REQUEST_CONFLICT", 409);
       return Promise.resolve(known);
     }
-    if (
-      [...this.queue, ...this.active].some((entry) => entry.request.request_id === requestId)
-    )
+    if ([...this.queue, ...this.active].some((entry) => entry.request.request_id === requestId))
       throw new StarsLocalRuntimeError("STARS_REQUEST_IN_FLIGHT", 409);
     if (this.queue.length >= QUEUE_LIMIT) throw new StarsLocalRuntimeError("STARS_QUEUE_FULL", 429);
     const holder = `stars-agent:${request.node_id}:${request.agent_id}`;
@@ -329,11 +326,7 @@ export class StarsLocalRuntime {
     };
   }
 
-  private settleRevoked(
-    entry: Entry,
-    status: "cancelled" | "uncertain",
-    error: string
-  ): void {
+  private settleRevoked(entry: Entry, status: "cancelled" | "uncertain", error: string): void {
     const receipt = this.receipt(entry, status, null, error);
     this.receipts.set(receipt.request_id, receipt);
     entry.resolve(receipt);
