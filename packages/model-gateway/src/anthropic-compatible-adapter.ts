@@ -84,6 +84,7 @@ export class AnthropicCompatibleAdapter implements ModelProviderAdapter {
 
     const response = await this.#fetch(`${this.#baseUrl}/messages`, {
       method: "POST",
+      redirect: "error",
       headers: {
         "anthropic-version": this.#anthropicVersion,
         "content-type": "application/json",

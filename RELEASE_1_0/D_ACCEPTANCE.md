@@ -2,12 +2,12 @@
 
 База C: a4d4f308870bc2cb9ef6185e3af43b6077310f2d. C targeted CI success; общий CI и независимое ревью остаются отдельными воротами. Не меняем main/VPS, не запускаем платные модели.
 
-| Этап | Изменение / доказательство | Остаток |
-| --- | --- | --- |
-| D01 Koscode и OCI | Отмена между GET и результатом теперь блокирует успешный check; повтор PUT запрещён. Регрессия точного job ID. Общий CI содержит настоящий OCI и Git checkout, scoped Draft PR adapter | Живой scoped Draft PR через Koscode с реальным провайдером и независимым review |
-| D02 Windows | Конкурирующие begin одного клиента не перезаписывают recovery receipt. Существующий Windows CI проверяет installer, upgrade/uninstall, packaged GUI; новые тесты включены | Физический ПК, живой API, отзыв и восстановление разрешений |
-| D03 STARS local / transfer | In-flight deduplication, отменённый результат неизменяем, native slot удерживается до settlement, явная uncertain не превращается в успех | Действительно подключённый device bridge, долговечные receipts при рестарте |
-| D04 Cloud | Существующий операторский OCI sidecar проверяется отдельно; handoff store и isolated runner покрыты тестами. Remote desktop route честно unavailable | Реальный remote runner, trust/identity, cancellation proof, transfer и cloud provisioning |
+| Этап                       | Изменение / доказательство                                                                                                                                                             | Остаток                                                                                   |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| D01 Koscode и OCI          | Отмена между GET и результатом теперь блокирует успешный check; повтор PUT запрещён. Регрессия точного job ID. Общий CI содержит настоящий OCI и Git checkout, scoped Draft PR adapter | Живой scoped Draft PR через Koscode с реальным провайдером и независимым review           |
+| D02 Windows                | Конкурирующие begin одного клиента не перезаписывают recovery receipt. Существующий Windows CI проверяет installer, upgrade/uninstall, packaged GUI; новые тесты включены              | Физический ПК, живой API, отзыв и восстановление разрешений                               |
+| D03 STARS local / transfer | In-flight deduplication, отменённый результат неизменяем, native slot удерживается до settlement, явная uncertain не превращается в успех                                              | Действительно подключённый device bridge, долговечные receipts при рестарте               |
+| D04 Cloud                  | Существующий операторский OCI sidecar проверяется отдельно; handoff store и isolated runner покрыты тестами. Remote desktop route честно unavailable                                   | Реальный remote runner, trust/identity, cancellation proof, transfer и cloud provisioning |
 
 ## Критерии
 

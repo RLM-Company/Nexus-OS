@@ -1750,6 +1750,21 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     );
   }
 
+  app.get("/api/v1/model-runtime/providers", (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const identity = identityFor(request);
+    if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+      return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
+    return {
+      routes: dependencies.modelGateway?.configuredRoutes() ?? [],
+      primary: {
+        provider_id: dependencies.config.modelProviderId,
+        model_id: dependencies.config.modelName
+      },
+      live_probe_performed: false
+    };
+  });
+
   app.get(
     "/api/v1/model-runtime",
     { schema: { response: { 200: ModelRuntimeStatusSchema } } },
@@ -1784,7 +1799,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         credential_configured:
           dependencies.config.modelProvider !== "mock" && dependencies.config.modelApiKeyConfigured,
         ...(supportsVision ? { supports_vision: true } : {}),
-        fallback_to_mock: dependencies.config.modelFallbackToMock,
+        fallback_to_mock:
+          dependencies.config.modelFallbackToMock && dependencies.config.nodeEnv !== "production",
         max_attempts_per_route: dependencies.config.modelMaxAttemptsPerRoute,
         ...(dependencies.modelContextWindowTokens
           ? { context_window_tokens: dependencies.modelContextWindowTokens }
