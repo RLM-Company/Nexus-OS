@@ -134,10 +134,11 @@ export function registerStarsMissionRoutes({
     };
     const byId = new Map(snapshot.nodes.map((node) => [node.id, node]));
     for (const change of changes) {
-      if (change.op === "remove") {
-        const existing = byId.get(change.node.id);
-        if (!existing || existing.manager_id !== manager.id) return false;
-        continue;
+      const existing = byId.get(change.node.id);
+      if (change.op !== "add") {
+        // A proposed reporting line is not authority over an existing agent.
+        if (!existing || existing.manager_id !== manager.id || !inScope(existing)) return false;
+        if (change.op === "remove") continue;
       }
       if (change.node.manager_id !== manager.id || !inScope(change.node)) return false;
     }
