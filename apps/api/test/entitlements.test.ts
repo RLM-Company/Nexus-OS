@@ -136,7 +136,9 @@ it("rolls back plan consumption when monetary admission rejects the same operati
   expect(() => account.reserve("a", "r1", 0, 20, "main", "p", "mock", "m")).toThrow(
     QuotaExceededError
   );
-  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_entitlement_admissions").get()?.n).toBe(0);
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_entitlement_admissions").get()?.n).toBe(
+    0
+  );
   expect(entitlementStatus(db.sqlite, "a", policy)).toMatchObject({
     limits: [{ daily_remaining: 60 }]
   });

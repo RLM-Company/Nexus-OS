@@ -98,12 +98,15 @@ export class PayStore {
     planCode: string;
     amountMinor: number;
     idempotencyKey: string;
+    fulfillmentSnapshot?: string;
   }): PayOrder {
     assertText(input.ownerId, 256, "owner");
     assertText(input.customerRef, 128, "customer reference");
     assertText(input.planCode, 64, "plan");
     assertText(input.idempotencyKey, 64, "idempotency key");
     if (!isAmount(input.amountMinor)) throw new Error("Invalid payment amount");
+    if (input.fulfillmentSnapshot !== undefined)
+      assertText(input.fulfillmentSnapshot, 16000, "fulfillment snapshot");
     this.sqlite.exec("BEGIN IMMEDIATE;");
     try {
       this.assertWritable(input.ownerId);
@@ -147,6 +150,12 @@ export class PayStore {
           timestamp,
           timestamp
         );
+      if (input.fulfillmentSnapshot !== undefined)
+        this.sqlite
+          .prepare(
+            "INSERT INTO kosmora_pay_offers(order_id,owner_id,snapshot_json,created_at) VALUES(?,?,?,?)"
+          )
+          .run(id, input.ownerId, input.fulfillmentSnapshot, timestamp);
       const created = this.getOrder(input.ownerId, id);
       if (!created) throw new Error("Failed to persist payment order");
       this.sqlite.exec("COMMIT;");

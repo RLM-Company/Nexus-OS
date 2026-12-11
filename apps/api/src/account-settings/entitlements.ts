@@ -117,25 +117,9 @@ export function grantTokenCredits(
   source: string,
   units: number
 ): void {
-  sourceRef(source);
-  number(units);
   sqlite.exec("BEGIN IMMEDIATE");
   try {
-    writable(sqlite, owner);
-    const prior = sqlite
-      .prepare("SELECT owner_id,units FROM kosmora_token_credit_grants WHERE source_ref=?")
-      .get(source);
-    if (prior) {
-      if (prior.owner_id !== owner || prior.units !== units) throw Error("CREDIT_GRANT_CONFLICT");
-    } else {
-      if (creditBalance(sqlite, owner).granted + units > Number.MAX_SAFE_INTEGER)
-        throw invalid();
-      sqlite
-        .prepare(
-          "INSERT INTO kosmora_token_credit_grants(source_ref,owner_id,units,created_at) VALUES(?,?,?,?)"
-        )
-        .run(source, owner, units, new Date().toISOString());
-    }
+    grantTokenCreditsInTransaction(sqlite, owner, source, units);
     sqlite.exec("COMMIT");
   } catch (error) {
     sqlite.exec("ROLLBACK");
@@ -143,9 +127,50 @@ export function grantTokenCredits(
   }
 }
 
+/** Internal helper: caller owns the write transaction. */
+export function grantTokenCreditsInTransaction(
+  sqlite: DatabaseSync,
+  owner: string,
+  source: string,
+  units: number
+): void {
+  sourceRef(source);
+  number(units);
+  writable(sqlite, owner);
+  const prior = sqlite
+    .prepare("SELECT owner_id,units FROM kosmora_token_credit_grants WHERE source_ref=?")
+    .get(source);
+  if (prior) {
+    if (prior.owner_id !== owner || prior.units !== units) throw Error("CREDIT_GRANT_CONFLICT");
+  } else {
+    if (creditBalance(sqlite, owner).granted + units > Number.MAX_SAFE_INTEGER) throw invalid();
+    sqlite
+      .prepare(
+        "INSERT INTO kosmora_token_credit_grants(source_ref,owner_id,units,created_at) VALUES(?,?,?,?)"
+      )
+      .run(source, owner, units, new Date().toISOString());
+  }
+}
+
 /** Internal term grant with frozen plan revision. Renewal/change is a subsequent,
  * non-overlapping term; never schedules payment or grants rights from browser input. */
 export function grantPlanTerm(
+  sqlite: DatabaseSync,
+  policy: EntitlementPolicy,
+  input: { owner: string; source: string; plan: string; startsAt: string; endsAt: string }
+): void {
+  sqlite.exec("BEGIN IMMEDIATE");
+  try {
+    grantPlanTermInTransaction(sqlite, policy, input);
+    sqlite.exec("COMMIT");
+  } catch (error) {
+    sqlite.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Internal helper: caller owns the write transaction. */
+export function grantPlanTermInTransaction(
   sqlite: DatabaseSync,
   policy: EntitlementPolicy,
   input: { owner: string; source: string; plan: string; startsAt: string; endsAt: string }
@@ -157,40 +182,42 @@ export function grantPlanTerm(
   const plan = policy.plans.find((item) => item.code === input.plan);
   if (!plan) throw invalid();
   const snapshot = JSON.stringify(plan);
-  sqlite.exec("BEGIN IMMEDIATE");
-  try {
-    writable(sqlite, input.owner);
-    const prior = sqlite
-      .prepare("SELECT * FROM kosmora_entitlement_terms WHERE source_ref=?")
-      .get(input.source);
-    if (prior) {
-      if (
-        prior.owner_id !== input.owner ||
-        prior.plan_code !== plan.code ||
-        prior.snapshot_json !== snapshot ||
-        prior.starts_at !== start ||
-        prior.ends_at !== end
-      )
-        throw Error("PLAN_TERM_CONFLICT");
-    } else {
-      if (
-        sqlite
-          .prepare(
-            "SELECT 1 FROM kosmora_entitlement_terms WHERE owner_id=? AND starts_at<? AND ends_at>? LIMIT 1"
-          )
-          .get(input.owner, end, start)
-      )
-        throw Error("PLAN_TERM_OVERLAP");
+  writable(sqlite, input.owner);
+  const prior = sqlite
+    .prepare("SELECT * FROM kosmora_entitlement_terms WHERE source_ref=?")
+    .get(input.source);
+  if (prior) {
+    if (
+      prior.owner_id !== input.owner ||
+      prior.plan_code !== plan.code ||
+      prior.snapshot_json !== snapshot ||
+      prior.starts_at !== start ||
+      prior.ends_at !== end
+    )
+      throw Error("PLAN_TERM_CONFLICT");
+  } else {
+    if (
       sqlite
         .prepare(
-          "INSERT INTO kosmora_entitlement_terms(source_ref,owner_id,plan_code,plan_version,snapshot_json,starts_at,ends_at,created_at) VALUES(?,?,?,?,?,?,?,?)"
+          "SELECT 1 FROM kosmora_entitlement_terms WHERE owner_id=? AND starts_at<? AND ends_at>? LIMIT 1"
         )
-        .run(input.source, input.owner, plan.code, plan.version, snapshot, start, end, new Date().toISOString());
-    }
-    sqlite.exec("COMMIT");
-  } catch (error) {
-    sqlite.exec("ROLLBACK");
-    throw error;
+        .get(input.owner, end, start)
+    )
+      throw Error("PLAN_TERM_OVERLAP");
+    sqlite
+      .prepare(
+        "INSERT INTO kosmora_entitlement_terms(source_ref,owner_id,plan_code,plan_version,snapshot_json,starts_at,ends_at,created_at) VALUES(?,?,?,?,?,?,?,?)"
+      )
+      .run(
+        input.source,
+        input.owner,
+        plan.code,
+        plan.version,
+        snapshot,
+        start,
+        end,
+        new Date().toISOString()
+      );
   }
 }
 

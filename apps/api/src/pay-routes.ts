@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { IdentityContext } from "@cosmora/contracts";
 import { PayConflictError, type PayStore } from "@cosmora/db";
 import type { PayGateway } from "./pay-gateway.js";
+import type { PayFulfillment } from "./pay-fulfillment.js";
 
 export interface PayRouteOptions {
   store: PayStore;
@@ -9,6 +10,7 @@ export interface PayRouteOptions {
   plans: Record<string, number>;
   identityFor: (request: FastifyRequest) => IdentityContext;
   stopped?: () => boolean;
+  fulfillment?: PayFulfillment;
 }
 
 const errorBody = (requestId: string, code: string, message: string, retryable = false) => ({
@@ -73,7 +75,10 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
       }
     },
     (request) => ({
-      items: store.listOrders(identityFor(request).owner_id, request.query.limit ?? 50)
+      items: store.listOrders(identityFor(request).owner_id, request.query.limit ?? 50).map((order) => ({
+        ...order,
+        fulfillment: options.fulfillment?.status(order.owner_id, order.id) ?? "not_configured"
+      }))
     })
   );
 
@@ -143,12 +148,19 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
           return reply.code(403).send(errorBody(request.id, "OWNER_REQUIRED", "Owner required"));
         let order;
         try {
+          const existing = store.getByIdempotency(identity.owner_id, rawIdempotency);
+          const frozen = existing
+            ? undefined
+            : options.fulfillment?.snapshot(request.body.plan_code, planPrice);
+          if (!existing && options.fulfillment && !frozen)
+            throw new PayConflictError("FULFILLMENT_OFFER_UNAVAILABLE");
           order = store.createOrder({
             ownerId: identity.owner_id,
             customerRef: request.body.customer_ref,
             planCode: request.body.plan_code,
             amountMinor: planPrice,
-            idempotencyKey: rawIdempotency
+            idempotencyKey: rawIdempotency,
+            ...(frozen ? { fulfillmentSnapshot: frozen } : {})
           });
           if (!order.provider_payment_id) {
             if (!store.claimDispatch(identity.owner_id, order.id))
@@ -238,7 +250,13 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
         try {
           // Only a fresh, authenticated server-to-server provider GET can mark a payment paid.
           const remote = await gateway.getPayment(order.provider_payment_id);
-          return store.applyVerifiedStatus(identity.owner_id, order.id, remote);
+          const verified = store.applyVerifiedStatus(identity.owner_id, order.id, remote);
+          if (verified.status === "succeeded" && remote.status === "succeeded" && remote.paid)
+            options.fulfillment?.settle(identity.owner_id, order.id);
+          return {
+            ...verified,
+            fulfillment: options.fulfillment?.status(identity.owner_id, order.id) ?? "not_configured"
+          };
         } catch (error) {
           if (error instanceof PayConflictError) {
             return reply.code(409).send(errorBody(request.id, "CONFLICT", error.message));

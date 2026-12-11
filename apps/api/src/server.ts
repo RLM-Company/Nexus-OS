@@ -73,6 +73,8 @@ import { WebSearch } from "./web-search.js";
 import { AccountStore } from "./account-settings/account-store.js";
 import { parseSpendPolicy } from "./account-settings/spend-policy.js";
 import { parseEntitlementPolicy } from "./account-settings/entitlements.js";
+import { PayFulfillment, parsePayOffers } from "./pay-fulfillment.js";
+import { parseFinanceAdmins } from "./finance-control-routes.js";
 import { loadModelRegistryDocument } from "./model-runtime.js";
 import { ResearchStore } from "./research/research-store.js";
 import { MediaService } from "./media/media-service.js";
@@ -173,11 +175,14 @@ try {
   const operatorTokenCeiling = process.env.KOSMORA_OWNER_TOKEN_CEILING;
   if (operatorTokenCeiling !== undefined && !/^[1-9][0-9]{0,9}$/u.test(operatorTokenCeiling))
     throw Error("Invalid KOSMORA_OWNER_TOKEN_CEILING");
+  const entitlementPolicy = parseEntitlementPolicy(process.env.KOSMORA_ENTITLEMENT_POLICY_JSON);
+  const payOffers = parsePayOffers(process.env.KOSMORA_PAY_OFFERS_JSON, entitlementPolicy);
+  const financeAdmins = parseFinanceAdmins(process.env.KOSMORA_FINANCE_ADMIN_IDS);
   const accountStore = new AccountStore(
     database.sqlite,
     operatorTokenCeiling === undefined ? null : Number(operatorTokenCeiling),
     parseSpendPolicy(process.env.KOSMORA_SPEND_POLICY_JSON),
-    parseEntitlementPolicy(process.env.KOSMORA_ENTITLEMENT_POLICY_JSON)
+    entitlementPolicy
   );
   const scheduledDispatchStore = new ScheduledDispatchStore(database.sqlite);
   const automationStore = new AutomationStore(database.sqlite);
@@ -577,6 +582,13 @@ try {
     projectAutomationStore: new ProjectAutomationStore(database.sqlite),
     // Merchant activation is a separate release. This integration exposes read-only accounting and a disabled checkout.
     payStore: new PayStore(database.sqlite),
+    financeAdmins,
+    ...(payOffers
+      ? {
+          payFulfillment: new PayFulfillment(database.sqlite, payOffers),
+          payPlans: Object.fromEntries(payOffers.map((offer) => [offer.code, offer.amount_minor]))
+        }
+      : {}),
     managerWorkCoordinator,
     demoManagerCoordinator: new DemoManagerCoordinator(demoManagerStore),
     usageStore: new UsageStore(database.sqlite),

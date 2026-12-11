@@ -27,6 +27,8 @@ import type { ProjectAutomationStore } from "@cosmora/db";
 import type { PayStore } from "@cosmora/db";
 import type { PayGateway } from "./pay-gateway.js";
 import { registerPayRoutes } from "./pay-routes.js";
+import type { PayFulfillment } from "./pay-fulfillment.js";
+import { registerFinanceControlRoutes } from "./finance-control-routes.js";
 import { RuntimeClock } from "@cosmora/model-gateway";
 import { ContextTooLargeError } from "@cosmora/core";
 import { TypeBoxValidatorCompiler, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
@@ -351,6 +353,8 @@ export interface AppDependencies {
   payStore?: PayStore;
   payGateway?: PayGateway;
   payPlans?: Record<string, number>;
+  payFulfillment?: PayFulfillment;
+  financeAdmins?: readonly string[];
   managerWorkCoordinator?: ManagerWorkCoordinator;
   usageStore?: UsageStore;
   emergencyStopStore?: EmergencyStopStore;
@@ -981,6 +985,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerPayRoutes(app, {
       store: dependencies.payStore,
       plans: dependencies.payPlans ?? {},
+      ...(dependencies.payFulfillment ? { fulfillment: dependencies.payFulfillment } : {}),
       ...(dependencies.payGateway ? { gateway: dependencies.payGateway } : {}),
       stopped: () =>
         dependencies.emergencyStopStore?.getProcessStop() !== null &&
@@ -2011,6 +2016,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
 
   if (dependencies.accountStore && dependencies.accountModel)
     registerAccountRoutes(app, dependencies.accountStore, identityFor, dependencies.accountModel);
+  if (dependencies.accountStore)
+    registerFinanceControlRoutes(app, {
+      sqlite: dependencies.accountStore.sqlite,
+      admins: dependencies.financeAdmins ?? [],
+      identityFor,
+      origin: dependencies.config.webOrigin
+    });
   if (dependencies.accountStore && dependencies.ownerPrivacy)
     registerPrivacyRoutes(app, dependencies.ownerPrivacy, dependencies.accountStore, identityFor);
 
