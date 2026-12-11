@@ -40,9 +40,7 @@ test("batch stops before paid dispatch when usage is not empty or capability sch
     /RELEASE_BATCH_UNEXPECTED_USAGE/
   );
   await assert.rejects(
-    releaseBatchReadiness(async (route) =>
-      route.endsWith("/status") ? {} : fixture[route]
-    ),
+    releaseBatchReadiness(async (route) => (route.endsWith("/status") ? {} : fixture[route])),
     /RELEASE_BATCH_INVALID_CAPABILITIES/
   );
 });
