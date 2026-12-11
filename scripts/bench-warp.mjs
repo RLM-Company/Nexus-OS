@@ -49,7 +49,9 @@ const expected = candidates.map(({ text }) => prepareWarpPage(text).digest);
 const modes = [
   ["serial", 1],
   ["warp_v1_fixed", 3],
-  ["warp_v2_under_contention", adaptiveWarpConcurrency(true, 2, 90000, 9000, 1)]
+  ["warp_v2_uncontended", adaptiveWarpConcurrency(true, 1, 90000, 9000, 1)],
+  ["warp_v2_under_contention", adaptiveWarpConcurrency(true, 2, 90000, 9000, 1)],
+  ["warp_v2_near_deadline", adaptiveWarpConcurrency(true, 1, 9000, 9000, 1)]
 ];
 const samples = Object.fromEntries(modes.map(([name]) => [name, []]));
 for (let round = 0; round < 12; round++) {
@@ -75,6 +77,8 @@ console.log(
       actual_provider_tokens: null,
       actual_provider_cost: null,
       identical_ordered_digests: true,
+      simulated_contention_only: true,
+      configured_concurrency: Object.fromEntries(modes),
       reads_per_sample: candidates.length,
       timings: Object.fromEntries(
         Object.entries(samples).map(([name, values]) => [
