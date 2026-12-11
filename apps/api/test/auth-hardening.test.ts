@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { IdentityStore, openDatabase, runMigrations } from "@cosmora/db";
 import { loadServerConfig } from "@cosmora/config";
 import { RegistrationStore, hashPassword, verifyPassword } from "../src/registration-store.js";
-import { totp } from "../src/auth-mfa-store.js";
+import { AuthMfaStore, totp } from "../src/auth-mfa-store.js";
 import { buildApp } from "../src/app.js";
 import { BearerSessionIdentityResolver } from "../src/identity.js";
 
@@ -179,4 +179,55 @@ it("requires a second factor after enrollment, rotates sessions and prevents rep
 
 it("recognizes the published TOTP algorithm test vector", () => {
   expect(totp(Buffer.from("12345678901234567890"), 1)).toBe("287082");
+});
+
+it("rotates encrypted MFA secrets atomically and invalidates outstanding sessions and proofs", async () => {
+  const { db, registration, identity, owner, now, advance } = await fixture();
+  const original = identity.issueSession({
+    ownerId: owner,
+    actorId: owner,
+    assurance: "single_factor",
+    ttlMs: 3600000
+  });
+  const secret = decodeBase32(registration.mfa.beginEnrollment(owner, original.session.session_id)!);
+  const codes = registration.mfa.confirmEnrollment(
+    owner,
+    original.session.session_id,
+    totp(secret, Math.floor(now() / 30000)),
+    () => identity.revokeAllOwnerSessions(owner, owner, "fixture_mfa_enrolled")
+  );
+  expect(codes).toHaveLength(10);
+  const pending = registration.mfa.beginLogin(owner)!;
+  const full = identity.issueSession({
+    ownerId: owner,
+    actorId: owner,
+    assurance: "multi_factor",
+    ttlMs: 3600000
+  });
+  const ciphertext = () =>
+    db.sqlite.prepare("SELECT encrypted_secret FROM auth_mfa_factors WHERE owner_id=?")
+      .get(owner)?.encrypted_secret;
+  const before = ciphertext();
+  const nextKey = randomBytes(32).toString("hex");
+  expect(() =>
+    registration.mfa.rotateOffline(nextKey, () => {
+      throw Error("synthetic rollback");
+    })
+  ).toThrow("synthetic rollback");
+  expect(ciphertext()).toBe(before);
+  expect(identity.resolveSession(full.token)?.assurance).toBe("multi_factor");
+  expect(registration.mfa.challengeOwner(pending)).toBe(owner);
+  expect(
+    registration.mfa.rotateOffline(nextKey, (id) =>
+      identity.revokeAllOwnerSessions(id, id, "fixture_key_rotation")
+    )
+  ).toBe(1);
+  expect(ciphertext()).not.toBe(before);
+  expect(identity.resolveSession(full.token)).toBeNull();
+  const rotated = new AuthMfaStore(db.sqlite, now, nextKey);
+  expect(rotated.challengeOwner(pending)).toBeNull();
+  advance(30000);
+  const next = rotated.beginLogin(owner)!;
+  expect(rotated.finishLogin(next, totp(secret, Math.floor(now() / 30000)), (id) => id)).toBe(owner);
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM auth_mfa_recovery").get()?.n).toBe(10);
 });
