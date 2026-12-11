@@ -74,7 +74,7 @@ it("preserves literal excerpts, rank ties, stop words and per-question isolation
 });
 
 it("rejects duplicate source identities before starting any read", async () => {
-  const read = vi.fn(async () => "unused");
+  const read = vi.fn(() => Promise.resolve("unused"));
   const url = "https://example.org/a";
   await expect(
     readWarpBatch([{ url }, { url }], read, new AbortController().signal)
