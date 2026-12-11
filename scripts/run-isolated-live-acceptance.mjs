@@ -25,7 +25,7 @@ async function main() {
     execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() === sha,
     "SHA_MISMATCH"
   );
-  check(["preflight", "chat-work", "cancellation"].includes(mode), "SCENARIO_REQUIRED");
+  check(["preflight", "chat-work", "work-only", "cancellation"].includes(mode), "SCENARIO_REQUIRED");
   check(/^\d+$/.test(env.GITHUB_RUN_ID ?? ""), "RUN_ID_REQUIRED");
   check(env.RUNNER_TEMP, "RUNNER_TEMP_REQUIRED");
   check(env.MODEL_PROVIDER === "openai-compatible", "PROTOCOL_REQUIRED");
@@ -46,7 +46,7 @@ async function main() {
     scenario: mode,
     provider: env.MODEL_PROVIDER_ID,
     model: env.MODEL_NAME,
-    max_model_requests: mode === "chat-work" ? 5 : mode === "cancellation" ? 1 : 0,
+    max_model_requests: mode === "chat-work" ? 5 : mode === "work-only" ? 3 : mode === "cancellation" ? 1 : 0,
     max_output_tokens_per_request: 1200,
     environment: "disposable GitHub Actions runner",
     authentication: "synthetic local identity/session; not external login",
@@ -212,10 +212,15 @@ async function main() {
       COSMORA_APPROVAL_REF: metadata.approval_ref
     };
     const result =
-      mode === "chat-work"
+      mode === "chat-work" || mode === "work-only"
         ? await runLiveAcceptance({
             ...runEnv,
-            COSMORA_LIVE_ACCEPTANCE: "RUN_FIVE_BOUNDED_MODEL_REQUESTS"
+            ...(mode === "work-only"
+              ? {
+                  COSMORA_ACCEPTANCE_SCOPE: "work-only",
+                  COSMORA_LIVE_ACCEPTANCE: "RUN_THREE_BOUNDED_WORK_REQUESTS"
+                }
+              : { COSMORA_LIVE_ACCEPTANCE: "RUN_FIVE_BOUNDED_MODEL_REQUESTS" })
           })
         : await runChatCancellation({
             ...runEnv,

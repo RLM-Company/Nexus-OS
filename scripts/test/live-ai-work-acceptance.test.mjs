@@ -244,3 +244,41 @@ test("completed chat replay requires HTTP 200 and preserves the exact run identi
     f.cleanup();
   }
 });
+
+test("work-only opt-in is explicit and cannot silently dispatch chat", async () => {
+  const f = fixture();
+  const calls = [];
+  const env = { ...f.env, COSMORA_ACCEPTANCE_SCOPE: "work-only" };
+  try {
+    assert.throws(() => acceptanceConfiguration(env), /LIVE_ACCEPTANCE_OPT_IN_REQUIRED/);
+    const result = await runLiveAcceptance(
+      { ...env, COSMORA_LIVE_ACCEPTANCE: "RUN_THREE_BOUNDED_WORK_REQUESTS" },
+      async (url, init) => {
+        calls.push(url.pathname);
+        if (url.pathname === "/api/v1/model-runtime")
+          return Response.json({
+            mode: "openai-compatible",
+            provider: "fixture",
+            credential_configured: true,
+            fallback_to_mock: false,
+            max_attempts_per_route: 1,
+            max_output_tokens: 1200
+          });
+        if (url.pathname === "/api/v1/operations/status")
+          return Response.json({ process_stop: null });
+        if (url.pathname === "/api/v1/personal-settings/privacy")
+          return Response.json({ ready: true, lifecycle: "active" });
+        assert.equal(url.pathname, "/api/v1/projects/empty");
+        assert.equal(init.method, "POST");
+        return Response.json({}, { status: 503 });
+      }
+    );
+    assert.equal(result.error, "HTTP_503");
+    assert.equal(result.max_model_requests, 3);
+    assert.deepEqual(result.chat_runs, []);
+    assert.equal(calls.some((route) => route.includes("/chats")), false);
+    assert.ok(result.phases.some((p) => p.name === "work_only_chat_not_dispatched"));
+  } finally {
+    f.cleanup();
+  }
+});

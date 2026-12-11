@@ -9,6 +9,7 @@ import process from "node:process";
 import { pathToFileURL, URL } from "node:url";
 
 const OPT_IN = "RUN_FIVE_BOUNDED_MODEL_REQUESTS";
+const WORK_OPT_IN = "RUN_THREE_BOUNDED_WORK_REQUESTS";
 const hash = (s) => createHash("sha256").update(s).digest("hex");
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const check = (condition, code) => {
@@ -35,7 +36,15 @@ export function acceptanceStreamData(type, text, runId) {
 }
 
 export function acceptanceConfiguration(env) {
-  check(env.COSMORA_LIVE_ACCEPTANCE === OPT_IN, "LIVE_ACCEPTANCE_OPT_IN_REQUIRED");
+  const workOnly = env.COSMORA_ACCEPTANCE_SCOPE === "work-only";
+  check(
+    env.COSMORA_ACCEPTANCE_SCOPE === undefined || workOnly,
+    "INVALID_ACCEPTANCE_SCOPE"
+  );
+  check(
+    env.COSMORA_LIVE_ACCEPTANCE === (workOnly ? WORK_OPT_IN : OPT_IN),
+    "LIVE_ACCEPTANCE_OPT_IN_REQUIRED"
+  );
   let origin;
   try {
     origin = new URL(env.COSMORA_API_ORIGIN ?? "http://127.0.0.1:3100");
@@ -64,7 +73,8 @@ export function acceptanceConfiguration(env) {
   return {
     origin: origin.origin,
     token: env.COSMORA_OWNER_SESSION_TOKEN,
-    directory: env.COSMORA_ACCEPTANCE_DIR
+    directory: env.COSMORA_ACCEPTANCE_DIR,
+    workOnly
   };
 }
 
@@ -80,7 +90,7 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
     format: "kosmora.live-ai-work-acceptance.v1",
     started_at: new Date().toISOString(),
     ok: false,
-    max_model_requests: 5,
+    max_model_requests: config.workOnly ? 3 : 5,
     phases: [],
     chat_runs: [],
     project_id: null,
@@ -193,6 +203,7 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
   };
   let adopted = null;
   if (env.COSMORA_ACCEPTANCE_ADOPT_CHAT) {
+    check(!config.workOnly, "RECOVERY_NOT_ALLOWED_IN_WORK_ONLY");
     try {
       adopted = JSON.parse(env.COSMORA_ACCEPTANCE_ADOPT_CHAT);
     } catch {
@@ -246,7 +257,9 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
     );
     check(runtime.max_attempts_per_route === 1, "SINGLE_ATTEMPT_REQUIRED");
     check(
-      Number.isInteger(runtime.max_output_tokens) && runtime.max_output_tokens <= 2000,
+      Number.isInteger(runtime.max_output_tokens) &&
+        runtime.max_output_tokens > 0 &&
+        runtime.max_output_tokens <= 2000,
       "CHAT_OUTPUT_CAP_REQUIRED"
     );
     const operations = await json("/api/v1/operations/status");
@@ -261,90 +274,95 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
     };
     save();
     phase("preflight");
-    const prompt =
-      "Прочитай приложенный acceptance.txt. Сложи amounts. Верни только JSON с полями marker, sum (число), deadline. Значения marker и deadline возьми из файла. Никаких внешних действий.";
-    const chatBody = {
-      initial_message: prompt,
-      client_message_id: randomUUID(),
-      attachments: [attachment]
-    };
-    report.fixture = {
-      marker: expected.marker,
-      first_client_message_id: adopted ? null : chatBody.client_message_id,
-      attachment_sha256: hash(content)
-    };
-    save();
-    let start = performance.now();
-    let first;
-    if (adopted) {
-      const existing = await json("/api/v1/chats/" + adopted.chat_id);
-      check(
-        existing.messages.some(
-          (m) =>
-            m.role === "user" &&
-            m.run_id === adopted.run_id &&
-            m.content === prompt &&
-            m.attachments?.length === 1 &&
-            m.attachments[0].name === attachment.name &&
-            m.attachments[0].content === content
-        ),
-        "RECOVERY_FIXTURE_MISMATCH"
-      );
-      first = {
-        chat: { id: adopted.chat_id },
-        run_id: adopted.run_id,
-        stream_url: "/api/v1/chat-runs/" + adopted.run_id + "/events"
+    if (!config.workOnly) {
+      const prompt =
+        "Прочитай приложенный acceptance.txt. Сложи amounts. Верни только JSON с полями marker, sum (число), deadline. Значения marker и deadline возьми из файла. Никаких внешних действий.";
+      const chatBody = {
+        initial_message: prompt,
+        client_message_id: randomUUID(),
+        attachments: [attachment]
       };
-      report.recovered_existing_first_request = true;
+      report.fixture = {
+        marker: expected.marker,
+        first_client_message_id: adopted ? null : chatBody.client_message_id,
+        attachment_sha256: hash(content)
+      };
       save();
-    } else first = await post("/api/v1/chats", chatBody, [201]);
-    report.chat_id = first.chat.id;
-    report.chat_runs.push(first.run_id);
-    save();
-    let timing = await stream(first, start);
-    if (adopted) timing = { replay_read_ms: timing.total_ms, first_delta_ms: null, total_ms: null };
-    const detail = await json("/api/v1/chats/" + first.chat.id);
-    const answer = detail.messages.find(
-      (m) => m.role === "assistant" && m.run_id === first.run_id && m.status === "completed"
-    );
-    check(answer, "ASSISTANT_RESULT_MISSING");
-    validateAnswer(answer.content);
-    check(
-      detail.messages.find((m) => m.role === "user")?.attachments?.[0]?.content === content,
-      "ATTACHMENT_NOT_SAVED"
-    );
-    phase("chat_attachment_verified", timing);
-    if (!adopted) {
-      const replay = await post("/api/v1/chats", chatBody, [200]);
-      check(
-        replay.run_id === first.run_id && replay.chat.id === first.chat.id,
-        "CHAT_REPLAY_DUPLICATED"
+      let start = performance.now();
+      let first;
+      if (adopted) {
+        const existing = await json("/api/v1/chats/" + adopted.chat_id);
+        check(
+          existing.messages.some(
+            (m) =>
+              m.role === "user" &&
+              m.run_id === adopted.run_id &&
+              m.content === prompt &&
+              m.attachments?.length === 1 &&
+              m.attachments[0].name === attachment.name &&
+              m.attachments[0].content === content
+          ),
+          "RECOVERY_FIXTURE_MISMATCH"
+        );
+        first = {
+          chat: { id: adopted.chat_id },
+          run_id: adopted.run_id,
+          stream_url: "/api/v1/chat-runs/" + adopted.run_id + "/events"
+        };
+        report.recovered_existing_first_request = true;
+        save();
+      } else first = await post("/api/v1/chats", chatBody, [201]);
+      report.chat_id = first.chat.id;
+      report.chat_runs.push(first.run_id);
+      save();
+      let timing = await stream(first, start);
+      if (adopted) timing = { replay_read_ms: timing.total_ms, first_delta_ms: null, total_ms: null };
+      const detail = await json("/api/v1/chats/" + first.chat.id);
+      const answer = detail.messages.find(
+        (m) => m.role === "assistant" && m.run_id === first.run_id && m.status === "completed"
       );
+      check(answer, "ASSISTANT_RESULT_MISSING");
+      validateAnswer(answer.content);
+      check(
+        detail.messages.find((m) => m.role === "user")?.attachments?.[0]?.content === content,
+        "ATTACHMENT_NOT_SAVED"
+      );
+      phase("chat_attachment_verified", timing);
+      if (!adopted) {
+        const replay = await post("/api/v1/chats", chatBody, [200]);
+        check(
+          replay.run_id === first.run_id && replay.chat.id === first.chat.id,
+          "CHAT_REPLAY_DUPLICATED"
+        );
+      }
+      phase(
+        adopted ? "chat_attachment_and_saved_stream" : "chat_attachment_and_exact_replay",
+        timing
+      );
+      start = performance.now();
+      const second = await post(
+        "/api/v1/chats/" + first.chat.id + "/messages",
+        {
+          content:
+            "Без повторного вложения верни те же marker, sum и deadline из нашего предыдущего сообщения. Только JSON.",
+          client_message_id: randomUUID()
+        },
+        [202]
+      );
+      report.chat_runs.push(second.run_id);
+      save();
+      const nextTiming = await stream(second, start);
+      const follow = await json("/api/v1/chats/" + first.chat.id);
+      const followAnswer = follow.messages.find(
+        (m) => m.role === "assistant" && m.run_id === second.run_id && m.status === "completed"
+      );
+      check(followAnswer, "FOLLOW_UP_MISSING");
+      validateAnswer(followAnswer.content);
+      phase("chat_follow_up_context", nextTiming);
+    } else {
+      report.fixture = { marker: expected.marker, attachment_sha256: hash(content) };
+      phase("work_only_chat_not_dispatched");
     }
-    phase(
-      adopted ? "chat_attachment_and_saved_stream" : "chat_attachment_and_exact_replay",
-      timing
-    );
-    start = performance.now();
-    const second = await post(
-      "/api/v1/chats/" + first.chat.id + "/messages",
-      {
-        content:
-          "Без повторного вложения верни те же marker, sum и deadline из нашего предыдущего сообщения. Только JSON.",
-        client_message_id: randomUUID()
-      },
-      [202]
-    );
-    report.chat_runs.push(second.run_id);
-    save();
-    const nextTiming = await stream(second, start);
-    const follow = await json("/api/v1/chats/" + first.chat.id);
-    const followAnswer = follow.messages.find(
-      (m) => m.role === "assistant" && m.run_id === second.run_id && m.status === "completed"
-    );
-    check(followAnswer, "FOLLOW_UP_MISSING");
-    validateAnswer(followAnswer.content);
-    phase("chat_follow_up_context", nextTiming);
 
     const project = randomUUID(),
       base = "/api/v1/projects/" + project;
@@ -398,9 +416,15 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
       worker_role: "analyst",
       require_critic: true,
       max_model_requests: 3,
-      max_input_tokens: 12000,
-      max_output_tokens: 3000
+      max_input_tokens: 32000,
+      max_output_tokens: 3 * runtime.max_output_tokens
     };
+    report.work_budget = {
+      requests: workBody.max_model_requests,
+      input_tokens: workBody.max_input_tokens,
+      output_tokens: workBody.max_output_tokens
+    };
+    save();
     const workStart = performance.now();
     let work = await post(base + "/work", workBody, [201]);
     report.work_id = work.id;
@@ -416,6 +440,15 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
       while (performance.now() < until) {
         const value = await json(workPath);
         if (predicate(value)) return value;
+        if (["failed", "cancelled"].includes(value.status)) {
+          report.work_failure = {
+            stage: value.stage,
+            model_requests: value.model_requests,
+            reserved_input_tokens: value.reserved_input_tokens,
+            reserved_output_tokens: value.reserved_output_tokens
+          };
+          save();
+        }
         check(
           !["failed", "cancelled"].includes(value.status),
           "WORK_FAILED_" + (value.error_code ?? "UNKNOWN")
@@ -515,7 +548,7 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
     const usage = await json("/api/v1/personal-settings/usage");
     const rows = usage.rows.filter((r) => ids.has(r.run_id));
     check(
-      rows.length === 5 && rows.every((r) => r.status === "committed"),
+      rows.length === report.max_model_requests && rows.every((r) => r.status === "committed"),
       "CANONICAL_USAGE_INCOMPLETE"
     );
     report.usage = {
@@ -531,7 +564,11 @@ export async function runLiveAcceptance(env, fetchImpl = globalThis.fetch) {
       rows.every((r) => Number.isInteger(r.input_tokens) && Number.isInteger(r.output_tokens)),
       "UNKNOWN_USAGE"
     );
-    phase("five_canonical_usage_records_no_retry_or_mock");
+    phase(
+      config.workOnly
+        ? "three_canonical_usage_records_no_retry_or_mock"
+        : "five_canonical_usage_records_no_retry_or_mock"
+    );
     report.ok = true;
   } catch (error) {
     report.error =
