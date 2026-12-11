@@ -1,0 +1,140 @@
+import { afterEach, expect, it } from "vitest";
+import { randomBytes } from "node:crypto";
+import { IdentityStore, openDatabase, runMigrations } from "@cosmora/db";
+import { loadServerConfig } from "@cosmora/config";
+import { RegistrationStore, hashPassword, verifyPassword } from "../src/registration-store.js";
+import { totp } from "../src/auth-mfa-store.js";
+import { buildApp } from "../src/app.js";
+import { BearerSessionIdentityResolver } from "../src/identity.js";
+
+const origin = "https://kosmora.example";
+const dbs: ReturnType<typeof openDatabase>[] = [];
+const apps: ReturnType<typeof buildApp>[] = [];
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.close();
+  for (const db of dbs.splice(0)) db.close();
+});
+const fixture = async () => {
+  const db = openDatabase(":memory:");
+  dbs.push(db);
+  await runMigrations(db);
+  let clock = Date.now();
+  const now = () => clock;
+  const key = randomBytes(32).toString("hex");
+  const registration = new RegistrationStore(db.sqlite, now, key);
+  const identity = new IdentityStore(db.sqlite, { now });
+  const password = "fixture-password-123";
+  const email = "fixture@example.com";
+  const verification = registration.requestEmailVerification(email, password)!;
+  const owner = registration.confirmEmail(verification)!;
+  const createApp = () => {
+    const app = buildApp({
+      config: loadServerConfig({ NODE_ENV: "test" }),
+      database: db,
+      identityResolver: new BearerSessionIdentityResolver(identity),
+      registration: { origin, store: registration, identity }
+    });
+    apps.push(app);
+    return app;
+  };
+  return {
+    db, registration, identity, password, email, owner, now, createApp,
+    advance: (ms: number) => { clock += ms; }
+  };
+};
+const cookie = (value: string | string[] | undefined, name: string) => {
+  const values = Array.isArray(value) ? value : value ? [value] : [];
+  return values.find((entry) => entry.startsWith(name + "="))?.split(";", 1)[0] ?? "";
+};
+const decodeBase32 = (value: string): Buffer => {
+  let bits = 0;
+  let buffer = 0;
+  const bytes: number[] = [];
+  for (const char of value) {
+    buffer = (buffer << 5) | "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(char);
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buffer >>> bits) & 255);
+    }
+  }
+  return Buffer.from(bytes);
+};
+
+it("persists admission across store instances, expires windows and rejects password truncation", async () => {
+  const { db, registration, now, advance } = await fixture();
+  for (let n = 0; n < 3; n++)
+    expect(registration.admitAuthAttempt("fixture", "subject", 3)).toBe(true);
+  const reopened = new RegistrationStore(db.sqlite, now);
+  expect(reopened.admitAuthAttempt("fixture", "subject", 3)).toBe(false);
+  expect(reopened.admitAuthAttempt("fixture", "other", 3)).toBe(true);
+  advance(900001);
+  expect(reopened.admitAuthAttempt("fixture", "subject", 3)).toBe(true);
+  const password = "a".repeat(512);
+  const hash = hashPassword(password);
+  expect(verifyPassword(password, hash)).toBe(true);
+  expect(verifyPassword(password + "b", hash)).toBe(false);
+});
+
+it("requires a second factor after enrollment, rotates sessions and prevents replay", async () => {
+  const { db, registration, identity, owner, email, password, now, advance, createApp } = await fixture();
+  const app = createApp();
+  const original = identity.issueSession({
+    ownerId: owner, actorId: owner, assurance: "single_factor", ttlMs: 3600000
+  });
+  const originalCookie = "__Host-kosmora-session=" + original.token;
+  const post = (url: string, values: Record<string, string>, sessionCookie = "") => app.inject({
+    method: "POST", url,
+    headers: { origin, "content-type": "application/x-www-form-urlencoded", cookie: sessionCookie },
+    payload: new URLSearchParams(values).toString()
+  });
+  const begin = await post("/auth/account/mfa/start", { password }, originalCookie);
+  expect(begin.statusCode, begin.body).toBe(200);
+  const secretText = /<code>([A-Z2-7]{32})<\/code>/u.exec(begin.body)?.[1];
+  expect(secretText).toBeTruthy();
+  const secret = decodeBase32(secretText!);
+  const enrolled = await post("/auth/account/mfa/confirm", {
+    code: totp(secret, Math.floor(now()/30000))
+  }, originalCookie);
+  expect(enrolled.statusCode, enrolled.body).toBe(200);
+  expect(enrolled.headers["cache-control"]).toBe("no-store");
+  const codes = [...enrolled.body.matchAll(/<code>([a-f0-9]{32})<\/code>/gu)].map((match) => match[1]!);
+  expect(codes).toHaveLength(10);
+  expect(identity.resolveSession(original.token)).toBeNull();
+  expect(() => identity.issueSession({
+    ownerId: owner, actorId: owner, assurance: "single_factor", ttlMs: 3600000
+  })).toThrow("Second factor required");
+  expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM auth_mfa_factors").all())).not.toContain(secretText);
+  expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM auth_mfa_recovery").all())).not.toContain(codes[0]);
+  const login = async () => {
+    const response = await post("/auth/login", { email, password, remember: "on" });
+    expect(response.statusCode).toBe(303);
+    expect(response.headers.location).toBe("/auth/mfa");
+    return cookie(response.headers["set-cookie"], "__Host-kosmora-mfa");
+  };
+  let pending = await login();
+  expect(pending).not.toBe("");
+  expect((await app.inject({
+    url: "/auth/verify",
+    headers: { cookie: pending, "x-forwarded-uri": "/api/v1/identity/sessions" }
+  })).statusCode).toBe(401);
+  expect((await post("/auth/mfa", { code: totp(secret, Math.floor(now()/30000)) }, pending)).statusCode).toBe(403);
+  advance(30000);
+  const code = totp(secret, Math.floor(now()/30000));
+  const complete = await post("/auth/mfa", { code }, pending);
+  expect(complete.statusCode, complete.body).toBe(303);
+  const full = cookie(complete.headers["set-cookie"], "__Host-kosmora-session");
+  const token = full.slice("__Host-kosmora-session=".length);
+  expect(identity.resolveSession(token)?.assurance).toBe("multi_factor");
+  expect((await post("/auth/mfa", { code }, pending)).statusCode).toBe(403);
+  pending = await login();
+  expect((await post("/auth/mfa", { code: codes[0]! }, pending)).statusCode).toBe(303);
+  expect(registration.mfa.challengeOwner(pending.split("=")[1]!)).toBeNull();
+  pending = await login();
+  expect(registration.mfa.finishLogin(pending.split("=")[1]!, codes[0]!, () => "unexpected")).toBeNull();
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM auth_mfa_recovery").get()?.n).toBe(9);
+});
+
+it("recognizes the published TOTP algorithm test vector", () => {
+  expect(totp(Buffer.from("12345678901234567890"), 1)).toBe("287082");
+});
