@@ -298,6 +298,55 @@ describe("Kosmora Pay MVP: owner-only billing with verified receipts", () => {
     expect(store.summary("local-owner").orders_total).toBe(0);
   });
 
+  it("refuses a late bank verification after the owner privacy fence changes", async () => {
+    const first = await checkout();
+    const id = first.json<PayOrder>().id;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    bank.status = "succeeded";
+    bank.paid = true;
+    const read = bank.getPayment.bind(bank);
+    const spy = vi.spyOn(bank, "getPayment").mockImplementation(async (paymentId) => {
+      entered();
+      await gate;
+      return read(paymentId);
+    });
+    const verifying = app.inject({ method: "POST", url: `/api/v1/pay/orders/${id}/verify` });
+    await started;
+    try {
+      database.sqlite
+        .prepare(
+          "INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES('local-owner',1,'quiescing','fixture','now','now')"
+        )
+        .run();
+    } finally {
+      release();
+    }
+    const blocked = await verifying;
+    expect(blocked.statusCode, blocked.body).toBe(409);
+    expect(store.getOrder("local-owner", id)?.status).toBe("pending");
+    expect(store.summary("local-owner").succeeded_gross_minor).toBe(0);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(bank.createCalls).toBe(1);
+
+    // Reconciliation is a fresh read of the original payment, never another charge.
+    database.sqlite
+      .prepare("UPDATE kosmora_owner_data_lifecycle SET state='active' WHERE owner_id=?")
+      .run("local-owner");
+    const verified = await app.inject({ method: "POST", url: `/api/v1/pay/orders/${id}/verify` });
+    expect(verified.statusCode, verified.body).toBe(200);
+    expect(verified.json<PayOrder>().status).toBe("succeeded");
+    expect(store.summary("local-owner").succeeded_gross_minor).toBe(99000);
+    expect(bank.createCalls).toBe(1);
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps order identity and terminal status immutable at the database boundary", async () => {
     const first = await checkout(),
       id = first.json<PayOrder>().id;
