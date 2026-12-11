@@ -97,3 +97,115 @@ it("exposes honest capabilities and refuses cross-origin voice session creation"
     await app.close();
   }
 });
+
+it("fences an in-flight turn on close, expiry, privacy change or emergency stop", async () => {
+  for (const reason of ["close", "expiry", "privacy", "stop"] as const) {
+    const directory = mkdtempSync(join(tmpdir(), "voice-session-"));
+    folders.push(directory);
+    let resolveTranscript!: (value: string) => void;
+    let calls = 0;
+    let epoch = 0;
+    let stopped = false;
+    let now = Date.now();
+    const media = new MediaService({
+      directory,
+      paidEnabled: true,
+      ownerBudget: {
+        reserve: () => Promise.resolve(),
+        reconcile: () => Promise.resolve(),
+        uncertain: () => Promise.resolve()
+      },
+      adapter: {
+        generateImage: () => Promise.reject(Error("unexpected")),
+        speak: () => Promise.reject(Error("unexpected")),
+        transcribe: () => {
+          calls++;
+          return new Promise<string>((resolve) => {
+            resolveTranscript = resolve;
+          });
+        }
+      }
+    });
+    const sessions = new VoiceSessions(
+      media,
+      () => epoch,
+      () => stopped,
+      () => now
+    );
+    try {
+      const { session_id: id } = sessions.create(identity);
+      const input = {
+        kind: "transcription" as const,
+        mime: "audio/wav" as const,
+        audio_base64: Buffer.from(pcmWav()).toString("base64")
+      };
+      const job = sessions.submit(identity, id, "turn", input, true);
+      await vi.waitFor(() => expect(calls).toBe(1));
+      expect(() => sessions.submit(identity, id, "second", input, true)).toThrow("VOICE_TURN_BUSY");
+      expect(() =>
+        sessions.submit(identity, id, "turn", { ...input, language: "en" }, true)
+      ).toThrow("VOICE_CONFLICT");
+      if (reason === "close") expect(sessions.close(identity, id)).toEqual({ closed: true });
+      if (reason === "expiry") now += 15 * 60_000;
+      if (reason === "privacy") epoch++;
+      if (reason === "stop") stopped = true;
+      // Expiry and revocation are checked on access, including during handoff.
+      expect(() => sessions.get(identity, id)).toThrow();
+      expect(media.get(job.job_id, identity.owner_id)?.status).toBe("cancelled");
+      resolveTranscript("late untrusted command");
+      await vi.waitFor(() =>
+        expect(media.get(job.job_id, identity.owner_id)?.status).toBe("cancelled")
+      );
+      expect(() => sessions.handoff(identity, id, job.job_id)).toThrow();
+      expect(calls).toBe(1);
+    } finally {
+      resolveTranscript?.("cleanup");
+      sessions.stop();
+      media.stop();
+    }
+  }
+});
+
+it("does not start another turn when the earlier durable job is missing", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "voice-session-"));
+  folders.push(directory);
+  const media = new MediaService({
+    directory,
+    paidEnabled: true,
+    ownerBudget: {
+      reserve: () => Promise.resolve(),
+      reconcile: () => Promise.resolve(),
+      uncertain: () => Promise.resolve()
+    },
+    adapter: {
+      generateImage: () => Promise.reject(Error("unexpected")),
+      speak: () => Promise.reject(Error("unexpected")),
+      transcribe: () => Promise.resolve("Test")
+    }
+  });
+  const sessions = new VoiceSessions(
+    media,
+    () => 0,
+    () => false
+  );
+  try {
+    const { session_id: id } = sessions.create(identity);
+    const input = {
+      kind: "transcription" as const,
+      mime: "audio/wav" as const,
+      audio_base64: Buffer.from(pcmWav()).toString("base64")
+    };
+    const job = sessions.submit(identity, id, "turn", input, true);
+    await vi.waitFor(() => expect(media.get(job.job_id, identity.owner_id)?.status).toBe("done"));
+    expect(await media.delete(job.job_id, identity.owner_id)).toBe(true);
+    expect(() => sessions.submit(identity, id, "second", input, true)).toThrow(
+      "VOICE_JOB_UNAVAILABLE"
+    );
+    expect(sessions.get(identity, id).turns).toEqual([
+      { request_id: "turn", job_id: job.job_id, status: "unavailable" }
+    ]);
+  } finally {
+    sessions.stop();
+    media.stop();
+  }
+});
