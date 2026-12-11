@@ -110,7 +110,11 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
         throw new Error("INVALID_CONNECTOR_PATH");
       const method = value.method ?? "GET";
       if (!methods.has(method)) throw new Error("INVALID_CONNECTOR_METHOD");
-      if (value.path.length > 4096 || /[\\\u0000-\u0020\u007f]/u.test(value.path))
+      if (
+        value.path.length > 4096 ||
+        value.path.includes("\\") ||
+        [...value.path].some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127)
+      )
         throw new Error("INVALID_CONNECTOR_PATH");
       const url = new URL(value.path, base);
       if (
@@ -135,7 +139,7 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
           !/^[a-zA-Z0-9-]{1,80}$/u.test(name) ||
           typeof header !== "string" ||
           header.length > 4096 ||
-          /[\r\n\u0000]/u.test(header)
+          ["\r", "\n", "\u0000"].some((char) => header.includes(char))
         )
           throw new Error("INVALID_CONNECTOR_HEADER");
         const lower = name.toLowerCase();
