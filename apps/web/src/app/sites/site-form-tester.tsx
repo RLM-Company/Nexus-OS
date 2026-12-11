@@ -99,6 +99,7 @@ export function SiteFormTester({ content }: { content: string }) {
         <form
           key={form.id}
           aria-label={"Тест " + form.id}
+          onChange={() => setResult(null)}
           onSubmit={(event) => {
             event.preventDefault();
             const names = form.fields.map((field) => field.name);

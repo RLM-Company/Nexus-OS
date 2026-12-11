@@ -90,7 +90,7 @@ export function SiteReleasePanel({ content, disabled }: { content: string; disab
           >
             Скачать проверенный ZIP
           </button>
-          <p>Архив для хостинга содержит только файлы сайта, без project.json и README.txt. Он не подходит для восстановления редактора. Исходный HTML может содержать активные скрипты или внешние ссылки; проверка ZIP не гарантирует безопасность.</p>
+          <p>Архив для хостинга содержит только файлы сайта, без project.json и README.txt. Все страницы и ресурсы, включая TXT, могут стать публичными. Он не подходит для восстановления редактора. Исходный HTML может содержать активные скрипты или внешние ссылки; проверка ZIP не гарантирует безопасность.</p>
           <small style={{ overflowWrap: "anywhere" }}>SHA-256 хостинга: {current.hostingSha256}</small>
           {current.errors > 0 && <p>Ошибок локального аудита: {current.errors}. Проверьте их перед развёртыванием.</p>}
           <button type="button" disabled={disabled} onClick={() => {

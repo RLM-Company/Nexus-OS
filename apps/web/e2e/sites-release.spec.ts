@@ -75,6 +75,11 @@ test("S08–S13: bounded runtime, resource upload, form test, audit and verified
   await frame.getByRole("link", { name: "На главную", exact: true }).click();
   await expect(frame.getByRole("button", { name: "Меню" })).toBeVisible();
   await runtime.getByRole("button", { name: "Остановить" }).click();
+  let externalSubmissions = 0;
+  await page.route("https://invalid.example/**", async (route) => {
+    externalSubmissions++;
+    await route.abort();
+  });
   const forms = canvas.getByRole("region", { name: "Тестирование форм" });
   await forms.getByRole("button", { name: "Найти формы страницы" }).click();
   await forms.getByRole("textbox", { name: "email", exact: true }).fill("demo@example.com");
@@ -85,6 +90,7 @@ test("S08–S13: bounded runtime, resource upload, form test, audit and verified
   await forms.getByRole("spinbutton", { name: "quantity" }).fill("2");
   await forms.getByRole("button", { name: "Проверить отправку локально" }).click();
   await expect(forms.getByRole("status")).toContainText("Данные не отправлены");
+  expect(externalSubmissions).toBe(0);
   const quality = canvas.getByRole("region", { name: "Контроль качества сайта" });
   await quality.getByRole("button", { name: "Проверить весь сайт" }).click();
   await expect(quality.getByRole("status")).toContainText("Замечаний:");

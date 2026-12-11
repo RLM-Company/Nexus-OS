@@ -1473,6 +1473,7 @@ function ScopedCanvasEditor({
             activeSitePreview !== null &&
             siteMode === "preview" && (
               <SiteInteractivePreview
+                key={`${projectId}:${siteFileScope}`}
                 content={activeSitePreview}
                 projectSource={draft.content}
                 pagePath={siteSelectedFile?.kind === "page" ? siteSelectedFile.path : "index.html"}
