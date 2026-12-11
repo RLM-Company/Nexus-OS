@@ -15,6 +15,14 @@ on:
           - '8'
           - '64'
         default: '8'
+      acceptance_trial:
+        description: Run isolated Kosmora acceptance instead of the provider smoke
+        type: choice
+        options:
+          - 'none'
+          - 'chat-work'
+          - 'cancellation'
+        default: 'none'
   push:
     branches:
       - feat/b0-2-model-registry-router
@@ -27,10 +35,11 @@ permissions:
 
 concurrency:
   group: vibecode-connection-test
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   verify:
+    if: github.event_name != 'workflow_dispatch' || inputs.acceptance_trial == 'none' || inputs.acceptance_trial == ''
     name: Check provider access and model catalog
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -57,3 +66,56 @@ jobs:
         run: node --test scripts/test/provider-connection-check.test.mjs
       - name: Check connection (discovery by default; no retries)
         run: node scripts/provider-connection-check.mjs
+
+  isolated-acceptance:
+    if: github.event_name == 'workflow_dispatch' && (inputs.acceptance_trial == 'chat-work' || inputs.acceptance_trial == 'cancellation')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Verify explicit admission
+        env:
+          ACCEPTANCE_MODE: ${{ inputs.acceptance_trial }}
+          PROVIDER_SMOKE: ${{ inputs.live_trial }}
+          EXECUTION_STOP: ${{ vars.RUNTIME_EMERGENCY_STOP }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/integration/kosmora-1.0-acceptance
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$PROVIDER_SMOKE" = false
+          test "$EXECUTION_STOP" = false
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Validate guards before live requests
+        run: pnpm test:connection && pnpm test:live-acceptance-guards
+      - name: Build isolated API and dependencies
+        run: pnpm --filter @cosmora/api... build
+      - name: Execute one authorized isolated scenario
+        env:
+          ACCEPTANCE_MODE: ${{ inputs.acceptance_trial }}
+          MODEL_PROVIDER: ${{ vars.MODEL_PROVIDER }}
+          MODEL_PROVIDER_ID: ${{ vars.MODEL_PROVIDER_ID }}
+          MODEL_BASE_URL: ${{ vars.MODEL_BASE_URL }}
+          MODEL_NAME: ${{ vars.MODEL_NAME }}
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+          MODEL_FALLBACK_TO_MOCK: ${{ vars.MODEL_FALLBACK_TO_MOCK }}
+          MODEL_MAX_ATTEMPTS_PER_ROUTE: ${{ vars.MODEL_MAX_ATTEMPTS_PER_ROUTE }}
+          RUNTIME_EMERGENCY_STOP: ${{ vars.RUNTIME_EMERGENCY_STOP }}
+        run: node scripts/run-isolated-live-acceptance.mjs
+      - name: Preserve synthetic acceptance receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-live-acceptance-${{ github.run_id }}
+          path: ${{ runner.temp }}/kosmora-live-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
