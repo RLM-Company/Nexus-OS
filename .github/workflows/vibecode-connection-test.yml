@@ -4,10 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       live_trial:
-        description: Send one generation request (8 output tokens); requires execution stop cleared
+        description: Send one bounded generation request; requires execution stop cleared
         type: boolean
         required: false
         default: false
+      output_limit:
+        description: Maximum output tokens for the single live request
+        type: choice
+        options:
+          - '8'
+          - '64'
+        default: '8'
   push:
     branches:
       - feat/b0-2-model-registry-router
@@ -38,11 +45,15 @@ jobs:
       MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
       COSMORA_ALLOW_PAID_CONNECTION_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.live_trial == true && 'SEND_ONE_BOUNDED_REQUEST' || '' }}
 
+      COSMORA_CONNECTION_MAX_OUTPUT_TOKENS: ${{ inputs.output_limit || '8' }}
+
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Verify connection-check unit tests (no external requests)
+        run: node --test scripts/test/provider-connection-check.test.mjs
       - name: Check connection (discovery by default; no retries)
         run: node scripts/provider-connection-check.mjs

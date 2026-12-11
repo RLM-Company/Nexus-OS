@@ -181,3 +181,51 @@ test("Anthropic protocol preserves catalog headers and verifies text completion"
   assert.equal(api.calls[1].url, "https://provider.example/v1/messages");
   assert.equal(result.streaming_verified, true);
 });
+
+test("reasoning-only stream reports bounded diagnostics without leaking provider text", async () => {
+  const body =
+    'data: {"choices":[{"delta":{"reasoning_content":"private reasoning"}}]}\n\n' +
+    'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n' +
+    "data: [DONE]\n\n";
+  const api = fixture({ balance: 100, generation: () => stream(body) });
+  await assert.rejects(checkProviderConnection(liveEnv, api.fetch), (error) => {
+    assert.match(error.message, /frames=3, text=false, reasoning=true, terminal=true, finish=length/);
+    assert.ok(!error.message.includes("private reasoning"));
+    return true;
+  });
+  assert.equal(api.calls.filter((call) => call.method === "POST").length, 1);
+});
+
+test("unknown finish reasons are never copied to diagnostics", async () => {
+  const body =
+    'data: {"choices":[{"delta":{},"finish_reason":"private provider data"}]}\n\n';
+  const api = fixture({ balance: 100, generation: () => stream(body) });
+  await assert.rejects(checkProviderConnection(liveEnv, api.fetch), (error) => {
+    assert.match(error.message, /finish=other/);
+    assert.ok(!error.message.includes("private provider data"));
+    return true;
+  });
+});
+
+test("optional 64-token live trial remains limited to one request", async () => {
+  const api = fixture({ balance: 100 });
+  await checkProviderConnection(
+    { ...liveEnv, COSMORA_CONNECTION_MAX_OUTPUT_TOKENS: "64" },
+    api.fetch
+  );
+  const posts = api.calls.filter((call) => call.method === "POST");
+  assert.equal(posts.length, 1);
+  assert.equal(JSON.parse(posts[0].body).max_tokens, 64);
+});
+
+test("unapproved token budget is rejected before network requests", async () => {
+  const api = fixture({ balance: 100 });
+  await assert.rejects(
+    checkProviderConnection(
+      { ...liveEnv, COSMORA_CONNECTION_MAX_OUTPUT_TOKENS: "1024" },
+      api.fetch
+    ),
+    /output limit/
+  );
+  assert.equal(api.calls.length, 0);
+});
