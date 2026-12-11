@@ -7,7 +7,7 @@ import { pathToFileURL, URL } from "node:url";
 
 const TARGET = "scripts/provider-connection-check.mjs";
 const CONTEXT = [TARGET, "scripts/test/provider-connection-check.test.mjs"];
-const REPOSITORY = "RLM-Company/Nexus-OS";
+const PRODUCT_REPOSITORY = "RLM-Company/Nexus-OS";
 const OPT_IN = "MODEL_TASK_AND_REVIEWED_DRAFT_PR";
 const check = (condition, code) => {
   if (!condition) throw Error(code);
@@ -34,6 +34,15 @@ Anthropic: явно переданный ненулевой delta.stop_reason в
 export function codeAcceptanceConfiguration(env) {
   check(env.COSMORA_ALLOW_CODE_ACCEPTANCE === OPT_IN, "CODE_ACCEPTANCE_OPT_IN_REQUIRED");
   check(["generate", "collect", "publish"].includes(env.COSMORA_CODE_ACTION), "ACTION_REQUIRED");
+  const repository = env.COSMORA_CODE_TEST_REPOSITORY ?? "";
+  check(
+    /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(repository) &&
+      repository.toLowerCase() !== PRODUCT_REPOSITORY.toLowerCase() &&
+      env.COSMORA_CODE_DISPOSABLE_CONFIRMED === "DISPOSABLE_REPOSITORY_ONLY",
+    "DISPOSABLE_REPOSITORY_REQUIRED"
+  );
+  const candidateSha = env.COSMORA_CANDIDATE_SHA ?? "";
+  check(/^[a-f0-9]{40}$/.test(candidateSha), "CANDIDATE_SHA_REQUIRED");
   let origin;
   try {
     origin = new URL(env.COSMORA_API_ORIGIN ?? "http://127.0.0.1:3100");
@@ -62,6 +71,8 @@ export function codeAcceptanceConfiguration(env) {
   return {
     origin: origin.origin,
     action: env.COSMORA_CODE_ACTION,
+    repository,
+    candidateSha,
     directory: env.COSMORA_CODE_OUTPUT_DIR
   };
 }
@@ -72,7 +83,7 @@ export function validateCodeProposal(run, receipt) {
       run.project_id === receipt.project_id &&
       run.client_request_id === receipt.client_request_id &&
       run.task === COSCODE_ACCEPTANCE_TASK &&
-      run.repository === REPOSITORY &&
+      run.repository === receipt.repository &&
       run.base_branch === "main" &&
       /^[a-f0-9]{40}$/.test(run.base_sha),
     "TASK_RECEIPT_MISMATCH"
@@ -125,6 +136,8 @@ export async function runCodeAcceptance(env, fetchImpl = globalThis.fetch) {
     receipt = {
       format: "kosmora.coscode-acceptance.v1",
       started_at: new Date().toISOString(),
+      repository: config.repository,
+      candidate_sha_operator_asserted: config.candidateSha,
       project_id: randomUUID(),
       client_request_id: randomUUID(),
       state: "not_dispatched"
@@ -134,6 +147,8 @@ export async function runCodeAcceptance(env, fetchImpl = globalThis.fetch) {
     receipt = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
     check(
       receipt.format === "kosmora.coscode-acceptance.v1" &&
+        receipt.repository === config.repository &&
+        receipt.candidate_sha_operator_asserted === config.candidateSha &&
         /^[a-f0-9-]{36}$/.test(receipt.project_id) &&
         /^[a-f0-9-]{36}$/.test(receipt.client_request_id),
       "INVALID_RECEIPT"
@@ -229,7 +244,10 @@ export async function runCodeAcceptance(env, fetchImpl = globalThis.fetch) {
         "REAL_SINGLE_ATTEMPT_MODEL_REQUIRED"
       );
       const github = await request("/api/v1/github/status");
-      check(github.configured && github.repository === REPOSITORY, "BOUND_REPOSITORY_REQUIRED");
+      check(
+        github.configured && github.repository === config.repository,
+        "BOUND_REPOSITORY_REQUIRED"
+      );
       const operations = await request("/api/v1/operations/status");
       check(operations.process_stop === null, "EMERGENCY_STOP_ACTIVE");
       const privacy = await request("/api/v1/personal-settings/privacy");
@@ -270,7 +288,10 @@ export async function runCodeAcceptance(env, fetchImpl = globalThis.fetch) {
     const fresh = validateCodeProposal(current, receipt);
     check(
       fresh.proposal_hash === proposal.proposal_hash &&
-        fresh.source_sha256 === proposal.source_sha256,
+        fresh.source_sha256 === proposal.source_sha256 &&
+        receipt.proposal_hash === fresh.proposal_hash &&
+        receipt.source_sha256 === fresh.source_sha256 &&
+        jsonHash(fresh.files) === jsonHash(proposal.files),
       "PROPOSAL_CHANGED"
     );
     write(
@@ -283,7 +304,7 @@ export async function runCodeAcceptance(env, fetchImpl = globalThis.fetch) {
     );
     const reviewed = await request(codeBase + "/" + receipt.code_id + "/review", "POST", {
       proposal_hash: proposal.proposal_hash,
-      files: proposal.files
+      files: fresh.files
     });
     check(
       reviewed.status === "checked" &&
@@ -303,7 +324,8 @@ export async function runCodeAcceptance(env, fetchImpl = globalThis.fetch) {
     const url = new URL(published.draft.pr_url);
     check(
       url.origin === "https://github.com" &&
-        new RegExp("^/" + REPOSITORY + "/pull/[1-9][0-9]*$").test(url.pathname) &&
+        url.pathname.startsWith("/" + config.repository + "/pull/") &&
+        /^[1-9][0-9]*$/.test(url.pathname.slice(("/" + config.repository + "/pull/").length)) &&
         !url.search &&
         !url.hash &&
         !url.username &&
