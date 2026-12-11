@@ -15,6 +15,8 @@ export function mediaAcceptanceConfig(env, argv) {
     env.KOSMORA_MEDIA_LIVE_CONFIRM !== "YES_RUN_PAID_ACCEPTANCE"
   )
     throw Error("LIVE_CONFIRMATION_REQUIRED");
+  const candidateSha = env.COSMORA_CANDIDATE_SHA ?? "";
+  if (!/^[a-f0-9]{40}$/.test(candidateSha)) throw Error("CANDIDATE_SHA_REQUIRED");
   const maximum = Number(env.KOSMORA_MEDIA_LIVE_MAX_OPS ?? "1");
   if (!Number.isSafeInteger(maximum) || maximum < 1 || maximum > 3)
     throw Error("MAX_OPS_MUST_BE_1_TO_3");
@@ -41,12 +43,17 @@ export function mediaAcceptanceConfig(env, argv) {
   const wavPath = env.KOSMORA_MEDIA_LIVE_WAV_PATH;
   if (maximum === 3 && (!wavPath || !isAbsolute(wavPath)))
     throw Error("SPOKEN_WAV_FIXTURE_REQUIRED_FOR_STT");
-  return { origin: origin.origin, token, directory, maximum, wavPath };
+  return { origin: origin.origin, token, directory, maximum, wavPath, candidateSha };
 }
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 const isId = (value) =>
   typeof value === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
+
+const realRoute = (value) =>
+  typeof value === "string" &&
+  /^[A-Za-z0-9._:/-]{1,160}$/.test(value) &&
+  !/mock|fixture|fake|stub/i.test(value);
 
 async function readBounded(response, maximum, signal) {
   if (!response.body) throw Error("EMPTY_RESPONSE");
@@ -102,6 +109,7 @@ export async function runMediaAcceptance({
   const reportPath = join(privateDirectory, "report.json");
   const report = {
     schema: "kosmora-media-live-acceptance-v2",
+    candidate_sha_operator_asserted: config.candidateSha,
     started_at: new Date().toISOString(),
     completed_at: null,
     origin: config.origin,
@@ -164,6 +172,10 @@ export async function runMediaAcceptance({
   ].slice(0, config.maximum);
   try {
     save();
+    const operations = await request("/api/v1/operations/status");
+    if (operations.process_stop !== null) throw Error("EMERGENCY_STOP_ACTIVE");
+    const privacy = await request("/api/v1/personal-settings/privacy");
+    if (privacy.ready !== true || privacy.lifecycle !== "active") throw Error("OWNER_NOT_READY");
     const capabilities = await request("/api/v1/media/capabilities");
     if (steps.some((step) => capabilities.capabilities?.[step.capability]?.ready !== true))
       throw Error("REQUESTED_CAPABILITY_UNAVAILABLE");
@@ -224,6 +236,11 @@ export async function runMediaAcceptance({
         };
       save();
       if (settled.status !== "done") throw Error("OPERATION_NOT_COMPLETED");
+      if (!realRoute(settled.provider) || !realRoute(settled.model))
+        throw Error("REAL_PROVIDER_RESULT_REQUIRED");
+      entry.provider = settled.provider;
+      entry.model = settled.model;
+      save();
       if (step.kind === "transcription") {
         if (typeof settled.transcript !== "string" || !settled.transcript.trim())
           throw Error("EMPTY_TRANSCRIPT");
@@ -235,6 +252,8 @@ export async function runMediaAcceptance({
           true
         );
         if (
+          (step.kind === "image" && asset.mime !== "image/png") ||
+          (step.kind === "speech" && asset.mime !== "audio/mpeg") ||
           !/^[a-f0-9]{64}$/.test(settled.asset?.sha256 ?? "") ||
           digest(asset.bytes) !== settled.asset.sha256 ||
           asset.bytes.length !== settled.asset.bytes ||
