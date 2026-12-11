@@ -153,18 +153,24 @@ test("verifies Office and PDF originals, then accepts manually confirmed BIZ-013
   const completed = await getWork();
   expect(completed.request.goal).toBe(input);
   expect(completed.supplier_handoff?.message).toBe(input);
-  await page.route(
-    "**" + workPath + "/result/accept",
-    async (route) => {
-      const accepted = await route.fetch();
-      expect(accepted.status()).toBe(200);
-      await route.abort();
-    },
-    { times: 1 }
-  );
-  await page.getByRole("button", { name: "Принять результат", exact: true }).click();
+  let acceptancePosts = 0;
+  let acceptanceStatus: number | null = null;
+  await page.route("**" + workPath + "/result/accept", async (route) => {
+    acceptancePosts++;
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual({ expected_version: completed.version });
+    const accepted = await route.fetch({ maxRetries: 0 });
+    acceptanceStatus = accepted.status();
+    expect(acceptanceStatus).toBe(200);
+    await route.abort("failed");
+  });
+  const acceptButton = page.getByRole("button", { name: "Принять результат", exact: true });
+  await expect(acceptButton).toBeEnabled();
+  await acceptButton.click();
+  await expect.poll(() => acceptanceStatus).toBe(200);
   const acceptance = page.getByRole("status").filter({ hasText: /Результат принят владельцем/ });
   await expect(acceptance).toBeVisible();
+  expect(acceptancePosts).toBe(1);
   const replay = await request.post(workPath + "/result/accept", {
     data: { expected_version: completed.version }
   });
@@ -176,8 +182,13 @@ test("verifies Office and PDF originals, then accepts manually confirmed BIZ-013
     result_accepted_at: expect.any(String),
     result_accepted_by: "local-owner"
   });
+  expect(
+    accepted.events.filter((event) => event.message === "Результат принят владельцем")
+  ).toHaveLength(1);
   await page.reload();
   await expect(acceptance).toBeVisible();
+  expect(acceptancePosts).toBe(1);
+  await page.unroute("**" + workPath + "/result/accept");
   expect(await (await request.get(workPath + "/files/supplier-comparison.csv")).body()).toEqual(
     bytes
   );

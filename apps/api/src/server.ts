@@ -71,6 +71,11 @@ import { RuntimeMetrics } from "./operations.js";
 import { GithubIntegration, GithubDraftStore } from "./github-integration.js";
 import { WebSearch } from "./web-search.js";
 import { AccountStore } from "./account-settings/account-store.js";
+import { parseSpendPolicy } from "./account-settings/spend-policy.js";
+import { parseEntitlementPolicy } from "./account-settings/entitlements.js";
+import { PayFulfillment, parsePayOffers } from "./pay-fulfillment.js";
+import { parseFinanceAdmins } from "./finance-control-routes.js";
+import { parseSecurityAdmins, parseLegalDocuments } from "./security-legal-routes.js";
 import { loadModelRegistryDocument } from "./model-runtime.js";
 import { ResearchStore } from "./research/research-store.js";
 import { MediaService } from "./media/media-service.js";
@@ -168,7 +173,18 @@ process.once("SIGTERM", () => void shutdown("SIGTERM"));
 try {
   await runMigrations(database);
   upgradeAccountProfileColumns(database.sqlite);
-  const accountStore = new AccountStore(database.sqlite);
+  const operatorTokenCeiling = process.env.KOSMORA_OWNER_TOKEN_CEILING;
+  if (operatorTokenCeiling !== undefined && !/^[1-9][0-9]{0,9}$/u.test(operatorTokenCeiling))
+    throw Error("Invalid KOSMORA_OWNER_TOKEN_CEILING");
+  const entitlementPolicy = parseEntitlementPolicy(process.env.KOSMORA_ENTITLEMENT_POLICY_JSON);
+  const payOffers = parsePayOffers(process.env.KOSMORA_PAY_OFFERS_JSON, entitlementPolicy);
+  const financeAdmins = parseFinanceAdmins(process.env.KOSMORA_FINANCE_ADMIN_IDS);
+  const accountStore = new AccountStore(
+    database.sqlite,
+    operatorTokenCeiling === undefined ? null : Number(operatorTokenCeiling),
+    parseSpendPolicy(process.env.KOSMORA_SPEND_POLICY_JSON),
+    entitlementPolicy
+  );
   const scheduledDispatchStore = new ScheduledDispatchStore(database.sqlite);
   const automationStore = new AutomationStore(database.sqlite);
   const projectCorrectionRuleStore = new ProjectCorrectionRuleStore(database.sqlite);
@@ -476,7 +492,11 @@ try {
     ownerBudget: sharedBudget,
     codeAgentService,
     mediaService,
-    webSearch: new WebSearch(process.env.WEB_SEARCH_ORIGIN),
+    webSearch: new WebSearch(
+      process.env.WEB_SEARCH_ORIGIN,
+      fetch,
+      process.env.WEB_SEARCH_ENGINE_FALLBACK === "true"
+    ),
     githubIntegration,
     githubDraftStore,
     config,
@@ -502,7 +522,8 @@ try {
       ? {
           registration: {
             origin: config.webOrigin,
-            store: new RegistrationStore(database.sqlite),
+            trustProxyClientIp: process.env.KOSMORA_TRUST_AUTH_PROXY_IP === "1",
+            store: new RegistrationStore(database.sqlite, Date.now, process.env.KOSMORA_MFA_KEY),
             identity: identityStore,
             accounts: accountStore,
             ...(process.env.KOSMORA_GOOGLE_CLIENT_ID && process.env.KOSMORA_GOOGLE_CLIENT_SECRET
@@ -563,6 +584,15 @@ try {
     projectAutomationStore: new ProjectAutomationStore(database.sqlite),
     // Merchant activation is a separate release. This integration exposes read-only accounting and a disabled checkout.
     payStore: new PayStore(database.sqlite),
+    financeAdmins,
+    securityAdmins: parseSecurityAdmins(process.env.KOSMORA_SECURITY_ADMIN_IDS),
+    legalDocuments: parseLegalDocuments(process.env.KOSMORA_APPROVED_LEGAL_DOCUMENTS_JSON),
+    ...(payOffers
+      ? {
+          payFulfillment: new PayFulfillment(database.sqlite, payOffers),
+          payPlans: Object.fromEntries(payOffers.map((offer) => [offer.code, offer.amount_minor]))
+        }
+      : {}),
     managerWorkCoordinator,
     demoManagerCoordinator: new DemoManagerCoordinator(demoManagerStore),
     usageStore: new UsageStore(database.sqlite),
@@ -608,6 +638,7 @@ try {
       app?.log.info({ semantic_memory_ready: ready }, "Local memory encoder readiness");
     });
   managerBackgroundCoordinator = new ManagerBackgroundRunCoordinator({
+    ...(integrationServiceTools ? { serviceTools: integrationServiceTools } : {}),
     accountStore,
     store: projectStore,
     modelGateway: modelRuntime.gateway,
@@ -621,7 +652,11 @@ try {
     studio: (owner, run, prompt, signal) => runChatStudio(mediaService, owner, run, prompt, signal),
     imageGeneration: (owner, prompt, signal, references, run) =>
       generateChatImage(mediaService, owner, prompt, signal, references, run),
-    search: new WebSearch(process.env.WEB_SEARCH_ORIGIN),
+    search: new WebSearch(
+      process.env.WEB_SEARCH_ORIGIN,
+      fetch,
+      process.env.WEB_SEARCH_ENGINE_FALLBACK === "true"
+    ),
     store: generalChatStore,
     projectContext: { projects: projectStore, memory: managerWorkStore.memory },
     modelGateway: modelRuntime.gateway,

@@ -18,24 +18,38 @@ const names = [
   "studio-data-worker.ts"
 ];
 const root = path.resolve(__dirname, "../../..");
-const contract = path.join(root, "packages/contracts/src/data-workspace.ts");
+const contractDir = path.join(root, "packages/contracts/src");
+const contractNames = [
+  "data-workspace",
+  "data-formulas",
+  "data-workbook",
+  "data-cell-styles",
+  "data-chart",
+  "data-pivot",
+  "data-table-ai-edit",
+  "data-table-generation"
+];
+const contracts = contractNames.map((name) => path.join(contractDir, name + ".ts"));
+const contractPaths = Object.fromEntries(
+  contractNames.map((name, i) => ["@cosmora/contracts/" + name, [contracts[i]]])
+);
 const config = path.join(output, "tsconfig.json");
 fs.writeFileSync(
   config,
   JSON.stringify({
     compilerOptions: {
       strict: true,
-      target: "ES2024",
+      target: "ES2022",
       module: "commonjs",
       moduleResolution: "node",
       ignoreDeprecations: "6.0",
-      lib: ["es2024", "dom", "webworker"],
+      lib: ["esnext", "dom", "webworker"],
       skipLibCheck: true,
       rootDir: root,
       outDir: output,
-      paths: { "@cosmora/contracts/*": [path.join(root, "packages/contracts/src/*")] }
+      paths: contractPaths
     },
-    files: [...names.map((name) => path.join(source, name)), contract]
+    files: [...names.map((name) => path.join(source, name)), ...contracts]
   })
 );
 const argumentsForTsc = ["--project", config];
@@ -58,11 +72,24 @@ const contractOutput = path.join(output, "node_modules/@cosmora/contracts");
 fs.mkdirSync(contractOutput, { recursive: true });
 fs.writeFileSync(
   path.join(contractOutput, "package.json"),
-  JSON.stringify({ exports: { "./*": "./*.js" } })
+  JSON.stringify({
+    exports: Object.fromEntries(contractNames.map((name) => ["./" + name, "./" + name + ".js"]))
+  })
 );
-fs.cpSync(path.join(output, "packages/contracts/src"), contractOutput, { recursive: true });
+for (const name of contractNames)
+  fs.writeFileSync(
+    path.join(contractOutput, name + ".js"),
+    `module.exports = require(${JSON.stringify(path.join(output, "packages/contracts/src", name + ".js"))});\n`
+  );
 // Compiled workers run outside the workspace; resolve the actual installed codec,
 // rather than replacing it with a test implementation or relying on TEMP ancestry.
+const typeboxPath = path.join(root, "packages/contracts/node_modules/typebox");
+if (fs.existsSync(typeboxPath))
+  fs.symlinkSync(
+    fs.realpathSync(typeboxPath),
+    path.join(output, "node_modules/typebox"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
 const codecOutput = path.join(output, "node_modules/fflate");
 fs.mkdirSync(codecOutput, { recursive: true });
 fs.writeFileSync(

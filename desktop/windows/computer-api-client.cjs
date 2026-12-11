@@ -2,6 +2,7 @@
 const { randomUUID, randomBytes, createHash } = require("node:crypto");
 
 function createComputerApiClient({ identity, getSession, recovery = null }) {
+  let beginning = false;
   async function request(route, { method = "GET", body, token, signal, expected } = {}) {
     if (
       !route.startsWith("/api/v1/") ||
@@ -123,65 +124,72 @@ function createComputerApiClient({ identity, getSession, recovery = null }) {
   return {
     request,
     async begin({ project, goal, maxSteps, context, signal, executionMode = "computer" }) {
-      signal?.throwIfAborted();
-      const previous = recovery?.read(context);
-      if (previous) {
-        try {
-          await stopSession(previous, previous.project);
-        } catch {
-          throw Error("COMPUTER_SESSION_RECOVERY_UNAVAILABLE");
-        }
-      }
-      signal?.throwIfAborted();
-      const verified = await identity();
-      signal?.throwIfAborted();
-      if (verified?.origin !== context.origin || verified?.owner !== context.owner)
-        throw Error("COMPUTER_IDENTITY_CHANGED");
-      const token = randomBytes(32).toString("base64url"),
-        id = randomUUID();
-      const session = { id, token, origin: context.origin, owner: context.owner };
-      recovery?.save(session, project);
+      if (beginning) throw Error("COMPUTER_BUSY");
+      beginning = true;
       try {
-        const result = await request(root(project), {
-          method: "POST",
-          body: {
-            client_request_id: id,
-            client_secret: token,
-            goal,
-            max_steps: maxSteps,
-            ...(executionMode !== "computer" ? { execution_mode: executionMode } : {})
-          },
-          expected: session,
-          signal
-        });
-        if (result.id !== id) throw Error("COMPUTER_RESPONSE_INVALID");
-        if (result.planner?.kind !== "model_gateway" || result.planner.mode !== "provider")
-          throw Error("COMPUTER_LIVE_MODEL_REQUIRED");
-        if (executionMode !== "computer" && result.execution_mode !== executionMode)
-          throw Error("COMPUTER_LIVE_MODEL_REQUIRED");
-        if (result.supports_browser_text_reads === true) session.supports_browser_text_reads = true;
-        if (result.supports_browser_text_find === true) session.supports_browser_text_find = true;
-        if (result.supports_work_reference === true) session.supports_work_reference = true;
-        if (result.supports_work_corrections === true) session.supports_work_corrections = true;
-        if (result.supports_workspace_text_reads === true)
-          session.supports_workspace_text_reads = true;
-        if (result.supports_workspace_read_lines === true)
-          session.supports_workspace_read_lines = true;
-        if (result.supports_workspace_office_pages === true)
-          session.supports_workspace_office_pages = true;
-        if (result.supports_workspace_office_edits === true)
-          session.supports_workspace_office_edits = true;
-        if (result.supports_workspace_documents === true)
-          session.supports_workspace_documents = true;
-        if (result.supports_workspace_pdf_reads === true)
-          session.supports_workspace_pdf_reads = true;
-        if (result.supports_workspace_document_reads === true)
-          session.supports_workspace_document_reads = true;
-        return session;
-      } catch (error) {
-        // Cancellation is safe even when the create response was lost; never recreate or retry.
-        await stopSession(session, project, { keepMissing: true }).catch(() => {});
-        throw error;
+        signal?.throwIfAborted();
+        const previous = recovery?.read(context);
+        if (previous) {
+          try {
+            await stopSession(previous, previous.project);
+          } catch {
+            throw Error("COMPUTER_SESSION_RECOVERY_UNAVAILABLE");
+          }
+        }
+        signal?.throwIfAborted();
+        const verified = await identity();
+        signal?.throwIfAborted();
+        if (verified?.origin !== context.origin || verified?.owner !== context.owner)
+          throw Error("COMPUTER_IDENTITY_CHANGED");
+        const token = randomBytes(32).toString("base64url"),
+          id = randomUUID();
+        const session = { id, token, origin: context.origin, owner: context.owner };
+        recovery?.save(session, project);
+        try {
+          const result = await request(root(project), {
+            method: "POST",
+            body: {
+              client_request_id: id,
+              client_secret: token,
+              goal,
+              max_steps: maxSteps,
+              ...(executionMode !== "computer" ? { execution_mode: executionMode } : {})
+            },
+            expected: session,
+            signal
+          });
+          if (result.id !== id) throw Error("COMPUTER_RESPONSE_INVALID");
+          if (result.planner?.kind !== "model_gateway" || result.planner.mode !== "provider")
+            throw Error("COMPUTER_LIVE_MODEL_REQUIRED");
+          if (executionMode !== "computer" && result.execution_mode !== executionMode)
+            throw Error("COMPUTER_LIVE_MODEL_REQUIRED");
+          if (result.supports_browser_text_reads === true)
+            session.supports_browser_text_reads = true;
+          if (result.supports_browser_text_find === true) session.supports_browser_text_find = true;
+          if (result.supports_work_reference === true) session.supports_work_reference = true;
+          if (result.supports_work_corrections === true) session.supports_work_corrections = true;
+          if (result.supports_workspace_text_reads === true)
+            session.supports_workspace_text_reads = true;
+          if (result.supports_workspace_read_lines === true)
+            session.supports_workspace_read_lines = true;
+          if (result.supports_workspace_office_pages === true)
+            session.supports_workspace_office_pages = true;
+          if (result.supports_workspace_office_edits === true)
+            session.supports_workspace_office_edits = true;
+          if (result.supports_workspace_documents === true)
+            session.supports_workspace_documents = true;
+          if (result.supports_workspace_pdf_reads === true)
+            session.supports_workspace_pdf_reads = true;
+          if (result.supports_workspace_document_reads === true)
+            session.supports_workspace_document_reads = true;
+          return session;
+        } catch (error) {
+          // Cancellation is safe even when the create response was lost; never recreate or retry.
+          await stopSession(session, project, { keepMissing: true }).catch(() => {});
+          throw error;
+        }
+      } finally {
+        beginning = false;
       }
     },
     async next({ session, project, step, observation, previousResult, workReference, signal }) {

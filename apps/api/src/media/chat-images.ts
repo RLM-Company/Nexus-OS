@@ -52,6 +52,9 @@ export async function generateChatImage(
   };
   signal.addEventListener("abort", cancel, { once: true });
   try {
+    // enqueue is synchronous but may invoke an owner hook that aborts the run.
+    if (signal.aborted) cancel();
+    signal.throwIfAborted();
     for (let attempt = 0; attempt < (references.length ? 900 : 500); attempt++) {
       signal.throwIfAborted();
       const current = service.get(job.id, owner);

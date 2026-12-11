@@ -212,3 +212,28 @@ it("rejects contradictory HTTP success, cleans the same job and never retries ex
     expect(methods).toEqual(["PUT", "GET", "DELETE"]);
   }
 });
+
+it("cancellation during the final GET cannot publish a successful check", async () => {
+  const controller = new AbortController();
+  const methods: string[] = [];
+  const ids: string[] = [];
+  const client = createCodeAgentHttpExecutor({
+    url: "http://executor.invalid",
+    token,
+    fetchImplementation: async (url, init) => {
+      methods.push(init!.method!);
+      if (typeof url === "string") ids.push(url);
+      else if (url instanceof URL) ids.push(url.href);
+      else ids.push(url.url);
+      if (init!.method === "PUT") return new Response("{}", { status: 202 });
+      if (init!.method === "GET") controller.abort();
+      return Response.json(result());
+    }
+  });
+  expect(await client.run({ files, check: "syntax", signal: controller.signal })).toMatchObject({
+    status: "cancelled",
+    cleanupVerified: true
+  });
+  expect(methods).toEqual(["PUT", "GET", "DELETE"]);
+  expect(new Set(ids).size).toBe(1);
+});

@@ -72,3 +72,34 @@ it("preserves literal excerpts, rank ties, stop words and per-question isolation
   expect(selectAlpha(text)).toEqual([alpha, both]);
   expect(createResearchPassageSelector("what where")(text)).toEqual([alpha, beta, both]);
 });
+
+it("rejects duplicate source identities before starting any read", async () => {
+  const read = vi.fn(() => Promise.resolve("unused"));
+  const url = "https://example.org/a";
+  await expect(
+    readWarpBatch([{ url }, { url }], read, new AbortController().signal)
+  ).rejects.toThrow("WARP_DUPLICATE_SOURCE");
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("drains started siblings after cancellation and admits no pre-aborted batch", async () => {
+  const controller = new AbortController();
+  const candidates = [{ url: "https://example.org/a" }, { url: "https://example.net/b" }];
+  const release = new Map<string, () => void>();
+  const read = vi.fn(async ({ url }: { url: string }) => {
+    await new Promise<void>((resolve) => release.set(url, resolve));
+    controller.signal.throwIfAborted();
+    return url;
+  });
+  const result = readWarpBatch(candidates, read, controller.signal);
+  controller.abort();
+  release.get(candidates[1]!.url)!();
+  release.get(candidates[0]!.url)!();
+  const settled = await result;
+  expect([...settled.outcomes.values()].map((outcome) => outcome.status)).toEqual([
+    "rejected",
+    "rejected"
+  ]);
+  await expect(readWarpBatch(candidates, read, controller.signal)).rejects.toThrow();
+  expect(read).toHaveBeenCalledTimes(2);
+});

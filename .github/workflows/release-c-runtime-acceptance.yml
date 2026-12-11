@@ -1,0 +1,95 @@
+name: Release C runtime acceptance
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-c-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.head_ref == 'feat/release-c-runtime-acceptance' || github.ref_name == 'feat/release-c-runtime-acceptance' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/kosmora-1.0-acceptance') || (github.event_name == 'workflow_dispatch' && github.ref_name == 'integration/kosmora-1.0-acceptance')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: C01 Chat and memory
+        run: >-
+          pnpm --filter @cosmora/api exec vitest run
+          test/chat-fifo-runtime.test.ts test/chat-memory.test.ts
+          test/general-chat-background-run-coordinator.test.ts test/general-chat-recovery.test.ts
+          test/project-memory-create-retry.test.ts test/context-memory.test.ts
+      - name: C02 Work and durable checkpoints
+        if: always()
+        run: >-
+          pnpm --filter @cosmora/api exec vitest run
+          test/manager-work.test.ts test/work-dag.test.ts test/shared-work-dag-access.test.ts
+          test/work-results-archive.test.ts
+      - name: C03 STARS scope, delegation and recovery
+        if: always()
+        run: >-
+          pnpm --filter @cosmora/api exec vitest run
+          test/stars-shared-access.test.ts test/stars-real-team.test.ts
+          test/stars-organization-members.test.ts test/stars-organization-tasks.test.ts
+          test/stars-organization-messages.test.ts test/stars-manager-orchestrator.test.ts
+          test/stars-runner-handoff.test.ts
+      - name: C04 WARP correctness and synthetic benchmark
+        if: always()
+        run: |
+          set -euo pipefail
+          pnpm --filter @cosmora/api exec vitest run test/warp-v2.test.ts test/warp-research.test.ts
+          mkdir -p release-c-evidence
+          node scripts/bench-warp.mjs | tee release-c-evidence/warp.json
+      - name: C05 Scheduling, notifications and exact SHA
+        if: always()
+        run: >-
+          pnpm --filter @cosmora/api exec vitest run
+          test/automation-scheduler.test.ts test/merged-scheduler.test.ts
+          test/scheduled-chat-dispatch.test.ts test/scheduled-dispatch-api.test.ts
+          test/scheduled-task-effects.test.ts test/notifications.test.ts
+      - name: C06 Adaptive and Generative UI
+        if: always()
+        run: |
+          pnpm --filter @cosmora/api exec vitest run test/adaptive-ui.test.ts
+          pnpm --filter @cosmora/web exec vitest run src/app/adaptive-ui src/app/visual-response-schema.test.ts src/app/visual-map-core.test.ts
+      - name: Install Chromium
+        if: always()
+        run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+      - name: Browser acceptance
+        if: always()
+        run: >-
+          pnpm --filter @cosmora/web exec playwright test
+          e2e/chat-memory.spec.ts e2e/chat-reliability.spec.ts e2e/project-context-cross-project-isolation.spec.ts
+          e2e/work-manager.spec.ts e2e/work-manager-dag.spec.ts e2e/work-step-cancel.spec.ts
+          e2e/stars-workspace.spec.ts e2e/stars-task-restore.spec.ts
+          e2e/work-schedule.spec.ts e2e/chat-visual-response.spec.ts --workers=1
+        env:
+          KOSMORA_E2E_PRODUCTION: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Preserve synthetic acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-c-fixture-evidence
+          path: |
+            release-c-evidence/
+            apps/web/test-results/
+          if-no-files-found: warn
+          retention-days: 7

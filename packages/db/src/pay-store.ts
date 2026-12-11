@@ -98,12 +98,15 @@ export class PayStore {
     planCode: string;
     amountMinor: number;
     idempotencyKey: string;
+    fulfillmentSnapshot?: string;
   }): PayOrder {
     assertText(input.ownerId, 256, "owner");
     assertText(input.customerRef, 128, "customer reference");
     assertText(input.planCode, 64, "plan");
     assertText(input.idempotencyKey, 64, "idempotency key");
     if (!isAmount(input.amountMinor)) throw new Error("Invalid payment amount");
+    if (input.fulfillmentSnapshot !== undefined)
+      assertText(input.fulfillmentSnapshot, 16000, "fulfillment snapshot");
     this.sqlite.exec("BEGIN IMMEDIATE;");
     try {
       this.assertWritable(input.ownerId);
@@ -119,6 +122,15 @@ export class PayStore {
         this.sqlite.exec("COMMIT;");
         return existing;
       }
+      // A new HTTP idempotency key cannot bypass an outstanding checkout.
+      // Scope to the same owner, customer reference and plan, not other purchases.
+      const unresolved = this.sqlite
+        .prepare(
+          "SELECT id FROM pay_orders WHERE owner_id=? AND customer_ref=? AND plan_code=? AND status IN ('created','pending') LIMIT 1"
+        )
+        .get(input.ownerId, input.customerRef, input.planCode);
+      if (unresolved)
+        throw new PayConflictError("PAYMENT_OUTSTANDING: reconcile the original order");
       const timestamp = new Date().toISOString();
       const id = randomUUID();
       this.sqlite
@@ -138,6 +150,12 @@ export class PayStore {
           timestamp,
           timestamp
         );
+      if (input.fulfillmentSnapshot !== undefined)
+        this.sqlite
+          .prepare(
+            "INSERT INTO kosmora_pay_offers(order_id,owner_id,snapshot_json,created_at) VALUES(?,?,?,?)"
+          )
+          .run(id, input.ownerId, input.fulfillmentSnapshot, timestamp);
       const created = this.getOrder(input.ownerId, id);
       if (!created) throw new Error("Failed to persist payment order");
       this.sqlite.exec("COMMIT;");
@@ -215,6 +233,7 @@ export class PayStore {
   ): PayOrder {
     this.sqlite.exec("BEGIN IMMEDIATE;");
     try {
+      this.assertWritable(ownerId);
       const order = this.getOrder(ownerId, id);
       if (!order || !order.provider_payment_id) throw new PayConflictError("Unbound payment order");
       if (
@@ -224,7 +243,8 @@ export class PayStore {
         !Number.isSafeInteger(remote.amountMinor) ||
         order.amount_minor !== remote.amountMinor ||
         order.currency !== remote.currency ||
-        (remote.status === "succeeded" && remote.paid !== true)
+        (remote.status === "succeeded" && remote.paid !== true) ||
+        (remote.status === "canceled" && remote.paid !== false)
       )
         throw new PayConflictError("Provider payment evidence does not match order");
 

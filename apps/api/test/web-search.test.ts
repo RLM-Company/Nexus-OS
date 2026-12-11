@@ -88,3 +88,44 @@ it("does not present a blocked upstream engine as a successful empty search", as
     "Search unavailable"
   );
 });
+
+it("uses the optional fixed fallback once while preserving query parameters", async () => {
+  const calls: URL[] = [];
+  const search = new WebSearch(
+    "http://search:8080",
+    (url) => {
+      const target = new URL(
+        typeof url === "string" ? url : url instanceof URL ? url.href : url.url
+      );
+      calls.push(target);
+      return Promise.resolve(
+        Response.json(
+          calls.length === 1
+            ? { results: [], unresponsive_engines: [["engine", "unavailable"]] }
+            : { results: [{ title: "Evidence", url: "https://example.org/evidence" }] }
+        )
+      );
+    },
+    true
+  );
+  const result = await search.search("evidence", undefined, undefined, { language: "en" });
+  expect(result.items[0]?.url).toBe("https://example.org/evidence");
+  expect(calls.map((url) => url.searchParams.get("engines"))).toEqual([null, "duckduckgo"]);
+  expect(calls.map((url) => url.searchParams.get("language"))).toEqual(["en", "en"]);
+});
+
+it("does not fallback or publish results when a caller aborts during fetch", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const search = new WebSearch(
+    "http://search:8080",
+    () => {
+      calls++;
+      controller.abort();
+      return Promise.resolve(Response.json({ results: [] }));
+    },
+    true
+  );
+  await expect(search.search("query", controller.signal)).rejects.toThrow();
+  expect(calls).toBe(1);
+});

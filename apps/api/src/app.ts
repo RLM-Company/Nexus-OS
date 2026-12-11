@@ -27,6 +27,9 @@ import type { ProjectAutomationStore } from "@cosmora/db";
 import type { PayStore } from "@cosmora/db";
 import type { PayGateway } from "./pay-gateway.js";
 import { registerPayRoutes } from "./pay-routes.js";
+import type { PayFulfillment } from "./pay-fulfillment.js";
+import { registerFinanceControlRoutes } from "./finance-control-routes.js";
+import { registerSecurityAndLegalRoutes, type LegalDocument } from "./security-legal-routes.js";
 import { RuntimeClock } from "@cosmora/model-gateway";
 import { ContextTooLargeError } from "@cosmora/core";
 import { TypeBoxValidatorCompiler, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
@@ -280,6 +283,7 @@ import { registerResearchRoutes } from "./research/research-routes.js";
 import type { ResearchCoordinator } from "./research/research-coordinator.js";
 import type { ResearchStore } from "./research/research-store.js";
 import { registerMediaRoutes } from "./media/media-routes.js";
+import { registerVoiceRoutes } from "./voice/voice-routes.js";
 import { registerImageStudioWorkBriefRoutes } from "./media/image-studio-work-brief-routes.js";
 import { registerImageStudioLibraryRoutes } from "./media/image-studio-library-routes.js";
 import { registerImageStudioAssistantRoutes } from "./media/image-studio-assistant-routes.js";
@@ -350,6 +354,10 @@ export interface AppDependencies {
   payStore?: PayStore;
   payGateway?: PayGateway;
   payPlans?: Record<string, number>;
+  payFulfillment?: PayFulfillment;
+  financeAdmins?: readonly string[];
+  securityAdmins?: readonly string[];
+  legalDocuments?: readonly LegalDocument[];
   managerWorkCoordinator?: ManagerWorkCoordinator;
   usageStore?: UsageStore;
   emergencyStopStore?: EmergencyStopStore;
@@ -783,7 +791,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
                 const port = request.raw?.socket?.remotePort;
                 return {
                   method: request.method,
-                  url: safeDriveLogUrl(request.url),
+                  url: safeDriveLogUrl(request.url).split("?", 1)[0] ?? "",
                   hostname: request.hostname,
                   remoteAddress: request.ip,
                   ...(port === undefined ? {} : { remotePort: port })
@@ -837,6 +845,10 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         path === "/auth/google" ||
         path === "/auth/google/link" ||
         path === "/auth/google/callback" ||
+        path === "/auth/microsoft" ||
+        path === "/auth/microsoft/link" ||
+        path === "/auth/microsoft/callback" ||
+        path === "/auth/telegram" ||
         path === "/auth/account" ||
         path === "/auth/account/email" ||
         path === "/auth/account/password" ||
@@ -846,6 +858,10 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         path === "/auth/account/email-change/request" ||
         path === "/auth/account/email-change/confirm" ||
         path === "/auth/account/activity" ||
+        path === "/auth/account/mfa" ||
+        path === "/auth/account/mfa/start" ||
+        path === "/auth/account/mfa/confirm" ||
+        path === "/auth/mfa" ||
         path === "/auth/logout" ||
         path === "/auth/verify")
     )
@@ -980,6 +996,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerPayRoutes(app, {
       store: dependencies.payStore,
       plans: dependencies.payPlans ?? {},
+      ...(dependencies.payFulfillment ? { fulfillment: dependencies.payFulfillment } : {}),
       ...(dependencies.payGateway ? { gateway: dependencies.payGateway } : {}),
       stopped: () =>
         dependencies.emergencyStopStore?.getProcessStop() !== null &&
@@ -1262,6 +1279,16 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       identityFor
     );
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
+  registerVoiceRoutes(app, {
+    media: dependencies.mediaService,
+    identityFor,
+    origin: dependencies.config.webOrigin,
+    epoch: (ownerId) => {
+      const overview = dependencies.ownerPrivacy?.overview(ownerId);
+      return overview && overview.lifecycle !== "active" ? null : (overview?.epoch ?? 0);
+    },
+    stopped: () => Boolean(dependencies.emergencyStopStore?.getProcessStop())
+  });
   if (dependencies.imageStudioStore)
     registerImageStudioLibraryRoutes(
       app,
@@ -1750,6 +1777,57 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     );
   }
 
+  app.get("/api/v1/model-runtime/providers", (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const identity = identityFor(request);
+    if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+      return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
+    return {
+      routes: dependencies.modelGateway?.configuredRoutes() ?? [],
+      primary: {
+        provider_id: dependencies.config.modelProviderId,
+        model_id: dependencies.config.modelName
+      },
+      live_probe_performed: false
+    };
+  });
+
+  app.get("/api/v1/studio/provider-status", (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const identity = identityFor(request);
+    if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+      return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
+    const textRoute = (vision: boolean) => {
+      if (dependencies.config.modelProvider === "mock")
+        return { configured: false, reason: "FIXTURE_ONLY" };
+      if (!dependencies.modelGateway || !dependencies.chat)
+        return { configured: false, reason: "ROUTE_UNAVAILABLE" };
+      try {
+        const probe = dependencies.chat.buildRequest({
+          chatId: randomUUID(),
+          runId: randomUUID(),
+          messages: []
+        });
+        probe.routing.fallback_allowed = false;
+        if (vision) probe.routing.required_features.push("vision");
+        dependencies.modelGateway.assertRoute(probe);
+        return { configured: true, reason: null };
+      } catch {
+        return { configured: false, reason: "ROUTE_UNAVAILABLE" };
+      }
+    };
+    return {
+      text: textRoute(false),
+      vision: textRoute(true),
+      search: { configured: dependencies.webSearch?.configured ?? false },
+      image: dependencies.mediaService?.imageStudioCapability() ?? {
+        ready: false,
+        reason: "MEDIA_UNAVAILABLE"
+      },
+      live_probe_performed: false
+    };
+  });
+
   app.get(
     "/api/v1/model-runtime",
     { schema: { response: { 200: ModelRuntimeStatusSchema } } },
@@ -1784,7 +1862,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         credential_configured:
           dependencies.config.modelProvider !== "mock" && dependencies.config.modelApiKeyConfigured,
         ...(supportsVision ? { supports_vision: true } : {}),
-        fallback_to_mock: dependencies.config.modelFallbackToMock,
+        fallback_to_mock:
+          dependencies.config.modelFallbackToMock && dependencies.config.nodeEnv !== "production",
         max_attempts_per_route: dependencies.config.modelMaxAttemptsPerRoute,
         ...(dependencies.modelContextWindowTokens
           ? { context_window_tokens: dependencies.modelContextWindowTokens }
@@ -1948,6 +2027,21 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
 
   if (dependencies.accountStore && dependencies.accountModel)
     registerAccountRoutes(app, dependencies.accountStore, identityFor, dependencies.accountModel);
+  if (dependencies.accountStore)
+    registerFinanceControlRoutes(app, {
+      sqlite: dependencies.accountStore.sqlite,
+      admins: dependencies.financeAdmins ?? [],
+      identityFor,
+      origin: dependencies.config.webOrigin
+    });
+  if (dependencies.accountStore)
+    registerSecurityAndLegalRoutes(app, {
+      sqlite: dependencies.accountStore.sqlite,
+      admins: dependencies.securityAdmins ?? [],
+      documents: dependencies.legalDocuments ?? [],
+      identityFor,
+      origin: dependencies.config.webOrigin
+    });
   if (dependencies.accountStore && dependencies.ownerPrivacy)
     registerPrivacyRoutes(app, dependencies.ownerPrivacy, dependencies.accountStore, identityFor);
 

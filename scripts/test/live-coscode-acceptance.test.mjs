@@ -12,6 +12,7 @@ import {
   validateCodeProposal
 } from "../live-coscode-acceptance.mjs";
 
+const TEST_REPOSITORY = "example-org/kosmora-acceptance-fixture";
 const hash = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const fixture = () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "kosmora-code-guards-"));
@@ -19,6 +20,9 @@ const fixture = () => {
   const env = {
     COSMORA_ALLOW_CODE_ACCEPTANCE: "MODEL_TASK_AND_REVIEWED_DRAFT_PR",
     COSMORA_CODE_ACTION: "generate",
+    COSMORA_CODE_TEST_REPOSITORY: TEST_REPOSITORY,
+    COSMORA_CODE_DISPOSABLE_CONFIRMED: "DISPOSABLE_REPOSITORY_ONLY",
+    COSMORA_CANDIDATE_SHA: "c".repeat(40),
     COSMORA_OWNER_SESSION_TOKEN: "synthetic-owner-session",
     COSMORA_CODE_OUTPUT_DIR: directory
   };
@@ -54,7 +58,7 @@ const proposedRun = (receipt) => {
     project_id: receipt.project_id,
     client_request_id: receipt.client_request_id,
     task: COSCODE_ACCEPTANCE_TASK,
-    repository: "RLM-Company/Nexus-OS",
+    repository: TEST_REPOSITORY,
     base_branch: "main",
     base_sha: base,
     status: "proposed",
@@ -75,7 +79,7 @@ function api(f, { unknownSubmission = false } = {}) {
   const receipt = () => JSON.parse(fs.readFileSync(path.join(f.directory, "receipt.json"), "utf8"));
   const response = (value) => globalThis.Response.json(value);
   const draft = {
-    pr_url: "https://github.com/RLM-Company/Nexus-OS/pull/999999",
+    pr_url: "https://github.com/" + TEST_REPOSITORY + "/pull/999999",
     plan: { review_hash: "b".repeat(64) }
   };
   const run = () => proposedRun(receipt());
@@ -92,7 +96,7 @@ function api(f, { unknownSubmission = false } = {}) {
         max_attempts_per_route: 1
       });
     if (route === "/api/v1/github/status")
-      return response({ configured: true, repository: "RLM-Company/Nexus-OS" });
+      return response({ configured: true, repository: TEST_REPOSITORY });
     if (route === "/api/v1/operations/status") return response({ process_stop: null });
     if (route === "/api/v1/personal-settings/privacy")
       return response({ ready: true, lifecycle: "active" });
@@ -183,7 +187,11 @@ test("an existing durable receipt blocks repeat generation with zero requests", 
   }
 });
 test("proposal validation requires exact task, file, hash and verified OCI cleanup", () => {
-  const receipt = { project_id: "project", client_request_id: "request" };
+  const receipt = {
+    project_id: "project",
+    client_request_id: "request",
+    repository: TEST_REPOSITORY
+  };
   for (const mutate of [
     (r) => {
       r.repository = "someone/else";
@@ -304,6 +312,57 @@ test("reviewed publication uses exact token, reopens result and does not duplica
       server.calls.filter((c) => c.route.endsWith("/code-agent") && c.method === "POST").length,
       2
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("requires a disposable repository and exact candidate before any action", () => {
+  const f = fixture();
+  try {
+    for (const repository of ["", "RLM-Company/Nexus-OS", "rlm-company/nexus-os", "a/b/c"])
+      assert.throws(
+        () => codeAcceptanceConfiguration({ ...f.env, COSMORA_CODE_TEST_REPOSITORY: repository }),
+        /DISPOSABLE_REPOSITORY_REQUIRED/
+      );
+    assert.throws(
+      () => codeAcceptanceConfiguration({ ...f.env, COSMORA_CANDIDATE_SHA: "main" }),
+      /CANDIDATE_SHA_REQUIRED/
+    );
+    assert.throws(
+      () => codeAcceptanceConfiguration({ ...f.env, COSMORA_CODE_DISPOSABLE_CONFIRMED: "" }),
+      /DISPOSABLE_REPOSITORY_REQUIRED/
+    );
+    assert.equal(fs.existsSync(f.directory), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("modified local proposal bytes never reach the review or publication endpoint", async () => {
+  const f = fixture(),
+    server = api(f);
+  try {
+    const report = await runCodeAcceptance(f.env, server.fetch);
+    const file = path.join(f.directory, "proposal.json");
+    const proposal = JSON.parse(fs.readFileSync(file, "utf8"));
+    proposal.files[0].content += "// changed after review\\n";
+    fs.writeFileSync(file, JSON.stringify(proposal));
+    const before = server.calls.length;
+    await assert.rejects(
+      runCodeAcceptance(
+        {
+          ...f.env,
+          COSMORA_CODE_ACTION: "publish",
+          COSMORA_CODE_APPROVED_PROPOSAL_HASH: report.proposal_hash,
+          COSMORA_CODE_INDEPENDENTLY_TESTED_SHA256: report.source_sha256
+        },
+        server.fetch
+      ),
+      /PROPOSAL_CHANGED/
+    );
+    assert.ok(server.calls.slice(before).every((call) => call.method === "GET"));
+    assert.equal(fs.existsSync(path.join(f.directory, "publication-attempt.json")), false);
   } finally {
     f.cleanup();
   }

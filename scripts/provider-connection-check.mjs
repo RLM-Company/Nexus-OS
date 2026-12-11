@@ -39,6 +39,9 @@ async function readJson(response) {
 function verifyStream(body, protocol) {
   let hasText = false;
   let completed = false;
+  let reasoning = false;
+  let frames = 0;
+  let finishReason = "none";
   for (const event of body.replaceAll("\r\n", "\n").split("\n\n")) {
     const data = event
       .split("\n")
@@ -46,6 +49,7 @@ function verifyStream(body, protocol) {
       .map((line) => line.slice(5).trimStart())
       .join("\n");
     if (!data) continue;
+    frames += 1;
     if (data === "[DONE]" && protocol === "openai-compatible") {
       completed = true;
       continue;
@@ -66,16 +70,39 @@ function verifyStream(body, protocol) {
         parsed.delta.text.length > 0
       )
         hasText = true;
+      if (parsed.type === "content_block_delta" && parsed.delta?.type === "thinking_delta")
+        reasoning = true;
       if (parsed.type === "message_stop") completed = true;
     } else if (Array.isArray(parsed.choices)) {
       for (const choice of parsed.choices) {
         if (typeof choice.delta?.content === "string" && choice.delta.content.length > 0)
           hasText = true;
-        if (choice.finish_reason != null) completed = true;
+        if (
+          typeof choice.delta?.reasoning_content === "string" &&
+          choice.delta.reasoning_content.length > 0
+        )
+          reasoning = true;
+        if (typeof choice.delta?.reasoning === "string" && choice.delta.reasoning.length > 0)
+          reasoning = true;
+        if (choice.finish_reason != null) {
+          completed = true;
+          finishReason = [
+            "stop",
+            "length",
+            "content_filter",
+            "tool_calls",
+            "function_call"
+          ].includes(choice.finish_reason)
+            ? choice.finish_reason
+            : "other";
+        }
       }
     }
   }
-  if (!hasText || !completed) fail("Provider stream did not complete a text response.");
+  if (!hasText || !completed)
+    fail(
+      `Provider stream did not complete a text response (frames=${frames}, text=${hasText}, reasoning=${reasoning}, terminal=${completed}, finish=${finishReason}).`
+    );
 }
 
 // Discovery is read-only. Generation requires explicit opt-in and execution guards.
@@ -98,6 +125,9 @@ export async function checkProviderConnection(env, fetchImpl = fetch) {
   const optIn = env.COSMORA_ALLOW_PAID_CONNECTION_TEST;
   if (optIn && optIn !== paidOptIn) fail("Paid connection-test opt-in is invalid.");
   const live = optIn === paidOptIn;
+  const outputLimit = env.COSMORA_CONNECTION_MAX_OUTPUT_TOKENS || "8";
+  if (live && !["8", "64"].includes(outputLimit))
+    fail("Live check output limit must be 8 or 64 tokens.");
   if (live) {
     if (env.RUNTIME_EMERGENCY_STOP !== "false")
       fail("Live check blocked: RUNTIME_EMERGENCY_STOP must be explicitly false.");
@@ -157,7 +187,7 @@ export async function checkProviderConnection(env, fetchImpl = fetch) {
           body: JSON.stringify({
             model: env.MODEL_NAME,
             messages: [{ role: "user", content: "Reply with exactly OK." }],
-            max_tokens: 8,
+            max_tokens: Number(outputLimit),
             stream: true
           })
         }

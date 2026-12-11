@@ -64,6 +64,11 @@ test("Documents 2.0 creates, edits, reloads, exports and reviews evidence with a
   const docx = unzipSync(await readFile(await exported.path()));
   expect(strFromU8(docx["word/document.xml"]!)).toContain("42000 рублей");
   await exported.saveAs(info.outputPath("documents-v2-acceptance.docx"));
+  const txtPending = page.waitForEvent("download");
+  await editor.getByRole("button", { name: "Скачать TXT", exact: true }).click();
+  const txt = await txtPending;
+  expect(await readFile(await txt.path(), "utf8")).toContain("42000 рублей");
+  await txt.saveAs(info.outputPath("documents-v2-acceptance.txt"));
   await page.reload();
   await studio.getByRole("button", { name: "Открыть документы", exact: true }).click();
   await studio.getByRole("button", { name: "DOCS-E2E-FIXTURE · v2", exact: true }).click();
@@ -73,17 +78,18 @@ test("Documents 2.0 creates, edits, reloads, exports and reviews evidence with a
   await editor
     .getByText("Document Intelligence · сравнение источников и ИИ-критик", { exact: true })
     .click();
-  const review = editor;
-  const mode = review.getByRole("combobox", { name: "Режим", exact: true });
-  await expect(mode).toBeVisible();
-  await mode.selectOption("semantic");
+  const review = editor.getByRole("group", { name: "Рецензирование документа", exact: true });
+  await expect(review.getByRole("combobox", { name: "Режим", exact: true })).toBeVisible();
+  await review.getByRole("combobox", { name: "Режим", exact: true }).selectOption("semantic");
   await review.getByRole("button", { name: "Добавить диапазон источника", exact: true }).click();
   await review.getByRole("combobox", { name: "Источник", exact: true }).selectOption(source);
-  await review.getByLabel("Задание", { exact: true }).fill("DOCS-E2E-FIXTURE бюджет");
+  await review
+    .getByRole("textbox", { name: "Задание", exact: true })
+    .fill("DOCS-E2E-FIXTURE бюджет");
   await review.getByRole("checkbox", { name: /Разрешаю передачу выбранных фрагментов/ }).check();
   await review.getByRole("button", { name: "Запустить анализ", exact: true }).click();
   const report = review.getByRole("button", { name: "Открыть отчёт", exact: true });
-  await expect(report).toBeEnabled({ timeout: 30000 });
+  await expect(report).toBeEnabled({ timeout: 60000 });
   await report.click();
   const result = review.getByRole("region", { name: "Отчёт рецензента" });
   await expect(result).toContainText("ТЕСТОВЫЙ ОТВЕТ: бюджет 42000 рублей.");

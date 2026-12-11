@@ -72,7 +72,13 @@ export function registerConnectorRoutes(
   if (github)
     registry?.bindTransport(
       connectorToolId("github", "read_file"),
-      githubConnectorTransports(github)
+      githubConnectorTransports(
+        github,
+        (owner, project) =>
+          mcp.ownerActive(owner) &&
+          Boolean(mcp.projects?.getProject(project, owner)) &&
+          !mcp.stop?.getBlockingStop(project, owner)
+      )
     );
   if (fixtures) {
     registry?.register(FIXTURE_SERVICE_CONNECTORS);

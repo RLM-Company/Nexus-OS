@@ -89,3 +89,18 @@ test("example credentials remain allowed", () =>
     );
     assert.equal(scan().status, 0);
   }));
+
+test("additional provider and MFA credentials are detected without disclosure", () =>
+  repository(({ directory, git, scan }) => {
+    const value = "a".repeat(64);
+    writeFileSync(
+      join(directory, ".env"),
+      `KOSMORA_MFA_KEY="${value}"\nMODEL_PROVIDER_KEY_FIXTURE=opaque-fixture-value\n`
+    );
+    git("add", "-f", ".env");
+    const result = scan();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /configured runtime credential/);
+    assert.ok(!result.stderr.includes(value));
+    assert.ok(!result.stderr.includes("opaque-fixture-value"));
+  }));

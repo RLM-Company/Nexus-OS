@@ -175,10 +175,12 @@ export const createContinuityBackup = async ({ database, artifacts, parent, offl
       artifacts: inventory
     };
     const partial = prepareIndex(root, manifest);
-    await verifyIndex(root, INDEX + ".partial");
+    const verified = await verifyIndex(root, INDEX + ".partial");
     const manifestPath = join(root, INDEX);
     renameSync(partial, manifestPath);
-    return { manifestPath, directory: root };
+    if ((await sha256(manifestPath)) !== verified.manifestSha256)
+      throw new Error("Continuity manifest changed during publication");
+    return { manifestPath, directory: root, manifestSha256: verified.manifestSha256 };
   } catch (error) {
     rmSync(root, { recursive: true, force: true });
     throw error;
@@ -187,10 +189,18 @@ export const createContinuityBackup = async ({ database, artifacts, parent, offl
   }
 };
 
-const verifyIndex = async (dir, index) => {
+const verifyIndex = async (dir, index, expectedManifestSha256) => {
   const root = canonical(dir, "isDirectory");
   const manifestPath = canonical(join(root, index), "isFile");
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  // Parse and authenticate the very same bytes before trusting any inventory entry.
+  const manifestBytes = readFileSync(manifestPath);
+  const manifestSha256 = createHash("sha256").update(manifestBytes).digest("hex");
+  if (
+    expectedManifestSha256 !== undefined &&
+    (!/^[a-f0-9]{64}$/u.test(expectedManifestSha256) || manifestSha256 !== expectedManifestSha256)
+  )
+    throw new Error("Continuity manifest trust anchor mismatch");
+  const manifest = JSON.parse(manifestBytes.toString("utf8"));
   if (
     manifest?.version !== 1 ||
     typeof manifest.created_at !== "string" ||
@@ -230,13 +240,19 @@ const verifyIndex = async (dir, index) => {
     )
       throw new Error("Artifact checksum mismatch");
   }
-  return { manifestPath, manifest, sqlite, files, directory: root };
+  if ((await sha256(manifestPath)) !== manifestSha256)
+    throw new Error("Continuity manifest changed during verification");
+  return { manifestPath, manifest, manifestSha256, sqlite, files, directory: root };
 };
 
-export const verifyContinuityBackup = (dir) => verifyIndex(dir, INDEX);
+/** Trusted digest must be saved independently of the backup bundle.
+ * Internal checksums alone detect corruption, not malicious manifest replacement. */
+export const verifyContinuityBackup = async (dir, expectedManifestSha256) => {
+  return verifyIndex(dir, INDEX, expectedManifestSha256);
+};
 
-export const restoreContinuityBackup = async ({ bundle, parent }) => {
-  const verified = await verifyContinuityBackup(bundle);
+export const restoreContinuityBackup = async ({ bundle, parent, expectedManifestSha256 }) => {
+  const verified = await verifyContinuityBackup(bundle, expectedManifestSha256);
   const out = canonical(parent, "isDirectory");
   if (inside(verified.directory, out)) throw new Error("Restore outside the source bundle");
   const directory = mkdtempSync(join(out, "kosmora-restore-"));
@@ -265,6 +281,9 @@ export const restoreContinuityBackup = async ({ bundle, parent }) => {
         {
           version: 1,
           snapshot_created_at: verified.manifest.created_at,
+          manifest_sha256: verified.manifestSha256,
+          independently_pinned: expectedManifestSha256 !== undefined,
+          production_promotion_authorized: false,
           schema: verified.manifest.schema,
           requirements: CONTRACT
         },
@@ -293,16 +312,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         })
       ).directory + "\n"
     );
-  } else if (action === "verify" && args.length === 1) {
-    await verifyContinuityBackup(args[0]);
+  } else if (action === "verify" && (args.length === 1 || args.length === 2)) {
+    await verifyContinuityBackup(args[0], args[1]);
     process.stdout.write("Continuity bundle verified\n");
-  } else if (action === "restore" && args.length === 2) {
+  } else if (action === "restore" && (args.length === 2 || args.length === 3)) {
     process.stdout.write(
-      (await restoreContinuityBackup({ bundle: args[0], parent: args[1] })).directory + "\n"
+      (
+        await restoreContinuityBackup({
+          bundle: args[0],
+          parent: args[1],
+          expectedManifestSha256: args[2]
+        })
+      ).directory + "\n"
     );
   } else {
     throw new Error(
-      "Use continuity-backup.mjs create --offline <sqlite-file> <artifact-dir> <output-parent> | verify <bundle> | restore <bundle> <output-parent>"
+      "Use continuity-backup.mjs create --offline <sqlite-file> <artifact-dir> <output-parent> | verify <bundle> [trusted-manifest-sha256] | restore <bundle> <output-parent> [trusted-manifest-sha256]"
     );
   }
 }

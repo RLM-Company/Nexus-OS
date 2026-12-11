@@ -148,8 +148,8 @@ describe("site project export archive", () => {
       "project.json": strToU8(source),
       "copy/project.json": strToU8(source)
     });
-    // The filter ignores foreign names, so a single project.json still reads.
-    expect(readSiteProjectArchive(duplicate)).toBe(source);
+    // Foreign names and inconsistent bundles are no longer accepted.
+    expect(() => readSiteProjectArchive(duplicate)).toThrow("INVALID_SITE_ARCHIVE");
   });
 
   it("detects a site project draft without throwing on arbitrary text", () => {

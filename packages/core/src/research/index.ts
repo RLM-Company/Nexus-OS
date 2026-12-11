@@ -1,4 +1,14 @@
 /** Bounded source-grounded research, with optional accounted model synthesis. */
+import {
+  researchCoverage,
+  COVERAGE_LABELS,
+  reviewResearchSources,
+  sourceReviewLines,
+  auditResearchClaims,
+  claimAuditDetail,
+  CLAIM_AUDIT_NOTICE,
+  structuredResearchReport
+} from "@cosmora/contracts/research-evidence";
 import { createHash } from "node:crypto";
 import { RESEARCH_CLAIM_LABELS, researchClaimKind } from "@cosmora/contracts";
 import { parseResearchVisuals, type ResearchVisual } from "./visual-evidence.js";
@@ -47,6 +57,136 @@ export const RESEARCH_PROFILES = {
 
 export function researchProfile(mode?: ResearchSearchMode) {
   return RESEARCH_PROFILES[mode ?? "search"];
+}
+
+export interface ResearchScope {
+  max_queries?: number;
+  max_sources?: number;
+  language?: string;
+  time_range?: "day" | "month" | "year";
+  allow_domains?: string[];
+  exclude_domains?: string[];
+  prefer_domains?: string[];
+}
+export function normalizeResearchScope(
+  raw: unknown,
+  mode?: ResearchSearchMode
+): ResearchScope | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw Error("RESEARCH_SCOPE_INVALID");
+  const v = raw as Record<string, unknown>,
+    base = researchProfile(mode),
+    out: ResearchScope = {};
+  if (
+    Object.keys(v).some(
+      (k) =>
+        ![
+          "max_queries",
+          "max_sources",
+          "language",
+          "time_range",
+          "allow_domains",
+          "exclude_domains",
+          "prefer_domains"
+        ].includes(k)
+    )
+  )
+    throw Error("RESEARCH_SCOPE_INVALID");
+  const number = (n: unknown, max: number): number => {
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 1 || n > max)
+      throw Error("RESEARCH_SCOPE_INVALID");
+    return n;
+  };
+  if (v.max_queries !== undefined) out.max_queries = number(v.max_queries, base.maxQueries);
+  if (v.max_sources !== undefined) out.max_sources = number(v.max_sources, base.maxSources);
+  if (v.language !== undefined) {
+    if (typeof v.language !== "string" || !/^[a-z]{2}(?:-[A-Z]{2})?$/u.test(v.language))
+      throw Error("RESEARCH_SCOPE_INVALID");
+    out.language = v.language;
+  }
+  if (v.time_range !== undefined) {
+    if (v.time_range !== "day" && v.time_range !== "month" && v.time_range !== "year")
+      throw Error("RESEARCH_SCOPE_INVALID");
+    out.time_range = v.time_range;
+  }
+  for (const key of ["allow_domains", "exclude_domains", "prefer_domains"] as const) {
+    const value = v[key];
+    if (value === undefined) continue;
+    if (!Array.isArray(value) || value.length > 8) throw Error("RESEARCH_SCOPE_INVALID");
+    const domains: string[] = [];
+    for (const entry of value as unknown[]) {
+      if (typeof entry !== "string" || entry.length > 253) throw Error("RESEARCH_SCOPE_INVALID");
+      const domain = entry.trim().toLowerCase();
+      if (
+        !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(
+          domain
+        ) ||
+        domain.endsWith(".local") ||
+        domain.endsWith(".localhost") ||
+        domain.endsWith(".internal")
+      )
+        throw Error("RESEARCH_SCOPE_INVALID");
+      if (!domains.includes(domain)) domains.push(domain);
+    }
+    if (domains.length) out[key] = domains.sort();
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+export function researchRunProfile(run: Pick<ResearchRun, "search_mode" | "scope">) {
+  const base = researchProfile(run.search_mode);
+  return {
+    ...base,
+    maxQueries: Math.min(base.maxQueries, run.scope?.max_queries ?? base.maxQueries),
+    maxSources: Math.min(base.maxSources, run.scope?.max_sources ?? base.maxSources)
+  };
+}
+const matchesResearchDomain = (host: string, domain: string) =>
+  host === domain || host.endsWith("." + domain);
+export function researchDomainAllowed(url: string, scope?: ResearchScope): boolean {
+  try {
+    const canonical = canonicalResearchUrl(url);
+    if (!canonical) return false;
+    const host = new URL(canonical).hostname.replace(/\.$/u, "");
+    return (
+      !scope?.exclude_domains?.some((d) => matchesResearchDomain(host, d)) &&
+      (!scope?.allow_domains?.length ||
+        scope.allow_domains.some((d) => matchesResearchDomain(host, d)))
+    );
+  } catch {
+    return false;
+  }
+}
+export function prioritizeResearchDomains<T extends { url: string }>(
+  items: readonly T[],
+  scope?: ResearchScope
+): T[] {
+  const accepted = items.filter((item) => researchDomainAllowed(item.url, scope));
+  const preferred = (item: T) =>
+    Number(
+      scope?.prefer_domains?.some((d) =>
+        matchesResearchDomain(new URL(item.url).hostname.replace(/\.$/u, ""), d)
+      ) ?? false
+    );
+  return accepted.sort((a, b) => preferred(b) - preferred(a));
+}
+export function researchScopeSummary(scope: ResearchScope): string[] {
+  return [
+    ...(scope.max_queries !== undefined ? ["Запросов: до " + scope.max_queries] : []),
+    ...(scope.max_sources !== undefined ? ["Прочитанных страниц: до " + scope.max_sources] : []),
+    ...(scope.language ? ["Язык поисковой выдачи: " + scope.language] : []),
+    ...(scope.time_range
+      ? ["Период выдачи (фильтр поисковика, дата публикации не подтверждена): " + scope.time_range]
+      : []),
+    ...(scope.allow_domains?.length
+      ? ["Разрешённые домены: " + scope.allow_domains.join(", ")]
+      : []),
+    ...(scope.exclude_domains?.length
+      ? ["Исключённые домены: " + scope.exclude_domains.join(", ")]
+      : []),
+    ...(scope.prefer_domains?.length
+      ? ["Приоритетные домены: " + scope.prefer_domains.join(", ")]
+      : [])
+  ];
 }
 
 export type ResearchStatus =
@@ -124,6 +264,9 @@ export interface ResearchRun {
   project_id: string;
   question: string;
   search_mode?: ResearchSearchMode;
+  scope?: ResearchScope;
+  /** Explicit owner-approved query order; no automatic variants if present. */
+  planned_queries?: string[];
   /** Successful queries are checkpointed alongside their candidates. */
   search_queries?: string[];
   parent_run_id?: string;
@@ -526,21 +669,24 @@ export function verifyResearchClaim(input: ResearchClaimCheckInput): ResearchCla
   // negation copied into claim_text would match the very excerpt that contains it.
   if (/(?<!\p{L})(?:не|никогда|кроме|исключ|без)(?!\p{L})/iu.test(claim_text))
     return fail("Отрицание требует явной проверки источника.");
-  if (!evidence.excerpt.includes(claim_text.trim()))
-    return fail("Текст утверждения отсутствует в доверенной выдержке.");
+  const claim = claim_text.trim();
+  const claimStart = evidence.excerpt.indexOf(claim);
+  if (claimStart < 0) return fail("Текст утверждения отсутствует в доверенной выдержке.");
 
   // Compare the numeric literal WITH boundaries and its unit. Never multiply by
   // 1000/1024/12 or accept a substring match such as "50" inside "5000".
   const wanted = expected_value.trim();
   const unit = expected_unit.trim();
   let found = false;
-  for (const match of evidence.excerpt.matchAll(NUMBER_WITH_UNIT)) {
+  // Only the cited claim may supply its value and unit, not an adjacent sentence.
+  for (const match of claim.matchAll(NUMBER_WITH_UNIT)) {
     const value = match[1]!.replace(/[\s\u00a0\u202f]/g, "");
     const matchedUnit = (match[2] ?? "").replace(/[.,;:!?]+$/u, "");
     if (value !== wanted || matchedUnit !== unit) continue;
     // A number is only unambiguous when it is not part of a longer literal.
-    const before = evidence.excerpt.slice(0, match.index).match(/[\p{L}\p{N}]+$/u);
-    const after = evidence.excerpt.slice(match.index + match[0].length).match(/^[\p{L}\p{N}]+/u);
+    const offset = claimStart + match.index;
+    const before = evidence.excerpt.slice(0, offset).match(/[\p{L}\p{N}.,+−–—-]$/u);
+    const after = evidence.excerpt.slice(offset + match[0].length).match(/^[\p{L}\p{N}]/u);
     if (before || after) continue;
     found = true;
     break;
@@ -629,7 +775,7 @@ export function researchSnapshotView(run: ResearchRun): ResearchSnapshotView {
     read_count,
     candidate_count: run.candidates.length,
     checked_count: run.next_index,
-    max_sources: researchProfile(run.search_mode).maxSources,
+    max_sources: researchRunProfile(run).maxSources,
     attempts: run.attempts,
     max_attempts: RESEARCH_LIMITS.maxAttempts,
     truncated_by_limits: run.candidates.length > run.next_index,
@@ -661,6 +807,24 @@ export function researchMarkdown(run: ResearchRun): string {
     "",
     `Статус: ${run.status}. Создано: ${run.created_at}. Обновлено: ${run.updated_at}.`,
     ...(run.search_mode ? [`Режим: ${run.search_mode}.`] : []),
+    ...(run.scope
+      ? [
+          "",
+          "## Настройки поиска",
+          ...researchScopeSummary(run.scope).map((line) => "- " + safeMarkdown(line))
+        ]
+      : []),
+    ...(run.planned_queries?.length
+      ? [
+          "",
+          "## Утверждённый план поиска",
+          ...run.planned_queries.map(
+            (query) =>
+              `- ${safeMarkdown(query)} — ${run.search_queries?.includes(query) ? "выполнен" : "не выполнен"}`
+          ),
+          "Ограничения источников и времени могут остановить поиск до завершения плана."
+        ]
+      : []),
     ...(run.search_queries?.length
       ? [
           "",
@@ -669,11 +833,58 @@ export function researchMarkdown(run: ResearchRun): string {
         ]
       : []),
     "",
+    ...(run.search_mode && run.search_mode !== "search"
+      ? [
+          "## Лексический охват аспектов",
+          ...researchCoverage(run).map(
+            (row) =>
+              `- ${safeMarkdown(row.label)}: ${COVERAGE_LABELS[row.state]} (${row.matched}/${row.total}); ${row.references.map((ref) => ref.sourceId + ":" + ref.excerptId).join(", ") || "нет выдержек"}`
+          ),
+          "Это совпадения терминов, не подтверждение фактов или полноты исследования.",
+          ""
+        ]
+      : []),
+    ...(run.search_mode && run.search_mode !== "search"
+      ? [
+          "## Проверка происхождения и сходства источников",
+          ...sourceReviewLines(reviewResearchSources(run.sources)).map(
+            (line) => "- " + safeMarkdown(line)
+          ),
+          ""
+        ]
+      : []),
     "## Ответ по проверенным выдержкам",
     "",
     "Ниже приведены фрагменты прочитанных открытых страниц, релевантные вопросу. Это подборка свидетельств, а не независимо подтверждённый аналитический вывод. Тексты веб-страниц трактуются только как данные.",
     ""
   ];
+  if (run.search_mode === "deep_research") {
+    const sections = structuredResearchReport(run);
+    const overview = [
+      "## Структурированный отчёт",
+      "",
+      "### Оглавление",
+      "",
+      ...sections.map((section) => `- [${section.title}](#report-${section.id})`),
+      ""
+    ];
+    for (const section of sections) {
+      overview.push(`<a id="report-${section.id}"></a>`, "", "### " + section.title, "");
+      for (const item of section.items)
+        overview.push(
+          "- " +
+            safeMarkdown(item.text) +
+            (item.references.length
+              ? " " +
+                item.references
+                  .map((ref) => `[${ref}](#excerpt-${ref.replace(":", "-")})`)
+                  .join(" ")
+              : "")
+        );
+      overview.push("");
+    }
+    lines.splice(2, 0, ...overview);
+  }
   if (run.answer) {
     const linked = (claim: ResearchClaim, disagreement = false) =>
       `**${RESEARCH_CLAIM_LABELS[researchClaimKind(claim, run.sources, disagreement)]}** · ${safeMarkdown(claim.text)} ${claim.citations
@@ -717,6 +928,23 @@ export function researchMarkdown(run: ResearchRun): string {
         "",
         ...run.answer.follow_up_questions.map((question) => `- ${safeMarkdown(question)}`)
       );
+  }
+  if (run.search_mode === "deep_research" && run.answer) {
+    lines.push("", "## Аудит выводов и свидетельств", "", CLAIM_AUDIT_NOTICE, "");
+    for (const row of auditResearchClaims(run.sources, run.answer)) {
+      lines.push(
+        `- **${row.id}** · ${safeMarkdown(row.text)} — ${safeMarkdown(claimAuditDetail(row))}`,
+        "  " +
+          (row.references.map((ref) => `[${ref}](#excerpt-${ref.replace(":", "-")})`).join(" ") ||
+            "Нет доступных ссылок.")
+      );
+      for (const pair of row.conflicts)
+        lines.push(
+          `  - Возможное расхождение: [${pair.cited}](#excerpt-${pair.cited.replace(":", "-")}) / [${pair.other}](#excerpt-${pair.other.replace(":", "-")})`
+        );
+      if (row.conflicts.length < row.conflictCount)
+        lines.push(`  - Показано ${row.conflicts.length} из ${row.conflictCount} пар.`);
+    }
   }
   const visuals = parseResearchVisuals(run.answer?.visuals, researchEvidence(run));
   if (visuals.length) {
@@ -853,7 +1081,7 @@ export function researchMarkdown(run: ResearchRun): string {
     "",
     "## Ограничения",
     "",
-    `Прочитано страниц: ${run.sources.filter((s) => s.status === "read").length} из ${run.candidates.length} кандидатов (проверено адресов: ${view.checked_count}); максимум ${researchProfile(run.search_mode).maxSources} прочитанных страниц. Источники могли измениться после даты проверки. Закрытый контент, авторизация и CAPTCHA не обходились.`,
+    `Прочитано страниц: ${run.sources.filter((s) => s.status === "read").length} из ${run.candidates.length} кандидатов (проверено адресов: ${view.checked_count}); максимум ${researchRunProfile(run).maxSources} прочитанных страниц. Источники могли измениться после даты проверки. Закрытый контент, авторизация и CAPTCHA не обходились.`,
     ""
   );
   return lines.join("\n");
@@ -884,6 +1112,13 @@ export function researchHtml(run: ResearchRun): string {
           : "";
       })
       .join(" ")}</li>`;
+  const structuredReportHtml =
+    run.search_mode === "deep_research"
+      ? (() => {
+          const sections = structuredResearchReport(run);
+          return `<section aria-label="Структурированный отчёт"><h2>Структурированный отчёт</h2><nav aria-label="Оглавление"><h3>Оглавление</h3><ol>${sections.map((section) => `<li><a href="#report-${section.id}">${h(section.title)}</a></li>`).join("")}</ol></nav>${sections.map((section) => `<section id="report-${section.id}"><h3>${h(section.title)}</h3><ul>${section.items.map((item) => `<li>${h(item.text)} ${item.references.map((ref) => `<a href="#excerpt-${h(ref.replace(":", "-"))}">${h(ref)}</a>`).join(" ")}</li>`).join("")}</ul></section>`).join("")}</section>`;
+        })()
+      : "";
   const answerHtml = run.answer
     ? `<h2>Синтез модели по прочитанным источникам</h2><ul>${run.answer.summary.map((claim) => claimHtml(claim)).join("")}</ul><h2>Расхождения</h2>${run.answer.disagreements.length ? `<ul>${run.answer.disagreements.map((claim) => claimHtml(claim, true)).join("")}</ul>` : "<p>Не выявлены в полученных выдержках.</p>"}<h2>Недостаточно данных</h2><ul>${run.answer.gaps.map((gap) => `<li>${h(gap)}</li>`).join("")}</ul>${run.answer.follow_up_questions?.length ? `<h2>Вопросы для уточнения</h2><ul>${run.answer.follow_up_questions.map((question) => `<li>${h(question)}</li>`).join("")}</ul>` : ""}`
     : "";
@@ -914,9 +1149,47 @@ export function researchHtml(run: ResearchRun): string {
         .join("")}</ul>`
     : "";
   const view = researchSnapshotView(run);
+  const scopeHtml = run.scope
+    ? `<h2>Настройки поиска</h2><ul>${researchScopeSummary(run.scope)
+        .map((line) => `<li>${h(line)}</li>`)
+        .join("")}</ul>`
+    : "";
+  const planHtml = run.planned_queries?.length
+    ? `<h2>Утверждённый план поиска</h2><ol>${run.planned_queries.map((query) => `<li>${h(query)} — ${run.search_queries?.includes(query) ? "выполнен" : "не выполнен"}</li>`).join("")}</ol><p>Лимиты могут остановить поиск до завершения плана.</p>`
+    : "";
+  const coverageHtml =
+    run.search_mode && run.search_mode !== "search"
+      ? `<h2>Лексический охват аспектов</h2><ul>${researchCoverage(run)
+          .map(
+            (row) =>
+              `<li>${h(row.label)}: ${h(COVERAGE_LABELS[row.state])} (${row.matched}/${row.total}); ${h(row.references.map((ref) => ref.sourceId + ":" + ref.excerptId).join(", ") || "нет выдержек")}</li>`
+          )
+          .join("")}</ul><p>Совпадение терминов не подтверждает факты или полноту исследования.</p>`
+      : "";
+  const sourceReviewHtml =
+    run.search_mode && run.search_mode !== "search"
+      ? `<h2>Проверка происхождения и сходства источников</h2><ul>${sourceReviewLines(
+          reviewResearchSources(run.sources)
+        )
+          .map((line) => `<li>${h(line)}</li>`)
+          .join("")}</ul>`
+      : "";
+  const claimAuditHtml =
+    run.search_mode === "deep_research" && run.answer
+      ? `<h2>Аудит выводов и свидетельств</h2><p>${h(CLAIM_AUDIT_NOTICE)}</p><ol>${auditResearchClaims(
+          run.sources,
+          run.answer
+        )
+          .map((row) => {
+            const link = (ref: string) =>
+              `<a href="#excerpt-${h(ref.replace(":", "-"))}">${h(ref)}</a>`;
+            return `<li><strong>${h(row.id)}</strong> · ${h(row.text)}<p>${h(claimAuditDetail(row))}</p><p>${row.references.map(link).join(" ") || "Нет доступных ссылок."}</p>${row.conflicts.length ? `<ul>${row.conflicts.map((pair) => `<li>Возможное расхождение: ${link(pair.cited)} / ${link(pair.other)}</li>`).join("")}</ul><p>Показано ${row.conflicts.length} из ${row.conflictCount} пар.</p>` : ""}</li>`;
+          })
+          .join("")}</ol>`
+      : "";
   const queryHtml = run.search_queries?.length
     ? `<h2>Выполненные запросы</h2><ol>${run.search_queries.map((query) => `<li>${h(query)}</li>`).join("")}</ol>`
     : "";
   const snapshotHtml = `<h2>Снимки источников</h2>${view.snapshots.length ? `<ul>${view.snapshots.map((s) => `<li>${h(s.id)}: дайджест ${h(s.digest)}…, получен ${h(s.checked_at)}</li>`).join("")}</ul>` : "<p>Снимки с дайджестом отсутствуют.</p>"}<h2>Границы исследования</h2><p>Прочитано ${view.read_count} из ${view.candidate_count} кандидатов (лимит ${view.max_sources}); попыток ${view.attempts} из ${view.max_attempts}. ${view.truncated_by_limits ? "Достигнут предел просмотра: исследование ограничено и не охватывает все найденные источники." : "Все найденные кандидаты рассмотрены в пределах лимита."}</p><h2>Противоречия (значения и единицы)</h2>${view.contradictions.length ? `<ol>${view.contradictions.map((c) => `<li>${h(c)}</li>`).join("")}</ol>` : "<p>Явных расхождений не зафиксировано; это не означает их отсутствия.</p>"}<p>Разные значения сохранены как есть: победитель не выбран, единицы не нормализованы.</p>`;
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Исследование — Kosmora</title><style>body{font:16px/1.65 system-ui,sans-serif;max-width:860px;margin:3rem auto;padding:0 1.5rem;color:#181818}blockquote{border-left:3px solid #999;padding-left:1rem;margin-left:0;white-space:pre-wrap}small{color:#555}a{color:inherit;overflow-wrap:anywhere}hr{border:0;border-top:1px solid #bbb}</style></head><body><h1>${h(run.question)}</h1><small>${h(run.updated_at)} · ${h(run.status)}</small>${run.parent_run_id ? `<p>Исходное исследование: ${h(run.parent_run_id)}.</p>` : ""}${queryHtml}${answerHtml}${visualHtml}${receiptsHtml}<h2>Ответ по проверенным выдержкам</h2><p>Фрагменты прочитанных страниц. Модельный синтез не является независимой проверкой фактов.</p>${sources.length ? `<h2>Краткая сводка по источникам</h2><ol>${sources.map((source) => `<li>${h(source.passages[0]!.slice(0, 260))} <a href="${h(source.url)}" rel="noopener noreferrer">[S${run.sources.indexOf(source) + 1}:E1]</a></li>`).join("")}</ol><h2>Подтверждающие фрагменты</h2>` + sources.map((source) => `<section><h3>S${run.sources.indexOf(source) + 1}. ${h(source.title)}</h3>${source.passages.map((p, index) => `<p><strong>S${run.sources.indexOf(source) + 1}:E${index + 1}</strong></p><blockquote id="excerpt-S${run.sources.indexOf(source) + 1}-E${index + 1}">${h(p)}</blockquote>`).join("")}<p><a rel="noopener noreferrer" href="${h(source.url)}">Источник S${run.sources.indexOf(source) + 1}</a></p></section>`).join("") : "<p>Пригодных выдержек не найдено.</p>"}<hr><h2>Реестр источников</h2><ol>${run.sources.map((source, index) => `<li>S${index + 1}: <a rel="noopener noreferrer" href="${h(source.url)}">${h(source.title)}</a> — ${h(source.status)} (${h(source.checked_at)})${source.failure_reason ? ` — ${h(source.failure_reason)}` : ""}${source.content_digest ? ` — SHA-256 <code>${h(source.content_digest)}</code>` : ""}${source.duplicate_of ? ` — совпадает со снимком ${h(source.duplicate_of)}` : ""}${source.duplicate_in_parent ? ` — копия ${h(source.duplicate_in_parent.source_id)} из прежнего отчёта ${h(source.duplicate_in_parent.run_id)}` : ""}${source.origin ? ` — отметка владельца «${h(RESEARCH_ORIGIN_LABELS[source.origin.role])}»: ${h(source.origin.note)}` : ""}</li>`).join("")}</ol>${snapshotHtml}<p>Лимит: до ${researchProfile(run.search_mode).maxSources} прочитанных страниц. Вход на сайты и обход ограничений не выполнялись.</p></body></html>`;
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Исследование — Kosmora</title><style>body{font:16px/1.65 system-ui,sans-serif;max-width:860px;margin:3rem auto;padding:0 1.5rem;color:#181818}blockquote{border-left:3px solid #999;padding-left:1rem;margin-left:0;white-space:pre-wrap}small{color:#555}a{color:inherit;overflow-wrap:anywhere}hr{border:0;border-top:1px solid #bbb}</style></head><body><h1>${h(run.question)}</h1><small>${h(run.updated_at)} · ${h(run.status)}</small>${run.parent_run_id ? `<p>Исходное исследование: ${h(run.parent_run_id)}.</p>` : ""}${structuredReportHtml}${scopeHtml}${planHtml}${queryHtml}${coverageHtml}${sourceReviewHtml}${answerHtml}${claimAuditHtml}${visualHtml}${receiptsHtml}<h2>Ответ по проверенным выдержкам</h2><p>Фрагменты прочитанных страниц. Модельный синтез не является независимой проверкой фактов.</p>${sources.length ? `<h2>Краткая сводка по источникам</h2><ol>${sources.map((source) => `<li>${h(source.passages[0]!.slice(0, 260))} <a href="${h(source.url)}" rel="noopener noreferrer">[S${run.sources.indexOf(source) + 1}:E1]</a></li>`).join("")}</ol><h2>Подтверждающие фрагменты</h2>` + sources.map((source) => `<section><h3>S${run.sources.indexOf(source) + 1}. ${h(source.title)}</h3>${source.passages.map((p, index) => `<p><strong>S${run.sources.indexOf(source) + 1}:E${index + 1}</strong></p><blockquote id="excerpt-S${run.sources.indexOf(source) + 1}-E${index + 1}">${h(p)}</blockquote>`).join("")}<p><a rel="noopener noreferrer" href="${h(source.url)}">Источник S${run.sources.indexOf(source) + 1}</a></p></section>`).join("") : "<p>Пригодных выдержек не найдено.</p>"}<hr><h2>Реестр источников</h2><ol>${run.sources.map((source, index) => `<li>S${index + 1}: <a rel="noopener noreferrer" href="${h(source.url)}">${h(source.title)}</a> — ${h(source.status)} (${h(source.checked_at)})${source.failure_reason ? ` — ${h(source.failure_reason)}` : ""}${source.content_digest ? ` — SHA-256 <code>${h(source.content_digest)}</code>` : ""}${source.duplicate_of ? ` — совпадает со снимком ${h(source.duplicate_of)}` : ""}${source.duplicate_in_parent ? ` — копия ${h(source.duplicate_in_parent.source_id)} из прежнего отчёта ${h(source.duplicate_in_parent.run_id)}` : ""}${source.origin ? ` — отметка владельца «${h(RESEARCH_ORIGIN_LABELS[source.origin.role])}»: ${h(source.origin.note)}` : ""}</li>`).join("")}</ol>${snapshotHtml}<p>Лимит: до ${researchRunProfile(run).maxSources} прочитанных страниц. Вход на сайты и обход ограничений не выполнялись.</p></body></html>`;
 }

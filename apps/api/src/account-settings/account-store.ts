@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { upgradeAccountProfileColumns, upgradeAccountTaskDecomposition } from "@cosmora/db";
 import { ACCOUNT_MIGRATION_SQL } from "./migration.js";
+import { admitSpend, spendStatus, type SpendPolicy, type SpendMeter } from "./spend-policy.js";
+import { admitEntitlement, entitlementStatus, type EntitlementPolicy } from "./entitlements.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
   EXECUTION_SCHEMA,
@@ -94,7 +96,38 @@ const CANONICAL_HOLD_EVIDENCE = `SELECT owner_id,run_id,attempt FROM (
   AND currency IN ('USD','RUB')`;
 
 export class AccountStore {
-  constructor(readonly sqlite: DatabaseSync) {}
+  constructor(
+    readonly sqlite: DatabaseSync,
+    private readonly operatorTokenCeiling: number | null = null,
+    private readonly spendPolicy: SpendPolicy | null = null,
+    private readonly entitlementPolicy: EntitlementPolicy | null = null
+  ) {
+    boundedLimit(operatorTokenCeiling);
+  }
+
+  effectiveTokenLimit(owner: string): number | null {
+    const preference = this.get(owner).max_total_tokens;
+    if (this.operatorTokenCeiling === null) return preference;
+    return preference === null
+      ? this.operatorTokenCeiling
+      : Math.min(preference, this.operatorTokenCeiling);
+  }
+
+  quotaStatus(owner: string) {
+    const used = this.summary(owner).total_counted_tokens;
+    const effective = this.effectiveTokenLimit(owner);
+    return {
+      operator_ceiling_tokens: this.operatorTokenCeiling,
+      owner_limit_tokens: this.get(owner).max_total_tokens,
+      effective_limit_tokens: effective,
+      counted_tokens: used,
+      remaining_tokens: effective === null ? null : Math.max(0, effective - used),
+      scope: "lifetime" as const,
+      monetary_ceiling_enforced: this.spendPolicy !== null,
+      monetary_admission: spendStatus(this.sqlite, owner, this.spendPolicy),
+      entitlement: entitlementStatus(this.sqlite, owner, this.entitlementPolicy)
+    };
+  }
   /** Deliberately separate from the main Drizzle migration journal: integrator may apply SQL in its own migration. */
   migrate(): void {
     this.sqlite.exec(EXECUTION_SCHEMA);
@@ -352,7 +385,8 @@ export class AccountStore {
     kind: "main" | "to_en" | "from_en",
     chatId: string,
     provider: string,
-    model: string
+    model: string,
+    meter: SpendMeter = "model_tokens"
   ): string {
     if (!Number.isSafeInteger(maxTokens) || maxTokens < 1) throw new Error("Invalid reservation");
     if (!Number.isSafeInteger(attempt) || attempt < 0)
@@ -366,6 +400,26 @@ export class AccountStore {
         )
         .get(owner);
       if (fence) throw new Error("OWNER_DATA_FENCED");
+      // Prior policy-controlled admissions remain one-shot after policy disablement.
+      const priorAdmission = this.sqlite
+        .prepare(
+          `SELECT 1 FROM kosmora_spend_admissions WHERE run_id=? AND attempt=? AND stage=?
+           UNION ALL SELECT 1 FROM kosmora_entitlement_admissions WHERE run_id=? AND attempt=? AND stage=? LIMIT 1`
+        )
+        .get(runId, attempt, kind, runId, attempt, kind);
+      if (priorAdmission)
+        throw new QuotaExceededError("Spend admission already exists; no redispatch");
+      if (
+        (this.spendPolicy || this.entitlementPolicy) &&
+        (kind === "main"
+          ? this.sqlite
+              .prepare("SELECT 1 FROM kosmora_usage_holds WHERE run_id=? AND attempt=?")
+              .get(runId, attempt)
+          : this.sqlite
+              .prepare("SELECT 1 FROM kosmora_relay_usage WHERE run_id=? AND attempt=? AND stage=?")
+              .get(runId, attempt, kind))
+      )
+        throw new QuotaExceededError("Spend admission already exists; no redispatch");
       if (kind === "main") {
         const existing = this.sqlite
           .prepare(
@@ -406,25 +460,48 @@ export class AccountStore {
           return prior.id;
         }
       }
-      const row = this.get(owner);
-      const current = this.summary(owner);
+      const limit = this.effectiveTokenLimit(owner);
+      const counted = this.summary(owner).total_counted_tokens;
       if (
-        row.max_total_tokens !== null &&
-        current.total_counted_tokens + maxTokens > row.max_total_tokens
+        !Number.isSafeInteger(counted) ||
+        counted < 0 ||
+        !Number.isSafeInteger(counted + maxTokens) ||
+        (limit !== null && counted + maxTokens > limit)
       )
         throw new QuotaExceededError("Token budget would be exceeded");
-      if (kind === "main") {
-        const existing = this.sqlite
-          .prepare(
-            "SELECT id,owner_id,max_tokens FROM kosmora_usage_holds WHERE run_id=? AND attempt=?"
-          )
-          .get(runId, attempt) as { id: string; owner_id: string; max_tokens: number } | undefined;
-        if (existing) {
-          if (existing.owner_id !== owner || existing.max_tokens !== maxTokens)
-            throw new Error("RESERVATION_CONFLICT");
-          this.sqlite.exec("COMMIT");
-          return existing.id;
+      if (this.entitlementPolicy) {
+        try {
+          admitEntitlement(this.sqlite, this.entitlementPolicy, {
+            id,
+            owner,
+            runId,
+            attempt,
+            stage: kind,
+            meter,
+            units: meter === "model_tokens" ? maxTokens : 1
+          });
+        } catch {
+          throw new QuotaExceededError("Plan entitlement denied");
         }
+      }
+      if (this.spendPolicy) {
+        try {
+          admitSpend(this.sqlite, this.spendPolicy, {
+            id,
+            owner,
+            runId,
+            attempt,
+            stage: kind,
+            provider,
+            model,
+            meter,
+            units: meter === "model_tokens" ? maxTokens : 1
+          });
+        } catch {
+          throw new QuotaExceededError("Monetary admission denied");
+        }
+      }
+      if (kind === "main") {
         this.sqlite
           .prepare(
             `INSERT INTO kosmora_usage_holds(id,owner_id,run_id,attempt,max_tokens,status,created_at) VALUES(?,?,?,?,?,'reserved',?)`
@@ -675,6 +752,14 @@ export class AccountStore {
       github_change_drafts: query("SELECT * FROM github_change_drafts WHERE owner_id=?"),
       relay_usage: query("SELECT * FROM kosmora_relay_usage WHERE owner_id=?"),
       usage_holds: query("SELECT * FROM kosmora_usage_holds WHERE owner_id=?"),
+      spend_admissions: query("SELECT * FROM kosmora_spend_admissions WHERE owner_id=?"),
+      entitlement_terms: query("SELECT * FROM kosmora_entitlement_terms WHERE owner_id=?"),
+      entitlement_admissions: query(
+        "SELECT * FROM kosmora_entitlement_admissions WHERE owner_id=?"
+      ),
+      token_credit_grants: query("SELECT * FROM kosmora_token_credit_grants WHERE owner_id=?"),
+      pay_offers: query("SELECT * FROM kosmora_pay_offers WHERE owner_id=?"),
+      pay_fulfillments: query("SELECT * FROM kosmora_pay_fulfillments WHERE owner_id=?"),
       note: "Authentication sessions, immutable security audits, and unrelated external provider data are not included."
     };
   }

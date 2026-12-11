@@ -1,0 +1,156 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { openDatabase, runMigrations } from "@cosmora/db";
+import { AccountStore, QuotaExceededError } from "../src/account-settings/account-store.js";
+import {
+  entitlementStatus,
+  grantPlanTerm,
+  grantTokenCredits,
+  parseEntitlementPolicy
+} from "../src/account-settings/entitlements.js";
+
+const dbs: ReturnType<typeof openDatabase>[] = [];
+afterEach(() => {
+  vi.useRealTimers();
+  for (const db of dbs.splice(0)) db.close();
+});
+const config = {
+  default_plan: "base",
+  plans: [
+    {
+      code: "base",
+      version: 1,
+      limits: [{ meter: "model_tokens", daily: 60, monthly: 80 }]
+    },
+    {
+      code: "extended",
+      version: 1,
+      limits: [
+        { meter: "model_tokens", daily: 100, monthly: 300 },
+        { meter: "media:image", daily: 1, monthly: 2 }
+      ]
+    }
+  ]
+};
+const fixture = async () => {
+  const db = openDatabase(":memory:");
+  dbs.push(db);
+  await runMigrations(db);
+  const policy = parseEntitlementPolicy(JSON.stringify(config))!;
+  const account = new AccountStore(db.sqlite, null, null, policy);
+  return { db, policy, account };
+};
+
+it("enforces UTC day and month allowances and consumes only excess monthly token credits", async () => {
+  const { db, policy, account } = await fixture();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+  grantTokenCredits(db.sqlite, "a", "fixture-credit", 40);
+  grantTokenCredits(db.sqlite, "a", "fixture-credit", 40);
+  expect(() => grantTokenCredits(db.sqlite, "b", "fixture-credit", 40)).toThrow(
+    "CREDIT_GRANT_CONFLICT"
+  );
+  account.reserve("a", "r1", 0, 60, "main", "p", "mock", "m");
+  expect(() => account.reserve("a", "r2", 0, 1, "main", "p", "mock", "m")).toThrow(
+    QuotaExceededError
+  );
+  vi.setSystemTime(new Date("2026-12-02T00:00:00Z"));
+  account.reserve("a", "r2", 0, 40, "main", "p", "mock", "m");
+  expect(entitlementStatus(db.sqlite, "a", policy)).toMatchObject({
+    credits: { granted: 40, consumed: 20, available: 20 },
+    limits: [{ daily_remaining: 20, monthly_remaining: 0 }]
+  });
+  expect(() => account.reserve("a", "r2", 0, 40, "main", "p", "mock", "m")).toThrow(
+    QuotaExceededError
+  );
+  vi.setSystemTime(new Date("2027-01-01T00:00:00Z"));
+  expect(entitlementStatus(db.sqlite, "a", policy)).toMatchObject({
+    credits: { available: 20 },
+    limits: [{ daily_remaining: 60, monthly_remaining: 80 }]
+  });
+  expect(entitlementStatus(db.sqlite, "b", policy)).toMatchObject({
+    credits: { available: 0 }
+  });
+});
+
+it("freezes an issued plan revision, rejects overlapping terms and reverts on expiry", async () => {
+  const { db, policy, account } = await fixture();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+  const term = {
+    owner: "a",
+    source: "fixture-term-1",
+    plan: "extended",
+    startsAt: "2026-12-01T00:00:00.000Z",
+    endsAt: "2027-01-01T00:00:00.000Z"
+  };
+  grantPlanTerm(db.sqlite, policy, term);
+  grantPlanTerm(db.sqlite, policy, term);
+  expect(() => grantPlanTerm(db.sqlite, policy, { ...term, source: "other" })).toThrow(
+    "PLAN_TERM_OVERLAP"
+  );
+  grantPlanTerm(db.sqlite, policy, {
+    ...term,
+    source: "fixture-term-2",
+    plan: "base",
+    startsAt: term.endsAt,
+    endsAt: "2027-02-01T00:00:00.000Z"
+  });
+  account.reserve("a", "image-1", 0, 200000, "main", "p", "mock", "m", "media:image");
+  expect(() =>
+    account.reserve("a", "image-2", 0, 200000, "main", "p", "mock", "m", "media:image")
+  ).toThrow(QuotaExceededError);
+  const changed = parseEntitlementPolicy(
+    JSON.stringify({
+      ...config,
+      plans: [config.plans[0], { code: "extended", version: 2, limits: [] }]
+    })
+  )!;
+  expect(entitlementStatus(db.sqlite, "a", changed)).toMatchObject({
+    plan_code: "extended",
+    plan_version: 1
+  });
+  vi.setSystemTime(new Date("2027-01-01T00:00:00Z"));
+  expect(entitlementStatus(db.sqlite, "a", changed)).toMatchObject({
+    plan_code: "base",
+    automatic_renewal: false
+  });
+  expect(() =>
+    account.reserve("a", "image-3", 0, 200000, "main", "p", "mock", "m", "media:image")
+  ).toThrow(QuotaExceededError);
+});
+
+it("rolls back plan consumption when monetary admission rejects the same operation", async () => {
+  const { db, policy } = await fixture();
+  const account = new AccountStore(
+    db.sqlite,
+    null,
+    {
+      currency: "USD",
+      global_limit_micros: 10,
+      owner_limit_micros: 10,
+      run_limit_micros: 10,
+      rates: []
+    },
+    policy
+  );
+  expect(() => account.reserve("a", "r1", 0, 20, "main", "p", "mock", "m")).toThrow(
+    QuotaExceededError
+  );
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_entitlement_admissions").get()?.n).toBe(
+    0
+  );
+  expect(entitlementStatus(db.sqlite, "a", policy)).toMatchObject({
+    limits: [{ daily_remaining: 60 }]
+  });
+});
+
+it("keeps a previously admitted attempt fenced even when policies are switched off", async () => {
+  const { db, account } = await fixture();
+  const id = account.reserve("a", "once", 0, 20, "main", "p", "mock", "m");
+  account.releaseBeforeDispatch(id);
+  const disabled = new AccountStore(db.sqlite);
+  expect(() => disabled.reserve("a", "once", 0, 20, "main", "p", "mock", "m")).toThrow(
+    QuotaExceededError
+  );
+  expect(disabled.reserve("a", "new", 0, 20, "main", "p", "mock", "m")).toBeTruthy();
+});

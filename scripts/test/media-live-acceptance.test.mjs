@@ -11,6 +11,7 @@ import { mediaAcceptanceConfig, runMediaAcceptance } from "../media-live-accepta
 const argv = ["--confirm-live-paid-media"];
 const validEnv = (path) => ({
   KOSMORA_MEDIA_LIVE_CONFIRM: "YES_RUN_PAID_ACCEPTANCE",
+  COSMORA_CANDIDATE_SHA: "c".repeat(40),
   KOSMORA_MEDIA_API_ORIGIN: "https://kosmora.example",
   KOSMORA_MEDIA_OWNER_BEARER_TOKEN: "fixture-owner-only",
   KOSMORA_MEDIA_LIVE_REPORT_DIR: path
@@ -76,6 +77,9 @@ test("verifies authenticated bytes against hash, size and MIME with one POST and
         assert.equal(options.credentials, "omit");
         assert.ok(options.signal);
         assert.equal(options.headers.Authorization, "Bearer fixture-owner-only");
+        if (url.endsWith("/operations/status")) return Response.json({ process_stop: null });
+        if (url.endsWith("/personal-settings/privacy"))
+          return Response.json({ ready: true, lifecycle: "active" });
         if (url.endsWith("/capabilities"))
           return Response.json({ capabilities: { image_generation: { ready: true } } });
         if (options.method === "POST") return Response.json({ id });
@@ -86,6 +90,8 @@ test("verifies authenticated bytes against hash, size and MIME with one POST and
           kind: "image",
           status: "done",
           budget_state: "uncertain",
+          provider: "openai",
+          model: "gpt-image-1",
           asset
         });
       }
@@ -96,6 +102,8 @@ test("verifies authenticated bytes against hash, size and MIME with one POST and
     assert.ok(!raw.includes("fixture-owner-only"));
     const report = JSON.parse(raw);
     assert.equal(report.provider_invoice_reconciled, false);
+    assert.equal(report.candidate_sha_operator_asserted, "c".repeat(40));
+    assert.equal(report.operations[0].provider, "openai");
     assert.equal(report.operations[0].verified_download, true);
   } finally {
     rmSync(path, { recursive: true, force: true });
@@ -108,7 +116,10 @@ test("unknown POST outcome stops all later operations without retry or saved sec
     const result = await runMediaAcceptance({
       env: { ...validEnv(path), KOSMORA_MEDIA_LIVE_MAX_OPS: "2" },
       argv,
-      fetchImpl: async (_url, options) => {
+      fetchImpl: async (url, options) => {
+        if (url.endsWith("/operations/status")) return Response.json({ process_stop: null });
+        if (url.endsWith("/personal-settings/privacy"))
+          return Response.json({ ready: true, lifecycle: "active" });
         if (options.method === "POST") {
           posts++;
           throw Error("credential and private provider diagnostic");
@@ -137,6 +148,9 @@ test("failed hash or a foreign operation identity cannot pass acceptance", async
         env: validEnv(path),
         argv,
         fetchImpl: async (url, options) => {
+          if (url.endsWith("/operations/status")) return Response.json({ process_stop: null });
+          if (url.endsWith("/personal-settings/privacy"))
+            return Response.json({ ready: true, lifecycle: "active" });
           if (url.endsWith("/capabilities"))
             return Response.json({ capabilities: { image_generation: { ready: true } } });
           if (options.method === "POST") return Response.json({ id });
@@ -146,6 +160,8 @@ test("failed hash or a foreign operation identity cannot pass acceptance", async
             id: wrongIdentity ? "foreign" : id,
             kind: "image",
             status: "done",
+            provider: "openai",
+            model: "gpt-image-1",
             asset: { bytes: 9, mime: "image/png", sha256: "0".repeat(64) }
           });
         }
@@ -154,5 +170,53 @@ test("failed hash or a foreign operation identity cannot pass acceptance", async
     } finally {
       rmSync(path, { recursive: true, force: true });
     }
+  }
+});
+
+test("mock and missing provider identity cannot certify live image generation", async () => {
+  const id = "f70d2912-97f1-42cf-acf1-92569da40c1c";
+  for (const provider of [undefined, "mock", "fixture-provider"]) {
+    const path = mkdtempSync(join(tmpdir(), "kosmora-media-guard-"));
+    let downloads = 0;
+    try {
+      const result = await runMediaAcceptance({
+        env: validEnv(path),
+        argv,
+        fetchImpl: async (url, options) => {
+          if (url.endsWith("/operations/status")) return Response.json({ process_stop: null });
+          if (url.endsWith("/personal-settings/privacy"))
+            return Response.json({ ready: true, lifecycle: "active" });
+          if (url.endsWith("/capabilities"))
+            return Response.json({ capabilities: { image_generation: { ready: true } } });
+          if (options.method === "POST") return Response.json({ id });
+          if (url.includes("/assets/")) downloads++;
+          return Response.json({ id, kind: "image", status: "done", provider, model: "image-1" });
+        }
+      });
+      assert.equal(result.passed, false);
+      assert.equal(downloads, 0);
+    } finally {
+      rmSync(path, { recursive: true, force: true });
+    }
+  }
+});
+
+test("emergency stop prevents all paid media POSTs", async () => {
+  const path = mkdtempSync(join(tmpdir(), "kosmora-media-guard-"));
+  const methods = [];
+  try {
+    const result = await runMediaAcceptance({
+      env: validEnv(path),
+      argv,
+      fetchImpl: async (_url, options) => {
+        methods.push(options.method);
+        return Response.json({ process_stop: { active: true } });
+      }
+    });
+    assert.equal(result.passed, false);
+    assert.deepEqual(methods, ["GET"]);
+    assert.equal(JSON.parse(readFileSync(result.reportPath, "utf8")).dispatch_attempts, 0);
+  } finally {
+    rmSync(path, { recursive: true, force: true });
   }
 });

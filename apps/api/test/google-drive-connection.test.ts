@@ -123,6 +123,32 @@ describe("owner-only Drive connection API", () => {
     expect(result.body).not.toContain("fixture-refresh-token");
   });
 
+  it("blocks reconnect and coalesces disconnect while the old grant is being revoked", async () => {
+    expect((await finish(await begin())).statusCode).toBe(200);
+    const transport = request.getMockImplementation()!;
+    const started = deferred(),
+      gate = deferred();
+    let revocations = 0;
+    request.mockImplementation((input, init) => {
+      if (input !== "https://oauth2.googleapis.com/revoke") return transport(input, init);
+      revocations++;
+      started.resolve();
+      return gate.promise.then(() => new Response(null, { status: 200 }));
+    });
+    const first = post("/disconnect");
+    await started.promise;
+    const second = post("/disconnect");
+    try {
+      expect((await post("/connect")).statusCode).not.toBe(200);
+    } finally {
+      gate.resolve();
+    }
+    expect((await first).json()).toMatchObject({ remote_revoked: true });
+    expect((await second).statusCode).toBe(200);
+    expect(revocations).toBe(1);
+    expect((await post("/connect")).statusCode).toBe(200);
+  });
+
   it("connects without relying on cookies and never exposes provider credentials", async () => {
     const start = await begin();
     expect(new URL(start.authorization_url).searchParams.get("scope")).toBe(DRIVE_FILE_SCOPE);

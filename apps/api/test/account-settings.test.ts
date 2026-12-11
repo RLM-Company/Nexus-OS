@@ -271,3 +271,26 @@ describe("owner account settings", () => {
     ).toEqual({ n: 1 });
   });
 });
+
+it("enforces the operator ceiling even if the owner removes their own limit", async () => {
+  const fixtureStore = await fixture();
+  const store = new AccountStore(fixtureStore.sqlite, 100);
+  store.update("owner", { ...preferenceUpdate, max_total_tokens: null });
+  const first = store.reserve("owner", "run-1", 0, 60, "main", "c1", "fixture", "model");
+  expect(store.quotaStatus("owner")).toMatchObject({
+    effective_limit_tokens: 100,
+    counted_tokens: 60,
+    remaining_tokens: 40
+  });
+  expect(() => store.reserve("owner", "run-2", 0, 41, "main", "c1", "fixture", "model")).toThrow(
+    QuotaExceededError
+  );
+  expect(store.reserve("owner", "run-1", 0, 60, "main", "c1", "fixture", "model")).toBe(first);
+  expect(store.quotaStatus("other").remaining_tokens).toBe(100);
+  store.update("owner", {
+    ...preferenceUpdate,
+    expected_version: 1,
+    max_total_tokens: 50
+  });
+  expect(store.quotaStatus("owner").remaining_tokens).toBe(0);
+});

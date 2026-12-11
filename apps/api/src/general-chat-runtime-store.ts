@@ -31,6 +31,8 @@ export class GeneralChatRuntimeStore extends GeneralChatStore {
          FROM general_chat_runs r
          JOIN general_chats c ON c.id = r.chat_id
          WHERE r.status = 'queued'
+           AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle f
+             WHERE f.owner_id=c.owner_id AND f.state<>'active')
            AND NOT EXISTS (SELECT 1 FROM general_chat_runs prior WHERE prior.chat_id=r.chat_id
              AND (prior.status='running' OR (prior.status='queued' AND prior.rowid<r.rowid)))
          ORDER BY r.created_at ASC, r.rowid ASC
@@ -44,6 +46,9 @@ export class GeneralChatRuntimeStore extends GeneralChatStore {
       .prepare(
         `UPDATE general_chat_runs SET status = 'running', updated_at = ?
          WHERE id = ? AND status = 'queued'
+           AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle f
+             JOIN general_chats c ON c.owner_id=f.owner_id
+             WHERE c.id=general_chat_runs.chat_id AND f.state<>'active')
            AND NOT EXISTS (SELECT 1 FROM general_chat_runs prior
              WHERE prior.chat_id=general_chat_runs.chat_id
              AND (prior.status='running' OR (prior.status='queued' AND prior.rowid<general_chat_runs.rowid)))`

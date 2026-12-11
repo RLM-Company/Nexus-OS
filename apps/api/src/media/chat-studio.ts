@@ -90,6 +90,9 @@ export async function runChatStudio(
   };
   signal.addEventListener("abort", cancel, { once: true });
   try {
+    // enqueue is synchronous but may invoke an owner hook that aborts the run.
+    if (signal.aborted) cancel();
+    signal.throwIfAborted();
     for (;;) {
       signal.throwIfAborted();
       const current = service.get(job.id, ownerId);

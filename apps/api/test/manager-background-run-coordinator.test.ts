@@ -213,3 +213,27 @@ describe("ManagerRuntimeProjectStore", () => {
     }
   });
 });
+
+it("fences stale Manager claims while keeping a separate owner runnable", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    await runMigrations(db);
+    const store = new ManagerRuntimeProjectStore(db.sqlite);
+    const first = store.createProject("First", "h05-a", "owner-a");
+    const second = store.createProject("Second", "h05-b", "owner-b");
+    const at = new Date().toISOString();
+    expect(store.listQueuedManagerRuns().map((run) => run.run_id)).toContain(first.run.id);
+    db.sqlite
+      .prepare(
+        "INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES (?,1,'quiescing',?,?,?)"
+      )
+      .run("owner-a", "h05-privacy-operation", at, at);
+    expect(store.listQueuedManagerRuns().map((run) => run.run_id)).toEqual([second.run.id]);
+    expect(store.claimQueuedManagerRun(first.run.id)).toBe(false);
+    expect(store.getRun(first.run.id, "owner-a")?.status).toBe("queued");
+    expect(store.claimQueuedManagerRun(second.run.id)).toBe(true);
+    expect(store.getRun(first.run.id, "owner-b")).toBeNull();
+  } finally {
+    db.close();
+  }
+});

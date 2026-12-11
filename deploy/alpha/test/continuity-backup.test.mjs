@@ -164,3 +164,52 @@ test(
     await assert.rejects(verifyContinuityBackup(directory), /inventory mismatch/u);
   }
 );
+
+test("independently pinned manifest is required for a trusted recovery receipt", async (t) => {
+  const f = fixture(t);
+  const created = await createContinuityBackup(f);
+  assert.match(created.manifestSha256, /^[a-f0-9]{64}$/u);
+  const restored = await restoreContinuityBackup({
+    bundle: created.directory,
+    parent: f.parent,
+    expectedManifestSha256: created.manifestSha256
+  });
+  const receipt = JSON.parse(
+    readFileSync(join(restored.directory, "restore-complete.json"), "utf8")
+  );
+  assert.equal(receipt.independently_pinned, true);
+  assert.equal(receipt.production_promotion_authorized, false);
+  await assert.rejects(
+    restoreContinuityBackup({
+      bundle: created.directory,
+      parent: f.parent,
+      expectedManifestSha256: "0".repeat(64)
+    }),
+    /trust anchor mismatch/u
+  );
+});
+
+test("trusted manifest digest is checked against the exact bytes before inventory access", async (t) => {
+  const f = fixture(t);
+  const created = await createContinuityBackup(f);
+  const original = readFileSync(created.manifestPath);
+  const verified = await verifyContinuityBackup(created.directory, created.manifestSha256);
+  assert.equal(verified.manifestSha256, createHash("sha256").update(original).digest("hex"));
+  // Same JSON values, different bytes: a trusted digest binds the serialization.
+  writeFileSync(created.manifestPath, Buffer.concat([original, Buffer.from("\n")]));
+  await assert.rejects(
+    verifyContinuityBackup(created.directory, created.manifestSha256),
+    /trust anchor mismatch/u
+  );
+  // A malformed index must also fail the trust check before parsing.
+  writeFileSync(created.manifestPath, "not json");
+  await assert.rejects(
+    restoreContinuityBackup({
+      bundle: created.directory,
+      parent: f.parent,
+      expectedManifestSha256: created.manifestSha256
+    }),
+    /trust anchor mismatch/u
+  );
+  assert.equal(readdirSync(f.parent).length, 1);
+});

@@ -200,6 +200,13 @@ export function registerAccountRoutes(
   app.get("/api/v1/personal-settings/usage", (request) =>
     Promise.resolve(store.usage(identityFor(request).owner_id))
   );
+  app.get("/api/v1/personal-settings/usage/quota", (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const identity = identityFor(request);
+    if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+      return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
+    return store.quotaStatus(identity.owner_id);
+  });
   app.get(
     "/api/v1/personal-settings/usage/finance",
     {

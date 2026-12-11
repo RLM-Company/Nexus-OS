@@ -2,6 +2,8 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 
 export * from "./secrets.js";
+export * from "./provider-pool.js";
+import { parseProviderPool, type ProviderPoolConfig } from "./provider-pool.js";
 
 export const RawServerConfigSchema = Type.Object(
   {
@@ -24,6 +26,10 @@ export const RawServerConfigSchema = Type.Object(
     MODEL_BASE_URL: Type.Optional(Type.String({ pattern: "^https?://" })),
     MODEL_API_KEY: Type.Optional(Type.String({ minLength: 1 })),
     MODEL_NAME: Type.Optional(Type.String({ minLength: 1 })),
+    MODEL_ADDITIONAL_ROUTES: Type.Optional(Type.String({ maxLength: 24000 })),
+    MODEL_FALLBACK_PROVIDERS: Type.Optional(Type.String({ maxLength: 2048 })),
+    MODEL_PROVIDER_MAX_CONCURRENT: Type.Optional(Type.String({ pattern: "^\\d+$" })),
+    MODEL_PROVIDER_REQUESTS_PER_MINUTE: Type.Optional(Type.String({ pattern: "^\\d+$" })),
     CHAT_TASK_SPLIT_FAST_ROUTE: Type.Optional(
       Type.String({ pattern: "^[^:\\s]+:\\S+$", maxLength: 385 })
     ),
@@ -82,6 +88,7 @@ export interface ServerConfig {
   modelBaseUrl: string | null;
   modelApiKeyConfigured: boolean;
   modelName: string;
+  providerPool?: ProviderPoolConfig;
   chatTaskSplitRoutes?: Partial<Record<"fast" | "large", string>>;
   modelFallbackToMock: boolean;
   modelMaxAttemptsPerRoute: number;
@@ -116,6 +123,10 @@ const configKeys = [
   "MODEL_BASE_URL",
   "MODEL_API_KEY",
   "MODEL_NAME",
+  "MODEL_ADDITIONAL_ROUTES",
+  "MODEL_FALLBACK_PROVIDERS",
+  "MODEL_PROVIDER_MAX_CONCURRENT",
+  "MODEL_PROVIDER_REQUESTS_PER_MINUTE",
   "CHAT_TASK_SPLIT_FAST_ROUTE",
   "CHAT_TASK_SPLIT_LARGE_ROUTE",
   "MODEL_FALLBACK_TO_MOCK",
@@ -183,7 +194,12 @@ export const loadServerConfig = (env: NodeJS.ProcessEnv = process.env): ServerCo
     } catch {
       throw new Error("Invalid server configuration: /MODEL_BASE_URL");
     }
-    if (providerBaseUrl.username || providerBaseUrl.password) {
+    if (
+      providerBaseUrl.username ||
+      providerBaseUrl.password ||
+      providerBaseUrl.search ||
+      providerBaseUrl.hash
+    ) {
       throw new Error("Invalid server configuration: /MODEL_BASE_URL");
     }
   }
@@ -233,6 +249,7 @@ export const loadServerConfig = (env: NodeJS.ProcessEnv = process.env): ServerCo
     throw new Error("Invalid server configuration: /MODEL_RETRY_MAX_DELAY_MS");
   }
 
+  const providerPool = parseProviderPool(raw, modelProvider);
   return {
     nodeEnv: raw.NODE_ENV ?? "development",
     apiHost: raw.API_HOST ?? "127.0.0.1",
@@ -245,6 +262,7 @@ export const loadServerConfig = (env: NodeJS.ProcessEnv = process.env): ServerCo
     modelBaseUrl: raw.MODEL_BASE_URL ?? null,
     modelApiKeyConfigured: hasCanonicalValue(raw.MODEL_API_KEY),
     modelName: raw.MODEL_NAME ?? "manager",
+    ...(providerPool ? { providerPool } : {}),
     chatTaskSplitRoutes: {
       ...(raw.CHAT_TASK_SPLIT_FAST_ROUTE ? { fast: raw.CHAT_TASK_SPLIT_FAST_ROUTE } : {}),
       ...(raw.CHAT_TASK_SPLIT_LARGE_ROUTE ? { large: raw.CHAT_TASK_SPLIT_LARGE_ROUTE } : {})
