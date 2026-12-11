@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import { unzipSync } from "fflate";
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 async function open(
   page: Page,
@@ -57,6 +60,10 @@ test("v2 source generation, file editing, scene and asset intake, actual Worker 
   await expect(
     page.frameLocator('iframe[title="Проект игры Kosmora"]').locator("#game-status")
   ).toHaveText("Игра запущена");
+  const frame = page.frameLocator('iframe[title="Проект игры Kosmora"]');
+  await frame.getByLabel("Игровое поле", { exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(frame.getByLabel("Игровое поле", { exact: true })).not.toBeFocused();
   await canvas.getByRole("button", { name: "Остановить игру", exact: true }).click();
   await canvas.getByRole("button", { name: "Проверить игру", exact: true }).click();
   await expect(
@@ -66,7 +73,7 @@ test("v2 source generation, file editing, scene and asset intake, actual Worker 
   await canvas.getByRole("button", { name: "Скачать проект ZIP", exact: true }).click();
   expect((await download).suggestedFilename()).toBe("kosmora-game-source.zip");
 });
-test("generated 3D world can be played to goal and restarted", async ({ page, request }) => {
+test("generated 3D world can be played to goal and restarted", async ({ page, request, browser }, info) => {
   const canvas = await open(page, request, "web3d_sandbox", "E2E_GAME_SOURCE_WORLD");
   await canvas.getByRole("button", { name: "Запустить 3D-игру", exact: true }).click();
   const game = canvas.getByRole("region", { name: "Игровая 3D-среда" });
@@ -82,6 +89,39 @@ test("generated 3D world can be played to goal and restarted", async ({ page, re
   await expect(game.getByRole("status")).not.toContainText("Цель достигнута!");
   await canvas.getByRole("button", { name: "Остановить игру", exact: true }).click();
   await expect(game).toHaveCount(0);
+  const downloading = page.waitForEvent("download");
+  await canvas.getByRole("button", { name: "Скачать проект ZIP", exact: true }).click();
+  const files = unzipSync(await readFile(await (await downloading).path()));
+  const localPath = info.outputPath("world-offline.html");
+  await writeFile(localPath, files["index.html"]!);
+  const offline = await browser.newContext({ offline: true });
+  try {
+    const local = await offline.newPage();
+    await local.goto(pathToFileURL(localPath).href);
+    await expect(local.getByRole("status")).toHaveText("Игра запущена");
+    const right = local.getByRole("button", { name: "Движение вправо", exact: true });
+    await right.focus();
+    await local.keyboard.down("Space");
+    try {
+      await expect(local.getByRole("status")).toHaveText("Цель достигнута!", { timeout: 8000 });
+    } finally {
+      await local.keyboard.up("Space");
+    }
+    await local.getByRole("button", { name: "Начать заново", exact: true }).click();
+    await expect(local.getByRole("status")).toHaveText("Игра запущена");
+    await right.scrollIntoViewIfNeeded();
+    const bounds = await right.boundingBox();
+    expect(bounds).not.toBeNull();
+    await local.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height / 2);
+    await local.mouse.down();
+    try {
+      await expect(local.getByRole("status")).toHaveText("Цель достигнута!", { timeout: 8000 });
+    } finally {
+      await local.mouse.up();
+    }
+  } finally {
+    await offline.close();
+  }
 });
 test("pinned game source proposal is explicit and preserves other files", async ({
   page,

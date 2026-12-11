@@ -35,6 +35,9 @@ describe("owner-scoped media history response validation", () => {
       }
     };
     expect(parseMediaJobListResponse({ items: [done] })).toEqual([done]);
+    const { extension: _extension, ...legacyAsset } = done.asset;
+    const legacy = { ...done, asset: legacyAsset };
+    expect(parseMediaJobListResponse({ items: [legacy] })).toEqual([legacy]);
   });
 
   it("rejects malformed HTTP 200 results rather than treating paid work as absent", () => {
