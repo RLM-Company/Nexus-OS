@@ -82,8 +82,8 @@ test("Documents 2.0 creates, edits, reloads, exports and reviews evidence with a
   await expect(review.getByRole("combobox", { name: "Режим", exact: true })).toBeVisible();
   await review.getByRole("combobox", { name: "Режим", exact: true }).selectOption("semantic");
   await review.getByRole("button", { name: "Добавить диапазон источника", exact: true }).click();
-  await review.getByLabel("Источник", { exact: true }).selectOption(source);
-  await review.getByLabel("Задание", { exact: true }).fill("DOCS-E2E-FIXTURE бюджет");
+  await review.getByRole("combobox", { name: "Источник", exact: true }).selectOption(source);
+  await review.getByRole("textbox", { name: "Задание", exact: true }).fill("DOCS-E2E-FIXTURE бюджет");
   await review.getByRole("checkbox", { name: /Разрешаю передачу выбранных фрагментов/ }).check();
   await review.getByRole("button", { name: "Запустить анализ", exact: true }).click();
   const report = review.getByRole("button", { name: "Открыть отчёт", exact: true });

@@ -84,6 +84,8 @@ test("Tables 2.0 saves and reloads a complete workbook and exports both sheets",
   expect(strFromU8(zip["xl/workbook.xml"]!)).toContain('name="Source"');
   expect(strFromU8(zip["xl/workbook.xml"]!)).toContain('name="Total"');
   await file.saveAs(info.outputPath("tables-v2-acceptance.xlsx"));
-  const afterExport = JSON.parse((await (await request.get(base + "/" + id)).json()).revision.content);
+  const afterExport = JSON.parse(
+    (await (await request.get(base + "/" + id)).json()).revision.content
+  );
   expect(afterExport).toEqual(saved);
 });

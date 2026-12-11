@@ -168,7 +168,10 @@ export function DocumentReviewPanel({
     setConsent(false);
   };
   return (
-    <details aria-label="Рецензирование документа" onToggle={(event) => setOpened(event.currentTarget.open)}>
+    <details
+      aria-label="Рецензирование документа"
+      onToggle={(event) => setOpened(event.currentTarget.open)}
+    >
       <summary>Document Intelligence · сравнение источников и ИИ-критик</summary>
       {disabled && <p>Сначала сохраните документ.</p>}
       {error && <p role="alert">{error}</p>}
@@ -236,6 +239,7 @@ export function DocumentReviewPanel({
             <label>
               Источник
               <select
+                aria-label="Источник"
                 value={range.source_id}
                 onChange={(event) => updateRange(i, { source_id: event.target.value })}
               >
@@ -299,6 +303,7 @@ export function DocumentReviewPanel({
         <label>
           Задание
           <textarea
+            aria-label="Задание"
             value={brief}
             maxLength={3000}
             onChange={(event) => {
