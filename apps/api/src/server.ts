@@ -72,6 +72,7 @@ import { GithubIntegration, GithubDraftStore } from "./github-integration.js";
 import { WebSearch } from "./web-search.js";
 import { AccountStore } from "./account-settings/account-store.js";
 import { parseSpendPolicy } from "./account-settings/spend-policy.js";
+import { parseEntitlementPolicy } from "./account-settings/entitlements.js";
 import { loadModelRegistryDocument } from "./model-runtime.js";
 import { ResearchStore } from "./research/research-store.js";
 import { MediaService } from "./media/media-service.js";
@@ -175,7 +176,8 @@ try {
   const accountStore = new AccountStore(
     database.sqlite,
     operatorTokenCeiling === undefined ? null : Number(operatorTokenCeiling),
-    parseSpendPolicy(process.env.KOSMORA_SPEND_POLICY_JSON)
+    parseSpendPolicy(process.env.KOSMORA_SPEND_POLICY_JSON),
+    parseEntitlementPolicy(process.env.KOSMORA_ENTITLEMENT_POLICY_JSON)
   );
   const scheduledDispatchStore = new ScheduledDispatchStore(database.sqlite);
   const automationStore = new AutomationStore(database.sqlite);
