@@ -96,7 +96,9 @@ export class CustomMcpStore {
       catalog,
       catalog_schema: bound,
       catalog_bound_digest: bound ? boundMcpCatalogDigest(bound) : null,
-      catalog_sha256: bound ? mcpHash([row.generation, row.revision, boundMcpCatalogDigest(bound)]) : null,
+      catalog_sha256: bound
+        ? mcpHash([row.generation, row.revision, boundMcpCatalogDigest(bound)])
+        : null,
       approved_tools: bound ? names(JSON.parse(row.approved_json), 32) : [],
       expires_at: row.expires_at,
       max_calls: row.max_calls,
