@@ -1,0 +1,127 @@
+name: Final candidate offline OCI rehearsal
+
+on:
+  push:
+    branches:
+      - qa/final-offline-oci-20261212
+
+permissions:
+  contents: read
+
+concurrency:
+  group: final-offline-oci-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  offline-oci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CANDIDATE_SHA: 8a9208495b90790548758f1ff2266f1d1a8f5012
+    steps:
+      - name: Checkout pinned final candidate (not harness commit)
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Build exact source and local OCI image
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          out="$RUNNER_TEMP/final-oci"
+          node scripts/build-release.mjs "$CANDIDATE_SHA" "$out" final-offline
+          release="$out/kosmora-linux-x64-final-offline"
+          node scripts/build-image.mjs --release "$release" --expected-commit "$CANDIDATE_SHA"
+          image="$(node -p 'require(process.argv[1]).image.digest' "$release/build.json")"
+          [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
+          test "$(docker image inspect --format '{{.Id}}' "$image")" = "$image"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$CANDIDATE_SHA"
+          echo "KOSMORA_STAGING_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "STAGING_PROJECT=kosmora-staging-${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+      - name: Validate isolation and start disposable mock-only containers
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$STAGING_PROJECT" =~ ^kosmora-staging-[a-z0-9]{8,32}$ ]]
+          compose=(docker compose -p "$STAGING_PROJECT" -f deploy/release/compose.offline-staging.yaml)
+          test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$STAGING_PROJECT")"
+          ! docker volume inspect "${STAGING_PROJECT}_staging_data" >/dev/null 2>&1
+          ! docker network inspect "${STAGING_PROJECT}_offline" >/dev/null 2>&1
+          "${compose[@]}" config --format json > "$RUNNER_TEMP/staging-config.json"
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { verifyOfflineStaging } from "./deploy/release/verify-offline-staging.mjs";
+            verifyOfflineStaging(JSON.parse(readFileSync(process.argv[1], "utf8")), process.env.KOSMORA_STAGING_IMAGE, process.env.STAGING_PROJECT);
+          ' "$RUNNER_TEMP/staging-config.json"
+          echo "STAGING_CLEANUP_ALLOWED=1" >> "$GITHUB_ENV"
+          "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120
+          test "$(docker network inspect --format '{{.Internal}}' "${STAGING_PROJECT}_offline")" = true
+          for service in api web; do
+            container="$("${compose[@]}" ps -q "$service")"
+            test -n "$container"
+            test "$(docker inspect --format '{{.Image}}' "$container")" = "$KOSMORA_STAGING_IMAGE"
+            test "$(docker inspect --format '{{.HostConfig.Privileged}}' "$container")" = false
+            test "$(docker inspect --format '{{len .HostConfig.PortBindings}}' "$container")" = 0
+          done
+      - name: Verify actual API, Web, emergency stop and persistence
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          compose=(docker compose -p "$STAGING_PROJECT" -f deploy/release/compose.offline-staging.yaml)
+          probe() {
+            "${compose[@]}" exec -T api node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { DatabaseSync } from "node:sqlite";
+          const get = async (port, path) => {
+            const response = await fetch("http://127.0.0.1:" + port + path, {
+              redirect: "error", signal: AbortSignal.timeout(5000)
+            });
+            assert.equal(response.status, 200);
+            return response;
+          };
+          for (const port of [3100, 3000]) {
+            const health = await (await get(port, "/api/v1/health")).json();
+            assert.equal(health.status, "ok");
+            assert.equal(health.database, "ok");
+          }
+          const web = await get(3000, "/");
+          assert.match(web.headers.get("content-type") ?? "", /^text\/html(?:;|$)/i);
+          await web.body?.cancel();
+          const runtime = await (await get(3100, "/api/v1/model-runtime")).json();
+          assert.equal(runtime.mode, "mock");
+          const db = new DatabaseSync("/var/lib/cosmora/staging.db", { readOnly: true });
+          try {
+            assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+            assert.equal(db.prepare("SELECT active FROM emergency_stops WHERE scope_key='process'").get()?.active, 1);
+            assert.equal(db.prepare("SELECT COUNT(*) n FROM model_usage_ledger").get().n, 0);
+          } finally {
+            db.close();
+          }
+          console.log("OFFLINE_STAGING_PROBE_PASS");
+          JS
+          }
+          probe
+          "${compose[@]}" stop web api
+          "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120
+          probe
+          node -e 'console.log(JSON.stringify({format:"kosmora.oci-offline-rehearsal.v1",commit:process.env.CANDIDATE_SHA,image:process.env.KOSMORA_STAGING_IMAGE,status:"pass",actual_containers:true,isolated_network:true,api_web_proxy:true,process_stop_verified:true,restart_verified:true,model_usage_rows:0,production_deployed:false,live_provider_tested:false},null,2))' > "$RUNNER_TEMP/final-oci/staging-receipt.json"
+      - name: Remove only this disposable runner project
+        if: always() && env.STAGING_CLEANUP_ALLOWED == '1'
+        shell: bash
+        run: |
+          [[ "$STAGING_PROJECT" =~ ^kosmora-staging-[a-z0-9]{8,32}$ ]]
+          docker compose -p "$STAGING_PROJECT" -f deploy/release/compose.offline-staging.yaml down --volumes
+      - name: Preserve build and staging evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-offline-oci-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/final-oci/kosmora-linux-x64-final-offline/manifest.json
+            ${{ runner.temp }}/final-oci/kosmora-linux-x64-final-offline/build.json
+            ${{ runner.temp }}/final-oci/staging-receipt.json
+          if-no-files-found: warn
+          retention-days: 14
