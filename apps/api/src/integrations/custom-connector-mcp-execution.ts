@@ -2,6 +2,7 @@ import type { PolicyStore } from "@cosmora/db";
 import { GuardedToolRuntime } from "@cosmora/tool-runtime";
 import { configuredMcpDiscovery, type McpDiscovery } from "../mcp-discovery.js";
 import { canonicalIntegrationArguments } from "../integration-request-key.js";
+import { boundMcpCatalogDigest, validateBoundMcpCatalog, type BoundMcpCatalog } from "../mcp-bound-catalog.js";
 import type { CustomScope } from "./custom-connector-store.js";
 import { mcpHash, type CustomMcpStore, type McpVersion } from "./custom-connector-mcp-store.js";
 
@@ -52,6 +53,7 @@ export class CustomMcpExecution {
     const plan = {
       endpoint: connection.endpoint,
       action: input.action,
+      catalog_digest: connection.catalog_bound_digest,
       ...(input.tool === undefined ? {} : { tool: input.tool }),
       ...(args === undefined ? {} : { arguments: args })
     };
@@ -82,7 +84,7 @@ export class CustomMcpExecution {
       this.assertRunning(scope);
       this.store.active(scope, id, input);
     };
-    let observed: string[] | undefined;
+    let observed: BoundMcpCatalog | undefined;
     let transient: unknown;
     const runtime = new GuardedToolRuntime(this.policy);
     runtime.register({
@@ -108,23 +110,19 @@ export class CustomMcpExecution {
           )
         });
         if (!pilot) throw Error("CUSTOM_MCP_UNAVAILABLE");
-        const catalog = await pilot.discover(guard);
-        guard();
-        if (catalog.hasMore || (bearer && JSON.stringify(catalog).includes(bearer)))
-          throw Error("CUSTOM_MCP_CATALOG_INVALID");
         if (input.action === "discover") {
-          observed = [...catalog.tools].sort();
-          return { catalog_sha256: mcpHash(observed), tool_count: observed.length };
+          if (!pilot.discoverBound) throw Error("CUSTOM_MCP_SCHEMA_INVALID");
+          observed = validateBoundMcpCatalog(await pilot.discoverBound(guard));
+          guard();
+          if (bearer && JSON.stringify(observed).includes(bearer))
+            throw Error("CUSTOM_MCP_CATALOG_INVALID");
+          return { catalog_sha256: boundMcpCatalogDigest(observed), tool_count: observed.tools.length };
         }
-        // A changed tool name set invalidates the invocation. This first slice
-        // does not attest schema or semantics of a remote tool.
-        if (!value.catalog || mcpHash([...catalog.tools].sort()) !== mcpHash(value.catalog))
-          throw Error("CUSTOM_MCP_CATALOG_CHANGED");
         const tool = pilot.approvedTools?.find((item) => item.name === input.tool);
-        if (!tool || !pilot.callTool || !reviewed.plan.arguments)
+        if (!tool || !pilot.callBoundTool || !reviewed.plan.arguments || !value.catalog_bound_digest)
           throw Error("CUSTOM_MCP_TOOL_NOT_APPROVED");
         guard();
-        const result = await pilot.callTool(tool.id, reviewed.plan.arguments, guard);
+        const result = await pilot.callBoundTool(tool.id, reviewed.plan.arguments, value.catalog_bound_digest, guard);
         guard();
         if (bearer && JSON.stringify(result).includes(bearer))
           throw Error("CUSTOM_MCP_RESULT_UNVERIFIED");
