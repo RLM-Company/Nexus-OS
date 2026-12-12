@@ -168,7 +168,8 @@ export class CustomConnectorModeStore {
   }
 
   review(scope:CustomScope,generation:string,proposalId:string) {
-    this.drafts.assertScope(scope);
+    if (!this.rows(scope).some((row)=>row.generation===generation && row.expires_at>this.now()))
+      throw Error("CUSTOM_MODE_PROPOSAL_NOT_FOUND");
     const item=this.db.prepare(
       "SELECT * FROM kosmora_custom_connector_mode_proposals WHERE generation=? AND proposal_id=?"
     ).get(generation,proposalId) as Proposal|undefined;
