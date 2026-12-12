@@ -162,7 +162,8 @@ export async function inspectStagingIntegrations({ env = process.env, request = 
       Array.isArray(catalog.connectors) &&
       catalog.connectors.length <= 256 &&
       catalog.connectors.every(
-        (item) => record(item) && typeof item.id === "string" && typeof item.transport_wired === "boolean"
+        (item) =>
+          record(item) && typeof item.id === "string" && typeof item.transport_wired === "boolean"
       )
   );
   const finalQuota = readQuota(await get(ROUTES[4]));
@@ -203,9 +204,18 @@ export async function inspectStagingIntegrations({ env = process.env, request = 
     budget_prerequisites_observed: budgetPrerequisites,
     services: {
       text: next(externalText, "Verify exact route rate and approve one bounded live request"),
-      images: next(mediaReady(media.capabilities, "image_generation"), "Verify media rate and one image roundtrip"),
-      speech: next(mediaReady(media.capabilities, "speech"), "Verify rate and one synthetic TTS operation"),
-      transcription: next(mediaReady(media.capabilities, "transcription"), "Verify rate and one synthetic WAV operation"),
+      images: next(
+        mediaReady(media.capabilities, "image_generation"),
+        "Verify media rate and one image roundtrip"
+      ),
+      speech: next(
+        mediaReady(media.capabilities, "speech"),
+        "Verify rate and one synthetic TTS operation"
+      ),
+      transcription: next(
+        mediaReady(media.capabilities, "transcription"),
+        "Verify rate and one synthetic WAV operation"
+      ),
       search: next(research.available, "Approve separate SearxNG and verify public sources"),
       research_synthesis: next(
         research.available && research.model_usage === "accounted_gateway",
@@ -219,7 +229,9 @@ export async function inspectStagingIntegrations({ env = process.env, request = 
         ...manual("Authorize test file with drive.file and verify access revocation"),
         catalog_transport_wired: connectorWired(catalog, "google-drive")
       },
-      mcp: manual("Authorize project-scoped read-only test endpoint; verify handshake and revocation"),
+      mcp: manual(
+        "Authorize project-scoped read-only test endpoint; verify handshake and revocation"
+      ),
       email: manual("Configure isolated mail catcher and test addresses; no real delivery"),
       payments: manual("Configure test merchant and verify sandbox receipt and duplicate webhook"),
       jarvis: {
