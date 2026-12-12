@@ -282,7 +282,10 @@ try {
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
   const customConnectorStore = new CustomConnectorStore(database.sqlite);
-  const customConnectorModeStore = new CustomConnectorModeStore(database.sqlite, customConnectorStore);
+  const customConnectorModeStore = new CustomConnectorModeStore(
+    database.sqlite,
+    customConnectorStore
+  );
   const customKey = process.env.KOSMORA_CUSTOM_CONNECTOR_MASTER_KEY;
   const customConnectorRuntime = (() => {
     if (
