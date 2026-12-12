@@ -1,0 +1,247 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { Type } from "typebox";
+import type { McpRouteDependencies } from "../mcp-routes.js";
+import type { CustomConnectorStore } from "./custom-connector-store.js";
+import { planCustomConnectorRequest } from "./custom-connector-request.js";
+
+const id = Type.String({ pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$" });
+const project = Type.String({ minLength: 1, maxLength: 128 });
+const revision = Type.Integer({ minimum: 1, maximum: 16 });
+const base = "/api/v1/projects/:projectId/integrations/custom";
+const sendError = (reply: FastifyReply, error: unknown) => {
+  const code = error instanceof Error ? error.message : "";
+  const safe = /^CUSTOM_[A-Z0-9_]+$/u.test(code) ? code : "CUSTOM_REQUEST_FAILED";
+  const status =
+    safe === "CUSTOM_CONNECTOR_NOT_FOUND" || safe === "CUSTOM_PROJECT_NOT_FOUND"
+      ? 404
+      : safe === "CUSTOM_REVISION_CONFLICT" ||
+          safe === "CUSTOM_DRAFT_CHANGED" ||
+          safe === "CUSTOM_OWNER_FENCED" ||
+          safe === "CUSTOM_LIBRARY_LIMIT"
+        ? 409
+        : safe === "CUSTOM_REVISION_INTEGRITY_FAILED" || safe === "CUSTOM_REQUEST_FAILED"
+          ? 503
+          : 400;
+  return reply.code(status).send({ error: { code: safe } });
+};
+
+export function registerCustomConnectorLibraryRoutes(
+  app: FastifyInstance,
+  dependencies: Pick<McpRouteDependencies, "origin" | "identityFor" | "ownerActive" | "projects">,
+  store: CustomConnectorStore
+) {
+  const origin = new URL(dependencies.origin).origin;
+  const scope = (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    projectId: string,
+    mutate: boolean
+  ) => {
+    reply.header("Cache-Control", "private, no-store");
+    if (mutate && request.headers.origin !== origin) {
+      reply.code(403).send({ error: { code: "CUSTOM_ORIGIN_DENIED" } });
+      return null;
+    }
+    const identity = dependencies.identityFor(request);
+    if (
+      identity.actor_kind !== "owner" ||
+      identity.actor_id !== identity.owner_id ||
+      !dependencies.ownerActive(identity.owner_id) ||
+      !dependencies.projects?.getProject(projectId, identity.owner_id)
+    ) {
+      reply.code(404).send({ error: { code: "PROJECT_NOT_FOUND" } });
+      return null;
+    }
+    return { ownerId: identity.owner_id, projectId };
+  };
+  type ProjectParams = { projectId: string };
+  type ConnectorParams = ProjectParams & { connectorId: string };
+  const params = Type.Object({ projectId: project, connectorId: id });
+
+  app.get<{ Params: ProjectParams }>(
+    base,
+    { schema: { params: Type.Object({ projectId: project }) } },
+    (request, reply) => {
+      const owned = scope(request, reply, request.params.projectId, false);
+      if (!owned) return;
+      try {
+        return { items: store.list(owned) };
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
+
+  app.get<{ Params: ConnectorParams; Querystring: { revision?: number } }>(
+    base + "/:connectorId",
+    {
+      schema: {
+        params,
+        querystring: Type.Object(
+          { revision: Type.Optional(revision) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      const owned = scope(request, reply, request.params.projectId, false);
+      if (!owned) return;
+      try {
+        return store.read(owned, request.params.connectorId, request.query.revision);
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
+
+  app.get<{ Params: ConnectorParams }>(
+    base + "/:connectorId/history",
+    { schema: { params } },
+    (request, reply) => {
+      const owned = scope(request, reply, request.params.projectId, false);
+      if (!owned) return;
+      try {
+        return { items: store.history(owned, request.params.connectorId) };
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
+
+  app.get<{ Params: ConnectorParams; Querystring: { revision?: number } }>(
+    base + "/:connectorId/export",
+    {
+      schema: {
+        params,
+        querystring: Type.Object(
+          { revision: Type.Optional(revision) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      const owned = scope(request, reply, request.params.projectId, false);
+      if (!owned) return;
+      try {
+        const saved = store.read(owned, request.params.connectorId, request.query.revision);
+        return {
+          format: "kosmora.custom-connector-export.v1",
+          draft: saved.draft,
+          source_document_required_for_reimport: true,
+          executable: false
+        };
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
+
+  app.post<{
+    Params: ConnectorParams;
+    Body: { expected_revision: number; operation_id: string; arguments: unknown };
+  }>(
+    base + "/:connectorId/plan",
+    {
+      bodyLimit: 80_000,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            expected_revision: revision,
+            operation_id: Type.String({ pattern: "^op_[a-f0-9]{24}$" }),
+            arguments: Type.Unknown()
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      const owned = scope(request, reply, request.params.projectId, true);
+      if (!owned) return;
+      try {
+        const saved = store.read(owned, request.params.connectorId);
+        if (saved.revision !== request.body.expected_revision)
+          throw Error("CUSTOM_REVISION_CONFLICT");
+        if (saved.state !== "draft") throw Error("CUSTOM_CONNECTOR_REVOKED");
+        return {
+          revision: saved.revision,
+          draft_sha256: saved.draft.draft_sha256,
+          request: planCustomConnectorRequest(
+            saved.draft,
+            request.body.operation_id,
+            request.body.arguments
+          ),
+          network_dispatched: false,
+          execution_enabled: false
+        };
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
+
+  app.put<{
+    Params: ConnectorParams;
+    Body: {
+      expected_revision: number;
+      reviewed_draft_sha256: string;
+      base_url: string;
+      document: string;
+    };
+  }>(
+    base + "/:connectorId",
+    {
+      bodyLimit: 1_600_000,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            expected_revision: Type.Integer({ minimum: 0, maximum: 16 }),
+            reviewed_draft_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+            base_url: Type.String({ minLength: 1, maxLength: 512 }),
+            document: Type.String({ minLength: 1, maxLength: 256_000 })
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      const owned = scope(request, reply, request.params.projectId, true);
+      if (!owned) return;
+      try {
+        return store.save(
+          owned,
+          {
+            connectorId: request.params.connectorId,
+            baseUrl: request.body.base_url,
+            document: request.body.document
+          },
+          request.body.expected_revision,
+          request.body.reviewed_draft_sha256
+        );
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
+
+  app.post<{ Params: ConnectorParams; Body: { expected_revision: number } }>(
+    base + "/:connectorId/revoke",
+    {
+      bodyLimit: 1024,
+      schema: {
+        params,
+        body: Type.Object({ expected_revision: revision }, { additionalProperties: false })
+      }
+    },
+    (request, reply) => {
+      const owned = scope(request, reply, request.params.projectId, true);
+      if (!owned) return;
+      try {
+        return store.revoke(owned, request.params.connectorId, request.body.expected_revision);
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
+}

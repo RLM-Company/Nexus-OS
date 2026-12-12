@@ -17,6 +17,8 @@ import { ComputerControlService } from "./computer-control/service.js";
 import { registerComputerControlRoutes } from "./computer-control/routes.js";
 import { registerApexRoutes } from "./apex-routes.js";
 import { registerConnectorRoutes } from "./connector-routes.js";
+import type { CustomConnectorStore } from "./integrations/custom-connector-store.js";
+import { registerCustomConnectorLibraryRoutes } from "./integrations/custom-connector-library-routes.js";
 import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
 import { registerProjectKnowledgeRoutes } from "./project-knowledge-routes.js";
@@ -298,6 +300,7 @@ import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 
 export interface AppDependencies {
   serviceAccounts?: ServiceAccounts;
+  customConnectorStore?: CustomConnectorStore;
   serviceConnections?: readonly ServiceConnection[];
   mcpDiscovery?: McpDiscovery | undefined;
   indexedRecall?: IndexedMemoryRecall | undefined;
@@ -991,6 +994,18 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.httpConnectorWriteTransport
   );
   dependencies.serviceToolsCreated?.(serviceTools);
+  if (dependencies.customConnectorStore)
+    registerCustomConnectorLibraryRoutes(
+      app,
+      {
+        ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+        ownerActive: (ownerId) =>
+          (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+        origin: dependencies.config.webOrigin,
+        identityFor
+      },
+      dependencies.customConnectorStore
+    );
   if (dependencies.projectStore) registerApexRoutes(app, dependencies.projectStore, identityFor);
   if (dependencies.payStore)
     registerPayRoutes(app, {
