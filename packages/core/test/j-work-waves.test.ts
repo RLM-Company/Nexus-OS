@@ -52,8 +52,6 @@ describe("linear Work/STARS wave projection", () => {
 
   it("retains validation of missing dependencies and cycles", () => {
     expect(() => computeExecutionWaves([node("a", ["b"])])).toThrow("DAG_DEPENDENCY_MISSING");
-    expect(() => computeExecutionWaves([node("a", ["b"]), node("b", ["a"])])).toThrow(
-      "DAG_CYCLE"
-    );
+    expect(() => computeExecutionWaves([node("a", ["b"]), node("b", ["a"])])).toThrow("DAG_CYCLE");
   });
 });

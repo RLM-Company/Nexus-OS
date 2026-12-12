@@ -76,8 +76,9 @@ for (const size of [8, 64, 256, 1024]) {
   for (let round = -2; round < 12; round++) {
     for (const arm of round % 2 === 0 ? [0, 1] : [1, 0]) {
       const start = performance.now();
-      for (let repeat = 0; repeat < 20; repeat++)
+      for (let repeat = 0; repeat < 20; repeat++) {
         for (const request of cases) routers[arm].resolve(request);
+      }
       const perRequest = (performance.now() - start) / (20 * cases.length);
       if (round >= 0) samples[arm].push(perRequest);
     }
@@ -85,9 +86,7 @@ for (const size of [8, 64, 256, 1024]) {
   rows.push({
     registry_entries: size,
     compared_cases: cases.length,
-    identical_result_sha256: createHash("sha256")
-      .update(JSON.stringify(results[0]))
-      .digest("hex"),
+    identical_result_sha256: createHash("sha256").update(JSON.stringify(results[0])).digest("hex"),
     baseline: { p50_ms: percentile(samples[0], 0.5), p95_ms: percentile(samples[0], 0.95) },
     candidate: { p50_ms: percentile(samples[1], 0.5), p95_ms: percentile(samples[1], 0.95) }
   });

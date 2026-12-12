@@ -37,6 +37,11 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Formatting diagnostics
+        run: |
+          pnpm exec prettier --write packages/core/src/work-runtime/dag.ts packages/core/test/context-memory-packing.test.ts packages/core/test/j-work-waves.test.ts scripts/bench-routing.mjs scripts/bench-work-queue.mjs
+          git diff
+          git diff --exit-code
       - name: Verify routing regressions
         run: |
           pnpm --filter @cosmora/model-gateway exec vitest run test/router.test.ts

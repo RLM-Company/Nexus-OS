@@ -226,8 +226,6 @@ describe("request-local memory allocation reuse", () => {
       encode.mockRestore();
     }
     expect(fitContextMemoryForBudgets(bundle([item("optional")]), [0, 10000])).toBeUndefined();
-    expect(() => fitContextMemoryForBudgets(input, [0, 100])).toThrow(
-      MemoryContextIncompleteError
-    );
+    expect(() => fitContextMemoryForBudgets(input, [0, 100])).toThrow(MemoryContextIncompleteError);
   });
 });

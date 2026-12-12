@@ -8,7 +8,9 @@ import { DatabaseSync } from "node:sqlite";
 const output = process.argv[2];
 assert.ok(output, "Report path required");
 const source = readFileSync("packages/db/src/manager-work-store.ts", "utf8");
-const query = source.match(/\x60(SELECT w\.state_json FROM manager_work w\n[\s\S]*?ORDER BY w\.rowid LIMIT 50)\x60/)?.[1];
+const query = source.match(
+  /\x60(SELECT w\.state_json FROM manager_work w\n[\s\S]*?ORDER BY w\.rowid LIMIT 50)\x60/
+)?.[1];
 assert.ok(query, "Pending query not found");
 const migration = readFileSync("packages/db/migrations/0122_work_queue_indexes.sql", "utf8");
 function fixture(indexed, count) {
@@ -59,7 +61,10 @@ for (const count of [1000, 10000, 50000]) {
       baseline: { p50_ms: p(samples[0], 0.5), p95_ms: p(samples[0], 0.95) },
       indexed: { p50_ms: p(samples[1], 0.5), p95_ms: p(samples[1], 0.95) },
       plans: dbs.map((db) =>
-        db.prepare("EXPLAIN QUERY PLAN " + query).all(2).map((row) => row.detail)
+        db
+          .prepare("EXPLAIN QUERY PLAN " + query)
+          .all(2)
+          .map((row) => row.detail)
       )
     });
   } finally {
