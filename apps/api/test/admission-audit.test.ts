@@ -62,9 +62,7 @@ it("audits shared admission receipts without charging, disclosing other owners o
       entitlement_receipts: 1,
       paired_receipts: 1
     });
-    db.sqlite
-      .prepare("UPDATE kosmora_spend_admissions SET units=11 WHERE run_id='r1'")
-      .run();
+    db.sqlite.prepare("UPDATE kosmora_spend_admissions SET units=11 WHERE run_id='r1'").run();
     expect(auditAdmissionReceipts(db.sqlite, "a").inconsistent_pairs).toBe(1);
     expect(auditAdmissionReceipts(db.sqlite, "b").inconsistent_pairs).toBe(0);
     expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_usage_holds").get()?.n).toBe(4);

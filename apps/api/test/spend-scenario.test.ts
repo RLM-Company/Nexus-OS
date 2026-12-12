@@ -57,9 +57,10 @@ describe("offline cost scenarios", () => {
       known_subtotal_micros: 3,
       total_micros: null
     });
-    expect(
-      estimateSpendScenario(policy, [row], Date.parse(rate.valid_until))
-    ).toMatchObject({ unknown_calls: 3, total_micros: null });
+    expect(estimateSpendScenario(policy, [row], Date.parse(rate.valid_until))).toMatchObject({
+      unknown_calls: 3,
+      total_micros: null
+    });
     expect(estimateSpendScenario(policy, [row], Date.parse(rate.verified_at) - 1)).toMatchObject({
       unknown_calls: 3,
       total_micros: null
@@ -72,7 +73,11 @@ describe("offline cost scenarios", () => {
       );
     expect(() => estimateSpendScenario(policy, [row], NaN)).toThrow("INVALID_SPEND_SCENARIO");
     expect(() =>
-      estimateSpendScenario(policy, Array.from({ length: 129 }, () => row), at)
+      estimateSpendScenario(
+        policy,
+        Array.from({ length: 129 }, () => row),
+        at
+      )
     ).toThrow("INVALID_SPEND_SCENARIO");
   });
 });

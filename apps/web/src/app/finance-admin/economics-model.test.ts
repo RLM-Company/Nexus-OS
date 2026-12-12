@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { simulateEconomics, simulateServiceCostStress, type EconomicsInput } from "./economics-model";
+import {
+  simulateEconomics,
+  simulateServiceCostStress,
+  type EconomicsInput
+} from "./economics-model";
 
 // Synthetic inputs only, not proposed commercial prices.
 const scenario: EconomicsInput = {

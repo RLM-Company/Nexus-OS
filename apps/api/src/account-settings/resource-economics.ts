@@ -105,9 +105,9 @@ export function graphModelEconomics(sqlite: DatabaseSync, owner: string, graphId
       actual_output_tokens: output,
       unknown_committed_usage: unknownUsage,
       attempts_without_confirmed_calculated_cost: unknownCost,
-      known_calculated_costs: [...totals].sort(([a], [b]) => a.localeCompare(b)).map(
-        ([currency, amount]) => ({ currency, amount })
-      )
+      known_calculated_costs: [...totals]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([currency, amount]) => ({ currency, amount }))
     };
   });
 }
@@ -172,9 +172,9 @@ export function studioMediaEconomics(sqlite: DatabaseSync, owner: string) {
       covers_non_media_studio_tasks: false as const,
       kinds: [...groups.values()].map(({ quotes, ...group }) => ({
         ...group,
-        admitted_quotes: [...quotes].sort(([a], [b]) => a.localeCompare(b)).map(
-          ([currency, ceiling_micros]) => ({ currency, ceiling_micros })
-        )
+        admitted_quotes: [...quotes]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([currency, ceiling_micros]) => ({ currency, ceiling_micros }))
       }))
     };
   });
@@ -187,7 +187,10 @@ export type CloudResourceRow = {
   units: number;
   rate_micros_per_unit: number | null;
 };
-export function estimateCloudResources(currencyCode: Currency, workload: readonly CloudResourceRow[]) {
+export function estimateCloudResources(
+  currencyCode: Currency,
+  workload: readonly CloudResourceRow[]
+) {
   if (!currency(currencyCode) || workload.length > 32) throw Error("INVALID_CLOUD_SCENARIO");
   let known = 0n;
   let unknown = 0;

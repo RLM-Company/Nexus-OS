@@ -1,6 +1,10 @@
 "use client";
 import { useState } from "react";
-import { simulateEconomics, simulateServiceCostStress, type EconomicsInput } from "./economics-model";
+import {
+  simulateEconomics,
+  simulateServiceCostStress,
+  type EconomicsInput
+} from "./economics-model";
 
 const fields = [
   ["paid_users", "Платные пользователи", 1_000_000],

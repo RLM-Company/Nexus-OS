@@ -101,7 +101,11 @@ it("reports media operation quotes separately from actual costs and respects own
     const account = new AccountStore(db.sqlite, null, policy);
     account.migrate();
     const media = new AccountMediaBudget(account, "fixture");
-    for (const [ownerId, operationId] of [["a", "one"], ["a", "two"], ["b", "three"]] as const)
+    for (const [ownerId, operationId] of [
+      ["a", "one"],
+      ["a", "two"],
+      ["b", "three"]
+    ] as const)
       await media.reserve({ ownerId, operationId, kind: "image", model: "image" });
     await media.uncertain({
       ownerId: "a",
@@ -145,8 +149,6 @@ it("keeps hypothetical cloud costs unknown without supplied rates", () => {
     ]).total_micros
   ).toBe(40);
   expect(() =>
-    estimateCloudResources("RUB", [
-      { meter: "vcpu_seconds", units: -1, rate_micros_per_unit: 1 }
-    ])
+    estimateCloudResources("RUB", [{ meter: "vcpu_seconds", units: -1, rate_micros_per_unit: 1 }])
   ).toThrow("INVALID_CLOUD_SCENARIO");
 });

@@ -95,8 +95,9 @@ export default function FinanceAdmin() {
             <section>
               <h2>Диагностика финансового учёта</h2>
               <p>
-                Записей о предварительной стоимости: {data.summary.receipt_diagnostics.spend_receipts}.
-                Записей тарифных допусков: {data.summary.receipt_diagnostics.entitlement_receipts}.
+                Записей о предварительной стоимости:{" "}
+                {data.summary.receipt_diagnostics.spend_receipts}. Записей тарифных допусков:{" "}
+                {data.summary.receipt_diagnostics.entitlement_receipts}.
               </p>
               <p>
                 Несогласованные пары: {data.summary.receipt_diagnostics.inconsistent_pairs}.
