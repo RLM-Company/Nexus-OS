@@ -130,6 +130,32 @@ it("protects routes, retains history and includes drafts in owner export and era
     expect((await app.inject(url)).json()).toMatchObject({
       draft: { execution_enabled: false, credentials_imported: false }
     });
+    const exported = await app.inject(url + "/export");
+    expect(exported.statusCode).toBe(200);
+    expect(exported.json()).toMatchObject({
+      format: "kosmora.custom-connector-export.v1",
+      draft: { draft_sha256: payload.reviewed_draft_sha256 },
+      executable: false,
+      source_document_required_for_reimport: true
+    });
+    const plan = {
+      expected_revision: 1,
+      operation_id: compileCustomConnectorDraft(source).operations[0]!.id,
+      arguments: {}
+    };
+    const planRequest = () =>
+      app.inject({ method: "POST", url: url + "/plan", headers: { origin }, payload: plan });
+    expect((await planRequest()).json()).toMatchObject({
+      request: { method: "GET", url: "https://api.example.com/contacts" },
+      network_dispatched: false,
+      execution_enabled: false
+    });
+    expect((await app.inject({
+      method: "POST", url: url + "/revoke", headers: { origin }, payload: { expected_revision: 1 }
+    })).statusCode).toBe(200);
+    expect((await planRequest()).json()).toMatchObject({
+      error: { code: "CUSTOM_CONNECTOR_REVOKED" }
+    });
     const privacy = new PolicyProjectsPrivacyAdapter(db.sqlite);
     expect((await privacy.export(owner)).records.kosmora_custom_connector_revisions).toHaveLength(
       1
