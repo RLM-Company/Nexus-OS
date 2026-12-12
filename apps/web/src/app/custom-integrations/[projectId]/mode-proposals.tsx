@@ -17,7 +17,7 @@ async function request<T>(path: string, signal: AbortSignal, method="GET", body?
   const response = await fetch(path, {
     method, signal, cache:"no-store",
     ...(method === "GET" ? {} : {headers: {
-      "Content-Type":"application/json","x-kosmora-integration-consent":"explicit"
+      ...(body === undefined ? {} : { "Content-Type":"application/json" }),"x-kosmora-integration-consent":"explicit"
     }}),
     ...(body === undefined ? {} : {body:JSON.stringify(body)})
   });
