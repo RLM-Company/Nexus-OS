@@ -41,14 +41,13 @@ export function verifyOfflineStaging(config, image, project) {
   assert.deepEqual(Object.keys(api.networks), ["offline"]);
   assert.equal(web.network_mode, "service:api");
   assert.ok(!web.networks && !web.volumes);
-  assert.deepEqual(api.volumes, [
-    {
-      type: "volume",
-      source: "staging_data",
-      target: "/var/lib/cosmora",
-      volume: {}
-    }
-  ]);
+  assert.equal(api.volumes.length, 1);
+  const mount = api.volumes[0];
+  assert.equal(mount.type, "volume");
+  assert.equal(mount.source, "staging_data");
+  assert.equal(mount.target, "/var/lib/cosmora");
+  assert.ok(!mount.bind && !mount.tmpfs && !mount.volume?.subpath);
+  assert.ok(!mount.read_only);
   assert.deepEqual(api.environment, {
     NODE_ENV: "test",
     API_HOST: "0.0.0.0",

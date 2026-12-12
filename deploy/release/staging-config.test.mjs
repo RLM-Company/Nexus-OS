@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { verifyOfflineStaging } from "../verify-offline-staging.mjs";
+import { verifyOfflineStaging } from "./verify-offline-staging.mjs";
 
 const project = "kosmora-staging-fixture01";
 const image = "sha256:" + "a".repeat(64);
-const file = fileURLToPath(new URL("../compose.offline-staging.yaml", import.meta.url));
+const file = fileURLToPath(new URL("./compose.offline-staging.yaml", import.meta.url));
 
 test("resolved Compose isolates volumes, networks, mock runtime and all credentials", () => {
   // Runs only in the dedicated Linux CI step. No image pull, daemon mutation or start.

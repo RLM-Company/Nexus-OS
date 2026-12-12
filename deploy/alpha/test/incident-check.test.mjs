@@ -48,3 +48,26 @@ test("rejects unknown backup and invalid trust anchor", async () => {
     /INCIDENT_CONFIG_INVALID/u
   );
 });
+
+test("optional loopback web probe rejects redirects and non-HTML without reading content", async () => {
+  const request = async (url, options) => {
+    if (url.endsWith("/api/v1/health")) return base.request(url, options);
+    assert.equal(url, "http://127.0.0.1:3000/");
+    assert.equal(options.redirect, "error");
+    return new Response("private fixture", { headers: { "content-type": "text/html" } });
+  };
+  const healthy = await inspectIncidents({ ...base, webPort: 3000, request });
+  assert.equal(healthy.web_checked, true);
+  assert.equal(healthy.healthy, true);
+  const failed = await inspectIncidents({
+    ...base,
+    webPort: 3000,
+    request: (url, options) =>
+      url.endsWith("/api/v1/health")
+        ? base.request(url, options)
+        : Promise.resolve(new Response("private fixture", { status: 302 }))
+  });
+  assert.deepEqual(failed.alerts, ["WEB_UNHEALTHY"]);
+  assert.ok(!JSON.stringify(failed).includes("private fixture"));
+  await assert.rejects(inspectIncidents({ ...base, webPort: 3100 }), /INCIDENT_CONFIG_INVALID/);
+});
