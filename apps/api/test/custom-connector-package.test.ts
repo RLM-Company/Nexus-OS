@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
-import { exportCustomConnectorPackage, previewCustomConnectorPackage } from "../src/integrations/custom-connector-package.js";
+import {
+  exportCustomConnectorPackage,
+  previewCustomConnectorPackage
+} from "../src/integrations/custom-connector-package.js";
 
 const source = {
   connectorId: "crm",
@@ -14,11 +17,21 @@ const source = {
       "/contacts/{id}": {
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         get: { security: [] },
-        patch: { requestBody: {
-          required: true, content: { "application/json": { schema: {
-            type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string" } }
-          } } }
-        } }
+        patch: {
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["name"],
+                  properties: { name: { type: "string" } }
+                }
+              }
+            }
+          }
+        }
       }
     }
   })
@@ -35,14 +48,20 @@ it("exports losslessly normalized operations and requires new review on import",
   expect(imported.publisher_verified).toBe(false);
   expect(imported.review_required).toBe(true);
   expect(exportCustomConnectorPackage(imported.draft)).toEqual(pkg);
-  expect(() => previewCustomConnectorPackage(JSON.stringify({ ...pkg, base_url: "https://other.example.com" })))
-    .toThrow("CUSTOM_PACKAGE_DIGEST_MISMATCH");
-  for (const extra of [{ executable:true }, { credentials:"fixture" }, { owner_id:"owner-b" }])
-    expect(() => previewCustomConnectorPackage(JSON.stringify({ ...pkg, ...extra }))).toThrow("CUSTOM_PACKAGE_INVALID");
+  expect(() =>
+    previewCustomConnectorPackage(JSON.stringify({ ...pkg, base_url: "https://other.example.com" }))
+  ).toThrow("CUSTOM_PACKAGE_DIGEST_MISMATCH");
+  for (const extra of [{ executable: true }, { credentials: "fixture" }, { owner_id: "owner-b" }])
+    expect(() => previewCustomConnectorPackage(JSON.stringify({ ...pkg, ...extra }))).toThrow(
+      "CUSTOM_PACKAGE_INVALID"
+    );
 });
 
 it("refuses exports with unsupported authentication or skipped operations", () => {
-  const spec = JSON.parse(source.document) as { security: unknown[]; paths: Record<string, unknown> };
+  const spec = JSON.parse(source.document) as {
+    security: unknown[];
+    paths: Record<string, unknown>;
+  };
   spec.security.push({});
   const ambiguous = compileCustomConnectorDraft({ ...source, document: JSON.stringify(spec) });
   expect(() => exportCustomConnectorPackage(ambiguous)).toThrow("CUSTOM_PACKAGE_SOURCE_REQUIRED");
