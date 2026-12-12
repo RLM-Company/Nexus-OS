@@ -13,18 +13,23 @@ test("edits a multi-department organization and preserves a stale draft", async 
   await page.getByLabel("Название новой организации").fill(title);
   await page.getByRole("button", { name: "Создать организацию", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Организация создана.");
-  await expect(page.getByRole("region", { name: "Карта STARS" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Карта агентов" })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Добавить подразделение", exact: true })
   ).toBeHidden();
   await page.getByRole("button", { name: "Управление Stars", exact: true }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "Агенты", exact: true }).click();
+  await page.getByText("Расширенная структура и назначения", { exact: true }).click();
   await page.getByRole("button", { name: "Добавить подразделение", exact: true }).click();
   await page.getByLabel("Название подразделения").fill("Офис");
   await page.getByRole("button", { name: "+ Подразделение", exact: true }).click();
   await page.getByLabel("Название подразделения").fill("Бизнес А");
   await page.getByRole("button", { name: "Добавить подразделение", exact: true }).click();
   await page.getByLabel("Название подразделения").fill("Бизнес Б");
-  await page.getByRole("button", { name: "Добавить агента", exact: true }).click();
+  await page
+    .locator("details.advanced")
+    .getByRole("button", { name: "Добавить агента", exact: true })
+    .click();
   await page.getByLabel("Имя участника").fill("Финансист");
   await page.getByLabel("Функция", { exact: true }).fill("Бюджет");
   await page.getByLabel("Инструкции агента").fill("Проверять суммы");
@@ -54,16 +59,17 @@ test("edits a multi-department organization and preserves a stale draft", async 
     saved.configuration.assignments[1]!.department_id
   );
   await page.reload();
-  await expect(page.getByRole("region", { name: "Карта STARS" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Карта агентов" })).toBeVisible();
   await page.getByRole("button", { name: "Управление Stars", exact: true }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "Агенты", exact: true }).click();
+  await page.getByText("Расширенная структура и назначения", { exact: true }).click();
   await expect(page.getByRole("button", { name: /^Финансист · Финансы А/ })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Агент Финансист · Финансы А", exact: true })
-  ).toBeVisible();
+  await expect(page.locator("[data-planet]")).toHaveCount(1);
   await expect(page.getByRole("button", { name: /^Финансист · Финансы Б/ })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Агент Финансист · Финансы Б", exact: true })
-  ).toBeVisible();
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Настройки", exact: true })
+    .click();
   await page.getByLabel("Название организации").fill("Локальная правка");
   expect(
     (
@@ -76,7 +82,7 @@ test("edits a multi-department organization and preserves a stale draft", async 
     ).ok()
   ).toBe(true);
   await page.getByRole("button", { name: "Сохранить структуру", exact: true }).click();
-  const canvas = page.getByRole("main", { name: "Organization Canvas" });
+  const canvas = page.getByRole("region", { name: "Stars — управление командой", exact: true });
   await expect(canvas.getByRole("alert")).toContainText("Версия изменилась");
   await expect(page.getByLabel("Название организации")).toHaveValue("Локальная правка");
   await expect(
@@ -89,7 +95,7 @@ test("edits a multi-department organization and preserves a stale draft", async 
     404
   );
   await page.goto("/?surface=multi-agent&team=" + encodeURIComponent(id));
-  const map = page.getByRole("img", { name: "Звёздная карта должностей" });
+  const map = page.getByRole("img", { name: "Связи между агентами" });
   await expect(map).toBeVisible();
   // The embedded workspace's generic icon rule must not shrink the star canvas.
   const widthRatio = () =>
