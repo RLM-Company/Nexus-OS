@@ -42,12 +42,16 @@ export function customConnectorGrantPrivacy(
               "SELECT project_id,connector_id,endpoint,generation,revision,catalog_json,approved_json,expires_at,max_calls,calls_admitted,bearer_ciphertext IS NOT NULL AS credential_configured FROM kosmora_custom_mcp_connections WHERE owner_id=? ORDER BY project_id,connector_id"
             )
             .all(owner),
-          mode_grants: db.prepare(
-            "SELECT project_id,connector_id,mode,revision,generation,operation_ids_json,expires_at FROM kosmora_custom_connector_mode_grants WHERE owner_id=? ORDER BY project_id,connector_id,mode"
-          ).all(owner),
-          mode_proposals: db.prepare(
-            "SELECT g.project_id,g.connector_id,g.mode,p.generation,p.proposal_id,p.operation_id,p.arguments_json,p.plan_sha256,p.created_at FROM kosmora_custom_connector_mode_proposals p JOIN kosmora_custom_connector_mode_grants g USING(generation) WHERE g.owner_id=? ORDER BY p.created_at"
-          ).all(owner)
+          mode_grants: db
+            .prepare(
+              "SELECT project_id,connector_id,mode,revision,generation,operation_ids_json,expires_at FROM kosmora_custom_connector_mode_grants WHERE owner_id=? ORDER BY project_id,connector_id,mode"
+            )
+            .all(owner),
+          mode_proposals: db
+            .prepare(
+              "SELECT g.project_id,g.connector_id,g.mode,p.generation,p.proposal_id,p.operation_id,p.arguments_json,p.plan_sha256,p.created_at FROM kosmora_custom_connector_mode_proposals p JOIN kosmora_custom_connector_mode_grants g USING(generation) WHERE g.owner_id=? ORDER BY p.created_at"
+            )
+            .all(owner)
         },
         originals: [],
         complete: true
@@ -55,7 +59,9 @@ export function customConnectorGrantPrivacy(
     },
     delete(owner, epoch) {
       fence(owner, epoch, true);
-      const modeGrants = db.prepare("DELETE FROM kosmora_custom_connector_mode_grants WHERE owner_id=?").run(owner).changes;
+      const modeGrants = db
+        .prepare("DELETE FROM kosmora_custom_connector_mode_grants WHERE owner_id=?")
+        .run(owner).changes;
       return Promise.resolve({
         deleted_records:
           Number(modeGrants) +
