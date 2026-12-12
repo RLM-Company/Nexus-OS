@@ -193,7 +193,8 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
     /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(id) &&
     baseUrl.startsWith("https://") &&
     source.trim().length > 0 &&
-    (mode === "import" || (available && consent && (auth !== "api_key" || header.trim().length > 0)));
+    (mode === "import" ||
+      (available && consent && (auth !== "api_key" || header.trim().length > 0)));
 
   return (
     <main className={styles.workspace}>
