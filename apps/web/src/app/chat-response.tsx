@@ -5,6 +5,7 @@ import {
   memo,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -50,8 +51,10 @@ function CopyButton({
 }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const reset = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const attempt = useRef(0);
   useEffect(
     () => () => {
+      attempt.current++;
       if (reset.current) clearTimeout(reset.current);
     },
     []
@@ -65,6 +68,7 @@ function CopyButton({
         state === "copied" ? "Скопировано" : state === "failed" ? "Копирование недоступно" : label
       }
       onClick={() => {
+        const current = ++attempt.current;
         if (reset.current) clearTimeout(reset.current);
         if (!navigator.clipboard) {
           setState("failed");
@@ -72,10 +76,13 @@ function CopyButton({
         }
         void navigator.clipboard.writeText(content).then(
           () => {
+            if (current !== attempt.current) return;
             setState("copied");
             reset.current = setTimeout(() => setState("idle"), 2000);
           },
-          () => setState("failed")
+          () => {
+            if (current === attempt.current) setState("failed");
+          }
         );
       }}
     >
@@ -256,6 +263,20 @@ export function ChatResponse({
 }) {
   const status = responseStatus ?? (complete ? "completed" : streaming ? "streaming" : "pending");
   const liveLabel = assistant ? liveResponseLabel(status, Boolean(content)) : null;
+  const ready = complete && !streaming;
+  // Stable context values keep completed Markdown widgets from re-rendering
+  // solely because a parent chat snapshot was refreshed.
+  const scheduleContext = useMemo(
+    () => ({ ready, chatId: scheduleChatId }),
+    [ready, scheduleChatId]
+  );
+  const visualContext = useMemo(
+    () => ({
+      messageId: ready ? messageId : undefined,
+      onFollowUp: ready ? onFollowUp : undefined
+    }),
+    [ready, messageId, onFollowUp]
+  );
   if (!content) {
     if (assistant && (status === "failed" || status === "cancelled"))
       return <small className={styles.liveResponseLabel}>{liveLabel}</small>;
@@ -278,16 +299,9 @@ export function ChatResponse({
   return (
     <div className="chat-response" data-streaming={streaming || undefined}>
       {liveLabel && <small className={styles.liveResponseLabel}>{liveLabel}</small>}
-      <ScheduleChatContext.Provider
-        value={{ ready: complete && !streaming, chatId: scheduleChatId }}
-      >
-        <AdaptiveProposalContext.Provider value={complete && !streaming}>
-          <VisualChatContext.Provider
-            value={{
-              messageId: complete && !streaming ? messageId : undefined,
-              onFollowUp: complete && !streaming ? onFollowUp : undefined
-            }}
-          >
+      <ScheduleChatContext.Provider value={scheduleContext}>
+        <AdaptiveProposalContext.Provider value={ready}>
+          <VisualChatContext.Provider value={visualContext}>
             <ResponseMarkdown content={content} />
           </VisualChatContext.Provider>
         </AdaptiveProposalContext.Provider>

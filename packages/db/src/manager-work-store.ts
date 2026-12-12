@@ -500,10 +500,12 @@ export class ManagerWorkStore {
     return (
       this.sqlite
         .prepare(
-          "SELECT id FROM manager_work WHERE project_id = ? AND owner_id = ? ORDER BY CASE WHEN json_extract(state_json, '$.status') NOT IN ('completed', 'failed', 'cancelled') THEN 0 ELSE 1 END, rowid DESC LIMIT 80"
+          `SELECT w.state_json FROM manager_work w JOIN projects p ON p.id = w.project_id
+           WHERE w.project_id = ? AND w.owner_id = ? AND p.owner_id = ?
+           ORDER BY CASE WHEN json_extract(w.state_json, '$.status') NOT IN ('completed', 'failed', 'cancelled') THEN 0 ELSE 1 END, w.rowid DESC LIMIT 80`
         )
-        .all(projectId, ownerId) as { id: string }[]
-    ).flatMap((row) => this.get(row.id, ownerId) ?? []);
+        .all(projectId, ownerId, ownerId) as { state_json: string }[]
+    ).map((row) => JSON.parse(row.state_json) as ManagerWork);
   }
 
   liveWorkCount(): number {

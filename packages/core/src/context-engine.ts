@@ -2,7 +2,7 @@ import type { ContextMemoryBundle, ModelMessage } from "@cosmora/contracts";
 import {
   assertContextMemoryComplete,
   CONTEXT_MEMORY_RULES,
-  fitContextMemory,
+  fitContextMemoryForBudgets,
   MemoryContextIncompleteError
 } from "./context-memory.js";
 import {
@@ -76,26 +76,21 @@ export function packConversationContext(options: {
     tailSizes.push(size);
     start = cursor;
   }
-  for (let i = tailSizes.length - 1; i >= 0; i--) {
-    let fitted: ContextMemoryBundle | undefined;
-    try {
-      fitted = fitContextMemory(memory, capacity - tailSizes[i]! - framingBytes, query);
-    } catch (error) {
-      if (!(error instanceof MemoryContextIncompleteError) || i === 0) throw error;
-      continue;
-    }
-    if (!fitted) return result(baseline, undefined);
-    const enriched = [...conversation];
-    enriched[index] = {
-      ...conversation[index]!,
-      content:
-        CONTEXT_MEMORY_RULES +
-        "\n" +
-        JSON.stringify(fitted) +
-        "\n\nТекущее сообщение:\n" +
-        conversation[index]!.content
-    };
-    return result(conversationWindow(prefix, enriched, inputBudget), fitted);
-  }
-  throw new MemoryContextIncompleteError();
+  const fitted = fitContextMemoryForBudgets(
+    memory,
+    tailSizes.reverse().map((size) => capacity - size - framingBytes),
+    query
+  );
+  if (!fitted) return result(baseline, undefined);
+  const enriched = [...conversation];
+  enriched[index] = {
+    ...conversation[index]!,
+    content:
+      CONTEXT_MEMORY_RULES +
+      "\n" +
+      JSON.stringify(fitted) +
+      "\n\nТекущее сообщение:\n" +
+      conversation[index]!.content
+  };
+  return result(conversationWindow(prefix, enriched, inputBudget), fitted);
 }

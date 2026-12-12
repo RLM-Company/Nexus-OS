@@ -30,15 +30,19 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
   const { sqlite, admins, identityFor } = options;
   const origin = new URL(options.origin).origin;
   const path = "/api/v1/finance-admin";
+  const activeAdmin = (owner: string) =>
+    admins.includes(owner) &&
+    !sqlite
+      .prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'")
+      .get(owner);
   const authorized = (identity: IdentityContext) =>
     admins.length === 2 &&
+    new Set(admins).size === 2 &&
     admins.includes(identity.owner_id) &&
     identity.actor_kind === "owner" &&
     identity.actor_id === identity.owner_id &&
     identity.assurance !== "local" &&
-    !sqlite
-      .prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'")
-      .get(identity.owner_id);
+    activeAdmin(identity.owner_id);
   const guarded = (
     request: FastifyRequest,
     reply: FastifyReply,
@@ -80,6 +84,33 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
             .all(),
           unsettled_holds: sqlite.prepare("SELECT COUNT(*) total FROM kosmora_usage_holds").get()
             ?.total,
+          receipt_diagnostics: {
+            spend_receipts: sqlite.prepare("SELECT COUNT(*) n FROM kosmora_spend_admissions").get()
+              ?.n,
+            entitlement_receipts: sqlite
+              .prepare("SELECT COUNT(*) n FROM kosmora_entitlement_admissions")
+              .get()?.n,
+            inconsistent_pairs: sqlite
+              .prepare(
+                `SELECT COUNT(*) n FROM kosmora_spend_admissions s
+                 JOIN kosmora_entitlement_admissions e ON e.id=s.id
+                 WHERE e.owner_id<>s.owner_id OR e.run_id<>s.run_id OR e.attempt<>s.attempt
+                   OR e.stage<>s.stage OR e.meter<>s.meter OR e.units<>s.units`
+              )
+              .get()?.n,
+            media_without_exact_quote: sqlite
+              .prepare(
+                `SELECT COUNT(*) n FROM kosmora_media_usage m
+                 WHERE NOT EXISTS (
+                   SELECT 1 FROM kosmora_spend_admissions s
+                   WHERE s.id=m.hold_id AND s.owner_id=m.owner_id
+                     AND s.run_id='media:'||m.operation_id AND s.attempt=1 AND s.stage='main'
+                     AND s.provider_id=m.provider_id AND s.model_id=m.model_id
+                     AND s.meter='media:'||m.kind AND s.units=1
+                 )`
+              )
+              .get()?.n
+          },
           invoices_reconciled: false,
           actual_profit: null,
           bank_balance: null,
@@ -97,7 +128,11 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
     guarded(request, reply, false, () => ({
       items: sqlite
         .prepare(
-          "SELECT p.*, (SELECT COUNT(*) FROM kosmora_finance_approvals a WHERE a.proposal_id=p.id AND a.actor_id<>p.created_by AND a.actor_id IN (?,?)) approvals FROM kosmora_finance_proposals p ORDER BY p.created_at DESC,p.id LIMIT 100"
+          `SELECT p.*, (SELECT COUNT(*) FROM kosmora_finance_approvals a
+            WHERE a.proposal_id=p.id AND a.actor_id<>p.created_by AND a.actor_id IN (?,?)
+            AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
+              WHERE l.owner_id=a.actor_id AND l.state<>'active')) approvals
+            FROM kosmora_finance_proposals p ORDER BY p.created_at DESC,p.id LIMIT 100`
         )
         .all(admins[0]!, admins[1]!)
         .map((row) => ({
@@ -105,7 +140,7 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
           state:
             String(row.expires_at) <= new Date().toISOString()
               ? "expired"
-              : !admins.includes(String(row.created_by))
+              : !activeAdmin(String(row.created_by))
                 ? "administrator_changed"
                 : Number(row.approvals) > 0
                   ? "approved_for_manual_review"
@@ -144,7 +179,7 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
           body.kind === "refund_review" &&
           !sqlite
             .prepare(
-              "SELECT 1 FROM pay_orders WHERE id=? AND status='succeeded' AND amount_minor=?"
+              "SELECT 1 FROM pay_orders WHERE id=? AND status='succeeded' AND currency='RUB' AND amount_minor=?"
             )
             .get(body.order_id!, body.amount_minor)
         )
@@ -185,7 +220,8 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
           if (
             !row ||
             row.created_by === actor ||
-            !admins.includes(String(row.created_by)) ||
+            !activeAdmin(String(row.created_by)) ||
+            !activeAdmin(actor) ||
             String(row.expires_at) <= new Date().toISOString()
           ) {
             sqlite.exec("ROLLBACK");

@@ -360,3 +360,52 @@ it("expires external routing evidence without requiring a process restart", () =
   now = Date.parse(expiration);
   expectRouteError(() => router.resolve(request()), "NO_ENABLED_MODEL");
 });
+
+describe("route selection preserves snapshot and request isolation", () => {
+  it("does not share mutable entries or prices between requests", () => {
+    const source = entry();
+    const registry = new ModelRegistry(
+      document([source, entry({ model_id: "off", status: "disabled" })])
+    );
+    source.aliases.length = 0;
+    const active = registry.activeEntries();
+    expect(active).toHaveLength(1);
+    active[0]!.aliases.length = 0;
+    active[0]!.pricing!.input_per_million_tokens = 999;
+    const router = new ModelRouter(registry);
+    const first = router.resolve(request());
+    first.pricing!.input_per_million_tokens = 777;
+    expect(router.resolve(request()).pricing!.input_per_million_tokens).toBe(1);
+    expect(registry.list()).toHaveLength(2);
+  });
+
+  it("evaluates configuration and budget again without retaining a winning route", () => {
+    const router = new ModelRouter(
+      new ModelRegistry(
+        document([
+          entry({ provider_id: "fast", latency_tier: 1 }),
+          entry({ provider_id: "slow", latency_tier: 5 })
+        ])
+      )
+    );
+    let enabled = "fast";
+    const configured = (candidate: ModelRegistryEntry) => candidate.provider_id === enabled;
+    expect(router.resolve(request(), configured).provider_id).toBe("fast");
+    enabled = "slow";
+    expect(router.resolve(request(), configured).provider_id).toBe("slow");
+    expectRouteError(
+      () => router.resolve(request({ max_cost: { currency: "USD", amount: 0 } }), configured),
+      "BUDGET_EXCEEDED"
+    );
+  });
+
+  it("keeps a stable lexical winner across many equal-score routes", () => {
+    const candidates = Array.from({ length: 64 }, (_, index) =>
+      entry({ model_id: "model-" + String(index).padStart(2, "0"), pricing: null })
+    ).reverse();
+    const router = new ModelRouter(new ModelRegistry(document(candidates)));
+    expect(router.resolve(request({ optimize_for: "cost", max_cost: null })).model_id).toBe(
+      "model-00"
+    );
+  });
+});

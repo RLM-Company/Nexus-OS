@@ -142,27 +142,40 @@ const sum = (row: unknown): number => {
   return value;
 };
 
-/** Called only inside the same BEGIN IMMEDIATE transaction as token admission.
- * The prospective ceiling intentionally never frees a quote automatically, even on cancellation.
- * This is a conservative admission counter, not a second actual-usage ledger. */
-export function admitSpend(sqlite: DatabaseSync, policy: SpendPolicy, input: Admission): void {
-  if (!Number.isSafeInteger(input.units) || input.units < 1) throw invalid();
-  const time = Date.now();
+/** Pure quote shared by admission and offline scenario calculations. Never
+ * creates a reservation, bills a customer or converts currencies. */
+export function quoteSpend(
+  policy: SpendPolicy,
+  input: Pick<Admission, "provider" | "model" | "meter" | "units">,
+  time: number
+): { ceiling_micros: number; rate: Rate } {
+  if (!Number.isSafeInteger(input.units) || input.units < 1 || !Number.isFinite(time))
+    throw invalid();
   const rate = policy.rates.find(
     (item) =>
       item.provider === input.provider && item.model === input.model && item.meter === input.meter
   );
   if (!rate || !activeRate(rate, time)) throw Error("SPEND_PRICE_UNKNOWN_OR_EXPIRED");
+  const numerator = BigInt(rate.rate_micros) * BigInt(input.units);
+  const divisor = input.meter === "model_tokens" ? 1_000_000n : 1n;
+  const quote = Number((numerator + divisor - 1n) / divisor);
+  if (!Number.isSafeInteger(quote)) throw invalid();
+  return { ceiling_micros: quote, rate };
+}
+
+function calculateSpend(
+  sqlite: DatabaseSync,
+  policy: SpendPolicy,
+  input: Pick<Admission, "owner" | "runId" | "provider" | "model" | "meter" | "units">,
+  time: number
+) {
+  const { ceiling_micros: quote, rate } = quoteSpend(policy, input, time);
   if (
     sqlite
       .prepare("SELECT 1 FROM kosmora_spend_admissions WHERE currency<>? LIMIT 1")
       .get(policy.currency)
   )
     throw Error("SPEND_CURRENCY_CHANGED");
-  const numerator = BigInt(rate.rate_micros) * BigInt(input.units);
-  const divisor = input.meter === "model_tokens" ? 1_000_000n : 1n;
-  const quote = Number((numerator + divisor - 1n) / divisor);
-  if (!Number.isSafeInteger(quote)) throw invalid();
   const global = sum(
     sqlite
       .prepare("SELECT COALESCE(SUM(ceiling_micros),0) total FROM kosmora_spend_admissions")
@@ -188,6 +201,33 @@ export function admitSpend(sqlite: DatabaseSync, policy: SpendPolicy, input: Adm
     quote > policy.run_limit_micros - run
   )
     throw Error("SPEND_LIMIT_EXCEEDED");
+  return { quote, rate };
+}
+
+/** Internal observation only. The real admission rechecks all ceilings. */
+export function previewSpend(
+  sqlite: DatabaseSync,
+  policy: SpendPolicy,
+  input: Pick<Admission, "owner" | "runId" | "provider" | "model" | "meter" | "units">,
+  time = Date.now()
+) {
+  sqlite.exec("SAVEPOINT spend_preview");
+  try {
+    const { quote } = calculateSpend(sqlite, policy, input, time);
+    sqlite.exec("RELEASE spend_preview");
+    return { currency: policy.currency, ceiling_micros: quote, reserved: false as const };
+  } catch (error) {
+    sqlite.exec("ROLLBACK TO spend_preview; RELEASE spend_preview");
+    throw error;
+  }
+}
+
+/** Called only inside the same BEGIN IMMEDIATE transaction as token admission.
+ * The prospective ceiling intentionally never frees a quote automatically, even on cancellation.
+ * This is a conservative admission counter, not a second actual-usage ledger. */
+export function admitSpend(sqlite: DatabaseSync, policy: SpendPolicy, input: Admission): void {
+  const time = Date.now();
+  const { quote, rate } = calculateSpend(sqlite, policy, input, time);
   sqlite
     .prepare(
       "INSERT INTO kosmora_spend_admissions(id,owner_id,run_id,attempt,stage,provider_id,model_id,meter,units,currency,ceiling_micros,rate_micros,rate_reference,price_verified_at,price_valid_until,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
@@ -214,6 +254,13 @@ export function admitSpend(sqlite: DatabaseSync, policy: SpendPolicy, input: Adm
 
 export function spendStatus(sqlite: DatabaseSync, owner: string, policy: SpendPolicy | null) {
   if (!policy) return { enabled: false, actual_invoice_reconciled: false };
+  // A currency change is already denied by admission. Do not report a
+  // misleading fresh allowance when historical receipts use another currency.
+  const currencyConflict = Boolean(
+    sqlite
+      .prepare("SELECT 1 FROM kosmora_spend_admissions WHERE currency<>? LIMIT 1")
+      .get(policy.currency)
+  );
   const counted = sum(
     sqlite
       .prepare(
@@ -227,7 +274,8 @@ export function spendStatus(sqlite: DatabaseSync, owner: string, policy: SpendPo
     owner_limit_micros: policy.owner_limit_micros,
     run_limit_micros: policy.run_limit_micros,
     owner_admitted_micros: counted,
-    owner_remaining_micros: Math.max(0, policy.owner_limit_micros - counted),
+    currency_conflict: currencyConflict,
+    owner_remaining_micros: currencyConflict ? 0 : Math.max(0, policy.owner_limit_micros - counted),
     configured_rates: policy.rates.length,
     current_rates: policy.rates.filter((rate) => activeRate(rate, Date.now())).length,
     basis: "prospective_admission_only",
