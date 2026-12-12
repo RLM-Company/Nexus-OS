@@ -14,8 +14,7 @@ const regular = (file, max = Number.MAX_SAFE_INTEGER) => {
     throw Error("TRANSFER_FILE_INVALID");
   return stat;
 };
-const fingerprint = (stat) =>
-  [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+const fingerprint = (stat) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
 const readSmall = (file) => {
   const before = regular(file, 1024 * 1024);
   const bytes = readFileSync(file);
