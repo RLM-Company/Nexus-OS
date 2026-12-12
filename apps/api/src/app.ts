@@ -1011,11 +1011,14 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.httpConnectorWriteTransport
   );
   const modeTools = (ownerId: string, projectId: string, mode: "chat" | "project_chat") =>
-    dependencies.customConnectorModeStore?.tools({ ownerId, projectId }, mode, () =>
-      Boolean(dependencies.projectStore?.getProject(projectId, ownerId)) &&
-      Boolean(dependencies.emergencyStopStore) &&
-      !dependencies.emergencyStopStore?.getBlockingStop(projectId, ownerId) &&
-      (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active"
+    dependencies.customConnectorModeStore?.tools(
+      { ownerId, projectId },
+      mode,
+      () =>
+        Boolean(dependencies.projectStore?.getProject(projectId, ownerId)) &&
+        Boolean(dependencies.emergencyStopStore) &&
+        !dependencies.emergencyStopStore?.getBlockingStop(projectId, ownerId) &&
+        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active"
     ) ?? [];
   const serviceTools: ServiceToolAccess = {
     forChat: (ownerId, projectId) => [
