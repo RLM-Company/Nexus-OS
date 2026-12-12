@@ -21,6 +21,9 @@ import type { CustomConnectorStore } from "./integrations/custom-connector-store
 import type { CustomConnectorGrantStore } from "./integrations/custom-connector-grant-store.js";
 import type { CustomConnectorExecution } from "./integrations/custom-connector-execution.js";
 import { registerCustomConnectorExecutionRoutes } from "./integrations/custom-connector-execution-routes.js";
+import type { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
+import type { CustomMcpExecution } from "./integrations/custom-connector-mcp-execution.js";
+import { registerCustomMcpRoutes } from "./integrations/custom-connector-mcp-routes.js";
 import { registerCustomConnectorLibraryRoutes } from "./integrations/custom-connector-library-routes.js";
 import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
@@ -304,6 +307,7 @@ import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 export interface AppDependencies {
   serviceAccounts?: ServiceAccounts;
   customConnectorStore?: CustomConnectorStore;
+  customMcpRuntime?: { store: CustomMcpStore; execution: CustomMcpExecution };
   customConnectorRuntime?: {
     grants: CustomConnectorGrantStore;
     execution: CustomConnectorExecution;
@@ -1026,6 +1030,20 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       },
       dependencies.customConnectorRuntime.grants,
       dependencies.customConnectorRuntime.execution
+    );
+  if (dependencies.customMcpRuntime)
+    registerCustomMcpRoutes(
+      app,
+      {
+        ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+        ...(dependencies.emergencyStopStore ? { stop: dependencies.emergencyStopStore } : {}),
+        ownerActive: (ownerId) =>
+          (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+        origin: dependencies.config.webOrigin,
+        identityFor
+      },
+      dependencies.customMcpRuntime.store,
+      dependencies.customMcpRuntime.execution
     );
   if (dependencies.projectStore) registerApexRoutes(app, dependencies.projectStore, identityFor);
   if (dependencies.payStore)
