@@ -7,6 +7,7 @@ import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
 import { configuredMcpDiscovery } from "./mcp-discovery.js";
 import { configuredServiceConnections } from "./service-integrations.js";
 import { configuredServiceAccounts } from "./integrations/oauth-runtime.js";
+import { CustomConnectorStore } from "./integrations/custom-connector-store.js";
 import { serviceAccountsPrivacy } from "./integrations/oauth-privacy.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
 import { ElevenLabsMediaAdapter, RuntimeClock } from "@cosmora/model-gateway";
@@ -449,6 +450,7 @@ try {
   });
   const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
+    customConnectorStore: new CustomConnectorStore(database.sqlite),
     mcpDiscovery: configuredMcpDiscovery(process.env),
     serviceConnections: configuredServiceConnections(process.env),
     ...(serviceAccounts ? { serviceAccounts } : {}),
