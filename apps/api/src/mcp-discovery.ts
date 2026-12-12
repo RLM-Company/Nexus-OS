@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { requestPublicMcp } from "./mcp-transport.js";
+import { bindMcpToolList, boundMcpCatalogDigest, type BoundMcpCatalog } from "./mcp-bound-catalog.js";
 
 const VERSION = "2025-11-25";
 const SUPPORTED = new Set([VERSION, "2025-06-18"]);
@@ -25,6 +26,8 @@ export interface McpDiscovery {
   ): Promise<Record<string, unknown>>;
   readDocument?(this: void, documentId?: string, assertActive?: () => void): Promise<string>;
   discover(assertActive?: () => void): Promise<{ tools: string[]; hasMore: boolean }>;
+  discoverBound?(assertActive?: () => void): Promise<BoundMcpCatalog>;
+  callBoundTool?(id: string, args: Record<string, unknown>, catalogDigest: string, assertActive?: () => void): Promise<Record<string, unknown>>;
 }
 
 const record = (value: unknown): Record<string, unknown> => {
@@ -329,6 +332,34 @@ export function configuredMcpDiscovery(
           }
         }
       : {}),
+    discoverBound: (assertActive) =>
+      run(async (capabilities, call) => {
+        if (!Object.hasOwn(capabilities, "tools")) return { version: 1 as const, tools: [] };
+        record(capabilities.tools);
+        return bindMcpToolList(await call("tools/list"), KOSMORA_MCP_BEARER);
+      }, assertActive),
+    callBoundTool: (id, args, catalogDigest, assertActive) => {
+      const tool = approvedTools.find((item) => item.id === id);
+      if (!tool) return Promise.reject(Error("MCP_TOOL_NOT_APPROVED"));
+      if (Buffer.byteLength(JSON.stringify(args)) > 16_384)
+        return Promise.reject(Error("MCP_ARGUMENT_LIMIT"));
+      return run(async (capabilities, call) => {
+        record(capabilities.tools);
+        // Verify the exact descriptor set in the SAME session as the call.
+        const catalog = bindMcpToolList(await call("tools/list"), KOSMORA_MCP_BEARER);
+        if (boundMcpCatalogDigest(catalog) !== catalogDigest ||
+            !catalog.tools.some((item) => item.name === tool.name))
+          throw Error("CUSTOM_MCP_CATALOG_CHANGED");
+        assertActive?.();
+        const result = await call("tools/call", { name: tool.name, arguments: args });
+        if (
+          (result.isError !== undefined && result.isError !== false) ||
+          !Array.isArray(result.content) ||
+          (KOSMORA_MCP_BEARER && JSON.stringify(result).includes(KOSMORA_MCP_BEARER))
+        ) throw Error("MCP_TOOL_FAILED");
+        return result;
+      }, assertActive);
+    },
     discover: (assertActive) =>
       run(async (capabilities, call) => {
         if (!Object.hasOwn(capabilities, "tools")) return { tools: [], hasMore: false };
