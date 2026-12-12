@@ -12,7 +12,8 @@ const scalarTypes = new Set(["string", "integer", "number", "boolean"]);
 const identifier = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 const fieldName = /^[A-Za-z_][A-Za-z0-9_.-]{0,79}$/u;
 const forbiddenKey = new Set(["__proto__", "prototype", "constructor"]);
-const dangerousArgument = /^(?:_method|authorization|cookie|host|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret)$/iu;
+const dangerousArgument =
+  /^(?:_method|authorization|cookie|host|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret)$/iu;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const isObject = (value: unknown): value is Obj =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -99,7 +100,9 @@ function baseUrl(value: string) {
 function pathNames(path: string) {
   if (
     path.length > 256 ||
-    !/^\/(?:[A-Za-z0-9_.-]+|\{[A-Za-z_][A-Za-z0-9_-]{0,79}\})?(?:\/(?:[A-Za-z0-9_.-]+|\{[A-Za-z_][A-Za-z0-9_-]{0,79}\}))*$/u.test(path) ||
+    !/^\/(?:[A-Za-z0-9_.-]+|\{[A-Za-z_][A-Za-z0-9_-]{0,79}\})?(?:\/(?:[A-Za-z0-9_.-]+|\{[A-Za-z_][A-Za-z0-9_-]{0,79}\}))*$/u.test(
+      path
+    ) ||
     path.split("/").some((part) => part === "." || part === "..")
   )
     throw Error("CUSTOM_UNSUPPORTED_PATH");
@@ -113,9 +116,27 @@ function scalar(root: Obj, raw: unknown): Scalar {
   if (
     typeof schema.type !== "string" ||
     !scalarTypes.has(schema.type) ||
-    ["allOf", "oneOf", "anyOf", "not", "enum", "const", "nullable", "pattern", "format", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "default", "readOnly", "writeOnly"].some(
-      (key) => Object.hasOwn(schema, key)
-    )
+    [
+      "allOf",
+      "oneOf",
+      "anyOf",
+      "not",
+      "enum",
+      "const",
+      "nullable",
+      "pattern",
+      "format",
+      "minimum",
+      "maximum",
+      "exclusiveMinimum",
+      "exclusiveMaximum",
+      "multipleOf",
+      "minLength",
+      "maxLength",
+      "default",
+      "readOnly",
+      "writeOnly"
+    ].some((key) => Object.hasOwn(schema, key))
   )
     throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
   return schema.type as Scalar;
@@ -138,7 +159,8 @@ function parameters(root: Obj, raw: unknown, swagger: boolean) {
       parameter.allowReserved === true ||
       parameter.allowEmptyValue === true ||
       Object.hasOwn(parameter, "content") ||
-      (parameter.style !== undefined && parameter.style !== (parameter.in === "path" ? "simple" : "form"))
+      (parameter.style !== undefined &&
+        parameter.style !== (parameter.in === "path" ? "simple" : "form"))
     )
       throw Error("CUSTOM_UNSUPPORTED_PARAMETER");
     const location = parameter.in;
@@ -159,15 +181,25 @@ function bodyFields(root: Obj, raw: unknown): Field[] {
     schema.additionalProperties !== false ||
     !isObject(schema.properties) ||
     Object.keys(schema.properties).length > 64 ||
-    ["allOf", "oneOf", "anyOf", "not", "patternProperties", "dependentRequired", "dependencies", "minProperties", "maxProperties"].some(
-      (key) => Object.hasOwn(schema, key)
-    )
+    [
+      "allOf",
+      "oneOf",
+      "anyOf",
+      "not",
+      "patternProperties",
+      "dependentRequired",
+      "dependencies",
+      "minProperties",
+      "maxProperties"
+    ].some((key) => Object.hasOwn(schema, key))
   )
     throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
   const required = schema.required ?? [];
   if (
     !Array.isArray(required) ||
-    required.some((name) => typeof name !== "string" || !Object.hasOwn(schema.properties as Obj, name)) ||
+    required.some(
+      (name) => typeof name !== "string" || !Object.hasOwn(schema.properties as Obj, name)
+    ) ||
     new Set(required).size !== required.length
   )
     throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
@@ -182,7 +214,10 @@ function bodyFields(root: Obj, raw: unknown): Field[] {
 
 function requestBody(root: Obj, path: Obj, operation: Obj, swagger: boolean) {
   if (swagger) {
-    const raw = [...(Array.isArray(path.parameters) ? path.parameters : []), ...(Array.isArray(operation.parameters) ? operation.parameters : [])];
+    const raw = [
+      ...(Array.isArray(path.parameters) ? (path.parameters as unknown[]) : []),
+      ...(Array.isArray(operation.parameters) ? (operation.parameters as unknown[]) : [])
+    ];
     const bodies = raw.map((item) => dereference(root, item)).filter((item) => item.in === "body");
     if (!bodies.length) return null;
     const consumes = operation.consumes ?? root.consumes;
@@ -198,9 +233,10 @@ function requestBody(root: Obj, path: Obj, operation: Obj, swagger: boolean) {
 
 function authKinds(root: Obj, operation: Obj, swagger: boolean): Auth[] {
   const security = operation.security ?? root.security ?? [];
-  if (!Array.isArray(security) || security.length > 16)
-    throw Error("CUSTOM_UNSUPPORTED_SECURITY");
-  const schemes = obj(swagger ? root.securityDefinitions ?? {} : obj(root.components ?? {}).securitySchemes ?? {});
+  if (!Array.isArray(security) || security.length > 16) throw Error("CUSTOM_UNSUPPORTED_SECURITY");
+  const schemes = obj(
+    swagger ? (root.securityDefinitions ?? {}) : (obj(root.components ?? {}).securitySchemes ?? {})
+  );
   const kinds = new Set<Auth>();
   for (const alternative of security) {
     const requirement = obj(alternative);
@@ -210,7 +246,8 @@ function authKinds(root: Obj, operation: Obj, swagger: boolean): Auth[] {
       const type = scheme.type;
       if (type === "apiKey") kinds.add("api_key");
       else if (type === "oauth2") kinds.add("oauth2");
-      else if (type === "basic" || (type === "http" && scheme.scheme === "basic")) kinds.add("basic");
+      else if (type === "basic" || (type === "http" && scheme.scheme === "basic"))
+        kinds.add("basic");
       else if (type === "http" && scheme.scheme === "bearer") kinds.add("bearer");
       else kinds.add("unsupported");
     }
@@ -258,7 +295,9 @@ export function compileCustomConnectorDraft(input: CustomConnectorDraftInput) {
   }> = [];
   const skipped: Array<{ operation_index: number; reason: string }> = [];
   let count = 0;
-  for (const [path, rawPath] of Object.entries(paths).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const [path, rawPath] of Object.entries(paths).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0
+  )) {
     const pathItem = obj(rawPath);
     // Path-item references and inherited server overrides must not be silently ignored.
     if (Object.hasOwn(pathItem, "$ref")) throw Error("CUSTOM_PATH_ITEM_REFERENCE_UNSUPPORTED");
@@ -271,9 +310,11 @@ export function compileCustomConnectorDraft(input: CustomConnectorDraftInput) {
           throw Error("CUSTOM_OPERATION_SERVER_OVERRIDE");
         const names = pathNames(path);
         const params = parameters(root, pathItem.parameters, swagger);
-        for (const [key, value] of parameters(root, operation.parameters, swagger)) params.set(key, value);
+        for (const [key, value] of parameters(root, operation.parameters, swagger))
+          params.set(key, value);
         const values = [...params.values()].sort((a, b) => {
-          const left = a.location + ":" + a.name, right = b.location + ":" + b.name;
+          const left = a.location + ":" + a.name,
+            right = b.location + ":" + b.name;
           return left < right ? -1 : left > right ? 1 : 0;
         });
         if (
