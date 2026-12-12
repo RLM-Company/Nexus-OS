@@ -6,6 +6,7 @@ on:
       - economics/k01-k12-20261212
       - integration/kosmora-jk-review-20261212
       - integration/kosmora-final-review-20261212
+      - integration/kosmora-technical-freeze-review
 
 permissions:
   contents: read
