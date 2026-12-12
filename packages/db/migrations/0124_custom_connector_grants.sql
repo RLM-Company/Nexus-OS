@@ -28,3 +28,9 @@ WHEN NEW.owner_id<>OLD.owner_id OR NEW.project_id<>OLD.project_id OR NEW.connect
  OR NOT EXISTS(SELECT 1 FROM projects WHERE id=NEW.project_id AND owner_id=NEW.owner_id)
  OR EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=NEW.owner_id AND state<>'active')
 BEGIN SELECT RAISE(ABORT,'CUSTOM_OWNER_FENCED'); END;
+--> statement-breakpoint
+CREATE TRIGGER kosmora_custom_connector_grant_invalidate AFTER UPDATE OF revision,state ON kosmora_custom_connector_heads
+WHEN NEW.revision<>OLD.revision OR NEW.state='revoked'
+BEGIN
+  DELETE FROM kosmora_custom_connector_grants WHERE owner_id=NEW.owner_id AND project_id=NEW.project_id AND connector_id=NEW.connector_id;
+END;
