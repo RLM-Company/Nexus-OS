@@ -1,0 +1,37 @@
+name: M offline deployment inputs
+
+on:
+  push:
+    branches:
+      - integration/kosmora-m-deployment-review
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node --test deploy/release/test/inspect-release-inputs.test.mjs deploy/release/test/staging-backup.test.mjs deploy/release/test/inspect-rollback-inputs.test.mjs deploy/alpha/test/incident-check.test.mjs deploy/alpha/test/sqlite-backup.test.mjs deploy/alpha/test/continuity-backup.test.mjs
+      - name: Validate resolved standalone Compose (no start)
+        run: node --test deploy/release/staging-config.test.mjs
+      - name: Formatting diagnostics
+        if: always()
+        run: |
+          pnpm exec prettier --write deploy/release/inspect-release-inputs.mjs deploy/release/test/inspect-release-inputs.test.mjs deploy/release/compose.offline-staging.yaml deploy/release/verify-offline-staging.mjs deploy/release/staging-config.test.mjs deploy/release/test/staging-backup.test.mjs deploy/release/inspect-rollback-inputs.mjs deploy/release/test/inspect-rollback-inputs.test.mjs deploy/alpha/incident-check.mjs deploy/alpha/test/incident-check.test.mjs RELEASE_1_0/M_DEPLOYMENT.md RELEASE_1_0/N_BETA_ENTRY.md
+          git diff
+          git diff --exit-code
