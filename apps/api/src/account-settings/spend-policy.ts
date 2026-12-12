@@ -142,27 +142,39 @@ const sum = (row: unknown): number => {
   return value;
 };
 
-/** Called only inside the same BEGIN IMMEDIATE transaction as token admission.
- * The prospective ceiling intentionally never frees a quote automatically, even on cancellation.
- * This is a conservative admission counter, not a second actual-usage ledger. */
-export function admitSpend(sqlite: DatabaseSync, policy: SpendPolicy, input: Admission): void {
-  if (!Number.isSafeInteger(input.units) || input.units < 1) throw invalid();
-  const time = Date.now();
+/** Pure quote shared by admission and offline scenario calculations. Never
+ * creates a reservation, bills a customer or converts currencies. */
+export function quoteSpend(
+  policy: SpendPolicy,
+  input: Pick<Admission, "provider" | "model" | "meter" | "units">,
+  time: number
+): { ceiling_micros: number; rate: Rate } {
+  if (!Number.isSafeInteger(input.units) || input.units < 1 || !Number.isFinite(time))
+    throw invalid();
   const rate = policy.rates.find(
     (item) =>
       item.provider === input.provider && item.model === input.model && item.meter === input.meter
   );
   if (!rate || !activeRate(rate, time)) throw Error("SPEND_PRICE_UNKNOWN_OR_EXPIRED");
+  const numerator = BigInt(rate.rate_micros) * BigInt(input.units);
+  const divisor = input.meter === "model_tokens" ? 1_000_000n : 1n;
+  const quote = Number((numerator + divisor - 1n) / divisor);
+  if (!Number.isSafeInteger(quote)) throw invalid();
+  return { ceiling_micros: quote, rate };
+}
+
+/** Called only inside the same BEGIN IMMEDIATE transaction as token admission.
+ * The prospective ceiling intentionally never frees a quote automatically, even on cancellation.
+ * This is a conservative admission counter, not a second actual-usage ledger. */
+export function admitSpend(sqlite: DatabaseSync, policy: SpendPolicy, input: Admission): void {
+  const time = Date.now();
+  const { ceiling_micros: quote, rate } = quoteSpend(policy, input, time);
   if (
     sqlite
       .prepare("SELECT 1 FROM kosmora_spend_admissions WHERE currency<>? LIMIT 1")
       .get(policy.currency)
   )
     throw Error("SPEND_CURRENCY_CHANGED");
-  const numerator = BigInt(rate.rate_micros) * BigInt(input.units);
-  const divisor = input.meter === "model_tokens" ? 1_000_000n : 1n;
-  const quote = Number((numerator + divisor - 1n) / divisor);
-  if (!Number.isSafeInteger(quote)) throw invalid();
   const global = sum(
     sqlite
       .prepare("SELECT COALESCE(SUM(ceiling_micros),0) total FROM kosmora_spend_admissions")
