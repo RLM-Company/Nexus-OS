@@ -266,14 +266,14 @@ type Admission = {
   units: number;
 };
 
-/** Called inside AccountStore's existing admission transaction. Prospective
- * allowances are deliberately not refunded automatically after cancellation. */
-export function admitEntitlement(
+/** Same allowance calculation for a read-only preview and the atomic admission.
+ * A preview is not a reservation and cannot authorize dispatch. */
+function calculateEntitlement(
   sqlite: DatabaseSync,
   policy: EntitlementPolicy,
-  input: Admission,
-  time = new Date().toISOString()
-): void {
+  input: Pick<Admission, "owner" | "meter" | "units">,
+  time: string
+) {
   number(input.units);
   iso(time);
   const { plan } = activePlan(sqlite, policy, input.owner, time);
@@ -288,6 +288,43 @@ export function admitEntitlement(
     (input.meter !== "model_tokens" || credit > creditBalance(sqlite, input.owner).available)
   )
     throw Error("PLAN_MONTHLY_LIMIT");
+  return { plan, included, credit };
+}
+
+export function previewEntitlement(
+  sqlite: DatabaseSync,
+  policy: EntitlementPolicy,
+  input: Pick<Admission, "owner" | "meter" | "units">,
+  time = new Date().toISOString()
+) {
+  sqlite.exec("SAVEPOINT entitlement_preview");
+  try {
+    writable(sqlite, input.owner);
+    const { plan, included, credit } = calculateEntitlement(sqlite, policy, input, time);
+    const result = {
+      plan_code: plan.code,
+      plan_version: plan.version,
+      included_units: included,
+      credit_units: credit,
+      reserved: false as const
+    };
+    sqlite.exec("RELEASE entitlement_preview");
+    return result;
+  } catch (error) {
+    sqlite.exec("ROLLBACK TO entitlement_preview; RELEASE entitlement_preview");
+    throw error;
+  }
+}
+
+/** Called inside AccountStore's existing admission transaction. Prospective
+ * allowances are deliberately not refunded automatically after cancellation. */
+export function admitEntitlement(
+  sqlite: DatabaseSync,
+  policy: EntitlementPolicy,
+  input: Admission,
+  time = new Date().toISOString()
+): void {
+  const { plan, included, credit } = calculateEntitlement(sqlite, policy, input, time);
   sqlite
     .prepare(
       "INSERT INTO kosmora_entitlement_admissions(id,owner_id,run_id,attempt,stage,meter,units,included_units,credit_units,plan_code,plan_version,day_utc,month_utc,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"

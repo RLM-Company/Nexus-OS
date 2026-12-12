@@ -1,0 +1,89 @@
+name: J performance baseline
+
+on:
+  push:
+    branches:
+      - perf/j01-j03-20261212
+      - integration/kosmora-jk-review-20261212
+      - integration/kosmora-final-review-20261212
+
+permissions:
+  contents: read
+
+concurrency:
+  group: j-performance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KOSMORA_BENCH_BASE_SHA: 8be192774cdd6e06badac0a9ab1e539ff47ff9cb
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 8be192774cdd6e06badac0a9ab1e539ff47ff9cb
+          path: .perf-baseline
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Formatting diagnostics
+        run: |
+          pnpm exec prettier --write packages/core/src/work-runtime/dag.ts packages/core/test/context-memory-packing.test.ts packages/core/test/j-work-waves.test.ts scripts/bench-routing.mjs scripts/bench-work-queue.mjs
+          git diff
+          git diff --exit-code
+      - name: Verify routing regressions
+        run: |
+          pnpm --filter @cosmora/model-gateway exec vitest run test/router.test.ts
+          pnpm --filter @cosmora/model-gateway typecheck
+          pnpm --filter @cosmora/model-gateway lint
+      - name: Verify context and work graph regressions
+        run: |
+          pnpm --filter @cosmora/core exec vitest run test/context-memory-packing.test.ts test/context-engine.test.ts test/warp-context.test.ts test/j-work-waves.test.ts
+          pnpm --filter @cosmora/core typecheck
+          pnpm --filter @cosmora/core lint
+      - name: Verify SQLite queue and migration regressions
+        run: |
+          pnpm --filter @cosmora/db exec vitest run test/work-runtime-store.test.ts test/work-runtime-migration.test.ts test/manager-work-result-acceptance.test.ts
+          pnpm --filter @cosmora/db typecheck
+          pnpm --filter @cosmora/db lint
+      - name: Verify lightweight Web and desktop regressions
+        run: |
+          pnpm --filter @cosmora/web exec vitest run src/app/visible-read-poller.test.ts src/app/chat-live-state.test.ts src/app/chat-followups.test.ts src/app/chat-schedule-proposal.test.ts
+          pnpm --filter @cosmora/web typecheck
+          pnpm --filter @cosmora/web exec eslint src/app/chat-response.tsx
+          node --test desktop/windows/test/download-history.test.cjs desktop/windows/test/download-center.test.cjs
+          node --check desktop/windows/download-history.cjs
+      - name: Verify scheduler lifecycle and API regressions
+        run: |
+          pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/automation-scheduler.test.ts test/health.test.ts test/manager-work.test.ts
+          pnpm --filter @cosmora/api typecheck
+          pnpm --filter @cosmora/api exec eslint src/automation-scheduler.ts test/automation-scheduler.test.ts
+      - name: Compare exact baseline and candidate
+        run: |
+          test "$(git -C .perf-baseline rev-parse HEAD)" = "$KOSMORA_BENCH_BASE_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p "$RUNNER_TEMP/kosmora-j"
+          node scripts/bench-routing.mjs .perf-baseline "$RUNNER_TEMP/kosmora-j/routing.json"
+          node scripts/bench-warp.mjs > "$RUNNER_TEMP/kosmora-j/research-warp.json"
+          node scripts/bench-work-queue.mjs "$RUNNER_TEMP/kosmora-j/work-queue.json"
+      - name: Preserve synthetic measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kosmora-j-performance-${{ github.run_id }}
+          path: ${{ runner.temp }}/kosmora-j/
+          if-no-files-found: warn
+          retention-days: 7

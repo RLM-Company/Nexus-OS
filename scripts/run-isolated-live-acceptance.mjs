@@ -83,7 +83,8 @@ async function main() {
     pricing: "unknown; no monetary reconciliation asserted",
     registry_limits: "test policy caps, not provider maximum specifications",
     streaming_evidence: "prior provider smoke run 48817516060",
-    ok: false
+    ok: false,
+    ...(releaseBatch ? { stars_result: "not_started" } : {})
   };
   const save = () =>
     writeFileSync(join(evidence, "metadata.json"), JSON.stringify(metadata, null, 2), {
@@ -262,6 +263,7 @@ async function main() {
       return;
     }
     if (mode === "stars-preflight" || starsLive) {
+      if (releaseBatch) metadata.stars_result = "started_unconfirmed";
       await runStarsPreflight({
         origin,
         token,
@@ -272,7 +274,10 @@ async function main() {
         liveApproval: starsLive ? "RUN_SIX_BOUNDED_STARS_REQUESTS" : undefined
       });
       metadata.ok = true;
-      if (releaseBatch) metadata.scope = "STARS live and local release contracts only";
+      if (releaseBatch) {
+        metadata.stars_result = "passed";
+        metadata.scope = "STARS live and local release contracts only";
+      }
       return;
     }
     const runEnv = {

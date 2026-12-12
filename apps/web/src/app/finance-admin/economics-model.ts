@@ -64,3 +64,25 @@ export function simulateEconomics(input: EconomicsInput) {
     result_margin_bps: net === 0n ? null : asNumber((result * 10_000n) / net)
   };
 }
+
+/** Explicit sensitivity input. Increases only per-user service costs, never
+ * changes the base assumptions or treats a scenario as actual profit. */
+export function simulateServiceCostStress(input: EconomicsInput, increaseBps: number) {
+  const increase = integer(increaseBps, 100_000);
+  const base = simulateEconomics(input);
+  const stressedCost = (cost: number) =>
+    asNumber(ceil(BigInt(cost) * (10_000n + increase), 10_000n));
+  const stressed = simulateEconomics({
+    ...input,
+    paid_user_cost_minor: stressedCost(input.paid_user_cost_minor),
+    free_user_cost_minor: stressedCost(input.free_user_cost_minor)
+  });
+  return {
+    increase_bps: increaseBps,
+    base,
+    stressed,
+    result_delta_minor: asNumber(
+      BigInt(stressed.modeled_result_minor) - BigInt(base.modeled_result_minor)
+    )
+  };
+}

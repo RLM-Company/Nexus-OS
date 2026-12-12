@@ -115,26 +115,34 @@ export class ModelRouter {
     );
     if (candidates.length === 0) throw new ModelRouteError("CONTEXT_WINDOW_EXCEEDED");
 
-    const costed = candidates.flatMap((entry) => {
+    // Select the best eligible route in one pass. No cached decision: configuration,
+    // policy, pricing, evidence expiry and request limits still apply on every call.
+    let selected:
+      | {
+          entry: ModelRegistryEntry;
+          estimated: ReturnType<typeof estimateCost>;
+          score: number;
+        }
+      | undefined;
+    for (const entry of candidates) {
       const estimated = estimateCost(entry, request);
       if (request.max_cost) {
-        if (!estimated || estimated.currency !== request.max_cost.currency) return [];
-        if (estimated.amount > request.max_cost.amount) return [];
+        if (!estimated || estimated.currency !== request.max_cost.currency) continue;
+        if (estimated.amount > request.max_cost.amount) continue;
       }
-      return [{ entry, estimated }];
-    });
-    if (costed.length === 0) throw new ModelRouteError("BUDGET_EXCEEDED");
-
-    costed.sort((left, right) => {
-      const leftScore = score(left.entry, request, left.estimated?.amount ?? null);
-      const rightScore = score(right.entry, request, right.estimated?.amount ?? null);
-      if (leftScore !== rightScore) return leftScore < rightScore ? 1 : -1;
-      return `${left.entry.provider_id}:${left.entry.model_id}`.localeCompare(
-        `${right.entry.provider_id}:${right.entry.model_id}`
-      );
-    });
-    const selected = costed[0];
-    if (!selected) throw new ModelRouteError("NO_ENABLED_MODEL");
+      const currentScore = score(entry, request, estimated?.amount ?? null);
+      if (
+        !selected ||
+        currentScore > selected.score ||
+        (currentScore === selected.score &&
+          `${entry.provider_id}:${entry.model_id}`.localeCompare(
+            `${selected.entry.provider_id}:${selected.entry.model_id}`
+          ) < 0)
+      ) {
+        selected = { entry, estimated, score: currentScore };
+      }
+    }
+    if (!selected) throw new ModelRouteError("BUDGET_EXCEEDED");
     return {
       registry_version: this.#registry.version,
       provider_id: selected.entry.provider_id,

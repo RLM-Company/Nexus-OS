@@ -66,10 +66,14 @@ export class ModelRegistry {
   activeEntries(): readonly ModelRegistryEntry[] {
     const now = this.#now();
     if (!Number.isFinite(now)) return [];
-    return this.list().filter(
-      (entry) =>
-        entry.status === "active" &&
-        (entry.protocol === "mock" || Date.parse(entry.source.valid_until ?? "") > now)
+    // Filter the private snapshot before cloning. Disabled/expired routes need
+    // no allocation, and callers still receive a detached mutable copy.
+    return structuredClone(
+      this.#document.entries.filter(
+        (entry) =>
+          entry.status === "active" &&
+          (entry.protocol === "mock" || Date.parse(entry.source.valid_until ?? "") > now)
+      )
     );
   }
 
