@@ -21,7 +21,9 @@ const fixture = async (t, invalidForeignKey = false) => {
   for (const dir of [artifacts, backups, scratchParent]) mkdirSync(dir);
   const db = new DatabaseSync(dbPath);
   try {
-    db.exec("PRAGMA foreign_keys=OFF; CREATE TABLE owners(id INTEGER PRIMARY KEY); CREATE TABLE artifacts(id INTEGER PRIMARY KEY, owner_id INTEGER REFERENCES owners(id)); INSERT INTO owners VALUES(1)");
+    db.exec(
+      "PRAGMA foreign_keys=OFF; CREATE TABLE owners(id INTEGER PRIMARY KEY); CREATE TABLE artifacts(id INTEGER PRIMARY KEY, owner_id INTEGER REFERENCES owners(id)); INSERT INTO owners VALUES(1)"
+    );
     db.prepare("INSERT INTO artifacts VALUES(1,?)").run(invalidForeignKey ? 9 : 1);
   } finally {
     db.close();
@@ -115,7 +117,10 @@ test("healthy monitor binds candidate, backup, receipt and proxy without authori
 
 test("monitor rejects a receipt replaced on disk or bound to another candidate", async (t) => {
   const f = await monitorFixture(t);
-  writeFileSync(f.input.recoveryReceipt, Buffer.concat([readFileSync(f.input.recoveryReceipt), Buffer.from(" ")]));
+  writeFileSync(
+    f.input.recoveryReceipt,
+    Buffer.concat([readFileSync(f.input.recoveryReceipt), Buffer.from(" ")])
+  );
   const changed = await inspectStagingRecoveryHealth(f.input, f.deps);
   assert.deepEqual(changed.alerts, ["RECOVERY_DRILL_UNVERIFIED"]);
   const anchor = f.save({ ...f.receipt, commit: "c".repeat(40) });
