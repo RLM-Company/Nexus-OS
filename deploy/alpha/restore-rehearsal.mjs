@@ -27,8 +27,10 @@ const inside = (parent, child) => {
   const rel = relative(parent, child);
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep));
 };
-const readDatabase = (file, operation) => {
-  const db = new DatabaseSync(file, { readOnly: true, timeout: 5000 });
+const readDatabase = (file, operation, immutable = false) => {
+  const uri = pathToFileURL(file);
+  if (immutable) uri.searchParams.set("immutable", "1");
+  const db = new DatabaseSync(immutable ? uri.href : file, { readOnly: true, timeout: 5000 });
   try {
     return operation(db);
   } finally {
@@ -73,10 +75,14 @@ export async function prepareRecoveryCopy(manifestPath, output) {
   )
     throw Error("RECOVERY_PATHS_OVERLAP");
   if (existsSync(destination)) throw Error("RECOVERY_OUTPUT_EXISTS");
-  readDatabase(verified.file, (db) => {
-    if (db.prepare("PRAGMA foreign_key_check").all().length)
-      throw Error("RECOVERY_FOREIGN_KEYS_INVALID");
-  });
+  readDatabase(
+    verified.file,
+    (db) => {
+      if (db.prepare("PRAGMA foreign_key_check").all().length)
+        throw Error("RECOVERY_FOREIGN_KEYS_INVALID");
+    },
+    true
+  );
   mkdirSync(destination, { mode: 0o700 });
   const database = join(destination, "cosmora.db");
   copyFileSync(verified.file, database, constants.COPYFILE_EXCL);
