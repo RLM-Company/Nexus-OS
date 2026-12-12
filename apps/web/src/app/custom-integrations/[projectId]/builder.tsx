@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import styles from "./builder.module.css";
 import { ModeProposals } from "./mode-proposals";
+import { ConnectorGrant } from "./execution";
 
 type Draft = {
   connector_id: string;
@@ -536,6 +537,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
           </details>
         )}
       </section>
+      {saved && <ConnectorGrant key={saved.draft.connector_id + ":" + String(saved.revision) + ":" + saved.state} projectId={projectId} saved={saved} />}
       <ModeProposals
         key={
           saved
