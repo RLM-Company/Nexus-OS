@@ -283,15 +283,24 @@ try {
     if (
       process.env.KOSMORA_CUSTOM_CONNECTOR_EXECUTION_ENABLED !== "true" ||
       process.env.KOSMORA_CUSTOM_CONNECTOR_EGRESS_APPROVED !== "true" ||
-      !customKey || !/^[A-Za-z0-9_-]{43}$/u.test(customKey)
-    ) return undefined;
+      !customKey ||
+      !/^[A-Za-z0-9_-]{43}$/u.test(customKey)
+    )
+      return undefined;
     const key = Buffer.from(customKey, "base64url");
     if (key.length !== 32 || key.toString("base64url") !== customKey) return undefined;
-    const grants = new CustomConnectorGrantStore(database.sqlite, customConnectorStore, new CustomCredentialCipher(key));
-    const execution = new CustomConnectorExecution(grants, policyStore, (scope) =>
-      ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
-      !projectStore.getProject(scope.projectId, scope.ownerId) ||
-      Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId))
+    const grants = new CustomConnectorGrantStore(
+      database.sqlite,
+      customConnectorStore,
+      new CustomCredentialCipher(key)
+    );
+    const execution = new CustomConnectorExecution(
+      grants,
+      policyStore,
+      (scope) =>
+        ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
+        !projectStore.getProject(scope.projectId, scope.ownerId) ||
+        Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId))
     );
     return { grants, execution };
   })();
@@ -434,7 +443,9 @@ try {
   );
   ownerPrivacy.register(new AgentStudioPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new PolicyProjectsPrivacyAdapter(database.sqlite));
-  ownerPrivacy.register(customConnectorGrantPrivacy(database.sqlite, customConnectorRuntime?.execution));
+  ownerPrivacy.register(
+    customConnectorGrantPrivacy(database.sqlite, customConnectorRuntime?.execution)
+  );
   ownerPrivacy.register(new PresentationPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new NotificationPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new OwnerSkillPrivacyAdapter(database.sqlite));
