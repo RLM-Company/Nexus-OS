@@ -2,7 +2,11 @@ import type { PolicyStore } from "@cosmora/db";
 import { GuardedToolRuntime } from "@cosmora/tool-runtime";
 import { configuredMcpDiscovery, type McpDiscovery } from "../mcp-discovery.js";
 import { canonicalIntegrationArguments } from "../integration-request-key.js";
-import { boundMcpCatalogDigest, validateBoundMcpCatalog, type BoundMcpCatalog } from "../mcp-bound-catalog.js";
+import {
+  boundMcpCatalogDigest,
+  validateBoundMcpCatalog,
+  type BoundMcpCatalog
+} from "../mcp-bound-catalog.js";
 import type { CustomScope } from "./custom-connector-store.js";
 import { mcpHash, type CustomMcpStore, type McpVersion } from "./custom-connector-mcp-store.js";
 
@@ -116,13 +120,26 @@ export class CustomMcpExecution {
           guard();
           if (bearer && JSON.stringify(observed).includes(bearer))
             throw Error("CUSTOM_MCP_CATALOG_INVALID");
-          return { catalog_sha256: boundMcpCatalogDigest(observed), tool_count: observed.tools.length };
+          return {
+            catalog_sha256: boundMcpCatalogDigest(observed),
+            tool_count: observed.tools.length
+          };
         }
         const tool = pilot.approvedTools?.find((item) => item.name === input.tool);
-        if (!tool || !pilot.callBoundTool || !reviewed.plan.arguments || !value.catalog_bound_digest)
+        if (
+          !tool ||
+          !pilot.callBoundTool ||
+          !reviewed.plan.arguments ||
+          !value.catalog_bound_digest
+        )
           throw Error("CUSTOM_MCP_TOOL_NOT_APPROVED");
         guard();
-        const result = await pilot.callBoundTool(tool.id, reviewed.plan.arguments, value.catalog_bound_digest, guard);
+        const result = await pilot.callBoundTool(
+          tool.id,
+          reviewed.plan.arguments,
+          value.catalog_bound_digest,
+          guard
+        );
         guard();
         if (bearer && JSON.stringify(result).includes(bearer))
           throw Error("CUSTOM_MCP_RESULT_UNVERIFIED");
