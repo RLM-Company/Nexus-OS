@@ -212,8 +212,10 @@ export class ManagerBackgroundRunCoordinator {
       );
       let completed: Extract<ModelGatewayStreamEvent, { type: "response.completed" }> | undefined;
 
-      const tools = this.#serviceTools?.forProjectChat?.(queued.owner_id, queued.project_id) ??
-        this.#serviceTools?.forChat(queued.owner_id, queued.project_id) ?? [];
+      const tools =
+        this.#serviceTools?.forProjectChat?.(queued.owner_id, queued.project_id) ??
+        this.#serviceTools?.forChat(queued.owner_id, queued.project_id) ??
+        [];
       for await (const event of streamWithServices(
         this.#modelGateway,
         modelRequest,
