@@ -27,6 +27,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Build exact source and local OCI image
         shell: bash
         run: |
@@ -96,7 +97,9 @@ jobs:
           try {
             assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
             assert.equal(db.prepare("SELECT active FROM emergency_stops WHERE scope_key='process'").get()?.active, 1);
-            assert.equal(db.prepare("SELECT COUNT(*) n FROM model_usage_ledger").get().n, 0);
+            for (const table of ["model_usage_ledger", "general_chat_model_usage"]) {
+              assert.equal(db.prepare("SELECT COUNT(*) n FROM " + table).get().n, 0);
+            }
           } finally {
             db.close();
           }
@@ -104,10 +107,12 @@ jobs:
           JS
           }
           probe
+          "${compose[@]}" exec -T api node -e 'require("node:fs").writeFileSync("/var/lib/cosmora/fixture-volume-marker", process.env.MODEL_PROVIDER, {flag:"wx"})'
           "${compose[@]}" stop web api
           "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120
           probe
-          node -e 'console.log(JSON.stringify({format:"kosmora.oci-offline-rehearsal.v1",commit:process.env.CANDIDATE_SHA,image:process.env.KOSMORA_STAGING_IMAGE,status:"pass",actual_containers:true,isolated_network:true,api_web_proxy:true,process_stop_verified:true,restart_verified:true,model_usage_rows:0,production_deployed:false,live_provider_tested:false},null,2))' > "$RUNNER_TEMP/final-oci/staging-receipt.json"
+          "${compose[@]}" exec -T api node -e 'require("node:assert/strict").equal(require("node:fs").readFileSync("/var/lib/cosmora/fixture-volume-marker","utf8"),"mock")'
+          node -e 'console.log(JSON.stringify({format:"kosmora.oci-offline-rehearsal.v1",commit:process.env.CANDIDATE_SHA,image:process.env.KOSMORA_STAGING_IMAGE,status:"pass",actual_containers:true,isolated_network:true,api_web_proxy:true,process_stop_verified:true,restart_verified:true,volume_marker_preserved:true,checked_usage_tables:["model_usage_ledger","general_chat_model_usage"],model_usage_rows:0,production_deployed:false,live_provider_tested:false},null,2))' > "$RUNNER_TEMP/final-oci/staging-receipt.json"
       - name: Remove only this disposable runner project
         if: always() && env.STAGING_CLEANUP_ALLOWED == '1'
         shell: bash
