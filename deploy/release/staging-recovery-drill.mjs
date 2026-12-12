@@ -4,10 +4,7 @@ import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
-import {
-  restoreContinuityBackup,
-  verifyContinuityBackup
-} from "../alpha/continuity-backup.mjs";
+import { restoreContinuityBackup, verifyContinuityBackup } from "../alpha/continuity-backup.mjs";
 
 const sha = (value) => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
 const commitSha = (value) => typeof value === "string" && /^[a-f0-9]{40}$/u.test(value);
