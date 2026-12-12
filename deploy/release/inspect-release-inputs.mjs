@@ -53,9 +53,7 @@ export async function inspectReleaseInputs({
     !positive(build.requirements?.memory_bytes)
   )
     throw Error("RELEASE_BUILD_RECEIPT_MISMATCH");
-  const diskMinimum = Math.ceil(
-    build.image.bytes * 2.5 + source.source_bytes + 512 * 1024 * 1024
-  );
+  const diskMinimum = Math.ceil(build.image.bytes * 2.5 + source.source_bytes + 512 * 1024 * 1024);
   if (
     !positive(diskMinimum) ||
     build.requirements.disk_bytes < diskMinimum ||

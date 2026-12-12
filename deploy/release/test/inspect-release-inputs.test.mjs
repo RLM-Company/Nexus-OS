@@ -75,7 +75,10 @@ test("rejects mismatched builds and refuses insufficient or malformed capacity",
   });
   assert.deepEqual(report.blockers, ["LOW_DISK", "LOW_MEMORY"]);
   assert.equal(report.input_checks_passed, false);
-  await assert.rejects(inspectReleaseInputs({ ...input, availableDiskBytes: NaN }), /INPUT_INVALID/);
+  await assert.rejects(
+    inspectReleaseInputs({ ...input, availableDiskBytes: NaN }),
+    /INPUT_INVALID/
+  );
   writeBuild({ ...build, requirements: { ...build.requirements, disk_bytes: 1 } });
   await assert.rejects(inspectReleaseInputs(input), /CAPACITY_RECEIPT_INVALID/);
   writeBuild({ ...build, image: { ...build.image, revision: input.previousCommit } });

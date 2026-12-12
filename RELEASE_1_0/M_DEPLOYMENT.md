@@ -20,3 +20,10 @@ Added an independent, non-mutating check of candidate/previous SHA, build receip
 - Existing I live acceptance remains pinned separately. M03 staging, M04 backup and migration rehearsal, M05 monitoring, M06 rollback, M07 beta preparation remain open.
 
 No server was accessed, no secret or commercial setting was changed, and no new provider call was made.
+
+## M03–M04 increment
+
+- M02 workflow 49003539924 passed its test stage, failed only formatting. Applied the exact logged formatter changes. Recheck on the new SHA.
+- Added standalone offline staging Compose definition: dedicated internal network and project-scoped volume, immutable local image ID, no exposed ports, external credentials, production mounts or automatic restart. Web shares the API namespace to preserve the existing loopback-only rewrite. A resolved Compose configuration guard checks this structure; no actual containers are started by this test. Never combine this file with alpha overlays. Live staging remains blocked on operator inventory, independent image verification and a safe isolated host allocation.
+- Added disposable continuity restore drill using the existing canonical backup API, independently supplied manifest digest, SQLite and external file readback, two separate restore directories and unchanged source bundle. No production backup created or exported. Full backup must include quiesced artifact writers and separate protected key custody; SQLite alone is not full disaster recovery.
+- Existing combined J/K rehearsal run 49002967165 passed on the parent candidate; not transferable to this increment. New targeted CI includes the offline configuration and backup checks. No external API or paid operation.

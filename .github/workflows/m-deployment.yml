@@ -26,9 +26,11 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: node --test deploy/release/test/inspect-release-inputs.test.mjs deploy/alpha/test/sqlite-backup.test.mjs
+      - run: node --test deploy/release/test/inspect-release-inputs.test.mjs deploy/release/test/staging-backup.test.mjs deploy/alpha/test/sqlite-backup.test.mjs deploy/alpha/test/continuity-backup.test.mjs
+      - name: Validate resolved standalone Compose (no start)
+        run: node --test deploy/release/staging-config.test.mjs
       - name: Formatting diagnostics
         run: |
-          pnpm exec prettier --write deploy/release/inspect-release-inputs.mjs deploy/release/test/inspect-release-inputs.test.mjs RELEASE_1_0/M_DEPLOYMENT.md
+          pnpm exec prettier --write deploy/release/inspect-release-inputs.mjs deploy/release/test/inspect-release-inputs.test.mjs deploy/release/compose.offline-staging.yaml deploy/release/verify-offline-staging.mjs deploy/release/staging-config.test.mjs deploy/release/test/staging-backup.test.mjs RELEASE_1_0/M_DEPLOYMENT.md
           git diff
           git diff --exit-code
