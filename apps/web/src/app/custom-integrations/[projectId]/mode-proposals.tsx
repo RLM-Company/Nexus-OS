@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import styles from "./builder.module.css";
+import { ProposalHandoff } from "./execution";
 
 type Mode = "chat" | "project_chat";
 type Saved = {
@@ -61,7 +62,9 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
   const [mode, setMode] = useState<Mode>("chat");
   const [selected, setSelected] = useState<string[]>([]);
   const [consent, setConsent] = useState(false);
-  const [detail, setDetail] = useState<unknown>(null);
+  const [detail, setDetail] = useState<{ generation: string; proposal: {
+    proposal_id: string; connector_id: string; revision: number; operation_id: string; execution_authorized: false
+  } } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const active = useRef<AbortController | null>(null);
@@ -240,7 +243,7 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
             disabled={busy}
             onClick={() =>
               void run(async (signal) => {
-                const value = await request<unknown>(
+                const value = await request<NonNullable<typeof detail>["proposal"]>(
                   path +
                     "/proposals/" +
                     encodeURIComponent(proposal.generation) +
@@ -249,7 +252,7 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
                   signal
                 );
                 signal.throwIfAborted();
-                setDetail(value);
+                setDetail({generation:proposal.generation,proposal:value});
               })
             }
           >
@@ -260,7 +263,8 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
       {detail !== null && (
         <>
           <p>План для ручной проверки. Внешний запрос не отправлен.</p>
-          <pre>{JSON.stringify(detail, null, 2)}</pre>
+          <pre>{JSON.stringify(detail.proposal, null, 2)}</pre>
+          {detail.proposal.execution_authorized === false && typeof detail.proposal.proposal_id === "string" && <ProposalHandoff key={detail.generation + ":" + detail.proposal.proposal_id} projectId={projectId} generation={detail.generation} proposal={detail.proposal} />}
         </>
       )}
     </section>
