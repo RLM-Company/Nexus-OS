@@ -26,3 +26,11 @@ K04 quota reporting and safe policy changes; K05 route-aware cost visibility; K0
 - K05: internal route quote preview applies global/owner/run monetary ceilings and current verified rates; actual admission rechecks everything inside the existing write transaction. No route changes, no automatic price refresh.
 - K06: owner-scoped read-only consistency audit pairs existing prospective receipts by admission ID, counts unmatched and inconsistent dimensions separately. Policies are optional, so unmatched does not itself prove a defect. No second ledger, no invoice matching, no payment or balance change.
 - Remaining: public/operator presentation, real rate cards, full provider invoice evidence, task/mission attribution and unmetered tool/cloud costs. No commercial prices or deployment.
+
+## K07–K09 increment
+
+- K03–K06 targeted workflow 48969995589 passed at `1a2a3994406cd3f7d3a6b14635e6f415bc14e0ac`.
+- K07: read-only graph model usage attribution through retained bound Work checkpoints and canonical project usage. Distinct run IDs prevent checkpoint duplication; other owners and unrelated project runs are excluded. This does not claim complete mission coverage or enforce a mission-wide budget.
+- K08: owner-scoped media operation status counts and prospective quotes by kind, joined by exact admission identity. Actual price remains unknown; cancelled operations retain historical quotes. Text-based Studio calls and orphaned admissions are outside this view.
+- K09: pure hypothetical vCPU/memory/storage resource calculator; explicit units/rates, no currency conversion and no unknown-rate zero substitution. Remote STARS runner currently reports REMOTE_NODE_NOT_CONFIGURED; live cloud metering, provider integration and enforcement remain blocked. No cloud provisioning or payment.
+- These are internal functions for future owner/admin presentation (K10), not public finance endpoints. No new migration, no live request, no change to admission limits. Regression and type checks required.
