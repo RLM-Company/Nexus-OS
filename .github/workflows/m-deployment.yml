@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - integration/kosmora-m-deployment-review
+      - integration/kosmora-final-review-20261212
 
 permissions:
   contents: read
