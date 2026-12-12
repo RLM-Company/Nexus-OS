@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
-test("custom connector import previews locally, requires review and saves a scoped revision", async ({ page }) => {
+test("custom connector import previews locally, requires review and saves a scoped revision", async ({
+  page
+}) => {
   const project = "builder-fixture";
   const base = "/api/v1/projects/" + project + "/integrations/custom";
   const document = JSON.stringify({ openapi: "3.0.3", paths: { "/contacts": { get: {} } } });
@@ -9,7 +11,16 @@ test("custom connector import previews locally, requires review and saves a scop
     connector_id: "crm",
     base_url: "https://api.example.com",
     draft_sha256: digest,
-    operations: [{ id: "op_" + "b".repeat(24), method: "GET", path: "/contacts", exact_auth: { kind: "none" }, parameters: [], body: null }],
+    operations: [
+      {
+        id: "op_" + "b".repeat(24),
+        method: "GET",
+        path: "/contacts",
+        exact_auth: { kind: "none" },
+        parameters: [],
+        body: null
+      }
+    ],
     skipped: [],
     execution_enabled: false
   };
@@ -22,32 +33,84 @@ test("custom connector import previews locally, requires review and saves a scop
     const req = route.request();
     const path = new URL(req.url()).pathname;
     if (path === base + "-mode" && req.method() === "GET") {
-      return route.fulfill({ json: { execution_enabled: false,
-        grants: modeGrants ? [{ connector_id: "crm", mode: "chat", revision: 1, generation, operations: [draft.operations[0]!.id], available: true }] : [],
-        proposals: modeGrants ? [{ connector_id: "crm", mode: "chat", generation, proposal_id: proposal, operation_id: draft.operations[0]!.id }] : []
-      } });
+      return route.fulfill({
+        json: {
+          execution_enabled: false,
+          grants: modeGrants
+            ? [
+                {
+                  connector_id: "crm",
+                  mode: "chat",
+                  revision: 1,
+                  generation,
+                  operations: [draft.operations[0]!.id],
+                  available: true
+                }
+              ]
+            : [],
+          proposals: modeGrants
+            ? [
+                {
+                  connector_id: "crm",
+                  mode: "chat",
+                  generation,
+                  proposal_id: proposal,
+                  operation_id: draft.operations[0]!.id
+                }
+              ]
+            : []
+        }
+      });
     }
     if (path === base + "-mode/grants" && req.method() === "PUT") {
       modeGrants++;
       expect(req.headers()["x-kosmora-integration-consent"]).toBe("explicit");
-      expect(req.postDataJSON()).toEqual({ connector_id: "crm", mode: "chat", revision: 1, draft_sha256: digest,
-        operations: [draft.operations[0]!.id], expected_generation: null, lifetime_seconds: 3600 });
+      expect(req.postDataJSON()).toEqual({
+        connector_id: "crm",
+        mode: "chat",
+        revision: 1,
+        draft_sha256: digest,
+        operations: [draft.operations[0]!.id],
+        expected_generation: null,
+        lifetime_seconds: 3600
+      });
       return route.fulfill({ json: { generation } });
     }
     if (path === base + "-mode/proposals/" + generation + "/" + proposal)
-      return route.fulfill({ json: { plan: { method: "GET", url: "https://api.example.com/contacts" }, external_dispatched: false, execution_authorized: false } });
+      return route.fulfill({
+        json: {
+          plan: { method: "GET", url: "https://api.example.com/contacts" },
+          external_dispatched: false,
+          execution_authorized: false
+        }
+      });
     if (path === base && req.method() === "GET") {
-      return route.fulfill({ json: { items: saved ? [{ connector_id: "crm", revision: 1, state: "draft", draft_sha256: digest }] : [] } });
+      return route.fulfill({
+        json: {
+          items: saved
+            ? [{ connector_id: "crm", revision: 1, state: "draft", draft_sha256: digest }]
+            : []
+        }
+      });
     }
     if (path === base + "/builder" && req.method() === "GET")
       return route.fulfill({ json: { available: false } });
     if (path === base + "/preview" && req.method() === "POST") {
-      expect(req.postDataJSON()).toEqual({ connector_id: "crm", base_url: "https://api.example.com", document });
+      expect(req.postDataJSON()).toEqual({
+        connector_id: "crm",
+        base_url: "https://api.example.com",
+        document
+      });
       return route.fulfill({ json: draft });
     }
     if (path === base + "/crm" && req.method() === "PUT") {
       writes++;
-      expect(req.postDataJSON()).toEqual({ expected_revision: 0, reviewed_draft_sha256: digest, base_url: "https://api.example.com", document });
+      expect(req.postDataJSON()).toEqual({
+        expected_revision: 0,
+        reviewed_draft_sha256: digest,
+        base_url: "https://api.example.com",
+        document
+      });
       saved = true;
       return route.fulfill({ json: { revision: 1, state: "draft", draft } });
     }
@@ -74,6 +137,10 @@ test("custom connector import previews locally, requires review and saves a scop
   await expect(modes.getByText("crm · Chat · v1 · активно")).toBeVisible();
   expect(modeGrants).toBe(1);
   await modes.getByRole("button", { name: "Проверить предложение" }).click();
-  await expect(modes.getByText("План для ручной проверки. Внешний запрос не отправлен.")).toBeVisible();
-  await expect(page.getByText("Черновик сохранён. Выполнение внешних запросов не включено.")).toBeVisible();
+  await expect(
+    modes.getByText("План для ручной проверки. Внешний запрос не отправлен.")
+  ).toBeVisible();
+  await expect(
+    page.getByText("Черновик сохранён. Выполнение внешних запросов не включено.")
+  ).toBeVisible();
 });
