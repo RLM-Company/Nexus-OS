@@ -50,191 +50,310 @@ export class CustomConnectorModeStore {
 
   private rows(scope: CustomScope) {
     this.drafts.assertScope(scope);
-    return this.db.prepare(
-      "SELECT connector_id,mode,revision,generation,operation_ids_json,expires_at FROM kosmora_custom_connector_mode_grants WHERE owner_id=? AND project_id=? ORDER BY connector_id,mode"
-    ).all(scope.ownerId,scope.projectId) as ModeGrant[];
+    return this.db
+      .prepare(
+        "SELECT connector_id,mode,revision,generation,operation_ids_json,expires_at FROM kosmora_custom_connector_mode_grants WHERE owner_id=? AND project_id=? ORDER BY connector_id,mode"
+      )
+      .all(scope.ownerId, scope.projectId) as ModeGrant[];
   }
 
   list(scope: CustomScope) {
-    return this.rows(scope).map(({operation_ids_json, ...row})=>({
-      ...row, operations:JSON.parse(operation_ids_json) as string[],
-      available:row.expires_at>this.now(), execution_enabled:false
+    return this.rows(scope).map(({ operation_ids_json, ...row }) => ({
+      ...row,
+      operations: JSON.parse(operation_ids_json) as string[],
+      available: row.expires_at > this.now(),
+      execution_enabled: false
     }));
   }
 
-  configure(scope:CustomScope,connector:string,input:{
-    mode:CustomMode; revision:number; draft_sha256:string; operations:string[];
-    expected_generation:string|null; lifetime_seconds:number;
-  }) {
+  configure(
+    scope: CustomScope,
+    connector: string,
+    input: {
+      mode: CustomMode;
+      revision: number;
+      draft_sha256: string;
+      operations: string[];
+      expected_generation: string | null;
+      lifetime_seconds: number;
+    }
+  ) {
     validateMode(input.mode);
-    return this.tx(scope,()=>{
-      const saved=this.drafts.read(scope,connector);
-      if(saved.state!=="draft" || saved.revision!==input.revision ||
-        saved.draft.draft_sha256!==input.draft_sha256)
+    return this.tx(scope, () => {
+      const saved = this.drafts.read(scope, connector);
+      if (
+        saved.state !== "draft" ||
+        saved.revision !== input.revision ||
+        saved.draft.draft_sha256 !== input.draft_sha256
+      )
         throw Error("CUSTOM_REVISION_CONFLICT");
-      if(!Number.isSafeInteger(input.lifetime_seconds) || input.lifetime_seconds<60 ||
-        input.lifetime_seconds>86400 || !Array.isArray(input.operations) ||
-        !input.operations.length || input.operations.length>8 ||
-        new Set(input.operations).size!==input.operations.length ||
-        input.operations.some((id)=>!saved.draft.operations.some((op)=>op.id===id)))
+      if (
+        !Number.isSafeInteger(input.lifetime_seconds) ||
+        input.lifetime_seconds < 60 ||
+        input.lifetime_seconds > 86400 ||
+        !Array.isArray(input.operations) ||
+        !input.operations.length ||
+        input.operations.length > 8 ||
+        new Set(input.operations).size !== input.operations.length ||
+        input.operations.some((id) => !saved.draft.operations.some((op) => op.id === id))
+      )
         throw Error("CUSTOM_MODE_GRANT_INVALID");
-      const rows=this.rows(scope);
-      const previous=rows.find((row)=>row.connector_id===connector && row.mode===input.mode);
-      if((previous?.generation??null)!==input.expected_generation) throw Error("CUSTOM_MODE_CHANGED");
-      const other=rows.filter((row)=>row.mode===input.mode && row.connector_id!==connector && row.expires_at>this.now());
-      if(other.reduce((total,row)=>total+ids(row).length,0)+input.operations.length>8)
+      const rows = this.rows(scope);
+      const previous = rows.find(
+        (row) => row.connector_id === connector && row.mode === input.mode
+      );
+      if ((previous?.generation ?? null) !== input.expected_generation)
+        throw Error("CUSTOM_MODE_CHANGED");
+      const other = rows.filter(
+        (row) =>
+          row.mode === input.mode && row.connector_id !== connector && row.expires_at > this.now()
+      );
+      if (other.reduce((total, row) => total + ids(row).length, 0) + input.operations.length > 8)
         throw Error("CUSTOM_MODE_TOOL_LIMIT");
       // Expired grants are not authority; deleting them also erases old proposals.
-      this.db.prepare("DELETE FROM kosmora_custom_connector_mode_grants WHERE owner_id=? AND expires_at<=?")
-        .run(scope.ownerId,this.now());
-      this.db.prepare("DELETE FROM kosmora_custom_connector_mode_grants WHERE owner_id=? AND project_id=? AND connector_id=? AND mode=?")
-        .run(scope.ownerId,scope.projectId,connector,input.mode);
-      const total=this.db.prepare("SELECT COUNT(*) n FROM kosmora_custom_connector_mode_grants WHERE owner_id=?").get(scope.ownerId) as {n:number};
-      if(total.n>=32) throw Error("CUSTOM_MODE_GRANT_LIMIT");
-      const generation=randomUUID();
-      this.db.prepare(
-        "INSERT INTO kosmora_custom_connector_mode_grants(owner_id,project_id,connector_id,mode,revision,generation,operation_ids_json,expires_at) VALUES(?,?,?,?,?,?,?,?)"
-      ).run(scope.ownerId,scope.projectId,connector,input.mode,saved.revision,generation,
-        JSON.stringify([...input.operations].sort()),this.now()+input.lifetime_seconds*1000);
-      return this.list(scope).find((row)=>row.generation===generation)!;
+      this.db
+        .prepare(
+          "DELETE FROM kosmora_custom_connector_mode_grants WHERE owner_id=? AND expires_at<=?"
+        )
+        .run(scope.ownerId, this.now());
+      this.db
+        .prepare(
+          "DELETE FROM kosmora_custom_connector_mode_grants WHERE owner_id=? AND project_id=? AND connector_id=? AND mode=?"
+        )
+        .run(scope.ownerId, scope.projectId, connector, input.mode);
+      const total = this.db
+        .prepare("SELECT COUNT(*) n FROM kosmora_custom_connector_mode_grants WHERE owner_id=?")
+        .get(scope.ownerId) as { n: number };
+      if (total.n >= 32) throw Error("CUSTOM_MODE_GRANT_LIMIT");
+      const generation = randomUUID();
+      this.db
+        .prepare(
+          "INSERT INTO kosmora_custom_connector_mode_grants(owner_id,project_id,connector_id,mode,revision,generation,operation_ids_json,expires_at) VALUES(?,?,?,?,?,?,?,?)"
+        )
+        .run(
+          scope.ownerId,
+          scope.projectId,
+          connector,
+          input.mode,
+          saved.revision,
+          generation,
+          JSON.stringify([...input.operations].sort()),
+          this.now() + input.lifetime_seconds * 1000
+        );
+      return this.list(scope).find((row) => row.generation === generation)!;
     });
   }
 
-  revoke(scope:CustomScope,generation:string) {
-    return this.tx(scope,()=>{
-      const result=this.db.prepare(
-        "DELETE FROM kosmora_custom_connector_mode_grants WHERE owner_id=? AND project_id=? AND generation=?"
-      ).run(scope.ownerId,scope.projectId,generation);
-      if(result.changes!==1) throw Error("CUSTOM_MODE_CHANGED");
-      return {revoked:true};
+  revoke(scope: CustomScope, generation: string) {
+    return this.tx(scope, () => {
+      const result = this.db
+        .prepare(
+          "DELETE FROM kosmora_custom_connector_mode_grants WHERE owner_id=? AND project_id=? AND generation=?"
+        )
+        .run(scope.ownerId, scope.projectId, generation);
+      if (result.changes !== 1) throw Error("CUSTOM_MODE_CHANGED");
+      return { revoked: true };
     });
   }
 
-  private active(scope:CustomScope,generation:string,operation:string) {
-    const row=this.rows(scope).find((item)=>item.generation===generation);
-    if(!row || row.expires_at<=this.now() || !ids(row).includes(operation))
+  private active(scope: CustomScope, generation: string, operation: string) {
+    const row = this.rows(scope).find((item) => item.generation === generation);
+    if (!row || row.expires_at <= this.now() || !ids(row).includes(operation))
       throw Error("CUSTOM_MODE_CHANGED");
-    const saved=this.drafts.read(scope,row.connector_id);
-    if(saved.revision!==row.revision || saved.state!=="draft") throw Error("CUSTOM_MODE_CHANGED");
-    return {row,saved};
+    const saved = this.drafts.read(scope, row.connector_id);
+    if (saved.revision !== row.revision || saved.state !== "draft")
+      throw Error("CUSTOM_MODE_CHANGED");
+    return { row, saved };
   }
 
-  private plan(scope:CustomScope,generation:string,operation:string,args:unknown) {
-    const {row,saved}=this.active(scope,generation,operation);
-    const canonical=canonicalIntegrationArguments(args);
-    const serialized=JSON.stringify(canonical);
-    if(typeof serialized!=="string" || Buffer.byteLength(serialized)>16_384)
+  private plan(scope: CustomScope, generation: string, operation: string, args: unknown) {
+    const { row, saved } = this.active(scope, generation, operation);
+    const canonical = canonicalIntegrationArguments(args);
+    const serialized = JSON.stringify(canonical);
+    if (typeof serialized !== "string" || Buffer.byteLength(serialized) > 16_384)
       throw Error("CUSTOM_MODE_ARGUMENTS_LIMIT");
-    const plan=planCustomConnectorRequest(saved.draft,operation,canonical);
-    const sha=hash([scope.ownerId,scope.projectId,row.generation,row.mode,row.revision,operation,plan]);
-    return {row,saved,plan,sha,serialized};
+    const plan = planCustomConnectorRequest(saved.draft, operation, canonical);
+    const sha = hash([
+      scope.ownerId,
+      scope.projectId,
+      row.generation,
+      row.mode,
+      row.revision,
+      operation,
+      plan
+    ]);
+    return { row, saved, plan, sha, serialized };
   }
 
-  propose(scope:CustomScope,generation:string,operation:string,args:unknown,requestId:string) {
-    if(!uuid.test(requestId)) throw Error("CUSTOM_MODE_REQUEST_INVALID");
-    return this.tx(scope,()=>{
-      const planned=this.plan(scope,generation,operation,args);
-      const existing=this.db.prepare(
-        "SELECT * FROM kosmora_custom_connector_mode_proposals WHERE generation=? AND proposal_id=?"
-      ).get(generation,requestId) as Proposal|undefined;
-      if(existing){
-        if(existing.plan_sha256!==planned.sha || existing.operation_id!==operation ||
-          existing.arguments_json!==planned.serialized) throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
-      }else{
-        const count=this.db.prepare(
-          "SELECT COUNT(*) n FROM kosmora_custom_connector_mode_proposals p JOIN kosmora_custom_connector_mode_grants g USING(generation) WHERE g.owner_id=? AND g.expires_at>?"
-        ).get(scope.ownerId,this.now()) as {n:number};
-        if(count.n>=32) throw Error("CUSTOM_MODE_PROPOSAL_LIMIT");
-        this.db.prepare(
-          "INSERT INTO kosmora_custom_connector_mode_proposals(generation,proposal_id,operation_id,arguments_json,plan_sha256,created_at) VALUES(?,?,?,?,?,?)"
-        ).run(generation,requestId,operation,planned.serialized,planned.sha,this.now());
+  propose(
+    scope: CustomScope,
+    generation: string,
+    operation: string,
+    args: unknown,
+    requestId: string
+  ) {
+    if (!uuid.test(requestId)) throw Error("CUSTOM_MODE_REQUEST_INVALID");
+    return this.tx(scope, () => {
+      const planned = this.plan(scope, generation, operation, args);
+      const existing = this.db
+        .prepare(
+          "SELECT * FROM kosmora_custom_connector_mode_proposals WHERE generation=? AND proposal_id=?"
+        )
+        .get(generation, requestId) as Proposal | undefined;
+      if (existing) {
+        if (
+          existing.plan_sha256 !== planned.sha ||
+          existing.operation_id !== operation ||
+          existing.arguments_json !== planned.serialized
+        )
+          throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
+      } else {
+        const count = this.db
+          .prepare(
+            "SELECT COUNT(*) n FROM kosmora_custom_connector_mode_proposals p JOIN kosmora_custom_connector_mode_grants g USING(generation) WHERE g.owner_id=? AND g.expires_at>?"
+          )
+          .get(scope.ownerId, this.now()) as { n: number };
+        if (count.n >= 32) throw Error("CUSTOM_MODE_PROPOSAL_LIMIT");
+        this.db
+          .prepare(
+            "INSERT INTO kosmora_custom_connector_mode_proposals(generation,proposal_id,operation_id,arguments_json,plan_sha256,created_at) VALUES(?,?,?,?,?,?)"
+          )
+          .run(generation, requestId, operation, planned.serialized, planned.sha, this.now());
       }
       return {
-        status:"PROPOSAL_ONLY", proposal_id:requestId, mode:planned.row.mode,
-        connector_id:planned.row.connector_id, generation,
-        review_path:"/custom-integrations/"+encodeURIComponent(scope.projectId),
-        external_dispatched:false, owner_review_required:true
+        status: "PROPOSAL_ONLY",
+        proposal_id: requestId,
+        mode: planned.row.mode,
+        connector_id: planned.row.connector_id,
+        generation,
+        review_path: "/custom-integrations/" + encodeURIComponent(scope.projectId),
+        external_dispatched: false,
+        owner_review_required: true
       };
     });
   }
 
-  proposals(scope:CustomScope) {
-    return this.rows(scope).filter((row)=>row.expires_at>this.now()).flatMap((row)=>{
-      const items=this.db.prepare(
-        "SELECT proposal_id,operation_id,created_at FROM kosmora_custom_connector_mode_proposals WHERE generation=? ORDER BY created_at DESC"
-      ).all(row.generation);
-      return items.map((item)=>({...item,generation:row.generation,connector_id:row.connector_id,mode:row.mode,revision:row.revision}));
-    });
+  proposals(scope: CustomScope) {
+    return this.rows(scope)
+      .filter((row) => row.expires_at > this.now())
+      .flatMap((row) => {
+        const items = this.db
+          .prepare(
+            "SELECT proposal_id,operation_id,created_at FROM kosmora_custom_connector_mode_proposals WHERE generation=? ORDER BY created_at DESC"
+          )
+          .all(row.generation);
+        return items.map((item) => ({
+          ...item,
+          generation: row.generation,
+          connector_id: row.connector_id,
+          mode: row.mode,
+          revision: row.revision
+        }));
+      });
   }
 
-  review(scope:CustomScope,generation:string,proposalId:string) {
-    if (!this.rows(scope).some((row)=>row.generation===generation && row.expires_at>this.now()))
+  review(scope: CustomScope, generation: string, proposalId: string) {
+    if (
+      !this.rows(scope).some((row) => row.generation === generation && row.expires_at > this.now())
+    )
       throw Error("CUSTOM_MODE_PROPOSAL_NOT_FOUND");
-    const item=this.db.prepare(
-      "SELECT * FROM kosmora_custom_connector_mode_proposals WHERE generation=? AND proposal_id=?"
-    ).get(generation,proposalId) as Proposal|undefined;
-    if(!item) throw Error("CUSTOM_MODE_PROPOSAL_NOT_FOUND");
-    const args=JSON.parse(item.arguments_json) as unknown;
-    const planned=this.plan(scope,generation,item.operation_id,args);
-    if(planned.sha!==item.plan_sha256) throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
+    const item = this.db
+      .prepare(
+        "SELECT * FROM kosmora_custom_connector_mode_proposals WHERE generation=? AND proposal_id=?"
+      )
+      .get(generation, proposalId) as Proposal | undefined;
+    if (!item) throw Error("CUSTOM_MODE_PROPOSAL_NOT_FOUND");
+    const args = JSON.parse(item.arguments_json) as unknown;
+    const planned = this.plan(scope, generation, item.operation_id, args);
+    if (planned.sha !== item.plan_sha256) throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
     return {
-      proposal_id:proposalId, connector_id:planned.row.connector_id,
-      revision:planned.row.revision, draft_sha256:planned.saved.draft.draft_sha256,
-      operation_id:item.operation_id, arguments:args, plan:planned.plan,
-      external_dispatched:false, execution_authorized:false
+      proposal_id: proposalId,
+      connector_id: planned.row.connector_id,
+      revision: planned.row.revision,
+      draft_sha256: planned.saved.draft.draft_sha256,
+      operation_id: item.operation_id,
+      arguments: args,
+      plan: planned.plan,
+      external_dispatched: false,
+      execution_authorized: false
     };
   }
 
-  tools(scope:CustomScope,mode:CustomMode,allowed:()=>boolean):ProjectServiceTool[] {
-    try{
+  tools(scope: CustomScope, mode: CustomMode, allowed: () => boolean): ProjectServiceTool[] {
+    try {
       validateMode(mode);
-      if(!allowed()) return [];
-      const result:ProjectServiceTool[]=[];
-      for(const row of this.rows(scope).filter((item)=>item.mode===mode && item.expires_at>this.now())){
-        for(const operation of ids(row)){
-          const {saved}=this.active(scope,row.generation,operation);
-          const op=saved.draft.operations.find((candidate)=>candidate.id===operation)!;
-          const fields=(values:readonly {name:string;type:string;required:boolean}[])=>({
-            type:"object",
-            properties:Object.fromEntries(values.map((field)=>[field.name,{type:field.type}])),
-            required:values.filter((field)=>field.required).map((field)=>field.name),
-            additionalProperties:false
+      if (!allowed()) return [];
+      const result: ProjectServiceTool[] = [];
+      for (const row of this.rows(scope).filter(
+        (item) => item.mode === mode && item.expires_at > this.now()
+      )) {
+        for (const operation of ids(row)) {
+          const { saved } = this.active(scope, row.generation, operation);
+          const op = saved.draft.operations.find((candidate) => candidate.id === operation)!;
+          const fields = (
+            values: readonly { name: string; type: string; required: boolean }[]
+          ) => ({
+            type: "object",
+            properties: Object.fromEntries(
+              values.map((field) => [field.name, { type: field.type }])
+            ),
+            required: values.filter((field) => field.required).map((field) => field.name),
+            additionalProperties: false
           });
-          const pathFields=op.parameters.filter((field)=>field.location==="path");
-          const queryFields=op.parameters.filter((field)=>field.location==="query");
-          const parameters={
-            type:"object",
-            properties:{
-              ...(pathFields.length?{path:fields(pathFields)}:{}),
-              ...(queryFields.length?{query:fields(queryFields)}:{}),
-              ...(op.body?{body:fields(op.body.fields)}:{})
+          const pathFields = op.parameters.filter((field) => field.location === "path");
+          const queryFields = op.parameters.filter((field) => field.location === "query");
+          const parameters = {
+            type: "object",
+            properties: {
+              ...(pathFields.length ? { path: fields(pathFields) } : {}),
+              ...(queryFields.length ? { query: fields(queryFields) } : {}),
+              ...(op.body ? { body: fields(op.body.fields) } : {})
             },
-            required:[
-              ...(pathFields.some((field)=>field.required)?["path"]:[]),
-              ...(queryFields.some((field)=>field.required)?["query"]:[]),
-              ...(op.body?.required?["body"]:[])
+            required: [
+              ...(pathFields.some((field) => field.required) ? ["path"] : []),
+              ...(queryFields.some((field) => field.required) ? ["query"] : []),
+              ...(op.body?.required ? ["body"] : [])
             ],
-            additionalProperties:false
+            additionalProperties: false
           };
-          const active=()=>{
-            try {if(!allowed())return false; this.active(scope,row.generation,operation);return true;}
-            catch{return false;}
+          const active = () => {
+            try {
+              if (!allowed()) return false;
+              this.active(scope, row.generation, operation);
+              return true;
+            } catch {
+              return false;
+            }
           };
           result.push({
             active,
-            definition:{type:"function",function:{
-              name:"custom_plan_"+hash([mode,row.connector_id,operation]).slice(0,24),
-              description:"Prepare an owner-review proposal only for "+row.connector_id+" "+op.method+" "+op.path+". Does not access the remote service or execute an operation.",
-              parameters
-            }},
-            invoke:(args,requestId)=>{
-              if(!active()) return Promise.reject(Error("CUSTOM_MODE_CHANGED"));
-              return Promise.resolve(this.propose(scope,row.generation,operation,args,requestId));
+            definition: {
+              type: "function",
+              function: {
+                name: "custom_plan_" + hash([mode, row.connector_id, operation]).slice(0, 24),
+                description:
+                  "Prepare an owner-review proposal only for " +
+                  row.connector_id +
+                  " " +
+                  op.method +
+                  " " +
+                  op.path +
+                  ". Does not access the remote service or execute an operation.",
+                parameters
+              }
+            },
+            invoke: (args, requestId) => {
+              if (!active()) return Promise.reject(Error("CUSTOM_MODE_CHANGED"));
+              return Promise.resolve(
+                this.propose(scope, row.generation, operation, args, requestId)
+              );
             }
           });
         }
       }
-      return result.length<=8?result:[];
-    }catch{return [];}
+      return result.length <= 8 ? result : [];
+    } catch {
+      return [];
+    }
   }
 }
