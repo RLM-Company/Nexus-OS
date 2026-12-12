@@ -34,7 +34,8 @@ export function computeExecutionWaves(nodes: WorkDagNodeInput[]): string[][] {
     const cached = depths.get(id);
     if (cached !== undefined) return cached;
     let level = 0;
-    for (const dependency of byId.get(id)!.depends_on) level = Math.max(level, depth(dependency) + 1);
+    for (const dependency of byId.get(id)!.depends_on)
+      level = Math.max(level, depth(dependency) + 1);
     depths.set(id, level);
     return level;
   };
