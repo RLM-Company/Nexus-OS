@@ -10,6 +10,7 @@ import {
 import { CustomMcpExecution } from "../src/integrations/custom-connector-mcp-execution.js";
 import { customConnectorGrantPrivacy } from "../src/integrations/custom-connector-grant-privacy.js";
 import type { McpDiscovery } from "../src/mcp-discovery.js";
+import { bindMcpToolList, boundMcpCatalogDigest } from "../src/mcp-bound-catalog.js";
 
 it("rejects unsafe MCP endpoint syntax before persistence", () => {
   for (const endpoint of [
@@ -70,13 +71,17 @@ it("owner creates a connection, confirms discovery, approves observed tools, con
       expectedVersion: profile.version,
       issuedAt: now
     });
-    let catalog = ["contacts.list", "contacts.update"];
+    const catalog = ["contacts.list", "contacts.update"];
+    let schemaType = "integer";
+    const bound = () => bindMcpToolList({ tools: catalog.map((name) => ({ name, inputSchema: { type: "object", properties: { limit: { type: schemaType } } } })) });
     const discover = vi.fn((guard?: () => void) => {
       guard?.();
       return Promise.resolve({ tools: catalog, hasMore: false });
     });
-    const callTool = vi.fn((id: string, args: Record<string, unknown>, guard?: () => void) => {
+    const discoverBound = vi.fn((guard?: () => void) => { guard?.(); return Promise.resolve(bound()); });
+    const callTool = vi.fn((id: string, args: Record<string, unknown>, digest: string, guard?: () => void) => {
       guard?.();
+      if (boundMcpCatalogDigest(bound()) !== digest) return Promise.reject(Error("CUSTOM_MCP_CATALOG_CHANGED"));
       expect(id).toBe("fixture-list");
       expect(args).toEqual({ limit: 2 });
       return Promise.resolve({ content: [{ type: "text", text: "private-fixture-result" }] });
@@ -88,7 +93,8 @@ it("owner creates a connection, confirms discovery, approves observed tools, con
         projectId: scope.projectId,
         revision: "fixture",
         discover,
-        callTool,
+        discoverBound,
+        callBoundTool: callTool,
         approvedTools: [{ id: "fixture-list", name: "contacts.list", kind: "write" }]
       };
     });
@@ -121,6 +127,7 @@ it("owner creates a connection, confirms discovery, approves observed tools, con
     });
     const observed = store.read(scope, "crm");
     expect(observed.catalog).toEqual(catalog);
+    expect(observed.catalog_schema).toEqual(bound());
     expect(() =>
       store.approve(scope, "crm", observed, observed.catalog_sha256!, ["unknown"])
     ).toThrow("CUSTOM_MCP_CATALOG_CHANGED");
@@ -162,9 +169,9 @@ it("owner creates a connection, confirms discovery, approves observed tools, con
     const changed = { ...request, request_id: randomUUID() };
     expect((await execution.invoke(scope, "crm", changed)).status).toBe("WAITING_CONFIRMATION");
     approvePending();
-    catalog = ["contacts.list", "new-tool"];
+    schemaType = "string";
     expect((await execution.invoke(scope, "crm", changed)).status).toBe("RECOVERY_REQUIRED");
-    expect(callTool).toHaveBeenCalledTimes(1);
+    expect(callTool).toHaveBeenCalledTimes(2);
     expect(store.read(scope, "crm").calls_admitted).toBe(3);
     const privacy = customConnectorGrantPrivacy(db.sqlite, undefined, execution);
     expect(JSON.stringify(await privacy.export("owner-a"))).not.toMatch(
