@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { requestPublicMcp } from "./mcp-transport.js";
-import { bindMcpToolList, boundMcpCatalogDigest, type BoundMcpCatalog } from "./mcp-bound-catalog.js";
+import {
+  bindMcpToolList,
+  boundMcpCatalogDigest,
+  type BoundMcpCatalog
+} from "./mcp-bound-catalog.js";
 
 const VERSION = "2025-11-25";
 const SUPPORTED = new Set([VERSION, "2025-06-18"]);
@@ -27,7 +31,12 @@ export interface McpDiscovery {
   readDocument?(this: void, documentId?: string, assertActive?: () => void): Promise<string>;
   discover(assertActive?: () => void): Promise<{ tools: string[]; hasMore: boolean }>;
   discoverBound?(assertActive?: () => void): Promise<BoundMcpCatalog>;
-  callBoundTool?(id: string, args: Record<string, unknown>, catalogDigest: string, assertActive?: () => void): Promise<Record<string, unknown>>;
+  callBoundTool?(
+    id: string,
+    args: Record<string, unknown>,
+    catalogDigest: string,
+    assertActive?: () => void
+  ): Promise<Record<string, unknown>>;
 }
 
 const record = (value: unknown): Record<string, unknown> => {
@@ -347,8 +356,10 @@ export function configuredMcpDiscovery(
         record(capabilities.tools);
         // Verify the exact descriptor set in the SAME session as the call.
         const catalog = bindMcpToolList(await call("tools/list"), KOSMORA_MCP_BEARER);
-        if (boundMcpCatalogDigest(catalog) !== catalogDigest ||
-            !catalog.tools.some((item) => item.name === tool.name))
+        if (
+          boundMcpCatalogDigest(catalog) !== catalogDigest ||
+          !catalog.tools.some((item) => item.name === tool.name)
+        )
           throw Error("CUSTOM_MCP_CATALOG_CHANGED");
         assertActive?.();
         const result = await call("tools/call", { name: tool.name, arguments: args });
@@ -356,7 +367,8 @@ export function configuredMcpDiscovery(
           (result.isError !== undefined && result.isError !== false) ||
           !Array.isArray(result.content) ||
           (KOSMORA_MCP_BEARER && JSON.stringify(result).includes(KOSMORA_MCP_BEARER))
-        ) throw Error("MCP_TOOL_FAILED");
+        )
+          throw Error("MCP_TOOL_FAILED");
         return result;
       }, assertActive);
     },
