@@ -143,6 +143,12 @@ it("requires two configured real owner identities and independent MFA approval; 
   expect((await app.inject(path + "/summary")).json()).toMatchObject({
     confirmed_gross_minor: { total: 0, orders: 0 },
     actual_profit: null,
+    receipt_diagnostics: {
+      spend_receipts: 0,
+      entitlement_receipts: 0,
+      inconsistent_pairs: 0,
+      media_without_exact_quote: 0
+    },
     bank_balance: null,
     execution_enabled: false
   });
@@ -168,6 +174,17 @@ it("requires two configured real owner identities and independent MFA approval; 
   expect((await approve()).json()).toMatchObject({ accepted: true, executed: false });
   expect((await app.inject(path + "/proposals")).json()).toMatchObject({
     items: [{ id: created.id, approvals: 1, state: "approved_for_manual_review", executed: false }]
+  });
+  db.sqlite
+    .prepare(
+      `INSERT INTO kosmora_owner_data_lifecycle
+      (owner_id,state,epoch,operation_id,started_at,updated_at)
+      VALUES (?,'quiescing',1,'finance-fence',datetime('now'),datetime('now'))`
+    )
+    .run("a");
+  expect((await approve()).json()).toMatchObject({ accepted: false });
+  expect((await app.inject(path + "/proposals")).json()).toMatchObject({
+    items: [{ id: created.id, state: "administrator_changed", executed: false }]
   });
   expect(db.sqlite.prepare("SELECT COUNT(*) n FROM pay_orders").get()?.n).toBe(0);
   expect(() => db.sqlite.prepare("DELETE FROM kosmora_finance_approvals").run()).toThrow(
