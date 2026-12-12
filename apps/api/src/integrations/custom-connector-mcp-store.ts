@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 import type { DatabaseSync } from "node:sqlite";
 import type { CustomConnectorStore, CustomScope } from "./custom-connector-store.js";
 import type { CustomCredentialCipher } from "./custom-connector-credentials.js";
+import { boundMcpCatalogDigest, validateBoundMcpCatalog } from "../mcp-bound-catalog.js";
 
 export type McpVersion = { generation: string; revision: number };
 type Row = {
@@ -83,15 +84,20 @@ export class CustomMcpStore {
   }
 
   private public(row: Row) {
-    const catalog = row.catalog_json === null ? null : names(JSON.parse(row.catalog_json), 100);
+    const raw: unknown = row.catalog_json === null ? null : JSON.parse(row.catalog_json);
+    // Previous name-only catalogs cannot authorize schema-bound calls.
+    const bound = raw === null || Array.isArray(raw) ? null : validateBoundMcpCatalog(raw);
+    const catalog = bound ? bound.tools.map((tool) => tool.name) : null;
     return {
       connector_id: row.connector_id,
       endpoint: row.endpoint,
       generation: row.generation,
       revision: row.revision,
       catalog,
-      catalog_sha256: catalog === null ? null : mcpHash([row.generation, row.revision, catalog]),
-      approved_tools: names(JSON.parse(row.approved_json), 32),
+      catalog_schema: bound,
+      catalog_bound_digest: bound ? boundMcpCatalogDigest(bound) : null,
+      catalog_sha256: bound ? mcpHash([row.generation, row.revision, boundMcpCatalogDigest(bound)]) : null,
+      approved_tools: bound ? names(JSON.parse(row.approved_json), 32) : [],
       expires_at: row.expires_at,
       max_calls: row.max_calls,
       calls_admitted: row.calls_admitted,
@@ -223,7 +229,7 @@ export class CustomMcpStore {
   }
 
   observe(scope: CustomScope, id: string, version: McpVersion, raw: unknown) {
-    const catalog = names(raw, 100);
+    const catalog = validateBoundMcpCatalog(raw);
     return this.tx(scope, () => {
       this.active(scope, id, version);
       this.db
