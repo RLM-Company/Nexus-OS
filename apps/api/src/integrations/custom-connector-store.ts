@@ -32,19 +32,26 @@ export class CustomConnectorStore {
 
   assertScope(scope: CustomScope) {
     if (
-      !this.db.prepare("SELECT 1 FROM projects WHERE id=? AND owner_id=?")
+      !this.db
+        .prepare("SELECT 1 FROM projects WHERE id=? AND owner_id=?")
         .get(scope.projectId, scope.ownerId)
-    ) throw Error("CUSTOM_PROJECT_NOT_FOUND");
-    if (this.db.prepare(
-      "SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'"
-    ).get(scope.ownerId)) throw Error("CUSTOM_OWNER_FENCED");
+    )
+      throw Error("CUSTOM_PROJECT_NOT_FOUND");
+    if (
+      this.db
+        .prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'")
+        .get(scope.ownerId)
+    )
+      throw Error("CUSTOM_OWNER_FENCED");
   }
 
   private head(scope: CustomScope, id: string) {
     if (!connectorPattern.test(id)) throw Error("CUSTOM_DRAFT_INPUT_INVALID");
-    return this.db.prepare(
-      "SELECT connector_id,revision,state,updated_at FROM kosmora_custom_connector_heads WHERE owner_id=? AND project_id=? AND connector_id=?"
-    ).get(scope.ownerId, scope.projectId, id) as Head | undefined;
+    return this.db
+      .prepare(
+        "SELECT connector_id,revision,state,updated_at FROM kosmora_custom_connector_heads WHERE owner_id=? AND project_id=? AND connector_id=?"
+      )
+      .get(scope.ownerId, scope.projectId, id) as Head | undefined;
   }
 
   private transaction<T>(scope: CustomScope, operation: () => T): T {
@@ -62,17 +69,21 @@ export class CustomConnectorStore {
 
   list(scope: CustomScope) {
     this.assertScope(scope);
-    return this.db.prepare(
-      "SELECT h.connector_id,h.revision,h.state,h.updated_at,r.draft_sha256 FROM kosmora_custom_connector_heads h JOIN kosmora_custom_connector_revisions r USING(owner_id,project_id,connector_id,revision) WHERE h.owner_id=? AND h.project_id=? ORDER BY h.connector_id"
-    ).all(scope.ownerId, scope.projectId);
+    return this.db
+      .prepare(
+        "SELECT h.connector_id,h.revision,h.state,h.updated_at,r.draft_sha256 FROM kosmora_custom_connector_heads h JOIN kosmora_custom_connector_revisions r USING(owner_id,project_id,connector_id,revision) WHERE h.owner_id=? AND h.project_id=? ORDER BY h.connector_id"
+      )
+      .all(scope.ownerId, scope.projectId);
   }
 
   history(scope: CustomScope, id: string) {
     this.assertScope(scope);
     if (!this.head(scope, id)) throw Error("CUSTOM_CONNECTOR_NOT_FOUND");
-    return this.db.prepare(
-      "SELECT revision,draft_sha256,created_at FROM kosmora_custom_connector_revisions WHERE owner_id=? AND project_id=? AND connector_id=? ORDER BY revision DESC"
-    ).all(scope.ownerId, scope.projectId, id);
+    return this.db
+      .prepare(
+        "SELECT revision,draft_sha256,created_at FROM kosmora_custom_connector_revisions WHERE owner_id=? AND project_id=? AND connector_id=? ORDER BY revision DESC"
+      )
+      .all(scope.ownerId, scope.projectId, id);
   }
 
   read(scope: CustomScope, id: string, revision?: number) {
@@ -81,9 +92,11 @@ export class CustomConnectorStore {
     if (!head) throw Error("CUSTOM_CONNECTOR_NOT_FOUND");
     const selected = revision ?? head.revision;
     checkRevision(selected);
-    const row = this.db.prepare(
-      "SELECT revision,draft_sha256,draft_json,created_at FROM kosmora_custom_connector_revisions WHERE owner_id=? AND project_id=? AND connector_id=? AND revision=?"
-    ).get(scope.ownerId, scope.projectId, id, selected) as Revision | undefined;
+    const row = this.db
+      .prepare(
+        "SELECT revision,draft_sha256,draft_json,created_at FROM kosmora_custom_connector_revisions WHERE owner_id=? AND project_id=? AND connector_id=? AND revision=?"
+      )
+      .get(scope.ownerId, scope.projectId, id, selected) as Revision | undefined;
     if (!row) throw Error("CUSTOM_CONNECTOR_NOT_FOUND");
     const draft = JSON.parse(row.draft_json) as CustomConnectorDraft;
     const { draft_sha256, ...unsigned } = draft;
@@ -94,11 +107,23 @@ export class CustomConnectorStore {
       draft.execution_enabled !== false ||
       draft.transport_wired !== false ||
       draft.credentials_imported !== false
-    ) throw Error("CUSTOM_REVISION_INTEGRITY_FAILED");
-    return { connector_id: id, revision: row.revision, state: head.state, created_at: row.created_at, draft };
+    )
+      throw Error("CUSTOM_REVISION_INTEGRITY_FAILED");
+    return {
+      connector_id: id,
+      revision: row.revision,
+      state: head.state,
+      created_at: row.created_at,
+      draft
+    };
   }
 
-  save(scope: CustomScope, input: CustomConnectorDraftInput, expectedRevision: number, reviewedDigest: string) {
+  save(
+    scope: CustomScope,
+    input: CustomConnectorDraftInput,
+    expectedRevision: number,
+    reviewedDigest: string
+  ) {
     this.assertScope(scope);
     checkRevision(expectedRevision, true);
     const draft = compileCustomConnectorDraft(input);
@@ -112,27 +137,42 @@ export class CustomConnectorStore {
       if ((current?.revision ?? 0) !== expectedRevision) throw Error("CUSTOM_REVISION_CONFLICT");
       if (current) {
         const previous = this.read(scope, input.connectorId);
-        if (previous.draft.draft_sha256 === reviewedDigest && current.state === "draft") return previous;
+        if (previous.draft.draft_sha256 === reviewedDigest && current.state === "draft")
+          return previous;
       }
-      const totals = this.db.prepare(
-        "SELECT COUNT(*) n,COALESCE(SUM(length(CAST(draft_json AS BLOB))),0) bytes FROM kosmora_custom_connector_revisions WHERE owner_id=?"
-      ).get(scope.ownerId) as { n: number; bytes: number };
+      const totals = this.db
+        .prepare(
+          "SELECT COUNT(*) n,COALESCE(SUM(length(CAST(draft_json AS BLOB))),0) bytes FROM kosmora_custom_connector_revisions WHERE owner_id=?"
+        )
+        .get(scope.ownerId) as { n: number; bytes: number };
       if (expectedRevision >= 16 || totals.n >= 128 || totals.bytes + bytes > 8 * 1024 * 1024)
         throw Error("CUSTOM_LIBRARY_LIMIT");
       if (!current) {
-        const count = this.db.prepare(
-          "SELECT COUNT(*) n FROM kosmora_custom_connector_heads WHERE owner_id=?"
-        ).get(scope.ownerId) as { n: number };
+        const count = this.db
+          .prepare("SELECT COUNT(*) n FROM kosmora_custom_connector_heads WHERE owner_id=?")
+          .get(scope.ownerId) as { n: number };
         if (count.n >= 32) throw Error("CUSTOM_LIBRARY_LIMIT");
       }
       const revision = expectedRevision + 1;
       const at = this.now();
-      this.db.prepare(
-        "INSERT INTO kosmora_custom_connector_revisions(owner_id,project_id,connector_id,revision,draft_sha256,draft_json,created_at) VALUES(?,?,?,?,?,?,?)"
-      ).run(scope.ownerId, scope.projectId, input.connectorId, revision, reviewedDigest, serialized, at);
-      this.db.prepare(
-        "INSERT INTO kosmora_custom_connector_heads(owner_id,project_id,connector_id,revision,state,updated_at) VALUES(?,?,?,?,'draft',?) ON CONFLICT(owner_id,project_id,connector_id) DO UPDATE SET revision=excluded.revision,state='draft',updated_at=excluded.updated_at"
-      ).run(scope.ownerId, scope.projectId, input.connectorId, revision, at);
+      this.db
+        .prepare(
+          "INSERT INTO kosmora_custom_connector_revisions(owner_id,project_id,connector_id,revision,draft_sha256,draft_json,created_at) VALUES(?,?,?,?,?,?,?)"
+        )
+        .run(
+          scope.ownerId,
+          scope.projectId,
+          input.connectorId,
+          revision,
+          reviewedDigest,
+          serialized,
+          at
+        );
+      this.db
+        .prepare(
+          "INSERT INTO kosmora_custom_connector_heads(owner_id,project_id,connector_id,revision,state,updated_at) VALUES(?,?,?,?,'draft',?) ON CONFLICT(owner_id,project_id,connector_id) DO UPDATE SET revision=excluded.revision,state='draft',updated_at=excluded.updated_at"
+        )
+        .run(scope.ownerId, scope.projectId, input.connectorId, revision, at);
       return this.read(scope, input.connectorId);
     });
   }
@@ -143,10 +183,17 @@ export class CustomConnectorStore {
       const current = this.head(scope, id);
       if (!current) throw Error("CUSTOM_CONNECTOR_NOT_FOUND");
       if (current.revision !== expectedRevision) throw Error("CUSTOM_REVISION_CONFLICT");
-      this.db.prepare(
-        "UPDATE kosmora_custom_connector_heads SET state='revoked',updated_at=? WHERE owner_id=? AND project_id=? AND connector_id=?"
-      ).run(this.now(), scope.ownerId, scope.projectId, id);
-      return { connector_id: id, revision: expectedRevision, state: "revoked", execution_enabled: false };
+      this.db
+        .prepare(
+          "UPDATE kosmora_custom_connector_heads SET state='revoked',updated_at=? WHERE owner_id=? AND project_id=? AND connector_id=?"
+        )
+        .run(this.now(), scope.ownerId, scope.projectId, id);
+      return {
+        connector_id: id,
+        revision: expectedRevision,
+        state: "revoked",
+        execution_enabled: false
+      };
     });
   }
 }
