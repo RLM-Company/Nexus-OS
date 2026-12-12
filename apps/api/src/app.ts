@@ -18,6 +18,9 @@ import { registerComputerControlRoutes } from "./computer-control/routes.js";
 import { registerApexRoutes } from "./apex-routes.js";
 import { registerConnectorRoutes } from "./connector-routes.js";
 import type { CustomConnectorStore } from "./integrations/custom-connector-store.js";
+import type { CustomConnectorGrantStore } from "./integrations/custom-connector-grant-store.js";
+import type { CustomConnectorExecution } from "./integrations/custom-connector-execution.js";
+import { registerCustomConnectorExecutionRoutes } from "./integrations/custom-connector-execution-routes.js";
 import { registerCustomConnectorLibraryRoutes } from "./integrations/custom-connector-library-routes.js";
 import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
@@ -301,6 +304,7 @@ import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 export interface AppDependencies {
   serviceAccounts?: ServiceAccounts;
   customConnectorStore?: CustomConnectorStore;
+  customConnectorRuntime?: { grants: CustomConnectorGrantStore; execution: CustomConnectorExecution };
   serviceConnections?: readonly ServiceConnection[];
   mcpDiscovery?: McpDiscovery | undefined;
   indexedRecall?: IndexedMemoryRecall | undefined;
@@ -1006,6 +1010,15 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       },
       dependencies.customConnectorStore
     );
+  if (dependencies.customConnectorRuntime)
+    registerCustomConnectorExecutionRoutes(app, {
+      ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+      ...(dependencies.emergencyStopStore ? { stop: dependencies.emergencyStopStore } : {}),
+      ownerActive: (ownerId) =>
+        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+      origin: dependencies.config.webOrigin,
+      identityFor
+    }, dependencies.customConnectorRuntime.grants, dependencies.customConnectorRuntime.execution);
   if (dependencies.projectStore) registerApexRoutes(app, dependencies.projectStore, identityFor);
   if (dependencies.payStore)
     registerPayRoutes(app, {
