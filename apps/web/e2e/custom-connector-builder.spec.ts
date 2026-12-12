@@ -94,25 +94,60 @@ test("custom connector import previews locally, requires review and saves a scop
       });
     if (path === base + "/crm/grant") {
       if (req.method() === "POST") {
-        expect(req.postDataJSON()).toEqual({ revision: 1, draft_sha256: digest, operations: [draft.operations[0]!.id], credential: null, lifetime_seconds: 3600, max_calls: 1 });
+        expect(req.postDataJSON()).toEqual({
+          revision: 1,
+          draft_sha256: digest,
+          operations: [draft.operations[0]!.id],
+          credential: null,
+          lifetime_seconds: 3600,
+          max_calls: 1
+        });
         externalGrant = true;
       }
-      return route.fulfill({ json: { connected: externalGrant, grant: externalGrant ? {
-        generation: grantGeneration, revision: 1, operations: [draft.operations[0]!.id], expires_at: 9999999999999, max_calls: 1, calls_admitted: 0, credential_configured: false
-      } : null } });
+      return route.fulfill({
+        json: {
+          connected: externalGrant,
+          grant: externalGrant
+            ? {
+                generation: grantGeneration,
+                revision: 1,
+                operations: [draft.operations[0]!.id],
+                expires_at: 9999999999999,
+                max_calls: 1,
+                calls_admitted: 0,
+                credential_configured: false
+              }
+            : null
+        }
+      });
     }
     const proposalPath = base + "-mode/proposals/" + generation + "/" + proposal;
     if (path === proposalPath + "/execution-preview") {
       expect(externalGrant).toBe(true);
       expect(req.postDataJSON()).toEqual({ grant_generation: grantGeneration });
-      return route.fulfill({ json: { plan: { method: "GET", url: "https://api.example.com/contacts" },
-        reviewed_plan_sha256: planDigest, request_id: proposal, grant_generation: grantGeneration, proposal_generation: generation } });
+      return route.fulfill({
+        json: {
+          plan: { method: "GET", url: "https://api.example.com/contacts" },
+          reviewed_plan_sha256: planDigest,
+          request_id: proposal,
+          grant_generation: grantGeneration,
+          proposal_generation: generation
+        }
+      });
     }
     if (path === proposalPath + "/execute") {
-      expect(req.postDataJSON()).toEqual({ grant_generation: grantGeneration, reviewed_plan_sha256: planDigest });
+      expect(req.postDataJSON()).toEqual({
+        grant_generation: grantGeneration,
+        reviewed_plan_sha256: planDigest
+      });
       expect(req.headers()["x-kosmora-integration-consent"]).toBe("explicit");
       confirmations++;
-      return route.fulfill({ json: confirmations === 1 ? { status: "WAITING_CONFIRMATION", confirmation_id: "fixture-confirmation" } : { status: "EXECUTED", replayed: false, response: { fixture: true } } });
+      return route.fulfill({
+        json:
+          confirmations === 1
+            ? { status: "WAITING_CONFIRMATION", confirmation_id: "fixture-confirmation" }
+            : { status: "EXECUTED", replayed: false, response: { fixture: true } }
+      });
     }
     if (path === base && req.method() === "GET") {
       return route.fulfill({
