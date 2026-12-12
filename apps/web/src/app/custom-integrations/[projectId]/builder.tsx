@@ -8,20 +8,44 @@ type Draft = {
   connector_id: string;
   base_url: string;
   draft_sha256: string;
-  operations: { id: string; method: string; path: string; exact_auth: unknown; parameters: unknown[]; body: unknown }[];
+  operations: {
+    id: string;
+    method: string;
+    path: string;
+    exact_auth: unknown;
+    parameters: unknown[];
+    body: unknown;
+  }[];
   skipped: { operation_index: number; reason: string }[];
   execution_enabled: false;
 };
-type Item = { connector_id: string; revision: number; state: "draft" | "revoked"; draft_sha256: string };
-type Preview = { draft: Draft; document: string; expectedRevision: number; evidence: { method: string; path: string; excerpt: string }[] };
+type Item = {
+  connector_id: string;
+  revision: number;
+  state: "draft" | "revoked";
+  draft_sha256: string;
+};
+type Preview = {
+  draft: Draft;
+  document: string;
+  expectedRevision: number;
+  evidence: { method: string; path: string; excerpt: string }[];
+};
 type Saved = { revision: number; state: string; draft: Draft };
 
-async function json<T>(url: string, signal: AbortSignal, method = "GET", data?: unknown): Promise<T> {
+async function json<T>(
+  url: string,
+  signal: AbortSignal,
+  method = "GET",
+  data?: unknown
+): Promise<T> {
   const response = await fetch(url, {
     method,
     cache: "no-store",
     signal,
-    ...(data === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) })
+    ...(data === undefined
+      ? {}
+      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) })
   });
   if (!response.ok) throw Error(String(response.status));
   return (await response.json()) as T;
@@ -50,10 +74,17 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
     alive.current = true;
     const controller = new AbortController();
     void json<{ items: Item[] }>(path, controller.signal)
-      .then((value) => { if (!controller.signal.aborted) setItems(value.items); })
-      .catch(() => { if (!controller.signal.aborted) setMessage("Библиотека недоступна. Проверьте проект и права доступа."); });
+      .then((value) => {
+        if (!controller.signal.aborted) setItems(value.items);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setMessage("Библиотека недоступна. Проверьте проект и права доступа.");
+      });
     void json<{ available: boolean }>(path + "/builder", controller.signal)
-      .then((value) => { if (!controller.signal.aborted) setAvailable(value.available); })
+      .then((value) => {
+        if (!controller.signal.aborted) setAvailable(value.available);
+      })
       .catch(() => undefined);
     return () => {
       alive.current = false;
@@ -79,9 +110,11 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
       await action(controller.signal);
     } catch (error) {
       if (!controller.signal.aborted && alive.current)
-        setMessage(error instanceof Error && error.message === "409"
-          ? "Версия или состояние изменились. Обновите список и проверьте черновик заново."
-          : "Действие не завершено. Проверьте параметры, права и состояние сервиса. Автоматического повтора нет.");
+        setMessage(
+          error instanceof Error && error.message === "409"
+            ? "Версия или состояние изменились. Обновите список и проверьте черновик заново."
+            : "Действие не завершено. Проверьте параметры, права и состояние сервиса. Автоматического повтора нет."
+        );
     } finally {
       if (active.current === controller) {
         active.current = null;
@@ -105,19 +138,26 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
     void run(async (signal) => {
       let result: Preview;
       if (mode === "ai") {
-        const response = await json<{ draft: Draft; document: string; evidence: Preview["evidence"] }>(
-          path + "/builder", signal, "POST", {
-            connector_id:id,base_url:baseUrl,documentation:source,
-            auth:auth === "api_key" ? {kind:auth,name:header} : {kind:auth},
-            consent:true,public_documentation_only:true
-          }
-        );
+        const response = await json<{
+          draft: Draft;
+          document: string;
+          evidence: Preview["evidence"];
+        }>(path + "/builder", signal, "POST", {
+          connector_id: id,
+          base_url: baseUrl,
+          documentation: source,
+          auth: auth === "api_key" ? { kind: auth, name: header } : { kind: auth },
+          consent: true,
+          public_documentation_only: true
+        });
         result = { ...response, expectedRevision };
       } else {
         const draft = await json<Draft>(path + "/preview", signal, "POST", {
-          connector_id:id,base_url:baseUrl,document:source
+          connector_id: id,
+          base_url: baseUrl,
+          document: source
         });
-        result = { draft, document:source, expectedRevision, evidence:[] };
+        result = { draft, document: source, expectedRevision, evidence: [] };
       }
       signal.throwIfAborted();
       setPreview(result);
@@ -127,12 +167,17 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
   function save() {
     if (!preview || !reviewed || preview.draft.execution_enabled !== false) return;
     void run(async (signal) => {
-      const result = await json<Saved>(path + "/" + encodeURIComponent(preview.draft.connector_id), signal, "PUT", {
-        expected_revision:preview.expectedRevision,
-        reviewed_draft_sha256:preview.draft.draft_sha256,
-        base_url:preview.draft.base_url,
-        document:preview.document
-      });
+      const result = await json<Saved>(
+        path + "/" + encodeURIComponent(preview.draft.connector_id),
+        signal,
+        "PUT",
+        {
+          expected_revision: preview.expectedRevision,
+          reviewed_draft_sha256: preview.draft.draft_sha256,
+          base_url: preview.draft.base_url,
+          document: preview.document
+        }
+      );
       signal.throwIfAborted();
       setSaved(result);
       setPreview(null);
@@ -142,100 +187,289 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
     });
   }
 
-  const canPrepare = !busy && !!items && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(id) &&
-    baseUrl.startsWith("https://") && source.trim().length > 0 &&
+  const canPrepare =
+    !busy &&
+    !!items &&
+    /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(id) &&
+    baseUrl.startsWith("https://") &&
+    source.trim().length > 0 &&
     (mode === "import" || (available && consent));
 
   return (
     <main className={styles.workspace}>
       <h1>Конструктор интеграций</h1>
-      <p>Создайте проверяемый черновик из документации API. Никаких внешних запросов, сохранения ключей или активации при импорте.</p>
-      <div role="status" aria-live="polite">{message}</div>
+      <p>
+        Создайте проверяемый черновик из документации API. Никаких внешних запросов, сохранения
+        ключей или активации при импорте.
+      </p>
+      <div role="status" aria-live="polite">
+        {message}
+      </div>
       <section className={styles.panel} aria-label="Новый коннектор">
         <h2>Новый коннектор или ревизия</h2>
         <fieldset disabled={busy} className={styles.form}>
-          <label>Идентификатор <input value={id} maxLength={64} onChange={(event) => { setId(event.target.value); invalidate(); }} placeholder="my-crm" /></label>
-          <label>Базовый HTTPS URL <input value={baseUrl} maxLength={512} onChange={(event) => { setBaseUrl(event.target.value); invalidate(); }} placeholder="https://api.example.com/v1" /></label>
-          <label>Источник
-            <select value={mode} onChange={(event) => { setMode(event.target.value === "ai" ? "ai" : "import"); setSource(""); invalidate(); }}>
+          <label>
+            Идентификатор{" "}
+            <input
+              value={id}
+              maxLength={64}
+              onChange={(event) => {
+                setId(event.target.value);
+                invalidate();
+              }}
+              placeholder="my-crm"
+            />
+          </label>
+          <label>
+            Базовый HTTPS URL{" "}
+            <input
+              value={baseUrl}
+              maxLength={512}
+              onChange={(event) => {
+                setBaseUrl(event.target.value);
+                invalidate();
+              }}
+              placeholder="https://api.example.com/v1"
+            />
+          </label>
+          <label>
+            Источник
+            <select
+              value={mode}
+              onChange={(event) => {
+                setMode(event.target.value === "ai" ? "ai" : "import");
+                setSource("");
+                invalidate();
+              }}
+            >
               <option value="import">OpenAPI / Swagger (JSON)</option>
               <option value="ai">ИИ: текст публичной документации</option>
             </select>
           </label>
-          {mode === "import" && <label>Файл спецификации
-            <input type="file" accept=".json,application/json" onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (!file) return;
-              invalidate();
-              setSource("");
-              if (file.size > 256000) { setMessage("Файл должен быть не больше 256 КБ."); return; }
-              void run(async (signal) => {
-                const value = await file.text();
-                signal.throwIfAborted();
-                setSource(value);
-              });
-            }} />
-          </label>}
-          <label>{mode === "ai" ? "Публичная документация" : "JSON спецификации"}
-            <textarea rows={9} value={source} maxLength={mode === "ai" ? 24000 : 256000}
-              onChange={(event) => { setSource(event.target.value); invalidate(); }} />
-          </label>
-          {mode === "ai" && <>
-            <label>Авторизация (не секрет)
-              <select value={auth} onChange={(event) => { setAuth(event.target.value); invalidate(); }}>
-                <option value="unknown">Не определена — только просмотр</option>
-                <option value="none">Не требуется</option>
-                <option value="bearer">Bearer</option>
-                <option value="api_key">API Key в заголовке</option>
-              </select>
+          {mode === "import" && (
+            <label>
+              Файл спецификации
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (!file) return;
+                  invalidate();
+                  setSource("");
+                  if (file.size > 256000) {
+                    setMessage("Файл должен быть не больше 256 КБ.");
+                    return;
+                  }
+                  void run(async (signal) => {
+                    const value = await file.text();
+                    signal.throwIfAborted();
+                    setSource(value);
+                  });
+                }}
+              />
             </label>
-            {auth === "api_key" && <label>Имя заголовка <input value={header} maxLength={64} onChange={(event) => { setHeader(event.target.value); invalidate(); }} /></label>}
-            <p>{available ? "Модель получает только введённую документацию; запрос учитывается в лимите." : "ИИ-конструктор не включён или недоступен по политике проекта."}</p>
-            <label><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} /> Документация публичная, без ключей и личных данных. Разрешаю один запрос к модели.</label>
-          </>}
+          )}
+          <label>
+            {mode === "ai" ? "Публичная документация" : "JSON спецификации"}
+            <textarea
+              rows={9}
+              value={source}
+              maxLength={mode === "ai" ? 24000 : 256000}
+              onChange={(event) => {
+                setSource(event.target.value);
+                invalidate();
+              }}
+            />
+          </label>
+          {mode === "ai" && (
+            <>
+              <label>
+                Авторизация (не секрет)
+                <select
+                  value={auth}
+                  onChange={(event) => {
+                    setAuth(event.target.value);
+                    invalidate();
+                  }}
+                >
+                  <option value="unknown">Не определена — только просмотр</option>
+                  <option value="none">Не требуется</option>
+                  <option value="bearer">Bearer</option>
+                  <option value="api_key">API Key в заголовке</option>
+                </select>
+              </label>
+              {auth === "api_key" && (
+                <label>
+                  Имя заголовка{" "}
+                  <input
+                    value={header}
+                    maxLength={64}
+                    onChange={(event) => {
+                      setHeader(event.target.value);
+                      invalidate();
+                    }}
+                  />
+                </label>
+              )}
+              <p>
+                {available
+                  ? "Модель получает только введённую документацию; запрос учитывается в лимите."
+                  : "ИИ-конструктор не включён или недоступен по политике проекта."}
+              </p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={consent}
+                  onChange={(event) => setConsent(event.target.checked)}
+                />{" "}
+                Документация публичная, без ключей и личных данных. Разрешаю один запрос к модели.
+              </label>
+            </>
+          )}
         </fieldset>
-        <button type="button" disabled={!canPrepare} onClick={prepare}>{mode === "ai" ? "Подготовить черновик с ИИ" : "Проверить спецификацию"}</button>
-        {busy && <button type="button" onClick={() => { active.current?.abort(); setMessage("Запрос отменён локально. Если он уже отправлен, расход может быть учтён."); }}>Отменить ожидание</button>}
+        <button type="button" disabled={!canPrepare} onClick={prepare}>
+          {mode === "ai" ? "Подготовить черновик с ИИ" : "Проверить спецификацию"}
+        </button>
+        {busy && (
+          <button
+            type="button"
+            onClick={() => {
+              active.current?.abort();
+              setMessage(
+                "Запрос отменён локально. Если он уже отправлен, расход может быть учтён."
+              );
+            }}
+          >
+            Отменить ожидание
+          </button>
+        )}
       </section>
-      {preview && <section className={styles.panel} aria-label="Предпросмотр">
-        <h2>Предпросмотр — {preview.draft.connector_id}</h2>
-        <p>{preview.draft.base_url} · операций: {preview.draft.operations.length} · пропущено: {preview.draft.skipped.length}</p>
-        <p>Версия для сохранения: {preview.expectedRevision + 1}. Доступ не предоставлен. Проверьте поля и авторизацию по оригиналу.</p>
-        {preview.draft.operations.map((operation) => <details key={operation.id}>
-          <summary>{operation.method} {operation.path}</summary>
-          <pre>{JSON.stringify({ parameters:operation.parameters, body:operation.body, auth:operation.exact_auth }, null, 2)}</pre>
-          {preview.evidence.filter((entry) => entry.path === operation.path && entry.method === operation.method).map((entry) => <p key={entry.method + entry.path}>Источник: {entry.excerpt}</p>)}
-        </details>)}
-        {preview.draft.skipped.length > 0 && <pre>{JSON.stringify(preview.draft.skipped,null,2)}</pre>}
-        <label><input type="checkbox" checked={reviewed} disabled={busy} onChange={(event) => setReviewed(event.target.checked)} /> Проверил операции и адрес. Сохраняю только черновик.</label>
-        <button type="button" disabled={busy || !reviewed || !preview.draft.operations.length} onClick={save}>Сохранить черновик</button>
-      </section>}
+      {preview && (
+        <section className={styles.panel} aria-label="Предпросмотр">
+          <h2>Предпросмотр — {preview.draft.connector_id}</h2>
+          <p>
+            {preview.draft.base_url} · операций: {preview.draft.operations.length} · пропущено:{" "}
+            {preview.draft.skipped.length}
+          </p>
+          <p>
+            Версия для сохранения: {preview.expectedRevision + 1}. Доступ не предоставлен. Проверьте
+            поля и авторизацию по оригиналу.
+          </p>
+          {preview.draft.operations.map((operation) => (
+            <details key={operation.id}>
+              <summary>
+                {operation.method} {operation.path}
+              </summary>
+              <pre>
+                {JSON.stringify(
+                  {
+                    parameters: operation.parameters,
+                    body: operation.body,
+                    auth: operation.exact_auth
+                  },
+                  null,
+                  2
+                )}
+              </pre>
+              {preview.evidence
+                .filter(
+                  (entry) => entry.path === operation.path && entry.method === operation.method
+                )
+                .map((entry) => (
+                  <p key={entry.method + entry.path}>Источник: {entry.excerpt}</p>
+                ))}
+            </details>
+          ))}
+          {preview.draft.skipped.length > 0 && (
+            <pre>{JSON.stringify(preview.draft.skipped, null, 2)}</pre>
+          )}
+          <label>
+            <input
+              type="checkbox"
+              checked={reviewed}
+              disabled={busy}
+              onChange={(event) => setReviewed(event.target.checked)}
+            />{" "}
+            Проверил операции и адрес. Сохраняю только черновик.
+          </label>
+          <button
+            type="button"
+            disabled={busy || !reviewed || !preview.draft.operations.length}
+            onClick={save}
+          >
+            Сохранить черновик
+          </button>
+        </section>
+      )}
       <section className={styles.panel} aria-label="Библиотека интеграций">
         <h2>Библиотека</h2>
-        <button type="button" disabled={busy} onClick={() => void run(refresh)}>Обновить</button>
+        <button type="button" disabled={busy} onClick={() => void run(refresh)}>
+          Обновить
+        </button>
         {items?.length === 0 && <p>Пока нет черновиков.</p>}
-        {items?.map((item) => <div key={item.connector_id} className={styles.row}>
-          <span>{item.connector_id} · v{item.revision} · {item.state === "revoked" ? "отозван" : "черновик"}</span>
-          <button type="button" disabled={busy} onClick={() => void run(async (signal) => {
-            const result = await json<Saved>(path + "/" + encodeURIComponent(item.connector_id),signal);
-            signal.throwIfAborted();
-            setSaved(result);
-          })}>Открыть</button>
-          <button type="button" disabled={busy || item.state === "revoked"} onClick={() => {
-            if (!window.confirm("Отозвать черновик и связанный доступ?")) return;
-            void run(async (signal) => {
-              await json(path + "/" + encodeURIComponent(item.connector_id) + "/revoke",signal,"POST",{expected_revision:item.revision});
-              signal.throwIfAborted();
-              setSaved(null);
-              await refresh(signal);
-            });
-          }}>Отозвать</button>
-        </div>)}
-        {saved && <details open><summary>{saved.draft.connector_id} · ревизия {saved.revision}</summary>
-          <pre>{JSON.stringify(saved.draft,null,2)}</pre>
-        </details>}
+        {items?.map((item) => (
+          <div key={item.connector_id} className={styles.row}>
+            <span>
+              {item.connector_id} · v{item.revision} ·{" "}
+              {item.state === "revoked" ? "отозван" : "черновик"}
+            </span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void run(async (signal) => {
+                  const result = await json<Saved>(
+                    path + "/" + encodeURIComponent(item.connector_id),
+                    signal
+                  );
+                  signal.throwIfAborted();
+                  setSaved(result);
+                })
+              }
+            >
+              Открыть
+            </button>
+            <button
+              type="button"
+              disabled={busy || item.state === "revoked"}
+              onClick={() => {
+                if (!window.confirm("Отозвать черновик и связанный доступ?")) return;
+                void run(async (signal) => {
+                  await json(
+                    path + "/" + encodeURIComponent(item.connector_id) + "/revoke",
+                    signal,
+                    "POST",
+                    { expected_revision: item.revision }
+                  );
+                  signal.throwIfAborted();
+                  setSaved(null);
+                  await refresh(signal);
+                });
+              }}
+            >
+              Отозвать
+            </button>
+          </div>
+        ))}
+        {saved && (
+          <details open>
+            <summary>
+              {saved.draft.connector_id} · ревизия {saved.revision}
+            </summary>
+            <pre>{JSON.stringify(saved.draft, null, 2)}</pre>
+          </details>
+        )}
       </section>
-      <ModeProposals key={saved ? saved.draft.connector_id + ':' + String(saved.revision) + ':' + saved.state : 'none'} projectId={projectId} saved={saved} />
+      <ModeProposals
+        key={
+          saved
+            ? saved.draft.connector_id + ":" + String(saved.revision) + ":" + saved.state
+            : "none"
+        }
+        projectId={projectId}
+        saved={saved}
+      />
     </main>
   );
 }
