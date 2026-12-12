@@ -1044,7 +1044,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         identityFor
       },
       dependencies.customConnectorModeStore,
-      dependencies.customConnectorRuntime ? new CustomConnectorHandoff(dependencies.customConnectorModeStore, dependencies.customConnectorRuntime.execution) : undefined
+      dependencies.customConnectorRuntime
+        ? new CustomConnectorHandoff(
+            dependencies.customConnectorModeStore,
+            dependencies.customConnectorRuntime.execution
+          )
+        : undefined
     );
   registerCustomConnectorBuilderRoutes(
     app,
