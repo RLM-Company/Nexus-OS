@@ -18,7 +18,7 @@ type Call = {
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export class CustomConnectorExecution {
-  private readonly pending = new Map<string, Set<{ controller: AbortController; done: Promise<unknown> }>>();
+  private readonly pending = new Map<string, Set<{ controller: AbortController; done: Promise<unknown>; projectId: string; connectorId: string; generation: string }>>();
   constructor(
     private readonly grants: CustomConnectorGrantStore,
     private readonly policy: PolicyStore,
@@ -87,7 +87,7 @@ export class CustomConnectorExecution {
       input: { revision: call.revision, generation: call.generation, operation_id: call.operation_id,
         reviewed_plan_sha256: call.reviewed_plan_sha256 }
     });
-    const entry = {controller,done:job};
+    const entry = {controller,done:job,projectId:scope.projectId,connectorId:id,generation:call.generation};
     active.add(entry);
     try {
       const outcome = await job;
@@ -109,7 +109,9 @@ export class CustomConnectorExecution {
     await Promise.allSettled(active.map((entry) => entry.done));
   }
 
-  abort(owner: string) {
-    for(const entry of this.pending.get(owner) ?? []) entry.controller.abort();
+  abort(scope: CustomScope, id: string, generation: string) {
+    for(const entry of this.pending.get(scope.ownerId) ?? []) {
+      if(entry.projectId===scope.projectId && entry.connectorId===id && entry.generation===generation) entry.controller.abort();
+    }
   }
 }
