@@ -89,18 +89,18 @@ export class CustomConnectorExecution {
         "external.communicate",
         "workspace.write"
       ],
-      async execute() {
+      execute: async () => {
         guard();
-        const credential = thisService.grants.admit(
+        const credential = this.grants.admit(
           scope,
           id,
           call.revision,
           call.generation,
           call.operation_id
         );
-        const result = await thisService.transport({
+        const result = await this.transport({
           plan: reviewed.plan,
-          approvedBaseUrl: thisService.grants.assertActive(
+          approvedBaseUrl: this.grants.assertActive(
             scope,
             id,
             call.revision,
@@ -120,7 +120,6 @@ export class CustomConnectorExecution {
         };
       }
     });
-    const thisService = this;
     const job = runtime.invoke({
       toolId: "integration.custom-http.call",
       projectId: scope.projectId,
