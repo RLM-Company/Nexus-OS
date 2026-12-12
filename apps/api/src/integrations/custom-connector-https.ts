@@ -10,8 +10,13 @@ const safeOctets = (address: string) => {
   // private, loopback, link-local, CGNAT, benchmarking, documentation,
   // multicast and reserved ranges. IPv6 is intentionally unsupported.
   return !(
-    a === undefined || b === undefined || c === undefined ||
-    a === 0 || a === 10 || a === 127 || a >= 224 ||
+    a === undefined ||
+    b === undefined ||
+    c === undefined ||
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 ||
     (a === 100 && b >= 64 && b <= 127) ||
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
@@ -21,16 +26,22 @@ const safeOctets = (address: string) => {
   );
 };
 
-export function selectPublicConnectorAddress(addresses: readonly { address: string; family: number }[]) {
+export function selectPublicConnectorAddress(
+  addresses: readonly { address: string; family: number }[]
+) {
   if (
-    !addresses.length || addresses.length > 32 ||
+    !addresses.length ||
+    addresses.length > 32 ||
     addresses.some((item) => item.family !== 4 || !safeOctets(item.address))
-  ) throw Error("CUSTOM_DESTINATION_NOT_PUBLIC");
+  )
+    throw Error("CUSTOM_DESTINATION_NOT_PUBLIC");
   return addresses[0]!.address;
 }
 
-type Credential = { kind: "none" } | { kind: "bearer"; value: string } |
-  { kind: "api_key"; name: string; value: string };
+type Credential =
+  | { kind: "none" }
+  | { kind: "bearer"; value: string }
+  | { kind: "api_key"; name: string; value: string };
 type Result = { status: number; body: unknown };
 type TransportInput = {
   plan: CustomRequestPlan;
@@ -43,14 +54,15 @@ type TransportInput = {
 export function connectorCredentialHeaders(credential: Credential) {
   const headers: Record<string, string> = { accept: "application/json" };
   if (credential.kind === "none") return headers;
-  if (!/^[\x21-\x7e]{1,8192}$/u.test(credential.value))
-    throw Error("CUSTOM_CREDENTIAL_INVALID");
+  if (!/^[\x21-\x7e]{1,8192}$/u.test(credential.value)) throw Error("CUSTOM_CREDENTIAL_INVALID");
   if (credential.kind === "bearer") headers.authorization = "Bearer " + credential.value;
   else if (credential.kind === "api_key") {
     const name = credential.name.toLowerCase();
     // Only conventional API-key header names, not arbitrary hop-by-hop or
     // request override headers. Further auth schemes require separate review.
-    if (!/^(?:x-api-key|api-key|x-auth-token|x-access-token|x-[a-z0-9-]{1,40}-api-key)$/u.test(name))
+    if (
+      !/^(?:x-api-key|api-key|x-auth-token|x-access-token|x-[a-z0-9-]{1,40}-api-key)$/u.test(name)
+    )
       throw Error("CUSTOM_CREDENTIAL_HEADER_UNSUPPORTED");
     headers[name] = credential.value;
   } else throw Error("CUSTOM_CREDENTIAL_INVALID");
@@ -68,14 +80,24 @@ export async function executeCustomHttpsRequest(input: TransportInput): Promise<
   const base = new URL(input.approvedBaseUrl);
   const prefix = base.pathname.replace(/\/$/u, "");
   if (
-    url.protocol !== "https:" || url.port || url.username || url.password || url.hash ||
-    base.username || base.password || base.search || base.hash ||
-    url.origin !== base.origin || !url.pathname.startsWith(prefix + "/") ||
+    url.protocol !== "https:" ||
+    url.port ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    base.username ||
+    base.password ||
+    base.search ||
+    base.hash ||
+    url.origin !== base.origin ||
+    !url.pathname.startsWith(prefix + "/") ||
     isIP(url.hostname.replace(/^\[|\]$/gu, "")) !== 0 ||
     !["GET", "POST", "PUT", "PATCH", "DELETE"].includes(input.plan.method) ||
     (input.plan.method === "GET" && input.plan.body !== undefined) ||
-    url.href.length > 8192 || Buffer.byteLength(input.plan.body ?? "") > 64_000
-  ) throw Error("CUSTOM_DESTINATION_NOT_APPROVED");
+    url.href.length > 8192 ||
+    Buffer.byteLength(input.plan.body ?? "") > 64_000
+  )
+    throw Error("CUSTOM_DESTINATION_NOT_APPROVED");
   const headers = connectorCredentialHeaders(input.credential);
   if (input.plan.body !== undefined) {
     headers["content-type"] = "application/json";
@@ -93,57 +115,67 @@ export async function executeCustomHttpsRequest(input: TransportInput): Promise<
       onAbort = () => reject(Error("CUSTOM_REQUEST_ABORTED"));
       signal.addEventListener("abort", onAbort, { once: true });
     })
-  ]).finally(() => { if (onAbort) signal.removeEventListener("abort", onAbort); });
+  ]).finally(() => {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  });
   const address = selectPublicConnectorAddress(addresses);
   input.assertActive();
   signal.throwIfAborted();
   return new Promise<Result>((resolve, reject) => {
-    const req = httpsRequest({
-      // Connecting directly to the vetted IP avoids a second DNS lookup.
-      hostname: address,
-      servername: url.hostname,
-      port: 443,
-      method: input.plan.method,
-      path: url.pathname + url.search,
-      headers: { ...headers, host: url.hostname },
-      agent: false,
-      rejectUnauthorized: true,
-      signal,
-      maxHeaderSize: 16_384
-    }, (response) => {
-      const status = response.statusCode ?? 0;
-      const type = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
-      if (status < 200 || status >= 300 || (status !== 204 && type !== "application/json")) {
-        response.destroy();
-        reject(Error("CUSTOM_REMOTE_RESULT_UNVERIFIED"));
-        return;
-      }
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      response.on("data", (chunk: Buffer) => {
-        bytes += chunk.length;
-        if (bytes > 256_000) {
-          response.destroy(Error("CUSTOM_RESPONSE_LIMIT"));
+    const req = httpsRequest(
+      {
+        // Connecting directly to the vetted IP avoids a second DNS lookup.
+        hostname: address,
+        servername: url.hostname,
+        port: 443,
+        method: input.plan.method,
+        path: url.pathname + url.search,
+        headers: { ...headers, host: url.hostname },
+        agent: false,
+        rejectUnauthorized: true,
+        signal,
+        maxHeaderSize: 16_384
+      },
+      (response) => {
+        const status = response.statusCode ?? 0;
+        const type = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+        if (status < 200 || status >= 300 || (status !== 204 && type !== "application/json")) {
+          response.destroy();
+          reject(Error("CUSTOM_REMOTE_RESULT_UNVERIFIED"));
           return;
         }
-        chunks.push(chunk);
-      });
-      response.on("error", reject);
-      response.on("aborted", () => reject(Error("CUSTOM_REMOTE_RESULT_UNVERIFIED")));
-      response.on("end", () => {
-        try {
-          signal.throwIfAborted();
-          input.assertActive();
-          const raw = Buffer.concat(chunks).toString("utf8");
-          if (input.credential.kind !== "none" && raw.includes(input.credential.value))
-            throw Error("CUSTOM_REMOTE_CREDENTIAL_ECHO");
-          const body: unknown = status === 204 && raw.length === 0 ? null : JSON.parse(raw);
-          if (input.credential.kind !== "none" && JSON.stringify(body).includes(input.credential.value))
-            throw Error("CUSTOM_REMOTE_CREDENTIAL_ECHO");
-          resolve({ status, body });
-        } catch { reject(Error("CUSTOM_REMOTE_RESULT_UNVERIFIED")); }
-      });
-    });
+        const chunks: Buffer[] = [];
+        let bytes = 0;
+        response.on("data", (chunk: Buffer) => {
+          bytes += chunk.length;
+          if (bytes > 256_000) {
+            response.destroy(Error("CUSTOM_RESPONSE_LIMIT"));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        response.on("error", reject);
+        response.on("aborted", () => reject(Error("CUSTOM_REMOTE_RESULT_UNVERIFIED")));
+        response.on("end", () => {
+          try {
+            signal.throwIfAborted();
+            input.assertActive();
+            const raw = Buffer.concat(chunks).toString("utf8");
+            if (input.credential.kind !== "none" && raw.includes(input.credential.value))
+              throw Error("CUSTOM_REMOTE_CREDENTIAL_ECHO");
+            const body: unknown = status === 204 && raw.length === 0 ? null : JSON.parse(raw);
+            if (
+              input.credential.kind !== "none" &&
+              JSON.stringify(body).includes(input.credential.value)
+            )
+              throw Error("CUSTOM_REMOTE_CREDENTIAL_ECHO");
+            resolve({ status, body });
+          } catch {
+            reject(Error("CUSTOM_REMOTE_RESULT_UNVERIFIED"));
+          }
+        });
+      }
+    );
     req.on("error", reject);
     try {
       input.assertActive();
