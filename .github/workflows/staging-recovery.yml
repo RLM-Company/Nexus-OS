@@ -1,0 +1,193 @@
+name: Staging recovery and incident rehearsal
+
+on:
+  push:
+    branches:
+      - integration/kosmora-staging-recovery-review
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-recovery-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    name: Capture a synthetic SQLite and artifact bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      manifest_sha256: ${{ steps.capture.outputs.manifest_sha256 }}
+      artifact_name: ${{ steps.capture.outputs.artifact_name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Run recovery and monitoring regression tests
+        run: node --test deploy/release/test/staging-recovery.test.mjs deploy/release/test/staging-backup.test.mjs deploy/alpha/test/continuity-backup.test.mjs deploy/alpha/test/incident-check.test.mjs
+      - name: Create a closed synthetic database and protected backup
+        id: capture
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { DatabaseSync } from "node:sqlite";
+          import { createContinuityBackup } from "./deploy/alpha/continuity-backup.mjs";
+          const root = join(process.env.RUNNER_TEMP, "synthetic-recovery-capture");
+          mkdirSync(root, { mode: 0o700 });
+          const database = join(root, "fixture.db");
+          const artifacts = join(root, "artifacts");
+          const parent = join(root, "backups");
+          mkdirSync(artifacts);
+          mkdirSync(parent);
+          const db = new DatabaseSync(database);
+          try {
+            db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; CREATE TABLE owners(id INTEGER PRIMARY KEY); CREATE TABLE assets(id INTEGER PRIMARY KEY, owner_id INTEGER REFERENCES owners(id), name TEXT); INSERT INTO owners VALUES(1); INSERT INTO assets VALUES(1,1,'fixture.txt'),(2,1,'fixture.bin')");
+            assert.equal(db.prepare("SELECT count(*) n FROM assets").get().n,2);
+          } finally {
+            db.close();
+          }
+          writeFileSync(join(artifacts,"fixture.txt"),"КОСМОРА — synthetic recovery only\n");
+          writeFileSync(join(artifacts,"fixture.bin"),Buffer.from([0,255,1,128,42]));
+          const backup = await createContinuityBackup({database,artifacts,parent,offline:true});
+          const name = "kosmora-synthetic-continuity-"+process.env.GITHUB_RUN_ID+"-"+process.env.GITHUB_RUN_ATTEMPT;
+          appendFileSync(process.env.GITHUB_OUTPUT,"manifest_sha256="+backup.manifestSha256+"\nartifact_name="+name+"\nbundle_directory="+backup.directory+"\n");
+          JS
+      - name: Preserve only synthetic continuity bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.capture.outputs.artifact_name }}
+          path: ${{ steps.capture.outputs.bundle_directory }}
+          if-no-files-found: error
+          retention-days: 7
+
+  restore:
+    name: Restore on another runner and verify local incident monitoring
+    needs: capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      EXPECTED_MANIFEST_SHA: ${{ needs.capture.outputs.manifest_sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.capture.outputs.artifact_name }}
+          path: ${{ runner.temp }}/synthetic-continuity-import
+      - name: Restore exact transferred bytes and exercise local HTTP health probes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$EXPECTED_MANIFEST_SHA" =~ ^[a-f0-9]{64}$ ]]
+          mkdir -m 700 "$RUNNER_TEMP/recovery-scratch"
+          node deploy/release/staging-recovery-drill.mjs "$RUNNER_TEMP/synthetic-continuity-import" "$RUNNER_TEMP/recovery-scratch" "$EXPECTED_MANIFEST_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/recovery-drill.json"
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import {createHash} from "node:crypto";
+          import {readFileSync,readdirSync,writeFileSync} from "node:fs";
+          import {createServer} from "node:http";
+          import {join} from "node:path";
+          import {inspectStagingRecoveryHealth} from "./deploy/release/staging-recovery-monitor.mjs";
+          const root = process.env.RUNNER_TEMP;
+          const file = join(root,"recovery-drill.json");
+          const bytes = readFileSync(file);
+          const drill = JSON.parse(bytes);
+          assert.equal(drill.artifact_files,2);
+          assert.equal(drill.foreign_keys_verified,true);
+          assert.equal(drill.application_boot_verified,false);
+          assert.deepEqual(readdirSync(join(root,"recovery-scratch")),[]);
+          const listen = async (server) => {
+            await new Promise((ok,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",ok);});
+            return server.address().port;
+          };
+          const api = createServer((req,res)=>{
+            res.writeHead(200,{"content-type":"application/json"});
+            res.end(JSON.stringify({status:"ok",database:"ok"}));
+          });
+          let web;
+          try {
+            const port = await listen(api);
+            let broken = false;
+            web = createServer(async (req,res)=>{
+              if(req.url==="/"){
+                res.writeHead(200,{"content-type":"text/html"});
+                return res.end("<html>synthetic health fixture</html>");
+              }
+              if(broken){res.writeHead(503);return res.end();}
+              try {
+                const upstream = await fetch("http://127.0.0.1:"+port+"/api/v1/health",{redirect:"error",signal:AbortSignal.timeout(2000)});
+                res.writeHead(upstream.status,{"content-type":"application/json"});
+                res.end(await upstream.text());
+              } catch {res.writeHead(502);res.end();}
+            });
+            const webPort = await listen(web);
+            const input = {
+              bundle:join(root,"synthetic-continuity-import"),
+              trustedManifestSha256:process.env.EXPECTED_MANIFEST_SHA,
+              recoveryReceipt:file,
+              trustedRecoveryReceiptSha256:createHash("sha256").update(bytes).digest("hex"),
+              commit:process.env.GITHUB_SHA,port,webPort
+            };
+            const healthy = await inspectStagingRecoveryHealth(input);
+            assert.equal(healthy.healthy,true);
+            broken=true;
+            const failed = await inspectStagingRecoveryHealth(input);
+            assert.deepEqual(failed.alerts,["WEB_PROXY_UNHEALTHY"]);
+            writeFileSync(join(root,"recovery-monitor-evidence.json"),JSON.stringify({
+              scope:"cross_runner_synthetic_backup_and_real_loopback_http_fixtures",
+              distinct_hosted_jobs:true,real_product_runtime:false,production_deployed:false,
+              healthy,failed
+            },null,2)+"\n");
+          } finally {
+            if(web) await new Promise(ok=>web.close(ok));
+            await new Promise(ok=>api.close(ok));
+          }
+          JS
+      - name: Preserve recovery and incident receipts
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-monitor-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/recovery-drill.json
+            ${{ runner.temp }}/recovery-monitor-evidence.json
+          if-no-files-found: error
+          retention-days: 7
+
+  format:
+    name: Check changed-file formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          pnpm exec prettier --write deploy/release/staging-recovery-drill.mjs deploy/release/staging-recovery-monitor.mjs deploy/release/test/staging-recovery.test.mjs .github/workflows/staging-recovery.yml
+          git diff
+          git diff --exit-code
