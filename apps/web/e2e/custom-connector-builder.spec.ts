@@ -175,7 +175,7 @@ test("custom connector import previews locally, requires review and saves a scop
   await external.getByLabel(/Разрешаю указанный доступ/).check();
   await external.getByRole("button", { name: "Выдать ограниченный доступ" }).click();
   await expect(external.getByText(/Доступ выдан/)).toBeVisible();
-  const handoff = modes.getByLabel("Подтверждённое исполнение предложения", { exact: true });
+  const handoff = modes.getByRole("region", { name: "Подтверждённое исполнение предложения" });
   await handoff.getByRole("button", { name: "Проверить внешний план" }).click();
   const invoke = handoff.getByRole("button", { name: "Запросить подтверждение операции" });
   await expect(invoke).toBeDisabled();
