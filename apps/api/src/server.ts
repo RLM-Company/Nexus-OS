@@ -14,6 +14,7 @@ import { CustomCredentialCipher } from "./integrations/custom-connector-credenti
 import { customConnectorGrantPrivacy } from "./integrations/custom-connector-grant-privacy.js";
 import { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
 import { CustomMcpExecution } from "./integrations/custom-connector-mcp-execution.js";
+import { CustomConnectorBuilder } from "./integrations/custom-connector-builder-service.js";
 import { serviceAccountsPrivacy } from "./integrations/oauth-privacy.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
 import { ElevenLabsMediaAdapter, RuntimeClock } from "@cosmora/model-gateway";
@@ -351,6 +352,23 @@ try {
       )
     );
   };
+  const customConnectorBuilder =
+    process.env.KOSMORA_CUSTOM_CONNECTOR_BUILDER_ENABLED === "true"
+      ? new CustomConnectorBuilder(
+          createDocumentGenerationTransport(
+            modelRuntime.gateway,
+            modelRuntime.chat,
+            sharedBudget,
+            "custom-connectors-v2"
+          ),
+          (owner) => {
+            const state = ownerPrivacy.overview(owner);
+            if (state.lifecycle !== "active") throw Error("OWNER_DATA_FENCED");
+            return state.epoch;
+          },
+          generationAllowed
+        )
+      : undefined;
   const tableGeneration =
     process.env.KOSMORA_TABLES_V2_GENERATION_ENABLED === "true"
       ? new TableGenerationService(
@@ -474,7 +492,8 @@ try {
     customConnectorGrantPrivacy(
       database.sqlite,
       customConnectorRuntime?.execution,
-      customMcpRuntime?.execution
+      customMcpRuntime?.execution,
+      customConnectorBuilder
     )
   );
   ownerPrivacy.register(new PresentationPrivacyAdapter(database.sqlite));
@@ -517,6 +536,7 @@ try {
   const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
     customConnectorStore,
+    ...(customConnectorBuilder ? { customConnectorBuilder } : {}),
     ...(customConnectorRuntime ? { customConnectorRuntime } : {}),
     ...(customMcpRuntime ? { customMcpRuntime } : {}),
     mcpDiscovery: configuredMcpDiscovery(process.env),
@@ -701,6 +721,7 @@ try {
   app.addHook("preClose", async () => {
     await documentsV2?.stop();
     await tableGeneration?.stop();
+    await customConnectorBuilder?.stop();
     await semanticIndex?.stop();
   });
   if (semanticRanker)
