@@ -28,7 +28,9 @@ test("transfer binds build identity and exact archive bytes without authorizing 
   const { receipt_sha256 } = await recordTransfer(dir, commit);
   assert.equal(
     receipt_sha256,
-    createHash("sha256").update(readFileSync(join(dir, "transfer.json"))).digest("hex")
+    createHash("sha256")
+      .update(readFileSync(join(dir, "transfer.json")))
+      .digest("hex")
   );
   const report = await verifyTransfer(dir, commit, receipt_sha256);
   assert.equal(report.image_id, image);
