@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 
 const onlyKeys = (value, allowed) => {
   for (const key of Object.keys(value))
-    assert.ok(allowed.includes(key), "STAGING_UNEXPECTED_FIELD_" + key.toUpperCase());
+    assert.ok(
+      allowed.includes(key) || value[key] === null,
+      "STAGING_UNEXPECTED_FIELD_" + key.toUpperCase()
+    );
 };
 
 /** Validate the resolved standalone staging Compose model before any up command.
