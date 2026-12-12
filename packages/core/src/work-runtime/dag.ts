@@ -10,9 +10,7 @@ export function projectDagStatuses(graph: WorkDag): WorkDag {
       node.attempts.length
     )
       continue;
-    const unmet = node.depends_on.filter(
-      (id) => byId.get(id)?.status !== "completed"
-    );
+    const unmet = node.depends_on.filter((id) => byId.get(id)?.status !== "completed");
     node.blocked_reason =
       next.mode !== "active"
         ? "PROJECT_" + next.mode.toUpperCase()
