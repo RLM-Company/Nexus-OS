@@ -36,3 +36,11 @@ Context/agent scheduling and bounded parallelism, SQLite and file storage, brows
 - Web scope deliberately limited to maintenance: stable chat widget context, stale clipboard completion protection, narrow-screen code toolbar wrapping. No design-system rewrite or layout restructuring. Visual/browser acceptance and the owner-led UX redesign remain separate.
 - Desktop: repeated unchanged download-progress snapshots skip disk writes, while failed saves stay retryable and terminal changes remain synchronous. Tests count writes and exercise persistence failure. Owner/origin scoping and crash recovery unchanged. This is not a measured native Windows speedup.
 - Added targeted Web typecheck/lint/tests and desktop download regressions to the performance workflow. No device actions or paid calls.
+
+## J10–J12 first increment
+
+- J08/J09 targeted run 48956495141 passed on `4db29c44f39cb266c77ec48de6e5a8a45d915a56`.
+- Scheduler shutdown awaits the accepted external observation instead of polling setImmediate; both synchronous observer throws and promise rejection release the local tick guard. No external operation retry, no authority or lease change. An observation that never settles still needs an independent transport deadline; shutdown cannot claim it stopped.
+- Process-local scheduler diagnostics expose bounded aggregate counters and the latest duration, without task/owner IDs or error text. No public endpoint added; operator presentation remains pending.
+- Added a paired in-memory SQLite benchmark of the actual pending query with/without migration indexes, 1k/10k/50k rows, identical FIFO result assertion and query plans. Reports are attached to the exact candidate CI alongside routing and Research WARP. No paid calls or production load.
+- Status: implementation increment ready for targeted checks, not release acceptance. Full integration CI, migration/rollback review, native Windows and browser measurements, provider latency/token measurements and broader WARP execution optimization remain open.

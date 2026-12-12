@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AutomationStore,
   GeneralChatStore,
@@ -608,5 +608,84 @@ describe("Server-driven automation scheduler", () => {
     expect(runs).toHaveLength(1);
     const receipts = f.automationStore.listEventReceipts(owner);
     expect(receipts).toHaveLength(1);
+  });
+});
+
+describe("scheduler drain and bounded process diagnostics", () => {
+  it("awaits the accepted observation without overlapping or admitting ticks after stop", async () => {
+    const f = await fixture();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const observe = vi.fn(() => held);
+    const scheduler = new AutomationScheduler({
+      store: f.automationStore,
+      coordinator: f.coordinator,
+      runner: f.runner,
+      externalTick: observe,
+      intervalMs: 60000
+    });
+    scheduler.start();
+    scheduler.tickSafely();
+    scheduler.tickSafely();
+    await Promise.resolve();
+    expect(observe).toHaveBeenCalledTimes(1);
+    let stopped = false;
+    const drain = scheduler.stop().then(() => {
+      stopped = true;
+    });
+    scheduler.tickSafely();
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    expect(scheduler.diagnostics()).toMatchObject({
+      ticks_started: 1,
+      ticks_finished: 0,
+      overlap_skipped: 1,
+      in_flight: true
+    });
+    release();
+    await drain;
+    expect(scheduler.diagnostics()).toMatchObject({
+      ticks_started: 1,
+      ticks_finished: 1,
+      failed_ticks: 0,
+      in_flight: false
+    });
+    expect(scheduler.diagnostics().last_duration_ms).toBeGreaterThanOrEqual(0);
+    expect(observe).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers its local tick guard after synchronous and asynchronous observer failures", async () => {
+    const f = await fixture();
+    const observe = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(() => {
+        throw Error("synthetic private failure");
+      })
+      .mockRejectedValueOnce(Error("synthetic private rejection"))
+      .mockResolvedValue(undefined);
+    const scheduler = new AutomationScheduler({
+      store: f.automationStore,
+      coordinator: f.coordinator,
+      runner: f.runner,
+      externalTick: observe,
+      intervalMs: 60000
+    });
+    for (let i = 0; i < 3; i++) {
+      scheduler.start();
+      scheduler.tickSafely();
+      await scheduler.stop();
+    }
+    expect(observe).toHaveBeenCalledTimes(3);
+    const diagnostics = scheduler.diagnostics();
+    expect(diagnostics).toMatchObject({
+      ticks_started: 3,
+      ticks_finished: 3,
+      failed_ticks: 2,
+      overlap_skipped: 0,
+      in_flight: false
+    });
+    expect(JSON.stringify(diagnostics)).not.toContain("private");
   });
 });
