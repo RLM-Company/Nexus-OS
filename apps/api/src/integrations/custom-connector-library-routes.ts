@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
 import type { CustomConnectorStore } from "./custom-connector-store.js";
+import { planCustomConnectorRequest } from "./custom-connector-request.js";
 
 const id = Type.String({ pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$" });
 const project = Type.String({ minLength: 1, maxLength: 128 });
@@ -101,6 +102,78 @@ export function registerCustomConnectorLibraryRoutes(
       if (!owned) return;
       try {
         return { items: store.history(owned, request.params.connectorId) };
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
+
+  app.get<{ Params: ConnectorParams; Querystring: { revision?: number } }>(
+    base + "/:connectorId/export",
+    {
+      schema: {
+        params,
+        querystring: Type.Object(
+          { revision: Type.Optional(revision) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      const owned = scope(request, reply, request.params.projectId, false);
+      if (!owned) return;
+      try {
+        const saved = store.read(owned, request.params.connectorId, request.query.revision);
+        return {
+          format: "kosmora.custom-connector-export.v1",
+          draft: saved.draft,
+          source_document_required_for_reimport: true,
+          executable: false
+        };
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
+
+  app.post<{
+    Params: ConnectorParams;
+    Body: { expected_revision: number; operation_id: string; arguments: unknown };
+  }>(
+    base + "/:connectorId/plan",
+    {
+      bodyLimit: 80_000,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            expected_revision: revision,
+            operation_id: Type.String({ pattern: "^op_[a-f0-9]{24}$" }),
+            arguments: Type.Unknown()
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      const owned = scope(request, reply, request.params.projectId, true);
+      if (!owned) return;
+      try {
+        const saved = store.read(owned, request.params.connectorId);
+        if (saved.revision !== request.body.expected_revision)
+          throw Error("CUSTOM_REVISION_CONFLICT");
+        if (saved.state !== "draft") throw Error("CUSTOM_CONNECTOR_REVOKED");
+        return {
+          revision: saved.revision,
+          draft_sha256: saved.draft.draft_sha256,
+          request: planCustomConnectorRequest(
+            saved.draft,
+            request.body.operation_id,
+            request.body.arguments
+          ),
+          network_dispatched: false,
+          execution_enabled: false
+        };
       } catch (error) {
         return sendError(reply, error);
       }
