@@ -15,6 +15,7 @@ import { customConnectorGrantPrivacy } from "./integrations/custom-connector-gra
 import { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
 import { CustomMcpExecution } from "./integrations/custom-connector-mcp-execution.js";
 import { CustomConnectorBuilder } from "./integrations/custom-connector-builder-service.js";
+import { CustomConnectorModeStore } from "./integrations/custom-connector-mode-store.js";
 import { serviceAccountsPrivacy } from "./integrations/oauth-privacy.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
 import { ElevenLabsMediaAdapter, RuntimeClock } from "@cosmora/model-gateway";
@@ -281,6 +282,7 @@ try {
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
   const customConnectorStore = new CustomConnectorStore(database.sqlite);
+  const customConnectorModeStore = new CustomConnectorModeStore(database.sqlite, customConnectorStore);
   const customKey = process.env.KOSMORA_CUSTOM_CONNECTOR_MASTER_KEY;
   const customConnectorRuntime = (() => {
     if (
@@ -536,6 +538,7 @@ try {
   const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
     customConnectorStore,
+    customConnectorModeStore,
     ...(customConnectorBuilder ? { customConnectorBuilder } : {}),
     ...(customConnectorRuntime ? { customConnectorRuntime } : {}),
     ...(customMcpRuntime ? { customMcpRuntime } : {}),
