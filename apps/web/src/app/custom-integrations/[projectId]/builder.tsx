@@ -537,7 +537,13 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
           </details>
         )}
       </section>
-      {saved && <ConnectorGrant key={saved.draft.connector_id + ":" + String(saved.revision) + ":" + saved.state} projectId={projectId} saved={saved} />}
+      {saved && (
+        <ConnectorGrant
+          key={saved.draft.connector_id + ":" + String(saved.revision) + ":" + saved.state}
+          projectId={projectId}
+          saved={saved}
+        />
+      )}
       <ModeProposals
         key={
           saved
