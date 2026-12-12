@@ -119,13 +119,22 @@ test("refuses public origins, credentials in URL and absent consent before any r
 test("refuses nonquiescent process, inactive owner, or already used test quota", async () => {
   const { values, request } = setup();
   values["/api/v1/operations/status"].process_stop = null;
-  await assert.rejects(inspectStagingIntegrations({ env, request }), /INTEGRATION_PROCESS_NOT_QUIESCENT/u);
+  await assert.rejects(
+    inspectStagingIntegrations({ env, request }),
+    /INTEGRATION_PROCESS_NOT_QUIESCENT/u
+  );
   values["/api/v1/operations/status"] = { process_stop: { active: true }, active_runs: 0 };
   values["/api/v1/personal-settings/privacy"].lifecycle = "deleting";
-  await assert.rejects(inspectStagingIntegrations({ env, request }), /INTEGRATION_TEST_OWNER_NOT_ACTIVE/u);
+  await assert.rejects(
+    inspectStagingIntegrations({ env, request }),
+    /INTEGRATION_TEST_OWNER_NOT_ACTIVE/u
+  );
   values["/api/v1/personal-settings/privacy"].lifecycle = "active";
   values["/api/v1/personal-settings/usage/quota"].counted_tokens = 1;
-  await assert.rejects(inspectStagingIntegrations({ env, request }), /INTEGRATION_FRESH_TEST_OWNER_REQUIRED/u);
+  await assert.rejects(
+    inspectStagingIntegrations({ env, request }),
+    /INTEGRATION_FRESH_TEST_OWNER_REQUIRED/u
+  );
 });
 
 test("unconfigured monetary policy and mock route never become live authorization", async () => {
@@ -173,9 +182,15 @@ test("detects changed quota or released stop during inventory", async () => {
 test("rejects malformed, unauthorized, oversized and redirecting responses", async () => {
   const { values, request } = setup();
   delete values["/api/v1/model-runtime"].max_attempts_per_route;
-  await assert.rejects(inspectStagingIntegrations({ env, request }), /INTEGRATION_INVENTORY_SCHEMA_INVALID/u);
   await assert.rejects(
-    inspectStagingIntegrations({ env, request: async () => new Response("private", { status: 401 }) }),
+    inspectStagingIntegrations({ env, request }),
+    /INTEGRATION_INVENTORY_SCHEMA_INVALID/u
+  );
+  await assert.rejects(
+    inspectStagingIntegrations({
+      env,
+      request: async () => new Response("private", { status: 401 })
+    }),
     /INTEGRATION_STATUS_UNAVAILABLE/u
   );
   await assert.rejects(
