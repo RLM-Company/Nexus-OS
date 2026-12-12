@@ -55,7 +55,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
   const path = "/api/v1/projects/" + encodeURIComponent(projectId) + "/integrations/custom";
   const [items, setItems] = useState<Item[] | null>(null);
   const [available, setAvailable] = useState(false);
-  const [mode, setMode] = useState<"import" | "ai">("import");
+  const [mode, setMode] = useState<"import" | "ai" | "portable">("import");
   const [id, setId] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [source, setSource] = useState("");
@@ -151,6 +151,14 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
           public_documentation_only: true
         });
         result = { ...response, expectedRevision };
+      } else if (mode === "portable") {
+        const response = await json<{ draft: Draft; document: string; publisher_verified: false }>(
+          path + "/portable-preview", signal, "POST", { package_json: source }
+        );
+        result = {
+          draft: response.draft, document: response.document, evidence: [],
+          expectedRevision: items.find((item) => item.connector_id === response.draft.connector_id)?.revision ?? 0
+        };
       } else {
         const draft = await json<Draft>(path + "/preview", signal, "POST", {
           connector_id: id,
@@ -190,10 +198,9 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
   const canPrepare =
     !busy &&
     !!items &&
-    /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(id) &&
-    baseUrl.startsWith("https://") &&
+    (mode === "portable" || (/^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(id) && baseUrl.startsWith("https://"))) &&
     source.trim().length > 0 &&
-    (mode === "import" || (available && consent));
+    (mode !== "ai" || (available && consent));
 
   return (
     <main className={styles.workspace}>
@@ -208,6 +215,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
       <section className={styles.panel} aria-label="Новый коннектор">
         <h2>Новый коннектор или ревизия</h2>
         <fieldset disabled={busy} className={styles.form}>
+          {mode !== "portable" && <>
           <label>
             Идентификатор{" "}
             <input
@@ -232,21 +240,23 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
               placeholder="https://api.example.com/v1"
             />
           </label>
+          </>}
           <label>
             Источник
             <select
               value={mode}
               onChange={(event) => {
-                setMode(event.target.value === "ai" ? "ai" : "import");
+                setMode(event.target.value === "ai" ? "ai" : event.target.value === "portable" ? "portable" : "import");
                 setSource("");
                 invalidate();
               }}
             >
               <option value="import">OpenAPI / Swagger (JSON)</option>
+              <option value="portable">Пакет Kosmora (JSON)</option>
               <option value="ai">ИИ: текст публичной документации</option>
             </select>
           </label>
-          {mode === "import" && (
+          {mode !== "ai" && (
             <label>
               Файл спецификации
               <input
@@ -257,8 +267,8 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
                   if (!file) return;
                   invalidate();
                   setSource("");
-                  if (file.size > 256000) {
-                    setMessage("Файл должен быть не больше 256 КБ.");
+                  if (file.size > (mode === "portable" ? 512000 : 256000)) {
+                    setMessage("Превышен допустимый размер файла.");
                     return;
                   }
                   void run(async (signal) => {
@@ -271,11 +281,11 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
             </label>
           )}
           <label>
-            {mode === "ai" ? "Публичная документация" : "JSON спецификации"}
+            {mode === "ai" ? "Публичная документация" : mode === "portable" ? "JSON пакета" : "JSON спецификации"}
             <textarea
               rows={9}
               value={source}
-              maxLength={mode === "ai" ? 24000 : 256000}
+              maxLength={mode === "ai" ? 24000 : mode === "portable" ? 512000 : 256000}
               onChange={(event) => {
                 setSource(event.target.value);
                 invalidate();
@@ -329,7 +339,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
           )}
         </fieldset>
         <button type="button" disabled={!canPrepare} onClick={prepare}>
-          {mode === "ai" ? "Подготовить черновик с ИИ" : "Проверить спецификацию"}
+          {mode === "ai" ? "Подготовить черновик с ИИ" : mode === "portable" ? "Проверить пакет" : "Проверить спецификацию"}
         </button>
         {busy && (
           <button
@@ -348,6 +358,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
       {preview && (
         <section className={styles.panel} aria-label="Предпросмотр">
           <h2>Предпросмотр — {preview.draft.connector_id}</h2>
+          {mode === "portable" && <p>Контрольная сумма пакета не подтверждает личность автора. Проверьте происхождение, адрес и операции самостоятельно.</p>}
           <p>
             {preview.draft.base_url} · операций: {preview.draft.operations.length} · пропущено:{" "}
             {preview.draft.skipped.length}
@@ -430,6 +441,18 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
             >
               Открыть
             </button>
+            <button type="button" disabled={busy} onClick={() => {
+              if (!window.confirm("Экспортировать описание адресов и операций без ключей? Проверьте, что описание не содержит приватных данных.")) return;
+              void run(async (signal) => {
+                const value = await json<unknown>(path + "/" + encodeURIComponent(item.connector_id) + "/portable?revision=" + String(item.revision), signal);
+                signal.throwIfAborted();
+                const href = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }));
+                const link = document.createElement("a");
+                link.href = href;
+                link.download = item.connector_id + ".kosmora.json";
+                try { link.click(); } finally { setTimeout(() => URL.revokeObjectURL(href), 1000); }
+              });
+            }}>Экспорт пакета</button>
             <button
               type="button"
               disabled={busy || item.state === "revoked"}
