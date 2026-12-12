@@ -27,6 +27,10 @@ test("custom connector import previews locally, requires review and saves a scop
   let saved = false;
   let writes = 0;
   let modeGrants = 0;
+  let externalGrant = false;
+  let confirmations = 0;
+  const grantGeneration = "f0000003-0000-4000-8000-000000000003";
+  const planDigest = "d".repeat(64);
   const generation = "f0000001-0000-4000-8000-000000000001";
   const proposal = "f0000002-0000-4000-8000-000000000002";
   await page.route("**" + base + "**", async (route) => {
@@ -79,11 +83,37 @@ test("custom connector import previews locally, requires review and saves a scop
     if (path === base + "-mode/proposals/" + generation + "/" + proposal)
       return route.fulfill({
         json: {
+          proposal_id: proposal,
+          connector_id: "crm",
+          revision: 1,
+          operation_id: draft.operations[0]!.id,
           plan: { method: "GET", url: "https://api.example.com/contacts" },
           external_dispatched: false,
           execution_authorized: false
         }
       });
+    if (path === base + "/crm/grant") {
+      if (req.method() === "POST") {
+        expect(req.postDataJSON()).toEqual({ revision: 1, draft_sha256: digest, operations: [draft.operations[0]!.id], credential: null, lifetime_seconds: 3600, max_calls: 1 });
+        externalGrant = true;
+      }
+      return route.fulfill({ json: { connected: externalGrant, grant: externalGrant ? {
+        generation: grantGeneration, revision: 1, operations: [draft.operations[0]!.id], expires_at: 9999999999999, max_calls: 1, calls_admitted: 0, credential_configured: false
+      } : null } });
+    }
+    const proposalPath = base + "-mode/proposals/" + generation + "/" + proposal;
+    if (path === proposalPath + "/execution-preview") {
+      expect(externalGrant).toBe(true);
+      expect(req.postDataJSON()).toEqual({ grant_generation: grantGeneration });
+      return route.fulfill({ json: { plan: { method: "GET", url: "https://api.example.com/contacts" },
+        reviewed_plan_sha256: planDigest, request_id: proposal, grant_generation: grantGeneration, proposal_generation: generation } });
+    }
+    if (path === proposalPath + "/execute") {
+      expect(req.postDataJSON()).toEqual({ grant_generation: grantGeneration, reviewed_plan_sha256: planDigest });
+      expect(req.headers()["x-kosmora-integration-consent"]).toBe("explicit");
+      confirmations++;
+      return route.fulfill({ json: confirmations === 1 ? { status: "WAITING_CONFIRMATION", confirmation_id: "fixture-confirmation" } : { status: "EXECUTED", replayed: false, response: { fixture: true } } });
+    }
     if (path === base && req.method() === "GET") {
       return route.fulfill({
         json: {
@@ -140,6 +170,23 @@ test("custom connector import previews locally, requires review and saves a scop
   await expect(
     modes.getByText("План для ручной проверки. Внешний запрос не отправлен.")
   ).toBeVisible();
+  const external = page.getByRole("region", { name: "Доступ к внешнему API" });
+  await external.getByLabel("Операция API").selectOption(draft.operations[0]!.id);
+  await external.getByLabel(/Разрешаю указанный доступ/).check();
+  await external.getByRole("button", { name: "Выдать ограниченный доступ" }).click();
+  await expect(external.getByText(/Доступ выдан/)).toBeVisible();
+  const handoff = modes.getByLabel("Подтверждённое исполнение предложения", { exact: true });
+  await handoff.getByRole("button", { name: "Проверить внешний план" }).click();
+  const invoke = handoff.getByRole("button", { name: "Запросить подтверждение операции" });
+  await expect(invoke).toBeDisabled();
+  await handoff.getByLabel(/Проверил точный план/).check();
+  await invoke.click();
+  await expect(handoff.getByText(/Ожидается подтверждение/)).toBeVisible();
+  expect(confirmations).toBe(1);
+  await handoff.getByLabel(/Проверил точный план/).check();
+  await handoff.getByRole("button", { name: "Продолжить после подтверждения" }).click();
+  await expect(handoff.getByText(/"status": "EXECUTED"/)).toBeVisible();
+  expect(confirmations).toBe(2);
   await expect(
     page.getByText("Черновик сохранён. Выполнение внешних запросов не включено.")
   ).toBeVisible();
