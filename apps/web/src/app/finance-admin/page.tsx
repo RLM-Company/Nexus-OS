@@ -9,6 +9,12 @@ type Summary = {
   fulfilled_orders: number;
   admitted_costs: { currency: string; meter: string; admitted_micros: number; attempts: number }[];
   unsettled_holds: number;
+  receipt_diagnostics?: {
+    spend_receipts: number;
+    entitlement_receipts: number;
+    inconsistent_pairs: number;
+    media_without_exact_quote: number;
+  };
 };
 type Proposal = {
   id: string;
@@ -85,6 +91,22 @@ export default function FinanceAdmin() {
               фактические счета пока неизвестны.
             </p>
           </section>
+          {data.summary.receipt_diagnostics && (
+            <section>
+              <h2>Диагностика финансового учёта</h2>
+              <p>
+                Записей о предварительной стоимости:{" "}
+                {data.summary.receipt_diagnostics.spend_receipts}. Записей тарифных допусков:{" "}
+                {data.summary.receipt_diagnostics.entitlement_receipts}.
+              </p>
+              <p>
+                Несогласованные пары: {data.summary.receipt_diagnostics.inconsistent_pairs}.
+                Медиаоперации без точной записи оценки:{" "}
+                {data.summary.receipt_diagnostics.media_without_exact_quote}.
+              </p>
+              <p>Отсутствие оценки не означает нулевую стоимость. Счета провайдеров не сверены.</p>
+            </section>
+          )}
           <section>
             <h2>Двойное согласование</h2>
             {data.proposals.map((proposal) => (
