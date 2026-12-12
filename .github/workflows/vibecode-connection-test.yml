@@ -3,131 +3,84 @@ name: Model provider connection check
 on:
   workflow_dispatch:
     inputs:
-      live_trial:
-        description: Send one bounded generation request; requires execution stop cleared
+      confirm_read_only:
+        description: Check configured runner services and model catalog; no generation
         type: boolean
-        required: false
         default: false
-      output_limit:
-        description: Maximum output tokens for the single live request
-        type: choice
-        options:
-          - "8"
-          - "64"
-        default: "8"
-      acceptance_trial:
-        description: Run isolated Kosmora acceptance instead of the provider smoke
-        type: choice
-        options:
-          - "none"
-          - "preflight"
-          - "chat-work"
-          - "work-only"
-          - "cancellation"
-          - "stars-preflight"
-          - "stars-live"
-          - "release-batch"
-        default: "none"
+        required: true
   push:
     branches:
-      - feat/b0-2-model-registry-router
-    paths:
-      - .github/workflows/vibecode-connection-test.yml
-      - scripts/provider-connection-check.mjs
+      - qa/final-live-inventory-20261212
 
 permissions:
   contents: read
 
 concurrency:
-  group: vibecode-connection-test
+  group: final-live-inventory
   cancel-in-progress: false
 
 jobs:
-  verify:
-    if: github.event_name != 'workflow_dispatch' || inputs.acceptance_trial == 'none' || inputs.acceptance_trial == ''
-    name: Check provider access and model catalog
+  guard-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    env:
-      MODEL_PROVIDER: ${{ vars.MODEL_PROVIDER }}
-      MODEL_PROVIDER_ID: ${{ vars.MODEL_PROVIDER_ID }}
-      MODEL_BASE_URL: ${{ vars.MODEL_BASE_URL }}
-      MODEL_NAME: ${{ vars.MODEL_NAME }}
-      MODEL_FALLBACK_TO_MOCK: ${{ vars.MODEL_FALLBACK_TO_MOCK }}
-      MODEL_MAX_ATTEMPTS_PER_ROUTE: ${{ vars.MODEL_MAX_ATTEMPTS_PER_ROUTE }}
-      RUNTIME_EMERGENCY_STOP: ${{ vars.RUNTIME_EMERGENCY_STOP }}
-      MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
-      COSMORA_ALLOW_PAID_CONNECTION_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.live_trial == true && 'SEND_ONE_BOUNDED_REQUEST' || '' }}
-
-      COSMORA_CONNECTION_MAX_OUTPUT_TOKENS: ${{ inputs.output_limit || '8' }}
-
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Verify connection-check unit tests (no external requests)
-        run: node --test scripts/test/provider-connection-check.test.mjs
-      - name: Check connection (discovery by default; no retries)
-        run: node scripts/provider-connection-check.mjs
-
-  isolated-acceptance:
-    if: github.event_name == 'workflow_dispatch' && (inputs.acceptance_trial == 'preflight' || inputs.acceptance_trial == 'chat-work' || inputs.acceptance_trial == 'work-only' || inputs.acceptance_trial == 'cancellation' || inputs.acceptance_trial == 'stars-preflight' || inputs.acceptance_trial == 'stars-live' || inputs.acceptance_trial == 'release-batch')
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - name: Verify explicit admission
-        env:
-          ACCEPTANCE_MODE: ${{ inputs.acceptance_trial }}
-          PROVIDER_SMOKE: ${{ inputs.live_trial }}
-          EXECUTION_STOP: ${{ vars.RUNTIME_EMERGENCY_STOP }}
-        run: |
-          test "$GITHUB_REF" = refs/heads/integration/kosmora-1.0-acceptance
-          test "$GITHUB_RUN_ATTEMPT" = 1
-          test "$PROVIDER_SMOKE" = false
-          test "$EXECUTION_STOP" = false
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11.19.0
-          run_install: false
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Validate guards before live requests
-        run: pnpm test:connection && pnpm test:live-acceptance-guards
-      - name: Build isolated API and dependencies
-        run: pnpm --filter @cosmora/api... build
-      - name: Verify remaining release contracts without provider credentials
-        if: inputs.acceptance_trial == 'release-batch'
-        run: |
-          pnpm test:coscode-acceptance-guards
-          pnpm test:vps-acceptance-guard
-          pnpm test:media-acceptance
-          pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/work-dag.test.ts test/stars-delegation-api.test.ts test/stars-collaboration-07.test.ts test/code-agent.test.ts test/documents-v2-generation-api.test.ts test/table-generation.test.ts test/presentation-critic.test.ts test/games-sites-edits.test.ts test/image-studio-admission.test.ts test/research-workflow.test.ts test/research-evidence-v2.test.ts test/service-integrations.test.ts test/service-oauth.test.ts test/media-acceptance-integration.test.ts test/account-finance.test.ts test/pay-core.test.ts test/entitlements.test.ts test/auth-hardening.test.ts test/identity-boundary.test.ts test/google-drive-backups.test.ts
-      - name: Execute one authorized isolated scenario
+          package-manager-cache: false
+      - run: node --test scripts/test/final-live-inventory.test.mjs
+
+  inventory:
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_read_only == true && github.ref == 'refs/heads/qa/final-live-inventory-20261212' && github.run_attempt == 1
+    needs: guard-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 8a9208495b90790548758f1ff2266f1d1a8f5012
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Read-only discovery and presence flags (never print credentials)
         env:
-          ACCEPTANCE_MODE: ${{ inputs.acceptance_trial }}
+          CONFIRM_READ_ONLY: ${{ inputs.confirm_read_only }}
           MODEL_PROVIDER: ${{ vars.MODEL_PROVIDER }}
           MODEL_PROVIDER_ID: ${{ vars.MODEL_PROVIDER_ID }}
           MODEL_BASE_URL: ${{ vars.MODEL_BASE_URL }}
           MODEL_NAME: ${{ vars.MODEL_NAME }}
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
-          MODEL_FALLBACK_TO_MOCK: ${{ vars.MODEL_FALLBACK_TO_MOCK }}
-          MODEL_MAX_ATTEMPTS_PER_ROUTE: ${{ vars.MODEL_MAX_ATTEMPTS_PER_ROUTE }}
-          RUNTIME_EMERGENCY_STOP: ${{ vars.RUNTIME_EMERGENCY_STOP }}
-        run: node scripts/run-isolated-live-acceptance.mjs
-      - name: Preserve synthetic acceptance receipts
+          PRESENT_IMAGE_KEY: ${{ secrets.KOSMORA_MEDIA_OPENAI_API_KEY != '' }}
+          PRESENT_MEDIA_SHARED_KEY: ${{ vars.KOSMORA_MEDIA_USE_CHAT_CREDENTIAL == 'true' }}
+          PRESENT_MEDIA_PAID_ENABLED: ${{ vars.KOSMORA_MEDIA_PAID_ENABLED == 'true' }}
+          PRESENT_ELEVENLABS_KEY: ${{ secrets.KOSMORA_MEDIA_ELEVENLABS_API_KEY != '' }}
+          PRESENT_SEARCH_ORIGIN: ${{ vars.WEB_SEARCH_ORIGIN != '' }}
+          PRESENT_GITHUB_KEY: ${{ secrets.GITHUB_TOKEN != '' }}
+          PRESENT_GITHUB_REPOSITORY: ${{ vars.GITHUB_REPOSITORY != '' }}
+          PRESENT_GOOGLE_LOGIN: ${{ vars.KOSMORA_GOOGLE_CLIENT_ID != '' && secrets.KOSMORA_GOOGLE_CLIENT_SECRET != '' }}
+          PRESENT_GOOGLE_INTEGRATION: ${{ vars.KOSMORA_INTEGRATION_GOOGLE_CLIENT_ID != '' && secrets.KOSMORA_INTEGRATION_GOOGLE_CLIENT_SECRET != '' }}
+          PRESENT_MFA_KEY: ${{ secrets.KOSMORA_MFA_KEY != '' }}
+          PRESENT_MAIL_CONFIG: ${{ vars.KOSMORA_SENDMAIL_PATH != '' && vars.KOSMORA_EMAIL_FROM != '' }}
+          PRESENT_SPEND_POLICY: ${{ vars.KOSMORA_SPEND_POLICY_JSON != '' || secrets.KOSMORA_SPEND_POLICY_JSON != '' }}
+          PRESENT_ENTITLEMENT_POLICY: ${{ vars.KOSMORA_ENTITLEMENT_POLICY_JSON != '' || secrets.KOSMORA_ENTITLEMENT_POLICY_JSON != '' }}
+          PRESENT_PAY_OFFERS: ${{ vars.KOSMORA_PAY_OFFERS_JSON != '' || secrets.KOSMORA_PAY_OFFERS_JSON != '' }}
+        run: node harness/scripts/final-live-inventory.mjs candidate
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: isolated-live-acceptance-${{ github.run_id }}
-          path: ${{ runner.temp }}/kosmora-live-evidence/
-          if-no-files-found: ignore
+          name: final-live-inventory-${{ github.run_id }}
+          path: ${{ runner.temp }}/final-live-inventory/inventory.json
+          if-no-files-found: warn
           retention-days: 7
