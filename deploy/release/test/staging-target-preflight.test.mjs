@@ -93,7 +93,9 @@ const fixture = (t) => {
     docker: (args, value) => {
       state.calls.push(args);
       if (args[0] === "info")
-        return [state.id, "linux", "x86_64", 4, "/private/fixture/docker"].map(JSON.stringify).join("\n");
+        return [state.id, "linux", "x86_64", 4, "/private/fixture/docker"]
+          .map(JSON.stringify)
+          .join("\n");
       if (args[0] === "compose") {
         assert.equal(value, image);
         assert.ok(args.includes("/dev/null"));
@@ -186,7 +188,10 @@ test("low memory is a blocker; exposed port or external mount cannot pass", asyn
 });
 
 test("memory parser uses MemAvailable, not total memory or swap", () => {
-  assert.equal(parseAvailableMemory("MemTotal: 9000000 kB\nMemAvailable: 1000 kB\nSwapFree: 100000 kB\n"), 1024000);
+  assert.equal(
+    parseAvailableMemory("MemTotal: 9000000 kB\nMemAvailable: 1000 kB\nSwapFree: 100000 kB\n"),
+    1024000
+  );
   assert.throws(() => parseAvailableMemory("MemFree: 1000 kB\n"), /STAGING_MEMORY_SAMPLE_INVALID/u);
   assert.throws(
     () => parseAvailableMemory("MemAvailable: 1 kB\nMemAvailable: 2 kB\n"),
