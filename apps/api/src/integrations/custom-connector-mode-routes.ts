@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
 import type { CustomConnectorModeStore, CustomMode } from "./custom-connector-mode-store.js";
+import type { CustomConnectorHandoff } from "./custom-connector-handoff.js";
 
 const projectId = Type.String({ minLength: 1, maxLength: 128 });
 const uuid = Type.String({ pattern: "^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$" });
@@ -12,7 +13,8 @@ type Params = { projectId: string };
 export function registerCustomConnectorModeRoutes(
   app: FastifyInstance,
   deps: Pick<McpRouteDependencies, "origin" | "projects" | "identityFor" | "ownerActive" | "stop">,
-  store: CustomConnectorModeStore
+  store: CustomConnectorModeStore,
+  handoff?: CustomConnectorHandoff
 ) {
   const origin = new URL(deps.origin).origin;
   const scope = (req: FastifyRequest, reply: FastifyReply, project: string, write: boolean) => {
@@ -138,6 +140,33 @@ export function registerCustomConnectorModeRoutes(
       } catch (value) {
         return error(reply, value);
       }
+    }
+  );
+  type ProposalParams = Params & { generation: string; proposalId: string };
+  const proposalParams = Type.Object({ projectId, generation: uuid, proposalId: uuid });
+  const sha = Type.String({ pattern: "^[a-f0-9]{64}$" });
+  app.post<{ Params: ProposalParams; Body: { grant_generation: string } }>(
+    path + "/proposals/:generation/:proposalId/execution-preview",
+    { bodyLimit: 1024, schema: { params: proposalParams, body: Type.Object({ grant_generation: uuid }, { additionalProperties: false }) } },
+    (req, reply) => {
+      const owned = scope(req, reply, req.params.projectId, true);
+      if (!owned) return;
+      if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
+      try {
+        return handoff.preview(owned, req.params.generation, req.params.proposalId, req.body.grant_generation);
+      } catch (value) { return error(reply, value); }
+    }
+  );
+  app.post<{ Params: ProposalParams; Body: { grant_generation: string; reviewed_plan_sha256: string } }>(
+    path + "/proposals/:generation/:proposalId/execute",
+    { bodyLimit: 1024, schema: { params: proposalParams, body: Type.Object({ grant_generation: uuid, reviewed_plan_sha256: sha }, { additionalProperties: false }) } },
+    async (req, reply) => {
+      const owned = scope(req, reply, req.params.projectId, true);
+      if (!owned) return;
+      if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
+      try {
+        return await handoff.invoke(owned, req.params.generation, req.params.proposalId, req.body.grant_generation, req.body.reviewed_plan_sha256);
+      } catch (value) { return error(reply, value); }
     }
   );
 }
