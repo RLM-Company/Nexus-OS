@@ -24,11 +24,18 @@ const asNumber = (value: bigint): number => {
 const ceil = (value: bigint, divisor: bigint) => (value + divisor - 1n) / divisor;
 
 export function simulateEconomics(input: EconomicsInput) {
+  return calculateScenario(input, 0n);
+}
+
+function calculateScenario(input: EconomicsInput, increase: bigint) {
   const paid = integer(input.paid_users, 1_000_000);
   const free = integer(input.free_users, 1_000_000);
   const price = integer(input.subscription_minor, 100_000_000);
-  const paidCost = integer(input.paid_user_cost_minor, 100_000_000);
-  const freeCost = integer(input.free_user_cost_minor, 100_000_000);
+  // Cap user inputs before applying stress. Derived costs may exceed the input cap.
+  const serviceCost = (cost: number) =>
+    ceil(integer(cost, 100_000_000) * (10_000n + increase), 10_000n);
+  const paidCost = serviceCost(input.paid_user_cost_minor);
+  const freeCost = serviceCost(input.free_user_cost_minor);
   const fixed = integer(input.fixed_cost_minor, 1_000_000_000_000);
   const feeRate = integer(input.payment_fee_bps, 10_000);
   const refundRate = integer(input.refund_bps, 10_000);
@@ -70,13 +77,7 @@ export function simulateEconomics(input: EconomicsInput) {
 export function simulateServiceCostStress(input: EconomicsInput, increaseBps: number) {
   const increase = integer(increaseBps, 100_000);
   const base = simulateEconomics(input);
-  const stressedCost = (cost: number) =>
-    asNumber(ceil(BigInt(cost) * (10_000n + increase), 10_000n));
-  const stressed = simulateEconomics({
-    ...input,
-    paid_user_cost_minor: stressedCost(input.paid_user_cost_minor),
-    free_user_cost_minor: stressedCost(input.free_user_cost_minor)
-  });
+  const stressed = calculateScenario(input, increase);
   return {
     increase_bps: increaseBps,
     base,
