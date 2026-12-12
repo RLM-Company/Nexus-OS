@@ -22,6 +22,7 @@ export async function inspectReleaseInputs({
   previousCommit,
   previousDigest,
   backupManifest,
+  expectedBackupManifestSha256,
   availableDiskBytes,
   availableMemoryBytes
 }) {
@@ -30,6 +31,7 @@ export async function inspectReleaseInputs({
     !sha(previousCommit) ||
     expectedCommit === previousCommit ||
     !digest(previousDigest) ||
+    !/^[a-f0-9]{64}$/u.test(expectedBackupManifestSha256 ?? "") ||
     !positive(availableDiskBytes) ||
     !positive(availableMemoryBytes)
   )
@@ -60,7 +62,7 @@ export async function inspectReleaseInputs({
     build.requirements.memory_bytes < 2 * 1024 * 1024 * 1024
   )
     throw Error("RELEASE_CAPACITY_RECEIPT_INVALID");
-  const backup = await verifyBackup(backupManifest);
+  const backup = await verifyBackup(backupManifest, expectedBackupManifestSha256);
   const requiredDisk = build.requirements.disk_bytes + backup.bytes;
   if (!positive(requiredDisk)) throw Error("RELEASE_CAPACITY_RECEIPT_INVALID");
   const blockers = [];
@@ -73,6 +75,7 @@ export async function inspectReleaseInputs({
     previous_commit: previousCommit,
     previous_image_digest: previousDigest,
     backup_sha256: backup.sha256,
+    backup_manifest_sha256: expectedBackupManifestSha256,
     required_disk_bytes: requiredDisk,
     required_memory_bytes: build.requirements.memory_bytes,
     blockers,
