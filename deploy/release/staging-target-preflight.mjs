@@ -105,7 +105,10 @@ const readHost = (daemon, directory) => ({
 const collision = (docker, project) => {
   const label = "label=com.docker.compose.project=" + project;
   const lists = [
-    [["ps", "-aq", "--filter", label], ["ps", "-a", "--format", "{{.Names}}"]],
+    [
+      ["ps", "-aq", "--filter", label],
+      ["ps", "-a", "--format", "{{.Names}}"]
+    ],
     [
       ["volume", "ls", "-q", "--filter", label],
       ["volume", "ls", "--format", "{{.Name}}"]
@@ -120,7 +123,10 @@ const collision = (docker, project) => {
     if (
       docker(nameArgs)
         .split("\n")
-        .some((name) => name === project || name.startsWith(project + "_") || name.startsWith(project + "-"))
+        .some(
+          (name) =>
+            name === project || name.startsWith(project + "_") || name.startsWith(project + "-")
+        )
     )
       return true;
   }
@@ -240,7 +246,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     } else throw Error("STAGING_TARGET_ARGUMENTS_INVALID");
   } catch (error) {
     const code = error instanceof Error ? error.message : "";
-    process.stderr.write((/^STAGING_[A-Z0-9_]+$/u.test(code) ? code : "STAGING_TARGET_CHECK_FAILED") + "\n");
+    process.stderr.write(
+      (/^STAGING_[A-Z0-9_]+$/u.test(code) ? code : "STAGING_TARGET_CHECK_FAILED") + "\n"
+    );
     process.exitCode = 1;
   }
 }
