@@ -28,7 +28,11 @@ export function installStudioImageTransport() {
   const previous = globalThis.fetch;
   globalThis.fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
-    if (url.origin !== "https://api.openai.com") return previous(input, init);
+    if (url.origin !== "https://api.openai.com") {
+      if (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
+        return previous(input, { ...init, redirect: "error" });
+      return Promise.reject(Error("External fetch disabled in synthetic image fixture"));
+    }
     if (url.pathname !== "/v1/images/generations" || init?.method !== "POST")
       return Promise.reject(Error("Unexpected synthetic image endpoint"));
     return Promise.resolve(

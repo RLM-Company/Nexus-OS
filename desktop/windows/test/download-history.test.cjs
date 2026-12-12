@@ -152,3 +152,41 @@ test("statusOf exposes only the state, never the path, and is scope isolated", (
     assert.equal(store.finish(scopeA, id, "interrupted", 4, 4), false);
     assert.equal(store.statusOf(scopeA, id), "completed");
   }));
+
+test("identical progress snapshots avoid disk writes, but a failed write is retried", (t) =>
+  fixture((folder) => {
+    const store = createDownloadHistoryStore(folder);
+    const id = randomUUID();
+    store.start(scopeA, id, "result.bin", 0, 100);
+    const rename = fs.renameSync;
+    let writes = 0;
+    let fail = false;
+    t.mock.method(fs, "renameSync", (...args) => {
+      writes++;
+      if (fail) throw Error("synthetic disk failure");
+      return rename(...args);
+    });
+    try {
+      assert.equal(store.progress(scopeA, id, 0, 100), true);
+      assert.equal(writes, 0);
+      assert.equal(store.progress(scopeA, id, 10, 100), true);
+      assert.equal(writes, 1);
+      for (let i = 0; i < 100; i++) assert.equal(store.progress(scopeA, id, 10, 100), true);
+      assert.equal(writes, 1);
+      fail = true;
+      assert.throws(() => store.progress(scopeA, id, 20, 100), /synthetic disk failure/);
+      fail = false;
+      assert.equal(store.progress(scopeA, id, 20, 100), true);
+      assert.equal(writes, 3);
+      assert.equal(
+        store.finish(scopeA, id, "completed", 100, 100, path.join(folder, "done")),
+        true
+      );
+      assert.equal(writes, 4);
+      const data = JSON.parse(fs.readFileSync(path.join(folder, "download-history.json"), "utf8"));
+      assert.equal(data.records[0].status, "completed");
+      assert.equal(data.records[0].receivedBytes, 100);
+    } finally {
+      t.mock.restoreAll();
+    }
+  }));

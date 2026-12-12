@@ -5,7 +5,8 @@ import {
   entitlementStatus,
   grantPlanTerm,
   grantTokenCredits,
-  parseEntitlementPolicy
+  parseEntitlementPolicy,
+  previewEntitlement
 } from "../src/account-settings/entitlements.js";
 
 const dbs: ReturnType<typeof openDatabase>[] = [];
@@ -153,4 +154,30 @@ it("keeps a previously admitted attempt fenced even when policies are switched o
     QuotaExceededError
   );
   expect(disabled.reserve("a", "new", 0, 20, "main", "p", "mock", "m")).toBeTruthy();
+});
+
+it("previews frozen plan allowances without consuming credits or bypassing the actual gate", async () => {
+  const { db, policy, account } = await fixture();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+  grantTokenCredits(db.sqlite, "a", "preview-credit", 40);
+  account.reserve("a", "first", 0, 60, "main", "p", "mock", "m");
+  vi.setSystemTime(new Date("2026-12-02T00:00:00Z"));
+  const request = { owner: "a", meter: "model_tokens" as const, units: 40 };
+  expect(previewEntitlement(db.sqlite, policy, request)).toEqual({
+    plan_code: "base",
+    plan_version: 1,
+    included_units: 20,
+    credit_units: 20,
+    reserved: false
+  });
+  expect(entitlementStatus(db.sqlite, "a", policy)).toMatchObject({
+    credits: { available: 40 },
+    limits: [{ daily_remaining: 60, monthly_remaining: 20 }]
+  });
+  account.reserve("a", "second", 0, 40, "main", "p", "mock", "m");
+  expect(() => previewEntitlement(db.sqlite, policy, request)).toThrow("PLAN_DAILY_LIMIT");
+  expect(() => account.reserve("a", "third", 0, 40, "main", "p", "mock", "m")).toThrow(
+    QuotaExceededError
+  );
 });

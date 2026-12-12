@@ -1,0 +1,56 @@
+# Standalone offline rehearsal only. Never merge with alpha Compose.
+# Use an already verified local image ID. No production env files or bind mounts.
+services:
+  api:
+    image: ${KOSMORA_STAGING_IMAGE:?Set verified local candidate image ID}
+    pull_policy: never
+    restart: "no"
+    command: ["node", "apps/api/dist/server.js"]
+    environment:
+      NODE_ENV: test
+      API_HOST: 0.0.0.0
+      API_PORT: "3100"
+      WEB_ORIGIN: http://127.0.0.1:3000
+      DATABASE_URL: file:/var/lib/cosmora/staging.db
+      MODEL_PROVIDER: mock
+      MODEL_PROVIDER_ID: mock
+      MODEL_FALLBACK_TO_MOCK: "false"
+      RUNTIME_EMERGENCY_STOP: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    healthcheck:
+      test: ["CMD", "node", "deploy/alpha/healthcheck.mjs", "api"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    volumes:
+      - staging_data:/var/lib/cosmora
+    networks: [offline]
+  web:
+    image: ${KOSMORA_STAGING_IMAGE:?Set verified local candidate image ID}
+    pull_policy: never
+    restart: "no"
+    command: ["node", "node_modules/next/dist/bin/next", "start", "-H", "0.0.0.0", "-p", "3000"]
+    working_dir: /app/apps/web
+    # Reuse the API network namespace for the existing loopback-only Next rewrite.
+    # No public port or host networking: smoke runs inside the container.
+    network_mode: service:api
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+    healthcheck:
+      test: ["CMD", "node", "/app/deploy/alpha/healthcheck.mjs", "web"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+networks:
+  offline:
+    internal: true
+
+volumes:
+  staging_data:

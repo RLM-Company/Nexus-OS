@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { createBackup } from "../sqlite-backup.mjs";
+import { createBackup, verifyBackup } from "../sqlite-backup.mjs";
 import {
   prepareRecoveryCopy,
   recoveryEnvironment,
@@ -53,6 +53,9 @@ test("preparation restores verified committed WAL into a new independent copy", 
   assert.deepEqual(readFileSync(f.source), before);
   assert.equal(copy.snapshot.sha256, f.snapshot.sha256);
   assert.notEqual(copy.database, f.source);
+  for (const suffix of ["-wal", "-shm", "-journal"])
+    assert.equal(existsSync(copy.original + suffix), false);
+  assert.equal((await verifyBackup(f.snapshot.manifestPath)).sha256, f.snapshot.sha256);
 });
 
 test("logical foreign-key damage is rejected even when integrity_check says ok", async (t) => {

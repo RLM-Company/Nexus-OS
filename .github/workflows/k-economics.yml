@@ -1,0 +1,49 @@
+name: K economics checks
+
+on:
+  push:
+    branches:
+      - economics/k01-k12-20261212
+      - integration/kosmora-jk-review-20261212
+      - integration/kosmora-final-review-20261212
+      - integration/kosmora-technical-freeze-review
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k-economics-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Economics regression tests
+        run: |
+          pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/resource-economics.test.ts test/admission-audit.test.ts test/spend-scenario.test.ts test/spend-policy.test.ts test/entitlements.test.ts test/account-finance.test.ts test/finance-controls.test.ts
+          pnpm --filter @cosmora/web exec vitest run src/app/finance-admin/economics-model.test.ts
+          pnpm --filter @cosmora/web typecheck
+          pnpm --filter @cosmora/api typecheck
+          pnpm --filter @cosmora/api exec eslint src/account-settings/spend-policy.ts src/account-settings/spend-scenario.ts src/account-settings/entitlements.ts src/account-settings/admission-audit.ts src/account-settings/resource-economics.ts test/resource-economics.test.ts test/spend-scenario.test.ts test/admission-audit.test.ts test/entitlements.test.ts test/spend-policy.test.ts src/finance-control-routes.ts test/finance-controls.test.ts
+          pnpm --filter @cosmora/web exec eslint src/app/finance-admin/page.tsx src/app/finance-admin/economics-model.ts src/app/finance-admin/economics-model.test.ts src/app/finance-admin/economics-simulator.tsx
+      - name: Formatting diagnostics
+        if: always()
+        run: |
+          pnpm exec prettier --write apps/api/src/account-settings/{spend-policy,spend-scenario,entitlements,admission-audit,resource-economics}.ts apps/api/src/finance-control-routes.ts apps/api/test/{spend-policy,spend-scenario,entitlements,admission-audit,resource-economics,finance-controls}.test.ts apps/web/src/app/finance-admin/{page.tsx,economics-model.ts,economics-model.test.ts,economics-simulator.tsx}
+          git diff
+          git diff --exit-code
