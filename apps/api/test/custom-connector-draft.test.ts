@@ -85,33 +85,38 @@ describe("custom connector draft compiler", () => {
     expect(draft.draft_sha256).toMatch(/^[a-f0-9]{64}$/u);
     expect(JSON.stringify(draft)).not.toContain("private-fixture");
     expect(JSON.stringify(draft)).not.toContain("X-API-Key");
-    expect(compileCustomConnectorDraft({ ...source, baseUrl: "https://other.example.com" }).draft_sha256)
-      .not.toBe(draft.draft_sha256);
+    expect(
+      compileCustomConnectorDraft({ ...source, baseUrl: "https://other.example.com" }).draft_sha256
+    ).not.toBe(draft.draft_sha256);
   });
 
   it("compiles the supported Swagger 2 subset", () => {
-    const draft = compileCustomConnectorDraft(input({
-      swagger: "2.0",
-      consumes: ["application/json"],
-      securityDefinitions: { bearer: { type: "apiKey", name: "Authorization", in: "header" } },
-      security: [{ bearer: [] }],
-      paths: {
-        "/tickets": {
-          get: { parameters: [{ name: "limit", in: "query", type: "integer" }] },
-          post: {
-            parameters: [{
-              name: "payload",
-              in: "body",
-              schema: {
-                type: "object",
-                additionalProperties: false,
-                properties: { title: { type: "string" } }
-              }
-            }]
+    const draft = compileCustomConnectorDraft(
+      input({
+        swagger: "2.0",
+        consumes: ["application/json"],
+        securityDefinitions: { bearer: { type: "apiKey", name: "Authorization", in: "header" } },
+        security: [{ bearer: [] }],
+        paths: {
+          "/tickets": {
+            get: { parameters: [{ name: "limit", in: "query", type: "integer" }] },
+            post: {
+              parameters: [
+                {
+                  name: "payload",
+                  in: "body",
+                  schema: {
+                    type: "object",
+                    additionalProperties: false,
+                    properties: { title: { type: "string" } }
+                  }
+                }
+              ]
+            }
           }
         }
-      }
-    }));
+      })
+    );
     expect(draft.source_format).toBe("swagger-2-json");
     expect(draft.operations.map((op) => op.method)).toEqual(["GET", "POST"]);
     expect(draft.skipped).toEqual([]);
@@ -119,17 +124,25 @@ describe("custom connector draft compiler", () => {
   });
 
   it("skips unsupported paths, schema constraints, headers, server overrides and methods", () => {
-    const draft = compileCustomConnectorDraft(input({
-      openapi: "3.1.0",
-      paths: {
-        "/good": { get: {}, head: {} },
-        "/bad": { get: { parameters: [{ name: "secret", in: "header", schema: { type: "string" } }] } },
-        "/enum": { get: { parameters: [{ name: "state", in: "query", schema: { type: "string", enum: ["a"] } }] } },
-        "/redirect": { post: { servers: [{ url: "https://other.example.com" }] } },
-        "/missing/{id}": { get: {} },
-        "/../outside": { get: {} }
-      }
-    }));
+    const draft = compileCustomConnectorDraft(
+      input({
+        openapi: "3.1.0",
+        paths: {
+          "/good": { get: {}, head: {} },
+          "/bad": {
+            get: { parameters: [{ name: "secret", in: "header", schema: { type: "string" } }] }
+          },
+          "/enum": {
+            get: {
+              parameters: [{ name: "state", in: "query", schema: { type: "string", enum: ["a"] } }]
+            }
+          },
+          "/redirect": { post: { servers: [{ url: "https://other.example.com" }] } },
+          "/missing/{id}": { get: {} },
+          "/../outside": { get: {} }
+        }
+      })
+    );
     expect(draft.operations.map((op) => op.path)).toEqual(["/good"]);
     expect(draft.skipped).toHaveLength(6);
     expect(draft.skipped.map((item) => item.reason)).toContain("CUSTOM_OPERATION_SERVER_OVERRIDE");
@@ -147,26 +160,37 @@ describe("custom connector draft compiler", () => {
       "https://api.example.com:8443",
       "https://api.example.com/a/../b"
     ])
-      expect(() => compileCustomConnectorDraft({ ...source, baseUrl })).toThrow("CUSTOM_BASE_URL_INVALID");
-    expect(() => compileCustomConnectorDraft(input({ openapi: "3.0.3", paths: { "/test": { $ref: "https://other.example.com/spec" } } })))
-      .toThrow("CUSTOM_SPEC_EXTERNAL_REFERENCE");
-    expect(() => compileCustomConnectorDraft({
-      ...source,
-      document: '{"openapi":"3.0.3","paths":{},"__proto__":{}}'
-    })).toThrow("CUSTOM_SPEC_FORBIDDEN_KEY");
-    expect(() => compileCustomConnectorDraft(input({ openapi: "4.0.0", paths: {} })))
-      .toThrow("CUSTOM_SPEC_VERSION_UNSUPPORTED");
+      expect(() => compileCustomConnectorDraft({ ...source, baseUrl })).toThrow(
+        "CUSTOM_BASE_URL_INVALID"
+      );
+    expect(() =>
+      compileCustomConnectorDraft(
+        input({ openapi: "3.0.3", paths: { "/test": { $ref: "https://other.example.com/spec" } } })
+      )
+    ).toThrow("CUSTOM_SPEC_EXTERNAL_REFERENCE");
+    expect(() =>
+      compileCustomConnectorDraft({
+        ...source,
+        document: '{"openapi":"3.0.3","paths":{},"__proto__":{}}'
+      })
+    ).toThrow("CUSTOM_SPEC_FORBIDDEN_KEY");
+    expect(() => compileCustomConnectorDraft(input({ openapi: "4.0.0", paths: {} }))).toThrow(
+      "CUSTOM_SPEC_VERSION_UNSUPPORTED"
+    );
   });
 
   it("bounds document size and cyclic local references", () => {
     const source = input(spec());
-    expect(() => compileCustomConnectorDraft({ ...source, document: "x".repeat(256001) }))
-      .toThrow("CUSTOM_DRAFT_INPUT_INVALID");
-    const draft = compileCustomConnectorDraft(input({
-      openapi: "3.0.3",
-      components: { parameters: { Self: { $ref: "#/components/parameters/Self" } } },
-      paths: { "/test": { get: { parameters: [{ $ref: "#/components/parameters/Self" }] } } }
-    }));
+    expect(() => compileCustomConnectorDraft({ ...source, document: "x".repeat(256001) })).toThrow(
+      "CUSTOM_DRAFT_INPUT_INVALID"
+    );
+    const draft = compileCustomConnectorDraft(
+      input({
+        openapi: "3.0.3",
+        components: { parameters: { Self: { $ref: "#/components/parameters/Self" } } },
+        paths: { "/test": { get: { parameters: [{ $ref: "#/components/parameters/Self" }] } } }
+      })
+    );
     expect(draft.operations).toEqual([]);
     expect(draft.skipped[0]?.reason).toBe("CUSTOM_UNSUPPORTED_REFERENCE");
   });
@@ -192,12 +216,13 @@ describe("custom connector preview route", () => {
       base_url: "https://api.example.com",
       document: JSON.stringify(spec())
     };
-    const call = (origin = dependencies.origin, body = payload) => app.inject({
-      method: "POST",
-      url: "/api/v1/projects/project-a/integrations/custom/preview",
-      headers: { origin },
-      payload: body
-    });
+    const call = (origin = dependencies.origin, body = payload) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/projects/project-a/integrations/custom/preview",
+        headers: { origin },
+        payload: body
+      });
     try {
       expect((await call("https://other.example")).statusCode).toBe(403);
       owner = "owner-b";
@@ -210,7 +235,10 @@ describe("custom connector preview route", () => {
       expect(result.statusCode, result.body).toBe(200);
       expect(result.headers["cache-control"]).toBe("private, no-store");
       expect(result.json()).toMatchObject({ execution_enabled: false, transport_wired: false });
-      const invalid = await call(dependencies.origin, { ...payload, document: "private-malformed-fixture" });
+      const invalid = await call(dependencies.origin, {
+        ...payload,
+        document: "private-malformed-fixture"
+      });
       expect(invalid.statusCode).toBe(400);
       expect(invalid.json()).toEqual({ error: { code: "CUSTOM_SPEC_INVALID" } });
       expect(invalid.body).not.toContain("private-malformed-fixture");
