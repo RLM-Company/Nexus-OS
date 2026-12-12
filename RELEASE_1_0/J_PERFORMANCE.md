@@ -22,3 +22,10 @@ Context/agent scheduling and bounded parallelism, SQLite and file storage, brows
 - Context Engine reuses compaction, ranking and item byte sizes across up to three synchronous history-budget attempts. No global memory cache, cross-owner reuse, content loss or change to mandatory evidence rules. Tests compare results and check serialization count.
 - First J01–J03 run 48954263142 succeeded on `8d6b0cc6f1b11a08c9840687094609074b00d884`: median routing CPU time 0.032→0.0248 ms (8 entries), 0.236→0.1706 ms (64), 0.9999→0.6624 ms (256), 4.2508→2.7779 ms (1024). Equal route outputs. Synthetic Research WARP median 120.76→54.6 ms, same six reads and digests. No live model or network measurement.
 - J04/J05 runtime gains require independent measurements; this increment does not change paid concurrency, actual provider tokens or model quality.
+
+## J06–J07 first increment
+
+- Successful targeted J04/J05 run: 48954725305, exact SHA `9cce823513a57041f0068418e293f5fff7ae8d15`.
+- Work and DAG lists now read the bounded result set with a single owner-checked SQL query instead of one query per record. Limits (80/100), project identity and ordering remain unchanged.
+- Additive migration 0122 adds partial indexes for queued/running/live Work records; no historical migration or persisted JSON changes. The scheduler avoids an unused queue scan when all local slots are occupied, while reconciliation/advance still run. FIFO, CAS claims, owner fences and concurrency ceilings are unchanged.
+- Migration compatibility, queue admission and owner-scope regressions are exercised in the dedicated performance workflow. Full integration CI and deployment compatibility review are still required. Index write overhead and actual queue speed remain to be measured.

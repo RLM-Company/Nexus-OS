@@ -47,6 +47,11 @@ jobs:
           pnpm --filter @cosmora/core exec vitest run test/context-memory-packing.test.ts test/context-engine.test.ts test/warp-context.test.ts test/j-work-waves.test.ts
           pnpm --filter @cosmora/core typecheck
           pnpm --filter @cosmora/core lint
+      - name: Verify SQLite queue and migration regressions
+        run: |
+          pnpm --filter @cosmora/db exec vitest run test/work-runtime-store.test.ts test/work-runtime-migration.test.ts test/manager-work-result-acceptance.test.ts
+          pnpm --filter @cosmora/db typecheck
+          pnpm --filter @cosmora/db lint
       - name: Compare exact baseline and candidate
         run: |
           test "$(git -C .perf-baseline rev-parse HEAD)" = "$KOSMORA_BENCH_BASE_SHA"
