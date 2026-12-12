@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { openDatabase, runMigrations } from "@cosmora/db";
 import { AccountStore, QuotaExceededError } from "../src/account-settings/account-store.js";
-import { parseSpendPolicy } from "../src/account-settings/spend-policy.js";
+import { parseSpendPolicy, previewSpend } from "../src/account-settings/spend-policy.js";
 
 const dbs: ReturnType<typeof openDatabase>[] = [];
 afterEach(() => {
@@ -86,4 +86,28 @@ it("rejects expired, future, duplicate or untrusted price metadata without inven
     QuotaExceededError
   );
   expect(account.quotaStatus("a").monetary_admission).toMatchObject({ current_rates: 0 });
+});
+
+it("previews exact route costs without reserving or weakening atomic admission", async () => {
+  const { db, policy, account } = await fixture();
+  const input = {
+    owner: "a",
+    runId: "r1",
+    provider: "fixture",
+    model: "model",
+    meter: "model_tokens" as const,
+    units: 60
+  };
+  expect(previewSpend(db.sqlite, policy!, input)).toEqual({
+    currency: "USD",
+    ceiling_micros: 60,
+    reserved: false
+  });
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_spend_admissions").get()?.n).toBe(0);
+  account.reserve("a", "r1", 0, 60, "main", "p", "fixture", "model");
+  expect(() => previewSpend(db.sqlite, policy!, input)).toThrow("SPEND_LIMIT_EXCEEDED");
+  expect(() => previewSpend(db.sqlite, policy!, { ...input, model: "unknown" })).toThrow(
+    "SPEND_PRICE_UNKNOWN_OR_EXPIRED"
+  );
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_spend_admissions").get()?.n).toBe(1);
 });

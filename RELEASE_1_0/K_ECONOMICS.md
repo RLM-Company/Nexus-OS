@@ -18,3 +18,11 @@ Existing gaps: real invoices and actual rates, metering for tool/search/cloud co
 ## Remaining work
 
 K04 quota reporting and safe policy changes; K05 route-aware cost visibility; K06 reconciliation; K07 mission-level economics; K08 Studio operation metering coverage; K09 cloud compute attribution; K10 finance admin; K11 admission/failure safeguards; K12 scenario sensitivity and consolidated acceptance. All require explicit evidence and no automatic money movement. Actual payments, rates and commercial terms require separate approval.
+
+## K03–K06 increment
+
+- K02 targeted workflow 48958362430 passed at `a954c474a32d71d701e4d046daa4f36ec3353ee8`.
+- K03/K04: internal plan allowance preview uses the same calculation as atomic entitlement admission, including frozen terms, UTC limits and token credits. No reservation or customer-facing authorization.
+- K05: internal route quote preview applies global/owner/run monetary ceilings and current verified rates; actual admission rechecks everything inside the existing write transaction. No route changes, no automatic price refresh.
+- K06: owner-scoped read-only consistency audit pairs existing prospective receipts by admission ID, counts unmatched and inconsistent dimensions separately. Policies are optional, so unmatched does not itself prove a defect. No second ledger, no invoice matching, no payment or balance change.
+- Remaining: public/operator presentation, real rate cards, full provider invoice evidence, task/mission attribution and unmetered tool/cloud costs. No commercial prices or deployment.

@@ -163,11 +163,12 @@ export function quoteSpend(
   return { ceiling_micros: quote, rate };
 }
 
-/** Called only inside the same BEGIN IMMEDIATE transaction as token admission.
- * The prospective ceiling intentionally never frees a quote automatically, even on cancellation.
- * This is a conservative admission counter, not a second actual-usage ledger. */
-export function admitSpend(sqlite: DatabaseSync, policy: SpendPolicy, input: Admission): void {
-  const time = Date.now();
+function calculateSpend(
+  sqlite: DatabaseSync,
+  policy: SpendPolicy,
+  input: Pick<Admission, "owner" | "runId" | "provider" | "model" | "meter" | "units">,
+  time: number
+) {
   const { ceiling_micros: quote, rate } = quoteSpend(policy, input, time);
   if (
     sqlite
@@ -200,6 +201,33 @@ export function admitSpend(sqlite: DatabaseSync, policy: SpendPolicy, input: Adm
     quote > policy.run_limit_micros - run
   )
     throw Error("SPEND_LIMIT_EXCEEDED");
+  return { quote, rate };
+}
+
+/** Internal observation only. The real admission rechecks all ceilings. */
+export function previewSpend(
+  sqlite: DatabaseSync,
+  policy: SpendPolicy,
+  input: Pick<Admission, "owner" | "runId" | "provider" | "model" | "meter" | "units">,
+  time = Date.now()
+) {
+  sqlite.exec("SAVEPOINT spend_preview");
+  try {
+    const { quote } = calculateSpend(sqlite, policy, input, time);
+    sqlite.exec("RELEASE spend_preview");
+    return { currency: policy.currency, ceiling_micros: quote, reserved: false as const };
+  } catch (error) {
+    sqlite.exec("ROLLBACK TO spend_preview; RELEASE spend_preview");
+    throw error;
+  }
+}
+
+/** Called only inside the same BEGIN IMMEDIATE transaction as token admission.
+ * The prospective ceiling intentionally never frees a quote automatically, even on cancellation.
+ * This is a conservative admission counter, not a second actual-usage ledger. */
+export function admitSpend(sqlite: DatabaseSync, policy: SpendPolicy, input: Admission): void {
+  const time = Date.now();
+  const { quote, rate } = calculateSpend(sqlite, policy, input, time);
   sqlite
     .prepare(
       "INSERT INTO kosmora_spend_admissions(id,owner_id,run_id,attempt,stage,provider_id,model_id,meter,units,currency,ceiling_micros,rate_micros,rate_reference,price_verified_at,price_valid_until,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
