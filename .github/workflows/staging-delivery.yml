@@ -1,0 +1,184 @@
+name: Staging portable image delivery
+
+on:
+  push:
+    branches:
+      - integration/kosmora-staging-delivery-review
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-delivery-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build exact source and export a portable archive
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      image_id: ${{ steps.transfer.outputs.image_id }}
+      image_bytes: ${{ steps.transfer.outputs.image_bytes }}
+      receipt_sha256: ${{ steps.transfer.outputs.receipt_sha256 }}
+      artifact_name: ${{ steps.transfer.outputs.artifact_name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Verify transport and capacity guard regressions
+        run: node --test deploy/release/test/staging-image-transfer.test.mjs deploy/release/test/staging-capacity.test.mjs
+      - name: Build from exact tracked source
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/build-release.mjs "$GITHUB_SHA" "$RUNNER_TEMP/kosmora-release" staging-transfer
+          node scripts/build-image.mjs --release "$RUNNER_TEMP/kosmora-release/kosmora-linux-x64-staging-transfer" --expected-commit "$GITHUB_SHA"
+      - name: Export pinned image and bind transport receipt
+        id: transfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/kosmora-transfer"
+          mkdir -m 700 "$out"
+          cp "$RUNNER_TEMP/kosmora-release/kosmora-linux-x64-staging-transfer/build.json" "$out/build.json"
+          image=$(node -p 'require(process.argv[1]).image.digest' "$out/build.json")
+          size=$(node -p 'require(process.argv[1]).image.bytes' "$out/build.json")
+          [[ "$image" =~ ^sha256:[a-f0-9]{64}$ && "$size" =~ ^[0-9]+$ ]]
+          test "$(docker image inspect --format '{{.Id}} {{.Size}} {{.Architecture}} {{.Os}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$image $size amd64 linux $GITHUB_SHA"
+          docker image save "$image" | gzip -1 > "$out/image.tar.gz"
+          node deploy/release/staging-image-transfer.mjs record "$out" "$GITHUB_SHA"
+          anchor=$(sha256sum "$out/transfer.json" | cut -d' ' -f1)
+          [[ "$anchor" =~ ^[a-f0-9]{64}$ ]]
+          node deploy/release/staging-image-transfer.mjs verify "$out" "$GITHUB_SHA" "$anchor"
+          echo "image_id=$image" >> "$GITHUB_OUTPUT"
+          echo "image_bytes=$size" >> "$GITHUB_OUTPUT"
+          echo "receipt_sha256=$anchor" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=kosmora-portable-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Preserve candidate archive for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.transfer.outputs.artifact_name }}
+          path: ${{ runner.temp }}/kosmora-transfer/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  clean-load:
+    name: Verify transport on a separate clean Docker runner
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KOSMORA_STAGING_IMAGE: ${{ needs.build.outputs.image_id }}
+      EXPECTED_IMAGE_BYTES: ${{ needs.build.outputs.image_bytes }}
+      EXPECTED_TRANSFER_SHA: ${{ needs.build.outputs.receipt_sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: ${{ runner.temp }}/kosmora-transfer
+      - name: Verify archive before load and verify restored image identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$KOSMORA_STAGING_IMAGE" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$EXPECTED_TRANSFER_SHA" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$EXPECTED_IMAGE_BYTES" =~ ^[0-9]+$ ]]
+          node deploy/release/staging-image-transfer.mjs verify "$RUNNER_TEMP/kosmora-transfer" "$GITHUB_SHA" "$EXPECTED_TRANSFER_SHA" > "$RUNNER_TEMP/transfer-verified.json"
+          node -e 'const r=require(process.argv[1]);require("node:assert/strict").equal(r.image_id,process.env.KOSMORA_STAGING_IMAGE)' "$RUNNER_TEMP/transfer-verified.json"
+          if docker image inspect "$KOSMORA_STAGING_IMAGE" >/dev/null 2>&1; then
+            echo "Expected a clean daemon without candidate image" >&2
+            exit 1
+          fi
+          docker image load --input "$RUNNER_TEMP/kosmora-transfer/image.tar.gz"
+          test "$(docker image inspect --format '{{.Id}} {{.Size}} {{.Architecture}} {{.Os}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$KOSMORA_STAGING_IMAGE")" = "$KOSMORA_STAGING_IMAGE $EXPECTED_IMAGE_BYTES amd64 linux $GITHUB_SHA"
+      - name: Validate standalone offline Compose and start isolated mock runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          project="kosmora-staging-$GITHUB_RUN_ID"
+          [[ "$project" =~ ^kosmora-staging-[a-z0-9]{8,32}$ ]]
+          docker compose -p "$project" -f deploy/release/compose.offline-staging.yaml config --format json > "$RUNNER_TEMP/staging-compose.json"
+          node --input-type=module -e 'import {readFileSync} from "node:fs";import {verifyOfflineStaging} from "./deploy/release/verify-offline-staging.mjs";verifyOfflineStaging(JSON.parse(readFileSync(process.argv[1])),process.env.KOSMORA_STAGING_IMAGE,process.argv[2])' "$RUNNER_TEMP/staging-compose.json" "$project"
+          test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"
+          test -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")"
+          test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"
+          touch "$RUNNER_TEMP/staging-cleanup-allowed"
+          docker compose -p "$project" -f deploy/release/compose.offline-staging.yaml up -d --no-build --pull never --wait --wait-timeout 120
+          test "$(docker network inspect --format '{{.Internal}}' "$project"_offline)" = true
+      - name: Prove loaded runtime health and zero-usage persistence across restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          project="kosmora-staging-$GITHUB_RUN_ID"
+          compose=(docker compose -p "$project" -f deploy/release/compose.offline-staging.yaml)
+          probe() {
+            "${compose[@]}" exec -T api node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { DatabaseSync } from "node:sqlite";
+          const get = async (port, path) => {
+            const response = await fetch("http://127.0.0.1:" + port + path, {
+              redirect: "error", signal: AbortSignal.timeout(5000)
+            });
+            assert.equal(response.status, 200);
+            return response;
+          };
+          for (const port of [3100, 3000]) {
+            const health = await (await get(port, "/api/v1/health")).json();
+            assert.equal(health.status, "ok");
+            assert.equal(health.database, "ok");
+          }
+          const web = await get(3000, "/");
+          assert.match(web.headers.get("content-type") ?? "", /^text\/html(?:;|$)/i);
+          await web.body?.cancel();
+          assert.equal((await (await get(3100, "/api/v1/model-runtime")).json()).mode, "mock");
+          const db = new DatabaseSync("/var/lib/cosmora/staging.db", { readOnly: true });
+          try {
+            assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+            assert.equal(db.prepare("SELECT active FROM emergency_stops WHERE scope_key='process'").get()?.active, 1);
+            for (const table of ["model_usage_ledger", "general_chat_model_usage"])
+              assert.equal(db.prepare("SELECT COUNT(*) n FROM " + table).get().n, 0);
+          } finally {
+            db.close();
+          }
+          JS
+          }
+          probe
+          "${compose[@]}" exec -T api node -e 'require("node:fs").writeFileSync("/var/lib/cosmora/fixture-volume-marker","mock",{flag:"wx"})'
+          "${compose[@]}" stop web api
+          "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120
+          probe
+          "${compose[@]}" exec -T api node -e 'require("node:assert/strict").equal(require("node:fs").readFileSync("/var/lib/cosmora/fixture-volume-marker","utf8"),"mock")'
+          node -e 'console.log(JSON.stringify({format:"kosmora.staging-transfer-rehearsal.v1",commit:process.env.GITHUB_SHA,image_id:process.env.KOSMORA_STAGING_IMAGE,transfer_receipt_sha256:process.env.EXPECTED_TRANSFER_SHA,image_loaded_on_separate_runner:true,api_web_proxy_verified:true,isolated_network_verified:true,restart_verified:true,synthetic_volume_marker_preserved:true,checked_usage_tables:["model_usage_ledger","general_chat_model_usage"],model_usage_rows:0,production_deployed:false,live_provider_tested:false,deployment_authorized:false},null,2))' > "$RUNNER_TEMP/transport-rehearsal.json"
+      - name: Remove only the new disposable project
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/staging-cleanup-allowed" ]; then
+            project="kosmora-staging-$GITHUB_RUN_ID"
+            [[ "$project" =~ ^kosmora-staging-[a-z0-9]{8,32}$ ]]
+            docker compose -p "$project" -f deploy/release/compose.offline-staging.yaml down --volumes
+          fi
+      - name: Preserve clean-runner evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kosmora-transport-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/transfer-verified.json
+            ${{ runner.temp }}/transport-rehearsal.json
+          if-no-files-found: warn
+          retention-days: 7
