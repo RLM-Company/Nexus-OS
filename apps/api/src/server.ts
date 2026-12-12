@@ -12,6 +12,8 @@ import { CustomConnectorGrantStore } from "./integrations/custom-connector-grant
 import { CustomConnectorExecution } from "./integrations/custom-connector-execution.js";
 import { CustomCredentialCipher } from "./integrations/custom-connector-credentials.js";
 import { customConnectorGrantPrivacy } from "./integrations/custom-connector-grant-privacy.js";
+import { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
+import { CustomMcpExecution } from "./integrations/custom-connector-mcp-execution.js";
 import { serviceAccountsPrivacy } from "./integrations/oauth-privacy.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
 import { ElevenLabsMediaAdapter, RuntimeClock } from "@cosmora/model-gateway";
@@ -304,6 +306,31 @@ try {
     );
     return { grants, execution };
   })();
+  const customMcpRuntime = (() => {
+    if (
+      process.env.KOSMORA_CUSTOM_MCP_EXECUTION_ENABLED !== "true" ||
+      process.env.KOSMORA_CUSTOM_CONNECTOR_EGRESS_APPROVED !== "true" ||
+      !customKey ||
+      !/^[A-Za-z0-9_-]{43}$/u.test(customKey)
+    )
+      return undefined;
+    const key = Buffer.from(customKey, "base64url");
+    if (key.length !== 32 || key.toString("base64url") !== customKey) return undefined;
+    const store = new CustomMcpStore(
+      database.sqlite,
+      customConnectorStore,
+      new CustomCredentialCipher(key)
+    );
+    const execution = new CustomMcpExecution(
+      store,
+      policyStore,
+      (scope) =>
+        ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
+        !projectStore.getProject(scope.projectId, scope.ownerId) ||
+        Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId))
+    );
+    return { store, execution };
+  })();
   const generationAllowed = (scope: DocumentSourceScope) => {
     if (
       !projectStore.getProject(scope.project_id, scope.owner_id) ||
@@ -444,7 +471,11 @@ try {
   ownerPrivacy.register(new AgentStudioPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new PolicyProjectsPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(
-    customConnectorGrantPrivacy(database.sqlite, customConnectorRuntime?.execution)
+    customConnectorGrantPrivacy(
+      database.sqlite,
+      customConnectorRuntime?.execution,
+      customMcpRuntime?.execution
+    )
   );
   ownerPrivacy.register(new PresentationPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new NotificationPrivacyAdapter(database.sqlite));
@@ -487,6 +518,7 @@ try {
   app = buildApp({
     customConnectorStore,
     ...(customConnectorRuntime ? { customConnectorRuntime } : {}),
+    ...(customMcpRuntime ? { customMcpRuntime } : {}),
     mcpDiscovery: configuredMcpDiscovery(process.env),
     serviceConnections: configuredServiceConnections(process.env),
     ...(serviceAccounts ? { serviceAccounts } : {}),
