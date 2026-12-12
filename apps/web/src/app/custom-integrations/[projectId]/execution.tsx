@@ -178,7 +178,7 @@ export function ProposalHandoff({ projectId, generation, proposal }: { projectId
   }
 
   const terminal=outcome && outcome.status!=="WAITING_CONFIRMATION";
-  return <div className={styles.panel} aria-label="Подтверждённое исполнение предложения">
+  return <section className={styles.panel} aria-label="Подтверждённое исполнение предложения">
     <h3>Передать предложение на исполнение</h3>
     <p>Отдельно выдайте внешний доступ к этой операции. Здесь будет использован исходный ID предложения: обновление страницы не создаёт новую внешнюю операцию.</p>
     <button type="button" disabled={busy || !!terminal} onClick={prepare}>Проверить внешний план</button>
@@ -192,5 +192,5 @@ export function ProposalHandoff({ projectId, generation, proposal }: { projectId
     {outcome?.status==="WAITING_CONFIRMATION" && <p>Ожидается подтверждение в <Link href="/control-center" target="_blank" rel="noopener noreferrer">центре управления</Link>. ID: {outcome.confirmation_id}. После подтверждения вернитесь к этой форме.</p>}
     {outcome && outcome.status!=="WAITING_CONFIRMATION" && <pre>{JSON.stringify(outcome,null,2)}</pre>}
     <p role="status">{notice}</p>
-  </div>;
+  </section>;
 }
