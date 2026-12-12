@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 
+const onlyKeys = (value, allowed) => {
+  for (const key of Object.keys(value))
+    assert.ok(allowed.includes(key), "STAGING_UNEXPECTED_FIELD_" + key.toUpperCase());
+};
+
 /** Validate the resolved standalone staging Compose model before any up command.
  * This is a structural guard, not a Docker or production attestation.
  */
 export function verifyOfflineStaging(config, image, project) {
   assert.match(image, /^sha256:[a-f0-9]{64}$/u);
   assert.match(project, /^kosmora-staging-[a-z0-9]{8,32}$/u);
+  onlyKeys(config, ["name", "services", "networks", "volumes"]);
   assert.equal(config.name, project);
   assert.deepEqual(Object.keys(config.services).sort(), ["api", "web"]);
   assert.deepEqual(Object.keys(config.networks), ["offline"]);
@@ -13,36 +19,42 @@ export function verifyOfflineStaging(config, image, project) {
   assert.equal(config.networks.offline.internal, true);
   assert.equal(config.networks.offline.name, project + "_offline");
   assert.equal(config.volumes.staging_data.name, project + "_staging_data");
-  for (const resource of [config.networks.offline, config.volumes.staging_data]) {
-    assert.ok(!resource.external && !resource.driver_opts);
-  }
-  for (const service of Object.values(config.services)) {
+  onlyKeys(config.networks.offline, ["name", "internal", "driver", "external"]);
+  onlyKeys(config.volumes.staging_data, ["name", "driver", "external"]);
+  assert.ok(!config.networks.offline.external && !config.volumes.staging_data.external);
+  assert.ok(!config.networks.offline.driver || config.networks.offline.driver === "bridge");
+  assert.ok(!config.volumes.staging_data.driver || config.volumes.staging_data.driver === "local");
+  const common = ["image", "pull_policy", "restart", "command", "environment", "healthcheck"];
+  const { api, web } = config.services;
+  onlyKeys(api, [...common, "volumes", "networks"]);
+  onlyKeys(web, [...common, "working_dir", "network_mode", "depends_on"]);
+  for (const service of [api, web]) {
     assert.equal(service.image, image);
     assert.equal(service.pull_policy, "never");
     assert.equal(service.restart, "no");
-    for (const key of [
-      "ports",
-      "env_file",
-      "secrets",
-      "configs",
-      "devices",
-      "privileged",
-      "build",
-      "container_name",
-      "extra_hosts",
-      "volumes_from",
-      "pid",
-      "ipc"
-    ])
-      assert.ok(!service[key], "STAGING_FORBIDDEN_" + key.toUpperCase());
+    onlyKeys(service.healthcheck, ["test", "interval", "timeout", "retries", "start_period"]);
+    assert.equal(service.healthcheck.interval, "10s");
+    assert.equal(service.healthcheck.timeout, "5s");
+    assert.equal(service.healthcheck.retries, 5);
+    assert.equal(service.healthcheck.start_period, "30s");
   }
-  const { api, web } = config.services;
+  assert.deepEqual(api.healthcheck.test, ["CMD", "node", "deploy/alpha/healthcheck.mjs", "api"]);
+  assert.deepEqual(web.healthcheck.test, ["CMD", "node", "/app/deploy/alpha/healthcheck.mjs", "web"]);
+  assert.deepEqual(Object.keys(web.depends_on), ["api"]);
+  onlyKeys(web.depends_on.api, ["condition", "required", "restart"]);
+  assert.equal(web.depends_on.api.condition, "service_healthy");
+  assert.notEqual(web.depends_on.api.required, false);
+  assert.ok(!web.depends_on.api.restart);
   assert.ok(!api.network_mode);
   assert.deepEqual(Object.keys(api.networks), ["offline"]);
+  onlyKeys(api.networks.offline ?? {}, []);
   assert.equal(web.network_mode, "service:api");
   assert.ok(!web.networks && !web.volumes);
   assert.equal(api.volumes.length, 1);
   const mount = api.volumes[0];
+  onlyKeys(mount, ["type", "source", "target", "read_only", "volume"]);
+  onlyKeys(mount.volume ?? {}, ["nocopy"]);
+  assert.ok(!mount.volume?.nocopy);
   assert.equal(mount.type, "volume");
   assert.equal(mount.source, "staging_data");
   assert.equal(mount.target, "/var/lib/cosmora");
