@@ -24,6 +24,8 @@ import { registerCustomConnectorExecutionRoutes } from "./integrations/custom-co
 import type { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
 import type { CustomMcpExecution } from "./integrations/custom-connector-mcp-execution.js";
 import { registerCustomMcpRoutes } from "./integrations/custom-connector-mcp-routes.js";
+import type { CustomConnectorBuilder } from "./integrations/custom-connector-builder-service.js";
+import { registerCustomConnectorBuilderRoutes } from "./integrations/custom-connector-builder-routes.js";
 import { registerCustomConnectorLibraryRoutes } from "./integrations/custom-connector-library-routes.js";
 import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
@@ -307,6 +309,7 @@ import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 export interface AppDependencies {
   serviceAccounts?: ServiceAccounts;
   customConnectorStore?: CustomConnectorStore;
+  customConnectorBuilder?: CustomConnectorBuilder;
   customMcpRuntime?: { store: CustomMcpStore; execution: CustomMcpExecution };
   customConnectorRuntime?: {
     grants: CustomConnectorGrantStore;
@@ -1005,6 +1008,17 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.httpConnectorWriteTransport
   );
   dependencies.serviceToolsCreated?.(serviceTools);
+  registerCustomConnectorBuilderRoutes(
+    app,
+    {
+      ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+      ownerActive: (ownerId) =>
+        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+      origin: dependencies.config.webOrigin,
+      identityFor
+    },
+    dependencies.customConnectorBuilder
+  );
   if (dependencies.customConnectorStore)
     registerCustomConnectorLibraryRoutes(
       app,
