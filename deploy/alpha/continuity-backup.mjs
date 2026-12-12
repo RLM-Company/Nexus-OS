@@ -97,7 +97,10 @@ const fileTree = (root) => {
 };
 const artifactPath = (root, key) => join(root, ...key.split("/"));
 const schemaAt = (file) => {
-  const db = new DatabaseSync(file, { readOnly: true });
+  // All callers inspect standalone snapshot bytes, not the live source.
+  const uri = pathToFileURL(file);
+  uri.searchParams.set("immutable", "1");
+  const db = new DatabaseSync(uri.href, { readOnly: true });
   try {
     const row = db
       .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='__drizzle_migrations'")
@@ -172,6 +175,7 @@ export const createContinuityBackup = async ({ database, artifacts, parent, offl
       schema: snapshotSchema,
       requirements: CONTRACT,
       sqlite_manifest: `sqlite/${snapshot.file}.json`,
+      sqlite_manifest_sha256: await sha256(snapshot.manifestPath),
       artifacts: inventory
     };
     const partial = prepareIndex(root, manifest);
@@ -219,7 +223,14 @@ const verifyIndex = async (dir, index, expectedManifestSha256) => {
     JSON.parse(readFileSync(sqliteManifest, "utf8"))?.file !== relative(sqliteDir, declaredDatabase)
   )
     throw new Error("SQLite snapshot file mismatch");
-  const sqlite = await verifyBackup(sqliteManifest);
+  // Bind the nested database checksum to the independently pinned root index.
+  // Legacy bundles can be inspected without claiming independently pinned trust.
+  if (
+    (expectedManifestSha256 !== undefined || manifest.sqlite_manifest_sha256 !== undefined) &&
+    !/^[a-f0-9]{64}$/u.test(manifest.sqlite_manifest_sha256 ?? "")
+  )
+    throw new Error("Continuity SQLite manifest trust anchor missing or invalid");
+  const sqlite = await verifyBackup(sqliteManifest, manifest.sqlite_manifest_sha256);
   if (
     sqlite.file !== declaredDatabase ||
     sqlite.created_at !== manifest.created_at ||

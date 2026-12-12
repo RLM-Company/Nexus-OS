@@ -21,8 +21,26 @@ const sha256 = async (file) => {
   return hash.digest("hex");
 };
 
+// Only standalone, quiescent snapshots are eligible. SQLite sidecars can
+// change the logical contents without changing the authenticated main file.
+const rejectSidecars = (file) => {
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    try {
+      lstatSync(file + suffix);
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw error;
+    }
+    throw new Error("SQLite backup must not have journal sidecars");
+  }
+};
+
 const checkIntegrity = (file) => {
-  const database = new DatabaseSync(file, { readOnly: true });
+  // Read only the authenticated main file, without generating WAL/SHM files.
+  // Immutable mode requires protected, quiescent backup custody.
+  const uri = pathToFileURL(file);
+  uri.searchParams.set("immutable", "1");
+  const database = new DatabaseSync(uri.href, { readOnly: true });
   try {
     const rows = database.prepare("PRAGMA integrity_check").all();
     if (rows.length !== 1 || rows[0].integrity_check !== "ok") {
@@ -52,6 +70,7 @@ export const createBackup = async (databaseUrl, directory) => {
     // SQLite's online backup includes committed WAL data while the service remains available.
     await backup(database, temporary);
     chmodSync(temporary, 0o600);
+    rejectSidecars(temporary);
     checkIntegrity(temporary);
     const manifest = {
       version: 1,
@@ -102,10 +121,12 @@ export const verifyBackup = async (manifestPath, expectedManifestSha256) => {
   if (!info.isFile() || info.nlink !== 1) throw new Error("Backup must be a regular file");
   const file = realpathSync(candidate);
   if (dirname(file) !== directory) throw new Error("Backup must remain in its manifest directory");
+  rejectSidecars(file);
   if (statSync(file).size !== manifest.bytes || (await sha256(file)) !== manifest.sha256) {
     throw new Error("SQLite backup checksum mismatch");
   }
   checkIntegrity(file);
+  rejectSidecars(file);
   if (!readFileSync(manifestPath).equals(manifestBytes))
     throw new Error("SQLite backup manifest changed during verification");
   return { ...manifest, file };

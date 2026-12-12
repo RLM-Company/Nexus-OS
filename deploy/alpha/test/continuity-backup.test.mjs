@@ -213,3 +213,41 @@ test("trusted manifest digest is checked against the exact bytes before inventor
   );
   assert.equal(readdirSync(f.parent).length, 1);
 });
+
+test("trusted root index binds the nested SQLite manifest and database bytes", async (t) => {
+  const f = fixture(t);
+  const created = await createContinuityBackup(f);
+  const index = JSON.parse(readFileSync(created.manifestPath, "utf8"));
+  const nested = join(created.directory, index.sqlite_manifest);
+  const database = nested.slice(0, -5);
+  const writer = new DatabaseSync(database);
+  try {
+    writer.exec("UPDATE projects SET title = 'Untrusted replacement'");
+  } finally {
+    writer.close();
+  }
+  const sqlite = JSON.parse(readFileSync(nested, "utf8"));
+  const bytes = readFileSync(database);
+  sqlite.bytes = bytes.length;
+  sqlite.sha256 = createHash("sha256").update(bytes).digest("hex");
+  writeFileSync(nested, JSON.stringify(sqlite));
+  await assert.rejects(
+    verifyContinuityBackup(created.directory, created.manifestSha256),
+    /SQLite backup manifest checksum mismatch/u
+  );
+  assert.equal(readdirSync(f.parent).length, 1);
+});
+
+test("legacy root index cannot certify independently pinned recovery", async (t) => {
+  const f = fixture(t);
+  const created = await createContinuityBackup(f);
+  const index = JSON.parse(readFileSync(created.manifestPath, "utf8"));
+  delete index.sqlite_manifest_sha256;
+  const legacy = JSON.stringify(index);
+  writeFileSync(created.manifestPath, legacy);
+  await verifyContinuityBackup(created.directory);
+  await assert.rejects(
+    verifyContinuityBackup(created.directory, createHash("sha256").update(legacy).digest("hex")),
+    /Continuity SQLite manifest trust anchor missing or invalid/u
+  );
+});
