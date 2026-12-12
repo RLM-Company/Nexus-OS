@@ -276,7 +276,9 @@ function exactAuth(root: Obj, operation: Obj, swagger: boolean): ExactAuth | nul
   if (scheme.type === "http" && scheme.scheme === "bearer") return { kind: "bearer" };
   if (scheme.type === "apiKey" && scheme.in === "header" && typeof scheme.name === "string") {
     const header = scheme.name.toLowerCase();
-    if (/^(?:x-api-key|api-key|x-auth-token|x-access-token|x-[a-z0-9-]{1,40}-api-key)$/u.test(header))
+    if (
+      /^(?:x-api-key|api-key|x-auth-token|x-access-token|x-[a-z0-9-]{1,40}-api-key)$/u.test(header)
+    )
       return { kind: "api_key", name: header };
   }
   return null;
