@@ -74,11 +74,15 @@ export const createBackup = async (databaseUrl, directory) => {
   }
 };
 
-export const verifyBackup = async (manifestPath) => {
+export const verifyBackup = async (manifestPath, expectedManifestSha256) => {
   const manifestStat = lstatSync(manifestPath);
   if (!manifestStat.isFile() || manifestStat.nlink !== 1 || manifestStat.size > 16384)
     throw new Error("Invalid SQLite backup manifest file");
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const manifestBytes = readFileSync(manifestPath);
+  const manifestSha256 = createHash("sha256").update(manifestBytes).digest("hex");
+  if (expectedManifestSha256 !== undefined && manifestSha256 !== expectedManifestSha256)
+    throw new Error("SQLite backup manifest checksum mismatch");
+  const manifest = JSON.parse(manifestBytes.toString("utf8"));
   if (
     manifest.version !== 1 ||
     typeof manifest.created_at !== "string" ||
@@ -102,6 +106,8 @@ export const verifyBackup = async (manifestPath) => {
     throw new Error("SQLite backup checksum mismatch");
   }
   checkIntegrity(file);
+  if (!readFileSync(manifestPath).equals(manifestBytes))
+    throw new Error("SQLite backup manifest changed during verification");
   return { ...manifest, file };
 };
 
