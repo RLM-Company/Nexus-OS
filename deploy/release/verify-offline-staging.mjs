@@ -19,8 +19,9 @@ export function verifyOfflineStaging(config, image, project) {
   assert.equal(config.networks.offline.internal, true);
   assert.equal(config.networks.offline.name, project + "_offline");
   assert.equal(config.volumes.staging_data.name, project + "_staging_data");
-  onlyKeys(config.networks.offline, ["name", "internal", "driver", "external"]);
+  onlyKeys(config.networks.offline, ["name", "internal", "driver", "external", "ipam"]);
   onlyKeys(config.volumes.staging_data, ["name", "driver", "external"]);
+  onlyKeys(config.networks.offline.ipam ?? {}, []);
   assert.ok(!config.networks.offline.external && !config.volumes.staging_data.external);
   assert.ok(!config.networks.offline.driver || config.networks.offline.driver === "bridge");
   assert.ok(!config.volumes.staging_data.driver || config.volumes.staging_data.driver === "local");
@@ -39,7 +40,12 @@ export function verifyOfflineStaging(config, image, project) {
     assert.equal(service.healthcheck.start_period, "30s");
   }
   assert.deepEqual(api.healthcheck.test, ["CMD", "node", "deploy/alpha/healthcheck.mjs", "api"]);
-  assert.deepEqual(web.healthcheck.test, ["CMD", "node", "/app/deploy/alpha/healthcheck.mjs", "web"]);
+  assert.deepEqual(web.healthcheck.test, [
+    "CMD",
+    "node",
+    "/app/deploy/alpha/healthcheck.mjs",
+    "web"
+  ]);
   assert.deepEqual(Object.keys(web.depends_on), ["api"]);
   onlyKeys(web.depends_on.api, ["condition", "required", "restart"]);
   assert.equal(web.depends_on.api.condition, "service_healthy");
