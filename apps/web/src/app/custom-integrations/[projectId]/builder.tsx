@@ -60,7 +60,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
   const [baseUrl, setBaseUrl] = useState("");
   const [source, setSource] = useState("");
   const [auth, setAuth] = useState("unknown");
-  const [header, setHeader] = useState("X-API-Key");
+  const [header, setHeader] = useState("");
   const [consent, setConsent] = useState(false);
   const [reviewed, setReviewed] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -193,7 +193,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
     /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(id) &&
     baseUrl.startsWith("https://") &&
     source.trim().length > 0 &&
-    (mode === "import" || (available && consent));
+    (mode === "import" || (available && consent && (auth !== "api_key" || header.trim().length > 0)));
 
   return (
     <main className={styles.workspace}>
