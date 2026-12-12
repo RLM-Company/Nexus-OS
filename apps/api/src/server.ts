@@ -8,6 +8,10 @@ import { configuredMcpDiscovery } from "./mcp-discovery.js";
 import { configuredServiceConnections } from "./service-integrations.js";
 import { configuredServiceAccounts } from "./integrations/oauth-runtime.js";
 import { CustomConnectorStore } from "./integrations/custom-connector-store.js";
+import { CustomConnectorGrantStore } from "./integrations/custom-connector-grant-store.js";
+import { CustomConnectorExecution } from "./integrations/custom-connector-execution.js";
+import { CustomCredentialCipher } from "./integrations/custom-connector-credentials.js";
+import { customConnectorGrantPrivacy } from "./integrations/custom-connector-grant-privacy.js";
 import { serviceAccountsPrivacy } from "./integrations/oauth-privacy.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
 import { ElevenLabsMediaAdapter, RuntimeClock } from "@cosmora/model-gateway";
@@ -237,6 +241,7 @@ try {
       "computer-control",
       "cloud-storage",
       "meetings",
+      "custom-connector-grants",
       ...(process.env.KOSMORA_TABLES_V2_GENERATION_ENABLED === "true" ? ["table-generation"] : [])
     ]
   });
@@ -272,6 +277,33 @@ try {
   managerWorkStore.contextMemory.semanticRanker = semanticRanker;
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
+  const customConnectorStore = new CustomConnectorStore(database.sqlite);
+  const customKey = process.env.KOSMORA_CUSTOM_CONNECTOR_MASTER_KEY;
+  const customConnectorRuntime = (() => {
+    if (
+      process.env.KOSMORA_CUSTOM_CONNECTOR_EXECUTION_ENABLED !== "true" ||
+      process.env.KOSMORA_CUSTOM_CONNECTOR_EGRESS_APPROVED !== "true" ||
+      !customKey ||
+      !/^[A-Za-z0-9_-]{43}$/u.test(customKey)
+    )
+      return undefined;
+    const key = Buffer.from(customKey, "base64url");
+    if (key.length !== 32 || key.toString("base64url") !== customKey) return undefined;
+    const grants = new CustomConnectorGrantStore(
+      database.sqlite,
+      customConnectorStore,
+      new CustomCredentialCipher(key)
+    );
+    const execution = new CustomConnectorExecution(
+      grants,
+      policyStore,
+      (scope) =>
+        ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
+        !projectStore.getProject(scope.projectId, scope.ownerId) ||
+        Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId))
+    );
+    return { grants, execution };
+  })();
   const generationAllowed = (scope: DocumentSourceScope) => {
     if (
       !projectStore.getProject(scope.project_id, scope.owner_id) ||
@@ -411,6 +443,9 @@ try {
   );
   ownerPrivacy.register(new AgentStudioPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new PolicyProjectsPrivacyAdapter(database.sqlite));
+  ownerPrivacy.register(
+    customConnectorGrantPrivacy(database.sqlite, customConnectorRuntime?.execution)
+  );
   ownerPrivacy.register(new PresentationPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new NotificationPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new OwnerSkillPrivacyAdapter(database.sqlite));
@@ -450,7 +485,8 @@ try {
   });
   const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
-    customConnectorStore: new CustomConnectorStore(database.sqlite),
+    customConnectorStore,
+    ...(customConnectorRuntime ? { customConnectorRuntime } : {}),
     mcpDiscovery: configuredMcpDiscovery(process.env),
     serviceConnections: configuredServiceConnections(process.env),
     ...(serviceAccounts ? { serviceAccounts } : {}),

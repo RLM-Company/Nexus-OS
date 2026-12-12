@@ -1,0 +1,222 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import type { CustomScope, CustomConnectorStore } from "./custom-connector-store.js";
+import type { CustomCredentialCipher } from "./custom-connector-credentials.js";
+
+type GrantRow = {
+  revision: number;
+  generation: string;
+  operation_ids_json: string;
+  credential_ciphertext: string | null;
+  expires_at: number;
+  max_calls: number;
+  calls_admitted: number;
+};
+type CreateGrant = {
+  revision: number;
+  draft_sha256: string;
+  operations: string[];
+  credential: unknown;
+  lifetime_seconds: number;
+  max_calls: number;
+};
+type Credential = ReturnType<CustomCredentialCipher["open"]> | { kind: "none" };
+
+export class CustomConnectorGrantStore {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly drafts: CustomConnectorStore,
+    private readonly cipher: CustomCredentialCipher,
+    private readonly now = Date.now
+  ) {}
+
+  private transaction<T>(scope: CustomScope, callback: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.drafts.assertScope(scope);
+      const result = callback();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private row(scope: CustomScope, id: string) {
+    return this.db
+      .prepare(
+        "SELECT revision,generation,operation_ids_json,credential_ciphertext,expires_at,max_calls,calls_admitted FROM kosmora_custom_connector_grants WHERE owner_id=? AND project_id=? AND connector_id=?"
+      )
+      .get(scope.ownerId, scope.projectId, id) as GrantRow | undefined;
+  }
+
+  private metadata(row: GrantRow) {
+    return {
+      revision: row.revision,
+      generation: row.generation,
+      operations: JSON.parse(row.operation_ids_json) as string[],
+      expires_at: row.expires_at,
+      max_calls: row.max_calls,
+      calls_admitted: row.calls_admitted,
+      credential_configured: row.credential_ciphertext !== null
+    };
+  }
+
+  status(scope: CustomScope, id: string) {
+    const saved = this.drafts.read(scope, id);
+    const row = this.row(scope, id);
+    if (!row) return { connected: false, grant: null };
+    return {
+      connected:
+        saved.state === "draft" &&
+        saved.revision === row.revision &&
+        row.expires_at > this.now() &&
+        row.calls_admitted < row.max_calls,
+      grant: this.metadata(row)
+    };
+  }
+
+  connect(scope: CustomScope, id: string, input: CreateGrant) {
+    return this.transaction(scope, () => {
+      const saved = this.drafts.read(scope, id);
+      if (
+        saved.state !== "draft" ||
+        saved.revision !== input.revision ||
+        saved.draft.draft_sha256 !== input.draft_sha256
+      )
+        throw Error("CUSTOM_REVISION_CONFLICT");
+      if (
+        !Number.isSafeInteger(input.lifetime_seconds) ||
+        input.lifetime_seconds < 60 ||
+        input.lifetime_seconds > 86400 ||
+        !Number.isSafeInteger(input.max_calls) ||
+        input.max_calls < 1 ||
+        input.max_calls > 100 ||
+        !Array.isArray(input.operations) ||
+        !input.operations.length ||
+        input.operations.length > 32 ||
+        new Set(input.operations).size !== input.operations.length
+      )
+        throw Error("CUSTOM_GRANT_INPUT_INVALID");
+      const operations = [...input.operations]
+        .sort()
+        .map((operation) => saved.draft.operations.find((candidate) => candidate.id === operation));
+      const first = operations[0]?.exact_auth;
+      if (
+        !first ||
+        operations.some(
+          (op) => !op?.exact_auth || JSON.stringify(op.exact_auth) !== JSON.stringify(first)
+        )
+      )
+        throw Error("CUSTOM_AUTH_REQUIREMENT_UNSUPPORTED");
+      const credentialScope = {
+        ...scope,
+        connectorId: id,
+        revision: saved.revision,
+        draftSha256: saved.draft.draft_sha256,
+        baseUrl: saved.draft.base_url
+      };
+      let ciphertext: string | null = null;
+      if (first.kind === "none") {
+        if (input.credential !== null) throw Error("CUSTOM_CREDENTIAL_NOT_REQUIRED");
+      } else {
+        ciphertext = this.cipher.seal(credentialScope, input.credential);
+        const value = this.cipher.open(credentialScope, ciphertext);
+        if (
+          value.kind !== first.kind ||
+          (first.kind === "api_key" &&
+            (value.kind !== "api_key" || value.name.toLowerCase() !== first.name))
+        )
+          throw Error("CUSTOM_AUTH_REQUIREMENT_MISMATCH");
+      }
+      const generation = randomUUID();
+      this.db
+        .prepare(
+          "INSERT INTO kosmora_custom_connector_grants(owner_id,project_id,connector_id,revision,generation,operation_ids_json,credential_ciphertext,expires_at,max_calls,calls_admitted,created_at) VALUES(?,?,?,?,?,?,?,?,?,0,?) ON CONFLICT(owner_id,project_id,connector_id) DO UPDATE SET revision=excluded.revision,generation=excluded.generation,operation_ids_json=excluded.operation_ids_json,credential_ciphertext=excluded.credential_ciphertext,expires_at=excluded.expires_at,max_calls=excluded.max_calls,calls_admitted=0,created_at=excluded.created_at"
+        )
+        .run(
+          scope.ownerId,
+          scope.projectId,
+          id,
+          saved.revision,
+          generation,
+          JSON.stringify([...input.operations].sort()),
+          ciphertext,
+          this.now() + input.lifetime_seconds * 1000,
+          input.max_calls,
+          new Date(this.now()).toISOString()
+        );
+      return this.status(scope, id);
+    });
+  }
+
+  revoke(scope: CustomScope, id: string, generation: string) {
+    return this.transaction(scope, () => {
+      const row = this.row(scope, id);
+      if (!row || row.generation !== generation) throw Error("CUSTOM_GRANT_CHANGED");
+      this.db
+        .prepare(
+          "DELETE FROM kosmora_custom_connector_grants WHERE owner_id=? AND project_id=? AND connector_id=? AND generation=?"
+        )
+        .run(scope.ownerId, scope.projectId, id, generation);
+      return { connected: false };
+    });
+  }
+
+  assertActive(
+    scope: CustomScope,
+    id: string,
+    revision: number,
+    generation: string,
+    operation: string
+  ) {
+    const saved = this.drafts.read(scope, id);
+    const row = this.row(scope, id);
+    if (
+      !row ||
+      row.generation !== generation ||
+      row.revision !== revision ||
+      saved.state !== "draft" ||
+      saved.revision !== revision ||
+      row.expires_at <= this.now() ||
+      !(JSON.parse(row.operation_ids_json) as string[]).includes(operation)
+    )
+      throw Error("CUSTOM_GRANT_CHANGED");
+    return { saved, row };
+  }
+
+  /** Count before network, never refund an unknown external outcome. */
+  admit(
+    scope: CustomScope,
+    id: string,
+    revision: number,
+    generation: string,
+    operation: string
+  ): Credential {
+    return this.transaction(scope, () => {
+      const { saved, row } = this.assertActive(scope, id, revision, generation, operation);
+      if (row.calls_admitted >= row.max_calls) throw Error("CUSTOM_GRANT_LIMIT");
+      const credential =
+        row.credential_ciphertext === null
+          ? { kind: "none" as const }
+          : this.cipher.open(
+              {
+                ...scope,
+                connectorId: id,
+                revision,
+                draftSha256: saved.draft.draft_sha256,
+                baseUrl: saved.draft.base_url
+              },
+              row.credential_ciphertext
+            );
+      const changed = this.db
+        .prepare(
+          "UPDATE kosmora_custom_connector_grants SET calls_admitted=calls_admitted+1 WHERE owner_id=? AND project_id=? AND connector_id=? AND generation=? AND calls_admitted<max_calls"
+        )
+        .run(scope.ownerId, scope.projectId, id, generation).changes;
+      if (changed !== 1) throw Error("CUSTOM_GRANT_LIMIT");
+      return credential;
+    });
+  }
+}

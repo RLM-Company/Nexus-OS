@@ -255,6 +255,35 @@ function authKinds(root: Obj, operation: Obj, swagger: boolean): Auth[] {
   return [...kinds].sort();
 }
 
+type ExactAuth = { kind: "none" } | { kind: "bearer" } | { kind: "api_key"; name: string };
+/** A flattened auth classification is never authority to execute. Admit only
+ * one unambiguous supported requirement; leave all other schemes review-only. */
+function exactAuth(root: Obj, operation: Obj, swagger: boolean): ExactAuth | null {
+  const security = operation.security ?? root.security ?? [];
+  if (!Array.isArray(security)) return null;
+  if (!security.length) return { kind: "none" };
+  if (security.length !== 1) return null;
+  const requirements = Object.entries(obj(security[0]));
+  if (!requirements.length) return { kind: "none" };
+  if (requirements.length !== 1) return null;
+  const [name, scopes] = requirements[0]!;
+  if (!Array.isArray(scopes) || scopes.length !== 0) return null;
+  const schemes = obj(
+    swagger ? (root.securityDefinitions ?? {}) : (obj(root.components ?? {}).securitySchemes ?? {})
+  );
+  if (!Object.hasOwn(schemes, name)) return null;
+  const scheme = dereference(root, schemes[name]);
+  if (scheme.type === "http" && scheme.scheme === "bearer") return { kind: "bearer" };
+  if (scheme.type === "apiKey" && scheme.in === "header" && typeof scheme.name === "string") {
+    const header = scheme.name.toLowerCase();
+    if (
+      /^(?:x-api-key|api-key|x-auth-token|x-access-token|x-[a-z0-9-]{1,40}-api-key)$/u.test(header)
+    )
+      return { kind: "api_key", name: header };
+  }
+  return null;
+}
+
 export type CustomConnectorDraftInput = {
   connectorId: string;
   baseUrl: string;
@@ -289,6 +318,7 @@ export function compileCustomConnectorDraft(input: CustomConnectorDraftInput) {
     parameters: Parameter[];
     body: ReturnType<typeof requestBody>;
     auth_kinds: Auth[];
+    exact_auth: ExactAuth | null;
     proposed_kind: "read" | "write";
     confirmation_required: true;
     enabled: false;
@@ -331,6 +361,7 @@ export function compileCustomConnectorDraft(input: CustomConnectorDraftInput) {
           parameters: values,
           body,
           auth_kinds: authKinds(root, operation, swagger),
+          exact_auth: exactAuth(root, operation, swagger),
           proposed_kind: method === "get" ? "read" : "write",
           confirmation_required: true,
           enabled: false
