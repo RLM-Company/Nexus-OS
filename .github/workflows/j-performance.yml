@@ -52,6 +52,13 @@ jobs:
           pnpm --filter @cosmora/db exec vitest run test/work-runtime-store.test.ts test/work-runtime-migration.test.ts test/manager-work-result-acceptance.test.ts
           pnpm --filter @cosmora/db typecheck
           pnpm --filter @cosmora/db lint
+      - name: Verify lightweight Web and desktop regressions
+        run: |
+          pnpm --filter @cosmora/web exec vitest run src/app/visible-read-poller.test.ts src/app/chat-live-state.test.ts src/app/chat-followups.test.ts src/app/chat-schedule-proposal.test.ts
+          pnpm --filter @cosmora/web typecheck
+          pnpm --filter @cosmora/web exec eslint src/app/chat-response.tsx
+          node --test desktop/windows/test/download-history.test.cjs desktop/windows/test/download-center.test.cjs
+          node --check desktop/windows/download-history.cjs
       - name: Compare exact baseline and candidate
         run: |
           test "$(git -C .perf-baseline rev-parse HEAD)" = "$KOSMORA_BENCH_BASE_SHA"

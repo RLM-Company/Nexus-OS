@@ -29,3 +29,10 @@ Context/agent scheduling and bounded parallelism, SQLite and file storage, brows
 - Work and DAG lists now read the bounded result set with a single owner-checked SQL query instead of one query per record. Limits (80/100), project identity and ordering remain unchanged.
 - Additive migration 0122 adds partial indexes for queued/running/live Work records; no historical migration or persisted JSON changes. The scheduler avoids an unused queue scan when all local slots are occupied, while reconciliation/advance still run. FIFO, CAS claims, owner fences and concurrency ceilings are unchanged.
 - Migration compatibility, queue admission and owner-scope regressions are exercised in the dedicated performance workflow. Full integration CI and deployment compatibility review are still required. Index write overhead and actual queue speed remain to be measured.
+
+## J08–J09 first increment
+
+- J06/J07 targeted workflow 48955678822 passed on `3211acff2652560c01b11035629bf8c783422d0a`.
+- Web scope deliberately limited to maintenance: stable chat widget context, stale clipboard completion protection, narrow-screen code toolbar wrapping. No design-system rewrite or layout restructuring. Visual/browser acceptance and the owner-led UX redesign remain separate.
+- Desktop: repeated unchanged download-progress snapshots skip disk writes, while failed saves stay retryable and terminal changes remain synchronous. Tests count writes and exercise persistence failure. Owner/origin scoping and crash recovery unchanged. This is not a measured native Windows speedup.
+- Added targeted Web typecheck/lint/tests and desktop download regressions to the performance workflow. No device actions or paid calls.
