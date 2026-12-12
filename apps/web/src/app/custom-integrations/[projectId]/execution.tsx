@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import styles from "./builder.module.css";
 
 type ExactAuth = { kind: "none" } | { kind: "bearer" } | { kind: "api_key"; name: string };
@@ -188,7 +189,7 @@ export function ProposalHandoff({ projectId, generation, proposal }: { projectId
       <button type="button" disabled={busy || !consent || !!terminal} onClick={invoke}>
         {outcome?.status==="WAITING_CONFIRMATION"?"Продолжить после подтверждения":"Запросить подтверждение операции"}
       </button></>}
-    {outcome?.status==="WAITING_CONFIRMATION" && <p>Ожидается подтверждение в <a href="/control-center" target="_blank" rel="noopener noreferrer">центре управления</a>. ID: {outcome.confirmation_id}. После подтверждения вернитесь к этой форме.</p>}
+    {outcome?.status==="WAITING_CONFIRMATION" && <p>Ожидается подтверждение в <Link href="/control-center" target="_blank" rel="noopener noreferrer">центре управления</Link>. ID: {outcome.confirmation_id}. После подтверждения вернитесь к этой форме.</p>}
     {outcome && outcome.status!=="WAITING_CONFIRMATION" && <pre>{JSON.stringify(outcome,null,2)}</pre>}
     <p role="status">{notice}</p>
   </div>;
