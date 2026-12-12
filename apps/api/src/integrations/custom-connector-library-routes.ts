@@ -3,6 +3,7 @@ import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
 import type { CustomConnectorStore } from "./custom-connector-store.js";
 import { planCustomConnectorRequest } from "./custom-connector-request.js";
+import { exportCustomConnectorPackage, previewCustomConnectorPackage } from "./custom-connector-package.js";
 
 const id = Type.String({ pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$" });
 const project = Type.String({ minLength: 1, maxLength: 128 });
@@ -131,6 +132,35 @@ export function registerCustomConnectorLibraryRoutes(
           executable: false
         };
       } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
+
+  app.get<{ Params: ConnectorParams; Querystring: { revision?: number } }>(
+    base + "/:connectorId/portable",
+    { schema: { params, querystring: Type.Object({ revision: Type.Optional(revision) }, { additionalProperties: false }) } },
+    (request, reply) => {
+      const owned = scope(request, reply, request.params.projectId, false);
+      if (!owned) return;
+      try {
+        return exportCustomConnectorPackage(store.read(owned, request.params.connectorId, request.query.revision).draft);
+      } catch (error) { return sendError(reply, error); }
+    }
+  );
+
+  app.post<{ Params: ProjectParams; Body: { package_json: string } }>(
+    base + "/portable-preview",
+    { bodyLimit: 3_200_000, schema: {
+      params: Type.Object({ projectId: project }),
+      body: Type.Object({ package_json: Type.String({ minLength: 1, maxLength: 512_000 }) }, { additionalProperties: false })
+    } },
+    (request, reply) => {
+      const owned = scope(request, reply, request.params.projectId, true);
+      if (!owned) return;
+      try { return previewCustomConnectorPackage(request.body.package_json); }
+      catch (error) {
+        if (error instanceof SyntaxError) return sendError(reply, Error("CUSTOM_PACKAGE_INVALID"));
         return sendError(reply, error);
       }
     }
