@@ -1,0 +1,86 @@
+.workspace {
+  max-width: 62rem;
+  margin: 0 auto;
+  padding: clamp(1rem, 3vw, 2.5rem);
+  display: grid;
+  gap: 1rem;
+  color: inherit;
+}
+.panel {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+  padding: 1.25rem;
+  border: 1px solid currentColor;
+  border-radius: 0.8rem;
+}
+.form {
+  display: grid;
+  gap: 0.75rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.workspace label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.workspace label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.workspace input:not([type="checkbox"]),
+.workspace select,
+.workspace textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0.6rem;
+  border: 1px solid currentColor;
+  border-radius: 0.4rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.workspace button {
+  justify-self: start;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.8rem;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+}
+.workspace button:disabled {
+  opacity: 0.5;
+}
+.workspace :focus-visible {
+  outline: 2px solid #9370db;
+  outline-offset: 3px;
+}
+.workspace pre {
+  max-width: 100%;
+  max-height: 24rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.workspace summary,
+.workspace p {
+  overflow-wrap: anywhere;
+}
+.row {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  flex-wrap: wrap;
+  border-bottom: 1px solid currentColor;
+  padding: 0.5rem 0;
+}
+.row span {
+  flex: 1 1 14rem;
+  overflow-wrap: anywhere;
+}
