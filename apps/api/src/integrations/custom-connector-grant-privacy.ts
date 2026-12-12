@@ -35,9 +35,11 @@ export function customConnectorGrantPrivacy(
               "SELECT project_id,connector_id,revision,generation,operation_ids_json,expires_at,max_calls,calls_admitted,created_at,credential_ciphertext IS NOT NULL AS credential_configured FROM kosmora_custom_connector_grants WHERE owner_id=? ORDER BY project_id,connector_id"
             )
             .all(owner),
-          mcp_connections: db.prepare(
-            "SELECT project_id,connector_id,endpoint,generation,revision,catalog_json,approved_json,expires_at,max_calls,calls_admitted,bearer_ciphertext IS NOT NULL AS credential_configured FROM kosmora_custom_mcp_connections WHERE owner_id=? ORDER BY project_id,connector_id"
-          ).all(owner)
+          mcp_connections: db
+            .prepare(
+              "SELECT project_id,connector_id,endpoint,generation,revision,catalog_json,approved_json,expires_at,max_calls,calls_admitted,bearer_ciphertext IS NOT NULL AS credential_configured FROM kosmora_custom_mcp_connections WHERE owner_id=? ORDER BY project_id,connector_id"
+            )
+            .all(owner)
         },
         originals: [],
         complete: true
@@ -46,10 +48,15 @@ export function customConnectorGrantPrivacy(
     delete(owner, epoch) {
       fence(owner, epoch, true);
       return Promise.resolve({
-        deleted_records: Number(
-          db.prepare("DELETE FROM kosmora_custom_connector_grants WHERE owner_id=?").run(owner)
-            .changes
-        ) + Number(db.prepare("DELETE FROM kosmora_custom_mcp_connections WHERE owner_id=?").run(owner).changes)
+        deleted_records:
+          Number(
+            db.prepare("DELETE FROM kosmora_custom_connector_grants WHERE owner_id=?").run(owner)
+              .changes
+          ) +
+          Number(
+            db.prepare("DELETE FROM kosmora_custom_mcp_connections WHERE owner_id=?").run(owner)
+              .changes
+          )
       });
     }
   };
