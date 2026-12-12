@@ -63,7 +63,8 @@ export class CustomConnectorExecution {
     };
   }
 
-  async invoke(scope: CustomScope, id: string, call: Call) {
+  async invoke(scope: CustomScope, id: string, call: Call, assertContext: () => void = () => {}) {
+    assertContext();
     const reviewed = this.plan(scope, id, call);
     if (reviewed.reviewed_plan_sha256 !== call.reviewed_plan_sha256)
       throw Error("CUSTOM_PLAN_CHANGED");
@@ -74,6 +75,7 @@ export class CustomConnectorExecution {
     const guard = () => {
       controller.signal.throwIfAborted();
       this.assertRunning(scope);
+      assertContext();
       this.grants.assertActive(scope, id, call.revision, call.generation, call.operation_id);
     };
     let transient: unknown;
