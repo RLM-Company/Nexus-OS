@@ -10,6 +10,7 @@ export async function releaseBatchReadiness(inspect) {
     throw Error("RELEASE_BATCH_INVALID_CAPABILITIES");
   return {
     format: "kosmora.release-batch-readiness.v1",
+    phase: "before_stars_dispatch",
     generated_at: new Date().toISOString(),
     scope: "isolated synthetic owner; read-only capability inventory, not external acceptance",
     paid_requests_before_stars: 0,
@@ -24,7 +25,7 @@ export async function releaseBatchReadiness(inspect) {
     remaining: [
       {
         id: "I03",
-        status: "live_scenario_pending",
+        status: "additional_live_evidence_required",
         limitation: "Independent real accounts and live retry/cancel require separate evidence"
       },
       {

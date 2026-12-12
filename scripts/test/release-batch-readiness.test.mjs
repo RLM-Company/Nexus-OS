@@ -23,6 +23,11 @@ test("batch inventory reads only allowlisted status routes and never asserts ext
   });
   assert.deepEqual(calls, Object.keys(fixture));
   assert.equal(result.approved_max_stars_requests, 6);
+  assert.equal(result.phase, "before_stars_dispatch");
+  assert.equal(
+    result.remaining.find((entry) => entry.id === "I03")?.status,
+    "additional_live_evidence_required"
+  );
   assert.equal(result.capabilities.image_generation_ready, false);
   assert.equal(result.capabilities.speech_ready, true);
   assert.equal(result.capabilities.search_configured, false);
