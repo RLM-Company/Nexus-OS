@@ -28,6 +28,8 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: "1"
       TURBO_TELEMETRY_DISABLED: "1"
+      RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
+      RELEASE_LABEL: ${{ inputs.label }}
     steps:
       - name: Check out exact source SHA
         uses: actions/checkout@v5
@@ -50,8 +52,10 @@ jobs:
         shell: bash
         run: |
           head="$(git rev-parse HEAD)"
-          [[ "$head" == "${{ inputs.source_sha }}" ]] || {
-            echo "HEAD $head != requested ${{ inputs.source_sha }}" >&2; exit 1; }
+          [[ "$RELEASE_SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$head" == "$RELEASE_SOURCE_SHA" ]] || {
+            echo "HEAD does not match the requested full SHA" >&2; exit 1; }
+          [[ "$RELEASE_LABEL" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || {
+            echo "Invalid release label" >&2; exit 1; }
           [[ "$(git status --porcelain)" == "" ]] || {
             echo "Dirty checkout" >&2; exit 1; }
 
@@ -62,17 +66,17 @@ jobs:
         shell: bash
         run: |
           out="${RUNNER_TEMP}/kosmora-release"
-          node scripts/build-release.mjs "${{ inputs.source_sha }}" "$out" "${{ inputs.label }}" \
+          node scripts/build-release.mjs "$RELEASE_SOURCE_SHA" "$out" "$RELEASE_LABEL" \
             | tee "$out-build.log"
-          echo "RELEASE_DIR=$out/kosmora-linux-x64-${{ inputs.label }}" >> "$GITHUB_ENV"
+          echo "RELEASE_DIR=$out/kosmora-linux-x64-$RELEASE_LABEL" >> "$GITHUB_ENV"
 
       - name: Verify reproducible archive (build twice, identical SHA-256)
         shell: bash
         run: |
           out="${RUNNER_TEMP}/kosmora-release-verify"
-          node scripts/build-release.mjs "${{ inputs.source_sha }}" "$out" "${{ inputs.label }}" >/dev/null
+          node scripts/build-release.mjs "$RELEASE_SOURCE_SHA" "$out" "$RELEASE_LABEL" >/dev/null
           a="$(node -p "require(process.argv[1]).archive.sha256" "$RELEASE_DIR/manifest.json")"
-          b="$(node -p "require(process.argv[1]).archive.sha256" "$out/kosmora-linux-x64-${{ inputs.label }}/manifest.json")"
+          b="$(node -p "require(process.argv[1]).archive.sha256" "$out/kosmora-linux-x64-$RELEASE_LABEL/manifest.json")"
           [[ "$a" == "$b" ]] || { echo "Non-reproducible archive: $a != $b" >&2; exit 1; }
           echo "Reproducible source SHA-256: $a"
 
@@ -83,7 +87,7 @@ jobs:
         run: pnpm build
 
       - name: Isolated rehearsal (mock provider + temporary SQLite)
-        run: node scripts/rehearse-release.mjs --report-dir "$RELEASE_DIR/rehearsal"
+        run: node scripts/rehearse-release.mjs --expected-sha "$RELEASE_SOURCE_SHA" --report-dir "$RELEASE_DIR/rehearsal"
 
       - name: Failure drills (low disk + failed stage)
         shell: bash

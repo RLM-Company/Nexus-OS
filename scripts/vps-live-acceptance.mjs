@@ -3,14 +3,14 @@
 // No model request, deployment, or service restart. Requires an explicit owner password
 // in the environment; the password is never printed or written to disk.
 //
-//   KOSMORA_OWNER_PASSWORD=... node scripts/vps-live-acceptance.mjs
+//   Set COSMORA_ACCESS_ORIGIN and KOSMORA_OWNER_PASSWORD before running this script.
 //
 // Reuses deploy/alpha/verify-access.mjs (the same checks the deploy runbook
 // uses): unauthenticated 303/401, form login, protected interface assets,
 // /api/v1/health with SQLite ok, owner session and operations status.
 import { verifyAccess } from "../deploy/alpha/verify-access.mjs";
 
-const ORIGIN = "https://169.40.37.32";
+const origin = process.env.COSMORA_ACCESS_ORIGIN;
 const password = process.env.KOSMORA_OWNER_PASSWORD;
 
 if (!password) {
@@ -19,10 +19,14 @@ if (!password) {
   );
   process.exit(2);
 }
+if (!origin?.startsWith("https://")) {
+  process.stderr.write("Set COSMORA_ACCESS_ORIGIN to the intended HTTPS origin.\n");
+  process.exit(2);
+}
 
 try {
   const result = await verifyAccess({
-    origin: ORIGIN,
+    origin,
     password,
     authMode: "form",
     closeFormSession: true
@@ -30,7 +34,7 @@ try {
   process.stdout.write(
     JSON.stringify(
       {
-        origin: ORIGIN,
+        origin,
         scope: "temporary owner login, health/session/assets checks and logout; no model request",
         ok: true,
         session_expires_at: result.session_expires_at,
