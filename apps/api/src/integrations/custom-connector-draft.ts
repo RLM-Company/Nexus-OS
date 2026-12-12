@@ -298,6 +298,7 @@ export type CustomConnectorDraftInput = {
 export function compileCustomConnectorDraft(input: CustomConnectorDraftInput) {
   if (
     !identifier.test(input.connectorId) ||
+    ["builder", "preview"].includes(input.connectorId.toLowerCase()) ||
     typeof input.baseUrl !== "string" ||
     typeof input.document !== "string" ||
     Buffer.byteLength(input.document) > 256_000
