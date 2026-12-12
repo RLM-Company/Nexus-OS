@@ -1,12 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { PrivacyAdapter } from "../account-settings/privacy/coordinator.js";
 import type { CustomConnectorExecution } from "./custom-connector-execution.js";
+import type { CustomMcpExecution } from "./custom-connector-mcp-execution.js";
 
 /** Mandatory even when external execution is disabled: old sealed grants
  * still belong to the owner and must participate in deletion/export. */
 export function customConnectorGrantPrivacy(
   db: DatabaseSync,
-  execution?: CustomConnectorExecution
+  execution?: CustomConnectorExecution,
+  mcp?: CustomMcpExecution
 ): PrivacyAdapter {
   const fence = (owner: string, epoch: number, deleting: boolean) => {
     if (
@@ -22,7 +24,7 @@ export function customConnectorGrantPrivacy(
     id: "custom-connector-grants",
     async quiesce(owner, epoch) {
       fence(owner, epoch, false);
-      await execution?.quiesce(owner);
+      await Promise.all([execution?.quiesce(owner), mcp?.quiesce(owner)]);
       return { drained: true, fence_epoch: epoch };
     },
     export(owner) {
@@ -32,7 +34,10 @@ export function customConnectorGrantPrivacy(
             .prepare(
               "SELECT project_id,connector_id,revision,generation,operation_ids_json,expires_at,max_calls,calls_admitted,created_at,credential_ciphertext IS NOT NULL AS credential_configured FROM kosmora_custom_connector_grants WHERE owner_id=? ORDER BY project_id,connector_id"
             )
-            .all(owner)
+            .all(owner),
+          mcp_connections: db.prepare(
+            "SELECT project_id,connector_id,endpoint,generation,revision,catalog_json,approved_json,expires_at,max_calls,calls_admitted,bearer_ciphertext IS NOT NULL AS credential_configured FROM kosmora_custom_mcp_connections WHERE owner_id=? ORDER BY project_id,connector_id"
+          ).all(owner)
         },
         originals: [],
         complete: true
@@ -44,7 +49,7 @@ export function customConnectorGrantPrivacy(
         deleted_records: Number(
           db.prepare("DELETE FROM kosmora_custom_connector_grants WHERE owner_id=?").run(owner)
             .changes
-        )
+        ) + Number(db.prepare("DELETE FROM kosmora_custom_mcp_connections WHERE owner_id=?").run(owner).changes)
       });
     }
   };
