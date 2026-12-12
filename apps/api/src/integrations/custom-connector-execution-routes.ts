@@ -79,7 +79,7 @@ export function registerCustomConnectorExecutionRoutes(
     if(!owned)return;
     try{
       const result=grants.revoke(owned,req.params.connectorId,req.body.generation);
-      execution.abort(owned.ownerId);
+      execution.abort(owned,req.params.connectorId,req.body.generation);
       return result;
     }catch(value){return error(reply,value);}
   });
