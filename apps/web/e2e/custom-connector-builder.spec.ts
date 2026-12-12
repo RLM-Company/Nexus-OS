@@ -15,9 +15,27 @@ test("custom connector import previews locally, requires review and saves a scop
   };
   let saved = false;
   let writes = 0;
+  let modeGrants = 0;
+  const generation = "f0000001-0000-4000-8000-000000000001";
+  const proposal = "f0000002-0000-4000-8000-000000000002";
   await page.route("**" + base + "**", async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
+    if (path === base + "-mode" && req.method() === "GET") {
+      return route.fulfill({ json: { execution_enabled: false,
+        grants: modeGrants ? [{ connector_id: "crm", mode: "chat", revision: 1, generation, operations: [draft.operations[0]!.id], available: true }] : [],
+        proposals: modeGrants ? [{ connector_id: "crm", mode: "chat", generation, proposal_id: proposal, operation_id: draft.operations[0]!.id }] : []
+      } });
+    }
+    if (path === base + "-mode/grants" && req.method() === "PUT") {
+      modeGrants++;
+      expect(req.headers()["x-kosmora-integration-consent"]).toBe("explicit");
+      expect(req.postDataJSON()).toEqual({ connector_id: "crm", mode: "chat", revision: 1, draft_sha256: digest,
+        operations: [draft.operations[0]!.id], expected_generation: null, lifetime_seconds: 3600 });
+      return route.fulfill({ json: { generation } });
+    }
+    if (path === base + "-mode/proposals/" + generation + "/" + proposal)
+      return route.fulfill({ json: { plan: { method: "GET", url: "https://api.example.com/contacts" }, external_dispatched: false, execution_authorized: false } });
     if (path === base && req.method() === "GET") {
       return route.fulfill({ json: { items: saved ? [{ connector_id: "crm", revision: 1, state: "draft", draft_sha256: digest }] : [] } });
     }
@@ -47,5 +65,15 @@ test("custom connector import previews locally, requires review and saves a scop
   await save.click();
   await expect(page.getByText("crm · v1 · черновик")).toBeVisible();
   expect(writes).toBe(1);
+  const modes = page.getByRole("region", { name: "Интеграции в режимах" });
+  await modes.getByLabel("GET /contacts", { exact: true }).check();
+  const allow = modes.getByRole("button", { name: "Разрешить предложения" });
+  await expect(allow).toBeDisabled();
+  await modes.getByLabel(/Разрешаю модели выбранного режима/).check();
+  await allow.click();
+  await expect(modes.getByText("crm · Chat · v1 · активно")).toBeVisible();
+  expect(modeGrants).toBe(1);
+  await modes.getByRole("button", { name: "Проверить предложение" }).click();
+  await expect(modes.getByText("План для ручной проверки. Внешний запрос не отправлен.")).toBeVisible();
   await expect(page.getByText("Черновик сохранён. Выполнение внешних запросов не включено.")).toBeVisible();
 });
