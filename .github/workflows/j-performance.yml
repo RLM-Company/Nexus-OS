@@ -42,6 +42,11 @@ jobs:
           pnpm --filter @cosmora/model-gateway exec vitest run test/router.test.ts
           pnpm --filter @cosmora/model-gateway typecheck
           pnpm --filter @cosmora/model-gateway lint
+      - name: Verify context and work graph regressions
+        run: |
+          pnpm --filter @cosmora/core exec vitest run test/context-memory-packing.test.ts test/context-engine.test.ts test/warp-context.test.ts test/j-work-waves.test.ts
+          pnpm --filter @cosmora/core typecheck
+          pnpm --filter @cosmora/core lint
       - name: Compare exact baseline and candidate
         run: |
           test "$(git -C .perf-baseline rev-parse HEAD)" = "$KOSMORA_BENCH_BASE_SHA"

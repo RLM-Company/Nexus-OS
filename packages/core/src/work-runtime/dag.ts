@@ -3,6 +3,7 @@ export { validateWorkDag } from "@cosmora/contracts";
 export function projectDagStatuses(graph: WorkDag): WorkDag {
   const next = structuredClone(graph);
   next.execution_waves = computeExecutionWaves(next.nodes);
+  const byId = new Map(next.nodes.map((node) => [node.id, node]));
   for (const node of next.nodes) {
     if (
       ["completed", "failed", "cancelled", "running"].includes(node.status) ||
@@ -10,7 +11,7 @@ export function projectDagStatuses(graph: WorkDag): WorkDag {
     )
       continue;
     const unmet = node.depends_on.filter(
-      (id) => next.nodes.find((n) => n.id === id)?.status !== "completed"
+      (id) => byId.get(id)?.status !== "completed"
     );
     node.blocked_reason =
       next.mode !== "active"
@@ -27,19 +28,23 @@ export function projectDagStatuses(graph: WorkDag): WorkDag {
 /** Stable dependency waves. The current executor remains sequential. */
 export function computeExecutionWaves(nodes: WorkDagNodeInput[]): string[][] {
   validateWorkDag(nodes);
-  const remaining = new Map(nodes.map((node) => [node.id, node]));
-  const completed = new Set<string>();
+  // Validation bounds the graph to 32 nodes and rejects cycles/missing edges.
+  // Compute each depth once; emitting in input order preserves stable wave order.
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const depths = new Map<string, number>();
+  const depth = (id: string): number => {
+    const cached = depths.get(id);
+    if (cached !== undefined) return cached;
+    let level = 0;
+    for (const dependency of byId.get(id)!.depends_on)
+      level = Math.max(level, depth(dependency) + 1);
+    depths.set(id, level);
+    return level;
+  };
   const waves: string[][] = [];
-  while (remaining.size) {
-    const wave = [...remaining.values()]
-      .filter((node) => node.depends_on.every((id) => completed.has(id)))
-      .map((node) => node.id);
-    if (!wave.length) throw new Error("DAG_CYCLE");
-    waves.push(wave);
-    for (const id of wave) {
-      remaining.delete(id);
-      completed.add(id);
-    }
+  for (const node of nodes) {
+    const level = depth(node.id);
+    (waves[level] ??= []).push(node.id);
   }
   return waves;
 }

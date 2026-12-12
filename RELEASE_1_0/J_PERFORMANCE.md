@@ -15,3 +15,10 @@ Targeted routing tests, typecheck/lint and exact-pair measurement must pass. Rep
 ## Remaining
 
 Context/agent scheduling and bounded parallelism, SQLite and file storage, browser/desktop performance, cancellation and recovery telemetry, resource budgets and real paired provider measurements remain open. No modification of the Block I release candidate or VPS.
+
+## J04–J05 first increment
+
+- Stable Work/STARS dependency waves now compute each node depth once instead of repeatedly scanning all remaining nodes; status projection uses an ID map. Existing validation and wave order are retained. The executor and autonomy rules are unchanged.
+- Context Engine reuses compaction, ranking and item byte sizes across up to three synchronous history-budget attempts. No global memory cache, cross-owner reuse, content loss or change to mandatory evidence rules. Tests compare results and check serialization count.
+- First J01–J03 run 48954263142 succeeded on `8d6b0cc6f1b11a08c9840687094609074b00d884`: median routing CPU time 0.032→0.0248 ms (8 entries), 0.236→0.1706 ms (64), 0.9999→0.6624 ms (256), 4.2508→2.7779 ms (1024). Equal route outputs. Synthetic Research WARP median 120.76→54.6 ms, same six reads and digests. No live model or network measurement.
+- J04/J05 runtime gains require independent measurements; this increment does not change paid concurrency, actual provider tokens or model quality.
