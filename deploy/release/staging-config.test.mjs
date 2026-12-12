@@ -11,11 +11,10 @@ const file = fileURLToPath(new URL("./compose.offline-staging.yaml", import.meta
 test("resolved Compose isolates volumes, networks, mock runtime and all credentials", () => {
   // Runs only in the dedicated Linux CI step. No image pull, daemon mutation or start.
   const config = JSON.parse(
-    execFileSync(
-      "docker",
-      ["compose", "-p", project, "-f", file, "config", "--format", "json"],
-      { encoding: "utf8", env: { ...process.env, KOSMORA_STAGING_IMAGE: image } }
-    )
+    execFileSync("docker", ["compose", "-p", project, "-f", file, "config", "--format", "json"], {
+      encoding: "utf8",
+      env: { ...process.env, KOSMORA_STAGING_IMAGE: image }
+    })
   );
   assert.equal(verifyOfflineStaging(config, image, project).deployment_authorized, false);
   for (const modify of [
