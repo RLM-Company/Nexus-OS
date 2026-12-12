@@ -150,9 +150,16 @@ it("protects routes, retains history and includes drafts in owner export and era
       network_dispatched: false,
       execution_enabled: false
     });
-    expect((await app.inject({
-      method: "POST", url: url + "/revoke", headers: { origin }, payload: { expected_revision: 1 }
-    })).statusCode).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: url + "/revoke",
+          headers: { origin },
+          payload: { expected_revision: 1 }
+        })
+      ).statusCode
+    ).toBe(200);
     expect((await planRequest()).json()).toMatchObject({
       error: { code: "CUSTOM_CONNECTOR_REVOKED" }
     });
