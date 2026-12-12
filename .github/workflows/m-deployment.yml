@@ -8,6 +8,7 @@ on:
       - integration/kosmora-m06-manifest-review
       - integration/kosmora-backup-sidecar-review
       - integration/kosmora-m06-preflight-review
+      - integration/kosmora-technical-freeze-review
 
 permissions:
   contents: read
