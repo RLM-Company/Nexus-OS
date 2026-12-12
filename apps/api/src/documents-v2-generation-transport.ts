@@ -22,7 +22,7 @@ export function createDocumentGenerationTransport(
   gateway: Pick<ModelGateway, "stream" | "assertRoute">,
   chat: Pick<ChatService, "buildRequest">,
   budget: Pick<SharedOwnerBudget, "reserve" | "reconcile" | "uncertain" | "releaseBeforeDispatch">,
-  namespace: "documents-v2" | "tables-v2" = "documents-v2"
+  namespace: "documents-v2" | "tables-v2" | "custom-connectors-v2" = "documents-v2"
 ): DocumentGenerationTransport {
   return async ({ scope, jobId, prompt, signal, assertAllowed }) => {
     assertAllowed();

@@ -14,6 +14,8 @@ import { CustomCredentialCipher } from "./integrations/custom-connector-credenti
 import { customConnectorGrantPrivacy } from "./integrations/custom-connector-grant-privacy.js";
 import { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
 import { CustomMcpExecution } from "./integrations/custom-connector-mcp-execution.js";
+import { CustomConnectorBuilder } from "./integrations/custom-connector-builder-service.js";
+import { CustomConnectorModeStore } from "./integrations/custom-connector-mode-store.js";
 import { serviceAccountsPrivacy } from "./integrations/oauth-privacy.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
 import { ElevenLabsMediaAdapter, RuntimeClock } from "@cosmora/model-gateway";
@@ -280,6 +282,10 @@ try {
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
   const customConnectorStore = new CustomConnectorStore(database.sqlite);
+  const customConnectorModeStore = new CustomConnectorModeStore(
+    database.sqlite,
+    customConnectorStore
+  );
   const customKey = process.env.KOSMORA_CUSTOM_CONNECTOR_MASTER_KEY;
   const customConnectorRuntime = (() => {
     if (
@@ -351,6 +357,23 @@ try {
       )
     );
   };
+  const customConnectorBuilder =
+    process.env.KOSMORA_CUSTOM_CONNECTOR_BUILDER_ENABLED === "true"
+      ? new CustomConnectorBuilder(
+          createDocumentGenerationTransport(
+            modelRuntime.gateway,
+            modelRuntime.chat,
+            sharedBudget,
+            "custom-connectors-v2"
+          ),
+          (owner) => {
+            const state = ownerPrivacy.overview(owner);
+            if (state.lifecycle !== "active") throw Error("OWNER_DATA_FENCED");
+            return state.epoch;
+          },
+          generationAllowed
+        )
+      : undefined;
   const tableGeneration =
     process.env.KOSMORA_TABLES_V2_GENERATION_ENABLED === "true"
       ? new TableGenerationService(
@@ -474,7 +497,8 @@ try {
     customConnectorGrantPrivacy(
       database.sqlite,
       customConnectorRuntime?.execution,
-      customMcpRuntime?.execution
+      customMcpRuntime?.execution,
+      customConnectorBuilder
     )
   );
   ownerPrivacy.register(new PresentationPrivacyAdapter(database.sqlite));
@@ -517,6 +541,8 @@ try {
   const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
     customConnectorStore,
+    customConnectorModeStore,
+    ...(customConnectorBuilder ? { customConnectorBuilder } : {}),
     ...(customConnectorRuntime ? { customConnectorRuntime } : {}),
     ...(customMcpRuntime ? { customMcpRuntime } : {}),
     mcpDiscovery: configuredMcpDiscovery(process.env),
@@ -701,6 +727,7 @@ try {
   app.addHook("preClose", async () => {
     await documentsV2?.stop();
     await tableGeneration?.stop();
+    await customConnectorBuilder?.stop();
     await semanticIndex?.stop();
   });
   if (semanticRanker)

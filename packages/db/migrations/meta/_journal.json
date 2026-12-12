@@ -855,6 +855,13 @@
       "when": 1796649600035,
       "tag": "0125_custom_mcp_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "6",
+      "when": 1796649600036,
+      "tag": "0126_custom_connector_mode_proposals",
+      "breakpoints": true
     }
   ]
 }

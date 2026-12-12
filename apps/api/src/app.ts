@@ -24,6 +24,10 @@ import { registerCustomConnectorExecutionRoutes } from "./integrations/custom-co
 import type { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
 import type { CustomMcpExecution } from "./integrations/custom-connector-mcp-execution.js";
 import { registerCustomMcpRoutes } from "./integrations/custom-connector-mcp-routes.js";
+import type { CustomConnectorBuilder } from "./integrations/custom-connector-builder-service.js";
+import { registerCustomConnectorBuilderRoutes } from "./integrations/custom-connector-builder-routes.js";
+import type { CustomConnectorModeStore } from "./integrations/custom-connector-mode-store.js";
+import { registerCustomConnectorModeRoutes } from "./integrations/custom-connector-mode-routes.js";
 import { registerCustomConnectorLibraryRoutes } from "./integrations/custom-connector-library-routes.js";
 import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
@@ -307,6 +311,8 @@ import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 export interface AppDependencies {
   serviceAccounts?: ServiceAccounts;
   customConnectorStore?: CustomConnectorStore;
+  customConnectorBuilder?: CustomConnectorBuilder;
+  customConnectorModeStore?: CustomConnectorModeStore;
   customMcpRuntime?: { store: CustomMcpStore; execution: CustomMcpExecution };
   customConnectorRuntime?: {
     grants: CustomConnectorGrantStore;
@@ -983,7 +989,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     identityFor
   );
   registerRuntimeClockRoutes(app, dependencies.runtimeClock ?? new RuntimeClock());
-  const serviceTools = registerConnectorRoutes(
+  const nativeServiceTools = registerConnectorRoutes(
     app,
     dependencies.policyStore,
     "owner",
@@ -1004,7 +1010,51 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.serviceAccounts,
     dependencies.httpConnectorWriteTransport
   );
+  const modeTools = (ownerId: string, projectId: string, mode: "chat" | "project_chat") =>
+    dependencies.customConnectorModeStore?.tools(
+      { ownerId, projectId },
+      mode,
+      () =>
+        Boolean(dependencies.projectStore?.getProject(projectId, ownerId)) &&
+        Boolean(dependencies.emergencyStopStore) &&
+        !dependencies.emergencyStopStore?.getBlockingStop(projectId, ownerId) &&
+        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active"
+    ) ?? [];
+  const serviceTools: ServiceToolAccess = {
+    forChat: (ownerId, projectId) => [
+      ...nativeServiceTools.forChat(ownerId, projectId),
+      ...modeTools(ownerId, projectId, "chat")
+    ],
+    forProjectChat: (ownerId, projectId) => [
+      ...nativeServiceTools.forChat(ownerId, projectId),
+      ...modeTools(ownerId, projectId, "project_chat")
+    ]
+  };
   dependencies.serviceToolsCreated?.(serviceTools);
+  if (dependencies.customConnectorModeStore)
+    registerCustomConnectorModeRoutes(
+      app,
+      {
+        ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+        ...(dependencies.emergencyStopStore ? { stop: dependencies.emergencyStopStore } : {}),
+        ownerActive: (ownerId) =>
+          (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+        origin: dependencies.config.webOrigin,
+        identityFor
+      },
+      dependencies.customConnectorModeStore
+    );
+  registerCustomConnectorBuilderRoutes(
+    app,
+    {
+      ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+      ownerActive: (ownerId) =>
+        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+      origin: dependencies.config.webOrigin,
+      identityFor
+    },
+    dependencies.customConnectorBuilder
+  );
   if (dependencies.customConnectorStore)
     registerCustomConnectorLibraryRoutes(
       app,
@@ -4219,7 +4269,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
           for await (const event of streamWithServices(
             modelGateway,
             modelRequest,
-            serviceTools.forChat(ownerId, run.project_id),
+            serviceTools.forProjectChat!(ownerId, run.project_id),
             controller.signal
           )) {
             if (event.type === "route.selected") {
