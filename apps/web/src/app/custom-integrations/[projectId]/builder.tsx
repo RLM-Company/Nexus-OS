@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import styles from "./builder.module.css";
+import { ModeProposals } from "./mode-proposals";
 
 type Draft = {
   connector_id: string;
@@ -234,6 +235,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
           <pre>{JSON.stringify(saved.draft,null,2)}</pre>
         </details>}
       </section>
+      <ModeProposals key={saved ? saved.draft.connector_id + ':' + String(saved.revision) + ':' + saved.state : 'none'} projectId={projectId} saved={saved} />
     </main>
   );
 }
