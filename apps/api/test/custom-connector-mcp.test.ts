@@ -73,19 +73,31 @@ it("owner creates a connection, confirms discovery, approves observed tools, con
     });
     const catalog = ["contacts.list", "contacts.update"];
     let schemaType = "integer";
-    const bound = () => bindMcpToolList({ tools: catalog.map((name) => ({ name, inputSchema: { type: "object", properties: { limit: { type: schemaType } } } })) });
+    const bound = () =>
+      bindMcpToolList({
+        tools: catalog.map((name) => ({
+          name,
+          inputSchema: { type: "object", properties: { limit: { type: schemaType } } }
+        }))
+      });
     const discover = vi.fn((guard?: () => void) => {
       guard?.();
       return Promise.resolve({ tools: catalog, hasMore: false });
     });
-    const discoverBound = vi.fn((guard?: () => void) => { guard?.(); return Promise.resolve(bound()); });
-    const callTool = vi.fn((id: string, args: Record<string, unknown>, digest: string, guard?: () => void) => {
+    const discoverBound = vi.fn((guard?: () => void) => {
       guard?.();
-      if (boundMcpCatalogDigest(bound()) !== digest) return Promise.reject(Error("CUSTOM_MCP_CATALOG_CHANGED"));
-      expect(id).toBe("fixture-list");
-      expect(args).toEqual({ limit: 2 });
-      return Promise.resolve({ content: [{ type: "text", text: "private-fixture-result" }] });
+      return Promise.resolve(bound());
     });
+    const callTool = vi.fn(
+      (id: string, args: Record<string, unknown>, digest: string, guard?: () => void) => {
+        guard?.();
+        if (boundMcpCatalogDigest(bound()) !== digest)
+          return Promise.reject(Error("CUSTOM_MCP_CATALOG_CHANGED"));
+        expect(id).toBe("fixture-list");
+        expect(args).toEqual({ limit: 2 });
+        return Promise.resolve({ content: [{ type: "text", text: "private-fixture-result" }] });
+      }
+    );
     const factory = vi.fn((env: NodeJS.ProcessEnv): McpDiscovery => {
       expect(env.KOSMORA_MCP_BEARER).toBe("private-fixture-bearer");
       return {
