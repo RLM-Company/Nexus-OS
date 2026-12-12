@@ -91,3 +91,34 @@ test("a manifest cannot resolve a database outside its backup directory", async 
   writeFileSync(result.manifestPath, JSON.stringify({ ...manifest, file: "../live.db" }));
   await assert.rejects(verifyBackup(result.manifestPath), /Invalid SQLite backup manifest/u);
 });
+
+test("snapshot verification rejects live WAL sidecars even with unchanged main bytes", async (t) => {
+  const f = fixture(t);
+  const result = await createBackup(f.file, f.output);
+  const file = join(f.output, result.file);
+  const verified = await verifyBackup(result.manifestPath);
+  assert.equal(verified.file, file);
+  assert.equal(existsSync(file + "-wal"), false);
+  assert.equal(existsSync(file + "-shm"), false);
+  const writer = new DatabaseSync(file);
+  try {
+    writer.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;");
+    const original = readFileSync(file);
+    writer.prepare("INSERT INTO messages(body) VALUES(?)").run("unverified WAL message");
+    assert.deepEqual(readFileSync(file), original);
+    assert.ok(existsSync(file + "-wal"));
+    assert.equal(writer.prepare("SELECT count(*) AS n FROM messages").get().n, 2);
+    await assert.rejects(verifyBackup(result.manifestPath), /journal sidecars/u);
+  } finally {
+    writer.close();
+  }
+  assert.equal(f.database.prepare("SELECT count(*) AS n FROM messages").get().n, 1);
+});
+
+test("snapshot verification rejects even an empty journal sidecar", async (t) => {
+  const f = fixture(t);
+  const result = await createBackup(f.file, f.output);
+  const file = join(f.output, result.file);
+  writeFileSync(file + "-journal", "");
+  await assert.rejects(verifyBackup(result.manifestPath), /journal sidecars/u);
+});
