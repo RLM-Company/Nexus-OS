@@ -1,0 +1,172 @@
+import { expect, test } from "@playwright/test";
+import type { OrganizationCanvasView, StarsOrganization } from "@cosmora/contracts";
+
+test.use({ extraHTTPHeaders: { "x-kosmora-e2e-chat-owner": "b" } });
+test("Stars B preserves a dragged planet and satellites, drawn edges and real chat history", async ({
+  page,
+  request
+}) => {
+  test.setTimeout(90_000);
+  const created = await request.post("/api/v1/stars/organizations", {
+    data: {
+      client_request_id: crypto.randomUUID(),
+      configuration: {
+        name: "Stars B " + crypto.randomUUID(),
+        autonomy: "A3",
+        departments: [{ id: "dept", name: "Команда", autonomy: "A3", parent_id: null }],
+        participants: [
+          {
+            id: "chief",
+            name: "Алекс",
+            kind: "agent",
+            autonomy: "A3",
+            status: "active",
+            agent_profile: {
+              function: "Руководитель",
+              behavior: "Проверяет результат",
+              instructions: "",
+              lifetime: "permanent"
+            }
+          },
+          {
+            id: "worker",
+            name: "Нова",
+            kind: "agent",
+            autonomy: "A3",
+            status: "active",
+            agent_profile: {
+              function: "Разработчик",
+              behavior: "Готовит код",
+              instructions: "",
+              lifetime: "permanent"
+            }
+          },
+          {
+            id: "satellite",
+            name: "Кай",
+            kind: "agent",
+            autonomy: "A2",
+            status: "active",
+            agent_profile: {
+              function: "Помощник",
+              behavior: "Проверяет",
+              instructions: "",
+              lifetime: "temporary"
+            }
+          }
+        ],
+        assignments: [
+          {
+            id: "chief-job",
+            participant_id: "chief",
+            department_id: "dept",
+            manager_assignment_id: null,
+            role: "chief",
+            title: "Руководитель",
+            autonomy: "A3"
+          },
+          {
+            id: "worker-job",
+            participant_id: "worker",
+            department_id: "dept",
+            manager_assignment_id: "chief-job",
+            role: "manager",
+            title: "Разработка",
+            autonomy: "A3"
+          },
+          {
+            id: "satellite-job",
+            participant_id: "satellite",
+            department_id: "dept",
+            manager_assignment_id: "worker-job",
+            role: "executor",
+            title: "Помощь",
+            autonomy: "A2"
+          }
+        ]
+      }
+    }
+  });
+  expect(created.status()).toBe(201);
+  const org = (await created.json()) as StarsOrganization;
+  const url = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope);
+  await page.goto("/stars/organizations?team=" + encodeURIComponent(org.team_scope));
+  const map = page.getByRole("region", { name: "Карта агентов", exact: true });
+  const worker = map.locator('[data-planet="worker"]');
+  const satellite = map.locator('[data-planet="satellite"]');
+  await expect(worker).toBeVisible();
+  await expect(satellite).toHaveClass(/satellite/);
+  await expect(page.getByRole("button", { name: "Загрузить карту", exact: true })).toBeHidden();
+  const before = await worker.boundingBox(),
+    moonBefore = await satellite.boundingBox();
+  expect(before).not.toBeNull();
+  expect(moonBefore).not.toBeNull();
+  await page.mouse.move(before!.x + before!.width / 2, before!.y + before!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(before!.x + before!.width / 2 + 65, before!.y + before!.height / 2 + 35, {
+    steps: 10
+  });
+  await page.mouse.up();
+  const after = await worker.boundingBox(),
+    moonAfter = await satellite.boundingBox();
+  expect(after!.x - before!.x).toBeCloseTo(65, 0);
+  expect(moonAfter!.x - moonBefore!.x).toBeCloseTo(65, 0);
+  expect(moonAfter!.y - moonBefore!.y).toBeCloseTo(35, 0);
+  await page.getByRole("button", { name: "Сохранить карту", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Расположение и связи сохранены");
+  const saved = (await (await request.get(url + "/canvas")).json()) as OrganizationCanvasView;
+  expect(saved.canvas.nodes.find((n) => n.participant_id === "satellite")!.satellite_of).toBe(
+    "worker"
+  );
+  await page.getByRole("button", { name: "Связать", exact: true }).click();
+  await worker.click();
+  await map.locator('[data-planet="chief"]').click();
+  await expect(page.getByRole("dialog", { name: "Новая связь" })).toBeVisible();
+  await page.getByLabel("Тип связи").selectOption("chat");
+  await page.getByLabel("Подпись", { exact: true }).fill("Обсуждают выпуск");
+  await page.getByRole("dialog").getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.getByRole("button", { name: "Сохранить карту", exact: true }).click();
+  await expect
+    .poll(
+      async () =>
+        ((await (await request.get(url + "/canvas")).json()) as OrganizationCanvasView).version
+    )
+    .toBe(2);
+  await page.reload();
+  await expect(worker).toBeVisible();
+  await expect(map.getByRole("button", { name: /Обсуждают выпуск/ })).toBeVisible();
+  const zoom = page.getByRole("slider", { name: "Масштаб карты" });
+  const old = Number(await zoom.inputValue());
+  await page.getByRole("button", { name: "Увеличить карту", exact: true }).click();
+  expect(Number(await zoom.inputValue())).toBeGreaterThan(old);
+  await worker.click();
+  await page.getByRole("button", { name: "Настроить", exact: true }).click();
+  await expect(
+    page.getByRole("dialog").getByRole("slider", { name: "Уровень разрешений", exact: true })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Отмена", exact: true }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "Чат", exact: true }).click();
+  await page.locator(".chat-rooms").getByRole("button", { name: /Нова/ }).click();
+  await page
+    .getByRole("textbox", { name: "Сообщение в чат" })
+    .fill("Привет, Нова. Проверь структуру проекта.");
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect(page.getByRole("log")).toContainText("Привет, Нова");
+  await page.getByRole("button", { name: "Обновить", exact: true }).click();
+  await expect(page.locator(".chat-message.owner>.chat-text")).toHaveCount(1);
+  await page
+    .locator(".chat-rooms")
+    .getByRole("button", { name: /Общий чат/ })
+    .click();
+  await expect(page.getByRole("log")).not.toContainText("Привет, Нова");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Карта команды", exact: true })
+    .click();
+  await page.screenshot({ path: "test-results/stars-console-desktop.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Показать всю команду", exact: true }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  expect((await map.boundingBox())!.width).toBeGreaterThan(350);
+  await page.screenshot({ path: "test-results/stars-console-mobile.png", fullPage: true });
+});

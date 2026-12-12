@@ -85,6 +85,7 @@ import {
 import type { WorkDagCoordinator } from "./work-dag-coordinator.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
+import { OrganizationCanvasUpdateSchema, type OrganizationCanvasUpdate } from "@cosmora/contracts";
 
 const base = "/api/v1/stars/organizations";
 const Scope = Type.String({ pattern: "^org-draft-v1:[0-9a-f]{64}$" });
@@ -156,6 +157,29 @@ export function registerStarsOrganizationRoutes(
       throw error;
     }
   };
+
+  app.get<{ Params: { teamScope: string } }>(
+    base + "/:teamScope/canvas",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.organizationCanvas(request.params.teamScope, identity.owner_id)
+      )
+  );
+  app.put<{ Params: { teamScope: string }; Body: OrganizationCanvasUpdate }>(
+    base + "/:teamScope/canvas",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: OrganizationCanvasUpdateSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.saveOrganizationCanvas(request.params.teamScope, identity.owner_id, request.body)
+      )
+  );
 
   app.get<{ Querystring: { after?: string } }>(
     base,

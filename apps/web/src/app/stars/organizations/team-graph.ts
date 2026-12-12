@@ -1,0 +1,220 @@
+import type { AutonomyLevel, OrganizationCanvas, StarsOrganizationInput } from "@cosmora/contracts";
+
+export const permissionLabels = [
+  "Только наблюдение",
+  "Предлагать действия",
+  "Работать с подтверждением",
+  "Работать в разрешённой области",
+  "Самостоятельно по правилам",
+  "Управлять задачами команды",
+  "Максимальная автономность"
+];
+export const levelNumber = (level: AutonomyLevel) => Number(level.slice(1));
+export type TeamPlanet = OrganizationCanvas["nodes"][number] & {
+  name: string;
+  function: string;
+  kind: "agent" | "human";
+  status: "active" | "paused";
+  assignments: StarsOrganizationInput["assignments"];
+  autonomy: AutonomyLevel;
+};
+/** One planet per principal. Jobs never become duplicate agents. */
+export function teamPlanets(
+  input: StarsOrganizationInput,
+  canvas: OrganizationCanvas
+): TeamPlanet[] {
+  const active = input.participants.filter((p) => p.status !== "retired");
+  const chiefId = input.assignments.find(
+    (a) => a.role === "chief" && a.status !== "retired"
+  )?.participant_id;
+  const ordered = [...active].sort((a, b) => Number(b.id === chiefId) - Number(a.id === chiefId));
+  const nodes = ordered.map((p, i): TeamPlanet => {
+    const assignments = input.assignments.filter(
+      (a) => a.participant_id === p.id && a.status !== "retired"
+    );
+    const saved = canvas.nodes.find((n) => n.participant_id === p.id);
+    const angle =
+      -Math.PI / 2 + (Math.PI * 2 * Math.max(0, i - 1)) / Math.max(1, ordered.length - 1);
+    return {
+      participant_id: p.id,
+      name: p.name,
+      function: p.agent_profile?.function ?? assignments[0]?.title ?? "Участник",
+      kind: p.kind,
+      status: p.status === "paused" ? "paused" : "active",
+      assignments,
+      autonomy: p.autonomy,
+      x: i === 0 ? 500 : 500 + Math.cos(angle) * (270 + Math.floor((i - 1) / 10) * 110),
+      y: i === 0 ? 350 : 350 + Math.sin(angle) * (215 + Math.floor((i - 1) / 10) * 90),
+      color: ["sand", "ice", "blue", "slate"][i % 4] as TeamPlanet["color"],
+      satellite_of: null,
+      ...saved
+    };
+  });
+  for (const node of nodes) {
+    if (
+      !node.satellite_of &&
+      input.participants.find((p) => p.id === node.participant_id)?.agent_profile?.lifetime ===
+        "temporary"
+    ) {
+      const assignment = node.assignments.find((a) => a.manager_assignment_id);
+      node.satellite_of =
+        input.assignments.find((a) => a.id === assignment?.manager_assignment_id)?.participant_id ??
+        null;
+    }
+    if (node.satellite_of && !nodes.some((n) => n.participant_id === node.satellite_of))
+      node.satellite_of = null;
+    if (node.satellite_of && !canvas.nodes.some((n) => n.participant_id === node.participant_id)) {
+      const parent = nodes.find((n) => n.participant_id === node.satellite_of)!;
+      const siblings = nodes.filter((n) => n.satellite_of === node.satellite_of);
+      const index = siblings.findIndex((n) => n.participant_id === node.participant_id);
+      const angle = index * 1.7;
+      node.x = parent.x + Math.cos(angle) * 185;
+      node.y = parent.y + Math.sin(angle) * 160;
+    }
+  }
+  return nodes;
+}
+export function reportingEdges(input: StarsOrganizationInput) {
+  const seen = new Set<string>();
+  return input.assignments.flatMap((a) => {
+    const manager = input.assignments.find(
+      (m) => m.id === a.manager_assignment_id && m.status !== "retired"
+    );
+    const key = `${manager?.participant_id}:${a.participant_id}`;
+    if (
+      a.status === "retired" ||
+      !manager ||
+      manager.participant_id === a.participant_id ||
+      seen.has(key)
+    )
+      return [];
+    seen.add(key);
+    return [
+      {
+        id: "report-" + a.id,
+        from: manager.participant_id,
+        to: a.participant_id,
+        kind: "report" as const,
+        label: "Подчинение"
+      }
+    ];
+  });
+}
+export function quickAgent(
+  input: StarsOrganizationInput,
+  fields: {
+    id: string;
+    assignmentId: string;
+    departmentId: string;
+    name: string;
+    role: string;
+    manager: string;
+    autonomy: AutonomyLevel;
+    instructions: string;
+    satellite: boolean;
+  }
+): StarsOrganizationInput {
+  if (!fields.name.trim() || !fields.role.trim()) throw Error("Укажите имя и назначение агента.");
+  if (input.participants.length >= 256 || input.assignments.length >= 512)
+    throw Error("Достигнут предел структуры команды.");
+  if (
+    input.participants.some(
+      (p) =>
+        p.status !== "retired" &&
+        p.name.trim().toLocaleLowerCase() === fields.name.trim().toLocaleLowerCase()
+    )
+  )
+    throw Error("Агент с таким именем уже есть.");
+  const manager = input.assignments.find((a) => a.id === fields.manager && a.status !== "retired");
+  if (fields.manager && !manager) throw Error("Выберите действующего руководителя.");
+  if (fields.satellite && !manager) throw Error("Субагенту нужен руководитель.");
+  const departmentId =
+    manager?.department_id ??
+    input.departments.find((d) => d.parent_id === null)?.id ??
+    fields.departmentId;
+  return {
+    ...input,
+    departments: input.departments.length
+      ? input.departments
+      : [{ id: departmentId, name: "Команда", parent_id: null, autonomy: input.autonomy }],
+    participants: [
+      ...input.participants,
+      {
+        id: fields.id,
+        name: fields.name.trim(),
+        kind: "agent",
+        status: "active",
+        autonomy: fields.autonomy,
+        agent_profile: {
+          function: fields.role.trim(),
+          behavior: "Выполняй свою роль, сотрудничай с командой и соблюдай разрешения владельца.",
+          instructions: fields.instructions,
+          lifetime: fields.satellite ? "temporary" : "permanent"
+        }
+      }
+    ],
+    assignments: [
+      ...input.assignments.map((a) =>
+        a.id === manager?.id && a.role === "executor" ? { ...a, role: "manager" as const } : a
+      ),
+      {
+        id: fields.assignmentId,
+        participant_id: fields.id,
+        department_id: departmentId,
+        manager_assignment_id: manager?.id ?? null,
+        title: fields.role.trim(),
+        role:
+          !input.assignments.some((a) => a.status !== "retired" && a.role === "chief") && !manager
+            ? "chief"
+            : "executor",
+        status: "active",
+        autonomy: fields.autonomy
+      }
+    ]
+  };
+}
+/** Retirement retains immutable principals and every historical assignment. */
+export function retireAgent(
+  input: StarsOrganizationInput,
+  id: string,
+  replacementId: string
+): StarsOrganizationInput {
+  const old = input.participants.find((p) => p.id === id && p.status !== "retired");
+  if (!old) throw Error("Агент уже недоступен. Обновите команду.");
+  const removed = input.assignments.filter(
+    (a) => a.participant_id === id && a.status !== "retired"
+  );
+  const removedIds = new Set(removed.map((a) => a.id));
+  const children = input.assignments.filter(
+    (a) =>
+      a.status !== "retired" &&
+      a.participant_id !== id &&
+      removedIds.has(a.manager_assignment_id ?? "")
+  );
+  const replacement = input.assignments.find(
+    (a) => a.participant_id === replacementId && a.status !== "retired" && a.participant_id !== id
+  );
+  if (children.length && !replacement) throw Error("Выберите замену для подчинённых агентов.");
+  // Cross-department reparenting cannot silently change an assignment's data scope.
+  if (replacement && children.some((a) => a.department_id !== replacement.department_id))
+    throw Error(
+      "Для разных подразделений сначала переназначьте руководителей в расширенной структуре."
+    );
+  return {
+    ...input,
+    participants: input.participants.map((p) => (p.id === id ? { ...p, status: "retired" } : p)),
+    assignments: input.assignments.map((a) =>
+      removedIds.has(a.id)
+        ? { ...a, status: "retired" }
+        : replacement && a.id === replacement.id
+          ? {
+              ...a,
+              role: removed.some((r) => r.role === "chief") ? "chief" : "manager",
+              manager_assignment_id: null
+            }
+          : children.some((c) => c.id === a.id)
+            ? { ...a, manager_assignment_id: replacement!.id }
+            : a
+    )
+  };
+}

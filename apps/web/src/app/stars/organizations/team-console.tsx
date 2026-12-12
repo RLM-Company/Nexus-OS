@@ -1,0 +1,1638 @@
+"use client";
+
+import { useEffect, useRef, useState, type ReactNode, type PointerEvent } from "react";
+import type {
+  AutonomyLevel,
+  OrganizationCanvas,
+  OrganizationCanvasView,
+  OrganizationMessagePage,
+  OrganizationTaskPlanPage,
+  StarsOrganization,
+  StarsOrganizationInput
+} from "@cosmora/contracts";
+import { WorkspaceIcon, type IconName } from "../../workspace-icons";
+import { membershipRequest, MemberRequestError } from "./organization-members";
+import type { AssignmentView } from "./organization-editor";
+import {
+  teamPlanets,
+  reportingEdges,
+  quickAgent,
+  retireAgent,
+  permissionLabels,
+  levelNumber,
+  type TeamPlanet
+} from "./team-graph";
+import { TeamChat, type ChatRoom } from "./team-chat";
+import styles from "./team-console.module.css";
+
+type Section =
+  | "map"
+  | "agents"
+  | "chat"
+  | "tasks"
+  | "files"
+  | "memory"
+  | "meetings"
+  | "log"
+  | "connections"
+  | "members"
+  | "settings";
+type View = StarsOrganization & { assignments: AssignmentView[] };
+const sections: Array<[Section, string, IconName]> = [
+  ["map", "Карта команды", "multi-agent"],
+  ["agents", "Агенты", "owner"],
+  ["chat", "Чат", "chats"],
+  ["tasks", "Задачи", "check"],
+  ["files", "Файлы", "files"],
+  ["memory", "Память", "skills"],
+  ["meetings", "Совещания", "video"],
+  ["log", "Журнал", "repeat"],
+  ["connections", "Подключения", "apps"],
+  ["members", "Участники", "owner"],
+  ["settings", "Настройки", "settings"]
+];
+const emptyCanvas: OrganizationCanvas = { nodes: [], edges: [], viewport: { zoom: 1, x: 0, y: 0 } };
+const colors = ["blue", "ice", "sand", "slate"] as const;
+const field = (data: FormData, key: string) => {
+  const value = data.get(key);
+  return typeof value === "string" ? value : "";
+};
+const bounds = (n: number) => Math.round(Math.max(-10000, Math.min(10000, n)) * 100) / 100;
+type Edge = { id: string; from: string; to: string; kind: string; label: string };
+const edgeNames: Record<string, string> = {
+  report: "Подчинение",
+  collaboration: "Сотрудничество",
+  dependency: "Связь задач",
+  chat: "Чат",
+  satellite: "Субагент"
+};
+function Permission({
+  value,
+  onChange,
+  label = "Уровень разрешений"
+}: {
+  value: AutonomyLevel;
+  onChange: (level: AutonomyLevel) => void;
+  label?: string;
+}) {
+  return (
+    <label className="permission-control">
+      <span>
+        {label}
+        <strong>{value}</strong>
+      </span>
+      <input
+        aria-label={label}
+        type="range"
+        min="0"
+        max="6"
+        step="1"
+        value={levelNumber(value)}
+        aria-valuetext={permissionLabels[levelNumber(value)]}
+        onChange={(e) => onChange(("A" + e.target.value) as AutonomyLevel)}
+      />
+      <small>
+        {permissionLabels[levelNumber(value)]}. Доступ к устройствам и сервисам задаётся отдельно.
+      </small>
+    </label>
+  );
+}
+export function TeamConsole({
+  organization,
+  draft,
+  onChange,
+  onSave,
+  onReload,
+  onDirectory,
+  onAccessLost,
+  busy,
+  dirty,
+  mustRefresh,
+  issue,
+  receipt,
+  panels
+}: {
+  organization: View;
+  draft: StarsOrganizationInput;
+  onChange: (next: StarsOrganizationInput) => void;
+  onSave: (next: StarsOrganizationInput) => void;
+  onReload: () => void;
+  onDirectory: () => void;
+  onAccessLost: () => void;
+  busy: boolean;
+  dirty: boolean;
+  mustRefresh: boolean;
+  issue: string;
+  receipt: string;
+  panels: Partial<Record<Section | "advanced" | "schedule", ReactNode>>;
+}) {
+  const [section, setSection] = useState<Section>("map");
+  const [visited, setVisited] = useState<Section[]>(["map"]);
+  const [canvas, setCanvas] = useState<OrganizationCanvas>(structuredClone(emptyCanvas));
+  const [canvasVersion, setCanvasVersion] = useState(0);
+  const [mapLoaded, setMapLoaded] = useState(false);
+  const [mapDirty, setMapDirty] = useState(false);
+  const [mapBusy, setMapBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [mapIssue, setMapIssue] = useState("");
+  const [selected, setSelected] = useState("");
+  const [selectedEdge, setSelectedEdge] = useState("");
+  const [inspectorTab, setInspectorTab] = useState<"overview" | "chat" | "tasks">("overview");
+  const [room, setRoom] = useState<ChatRoom>({ kind: "all" });
+  const [menu, setMenu] = useState(false);
+  const [mode, setMode] = useState<"move" | "connect">("move");
+  const [linkStart, setLinkStart] = useState("");
+  const [edgeFrom, setEdgeFrom] = useState("");
+  const [edgeTo, setEdgeTo] = useState("");
+  const [formMode, setFormMode] = useState<"create" | "edit" | "delete" | "edge" | null>(null);
+  const [formError, setFormError] = useState("");
+  const [level, setLevel] = useState<AutonomyLevel>("A2");
+  const [motion, setMotion] = useState(true);
+  const [activity, setActivity] = useState<{ from: string; to: string; key: number } | null>(null);
+  const [messages, setMessages] = useState<OrganizationMessagePage>({
+    items: [],
+    next_cursor: null
+  });
+  const [taskPlans, setTaskPlans] = useState<OrganizationTaskPlanPage["items"]>([]);
+  const [size, setSize] = useState({ width: 1000, height: 650 });
+  const [view, setView] = useState({ zoom: 1, x: 0, y: 0 });
+  const mapRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const focusBeforeDialog = useRef<HTMLElement | null>(null);
+  const drag = useRef<{
+    id: string | null;
+    pointer: number;
+    sx: number;
+    sy: number;
+    view: typeof view;
+    nextView?: typeof view;
+    nodes: TeamPlanet[];
+    moved: boolean;
+    points: Map<string, { x: number; y: number }>;
+  } | null>(null);
+  const frame = useRef<number | null>(null);
+  const wasDragging = useRef(false);
+  const lock = useRef(false);
+  const life = useRef<AbortController | null>(null);
+  const activityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fitted = useRef(false);
+  const base = "/api/v1/stars/organizations/" + encodeURIComponent(organization.team_scope);
+  const disabled = busy || dirty || mustRefresh;
+  const planets = teamPlanets(draft, canvas);
+  const planet = planets.find((p) => p.participant_id === selected);
+  const participant = draft.participants.find((p) => p.id === selected);
+  const managerAssignments = draft.assignments.filter(
+    (a) => a.status !== "retired" && a.participant_id !== selected && a.role !== "executor"
+  );
+  const participantsByAssignment = new Map(
+    draft.assignments.map((assignment) => [assignment.id, assignment.participant_id])
+  );
+  const observed = new Map<string, Edge>();
+  const observe = (from: string, to: string, kind: string, label: string) => {
+    if (from === to) return;
+    const id = `${kind}:${from}:${to}`;
+    if (!observed.has(id)) observed.set(id, { id, from, to, kind, label });
+  };
+  for (const message of messages.items) {
+    if (message.author.kind !== "agent") continue;
+    for (const recipient of message.recipients)
+      observe(
+        message.author.participant_id,
+        recipient.participant_id,
+        "observed-chat",
+        "Сообщение агента"
+      );
+  }
+  for (const plan of taskPlans) {
+    if (plan.organization_version !== organization.version) continue;
+    const assignments = new Map(plan.input.nodes.map((node) => [node.id, node.assignment_id]));
+    for (const node of plan.input.nodes) {
+      const to = participantsByAssignment.get(node.assignment_id);
+      for (const dependency of node.depends_on) {
+        const from = participantsByAssignment.get(assignments.get(dependency) ?? "");
+        if (from && to) observe(from, to, "observed-task", plan.input.title);
+      }
+    }
+  }
+  const edges: Edge[] = [
+    ...reportingEdges(draft),
+    ...canvas.edges,
+    ...observed.values(),
+    ...planets
+      .filter((p) => p.satellite_of)
+      .map((p) => ({
+        id: "satellite-" + p.participant_id,
+        from: p.satellite_of!,
+        to: p.participant_id,
+        kind: "satellite",
+        label: "Субагент"
+      }))
+  ];
+  const edge = edges.find((e) => e.id === selectedEdge);
+  const projectPoint = (p: { x: number; y: number }) => ({
+    x: p.x * view.zoom + view.x,
+    y: p.y * view.zoom + view.y
+  });
+  const zoomTo = (zoom: number) => {
+    const x = size.width / 2;
+    const y = size.height / 2;
+    setView((current) => ({
+      zoom,
+      x: bounds(x - ((x - current.x) * zoom) / current.zoom),
+      y: bounds(y - ((y - current.y) * zoom) / current.zoom)
+    }));
+    setMapDirty(true);
+  };
+  const edgePath = (e: Edge, points?: Map<string, { x: number; y: number }>, viewport = view) => {
+    const from = points?.get(e.from) ?? planets.find((p) => p.participant_id === e.from),
+      to = points?.get(e.to) ?? planets.find((p) => p.participant_id === e.to);
+    if (!from || !to) return "";
+    const a = { x: from.x * viewport.zoom + viewport.x, y: from.y * viewport.zoom + viewport.y },
+      b = { x: to.x * viewport.zoom + viewport.x, y: to.y * viewport.zoom + viewport.y };
+    return `M${a.x} ${a.y} Q${(a.x + b.x) / 2 + 18} ${(a.y + b.y) / 2 - 24} ${b.x} ${b.y}`;
+  };
+  const navigate = (next: Section) => {
+    setSection(next);
+    setMenu(false);
+    setVisited((current) => (current.includes(next) ? current : [...current, next]));
+  };
+  const fail = (error: unknown) => {
+    if (error instanceof MemberRequestError && [401, 403, 410, 423].includes(error.status))
+      onAccessLost();
+    else
+      setMapIssue(
+        error instanceof MemberRequestError && error.status === 409
+          ? "Карта или состав команды изменились. Загрузите сохранённую карту; ваши изменения пока остаются в этом окне."
+          : "Не удалось подтвердить операцию. Проверьте подключение и обновите состояние перед повтором."
+      );
+  };
+  const fit = () => {
+    const map = mapRef.current;
+    if (!map || !planets.length) return;
+    const { width, height } = map.getBoundingClientRect();
+    const panel = selected && width > 650 ? 300 : 0;
+    const minX = Math.min(...planets.map((p) => p.x)),
+      maxX = Math.max(...planets.map((p) => p.x)),
+      minY = Math.min(...planets.map((p) => p.y)),
+      maxY = Math.max(...planets.map((p) => p.y));
+    const zoom = Math.max(
+      0.15,
+      Math.min(
+        1.25,
+        (width - panel - 150) / Math.max(260, maxX - minX),
+        (height - 155) / Math.max(260, maxY - minY)
+      )
+    );
+    setView({
+      zoom,
+      x: (width - panel) / 2 - ((minX + maxX) / 2) * zoom,
+      y: height / 2 - ((minY + maxY) / 2) * zoom
+    });
+  };
+  const reloadCanvas = async () => {
+    const signal = life.current?.signal;
+    if (!signal || signal.aborted || lock.current) return;
+    lock.current = true;
+    setMapBusy(true);
+    setMapIssue("");
+    try {
+      const next = await membershipRequest<OrganizationCanvasView>(base + "/canvas", signal);
+      if (
+        next.team_scope !== organization.team_scope ||
+        next.organization_version !== organization.version
+      )
+        throw Error("CANVAS_SCOPE");
+      if (!signal.aborted) {
+        setCanvas(next.canvas);
+        setCanvasVersion(next.version);
+        setMapDirty(false);
+        setMapLoaded(true);
+        fitted.current = next.version > 0;
+        if (next.version > 0) setView(next.canvas.viewport);
+      }
+    } catch (error) {
+      if (!signal.aborted) fail(error);
+    } finally {
+      if (life.current?.signal === signal) {
+        lock.current = false;
+        if (!signal.aborted) setMapBusy(false);
+      }
+    }
+  };
+  useEffect(() => {
+    const controller = new AbortController();
+    life.current = controller;
+    lock.current = false;
+    void reloadCanvas();
+    return () => {
+      controller.abort();
+      if (frame.current) cancelAnimationFrame(frame.current);
+      if (activityTimer.current) clearTimeout(activityTimer.current);
+    };
+  }, []);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
+    observer.observe(map);
+    return () => observer.disconnect();
+  }, [section]);
+  useEffect(() => {
+    if (mapLoaded && planets.length > 0 && !fitted.current && size.width > 0) {
+      fit();
+      fitted.current = true;
+    }
+  }, [mapLoaded, size.width, size.height, planets.length]);
+  useEffect(() => {
+    const stop = () => {
+      if (document.hidden) setActivity(null);
+    };
+    document.addEventListener("visibilitychange", stop);
+    return () => document.removeEventListener("visibilitychange", stop);
+  }, []);
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (mapDirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [mapDirty]);
+  const saveCanvas = async () => {
+    const signal = life.current?.signal;
+    if (!signal || disabled || lock.current || !mapLoaded) return;
+    const active = new Set(planets.map((p) => p.participant_id));
+    const next: OrganizationCanvas = {
+      nodes: planets.map(({ participant_id, x, y, color, satellite_of }) => ({
+        participant_id,
+        x,
+        y,
+        color,
+        satellite_of
+      })),
+      edges: canvas.edges.filter((e) => active.has(e.from) && active.has(e.to)),
+      viewport: view
+    };
+    lock.current = true;
+    setMapBusy(true);
+    setMapIssue("");
+    try {
+      const saved = await membershipRequest<OrganizationCanvasView>(
+        base + "/canvas",
+        signal,
+        "PUT",
+        {
+          expected_version: canvasVersion,
+          expected_organization_version: organization.version,
+          canvas: next
+        }
+      );
+      if (saved.team_scope !== organization.team_scope || saved.version !== canvasVersion + 1)
+        throw Error("CANVAS_SCOPE");
+      if (!signal.aborted) {
+        setCanvas(saved.canvas);
+        setCanvasVersion(saved.version);
+        setMapDirty(false);
+        setNotice("Расположение и связи сохранены у команды.");
+      }
+    } catch (error) {
+      if (!signal.aborted) fail(error);
+    } finally {
+      lock.current = false;
+      if (!signal.aborted) setMapBusy(false);
+    }
+  };
+  const choose = (id: string) => {
+    if (wasDragging.current) {
+      wasDragging.current = false;
+      return;
+    }
+    if (mode === "connect") {
+      if (!linkStart) {
+        setLinkStart(id);
+        setNotice("Теперь выберите вторую планету.");
+      } else if (linkStart !== id) {
+        setEdgeFrom(linkStart);
+        setEdgeTo(id);
+        setLinkStart("");
+        openForm("edge");
+      }
+      return;
+    }
+    setSelected(id);
+    setSelectedEdge("");
+    setInspectorTab("overview");
+  };
+  const snapshotNodes = (points: Map<string, { x: number; y: number }>) => {
+    setCanvas((current) => ({
+      ...current,
+      nodes: planets.map((p) => ({
+        participant_id: p.participant_id,
+        x: bounds(points.get(p.participant_id)?.x ?? p.x),
+        y: bounds(points.get(p.participant_id)?.y ?? p.y),
+        color: p.color,
+        satellite_of: p.satellite_of
+      }))
+    }));
+    setMapDirty(true);
+  };
+  const startDrag = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || mapBusy || !mapLoaded) return;
+    wasDragging.current = false;
+    if ((e.target as Element).closest(".edge-hit")) return;
+    const target = (e.target as Element).closest<HTMLElement>("[data-planet]");
+    if (mode === "connect" && target) return;
+    if ((e.target as Element).closest("button") && !target) return;
+    drag.current = {
+      id: target?.dataset.planet ?? null,
+      pointer: e.pointerId,
+      sx: e.clientX,
+      sy: e.clientY,
+      view: { ...view },
+      nodes: planets,
+      moved: false,
+      points: new Map(planets.map((p) => [p.participant_id, { x: p.x, y: p.y }]))
+    };
+    (target ?? e.currentTarget).setPointerCapture(e.pointerId);
+  };
+  const moveDrag = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.sx,
+      dy = e.clientY - d.sy;
+    if (Math.abs(dx) + Math.abs(dy) < 4 && !d.moved) return;
+    d.moved = true;
+    if (!d.id) {
+      d.nextView = { ...d.view, x: bounds(d.view.x + dx), y: bounds(d.view.y + dy) };
+    }
+    const moving = new Set(d.id ? [d.id] : []);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const p of d.nodes)
+        if (p.satellite_of && moving.has(p.satellite_of) && !moving.has(p.participant_id)) {
+          moving.add(p.participant_id);
+          changed = true;
+        }
+    }
+    d.points = new Map(
+      d.nodes.map((p) => [
+        p.participant_id,
+        {
+          x: p.x + (moving.has(p.participant_id) ? dx / d.view.zoom : 0),
+          y: p.y + (moving.has(p.participant_id) ? dy / d.view.zoom : 0)
+        }
+      ])
+    );
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      if (!drag.current) return;
+      const currentView = d.nextView ?? d.view;
+      for (const p of d.nodes) {
+        const point = d.points.get(p.participant_id)!;
+        const el = mapRef.current?.querySelector<HTMLElement>(
+          `[data-planet="${p.participant_id}"]`
+        );
+        if (el)
+          el.style.transform = `translate(${point.x * currentView.zoom + currentView.x}px,${point.y * currentView.zoom + currentView.y}px) translate(-50%,-50%)`;
+      }
+      mapRef.current?.querySelectorAll<SVGPathElement>("[data-edge-path]").forEach((path) => {
+        const edge = edges.find((edge) => edge.id === path.dataset.edgePath);
+        if (edge) path.setAttribute("d", edgePath(edge, d.points, currentView));
+      });
+    });
+  };
+  const endDrag = (e: PointerEvent<HTMLDivElement>, cancelled = false) => {
+    const d = drag.current;
+    if (!d || d.pointer !== e.pointerId) return;
+    drag.current = null;
+    if (frame.current) {
+      cancelAnimationFrame(frame.current);
+      frame.current = null;
+    }
+    if (d.moved) {
+      wasDragging.current = Boolean(d.id);
+      if (!cancelled && d.id) snapshotNodes(d.points);
+      else if (!cancelled) {
+        setView(d.nextView ?? d.view);
+        setMapDirty(true);
+      } else {
+        setView({ ...d.view });
+        setCanvas((current) => ({ ...current }));
+      }
+    }
+    if (e.currentTarget.hasPointerCapture(e.pointerId))
+      e.currentTarget.releasePointerCapture(e.pointerId);
+  };
+  const openForm = (next: NonNullable<typeof formMode>) => {
+    focusBeforeDialog.current = document.activeElement as HTMLElement;
+    setFormError("");
+    setLevel(next === "create" ? "A2" : (participant?.autonomy ?? "A2"));
+    setFormMode(next);
+    requestAnimationFrame(() => dialogRef.current?.showModal());
+  };
+  const closeForm = () => {
+    dialogRef.current?.close();
+    setFormMode(null);
+    focusBeforeDialog.current?.focus();
+  };
+  const openChat = (id?: string) => {
+    setRoom(id ? { kind: "agent", id } : { kind: "all" });
+    navigate("chat");
+  };
+  const flash = (from: string, to: string) => {
+    if (!motion || document.hidden) return;
+    setActivity({ from, to, key: Date.now() });
+    if (activityTimer.current) clearTimeout(activityTimer.current);
+    activityTimer.current = setTimeout(() => setActivity(null), 1400);
+  };
+  const loadHistory = async () => {
+    const signal = life.current?.signal;
+    if (!signal) return;
+    try {
+      const next = await membershipRequest<OrganizationMessagePage>(base + "/messages", signal);
+      if (!signal.aborted) setMessages(next);
+    } catch (error) {
+      if (!signal.aborted) fail(error);
+    }
+  };
+  useEffect(() => {
+    if (section === "files" || section === "log" || section === "map") void loadHistory();
+    if (section !== "map") return;
+    const controller = new AbortController();
+    void membershipRequest<OrganizationTaskPlanPage>(base + "/task-plans", controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setTaskPlans(result.items);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) fail(error);
+      });
+    return () => controller.abort();
+  }, [section, organization.version]);
+  const submitForm = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setFormError("");
+    try {
+      if (formMode === "edge") {
+        if (!edgeFrom || !edgeTo || edgeFrom === edgeTo)
+          throw Error("Выберите две разные планеты.");
+        setCanvas((c) => ({
+          ...c,
+          edges: [
+            ...c.edges,
+            {
+              id: crypto.randomUUID(),
+              from: edgeFrom,
+              to: edgeTo,
+              kind: data.get("kind") as OrganizationCanvas["edges"][number]["kind"],
+              label: field(data, "label").trim()
+            }
+          ]
+        }));
+        setMapDirty(true);
+        setMode("move");
+        closeForm();
+        return;
+      }
+      if (formMode === "create") {
+        const next = quickAgent(draft, {
+          id: crypto.randomUUID(),
+          assignmentId: crypto.randomUUID(),
+          departmentId: crypto.randomUUID(),
+          name: field(data, "name"),
+          role: field(data, "function"),
+          manager: field(data, "manager"),
+          instructions: field(data, "instructions"),
+          autonomy: level,
+          satellite: data.get("satellite") === "on"
+        });
+        onSave(next);
+        closeForm();
+        return;
+      }
+      if (!participant) throw Error("Сначала выберите агента.");
+      if (formMode === "delete") {
+        onSave(retireAgent(draft, participant.id, field(data, "replacement")));
+        closeForm();
+        setSelected("");
+        return;
+      }
+      if (formMode === "edit") {
+        const name = field(data, "name").trim(),
+          fn = field(data, "function").trim();
+        if (!name || !fn) throw Error("Заполните имя и назначение.");
+        const next = {
+          ...draft,
+          participants: draft.participants.map((p) =>
+            p.id === participant.id
+              ? {
+                  ...p,
+                  name,
+                  autonomy: level,
+                  ...(p.kind === "agent"
+                    ? {
+                        agent_profile: {
+                          function: fn,
+                          behavior:
+                            field(data, "behavior").trim() ||
+                            "Выполняй свою роль и соблюдай разрешения.",
+                          instructions: field(data, "instructions"),
+                          lifetime: p.agent_profile?.lifetime ?? ("permanent" as const)
+                        }
+                      }
+                    : {})
+                }
+              : p
+          )
+        };
+        const color = data.get("color");
+        if (colors.includes(color as (typeof colors)[number])) {
+          setCanvas((c) => ({
+            ...c,
+            nodes: planets.map((p) => ({
+              participant_id: p.participant_id,
+              x: p.x,
+              y: p.y,
+              color:
+                p.participant_id === participant.id ? (color as (typeof colors)[number]) : p.color,
+              satellite_of: p.satellite_of
+            }))
+          }));
+          setMapDirty(true);
+        }
+        onSave(next);
+        closeForm();
+      }
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "Не удалось подготовить изменения.");
+    }
+  };
+  const activeSection = sections.find(([key]) => key === section)!;
+  const files = [
+    ...new Map(
+      messages.items.flatMap((m) => m.artifacts ?? []).map((a) => [a.artifact_id, a])
+    ).values()
+  ];
+  return (
+    <section className={styles.console} aria-label="Stars — управление командой" data-variant="b">
+      <aside className={"stars-navigation " + (menu ? "open" : "")} aria-label="Разделы Stars">
+        <nav>
+          {sections.map(([key, title, icon]) => (
+            <button
+              type="button"
+              title={title}
+              aria-label={title}
+              aria-current={section === key ? "page" : undefined}
+              key={key}
+              onClick={() => navigate(key)}
+            >
+              <WorkspaceIcon name={icon} />
+              <span className="nav-label">{title}</span>
+            </button>
+          ))}
+        </nav>
+      </aside>
+      <div className="stars-main">
+        <header className="main-header">
+          <div className="heading">
+            <button
+              className="icon-button mobile-menu"
+              onClick={() => setMenu((v) => !v)}
+              aria-label="Открыть разделы"
+            >
+              <WorkspaceIcon name="panel-open" />
+            </button>
+            <div>
+              <div className="breadcrumb">
+                <button onClick={onDirectory}>Stars</button>
+                <span>/</span>
+                {organization.configuration.name}
+              </div>
+              <h1>{activeSection[1]}</h1>
+            </div>
+          </div>
+          <div className="header-actions">
+            <button
+              className="icon-button"
+              aria-label="Управление Stars"
+              title="Настройки команды"
+              onClick={() => navigate("settings")}
+            >
+              <WorkspaceIcon name="settings" />
+            </button>
+            <button
+              className="button primary"
+              onClick={() => {
+                setSelected("");
+                openForm("create");
+              }}
+              disabled={disabled}
+            >
+              <WorkspaceIcon name="plus" />
+              Добавить агента
+            </button>
+          </div>
+        </header>
+        {(issue || mapIssue) && (
+          <p role="alert" className="console-notice error">
+            {issue || mapIssue}
+            <button onClick={onReload}>Обновить команду</button>
+          </p>
+        )}
+        {(receipt || notice) && (
+          <p role="status" className="console-notice">
+            {receipt || notice}
+          </p>
+        )}
+        <div className="stars-workspace">
+          <div className="map-layout" hidden={section !== "map"}>
+            <section className="map-region" aria-label="Карта агентов">
+              <div className="map-toolbar">
+                <p>
+                  <strong>{planets.length} участников</strong>
+                  <br />
+                  {mode === "connect"
+                    ? linkStart
+                      ? "Выберите вторую планету"
+                      : "Выберите две планеты для связи"
+                    : "Перетаскивайте планеты и фон карты"}
+                </p>
+                <div className="map-actions">
+                  {(mapIssue || !mapLoaded) && (
+                    <button
+                      className="button"
+                      disabled={mapBusy}
+                      onClick={() => {
+                        if (
+                          !mapDirty ||
+                          window.confirm("Заменить несохранённую карту серверной версией?")
+                        )
+                          void reloadCanvas();
+                      }}
+                    >
+                      Загрузить карту
+                    </button>
+                  )}
+                  <div className="segmented">
+                    <button
+                      aria-pressed={mode === "move"}
+                      onClick={() => {
+                        setMode("move");
+                        setLinkStart("");
+                      }}
+                    >
+                      Перемещение
+                    </button>
+                    <button
+                      aria-pressed={mode === "connect"}
+                      onClick={() => {
+                        setMode("connect");
+                        setLinkStart("");
+                      }}
+                    >
+                      Связать
+                    </button>
+                  </div>
+                  <button
+                    className="button subtle"
+                    onClick={() => void saveCanvas()}
+                    disabled={!mapDirty || mapBusy || disabled || !mapLoaded}
+                  >
+                    {mapBusy ? "Сохраняю…" : "Сохранить карту"}
+                  </button>
+                </div>
+              </div>
+              <div
+                className="map"
+                ref={mapRef}
+                onPointerDown={startDrag}
+                onPointerMove={moveDrag}
+                onPointerUp={(e) => endDrag(e)}
+                onPointerCancel={(e) => endDrag(e, true)}
+                onWheel={(e) => {
+                  if (!e.ctrlKey && !e.metaKey) return;
+                  e.preventDefault();
+                  const rect = e.currentTarget.getBoundingClientRect(),
+                    x = e.clientX - rect.left,
+                    y = e.clientY - rect.top;
+                  const z = Math.max(0.15, Math.min(3, view.zoom * Math.exp(-e.deltaY * 0.005)));
+                  setView({
+                    zoom: z,
+                    x: x - ((x - view.x) * z) / view.zoom,
+                    y: y - ((y - view.y) * z) / view.zoom
+                  });
+                  setMapDirty(true);
+                }}
+              >
+                <div className="star-field" />
+                <svg
+                  className="team-lines"
+                  aria-label="Связи между агентами"
+                  width={size.width}
+                  height={size.height}
+                >
+                  {edges.map((e) => {
+                    const d = edgePath(e);
+                    return d ? (
+                      <g key={e.id}>
+                        <path
+                          data-edge-path={e.id}
+                          className={
+                            "connection " + e.kind + (selectedEdge === e.id ? " selected" : "")
+                          }
+                          d={d}
+                        />
+                        <path
+                          className="edge-hit"
+                          d={d}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={
+                            (e.label || edgeNames[e.kind]) +
+                            ": " +
+                            planets.find((p) => p.participant_id === e.from)?.name +
+                            " — " +
+                            planets.find((p) => p.participant_id === e.to)?.name
+                          }
+                          onClick={() => {
+                            setSelected("");
+                            setSelectedEdge(e.id);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              setSelected("");
+                              setSelectedEdge(e.id);
+                            }
+                          }}
+                        />
+                      </g>
+                    ) : null;
+                  })}
+                  {motion && activity && (
+                    <circle key={activity.key} r="4" className="signal-particle">
+                      <animateMotion
+                        path={edgePath({ id: "signal", ...activity, kind: "chat", label: "" })}
+                        dur="1.2s"
+                        repeatCount="1"
+                      />
+                    </circle>
+                  )}
+                </svg>
+                {planets.map((p) => {
+                  const point = projectPoint(p);
+                  return (
+                    <button
+                      key={p.participant_id}
+                      data-planet={p.participant_id}
+                      className={
+                        "planet-node " +
+                        p.color +
+                        (p.satellite_of ? " satellite" : "") +
+                        (p.assignments.some((a) => a.role === "chief") ? " chief" : "") +
+                        (p.status === "paused" ? " paused" : "")
+                      }
+                      style={{
+                        transform: `translate(${point.x}px,${point.y}px) translate(-50%,-50%)`
+                      }}
+                      aria-label={p.name + ", " + p.function + (p.satellite_of ? ", субагент" : "")}
+                      aria-pressed={selected === p.participant_id || linkStart === p.participant_id}
+                      title={p.name + " · " + p.function}
+                      onClick={() => choose(p.participant_id)}
+                      onKeyDown={(e) => {
+                        const changes: Record<string, [number, number]> = {
+                          ArrowLeft: [-1, 0],
+                          ArrowRight: [1, 0],
+                          ArrowUp: [0, -1],
+                          ArrowDown: [0, 1]
+                        };
+                        if (changes[e.key] && mapLoaded) {
+                          e.preventDefault();
+                          const delta = changes[e.key]!;
+                          snapshotNodes(
+                            new Map([
+                              [
+                                p.participant_id,
+                                {
+                                  x: p.x + delta[0] * (e.shiftKey ? 50 : 10),
+                                  y: p.y + delta[1] * (e.shiftKey ? 50 : 10)
+                                }
+                              ]
+                            ])
+                          );
+                        }
+                      }}
+                    >
+                      <span className="planet-sphere" />
+                      <strong>{p.name}</strong>
+                      <small>
+                        {p.satellite_of ? "Спутник · " : ""}
+                        {p.function}
+                      </small>
+                    </button>
+                  );
+                })}
+                {!planets.length && (
+                  <div className="empty map-empty">
+                    <h2>Соберите свою команду</h2>
+                    <p>
+                      Создайте первого агента. Он появится на карте, а субагенты будут его
+                      спутниками.
+                    </p>
+                    <button
+                      className="button primary"
+                      onClick={() => openForm("create")}
+                      disabled={disabled}
+                    >
+                      Добавить агента
+                    </button>
+                  </div>
+                )}
+              </div>
+              <footer className="map-footer">
+                <div className="legend">
+                  <span>
+                    <i />
+                    Подчинение
+                  </span>
+                  <span className="chat">
+                    <i />
+                    Чат
+                  </span>
+                  <span className="dependency">
+                    <i />
+                    Связь задач
+                  </span>
+                  <span className="satellite">
+                    <i />
+                    Субагент
+                  </span>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={motion}
+                      onChange={(e) => {
+                        setMotion(e.target.checked);
+                        if (!e.target.checked) setActivity(null);
+                      }}
+                    />
+                    Анимации
+                  </label>
+                </div>
+                <div className="map-tools">
+                  <button
+                    className="icon-button"
+                    aria-label="Уменьшить карту"
+                    onClick={() => {
+                      zoomTo(Math.max(0.15, view.zoom / 1.2));
+                    }}
+                  >
+                    −
+                  </button>
+                  <label>
+                    <span className="sr-only">Масштаб карты</span>
+                    <input
+                      aria-label="Масштаб карты"
+                      type="range"
+                      min="15"
+                      max="300"
+                      value={Math.round(view.zoom * 100)}
+                      onChange={(e) => {
+                        zoomTo(Number(e.target.value) / 100);
+                      }}
+                    />
+                  </label>
+                  <span>{Math.round(view.zoom * 100)}%</span>
+                  <button
+                    className="icon-button"
+                    aria-label="Увеличить карту"
+                    onClick={() => {
+                      zoomTo(Math.min(3, view.zoom * 1.2));
+                    }}
+                  >
+                    +
+                  </button>
+                  <button
+                    className="icon-button"
+                    title="Показать всю команду"
+                    aria-label="Показать всю команду"
+                    onClick={fit}
+                  >
+                    <WorkspaceIcon name="canvas" />
+                  </button>
+                </div>
+              </footer>
+            </section>
+            {(planet || edge) && (
+              <aside className="stars-inspector" aria-label="Выбранный агент или связь">
+                <div className="inspector-top">
+                  {planet ? "Агент команды" : "Связь агентов"}
+                  <button
+                    className="icon-button"
+                    aria-label="Закрыть карточку"
+                    onClick={() => {
+                      setSelected("");
+                      setSelectedEdge("");
+                    }}
+                  >
+                    <WorkspaceIcon name="close" />
+                  </button>
+                </div>
+                {planet ? (
+                  <>
+                    <div className="profile">
+                      <div className={"profile-planet " + planet.color} />
+                      <h2>{planet.name}</h2>
+                      <p className="role">{planet.function}</p>
+                      <span className={"status " + (planet.status === "paused" ? "paused" : "")}>
+                        {planet.status === "paused" ? "На паузе" : "В команде"}
+                      </span>
+                      <p className="profile-description">
+                        {participant?.agent_profile?.behavior ?? "Участник команды"}
+                      </p>
+                    </div>
+                    <div className="inspector-tabs" aria-label="Карточка агента">
+                      {[
+                        ["overview", "Обзор"],
+                        ["chat", "Чат"],
+                        ["tasks", "Задачи"]
+                      ].map(([key, title]) => (
+                        <button
+                          key={key}
+                          aria-pressed={inspectorTab === key}
+                          onClick={() => setInspectorTab(key as typeof inspectorTab)}
+                        >
+                          {title}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="inspector-content">
+                      {inspectorTab === "overview" ? (
+                        <>
+                          <div className="detail-row">
+                            <div className="field-label">Роль в команде</div>
+                            {planet.assignments.map((a) => (
+                              <p key={a.id}>
+                                {a.title} ·{" "}
+                                {a.role === "chief"
+                                  ? "Главный менеджер"
+                                  : a.role === "manager"
+                                    ? "Руководитель"
+                                    : "Исполнитель"}
+                              </p>
+                            ))}
+                          </div>
+                          <div className="detail-row">
+                            <div className="field-label">Разрешения</div>
+                            <strong>{planet.autonomy}</strong> ·{" "}
+                            {permissionLabels[levelNumber(planet.autonomy)]}
+                            <p className="bottom-note">
+                              Потолок после всех ограничений:{" "}
+                              {organization.assignments
+                                .filter((a) =>
+                                  planet.assignments.some((p) => p.id === a.assignment_id)
+                                )
+                                .map((a) => a.effective_autonomy_ceiling)
+                                .join(", ") || "Нет активного назначения"}
+                            </p>
+                          </div>
+                          <button
+                            className="button subtle"
+                            onClick={() => {
+                              setEdgeFrom(planet.participant_id);
+                              setMode("connect");
+                              setLinkStart(planet.participant_id);
+                            }}
+                          >
+                            Нарисовать связь
+                          </button>
+                        </>
+                      ) : inspectorTab === "chat" ? (
+                        <>
+                          <p className="description">
+                            Полный чат с агентом, история ответов и запуск работы.
+                          </p>
+                          <button
+                            className="button primary"
+                            onClick={() => openChat(planet.participant_id)}
+                          >
+                            <WorkspaceIcon name="chats" />
+                            Открыть чат
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <p className="description">
+                            Все задачи команды, зависимости, передачи, проверка и запуск исполнения.
+                          </p>
+                          <button className="button primary" onClick={() => navigate("tasks")}>
+                            Открыть задачи
+                          </button>
+                        </>
+                      )}
+                      <div className="inspector-actions">
+                        <button
+                          className="button subtle"
+                          onClick={() => openForm("edit")}
+                          disabled={disabled}
+                        >
+                          <WorkspaceIcon name="settings" />
+                          Настроить
+                        </button>
+                        <button
+                          className="button subtle"
+                          disabled={disabled}
+                          onClick={() =>
+                            onSave({
+                              ...draft,
+                              participants: draft.participants.map((p) =>
+                                p.id === planet.participant_id
+                                  ? { ...p, status: p.status === "paused" ? "active" : "paused" }
+                                  : p
+                              )
+                            })
+                          }
+                        >
+                          {planet.status === "paused" ? "Продолжить" : "Пауза"}
+                        </button>
+                        <button
+                          className="button"
+                          onClick={() => openForm("create")}
+                          disabled={disabled}
+                        >
+                          Создать субагента
+                        </button>
+                        <button
+                          className="button danger"
+                          onClick={() => openForm("delete")}
+                          disabled={disabled}
+                        >
+                          <WorkspaceIcon name="trash" />
+                          Удалить агента
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  edge && (
+                    <div className="inspector-content">
+                      <h2>{edge.label || edgeNames[edge.kind]}</h2>
+                      <p className="connection-summary">
+                        {planets.find((p) => p.participant_id === edge.from)?.name} →{" "}
+                        {planets.find((p) => p.participant_id === edge.to)?.name}
+                      </p>
+                      <p className="description">
+                        {edge.kind === "report"
+                          ? "Руководитель распределяет задачи и принимает результат. Структура меняется через настройки команды."
+                          : edge.kind === "satellite"
+                            ? "Субагент показан спутником. При перетаскивании основной планеты его спутники двигаются вместе с ней."
+                            : edge.kind === "observed-chat"
+                              ? "Связь появилась после записи сообщения агента."
+                              : edge.kind === "observed-task"
+                                ? "Связь построена по зависимости в сохранённом плане задач."
+                                : "Ручная пометка на карте. Зависимости исполнения настраиваются в задачах."}
+                      </p>
+                      <button
+                        className="button"
+                        onClick={() => {
+                          if (edge.kind === "observed-task" || edge.kind === "dependency") {
+                            navigate("tasks");
+                          } else {
+                            setRoom({ kind: "pair", from: edge.from, to: edge.to });
+                            navigate("chat");
+                          }
+                        }}
+                      >
+                        {edge.kind === "observed-task" || edge.kind === "dependency"
+                          ? "Открыть задачи"
+                          : "Открыть чат пары"}
+                      </button>
+                      {canvas.edges.some((e) => e.id === edge.id) && (
+                        <button
+                          className="button danger"
+                          onClick={() => {
+                            setCanvas((c) => ({
+                              ...c,
+                              edges: c.edges.filter((e) => e.id !== edge.id)
+                            }));
+                            setSelectedEdge("");
+                            setMapDirty(true);
+                          }}
+                        >
+                          Удалить связь
+                        </button>
+                      )}
+                    </div>
+                  )
+                )}
+              </aside>
+            )}
+          </div>
+          {visited
+            .filter((key) => key !== "map")
+            .map((key) => (
+              <section
+                key={key}
+                className={"section-body " + (key === "chat" ? "chat-section" : "")}
+                hidden={section !== key}
+                aria-label={sections.find(([id]) => id === key)![1]}
+              >
+                {key === "chat" ? (
+                  <TeamChat
+                    key={organization.team_scope + ":" + organization.version}
+                    organization={organization}
+                    room={room}
+                    setRoom={setRoom}
+                    disabled={disabled}
+                    onAccessLost={onAccessLost}
+                    onActivity={flash}
+                    advanced={panels.chat}
+                  />
+                ) : key === "agents" ? (
+                  <>
+                    <div className="content-heading">
+                      <div>
+                        <h2>Ваша команда</h2>
+                        <p>
+                          Одна планета — один участник. Назначения и история сохраняются отдельно.
+                        </p>
+                      </div>
+                      <button
+                        className="button"
+                        onClick={() => openForm("create")}
+                        disabled={disabled}
+                      >
+                        Добавить агента
+                      </button>
+                    </div>
+                    {planets.map((p) => (
+                      <button
+                        key={p.participant_id}
+                        className="agent-row"
+                        onClick={() => {
+                          setSelected(p.participant_id);
+                          navigate("map");
+                        }}
+                      >
+                        <span className={"profile-planet " + p.color} />
+                        <span className="agent-row-info">
+                          <strong>{p.name}</strong>
+                          <small>{p.function}</small>
+                        </span>
+                        <span>{p.autonomy}</span>
+                        <WorkspaceIcon name="arrow" />
+                      </button>
+                    ))}
+                    <details className="advanced">
+                      <summary>Расширенная структура и назначения</summary>
+                      {panels.advanced}
+                    </details>
+                  </>
+                ) : key === "files" ? (
+                  <>
+                    <div className="content-heading">
+                      <div>
+                        <h2>Результаты команды</h2>
+                        <p>
+                          Опубликованные файлы, переданные в сообщениях. Доступ проверяется при
+                          скачивании.
+                        </p>
+                      </div>
+                      <button className="button" onClick={() => void loadHistory()}>
+                        Обновить
+                      </button>
+                    </div>
+                    {files.length ? (
+                      files.map((file) => (
+                        <div key={file.artifact_id} className="file-row">
+                          <WorkspaceIcon name="files" />
+                          <div>
+                            {file.name}
+                            <small>
+                              Версия {file.version} · {file.bytes.toLocaleString("ru")} байт
+                            </small>
+                          </div>
+                          <a
+                            className="button"
+                            href={
+                              "/api/v1/projects/" +
+                              encodeURIComponent(file.project_id) +
+                              "/work-artifacts/" +
+                              encodeURIComponent(file.artifact_id) +
+                              "/download"
+                            }
+                          >
+                            Скачать
+                          </a>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="empty">
+                        <h3>Опубликованных файлов пока нет</h3>
+                        <p>Результаты выполнения также доступны в задачах и чатах агентов.</p>
+                        <button className="button" onClick={() => navigate("tasks")}>
+                          Открыть задачи
+                        </button>
+                      </div>
+                    )}
+                    {messages.next_cursor && (
+                      <p className="description">
+                        Показаны файлы последней страницы сообщений. Полную историю можно загрузить
+                        в чате.
+                      </p>
+                    )}
+                  </>
+                ) : key === "log" ? (
+                  <>
+                    <div className="content-heading">
+                      <div>
+                        <h2>Журнал команды</h2>
+                        <p>
+                          Подтверждённые сервером сообщения и авторы. История задач и совещаний
+                          доступна в соответствующих разделах.
+                        </p>
+                      </div>
+                      <button className="button" onClick={() => void loadHistory()}>
+                        Обновить
+                      </button>
+                    </div>
+                    {messages.items.map((m) => (
+                      <article className="event" key={m.sequence}>
+                        <WorkspaceIcon name="chats" />
+                        <div>
+                          <p>
+                            {m.author.kind === "agent"
+                              ? (draft.participants.find(
+                                  (p) =>
+                                    m.author.kind === "agent" && p.id === m.author.participant_id
+                                )?.name ?? "Агент")
+                              : "Владелец"}
+                            : {m.text}
+                          </p>
+                          <small>
+                            {new Intl.DateTimeFormat("ru", {
+                              dateStyle: "medium",
+                              timeStyle: "short"
+                            }).format(new Date(m.created_at))}{" "}
+                            · Записано #{m.sequence}
+                          </small>
+                        </div>
+                      </article>
+                    ))}
+                    {!messages.items.length && <p className="description">Сообщений пока нет.</p>}
+                  </>
+                ) : (
+                  <>
+                    {key === "settings" && (
+                      <>
+                        <h2>Правила команды</h2>
+                        <Permission
+                          value={draft.autonomy}
+                          onChange={(autonomy) => onChange({ ...draft, autonomy })}
+                          label="Уровень разрешений команды"
+                        />
+                        <div className="setting-actions">
+                          <button
+                            className="button primary"
+                            disabled={!dirty || busy || mustRefresh}
+                            onClick={() => onSave(draft)}
+                          >
+                            Сохранить структуру
+                          </button>
+                          <button className="button" onClick={onReload} disabled={busy}>
+                            Загрузить сохранённую версию
+                          </button>
+                        </div>
+                        <p className="description">
+                          Версия {organization.version}.{" "}
+                          {dirty
+                            ? "Есть несохранённые изменения."
+                            : "Изменения структуры сохранены."}{" "}
+                          Уровни не заменяют отдельные разрешения на устройства и сервисы.
+                        </p>
+                      </>
+                    )}
+                    {panels[key]}
+                    {key === "tasks" && (
+                      <details className="advanced">
+                        <summary>Расписание и инициативы</summary>
+                        {panels.schedule}
+                      </details>
+                    )}
+                  </>
+                )}
+              </section>
+            ))}
+        </div>
+      </div>
+      <dialog
+        ref={dialogRef}
+        onCancel={() => setFormMode(null)}
+        onClose={() => focusBeforeDialog.current?.focus()}
+        aria-labelledby="stars-agent-dialog-title"
+      >
+        {formMode && (
+          <form key={formMode + ":" + selected} onSubmit={submitForm}>
+            <div className="dialog-header">
+              <h2 id="stars-agent-dialog-title">
+                {formMode === "create"
+                  ? "Новый агент"
+                  : formMode === "edit"
+                    ? "Настроить агента"
+                    : formMode === "delete"
+                      ? "Удалить агента?"
+                      : "Новая связь"}
+              </h2>
+              <button
+                className="icon-button"
+                type="button"
+                aria-label="Закрыть окно"
+                onClick={closeForm}
+              >
+                <WorkspaceIcon name="close" />
+              </button>
+            </div>
+            <div className="dialog-body">
+              {formMode === "create" || formMode === "edit" ? (
+                <>
+                  <label className="form-label">
+                    Имя
+                    <input
+                      name="name"
+                      className="form-input"
+                      required
+                      maxLength={120}
+                      defaultValue={formMode === "edit" ? participant?.name : ""}
+                    />
+                  </label>
+                  <label className="form-label">
+                    За что отвечает
+                    <input
+                      name="function"
+                      className="form-input"
+                      required
+                      maxLength={120}
+                      defaultValue={
+                        formMode === "edit"
+                          ? (participant?.agent_profile?.function ?? planet?.function)
+                          : ""
+                      }
+                    />
+                  </label>
+                  {formMode === "create" ? (
+                    <>
+                      <label className="form-label">
+                        Руководитель
+                        <select
+                          name="manager"
+                          className="form-input"
+                          defaultValue={
+                            planet?.assignments[0]?.id ?? managerAssignments[0]?.id ?? ""
+                          }
+                        >
+                          <option value="">Напрямую владельцу</option>
+                          {draft.assignments
+                            .filter((a) => a.status !== "retired")
+                            .map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {draft.participants.find((p) => p.id === a.participant_id)?.name} ·{" "}
+                                {a.title}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <label className="description">
+                        <input
+                          type="checkbox"
+                          name="satellite"
+                          defaultChecked={Boolean(selected)}
+                        />
+                        Субагент — показать спутником руководителя
+                      </label>
+                    </>
+                  ) : (
+                    <>
+                      <label className="form-label">
+                        Манера работы
+                        <textarea
+                          name="behavior"
+                          className="form-input"
+                          maxLength={2000}
+                          defaultValue={participant?.agent_profile?.behavior}
+                        />
+                      </label>
+                      <label className="form-label">
+                        Цвет планеты
+                        <select name="color" className="form-input" defaultValue={planet?.color}>
+                          {colors.map((color) => (
+                            <option key={color} value={color}>
+                              {
+                                {
+                                  blue: "Стальной",
+                                  ice: "Ледяной",
+                                  sand: "Песочный",
+                                  slate: "Графитовый"
+                                }[color]
+                              }
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </>
+                  )}
+                  <label className="form-label">
+                    Инструкции
+                    <textarea
+                      name="instructions"
+                      className="form-input"
+                      maxLength={8000}
+                      defaultValue={
+                        formMode === "edit" ? participant?.agent_profile?.instructions : ""
+                      }
+                    />
+                  </label>
+                  <Permission value={level} onChange={setLevel} />
+                </>
+              ) : formMode === "delete" ? (
+                <>
+                  <p>
+                    Агент <strong>{participant?.name}</strong> исчезнет с активной карты. Его
+                    история, память и прошлые назначения сохранятся.
+                  </p>
+                  <label className="form-label">
+                    Передать подчинённых
+                    <select name="replacement" className="form-input">
+                      <option value="">Без замены, если нет подчинённых</option>
+                      {planets
+                        .filter((p) => p.participant_id !== selected)
+                        .map((p) => (
+                          <option key={p.participant_id} value={p.participant_id}>
+                            {p.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <p>
+                    Незавершённые планы останутся в истории. Перед дальнейшим запуском их нужно
+                    проверить и переназначить в разделе задач. Действующий запуск это действие не
+                    отменяет.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <label className="form-label">
+                    Тип связи
+                    <select className="form-input" name="kind">
+                      <option value="collaboration">Сотрудничество</option>
+                      <option value="chat">Чат</option>
+                      <option value="dependency">Связь задач</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    Подпись
+                    <input
+                      name="label"
+                      className="form-input"
+                      maxLength={120}
+                      placeholder="Например, передаёт материалы"
+                    />
+                  </label>
+                  <p>
+                    Это пометка на карте. Подчинение, зависимости исполнения и доступ меняются
+                    отдельными действиями.
+                  </p>
+                </>
+              )}
+              {formError && (
+                <p role="alert" className="error">
+                  {formError}
+                </p>
+              )}
+            </div>
+            <div className="dialog-footer">
+              <button className="button" type="button" onClick={closeForm}>
+                Отмена
+              </button>
+              <button
+                className={"button " + (formMode === "delete" ? "danger-fill" : "primary")}
+                disabled={disabled}
+              >
+                {formMode === "delete"
+                  ? "Удалить агента"
+                  : formMode === "create"
+                    ? "Создать агента"
+                    : "Сохранить"}
+              </button>
+            </div>
+          </form>
+        )}
+      </dialog>
+    </section>
+  );
+}
