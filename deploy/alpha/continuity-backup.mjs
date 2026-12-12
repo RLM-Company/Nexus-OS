@@ -97,7 +97,10 @@ const fileTree = (root) => {
 };
 const artifactPath = (root, key) => join(root, ...key.split("/"));
 const schemaAt = (file) => {
-  const db = new DatabaseSync(file, { readOnly: true });
+  // All callers inspect standalone snapshot bytes, not the live source.
+  const uri = pathToFileURL(file);
+  uri.searchParams.set("immutable", "1");
+  const db = new DatabaseSync(uri.href, { readOnly: true });
   try {
     const row = db
       .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='__drizzle_migrations'")
