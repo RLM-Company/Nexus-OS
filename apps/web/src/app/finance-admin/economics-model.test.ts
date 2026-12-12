@@ -72,3 +72,21 @@ it("models an explicit service-cost stress without changing the base scenario", 
   expect(simulateServiceCostStress(scenario, 0).result_delta_minor).toBe(0);
   expect(() => simulateServiceCostStress(scenario, -1)).toThrow("INVALID_SCENARIO_INPUT");
 });
+
+it("applies stress after validating input caps and rounds each unit upward", () => {
+  const input = {
+    ...scenario,
+    paid_users: 2,
+    free_users: 3,
+    paid_user_cost_minor: 100_000_000,
+    free_user_cost_minor: 1
+  };
+  const result = simulateServiceCostStress(input, 1);
+  expect(result.base.service_cost_minor).toBe(200_000_003);
+  expect(result.stressed.service_cost_minor).toBe(200_020_006);
+  expect(result.result_delta_minor).toBe(-20_003);
+  expect(() =>
+    simulateServiceCostStress({ ...input, free_user_cost_minor: 100_000_001 }, 1)
+  ).toThrow("INVALID_SCENARIO_INPUT");
+  expect(() => simulateServiceCostStress(input, 100_001)).toThrow("INVALID_SCENARIO_INPUT");
+});
