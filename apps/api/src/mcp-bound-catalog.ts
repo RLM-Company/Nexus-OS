@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
 import { canonicalIntegrationArguments } from "./integration-request-key.js";
 
-export type BoundMcpTool = { name: string; input_schema: Record<string, unknown>; descriptor_sha256: string };
+export type BoundMcpTool = {
+  name: string;
+  input_schema: Record<string, unknown>;
+  descriptor_sha256: string;
+};
 export type BoundMcpCatalog = { version: 1; tools: BoundMcpTool[] };
 const namePattern = /^[A-Za-z0-9_.-]{1,128}$/u;
 const shaPattern = /^[a-f0-9]{64}$/u;
@@ -40,23 +44,36 @@ export function boundMcpCatalogDigest(value: BoundMcpCatalog) {
 
 export function validateBoundMcpCatalog(value: unknown): BoundMcpCatalog {
   const raw = record(value);
-  if (raw.version !== 1 || Object.keys(raw).length !== 2 ||
-      !Array.isArray(raw.tools) || raw.tools.length > 100)
+  if (
+    raw.version !== 1 ||
+    Object.keys(raw).length !== 2 ||
+    !Array.isArray(raw.tools) ||
+    raw.tools.length > 100
+  )
     throw Error("CUSTOM_MCP_SCHEMA_INVALID");
-  const tools = (raw.tools as unknown[]).map((entry) => {
-    const item = record(entry);
-    if (Object.keys(item).length !== 3 || typeof item.name !== "string" ||
-        !namePattern.test(item.name) || typeof item.descriptor_sha256 !== "string" ||
-        !shaPattern.test(item.descriptor_sha256))
-      throw Error("CUSTOM_MCP_SCHEMA_INVALID");
-    const schema = record(item.input_schema);
-    if (schema.type !== "object") throw Error("CUSTOM_MCP_SCHEMA_INVALID");
-    return { name:item.name, input_schema:JSON.parse(boundedJson(schema)) as Record<string,unknown>,
-      descriptor_sha256:item.descriptor_sha256 };
-  }).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
-  if(new Set(tools.map((tool)=>tool.name)).size!==tools.length)
+  const tools = (raw.tools as unknown[])
+    .map((entry) => {
+      const item = record(entry);
+      if (
+        Object.keys(item).length !== 3 ||
+        typeof item.name !== "string" ||
+        !namePattern.test(item.name) ||
+        typeof item.descriptor_sha256 !== "string" ||
+        !shaPattern.test(item.descriptor_sha256)
+      )
+        throw Error("CUSTOM_MCP_SCHEMA_INVALID");
+      const schema = record(item.input_schema);
+      if (schema.type !== "object") throw Error("CUSTOM_MCP_SCHEMA_INVALID");
+      return {
+        name: item.name,
+        input_schema: JSON.parse(boundedJson(schema)) as Record<string, unknown>,
+        descriptor_sha256: item.descriptor_sha256
+      };
+    })
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  if (new Set(tools.map((tool) => tool.name)).size !== tools.length)
     throw Error("CUSTOM_MCP_SCHEMA_INVALID");
-  const result={version:1 as const,tools};
+  const result = { version: 1 as const, tools };
   boundedJson(result);
   return result;
 }
@@ -65,17 +82,20 @@ export function validateBoundMcpCatalog(value: unknown): BoundMcpCatalog {
  * The complete descriptor is fingerprinted; only input schema is retained for
  * owner review. Hash equality detects observable changes, not remote behavior. */
 export function bindMcpToolList(value: unknown, bearer?: string): BoundMcpCatalog {
-  const raw=record(value);
+  const raw = record(value);
   if (raw.nextCursor !== undefined || !Array.isArray(raw.tools) || raw.tools.length > 100)
     throw Error("CUSTOM_MCP_SCHEMA_INVALID");
-  const text=boundedJson(raw);
-  if(bearer && text.includes(bearer)) throw Error("CUSTOM_MCP_SCHEMA_INVALID");
+  const text = boundedJson(raw);
+  if (bearer && text.includes(bearer)) throw Error("CUSTOM_MCP_SCHEMA_INVALID");
   return validateBoundMcpCatalog({
-    version:1,
-    tools:(raw.tools as unknown[]).map((entry)=>{
-      const tool=record(entry);
-      return {name:tool.name,input_schema:tool.inputSchema,
-        descriptor_sha256:createHash("sha256").update(boundedJson(tool)).digest("hex")};
+    version: 1,
+    tools: (raw.tools as unknown[]).map((entry) => {
+      const tool = record(entry);
+      return {
+        name: tool.name,
+        input_schema: tool.inputSchema,
+        descriptor_sha256: createHash("sha256").update(boundedJson(tool)).digest("hex")
+      };
     })
   });
 }
