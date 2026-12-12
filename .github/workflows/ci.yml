@@ -139,6 +139,42 @@ jobs:
           path: apps/web/test-results/
           retention-days: 7
 
+  studio-image-fixture:
+    name: Studio image HTTP recovery (synthetic)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+
+      # The API fixture intercepts the image provider using generated PNG bytes
+      # and a fake credential. Never supply real provider credentials here.
+      - name: Recover one admitted image across lost response and reload
+        env:
+          KOSMORA_STUDIO_HTTP_IMAGE_FIXTURE: "1"
+          KOSMORA_E2E_PRODUCTION: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
+          TURBO_TELEMETRY_DISABLED: "1"
+        run: |
+          pnpm --filter @cosmora/web exec playwright test e2e/image-editing.spec.ts --grep 'real HTTP job' --workers=1 --retries=0 --reporter=list
+
   code-sandbox:
     name: Code sandbox isolation
     runs-on: ubuntu-latest

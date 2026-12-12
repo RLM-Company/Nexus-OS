@@ -23,7 +23,15 @@ test("resolved Compose isolates volumes, networks, mock runtime and all credenti
     (x) => (x.services.api.ports = [{ target: 3100, published: "3100" }]),
     (x) => (x.volumes.staging_data.name = "production"),
     (x) => (x.networks.offline.internal = false),
-    (x) => (x.services.api.environment.RUNTIME_EMERGENCY_STOP = "false")
+    (x) => (x.services.api.environment.RUNTIME_EMERGENCY_STOP = "false"),
+    (x) => (x.services.api.entrypoint = ["sh", "-c", "exit 0"]),
+    (x) => (x.services.api.cap_add = ["SYS_ADMIN"]),
+    (x) => (x.services.web.security_opt = ["seccomp:unconfined"]),
+    (x) => (x.services.web.healthcheck.test = ["CMD", "true"]),
+    (x) => (x.networks.offline.driver = "host"),
+    (x) => (x.volumes.staging_data.driver = "other"),
+    (x) => (x.services.api.networks.offline = { aliases: ["other"] }),
+    (x) => (x.services.api.volumes[0].volume = { subpath: "other" })
   ]) {
     const changed = structuredClone(config);
     modify(changed);
