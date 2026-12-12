@@ -29,7 +29,12 @@ export class CustomConnectorBuilder {
     }
   }
 
-  async generate(scope: DocumentSourceScope, input: ConnectorBuilderInput, consent: boolean, outer: AbortSignal) {
+  async generate(
+    scope: DocumentSourceScope,
+    input: ConnectorBuilderInput,
+    consent: boolean,
+    outer: AbortSignal
+  ) {
     if (consent !== true || !this.available(scope)) throw Error("CUSTOM_BUILDER_DENIED");
     if (this.active.has(scope.owner_id) || this.active.size >= 4)
       throw Error("CUSTOM_BUILDER_BUSY");
