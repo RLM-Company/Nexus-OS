@@ -46,9 +46,9 @@ export function graphModelEconomics(sqlite: DatabaseSync, owner: string, graphId
             AND json_extract(w.state_json,'$.dag_binding.bound')=1
             AND json_extract(c.state_json,'$.inflight_run_id') IS NOT NULL
         )
-        SELECT l.run_id,u.usage_id,u.status,u.actual_input_tokens,u.actual_output_tokens,
-          u.calculated_cost_amount,u.currency
-        FROM linked l JOIN runs r ON r.id=l.run_id AND r.project_id=?
+        SELECT l.run_id,r.id AS verified_run_id,u.usage_id,u.status,
+          u.actual_input_tokens,u.actual_output_tokens,u.calculated_cost_amount,u.currency
+        FROM linked l LEFT JOIN runs r ON r.id=l.run_id AND r.project_id=?
         LEFT JOIN model_usage_ledger u ON u.run_id=r.id AND u.project_id=r.project_id`
       )
       .iterate(graph.project_id, owner, graphId, graph.project_id);
@@ -61,9 +61,11 @@ export function graphModelEconomics(sqlite: DatabaseSync, owner: string, graphId
     let unknownUsage = 0;
     let unknownCost = 0;
     let runsWithoutLedger = 0;
+    let unresolvedRunReferences = 0;
     for (const raw of rows) {
       const row = raw as {
         run_id: string;
+        verified_run_id: string | null;
         usage_id: string | null;
         status: string | null;
         actual_input_tokens: number | null;
@@ -71,6 +73,12 @@ export function graphModelEconomics(sqlite: DatabaseSync, owner: string, graphId
         calculated_cost_amount: number | null;
         currency: string | null;
       };
+      // Missing runs and cross-project references are evidence gaps, not
+      // zero-cost runs. Do not read or attribute another project's ledger.
+      if (row.verified_run_id === null) {
+        unresolvedRunReferences++;
+        continue;
+      }
       runs.add(row.run_id);
       if (row.usage_id === null) {
         runsWithoutLedger++;
@@ -98,6 +106,7 @@ export function graphModelEconomics(sqlite: DatabaseSync, owner: string, graphId
       complete_mission_coverage: false as const,
       provider_invoice_reconciled: false as const,
       linked_runs: runs.size,
+      unresolved_run_references: unresolvedRunReferences,
       linked_runs_without_ledger: runsWithoutLedger,
       attempts,
       committed_attempts: committed,

@@ -68,6 +68,33 @@ it("attributes each retained graph run once and excludes project chat and other 
       known_calculated_costs: [{ currency: "USD", amount: 1 }],
       complete_mission_coverage: false
     });
+    // Historical or corrupt checkpoint references must not disappear as
+    // apparently free work, and must never pull in another project's costs.
+    const foreign = projects.createProject("Other", "foreign", "b");
+    projects.reserveModelUsage(foreign.run.id, route, "b");
+    projects.completeRun(
+      foreign.run.id,
+      "provider",
+      "model",
+      { inputTokens: 9, outputTokens: 10 },
+      { attempt: 0, calculatedCost: { amount: 99, currency: "USD" } }
+    );
+    const insert = db.sqlite.prepare(
+      "INSERT INTO work_checkpoints(work_id,version,state_json) VALUES(?,?,?)"
+    );
+    for (const [version, reference] of [
+      [9001, "missing-run"],
+      [9002, foreign.run.id],
+      [9003, foreign.run.id]
+    ] as const)
+      insert.run(child.id, version, JSON.stringify({ ...checkpoint, inflight_run_id: reference }));
+    expect(graphModelEconomics(db.sqlite, "a", graph.id)).toMatchObject({
+      linked_runs: 1,
+      unresolved_run_references: 2,
+      linked_runs_without_ledger: 0,
+      attempts: 1,
+      known_calculated_costs: [{ currency: "USD", amount: 1 }]
+    });
     expect(graphModelEconomics(db.sqlite, "b", graph.id)).toBeNull();
     expect(graphModelEconomics(db.sqlite, "a", "missing")).toBeNull();
   } finally {

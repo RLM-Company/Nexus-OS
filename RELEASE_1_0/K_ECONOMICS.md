@@ -42,3 +42,9 @@ K04 quota reporting and safe policy changes; K05 route-aware cost visibility; K0
 - K11: currency mismatch now reports zero remaining monetary allowance, consistent with the existing atomic rejection. Finance review ignores fenced approvers and rejects approval when either configured owner is fenced; existing MFA/origin/consent and manual-only execution rules retained. Refund-review lookup explicitly checks RUB.
 - K12: optional explicit per-user service-cost stress in the existing monthly simulator, integer upward rounding and comparison with unchanged base scenario. Synthetic arithmetic, not commercial pricing or a forecast.
 - Targeted regressions, Web typecheck and formatting diagnostics required. No real rates, provider invoice reconciliation, cash movement, subscription activation or cloud execution. Full integration CI and independent review remain open; K07/K08 attribution remains partial and K09 is scenario-only.
+
+## Consolidation review — 2026-12-12
+
+- K10–K12 targeted run 48972075535 and full CI run 48972201481 passed on `c0e3444075c2e293ac35ad9e8c7b34f85663b6b1`; API identity boundary run 48972201469 also passed. Draft PR #1030 remains unmerged against the pinned Block I SHA. These are historical receipts, not proof for subsequent changes.
+- Follow-up graph attribution review: retained checkpoint references with no matching same-project run were silently dropped by an inner join. Count distinct unresolved references separately, without reading any foreign ledger or treating missing cost as zero. Added regression coverage for repeated missing/foreign references and an unrelated paid run. No new public API or monetary action.
+- Release gate remains closed: actual invoices/rates, unmetered external services, cloud runtime, commercial catalog, real two-owner access and merchant acceptance are unavailable. Do not promote until review, exact candidate CI, and Block I coordination are complete.
