@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { simulateEconomics, type EconomicsInput } from "./economics-model";
+import { simulateEconomics, simulateServiceCostStress, type EconomicsInput } from "./economics-model";
 
 const fields = [
   ["paid_users", "Платные пользователи", 1_000_000],
@@ -20,6 +20,10 @@ export function EconomicsSimulator() {
   const [values, setValues] = useState<Partial<Record<keyof EconomicsInput, string>>>({});
   const [result, setResult] = useState<ReturnType<typeof simulateEconomics> | null>(null);
   const [error, setError] = useState(false);
+  const [stress, setStress] = useState("");
+  const [stressResult, setStressResult] = useState<ReturnType<
+    typeof simulateServiceCostStress
+  > | null>(null);
   return (
     <section aria-label="Сценарный расчёт">
       <h2>Симулятор экономики</h2>
@@ -39,10 +43,16 @@ export function EconomicsSimulator() {
                 return [key, Number(value)];
               })
             ) as EconomicsInput;
-            setResult(simulateEconomics(input));
+            const baseline = simulateEconomics(input);
+            if (stress !== "" && !/^\d+$/u.test(stress)) throw Error("INVALID_STRESS");
+            const comparison =
+              stress === "" ? null : simulateServiceCostStress(input, Number(stress));
+            setResult(baseline);
+            setStressResult(comparison);
             setError(false);
           } catch {
             setResult(null);
+            setStressResult(null);
             setError(true);
           }
         }}
@@ -61,11 +71,28 @@ export function EconomicsSimulator() {
                 const value = event.currentTarget.value;
                 setValues((previous) => ({ ...previous, [key]: value }));
                 setResult(null);
+                setStressResult(null);
                 setError(false);
               }}
             />
           </label>
         ))}
+        <label>
+          Дополнительный стресс расходов на пользователя (100 = 1%, необязательно)
+          <input
+            type="number"
+            min={0}
+            max={100000}
+            step={1}
+            value={stress}
+            onChange={(event) => {
+              setStress(event.currentTarget.value);
+              setResult(null);
+              setStressResult(null);
+              setError(false);
+            }}
+          />
+        </label>
         <button type="submit">Рассчитать сценарий</button>
       </form>
       {error && <p role="alert">Проверьте все исходные данные.</p>}
@@ -78,6 +105,13 @@ export function EconomicsSimulator() {
           <p>Обслуживание пользователей: {money(result.service_cost_minor)}</p>
           <p>Совокупные расходы без возвратов: {money(result.total_cost_minor)}</p>
           <p>Расчётный результат: {money(result.modeled_result_minor)}</p>
+          {stressResult && (
+            <p>
+              Результат при росте расходов на {stressResult.increase_bps / 100}%:{" "}
+              {money(stressResult.stressed.modeled_result_minor)}. Изменение:{" "}
+              {money(stressResult.result_delta_minor)}.
+            </p>
+          )}
           <p>
             Рентабельность по чистым поступлениям:{" "}
             {result.result_margin_bps === null

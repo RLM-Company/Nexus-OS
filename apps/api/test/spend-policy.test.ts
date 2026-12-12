@@ -111,3 +111,17 @@ it("previews exact route costs without reserving or weakening atomic admission",
   );
   expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_spend_admissions").get()?.n).toBe(1);
 });
+
+it("reports no available monetary allowance after a currency change", async () => {
+  const { db, policy, account } = await fixture();
+  account.reserve("a", "usd-run", 0, 10, "main", "p", "fixture", "model");
+  const changed = new AccountStore(db.sqlite, null, { ...policy!, currency: "RUB" });
+  expect(changed.quotaStatus("a").monetary_admission).toMatchObject({
+    currency: "RUB",
+    currency_conflict: true,
+    owner_remaining_micros: 0
+  });
+  expect(() => changed.reserve("a", "rub-run", 0, 1, "main", "p", "fixture", "model")).toThrow(
+    QuotaExceededError
+  );
+});

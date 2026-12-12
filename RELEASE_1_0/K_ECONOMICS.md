@@ -34,3 +34,11 @@ K04 quota reporting and safe policy changes; K05 route-aware cost visibility; K0
 - K08: owner-scoped media operation status counts and prospective quotes by kind, joined by exact admission identity. Actual price remains unknown; cancelled operations retain historical quotes. Text-based Studio calls and orphaned admissions are outside this view.
 - K09: pure hypothetical vCPU/memory/storage resource calculator; explicit units/rates, no currency conversion and no unknown-rate zero substitution. Remote STARS runner currently reports REMOTE_NODE_NOT_CONFIGURED; live cloud metering, provider integration and enforcement remain blocked. No cloud provisioning or payment.
 - These are internal functions for future owner/admin presentation (K10), not public finance endpoints. No new migration, no live request, no change to admission limits. Regression and type checks required.
+
+## K10–K12 increment
+
+- K07–K09 targeted workflow 48970580876 passed at `a81c7f5049cf32283bce0e1b537b463836843cdb`.
+- K10: existing two-owner read-only finance summary and page now show aggregate receipt counts, inconsistent matched receipts and media operations without an exact prospective quote. No customer identifiers, no new financial write endpoint, no invoice or profit claim.
+- K11: currency mismatch now reports zero remaining monetary allowance, consistent with the existing atomic rejection. Finance review ignores fenced approvers and rejects approval when either configured owner is fenced; existing MFA/origin/consent and manual-only execution rules retained. Refund-review lookup explicitly checks RUB.
+- K12: optional explicit per-user service-cost stress in the existing monthly simulator, integer upward rounding and comparison with unchanged base scenario. Synthetic arithmetic, not commercial pricing or a forecast.
+- Targeted regressions, Web typecheck and formatting diagnostics required. No real rates, provider invoice reconciliation, cash movement, subscription activation or cloud execution. Full integration CI and independent review remain open; K07/K08 attribution remains partial and K09 is scenario-only.

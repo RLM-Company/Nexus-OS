@@ -254,6 +254,13 @@ export function admitSpend(sqlite: DatabaseSync, policy: SpendPolicy, input: Adm
 
 export function spendStatus(sqlite: DatabaseSync, owner: string, policy: SpendPolicy | null) {
   if (!policy) return { enabled: false, actual_invoice_reconciled: false };
+  // A currency change is already denied by admission. Do not report a
+  // misleading fresh allowance when historical receipts use another currency.
+  const currencyConflict = Boolean(
+    sqlite
+      .prepare("SELECT 1 FROM kosmora_spend_admissions WHERE currency<>? LIMIT 1")
+      .get(policy.currency)
+  );
   const counted = sum(
     sqlite
       .prepare(
@@ -267,7 +274,8 @@ export function spendStatus(sqlite: DatabaseSync, owner: string, policy: SpendPo
     owner_limit_micros: policy.owner_limit_micros,
     run_limit_micros: policy.run_limit_micros,
     owner_admitted_micros: counted,
-    owner_remaining_micros: Math.max(0, policy.owner_limit_micros - counted),
+    currency_conflict: currencyConflict,
+    owner_remaining_micros: currencyConflict ? 0 : Math.max(0, policy.owner_limit_micros - counted),
     configured_rates: policy.rates.length,
     current_rates: policy.rates.filter((rate) => activeRate(rate, Date.now())).length,
     basis: "prospective_admission_only",
