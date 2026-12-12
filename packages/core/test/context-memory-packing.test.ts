@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ContextMemoryBundle, ContextMemoryEvidence } from "@cosmora/contracts";
 import {
   fitContextMemory,
+  fitContextMemoryForBudgets,
   mergeContextMemory,
   MemoryContextIncompleteError
 } from "../src/context-memory.js";
@@ -206,5 +207,25 @@ describe("production memory packing", () => {
     expect(() => fitContextMemory(bundle([item("x")], Number.MAX_SAFE_INTEGER), 1000000)).toThrow(
       RangeError
     );
+  });
+});
+
+describe("request-local memory allocation reuse", () => {
+  it("preserves fallback results and avoids repeating required evidence serialization", () => {
+    const input = bundle([item("required ".repeat(200), true), item("optional")]);
+    const budgets = [0, 100, 10000];
+    const expected = fitContextMemory(input, 10000, "required");
+    const encode = vi.spyOn(TextEncoder.prototype, "encode");
+    try {
+      expect(fitContextMemoryForBudgets(input, budgets, "required")).toEqual(expected);
+      const serialized = encode.mock.calls.filter(
+        ([value]) => value === JSON.stringify(input.items[0])
+      );
+      expect(serialized).toHaveLength(1);
+    } finally {
+      encode.mockRestore();
+    }
+    expect(fitContextMemoryForBudgets(bundle([item("optional")]), [0, 10000])).toBeUndefined();
+    expect(() => fitContextMemoryForBudgets(input, [0, 100])).toThrow(MemoryContextIncompleteError);
   });
 });

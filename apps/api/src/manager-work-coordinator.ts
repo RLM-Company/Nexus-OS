@@ -190,6 +190,9 @@ export class ManagerWorkCoordinator {
       if (this.stopping) return;
       this.dag.reconcileAll();
       this.dag.advance();
+      // Reconcile and advance even when saturated, but skip a read-only queue
+      // scan when no worker can be admitted. claim() retains the durable CAS.
+      if (this.active.size >= this.maxConcurrentWork) return;
       for (const work of this.dependencies.store.pending()) {
         if (this.isOwnerFenced(work.owner_id)) continue;
         if (this.active.size >= this.maxConcurrentWork) break;
