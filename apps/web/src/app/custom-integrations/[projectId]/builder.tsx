@@ -99,6 +99,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
     if (!items) return;
     setPreview(null);
     setReviewed(false);
+    if (mode === "ai") setConsent(false);
     const expectedRevision = items.find((item) => item.connector_id === id)?.revision ?? 0;
     void run(async (signal) => {
       let result: Preview;
@@ -165,6 +166,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
               const file = event.target.files?.[0];
               if (!file) return;
               invalidate();
+              setSource("");
               if (file.size > 256000) { setMessage("Файл должен быть не больше 256 КБ."); return; }
               void run(async (signal) => {
                 const value = await file.text();
