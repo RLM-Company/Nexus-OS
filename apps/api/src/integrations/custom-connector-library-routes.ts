@@ -11,10 +11,16 @@ const sendError = (reply: FastifyReply, error: unknown) => {
   const code = error instanceof Error ? error.message : "";
   const safe = /^CUSTOM_[A-Z0-9_]+$/u.test(code) ? code : "CUSTOM_REQUEST_FAILED";
   const status =
-    safe === "CUSTOM_CONNECTOR_NOT_FOUND" || safe === "CUSTOM_PROJECT_NOT_FOUND" ? 404 :
-    safe === "CUSTOM_REVISION_CONFLICT" || safe === "CUSTOM_DRAFT_CHANGED" ||
-    safe === "CUSTOM_OWNER_FENCED" || safe === "CUSTOM_LIBRARY_LIMIT" ? 409 :
-    safe === "CUSTOM_REVISION_INTEGRITY_FAILED" || safe === "CUSTOM_REQUEST_FAILED" ? 503 : 400;
+    safe === "CUSTOM_CONNECTOR_NOT_FOUND" || safe === "CUSTOM_PROJECT_NOT_FOUND"
+      ? 404
+      : safe === "CUSTOM_REVISION_CONFLICT" ||
+          safe === "CUSTOM_DRAFT_CHANGED" ||
+          safe === "CUSTOM_OWNER_FENCED" ||
+          safe === "CUSTOM_LIBRARY_LIMIT"
+        ? 409
+        : safe === "CUSTOM_REVISION_INTEGRITY_FAILED" || safe === "CUSTOM_REQUEST_FAILED"
+          ? 503
+          : 400;
   return reply.code(status).send({ error: { code: safe } });
 };
 
@@ -24,7 +30,12 @@ export function registerCustomConnectorLibraryRoutes(
   store: CustomConnectorStore
 ) {
   const origin = new URL(dependencies.origin).origin;
-  const scope = (request: FastifyRequest, reply: FastifyReply, projectId: string, mutate: boolean) => {
+  const scope = (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    projectId: string,
+    mutate: boolean
+  ) => {
     reply.header("Cache-Control", "private, no-store");
     if (mutate && request.headers.origin !== origin) {
       reply.code(403).send({ error: { code: "CUSTOM_ORIGIN_DENIED" } });
@@ -52,19 +63,33 @@ export function registerCustomConnectorLibraryRoutes(
     (request, reply) => {
       const owned = scope(request, reply, request.params.projectId, false);
       if (!owned) return;
-      try { return { items: store.list(owned) }; }
-      catch (error) { return sendError(reply, error); }
+      try {
+        return { items: store.list(owned) };
+      } catch (error) {
+        return sendError(reply, error);
+      }
     }
   );
 
   app.get<{ Params: ConnectorParams; Querystring: { revision?: number } }>(
     base + "/:connectorId",
-    { schema: { params, querystring: Type.Object({ revision: Type.Optional(revision) }, { additionalProperties: false }) } },
+    {
+      schema: {
+        params,
+        querystring: Type.Object(
+          { revision: Type.Optional(revision) },
+          { additionalProperties: false }
+        )
+      }
+    },
     (request, reply) => {
       const owned = scope(request, reply, request.params.projectId, false);
       if (!owned) return;
-      try { return store.read(owned, request.params.connectorId, request.query.revision); }
-      catch (error) { return sendError(reply, error); }
+      try {
+        return store.read(owned, request.params.connectorId, request.query.revision);
+      } catch (error) {
+        return sendError(reply, error);
+      }
     }
   );
 
@@ -74,49 +99,76 @@ export function registerCustomConnectorLibraryRoutes(
     (request, reply) => {
       const owned = scope(request, reply, request.params.projectId, false);
       if (!owned) return;
-      try { return { items: store.history(owned, request.params.connectorId) }; }
-      catch (error) { return sendError(reply, error); }
+      try {
+        return { items: store.history(owned, request.params.connectorId) };
+      } catch (error) {
+        return sendError(reply, error);
+      }
     }
   );
 
   app.put<{
     Params: ConnectorParams;
-    Body: { expected_revision: number; reviewed_draft_sha256: string; base_url: string; document: string };
+    Body: {
+      expected_revision: number;
+      reviewed_draft_sha256: string;
+      base_url: string;
+      document: string;
+    };
   }>(
     base + "/:connectorId",
     {
       bodyLimit: 1_600_000,
       schema: {
         params,
-        body: Type.Object({
-          expected_revision: Type.Integer({ minimum: 0, maximum: 16 }),
-          reviewed_draft_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
-          base_url: Type.String({ minLength: 1, maxLength: 512 }),
-          document: Type.String({ minLength: 1, maxLength: 256_000 })
-        }, { additionalProperties: false })
+        body: Type.Object(
+          {
+            expected_revision: Type.Integer({ minimum: 0, maximum: 16 }),
+            reviewed_draft_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+            base_url: Type.String({ minLength: 1, maxLength: 512 }),
+            document: Type.String({ minLength: 1, maxLength: 256_000 })
+          },
+          { additionalProperties: false }
+        )
       }
     },
     (request, reply) => {
       const owned = scope(request, reply, request.params.projectId, true);
       if (!owned) return;
       try {
-        return store.save(owned, {
-          connectorId: request.params.connectorId,
-          baseUrl: request.body.base_url,
-          document: request.body.document
-        }, request.body.expected_revision, request.body.reviewed_draft_sha256);
-      } catch (error) { return sendError(reply, error); }
+        return store.save(
+          owned,
+          {
+            connectorId: request.params.connectorId,
+            baseUrl: request.body.base_url,
+            document: request.body.document
+          },
+          request.body.expected_revision,
+          request.body.reviewed_draft_sha256
+        );
+      } catch (error) {
+        return sendError(reply, error);
+      }
     }
   );
 
   app.post<{ Params: ConnectorParams; Body: { expected_revision: number } }>(
     base + "/:connectorId/revoke",
-    { bodyLimit: 1024, schema: { params, body: Type.Object({ expected_revision: revision }, { additionalProperties: false }) } },
+    {
+      bodyLimit: 1024,
+      schema: {
+        params,
+        body: Type.Object({ expected_revision: revision }, { additionalProperties: false })
+      }
+    },
     (request, reply) => {
       const owned = scope(request, reply, request.params.projectId, true);
       if (!owned) return;
-      try { return store.revoke(owned, request.params.connectorId, request.body.expected_revision); }
-      catch (error) { return sendError(reply, error); }
+      try {
+        return store.revoke(owned, request.params.connectorId, request.body.expected_revision);
+      } catch (error) {
+        return sendError(reply, error);
+      }
     }
   );
 }
