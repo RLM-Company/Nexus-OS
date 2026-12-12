@@ -62,9 +62,16 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
   const [mode, setMode] = useState<Mode>("chat");
   const [selected, setSelected] = useState<string[]>([]);
   const [consent, setConsent] = useState(false);
-  const [detail, setDetail] = useState<{ generation: string; proposal: {
-    proposal_id: string; connector_id: string; revision: number; operation_id: string; execution_authorized: false
-  } } | null>(null);
+  const [detail, setDetail] = useState<{
+    generation: string;
+    proposal: {
+      proposal_id: string;
+      connector_id: string;
+      revision: number;
+      operation_id: string;
+      execution_authorized: false;
+    };
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const active = useRef<AbortController | null>(null);
@@ -252,7 +259,7 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
                   signal
                 );
                 signal.throwIfAborted();
-                setDetail({generation:proposal.generation,proposal:value});
+                setDetail({ generation: proposal.generation, proposal: value });
               })
             }
           >
@@ -264,7 +271,15 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
         <>
           <p>План для ручной проверки. Внешний запрос не отправлен.</p>
           <pre>{JSON.stringify(detail.proposal, null, 2)}</pre>
-          {detail.proposal.execution_authorized === false && typeof detail.proposal.proposal_id === "string" && <ProposalHandoff key={detail.generation + ":" + detail.proposal.proposal_id} projectId={projectId} generation={detail.generation} proposal={detail.proposal} />}
+          {detail.proposal.execution_authorized === false &&
+            typeof detail.proposal.proposal_id === "string" && (
+              <ProposalHandoff
+                key={detail.generation + ":" + detail.proposal.proposal_id}
+                projectId={projectId}
+                generation={detail.generation}
+                proposal={detail.proposal}
+              />
+            )}
         </>
       )}
     </section>
