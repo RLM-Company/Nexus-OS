@@ -39,9 +39,13 @@ jobs:
           pnpm --filter @cosmora/tool-runtime exec vitest run test/http-connector.test.ts
           pnpm --filter @cosmora/api typecheck
           pnpm --filter @cosmora/api exec eslint src/integrations/custom-connector-*.ts src/connector-routes.ts test/custom-connector-*.test.ts
+      - name: Web builder typecheck and lint
+        run: |
+          pnpm --filter @cosmora/web typecheck
+          pnpm --filter @cosmora/web exec eslint src/app/custom-integrations
       - name: Formatting diagnostics
         if: always()
         run: |
-          pnpm exec prettier --write apps/api/src/integrations/custom-connector-*.ts apps/api/src/connector-routes.ts apps/api/src/app.ts apps/api/src/server.ts apps/api/src/documents-v2-generation-transport.ts apps/api/src/account-settings/privacy/integrated-adapters.ts apps/api/test/custom-connector-*.test.ts packages/db/migrations/meta/_journal.json RELEASE_1_0/INTEGRATIONS_2_0_RU.md .github/workflows/integrations-v2.yml
+          pnpm exec prettier --write apps/api/src/integrations/custom-connector-*.ts apps/api/src/connector-routes.ts apps/api/src/app.ts apps/api/src/server.ts apps/api/src/documents-v2-generation-transport.ts apps/api/src/account-settings/privacy/integrated-adapters.ts apps/api/test/custom-connector-*.test.ts packages/db/migrations/meta/_journal.json apps/web/src/app/custom-integrations apps/web/e2e/custom-connector-builder.spec.ts RELEASE_1_0/INTEGRATIONS_2_0_RU.md .github/workflows/integrations-v2.yml
           git diff
           git diff --exit-code
