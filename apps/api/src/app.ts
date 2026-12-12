@@ -28,6 +28,7 @@ import type { CustomConnectorBuilder } from "./integrations/custom-connector-bui
 import { registerCustomConnectorBuilderRoutes } from "./integrations/custom-connector-builder-routes.js";
 import type { CustomConnectorModeStore } from "./integrations/custom-connector-mode-store.js";
 import { registerCustomConnectorModeRoutes } from "./integrations/custom-connector-mode-routes.js";
+import { CustomConnectorHandoff } from "./integrations/custom-connector-handoff.js";
 import { registerCustomConnectorLibraryRoutes } from "./integrations/custom-connector-library-routes.js";
 import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
@@ -1042,7 +1043,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         origin: dependencies.config.webOrigin,
         identityFor
       },
-      dependencies.customConnectorModeStore
+      dependencies.customConnectorModeStore,
+      dependencies.customConnectorRuntime ? new CustomConnectorHandoff(dependencies.customConnectorModeStore, dependencies.customConnectorRuntime.execution) : undefined
     );
   registerCustomConnectorBuilderRoutes(
     app,
