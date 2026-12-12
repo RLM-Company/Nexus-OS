@@ -312,14 +312,22 @@ try {
       process.env.KOSMORA_CUSTOM_CONNECTOR_EGRESS_APPROVED !== "true" ||
       !customKey ||
       !/^[A-Za-z0-9_-]{43}$/u.test(customKey)
-    ) return undefined;
+    )
+      return undefined;
     const key = Buffer.from(customKey, "base64url");
     if (key.length !== 32 || key.toString("base64url") !== customKey) return undefined;
-    const store = new CustomMcpStore(database.sqlite, customConnectorStore, new CustomCredentialCipher(key));
-    const execution = new CustomMcpExecution(store, policyStore, (scope) =>
-      ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
-      !projectStore.getProject(scope.projectId, scope.ownerId) ||
-      Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId))
+    const store = new CustomMcpStore(
+      database.sqlite,
+      customConnectorStore,
+      new CustomCredentialCipher(key)
+    );
+    const execution = new CustomMcpExecution(
+      store,
+      policyStore,
+      (scope) =>
+        ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
+        !projectStore.getProject(scope.projectId, scope.ownerId) ||
+        Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId))
     );
     return { store, execution };
   })();
@@ -463,7 +471,11 @@ try {
   ownerPrivacy.register(new AgentStudioPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new PolicyProjectsPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(
-    customConnectorGrantPrivacy(database.sqlite, customConnectorRuntime?.execution, customMcpRuntime?.execution)
+    customConnectorGrantPrivacy(
+      database.sqlite,
+      customConnectorRuntime?.execution,
+      customMcpRuntime?.execution
+    )
   );
   ownerPrivacy.register(new PresentationPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new NotificationPrivacyAdapter(database.sqlite));
