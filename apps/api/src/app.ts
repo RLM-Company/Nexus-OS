@@ -304,7 +304,10 @@ import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 export interface AppDependencies {
   serviceAccounts?: ServiceAccounts;
   customConnectorStore?: CustomConnectorStore;
-  customConnectorRuntime?: { grants: CustomConnectorGrantStore; execution: CustomConnectorExecution };
+  customConnectorRuntime?: {
+    grants: CustomConnectorGrantStore;
+    execution: CustomConnectorExecution;
+  };
   serviceConnections?: readonly ServiceConnection[];
   mcpDiscovery?: McpDiscovery | undefined;
   indexedRecall?: IndexedMemoryRecall | undefined;
@@ -1011,14 +1014,19 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       dependencies.customConnectorStore
     );
   if (dependencies.customConnectorRuntime)
-    registerCustomConnectorExecutionRoutes(app, {
-      ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
-      ...(dependencies.emergencyStopStore ? { stop: dependencies.emergencyStopStore } : {}),
-      ownerActive: (ownerId) =>
-        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
-      origin: dependencies.config.webOrigin,
-      identityFor
-    }, dependencies.customConnectorRuntime.grants, dependencies.customConnectorRuntime.execution);
+    registerCustomConnectorExecutionRoutes(
+      app,
+      {
+        ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+        ...(dependencies.emergencyStopStore ? { stop: dependencies.emergencyStopStore } : {}),
+        ownerActive: (ownerId) =>
+          (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+        origin: dependencies.config.webOrigin,
+        identityFor
+      },
+      dependencies.customConnectorRuntime.grants,
+      dependencies.customConnectorRuntime.execution
+    );
   if (dependencies.projectStore) registerApexRoutes(app, dependencies.projectStore, identityFor);
   if (dependencies.payStore)
     registerPayRoutes(app, {
