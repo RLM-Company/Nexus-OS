@@ -3,6 +3,7 @@ name: Staging portable image delivery
 on:
   push:
     branches:
+      - integration/kosmora-final-offline-candidate
       - integration/kosmora-capability-readiness-review
       - integration/kosmora-complete-acceptance-review
       - integration/kosmora-product-recovery-review
@@ -176,7 +177,7 @@ jobs:
           node -e 'console.log(JSON.stringify({format:"kosmora.staging-transfer-rehearsal.v1",commit:process.env.GITHUB_SHA,image_id:process.env.KOSMORA_STAGING_IMAGE,transfer_receipt_sha256:process.env.EXPECTED_TRANSFER_SHA,image_loaded_on_separate_runner:true,api_web_proxy_verified:true,isolated_network_verified:true,restart_verified:true,synthetic_volume_marker_preserved:true,checked_usage_tables:["model_usage_ledger","general_chat_model_usage"],model_usage_rows:0,production_deployed:false,live_provider_tested:false,deployment_authorized:false},null,2))' > "$RUNNER_TEMP/transport-rehearsal.json"
       - name: Capture actual mock application state after all writers stop
         id: capture-product
-        if: github.ref_name == 'integration/kosmora-product-recovery-review' || github.ref_name == 'integration/kosmora-complete-acceptance-review' || github.ref_name == 'integration/kosmora-capability-readiness-review'
+        if: github.ref_name == 'integration/kosmora-product-recovery-review' || github.ref_name == 'integration/kosmora-complete-acceptance-review' || github.ref_name == 'integration/kosmora-capability-readiness-review' || github.ref_name == 'integration/kosmora-final-offline-candidate'
         shell: bash
         run: |
           set -euo pipefail
@@ -206,7 +207,7 @@ jobs:
           echo "manifest_sha256=$anchor" >> "$GITHUB_OUTPUT"
           echo "artifact_name=kosmora-product-recovery-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Preserve synthetic product backup on the artifact service
-        if: github.ref_name == 'integration/kosmora-product-recovery-review' || github.ref_name == 'integration/kosmora-complete-acceptance-review' || github.ref_name == 'integration/kosmora-capability-readiness-review'
+        if: github.ref_name == 'integration/kosmora-product-recovery-review' || github.ref_name == 'integration/kosmora-complete-acceptance-review' || github.ref_name == 'integration/kosmora-capability-readiness-review' || github.ref_name == 'integration/kosmora-final-offline-candidate'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.capture-product.outputs.artifact_name }}
@@ -237,7 +238,7 @@ jobs:
 
   restore-product:
     name: Restore mock application state and boot it on a third clean runner
-    if: github.ref_name == 'integration/kosmora-product-recovery-review' || github.ref_name == 'integration/kosmora-complete-acceptance-review' || github.ref_name == 'integration/kosmora-capability-readiness-review'
+    if: github.ref_name == 'integration/kosmora-product-recovery-review' || github.ref_name == 'integration/kosmora-complete-acceptance-review' || github.ref_name == 'integration/kosmora-capability-readiness-review' || github.ref_name == 'integration/kosmora-final-offline-candidate'
     needs: [build, clean-load]
     runs-on: ubuntu-latest
     timeout-minutes: 20

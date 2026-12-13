@@ -3,6 +3,7 @@ name: J performance baseline
 on:
   push:
     branches:
+      - integration/kosmora-final-offline-candidate
       - integration/kosmora-complete-acceptance-review
       - integration/kosmora-release-evidence-review
       - perf/j01-j03-20261212
