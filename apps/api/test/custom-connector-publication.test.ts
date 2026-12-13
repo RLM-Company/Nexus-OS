@@ -38,7 +38,7 @@ it("requires owner MFA and consent, then assembles an offline reviewed version w
     const draft = compileCustomConnectorDraft(source);
     drafts.save(scope, source, 0, draft.draft_sha256);
     let owner = "owner-a";
-    let identity = { ...LOCAL_DEVELOPMENT_IDENTITY, assurance: "single_factor" as const } as typeof LOCAL_DEVELOPMENT_IDENTITY;
+    let identity = LOCAL_DEVELOPMENT_IDENTITY;
     const origin = "https://kosmora.example";
     registerCustomConnectorLibraryRoutes(
       app,
