@@ -62,6 +62,42 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
 
   async quiesce(ownerId: string, epoch: number): Promise<{ drained: true; fence_epoch: number }> {
     await this.stopOwnedExecutions(ownerId, epoch);
+    // Stop unsent support deliveries. In-flight sends are fenced and drained
+    // before deletion; expired leases become uncertain and are never replayed.
+    const at = new Date().toISOString();
+    this.sqlite
+      .prepare(
+        `UPDATE kosmora_support_delivery_outbox SET state='cancelled',
+          last_error_code='OWNER_PRIVACY_FENCE',claim_token=NULL,claimed_until=NULL,
+          version=version+1,updated_at=?
+         WHERE owner_id=? AND state IN ('pending','retry')`
+      )
+      .run(at, ownerId);
+    this.sqlite
+      .prepare(
+        `UPDATE kosmora_support_delivery_outbox SET state='uncertain',
+          last_error_code='OWNER_PRIVACY_FENCE_EXPIRED',claim_token=NULL,claimed_until=NULL,
+          version=version+1,updated_at=?
+         WHERE owner_id=? AND state='sending' AND claimed_until<=?`
+      )
+      .run(at, ownerId, at);
+    this.sqlite
+      .prepare(
+        `UPDATE kosmora_support_delivery_outbox SET cancel_requested=1,
+          version=version+1,updated_at=? WHERE owner_id=? AND state='sending'`
+      )
+      .run(at, ownerId);
+    const activeSupportDeliveries = Number(
+      (
+        this.sqlite
+          .prepare(
+            "SELECT COUNT(*) AS n FROM kosmora_support_delivery_outbox WHERE owner_id=? AND state='sending'"
+          )
+          .get(ownerId) as { n: number }
+      ).n
+    );
+    if (activeSupportDeliveries)
+      throw new Error("Support deliveries require verified drain before privacy operation");
     // Durable queue is cancelled, NEVER restarted during deletion. Only owned rows.
     this.sqlite
       .prepare(

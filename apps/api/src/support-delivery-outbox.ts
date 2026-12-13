@@ -133,13 +133,15 @@ export class SupportDeliveryOutbox {
           `UPDATE kosmora_support_delivery_outbox SET state='uncertain',
             last_error_code='DELIVERY_LEASE_EXPIRED',claim_token=NULL,claimed_until=NULL,
             version=version+1,updated_at=?
-           WHERE state='sending' AND claimed_until<=?`
+           WHERE state='sending' AND claimed_until<=?
+           AND owner_id NOT IN (SELECT owner_id FROM kosmora_owner_data_lifecycle WHERE state<>'active')`
         )
         .run(at, at);
       const candidates = this.sqlite
         .prepare(
           `SELECT id FROM kosmora_support_delivery_outbox
            WHERE channel=? AND state IN ('pending','retry') AND next_attempt_at<=?
+           AND owner_id NOT IN (SELECT owner_id FROM kosmora_owner_data_lifecycle WHERE state<>'active')
            ORDER BY created_at,id LIMIT 25`
         )
         .all(channel, at) as Array<{ id: string }>;

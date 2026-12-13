@@ -115,7 +115,8 @@ export class SupportQueue {
          WHERE (?=1 OR t.owner_id=?)
          AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
            WHERE l.owner_id=t.owner_id AND l.state<>'active')
-         AND (? IS NULL OR t.id<?)
+         AND (? IS NULL OR (t.updated_at,t.id) <
+           (SELECT cursor.updated_at,cursor.id FROM kosmora_support_tickets cursor WHERE cursor.id=?))
          AND (? IS NULL OR t.status=?)
          AND (? IS NULL OR t.priority=?)
          AND (? IS NULL OR t.assigned_to=?)
