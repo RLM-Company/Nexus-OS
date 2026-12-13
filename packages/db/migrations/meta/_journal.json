@@ -883,6 +883,13 @@
       "when": 1796649600039,
       "tag": "0129_stars_team_canvas",
       "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "6",
+      "when": 1796649600040,
+      "tag": "0130_entitlement_rolling_index",
+      "breakpoints": true
     }
   ]
 }
