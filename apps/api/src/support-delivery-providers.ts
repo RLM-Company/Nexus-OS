@@ -102,3 +102,23 @@ export function createTelegramSupportAdapter(token: string, fetcher: Fetcher = f
       } catch {
         return { status: "uncertain", code: "TELEGRAM_RESPONSE_UNREADABLE" };
       }
+      if (
+        payload &&
+        typeof payload === "object" &&
+        "ok" in payload &&
+        payload.ok === true &&
+        "result" in payload &&
+        payload.result &&
+        typeof payload.result === "object" &&
+        "message_id" in payload.result &&
+        (typeof payload.result.message_id === "number" ||
+          typeof payload.result.message_id === "string")
+      )
+        return {
+          status: "sent",
+          provider_message_id: "telegram:" + String(payload.result.message_id)
+        };
+      return { status: "uncertain", code: "TELEGRAM_RESPONSE_UNCONFIRMED" };
+    }
+  };
+}
