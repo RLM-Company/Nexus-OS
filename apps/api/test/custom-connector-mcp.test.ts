@@ -164,6 +164,12 @@ it("owner creates a connection, confirms discovery, approves observed tools, con
     };
     expect((await execution.invoke(scope, "crm", request)).status).toBe("WAITING_CONFIRMATION");
     approvePending();
+    await expect(
+      execution.invoke(scope, "crm", request, () => {
+        throw Error("CUSTOM_SESSION_CHANGED");
+      })
+    ).rejects.toThrow("CUSTOM_SESSION_CHANGED");
+    expect(callTool).not.toHaveBeenCalled();
     expect(await execution.invoke(scope, "crm", request)).toMatchObject({
       status: "EXECUTED",
       response_available: true

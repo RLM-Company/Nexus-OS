@@ -237,6 +237,22 @@ it("binds state to the owner, session and profile, consumes it once and fences l
     release!();
     await rejected;
     expect(grants.status(scope, "crm").grant?.generation).toBe(grant.generation);
+
+    const revokedSession = begin();
+    let sessionCurrent = true;
+    const context = () => {
+      if (!sessionCurrent) throw Error("CUSTOM_SESSION_CHANGED");
+    };
+    const delayed = oauth.finish("owner-a", "session-a", "fixture", revokedSession, context);
+    const denied = expect(delayed).rejects.toThrow("CUSTOM_SESSION_CHANGED");
+    await Promise.resolve();
+    sessionCurrent = false;
+    release!();
+    await denied;
+    expect(grants.status(scope, "crm").grant?.generation).toBe(grant.generation);
+    await expect(
+      oauth.finish("owner-a", "session-a", "fixture", revokedSession, context)
+    ).rejects.toThrow("CUSTOM_SESSION_CHANGED");
     const third = begin();
     epoch++;
     await expect(oauth.finish("owner-a", "session-a", "fixture", third)).rejects.toThrow(

@@ -111,6 +111,13 @@ it("manual custom HTTP calls require exact approval, consume one bounded admissi
     await expect(
       execution.invoke(scope, "crm", { ...call, arguments: { query: { query: "different" } } })
     ).rejects.toThrow("CUSTOM_PLAN_CHANGED");
+    await expect(
+      execution.invoke(scope, "crm", call, () => {
+        throw Error("CUSTOM_SESSION_CHANGED");
+      })
+    ).rejects.toThrow("CUSTOM_SESSION_CHANGED");
+    expect(effect).not.toHaveBeenCalled();
+    expect(grants.status(scope, "crm").grant?.calls_admitted).toBe(0);
     const executed = await execution.invoke(scope, "crm", call);
     expect(executed).toMatchObject({
       status: "EXECUTED",

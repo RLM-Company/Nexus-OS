@@ -451,8 +451,10 @@ export class CustomConnectorOAuth {
     owner: string,
     session: string,
     provider: string,
-    query: { state?: string; code?: string; error?: string }
+    query: { state?: string; code?: string; error?: string },
+    assertContext: () => void = () => {}
   ) {
+    assertContext();
     const key = query.state && /^[A-Za-z0-9_-]{43}$/u.test(query.state) ? hash(query.state) : "";
     const item = this.pending.get(key);
     if (
@@ -475,6 +477,7 @@ export class CustomConnectorOAuth {
     const entry = { item, cancelled: false, done: Promise.resolve() as Promise<unknown> };
     const guard = () => {
       if (entry.cancelled) throw Error("CUSTOM_OAUTH_CHANGED");
+      assertContext();
       this.assert(item);
     };
     const code = query.code;

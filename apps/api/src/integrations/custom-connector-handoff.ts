@@ -37,13 +37,16 @@ export class CustomConnectorHandoff {
     generation: string,
     proposalId: string,
     grantGeneration: string,
-    reviewedDigest: string
+    reviewedDigest: string,
+    assertContext: () => void = () => {}
   ) {
+    assertContext();
     const preview = this.preview(scope, generation, proposalId, grantGeneration);
     if (preview.reviewed_plan_sha256 !== reviewedDigest) throw Error("CUSTOM_PLAN_CHANGED");
     const proposal = this.proposals.review(scope, generation, proposalId);
     const snapshot = integrationArgumentHash(proposal);
     const guard = () => {
+      assertContext();
       if (
         integrationArgumentHash(this.proposals.review(scope, generation, proposalId)) !== snapshot
       )
