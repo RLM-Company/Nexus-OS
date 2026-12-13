@@ -114,3 +114,38 @@ it("never retries ambiguous delivery automatically and requires explicit reconci
     db.close();
   }
 });
+
+it("never delivers an old ticket to a newly linked recipient or revived consent", async () => {
+  const { db, queue, intake } = await fixture();
+  try {
+    const old = createExternalTicket(queue, "external-ticket-old");
+    queue.respond("tech", old.id, 1, "Private old reply", true);
+    intake.consent("alice", "email", false);
+    intake.consent("alice", "email", true);
+    const rebound = createExternalTicket(queue, "external-ticket-rebound");
+    queue.respond("tech", rebound.id, 1, "Private previous address", true);
+    db.sqlite
+      .prepare("UPDATE auth_accounts SET email=? WHERE owner_id=?")
+      .run("new@example.test", "alice");
+    intake.consent("alice", "email", true);
+    const fresh = createExternalTicket(queue, "external-ticket-fresh");
+    queue.respond("tech", fresh.id, 1, "New reply", true);
+    const send = vi.fn((request: SupportDeliveryRequest) =>
+      Promise.resolve({
+        status: "sent" as const,
+        provider_message_id: request.idempotency_key
+      })
+    );
+    const outbox = new SupportDeliveryOutbox(db.sqlite, { email: { send } });
+    expect(await outbox.dispatchOne("email")).toBe("sent");
+    expect(await outbox.dispatchOne("email")).toBe("idle");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({
+      recipient: "new@example.test",
+      message: "New reply"
+    });
+    expect(outbox.summary()).toEqual({ cancelled: 2, sent: 1 });
+  } finally {
+    db.close();
+  }
+});

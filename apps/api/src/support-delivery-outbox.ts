@@ -50,6 +50,8 @@ type StoredRow = {
   telegram_id: string | null;
   verified_at: string | null;
   principal_sha256: string | null;
+  consent_generation: string | null;
+  ticket_generation: string | null;
   lifecycle_state: string | null;
 };
 const digest = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
@@ -92,6 +94,7 @@ export class SupportDeliveryOutbox {
       .prepare(
         `SELECT o.id,o.ticket_id,o.owner_id,o.channel,o.attempts,o.version,o.cancel_requested,
           t.subject,m.message,a.email,a.telegram_id,a.verified_at,c.principal_sha256,
+          c.generation AS consent_generation,t.channel_consent_generation AS ticket_generation,
           l.state AS lifecycle_state
          FROM kosmora_support_delivery_outbox o
          JOIN kosmora_support_tickets t ON t.id=o.ticket_id
@@ -107,6 +110,7 @@ export class SupportDeliveryOutbox {
 
   private recipient(row: StoredRow): string | null {
     if (row.lifecycle_state && row.lifecycle_state !== "active") return null;
+    if (!row.ticket_generation || row.ticket_generation !== row.consent_generation) return null;
     const value = principal(row);
     return value && row.principal_sha256 === digest(value) ? value : null;
   }

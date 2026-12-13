@@ -366,10 +366,11 @@ export class SupportQueue {
       this.sqlite
         .prepare(
           `INSERT INTO kosmora_support_tickets
-           (id,owner_id,channel,client_request_id,subject,category,status,version,created_at,updated_at)
-           VALUES(?,?,?,?,?,?,'open',1,?,?)`
+           (id,owner_id,channel,client_request_id,subject,category,status,version,created_at,updated_at,channel_consent_generation)
+           VALUES(?,?,?,?,?,?,'open',1,?,?,
+             (SELECT generation FROM kosmora_support_channel_consent WHERE owner_id=? AND channel=?))`
         )
-        .run(id, owner, channel, input.client_request_id, input.subject, input.category, at, at);
+        .run(id, owner, channel, input.client_request_id, input.subject, input.category, at, at, owner, channel);
       const messageId = randomUUID();
       this.sqlite
         .prepare(
