@@ -862,6 +862,13 @@
       "when": 1796649600036,
       "tag": "0126_custom_connector_mode_proposals",
       "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "6",
+      "when": 1796649600037,
+      "tag": "0127_custom_connector_scoped_modes",
+      "breakpoints": true
     }
   ]
 }
