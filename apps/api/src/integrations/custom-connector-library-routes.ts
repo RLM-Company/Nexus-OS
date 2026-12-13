@@ -65,20 +65,32 @@ export function registerCustomConnectorLibraryRoutes(
   const params = Type.Object({ projectId: project, connectorId: id });
   const catalogPath = "/api/v1/projects/:projectId/integrations/custom-catalog";
   app.get<{ Params: ProjectParams }>(
-    catalogPath, { schema: { params: Type.Object({ projectId: project }) } },
+    catalogPath,
+    { schema: { params: Type.Object({ projectId: project }) } },
     (request, reply) => {
       if (!scope(request, reply, request.params.projectId, false)) return;
       return catalog?.list() ?? { available: false, items: [], execution_enabled: false };
     }
   );
-  app.post<{ Params: ProjectParams; Body: { id: string; version: number; catalog_sha256: string; package_sha256: string } }>(
-    catalogPath + "/preview", {
-      bodyLimit: 1024, schema: { params: Type.Object({ projectId: project }), body: Type.Object({
-        id: Type.String({ pattern: "^[a-z][a-z0-9_-]{0,47}$" }),
-        version: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
-        catalog_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
-        package_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" })
-      }, { additionalProperties: false }) }
+  app.post<{
+    Params: ProjectParams;
+    Body: { id: string; version: number; catalog_sha256: string; package_sha256: string };
+  }>(
+    catalogPath + "/preview",
+    {
+      bodyLimit: 1024,
+      schema: {
+        params: Type.Object({ projectId: project }),
+        body: Type.Object(
+          {
+            id: Type.String({ pattern: "^[a-z][a-z0-9_-]{0,47}$" }),
+            version: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+            catalog_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+            package_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" })
+          },
+          { additionalProperties: false }
+        )
+      }
     },
     (request, reply) => {
       if (!scope(request, reply, request.params.projectId, true)) return;
@@ -91,7 +103,6 @@ export function registerCustomConnectorLibraryRoutes(
       }
     }
   );
-
 
   app.get<{ Params: ProjectParams }>(
     base,
