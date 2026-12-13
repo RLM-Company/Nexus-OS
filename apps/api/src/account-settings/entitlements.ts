@@ -10,7 +10,13 @@ const meters: readonly SpendMeter[] = [
   "media:music",
   "media:video"
 ];
-type Limit = { meter: SpendMeter; daily: number; monthly: number };
+type Limit = {
+  meter: SpendMeter;
+  daily: number;
+  monthly: number;
+  five_hour?: number;
+  weekly?: number;
+};
 type Plan = { code: string; version: number; limits: Limit[] };
 export type EntitlementPolicy = { default_plan: string; plans: Plan[] };
 const invalid = () => Error("INVALID_ENTITLEMENT_POLICY");
@@ -39,13 +45,22 @@ function parsePlan(raw: unknown): Plan {
   keys(value, ["code", "version", "limits"]);
   if (!Array.isArray(value.limits) || value.limits.length > meters.length) throw invalid();
   const used = new Set<string>();
-  const limits = value.limits.map((item: unknown) => {
+  const limits = value.limits.map((item: unknown): Limit => {
     const row = record(item);
-    keys(row, ["meter", "daily", "monthly"]);
+    const rolling = Object.hasOwn(row, "five_hour") || Object.hasOwn(row, "weekly");
+    keys(
+      row,
+      rolling ? ["meter", "daily", "monthly", "five_hour", "weekly"] : ["meter", "daily", "monthly"]
+    );
     const meter = row.meter as SpendMeter;
     if (!meters.includes(meter) || used.has(meter)) throw invalid();
     used.add(meter);
-    return { meter, daily: number(row.daily), monthly: number(row.monthly) };
+    const legacy = { meter, daily: number(row.daily), monthly: number(row.monthly) };
+    if (!rolling) return legacy;
+    const five_hour = number(row.five_hour);
+    const weekly = number(row.weekly);
+    if (five_hour > weekly) throw invalid();
+    return { ...legacy, five_hour, weekly };
   });
   return { code: code(value.code), version: number(value.version), limits };
 }
@@ -256,6 +271,49 @@ function usedUnits(sqlite: DatabaseSync, owner: string, meter: SpendMeter, time:
   return { daily, monthly };
 }
 
+const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Additional rolling ceilings over the existing durable admission ledger.
+ * Count all units, including purchased credits and cancelled/uncertain attempts.
+ * Future-dated receipts are conservatively counted if the host clock moves back.
+ * At the exact expiry boundary the corresponding admission leaves the window.
+ */
+function rollingWindow(
+  sqlite: DatabaseSync,
+  owner: string,
+  meter: SpendMeter,
+  time: string,
+  cap: number,
+  duration: number
+) {
+  const cutoff = new Date(Date.parse(iso(time)) - duration).toISOString();
+  const row = sqlite
+    .prepare(
+      `SELECT COALESCE(SUM(units),0) total, MIN(created_at) oldest, MAX(created_at) newest
+       FROM kosmora_entitlement_admissions WHERE owner_id=? AND meter=? AND created_at>?`
+    )
+    .get(owner, meter, cutoff);
+  const used = total(row);
+  const expiry = (at: unknown) =>
+    typeof at === "string" ? new Date(Date.parse(iso(at)) + duration).toISOString() : null;
+  return {
+    limit: cap,
+    used,
+    remaining: Math.max(0, cap - used),
+    next_expiry_at: expiry(row?.oldest),
+    fully_replenished_at: expiry(row?.newest)
+  };
+}
+
+function rollingLimits(sqlite: DatabaseSync, owner: string, limit: Limit, time: string) {
+  if (limit.five_hour === undefined || limit.weekly === undefined) return null;
+  return {
+    five_hour: rollingWindow(sqlite, owner, limit.meter, time, limit.five_hour, FIVE_HOURS_MS),
+    weekly: rollingWindow(sqlite, owner, limit.meter, time, limit.weekly, WEEK_MS)
+  };
+}
+
 type Admission = {
   id: string;
   owner: string;
@@ -281,6 +339,9 @@ function calculateEntitlement(
   if (!limit) throw Error("PLAN_METER_FORBIDDEN");
   const used = usedUnits(sqlite, input.owner, input.meter, time);
   if (input.units > limit.daily - used.daily) throw Error("PLAN_DAILY_LIMIT");
+  const rolling = rollingLimits(sqlite, input.owner, limit, time);
+  if (rolling && input.units > rolling.five_hour.remaining) throw Error("PLAN_FIVE_HOUR_LIMIT");
+  if (rolling && input.units > rolling.weekly.remaining) throw Error("PLAN_WEEKLY_LIMIT");
   const included = Math.min(input.units, Math.max(0, limit.monthly - used.monthly));
   const credit = input.units - included;
   if (
@@ -366,10 +427,12 @@ export function entitlementStatus(
     credits: { unit: "model_tokens", ...creditBalance(sqlite, owner) },
     limits: plan.limits.map((limit) => {
       const used = usedUnits(sqlite, owner, limit.meter, time);
+      const rolling = rollingLimits(sqlite, owner, limit, time);
       return {
         ...limit,
         daily_remaining: Math.max(0, limit.daily - used.daily),
-        monthly_remaining: Math.max(0, limit.monthly - used.monthly)
+        monthly_remaining: Math.max(0, limit.monthly - used.monthly),
+        ...(rolling ? { rolling_windows: rolling } : {})
       };
     })
   };

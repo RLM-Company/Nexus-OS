@@ -81,3 +81,17 @@ it("rejects duplicate administrators, invalid offers, unexpected keys and duplic
     assessCommercialProposal({ ...input, routes: [...input.routes, ...input.routes] }, now)
   ).toThrow("PRELAUNCH_ROUTE_DUPLICATE");
 });
+
+it("preflight rejects a proposed operation exceeding either rolling window", () => {
+  const input = fixture();
+  const original = input.entitlements.plans[0]!.limits[0]!;
+  const limit = { ...original, five_hour: 500, weekly: 5000 };
+  const proposed = {
+    ...input,
+    entitlements: {
+      ...input.entitlements,
+      plans: [{ ...input.entitlements.plans[0], limits: [limit] }]
+    }
+  };
+  expect(assessCommercialProposal(proposed, now).configuration_checks_passed).toBe(false);
+});

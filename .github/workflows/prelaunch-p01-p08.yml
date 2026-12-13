@@ -3,6 +3,7 @@ name: P01-P08 prelaunch preparation
 on:
   push:
     branches:
+      - integration/kosmora-tariff-windows-review
       - integration/kosmora-p01-p08-prelaunch
   pull_request:
     paths:
