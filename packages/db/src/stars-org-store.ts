@@ -51,6 +51,7 @@ import {
   type OrganizationMessageRecipient
 } from "@cosmora/contracts";
 import type { DatabaseSync } from "node:sqlite";
+import type { OrganizationCanvasView, OrganizationCanvasUpdate } from "@cosmora/contracts";
 import { automationTransaction } from "./project-automation-store.js";
 
 /** Durable, versioned Stars team compositions. Each version is immutable;
@@ -91,6 +92,84 @@ export class StarsOrganizationStoreError extends Error {
 }
 export class StarsOrgStore {
   constructor(private readonly sqlite: DatabaseSync) {}
+
+  organizationCanvas(teamScope: string, ownerId: string): OrganizationCanvasView {
+    const org = this.organization(teamScope, ownerId);
+    if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+    const row = this.sqlite
+      .prepare(
+        "SELECT version,organization_version,canvas_json,changed_at FROM stars_team_canvas WHERE owner_id=? AND team_scope=?"
+      )
+      .get(ownerId, teamScope) as
+      | { version: number; organization_version: number; canvas_json: string; changed_at: string }
+      | undefined;
+    return {
+      team_scope: teamScope,
+      version: row?.version ?? 0,
+      organization_version: org.version,
+      canvas: row
+        ? (JSON.parse(row.canvas_json) as OrganizationCanvasView["canvas"])
+        : { nodes: [], edges: [], viewport: { zoom: 1, x: 0, y: 0 } },
+      changed_at: row?.changed_at ?? null
+    };
+  }
+
+  saveOrganizationCanvas(
+    teamScope: string,
+    ownerId: string,
+    input: OrganizationCanvasUpdate
+  ): OrganizationCanvasView {
+    return this.#organizationTransaction(ownerId, () => {
+      const current = this.organizationCanvas(teamScope, ownerId);
+      if (
+        current.version !== input.expected_version ||
+        current.organization_version !== input.expected_organization_version
+      )
+        throw new StarsOrganizationStoreError("STALE_VERSION");
+      const org = this.organization(teamScope, ownerId)!;
+      const active = new Set(
+        org.configuration.participants.filter((p) => p.status !== "retired").map((p) => p.id)
+      );
+      const nodes = new Map(input.canvas.nodes.map((n) => [n.participant_id, n]));
+      const edges = new Set(input.canvas.edges.map((e) => e.id));
+      if (
+        nodes.size !== input.canvas.nodes.length ||
+        edges.size !== input.canvas.edges.length ||
+        input.canvas.nodes.some(
+          (n) =>
+            !active.has(n.participant_id) ||
+            n.satellite_of === n.participant_id ||
+            (n.satellite_of && !active.has(n.satellite_of))
+        ) ||
+        input.canvas.edges.some((e) => e.from === e.to || !active.has(e.from) || !active.has(e.to))
+      )
+        throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+      for (const node of nodes.values()) {
+        const seen = new Set([node.participant_id]);
+        let parent = node.satellite_of;
+        while (parent) {
+          if (seen.has(parent)) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+          seen.add(parent);
+          parent = nodes.get(parent)?.satellite_of ?? null;
+        }
+      }
+      const at = new Date().toISOString();
+      this.sqlite
+        .prepare(
+          `INSERT INTO stars_team_canvas(owner_id,team_scope,version,organization_version,canvas_json,changed_at)
+        VALUES(?,?,?,?,?,?) ON CONFLICT(owner_id,team_scope) DO UPDATE SET version=excluded.version,organization_version=excluded.organization_version,canvas_json=excluded.canvas_json,changed_at=excluded.changed_at`
+        )
+        .run(
+          ownerId,
+          teamScope,
+          current.version + 1,
+          org.version,
+          JSON.stringify(input.canvas),
+          at
+        );
+      return this.organizationCanvas(teamScope, ownerId);
+    });
+  }
 
   current(teamScope: string, ownerId: string): StoredStarsOrg | null {
     if (isStarsOrganizationScope(teamScope)) return null;

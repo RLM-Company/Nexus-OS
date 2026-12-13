@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type {
-  AutonomyLevel,
   ManagementProposal,
   ManagementProposalInput,
   StarsOrganization,
@@ -18,7 +17,7 @@ import { OrganizationMemory } from "./organization-memory";
 import { OrganizationInitiatives } from "./organization-initiatives";
 import { OrganizationRuntime } from "./organization-runtime";
 import { OrganizationEditor, type AssignmentView } from "./organization-editor";
-import { OrganizationStarMap } from "./organization-star-map";
+import { TeamConsole } from "./team-console";
 import { newId } from "./organization-layout";
 import styles from "./organization.module.css";
 
@@ -56,8 +55,6 @@ const same = (a: StarsOrganizationInput, b: StarsOrganizationInput) =>
 export default function OrganizationsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [directory, setDirectory] = useState<Directory>({ items: [], next_cursor: null });
   const [record, setRecord] = useState<RecordView | null>(null);
-  const [controlsOpen, setControlsOpen] = useState(false);
-  const controlsButton = useRef<HTMLButtonElement>(null);
   const [management, setManagement] = useState<{
     input: ManagementProposalInput;
     proposal: ManagementProposal;
@@ -136,17 +133,6 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
       });
     return () => controller.abort();
   }, []);
-  useEffect(() => {
-    if (!controlsOpen) return;
-    const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setControlsOpen(false);
-        controlsButton.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [controlsOpen]);
   const run = async (
     action: (signal: AbortSignal) => Promise<unknown>,
     failure: (error: unknown) => void
@@ -225,8 +211,9 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
       () => setIssue("Создание не подтверждено. Повторите с тем же ключом запроса.")
     );
   };
-  const save = () => {
-    if (!record || !draft || !dirty || mustRefresh) return;
+  const saveConfiguration = (configuration: StarsOrganizationInput | null) => {
+    if (!record || !configuration || same(record.configuration, configuration) || mustRefresh)
+      return;
     const id = record.team_scope;
     const expected = record.version;
     void run(
@@ -235,7 +222,7 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
           endpoint + "/" + encodeURIComponent(id),
           signal,
           "PUT",
-          { expected_version: expected, configuration: draft }
+          { expected_version: expected, configuration }
         );
         if (signal.aborted) return;
         if (
@@ -274,6 +261,7 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
       }
     );
   };
+  const save = () => saveConfiguration(draft);
   const previewManagement = (input: ManagementProposalInput) => {
     if (!record || dirty || mustRefresh) return;
     const id = record.team_scope;
@@ -359,49 +347,170 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
       }
     );
   };
+  const accessLost = () => {
+    clear();
+    setIssue("Доступ к организации недоступен. Данные в окне очищены.");
+  };
+  if (record && draft) {
+    const revision = record.team_scope + ":" + record.version;
+    return (
+      <TeamConsole
+        key={record.team_scope}
+        organization={record}
+        draft={draft}
+        onChange={setDraft}
+        onSave={(configuration) => {
+          setDraft(configuration);
+          saveConfiguration(configuration);
+        }}
+        onReload={() => select(record.team_scope)}
+        onAccessLost={accessLost}
+        onDirectory={() => {
+          if (dirty && !window.confirm("Отказаться от несохранённых изменений?")) return;
+          setRecord(null);
+          setDraft(null);
+          setMustRefresh(false);
+        }}
+        busy={busy}
+        dirty={dirty}
+        mustRefresh={mustRefresh}
+        issue={issue}
+        receipt={receipt}
+        panels={{
+          chat: (
+            <div className={styles.page}>
+              <OrganizationMessages
+                key={"messages:" + revision}
+                organization={record}
+                disabled={busy || dirty || mustRefresh}
+                onAccessLost={accessLost}
+              />
+            </div>
+          ),
+          advanced: (
+            <div className={styles.page}>
+              <OrganizationEditor
+                key={"editor:" + record.team_scope}
+                draft={draft}
+                change={setDraft}
+                observations={record.assignments}
+                dirty={dirty}
+                disabled={busy}
+              />
+              <button
+                type="button"
+                className={styles.primary}
+                onClick={save}
+                disabled={!dirty || busy || mustRefresh}
+              >
+                Сохранить структуру
+              </button>
+            </div>
+          ),
+          tasks: (
+            <div className={styles.page}>
+              <OrganizationTasks
+                key={"tasks:" + revision}
+                organization={record}
+                disabled={busy || dirty || mustRefresh}
+                onAccessLost={accessLost}
+              />
+            </div>
+          ),
+          meetings: (
+            <div className={styles.page}>
+              <OrganizationMeetings
+                key={"meetings:" + revision}
+                organization={record}
+                disabled={busy || dirty || mustRefresh}
+                onAccessLost={accessLost}
+              />
+            </div>
+          ),
+          members: (
+            <div className={styles.page}>
+              <OrganizationMembers
+                key={"members:" + revision}
+                organization={record}
+                disabled={busy || dirty || mustRefresh}
+                onAccessLost={accessLost}
+              />
+              <Link href="/stars/organizations/members">Мои приглашения и должности</Link>
+            </div>
+          ),
+          memory: (
+            <div className={styles.page}>
+              <OrganizationMemory
+                key={"memory:" + revision}
+                organization={record}
+                disabled={busy || dirty || mustRefresh}
+                onAccessLost={accessLost}
+              />
+            </div>
+          ),
+          schedule: (
+            <div className={styles.page}>
+              <OrganizationInitiatives
+                key={"initiatives:" + revision}
+                organization={record}
+                disabled={busy || dirty || mustRefresh}
+                onAccessLost={accessLost}
+              />
+            </div>
+          ),
+          connections: (
+            <div className={styles.page}>
+              <OrganizationRuntime key={"runtime:" + revision} organization={record} />
+            </div>
+          ),
+          settings: (
+            <div className={styles.page}>
+              <label>
+                Название организации
+                <input
+                  maxLength={120}
+                  value={draft.name}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  disabled={busy}
+                />
+              </label>
+              <ManagementPanel
+                key={"management:" + revision}
+                configuration={record.configuration}
+                proposal={
+                  management?.proposal.team_scope === record.team_scope &&
+                  management.proposal.base_version === record.version
+                    ? management.proposal
+                    : null
+                }
+                disabled={busy || dirty || mustRefresh}
+                onPreview={previewManagement}
+                onDiscard={() => setManagement(null)}
+                onApply={applyManagement}
+              />
+            </div>
+          )
+        }}
+      />
+    );
+  }
   const Container = embedded ? "section" : "main";
   return (
-    <Container
-      className={`${styles.page} ${record ? styles.canvasPage : ""}`}
-      aria-label="Organization Canvas"
-    >
+    <Container className={styles.page} aria-label="Organization Canvas">
       <header className={styles.header}>
         <div>
-          <Link href="/stars">← Stars</Link>
-          <Link href="/stars/organizations/members">Мои приглашения и должности</Link>
-          <Link href="/agent-studio">Agent Studio</Link>
           <Link href="/">Kosmora</Link>
           <h1>Stars</h1>
-          <p className={styles.muted}>
-            {record ? record.configuration.name : "Команды агентов · космическая карта"}
-          </p>
+          <p className={styles.muted}>Создайте команду или откройте существующую.</p>
         </div>
-        {record && (
-          <button
-            ref={controlsButton}
-            type="button"
-            aria-controls="stars-controls"
-            aria-expanded={controlsOpen}
-            onClick={() => setControlsOpen((value) => !value)}
-          >
-            Управление Stars
-          </button>
-        )}
         <button
-          type="button"
           disabled={busy || Boolean(pendingCreate)}
-          onClick={() => {
-            if (dirty && !window.confirm("Отказаться от несохранённых изменений?")) return;
+          onClick={() =>
             void run(
-              async (signal) => {
-                setRecord(null);
-                setDraft(null);
-                setMustRefresh(false);
-                await refreshDirectory(signal);
-              },
+              (signal) => refreshDirectory(signal),
               () => setIssue("Не удалось обновить каталог.")
-            );
-          }}
+            )
+          }
         >
           Обновить каталог
         </button>
@@ -416,231 +525,57 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
           {receipt}
         </p>
       )}
-      {!record || !draft ? (
-        <section className={styles.panel} aria-label="Каталог организаций">
-          <h2>Ваши организации</h2>
-          <form
-            className={styles.bar}
-            onSubmit={(event) => {
-              event.preventDefault();
-              create();
-            }}
-          >
-            <label>
-              Название новой организации
-              <input
-                maxLength={120}
-                value={pendingCreate?.name ?? name}
-                disabled={busy || Boolean(pendingCreate)}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-            <button type="submit" disabled={busy || !(pendingCreate?.name ?? name.trim())}>
-              {pendingCreate ? "Повторить создание" : "Создать организацию"}
-            </button>
-          </form>
-          <div className={styles.directory}>
-            {directory.items.map((item) => (
-              <button
-                key={item.team_scope}
-                type="button"
-                disabled={busy || Boolean(pendingCreate)}
-                onClick={() => select(item.team_scope)}
-              >
-                <strong>{item.name}</strong>
-                <small>Версия {item.version}</small>
-              </button>
-            ))}
-          </div>
-          {!directory.items.length && !busy && (
-            <p className={styles.muted}>Нет загруженных организаций.</p>
-          )}
-          {directory.next_cursor && (
-            <button
-              type="button"
+      <section className={styles.panel} aria-label="Каталог организаций">
+        <h2>Ваши организации</h2>
+        <form
+          className={styles.bar}
+          onSubmit={(event) => {
+            event.preventDefault();
+            create();
+          }}
+        >
+          <label>
+            Название новой организации
+            <input
+              maxLength={120}
+              value={pendingCreate?.name ?? name}
               disabled={busy || Boolean(pendingCreate)}
-              onClick={() =>
-                void run(
-                  (signal) => refreshDirectory(signal, directory.next_cursor!),
-                  () => setIssue("Не удалось загрузить следующую страницу.")
-                )
-              }
-            >
-              Ещё организации
-            </button>
-          )}
-        </section>
-      ) : (
-        <>
-          <div className={styles.mapStage}>
-            <OrganizationStarMap
-              key={record.team_scope + ":" + record.version}
-              organization={record}
-              draft={draft}
-              change={setDraft}
-              disabled={busy || dirty || mustRefresh}
-              onAccessLost={() => {
-                clear();
-                setIssue("Доступ к организации недоступен. Данные в окне очищены.");
-              }}
+              onChange={(event) => setName(event.target.value)}
             />
-          </div>
-          <aside
-            id="stars-controls"
-            className={styles.controlPanel}
-            aria-label="Управление организацией Stars"
-            hidden={!controlsOpen}
-          >
+          </label>
+          <button type="submit" disabled={busy || !(pendingCreate?.name ?? name.trim())}>
+            {pendingCreate ? "Повторить создание" : "Создать организацию"}
+          </button>
+        </form>
+        <div className={styles.directory}>
+          {directory.items.map((item) => (
             <button
-              type="button"
-              className={styles.closeControls}
-              onClick={() => {
-                setControlsOpen(false);
-                controlsButton.current?.focus();
-              }}
+              key={item.team_scope}
+              disabled={busy || Boolean(pendingCreate)}
+              onClick={() => select(item.team_scope)}
             >
-              Закрыть панель управления
+              <strong>{item.name}</strong>
+              <small>Версия {item.version}</small>
             </button>
-            <section className={styles.panel} aria-label="Настройки организации">
-              <fieldset className={styles.form} disabled={busy}>
-                <div className={styles.bar}>
-                  <label>
-                    Название организации
-                    <input
-                      maxLength={120}
-                      value={draft.name}
-                      onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Автономность организации
-                    <select
-                      value={draft.autonomy}
-                      onChange={(e) =>
-                        setDraft({ ...draft, autonomy: e.target.value as AutonomyLevel })
-                      }
-                    >
-                      {["A0", "A1", "A2", "A3", "A4", "A5", "A6"].map((level) => (
-                        <option key={level}>{level}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    className={styles.primary}
-                    onClick={save}
-                    disabled={!dirty || mustRefresh}
-                  >
-                    Сохранить структуру
-                  </button>
-                  <button type="button" onClick={() => select(record.team_scope)}>
-                    Загрузить сохранённую версию
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (dirty && !window.confirm("Отказаться от несохранённых изменений?"))
-                        return;
-                      setRecord(null);
-                      setDraft(null);
-                      setMustRefresh(false);
-                      setIssue("");
-                      setReceipt("");
-                    }}
-                  >
-                    К каталогу
-                  </button>
-                </div>
-                <p className={styles.muted}>
-                  Сохранённая версия {record.version} ·{" "}
-                  {dirty ? "Есть несохранённые изменения" : "Нет несохранённых изменений"} ·
-                  Исполнение выключено
-                </p>
-              </fieldset>
-            </section>
-            <ManagementPanel
-              key={record.team_scope + ":" + record.version}
-              configuration={record.configuration}
-              proposal={
-                management?.proposal.team_scope === record.team_scope &&
-                management.proposal.base_version === record.version
-                  ? management.proposal
-                  : null
-              }
-              disabled={busy || dirty || mustRefresh}
-              onPreview={previewManagement}
-              onDiscard={() => setManagement(null)}
-              onApply={applyManagement}
-            />
-            <OrganizationMessages
-              key={record.team_scope + ":" + record.version}
-              organization={record}
-              disabled={busy || dirty || mustRefresh}
-              onAccessLost={() => {
-                clear();
-                setIssue("Доступ к организации недоступен. Данные в окне очищены.");
-              }}
-            />
-            <OrganizationTasks
-              key={record.team_scope + ":" + record.version}
-              organization={record}
-              disabled={busy || dirty || mustRefresh}
-              onAccessLost={() => {
-                clear();
-                setIssue("Доступ к организации недоступен. Данные в окне очищены.");
-              }}
-            />
-            <OrganizationMeetings
-              key={record.team_scope + ":" + record.version}
-              organization={record}
-              disabled={busy || dirty || mustRefresh}
-              onAccessLost={() => {
-                clear();
-                setIssue("Доступ к организации недоступен. Данные в окне очищены.");
-              }}
-            />
-            <OrganizationMembers
-              key={record.team_scope + ":" + record.version}
-              organization={record}
-              disabled={busy || dirty || mustRefresh}
-              onAccessLost={() => {
-                clear();
-                setIssue("Доступ к организации недоступен. Данные в окне очищены.");
-              }}
-            />
-            <OrganizationMemory
-              key={record.team_scope + ":" + record.version}
-              organization={record}
-              disabled={busy || dirty || mustRefresh}
-              onAccessLost={() => {
-                clear();
-                setIssue("Доступ к организации недоступен. Данные в окне очищены.");
-              }}
-            />
-            <OrganizationInitiatives
-              key={record.team_scope + ":" + record.version}
-              organization={record}
-              disabled={busy || dirty || mustRefresh}
-              onAccessLost={() => {
-                clear();
-                setIssue("Доступ к организации недоступен. Данные в окне очищены.");
-              }}
-            />
-            <OrganizationRuntime
-              key={record.team_scope + ":" + record.version}
-              organization={record}
-            />
-            <OrganizationEditor
-              key={record.team_scope}
-              draft={draft}
-              change={setDraft}
-              observations={record.assignments}
-              dirty={dirty}
-              disabled={busy}
-            />
-          </aside>
-        </>
-      )}
+          ))}
+        </div>
+        {!directory.items.length && !busy && (
+          <p className={styles.muted}>Нет загруженных организаций.</p>
+        )}
+        {directory.next_cursor && (
+          <button
+            disabled={busy || Boolean(pendingCreate)}
+            onClick={() =>
+              void run(
+                (signal) => refreshDirectory(signal, directory.next_cursor!),
+                () => setIssue("Не удалось загрузить следующую страницу.")
+              )
+            }
+          >
+            Ещё организации
+          </button>
+        )}
+      </section>
     </Container>
   );
 }

@@ -41,7 +41,8 @@
   cursor: not-allowed;
   opacity: 0.5;
 }
-.root svg {
+/* Icon defaults must yield to component-specific maps and chart sizing. */
+:where(.root) svg {
   width: 1.15rem;
   height: 1.15rem;
   flex-shrink: 0;
