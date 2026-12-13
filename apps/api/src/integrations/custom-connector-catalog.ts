@@ -63,7 +63,9 @@ export class CustomConnectorCatalog {
         row.title.length > 100 ||
         typeof row.summary !== "string" ||
         row.summary.length > 500 ||
-        /[\u0000-\u001f\u007f]/u.test(row.title + row.summary) ||
+        Array.from(row.title + row.summary).some(
+          (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
+        ) ||
         typeof row.package_json !== "string"
       )
         throw Error("CUSTOM_CATALOG_INVALID");
@@ -88,7 +90,16 @@ export class CustomConnectorCatalog {
       publication: "operator_reviewed_snapshot",
       publisher_verified: false,
       execution_enabled: false,
-      items: [...this.entries.values()].map(({ package_json: _package, ...metadata }) => metadata)
+      items: [...this.entries.values()].map((entry) => ({
+        id: entry.id,
+        version: entry.version,
+        title: entry.title,
+        summary: entry.summary,
+        package_sha256: entry.package_sha256,
+        connector_id: entry.connector_id,
+        base_url: entry.base_url,
+        operation_count: entry.operation_count
+      }))
     };
   }
   preview(id: string, version: number, digest: string, packageDigest: string) {
