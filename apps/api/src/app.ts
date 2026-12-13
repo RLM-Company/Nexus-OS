@@ -1061,9 +1061,30 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       ({ ownerId, projectId }) => {
         const subjects = new Map<
           string,
-          { mode: CustomMode; subject_id: string; status: string }
+          { mode: CustomMode; subject_id: string; status: string; label?: string }
         >();
         const works = dependencies.managerWorkStore;
+        // A scheduled procedure must be grantable BEFORE its first execution.
+        // Never offer a floating permission for follow_latest: resolve one exact version.
+        for (const trigger of dependencies.automationStore?.listTriggers(ownerId, projectId) ?? []) {
+          if (trigger.status !== "enabled" || !works || subjects.size >= 100) continue;
+          const workflow = works.workflows.get(projectId, ownerId, trigger.workflow_id);
+          if (!workflow) continue;
+          const version = trigger.version_policy === "follow_latest" ? workflow.version : trigger.definition_version;
+          const definition = version === workflow.version
+            ? workflow.definition
+            : works.workflows.versions(projectId, ownerId, workflow.id).find((row) => row.version === version)?.definition;
+          for (const node of definition?.nodes ?? []) {
+            if (subjects.size >= 100) break;
+            const subject = trigger.id + ":" + String(version) + ":" + node.id;
+            subjects.set("automation:" + subject, {
+              mode: "automation",
+              subject_id: subject,
+              status: trigger.status,
+              label: (definition!.name + " / " + node.title).slice(0, 160)
+            });
+          }
+        }
         for (const work of works?.list(projectId, ownerId) ?? []) {
           if (["completed", "failed", "cancelled"].includes(work.status)) continue;
           const target = dependencies.customConnectorModeStore?.workTarget(
@@ -1083,7 +1104,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
           subjects.set("koscode:" + run.id, {
             mode: "koscode",
             subject_id: run.id,
-            status: run.status
+            status: run.status,
+            label: run.task.slice(0, 160)
           });
         }
         return [...subjects.values()].slice(0, 100);
