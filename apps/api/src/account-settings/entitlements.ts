@@ -48,7 +48,10 @@ function parsePlan(raw: unknown): Plan {
   const limits = value.limits.map((item: unknown): Limit => {
     const row = record(item);
     const rolling = Object.hasOwn(row, "five_hour") || Object.hasOwn(row, "weekly");
-    keys(row, rolling ? ["meter", "daily", "monthly", "five_hour", "weekly"] : ["meter", "daily", "monthly"]);
+    keys(
+      row,
+      rolling ? ["meter", "daily", "monthly", "five_hour", "weekly"] : ["meter", "daily", "monthly"]
+    );
     const meter = row.meter as SpendMeter;
     if (!meters.includes(meter) || used.has(meter)) throw invalid();
     used.add(meter);

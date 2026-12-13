@@ -191,7 +191,9 @@ it("enforces optional rolling five-hour and seven-day caps with exact boundaries
         {
           code: "base",
           version: 2,
-          limits: [{ meter: "model_tokens", daily: 1000, monthly: 5000, five_hour: 60, weekly: 100 }]
+          limits: [
+            { meter: "model_tokens", daily: 1000, monthly: 5000, five_hour: 60, weekly: 100 }
+          ]
         }
       ]
     })
@@ -245,7 +247,11 @@ it("rejects incomplete or inverted rolling configurations", () => {
       JSON.stringify({
         default_plan: "base",
         plans: [
-          { code: "base", version: 2, limits: [{ meter: "model_tokens", daily: 60, monthly: 80, ...extra }] }
+          {
+            code: "base",
+            version: 2,
+            limits: [{ meter: "model_tokens", daily: 60, monthly: 80, ...extra }]
+          }
         ]
       })
     );
