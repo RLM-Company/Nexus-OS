@@ -236,7 +236,8 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
                   .filter((item) => item.mode === mode)
                   .map((item) => (
                     <option key={item.subject_id} value={item.subject_id}>
-                      {item.label ? item.label + ' · ' : ''}{item.subject_id} · {item.status}
+                      {item.label ? item.label + " · " : ""}
+                      {item.subject_id} · {item.status}
                     </option>
                   ))}
               </select>
