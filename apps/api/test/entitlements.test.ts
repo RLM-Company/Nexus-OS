@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { openDatabase, runMigrations } from "@cosmora/db";
 import { AccountStore, QuotaExceededError } from "../src/account-settings/account-store.js";
 import {
+  entitlementCatalog,
   entitlementStatus,
   grantPlanTerm,
   grantTokenCredits,
@@ -262,4 +263,37 @@ it("rejects incomplete or inverted rolling configurations", () => {
     five_hour: 10,
     weekly: 40
   });
+});
+
+it("exposes only configured plan revisions, without invented prices or limits", async () => {
+  const { policy } = await fixture();
+  expect(entitlementCatalog(null)).toMatchObject({
+    configured: false,
+    default_plan: null,
+    plans: []
+  });
+  const result = entitlementCatalog(policy);
+  expect(result).toMatchObject({
+    configured: true,
+    default_plan: "base",
+    plans: config.plans
+  });
+  expect(result).not.toHaveProperty("prices");
+  result.plans[0]!.limits[0]!.daily = 1;
+  expect(policy.plans[0]!.limits[0]!.daily).toBe(60);
+});
+
+it("uses the time index for rolling queries and keeps earlier receipts", async () => {
+  const { db, account } = await fixture();
+  account.reserve("a", "indexed-run", 0, 20, "main", "p", "mock", "m");
+  const plan = db.sqlite
+    .prepare(
+      `EXPLAIN QUERY PLAN SELECT SUM(units), MIN(created_at), MAX(created_at)
+       FROM kosmora_entitlement_admissions WHERE owner_id=? AND meter=? AND created_at>?`
+    )
+    .all("a", "model_tokens", "2026-01-01T00:00:00.000Z");
+  expect(JSON.stringify(plan)).toContain("kosmora_entitlement_admissions_time_idx");
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_entitlement_admissions").get()?.n).toBe(
+    1
+  );
 });

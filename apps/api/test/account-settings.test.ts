@@ -294,3 +294,11 @@ it("enforces the operator ceiling even if the owner removes their own limit", as
   });
   expect(store.quotaStatus("owner").remaining_tokens).toBe(0);
 });
+
+it("returns a disabled tariff catalogue when no policy is configured", async () => {
+  const { app } = await routeFixture();
+  const response = await app.inject({ url: "/api/v1/personal-settings/plans" });
+  expect(response.statusCode).toBe(200);
+  expect(response.headers["cache-control"]).toContain("no-store");
+  expect(response.json()).toMatchObject({ configured: false, default_plan: null, plans: [] });
+});

@@ -2,7 +2,12 @@ import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { upgradeAccountProfileColumns, upgradeAccountTaskDecomposition } from "@cosmora/db";
 import { ACCOUNT_MIGRATION_SQL } from "./migration.js";
 import { admitSpend, spendStatus, type SpendPolicy, type SpendMeter } from "./spend-policy.js";
-import { admitEntitlement, entitlementStatus, type EntitlementPolicy } from "./entitlements.js";
+import {
+  admitEntitlement,
+  entitlementCatalog,
+  entitlementStatus,
+  type EntitlementPolicy
+} from "./entitlements.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
   EXECUTION_SCHEMA,
@@ -111,6 +116,10 @@ export class AccountStore {
     return preference === null
       ? this.operatorTokenCeiling
       : Math.min(preference, this.operatorTokenCeiling);
+  }
+
+  planCatalog() {
+    return entitlementCatalog(this.entitlementPolicy);
   }
 
   quotaStatus(owner: string) {

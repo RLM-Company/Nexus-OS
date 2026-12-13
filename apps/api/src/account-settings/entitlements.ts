@@ -408,6 +408,25 @@ export function admitEntitlement(
     );
 }
 
+/** The commercial catalogue is derived from the exact policy used for admission.
+ * A missing policy never creates an implicit plan or grants unlimited capacity.
+ */
+export function entitlementCatalog(policy: EntitlementPolicy | null) {
+  return {
+    configured: policy !== null,
+    default_plan: policy?.default_plan ?? null,
+    automatic_renewal: false,
+    basis: "prospective_admission",
+    calendar: "UTC",
+    rolling_window_semantics: "sliding",
+    plans: (policy?.plans ?? []).map((plan) => ({
+      code: plan.code,
+      version: plan.version,
+      limits: plan.limits.map((limit) => ({ ...limit }))
+    }))
+  };
+}
+
 export function entitlementStatus(
   sqlite: DatabaseSync,
   owner: string,
