@@ -5,10 +5,11 @@ import { canonicalIntegrationArguments } from "../integration-request-key.js";
 import { planCustomConnectorRequest } from "./custom-connector-request.js";
 import type { ProjectServiceTool } from "./chat-tools.js";
 
-export type CustomMode = "chat" | "project_chat";
+export type CustomMode = "chat" | "project_chat" | "work" | "koscode" | "stars" | "automation";
 type ModeGrant = {
   connector_id: string;
   mode: CustomMode;
+  subject_id: string;
   revision: number;
   generation: string;
   operation_ids_json: string;
@@ -23,8 +24,12 @@ type Proposal = {
 };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
-const validateMode = (mode: CustomMode) => {
-  if (mode !== "chat" && mode !== "project_chat") throw Error("CUSTOM_MODE_INVALID");
+const validateMode = (mode: CustomMode, subject: string) => {
+  if (mode === "chat" || mode === "project_chat") {
+    if (subject !== "") throw Error("CUSTOM_MODE_SUBJECT_INVALID");
+  } else if (["work", "koscode", "stars", "automation"].includes(mode)) {
+    if (!/^[A-Za-z0-9_:.\-]{1,256}$/u.test(subject)) throw Error("CUSTOM_MODE_SUBJECT_INVALID");
+  } else throw Error("CUSTOM_MODE_INVALID");
 };
 const ids = (row: ModeGrant) => JSON.parse(row.operation_ids_json) as string[];
 
@@ -52,7 +57,7 @@ export class CustomConnectorModeStore {
     this.drafts.assertScope(scope);
     return this.db
       .prepare(
-        "SELECT connector_id,mode,revision,generation,operation_ids_json,expires_at FROM kosmora_custom_connector_mode_grants WHERE owner_id=? AND project_id=? ORDER BY connector_id,mode"
+        "SELECT connector_id,mode,subject_id,revision,generation,operation_ids_json,expires_at FROM kosmora_custom_connector_mode_grants WHERE owner_id=? AND project_id=? ORDER BY connector_id,mode"
       )
       .all(scope.ownerId, scope.projectId) as ModeGrant[];
   }
@@ -71,6 +76,7 @@ export class CustomConnectorModeStore {
     connector: string,
     input: {
       mode: CustomMode;
+      subject_id?: string;
       revision: number;
       draft_sha256: string;
       operations: string[];
@@ -78,7 +84,8 @@ export class CustomConnectorModeStore {
       lifetime_seconds: number;
     }
   ) {
-    validateMode(input.mode);
+    const subject = input.subject_id ?? "";
+    validateMode(input.mode, subject);
     return this.tx(scope, () => {
       const saved = this.drafts.read(scope, connector);
       if (
@@ -100,13 +107,13 @@ export class CustomConnectorModeStore {
         throw Error("CUSTOM_MODE_GRANT_INVALID");
       const rows = this.rows(scope);
       const previous = rows.find(
-        (row) => row.connector_id === connector && row.mode === input.mode
+        (row) => row.connector_id === connector && row.mode === input.mode && row.subject_id === subject
       );
       if ((previous?.generation ?? null) !== input.expected_generation)
         throw Error("CUSTOM_MODE_CHANGED");
       const other = rows.filter(
         (row) =>
-          row.mode === input.mode && row.connector_id !== connector && row.expires_at > this.now()
+          row.mode === input.mode && row.subject_id === subject && row.connector_id !== connector && row.expires_at > this.now()
       );
       if (other.reduce((total, row) => total + ids(row).length, 0) + input.operations.length > 8)
         throw Error("CUSTOM_MODE_TOOL_LIMIT");
@@ -118,9 +125,9 @@ export class CustomConnectorModeStore {
         .run(scope.ownerId, this.now());
       this.db
         .prepare(
-          "DELETE FROM kosmora_custom_connector_mode_grants WHERE owner_id=? AND project_id=? AND connector_id=? AND mode=?"
+          "DELETE FROM kosmora_custom_connector_mode_grants WHERE owner_id=? AND project_id=? AND connector_id=? AND mode=? AND subject_id=?"
         )
-        .run(scope.ownerId, scope.projectId, connector, input.mode);
+        .run(scope.ownerId, scope.projectId, connector, input.mode, subject);
       const total = this.db
         .prepare("SELECT COUNT(*) n FROM kosmora_custom_connector_mode_grants WHERE owner_id=?")
         .get(scope.ownerId) as { n: number };
@@ -128,13 +135,14 @@ export class CustomConnectorModeStore {
       const generation = randomUUID();
       this.db
         .prepare(
-          "INSERT INTO kosmora_custom_connector_mode_grants(owner_id,project_id,connector_id,mode,revision,generation,operation_ids_json,expires_at) VALUES(?,?,?,?,?,?,?,?)"
+          "INSERT INTO kosmora_custom_connector_mode_grants(owner_id,project_id,connector_id,mode,subject_id,revision,generation,operation_ids_json,expires_at) VALUES(?,?,?,?,?,?,?,?,?)"
         )
         .run(
           scope.ownerId,
           scope.projectId,
           connector,
           input.mode,
+          subject,
           saved.revision,
           generation,
           JSON.stringify([...input.operations].sort()),
@@ -178,6 +186,7 @@ export class CustomConnectorModeStore {
       scope.projectId,
       row.generation,
       row.mode,
+      ...(row.subject_id ? [row.subject_id] : []),
       row.revision,
       operation,
       plan
@@ -224,6 +233,7 @@ export class CustomConnectorModeStore {
         status: "PROPOSAL_ONLY",
         proposal_id: requestId,
         mode: planned.row.mode,
+        subject_id: planned.row.subject_id,
         connector_id: planned.row.connector_id,
         generation,
         review_path: "/custom-integrations/" + encodeURIComponent(scope.projectId),
@@ -247,6 +257,7 @@ export class CustomConnectorModeStore {
           generation: row.generation,
           connector_id: row.connector_id,
           mode: row.mode,
+          subject_id: row.subject_id,
           revision: row.revision
         }));
       });
@@ -270,6 +281,8 @@ export class CustomConnectorModeStore {
       proposal_id: proposalId,
       connector_id: planned.row.connector_id,
       revision: planned.row.revision,
+      mode: planned.row.mode,
+      subject_id: planned.row.subject_id,
       draft_sha256: planned.saved.draft.draft_sha256,
       operation_id: item.operation_id,
       arguments: args,
@@ -279,13 +292,13 @@ export class CustomConnectorModeStore {
     };
   }
 
-  tools(scope: CustomScope, mode: CustomMode, allowed: () => boolean): ProjectServiceTool[] {
+  tools(scope: CustomScope, mode: CustomMode, allowed: () => boolean, subject = ""): ProjectServiceTool[] {
     try {
-      validateMode(mode);
+      validateMode(mode, subject);
       if (!allowed()) return [];
       const result: ProjectServiceTool[] = [];
       for (const row of this.rows(scope).filter(
-        (item) => item.mode === mode && item.expires_at > this.now()
+        (item) => item.mode === mode && item.subject_id === subject && item.expires_at > this.now()
       )) {
         for (const operation of ids(row)) {
           const { saved } = this.active(scope, row.generation, operation);
@@ -330,7 +343,7 @@ export class CustomConnectorModeStore {
             definition: {
               type: "function",
               function: {
-                name: "custom_plan_" + hash([mode, row.connector_id, operation]).slice(0, 24),
+                name: "custom_plan_" + hash([mode, subject, row.generation, row.connector_id, operation]).slice(0, 24),
                 description:
                   "Prepare an owner-review proposal only for " +
                   row.connector_id +
