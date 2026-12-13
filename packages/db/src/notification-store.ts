@@ -9,7 +9,7 @@ export type NotificationPreferences = {
 };
 export type OwnerNotification = {
   id: string;
-  source: "work" | "research" | "task";
+  source: "work" | "research" | "task" | "support";
   source_id: string;
   kind: string;
   title: string;
@@ -137,6 +137,28 @@ export class NotificationStore {
       WHERE owner_id=? AND status IN ('completed','failed','paused') ORDER BY updated_at DESC LIMIT 100`
       )
       .all(owner) as unknown as SourceRow[];
+    const support = this.sql
+      .prepare(
+        `SELECT t.id,t.status,t.priority,t.version,t.updated_at,
+          (SELECT m.author_kind FROM kosmora_support_messages m
+            WHERE m.ticket_id=t.id ORDER BY m.sequence DESC LIMIT 1) AS last_author,
+          (SELECT e.event_type FROM kosmora_support_ticket_events e
+            WHERE e.ticket_id=t.id ORDER BY e.rowid DESC LIMIT 1) AS last_event
+         FROM kosmora_support_tickets t
+         WHERE t.owner_id=?
+         AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
+           WHERE l.owner_id=t.owner_id AND l.state<>'active')
+         ORDER BY t.updated_at DESC,t.id DESC LIMIT 100`
+      )
+      .all(owner) as Array<{
+      id: string;
+      status: string;
+      priority: string;
+      version: number;
+      updated_at: string;
+      last_author: string | null;
+      last_event: string | null;
+    }>;
     const tasks = this.sql
       .prepare(
         `SELECT o.id, o.schedule_id, o.state,
@@ -214,7 +236,34 @@ export class NotificationStore {
         title: researchTitles[row.status] ?? "Исследование",
         href: "/research-workspace",
         occurred_at: row.updated_at
-      }))
+      })),
+      ...support.map((row) => {
+        const kind =
+          row.status === "closed"
+            ? "support_closed"
+            : row.last_author === "support"
+              ? "support_reply"
+              : row.last_event === "priority_changed"
+                ? "support_priority"
+                : "support_updated";
+        const title =
+          kind === "support_closed"
+            ? "Заявка в поддержку закрыта"
+            : kind === "support_reply"
+              ? "Новый ответ поддержки"
+              : kind === "support_priority"
+                ? "Изменён приоритет заявки"
+                : "Обновление заявки в поддержку";
+        return {
+          id: `support:${row.id}:${row.version}`,
+          source: "support" as const,
+          source_id: row.id,
+          kind,
+          title,
+          href: "/",
+          occurred_at: row.updated_at
+        };
+      })
     ]
       .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
       .slice(0, 100);
@@ -224,9 +273,10 @@ export class NotificationStore {
     const items: OwnerNotification[] = events.map((event) => ({
       ...event,
       read: Boolean(read.get(owner, event.id)),
-      priority: ["awaiting_approval", "blocked", "failed", "paused"].includes(event.kind)
-        ? "action_required"
-        : "normal"
+      priority:
+        ["awaiting_approval", "blocked", "failed", "paused", "support_reply"].includes(event.kind)
+          ? "action_required"
+          : "normal"
     }));
     return { items, unread: items.filter((item) => !item.read).length };
   }

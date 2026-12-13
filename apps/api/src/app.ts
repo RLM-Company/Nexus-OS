@@ -53,6 +53,7 @@ import { registerFinanceControlRoutes } from "./finance-control-routes.js";
 import { registerSecurityAndLegalRoutes, type LegalDocument } from "./security-legal-routes.js";
 import { registerSupportRoutes } from "./support-routes.js";
 import type { SupportRelayKeys } from "./support-channel-intake.js";
+import type { SupportDeliveryAdapters } from "./support-delivery-outbox.js";
 import { RuntimeClock } from "@cosmora/model-gateway";
 import { ContextTooLargeError } from "@cosmora/core";
 import { TypeBoxValidatorCompiler, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
@@ -392,6 +393,7 @@ export interface AppDependencies {
   securityAdmins?: readonly string[];
   supportAdmins?: readonly string[];
   supportRelayKeys?: SupportRelayKeys;
+  supportDeliveryAdapters?: SupportDeliveryAdapters;
   legalDocuments?: readonly LegalDocument[];
   managerWorkCoordinator?: ManagerWorkCoordinator;
   usageStore?: UsageStore;
@@ -2280,6 +2282,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       sqlite: dependencies.accountStore.sqlite,
       admins: dependencies.supportAdmins ?? [],
       relayKeys: dependencies.supportRelayKeys ?? {},
+      deliveryAdapters: dependencies.supportDeliveryAdapters ?? {},
       ...(dependencies.identityStore ? { identityStore: dependencies.identityStore } : {}),
       identityFor,
       origin: dependencies.config.webOrigin

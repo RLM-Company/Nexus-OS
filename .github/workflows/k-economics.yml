@@ -3,6 +3,7 @@ name: K economics checks
 on:
   push:
     branches:
+      - integration/kosmora-support-delivery-review
       - integration/kosmora-support-intake-review
       - integration/kosmora-support-queue-review
       - integration/kosmora-cloud-runner-review
@@ -47,7 +48,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Economics regression tests
         run: |
-          pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/resource-economics.test.ts test/admission-audit.test.ts test/spend-scenario.test.ts test/spend-policy.test.ts test/entitlements.test.ts test/tariff-resources.test.ts test/cloud-compute-admission.test.ts test/cloud-runner-controller.test.ts test/support-queue.test.ts test/support-channel-intake.test.ts test/account-settings.test.ts test/account-finance.test.ts test/finance-controls.test.ts
+          pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/resource-economics.test.ts test/admission-audit.test.ts test/spend-scenario.test.ts test/spend-policy.test.ts test/entitlements.test.ts test/tariff-resources.test.ts test/cloud-compute-admission.test.ts test/cloud-runner-controller.test.ts test/support-queue.test.ts test/support-channel-intake.test.ts test/support-triage.test.ts test/support-delivery-outbox.test.ts test/support-notification.test.ts test/account-settings.test.ts test/account-finance.test.ts test/finance-controls.test.ts
           pnpm --filter @cosmora/web exec vitest run src/app/finance-admin/economics-model.test.ts
           pnpm --filter @cosmora/web typecheck
           pnpm --filter @cosmora/api typecheck
@@ -63,5 +64,7 @@ jobs:
           pnpm exec prettier --write apps/api/src/account-settings/cloud-runner-controller.ts apps/api/test/cloud-runner-controller.test.ts
           pnpm exec prettier --write apps/api/src/{support-queue,support-routes,app}.ts apps/api/test/support-queue.test.ts RELEASE_1_0/SUPPORT_QUEUE_RU.md RELEASE_1_0/CLOUD_RUNNER_BOUNDARY_RU.md
           pnpm exec prettier --write apps/api/src/support-channel-intake.ts apps/api/test/support-channel-intake.test.ts RELEASE_1_0/SUPPORT_CHANNEL_INTAKE_RU.md
+          pnpm exec prettier --write apps/api/src/support-delivery-outbox.ts apps/api/test/{support-triage,support-delivery-outbox,support-notification}.test.ts apps/api/src/account-settings/privacy/account-core-adapter.ts packages/db/src/notification-store.ts packages/db/migrations/meta/_journal.json RELEASE_1_0/SUPPORT_TRIAGE_DELIVERY_RU.md
+          pnpm exec eslint apps/api/src/{support-queue,support-routes,support-channel-intake,support-delivery-outbox}.ts apps/api/test/{support-queue,support-channel-intake,support-triage,support-delivery-outbox,support-notification}.test.ts
           git diff
           git diff --exit-code

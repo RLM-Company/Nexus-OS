@@ -7,6 +7,10 @@ import { Type } from "typebox";
 import { assertCustomOwnerSession } from "./integrations/custom-connector-session.js";
 import { SupportConflict, SupportQueue } from "./support-queue.js";
 import {
+  SupportDeliveryOutbox,
+  type SupportDeliveryAdapters
+} from "./support-delivery-outbox.js";
+import {
   SupportChannelIntake,
   type ExternalSupportChannel,
   type RelayEnvelope,
@@ -15,7 +19,48 @@ import {
 
 const id = Type.String({ pattern: "^[a-f0-9-]{36}$" });
 const params = Type.Object({ id }, { additionalProperties: false });
-const pagination = Type.Object({ before: Type.Optional(id) }, { additionalProperties: false });
+const pagination = Type.Object(
+  {
+    before: Type.Optional(id),
+    status: Type.Optional(Type.Union([Type.Literal("open"), Type.Literal("closed")])),
+    priority: Type.Optional(
+      Type.Union([
+        Type.Literal("low"),
+        Type.Literal("normal"),
+        Type.Literal("high"),
+        Type.Literal("urgent")
+      ])
+    ),
+    assigned_to: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
+    unassigned: Type.Optional(Type.Union([Type.Literal("true"), Type.Literal("false")]))
+  },
+  { additionalProperties: false }
+);
+const triage = Type.Object(
+  {
+    expected_version: Type.Integer({ minimum: 1, maximum: 100 }),
+    priority: Type.Optional(
+      Type.Union([
+        Type.Literal("low"),
+        Type.Literal("normal"),
+        Type.Literal("high"),
+        Type.Literal("urgent")
+      ])
+    ),
+    assigned_to: Type.Optional(
+      Type.Union([Type.String({ minLength: 1, maxLength: 160 }), Type.Null()])
+    )
+  },
+  { additionalProperties: false, minProperties: 2 }
+);
+const deliveryReconciliation = Type.Object(
+  {
+    expected_version: Type.Integer({ minimum: 1 }),
+    outcome: Type.Union([Type.Literal("delivered"), Type.Literal("not_delivered")]),
+    provider_message_id: Type.Optional(Type.String({ minLength: 1, maxLength: 160 }))
+  },
+  { additionalProperties: false }
+);
 const category = Type.Union([
   Type.Literal("technical"),
   Type.Literal("billing"),
@@ -41,6 +86,7 @@ export function registerSupportRoutes(
   deps: {
     sqlite: DatabaseSync;
     admins: readonly string[];
+    deliveryAdapters?: SupportDeliveryAdapters;
     relayKeys?: SupportRelayKeys;
     identityStore?: Pick<IdentityStore, "getSession" | "getActor">;
     identityFor: (request: FastifyRequest) => IdentityContext;
@@ -48,6 +94,7 @@ export function registerSupportRoutes(
   }
 ) {
   const queue = new SupportQueue(deps.sqlite);
+  const delivery = new SupportDeliveryOutbox(deps.sqlite, deps.deliveryAdapters ?? {});
   const intake = new SupportChannelIntake(deps.sqlite, deps.relayKeys ?? {});
   const origin = new URL(deps.origin).origin;
   const access = (
@@ -152,14 +199,101 @@ export function registerSupportRoutes(
     (request, reply) =>
       access(request, reply, false, true, (owner) => queue.create(owner, "site", request.body))
   );
+  app.get("/api/v1/support-admin/summary", (request, reply) =>
+    access(request, reply, true, false, (owner) => queue.summary(owner))
+  );
+  app.get("/api/v1/support-admin/agents", (request, reply) =>
+    access(request, reply, true, false, () => ({
+      items: deps.admins.map((id) => ({ id }))
+    }))
+  );
+  app.get("/api/v1/support-admin/deliveries", (request, reply) =>
+    access(request, reply, true, false, () => ({
+      items: delivery.list(),
+      summary: delivery.summary(),
+      adapters: {
+        email: Boolean(deps.deliveryAdapters?.email),
+        telegram: Boolean(deps.deliveryAdapters?.telegram)
+      }
+    }))
+  );
+  app.post<{
+    Params: { id: string };
+    Body: { expected_version: number; priority?: "low" | "normal" | "high" | "urgent"; assigned_to?: string | null };
+  }>(
+    "/api/v1/support-admin/tickets/:id/triage",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: triage }
+    },
+    (request, reply) =>
+      access(request, reply, true, true, (owner) => {
+        try {
+          const { expected_version, ...changes } = request.body;
+          return queue.triage(owner, request.params.id, expected_version, changes, deps.admins);
+        } catch (error) {
+          if (!(error instanceof SupportConflict)) throw error;
+          const status =
+            error.message === "SUPPORT_NOT_FOUND"
+              ? 404
+              : error.message === "SUPPORT_INVALID_INPUT"
+                ? 400
+                : 409;
+          return reply.code(status).send({ error: error.message });
+        }
+      })
+  );
+  app.post<{
+    Params: { id: string };
+    Body: { expected_version: number; outcome: "delivered" | "not_delivered"; provider_message_id?: string };
+  }>(
+    "/api/v1/support-admin/deliveries/:id/reconcile",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: deliveryReconciliation }
+    },
+    (request, reply) =>
+      access(request, reply, true, true, () => {
+        try {
+          return delivery.reconcile(
+            request.params.id,
+            request.body.expected_version,
+            request.body.outcome,
+            request.body.provider_message_id
+          );
+        } catch (error) {
+          const code = error instanceof Error ? error.message : "SUPPORT_DELIVERY_ERROR";
+          const status =
+            code === "SUPPORT_DELIVERY_NOT_FOUND"
+              ? 404
+              : code === "SUPPORT_DELIVERY_INVALID_RECONCILIATION"
+                ? 400
+                : 409;
+          return reply.code(status).send({ error: code });
+        }
+      })
+  );
   for (const admin of [false, true]) {
     const prefix = admin ? "/api/v1/support-admin/tickets" : base + "/tickets";
-    app.get<{ Querystring: { before?: string } }>(
+    app.get<{
+      Querystring: {
+        before?: string;
+        status?: "open" | "closed";
+        priority?: "low" | "normal" | "high" | "urgent";
+        assigned_to?: string;
+        unassigned?: "true" | "false";
+      };
+    }>(
       prefix,
       { validatorCompiler: TypeBoxValidatorCompiler, schema: { querystring: pagination } },
       (request, reply) =>
         access(request, reply, admin, false, (owner) =>
-          queue.list(owner, admin, request.query.before)
+          queue.list(owner, admin, request.query.before, {
+            status: request.query.status,
+            priority: request.query.priority,
+            assigned_to: request.query.assigned_to,
+            unassigned: request.query.unassigned === "true"
+          })
         )
     );
     app.get<{ Params: { id: string } }>(
