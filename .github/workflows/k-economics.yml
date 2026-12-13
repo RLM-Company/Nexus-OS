@@ -3,6 +3,7 @@ name: K economics checks
 on:
   push:
     branches:
+      - integration/kosmora-tariff-windows-review
       - integration/kosmora-final-offline-candidate
       - integration/kosmora-complete-acceptance-review
       - integration/kosmora-release-evidence-review

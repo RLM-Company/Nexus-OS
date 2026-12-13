@@ -181,3 +181,79 @@ it("previews frozen plan allowances without consuming credits or bypassing the a
     QuotaExceededError
   );
 });
+
+it("enforces optional rolling five-hour and seven-day caps with exact boundaries", async () => {
+  const { db } = await fixture();
+  const policy = parseEntitlementPolicy(
+    JSON.stringify({
+      default_plan: "base",
+      plans: [
+        {
+          code: "base",
+          version: 2,
+          limits: [{ meter: "model_tokens", daily: 1000, monthly: 5000, five_hour: 60, weekly: 100 }]
+        }
+      ]
+    })
+  )!;
+  const account = new AccountStore(db.sqlite, null, null, policy);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-01T22:00:00Z"));
+  const request = { owner: "a", meter: "model_tokens" as const, units: 1 };
+  const id = account.reserve("a", "window-first", 0, 60, "main", "p", "mock", "m");
+  account.releaseBeforeDispatch(id);
+  expect(entitlementStatus(db.sqlite, "a", policy)).toMatchObject({
+    limits: [
+      {
+        rolling_windows: {
+          five_hour: {
+            limit: 60,
+            used: 60,
+            remaining: 0,
+            next_expiry_at: "2026-12-02T03:00:00.000Z"
+          },
+          weekly: { limit: 100, used: 60, remaining: 40 }
+        }
+      }
+    ]
+  });
+  vi.setSystemTime(new Date("2026-12-02T02:59:59.999Z"));
+  expect(() => previewEntitlement(db.sqlite, policy, request)).toThrow("PLAN_FIVE_HOUR_LIMIT");
+  expect(() => account.reserve("a", "window-denied", 0, 1, "main", "p", "mock", "m")).toThrow(
+    QuotaExceededError
+  );
+  expect(entitlementStatus(db.sqlite, "b", policy)).toMatchObject({
+    limits: [{ rolling_windows: { five_hour: { used: 0 }, weekly: { used: 0 } } }]
+  });
+  vi.setSystemTime(new Date("2026-12-02T03:00:00Z"));
+  const restarted = new AccountStore(db.sqlite, null, null, policy);
+  restarted.reserve("a", "window-second", 0, 40, "main", "p", "mock", "m");
+  grantTokenCredits(db.sqlite, "a", "window-credit", 1000);
+  expect(() => previewEntitlement(db.sqlite, policy, request)).toThrow("PLAN_WEEKLY_LIMIT");
+  vi.setSystemTime(new Date("2026-12-08T21:59:59.999Z"));
+  expect(() => previewEntitlement(db.sqlite, policy, request)).toThrow("PLAN_WEEKLY_LIMIT");
+  vi.setSystemTime(new Date("2026-12-08T22:00:00Z"));
+  expect(previewEntitlement(db.sqlite, policy, request).reserved).toBe(false);
+  expect(entitlementStatus(db.sqlite, "a", policy)).toMatchObject({
+    limits: [{ rolling_windows: { five_hour: { used: 0 }, weekly: { used: 40, remaining: 60 } } }]
+  });
+});
+
+it("rejects incomplete or inverted rolling configurations", () => {
+  const parse = (extra: object) =>
+    parseEntitlementPolicy(
+      JSON.stringify({
+        default_plan: "base",
+        plans: [
+          { code: "base", version: 2, limits: [{ meter: "model_tokens", daily: 60, monthly: 80, ...extra }] }
+        ]
+      })
+    );
+  expect(() => parse({ five_hour: 10 })).toThrow("INVALID_ENTITLEMENT_POLICY");
+  expect(() => parse({ five_hour: 20, weekly: 10 })).toThrow("INVALID_ENTITLEMENT_POLICY");
+  expect(() => parse({ five_hour: 0, weekly: 10 })).toThrow("INVALID_ENTITLEMENT_POLICY");
+  expect(parse({ five_hour: 10, weekly: 40 })?.plans[0]?.limits[0]).toMatchObject({
+    five_hour: 10,
+    weekly: 40
+  });
+});

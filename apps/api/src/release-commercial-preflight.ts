@@ -80,7 +80,11 @@ export function assessCommercialProposal(raw: unknown, now = Date.now()) {
     const plan = entitlement?.plans.find((item) => item.code === entitlement.default_plan);
     const limit = plan?.limits.find((item) => item.meter === meter);
     const defaultPlanAllows =
-      !!limit && row.max_units <= limit.daily && row.max_units <= limit.monthly;
+      !!limit &&
+      row.max_units <= limit.daily &&
+      row.max_units <= limit.monthly &&
+      (limit.five_hour === undefined || row.max_units <= limit.five_hour) &&
+      (limit.weekly === undefined || row.max_units <= limit.weekly);
     let quote: number | null = null;
     if (spend) {
       try {
