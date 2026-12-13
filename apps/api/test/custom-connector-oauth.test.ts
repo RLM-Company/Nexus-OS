@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { requestPinnedPublicHttps } from "../src/mcp-transport.js";
 import { openDatabase, ProjectStore, runMigrations } from "@cosmora/db";
 import { expect, it, vi } from "vitest";
 import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
@@ -83,7 +84,7 @@ it("exchanges code with S256 verifier and exact scope, rejects unexpected privil
   if (requirement.kind !== "oauth2") throw Error("Bad fixture");
   const approved = profiles()[0]!;
   let returnedScope = "contacts.read";
-  const request = vi.fn<typeof import("../src/mcp-transport.js").requestPinnedPublicHttps>(
+  const request = vi.fn<typeof requestPinnedPublicHttps>(
     (url, init, guard) => {
       guard?.();
       expect(url).toEqual(new URL(profile.token));
