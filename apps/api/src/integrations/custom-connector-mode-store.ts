@@ -30,7 +30,7 @@ const validateMode = (mode: CustomMode, subject: string) => {
   if (mode === "chat" || mode === "project_chat") {
     if (subject !== "") throw Error("CUSTOM_MODE_SUBJECT_INVALID");
   } else if (["work", "koscode", "stars", "automation"].includes(mode)) {
-    if (!/^[A-Za-z0-9_:.\-]{1,256}$/u.test(subject)) throw Error("CUSTOM_MODE_SUBJECT_INVALID");
+    if (!/^[A-Za-z0-9_:.-]{1,256}$/u.test(subject)) throw Error("CUSTOM_MODE_SUBJECT_INVALID");
   } else throw Error("CUSTOM_MODE_INVALID");
 };
 const ids = (row: ModeGrant) => JSON.parse(row.operation_ids_json) as string[];
