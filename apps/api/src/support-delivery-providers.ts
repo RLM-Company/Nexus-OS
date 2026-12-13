@@ -71,8 +71,7 @@ export function createLocalMtaSupportAdapter(
 /** Telegram Bot API. Only explicit 429 responses are retryable; network and
  * server errors are ambiguous because Telegram may already have accepted it. */
 export function createTelegramSupportAdapter(token: string, fetcher: Fetcher = fetch) {
-  if (!/^\d{5,15}:[A-Za-z0-9_-]{25,}$/u.test(token))
-    throw Error("SUPPORT_TELEGRAM_TOKEN_INVALID");
+  if (!/^\d{5,15}:[A-Za-z0-9_-]{25,}$/u.test(token)) throw Error("SUPPORT_TELEGRAM_TOKEN_INVALID");
   return {
     async send(input: SupportDeliveryRequest): Promise<SupportDeliveryOutcome> {
       if (input.channel !== "telegram" || !/^\d{1,20}$/u.test(input.recipient))
@@ -94,8 +93,7 @@ export function createTelegramSupportAdapter(token: string, fetcher: Fetcher = f
       } catch {
         return { status: "uncertain", code: "TELEGRAM_TRANSPORT_OUTCOME_UNKNOWN" };
       }
-      if (response.status === 429)
-        return { status: "retryable", code: "TELEGRAM_RATE_LIMITED" };
+      if (response.status === 429) return { status: "retryable", code: "TELEGRAM_RATE_LIMITED" };
       if (response.status >= 500)
         return { status: "uncertain", code: "TELEGRAM_SERVER_OUTCOME_UNKNOWN" };
       if (!response.ok) return { status: "failed", code: "TELEGRAM_REJECTED" };
@@ -133,7 +131,10 @@ export function configuredSupportDeliveryAdapters(
   if (env.KOSMORA_SUPPORT_EMAIL_DELIVERY_ENABLED === "true") {
     if (!env.KOSMORA_SENDMAIL_PATH || !env.KOSMORA_EMAIL_FROM)
       throw Error("SUPPORT_EMAIL_DELIVERY_MISCONFIGURED");
-    adapters.email = createLocalMtaSupportAdapter(env.KOSMORA_SENDMAIL_PATH, env.KOSMORA_EMAIL_FROM);
+    adapters.email = createLocalMtaSupportAdapter(
+      env.KOSMORA_SENDMAIL_PATH,
+      env.KOSMORA_EMAIL_FROM
+    );
   }
   if (env.KOSMORA_SUPPORT_TELEGRAM_DELIVERY_ENABLED === "true") {
     if (!env.KOSMORA_TELEGRAM_BOT_TOKEN) throw Error("SUPPORT_TELEGRAM_DELIVERY_MISCONFIGURED");

@@ -68,9 +68,12 @@ it("supports audited priority and assignment with owner isolation and MFA admin 
     expect(list.json<{ items: Array<{ id: string }> }>().items.map((item) => item.id)).toContain(
       ticket.id
     );
-    expect(
-      (await app.inject({ url: "/api/v1/support-admin/summary" })).json()
-    ).toMatchObject({ open: 1, unassigned: 0, urgent: 1, assigned_to_me: 1 });
+    expect((await app.inject({ url: "/api/v1/support-admin/summary" })).json()).toMatchObject({
+      open: 1,
+      unassigned: 0,
+      urgent: 1,
+      assigned_to_me: 1
+    });
     const adminNotifications = await app.inject({
       url: "/api/v1/support-admin/notifications"
     });
@@ -118,9 +121,9 @@ it("supports audited priority and assignment with owner isolation and MFA admin 
       ).statusCode
     ).toBe(400);
     const queue = new SupportQueue(db.sqlite);
-    expect(() =>
-      queue.triage("tech", ticket.id, 1, { priority: "low" }, ["tech"])
-    ).toThrow("SUPPORT_VERSION_CONFLICT");
+    expect(() => queue.triage("tech", ticket.id, 1, { priority: "low" }, ["tech"])).toThrow(
+      "SUPPORT_VERSION_CONFLICT"
+    );
   } finally {
     await app.close();
     db.close();

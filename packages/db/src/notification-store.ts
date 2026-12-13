@@ -273,10 +273,11 @@ export class NotificationStore {
     const items: OwnerNotification[] = events.map((event) => ({
       ...event,
       read: Boolean(read.get(owner, event.id)),
-      priority:
-        ["awaiting_approval", "blocked", "failed", "paused", "support_reply"].includes(event.kind)
-          ? "action_required"
-          : "normal"
+      priority: ["awaiting_approval", "blocked", "failed", "paused", "support_reply"].includes(
+        event.kind
+      )
+        ? "action_required"
+        : "normal"
     }));
     return { items, unread: items.filter((item) => !item.read).length };
   }

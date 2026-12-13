@@ -79,8 +79,7 @@ it("never retries ambiguous delivery automatically and requires explicit reconci
     const adapter = {
       send: vi.fn(() => {
         calls += 1;
-        if (calls === 1)
-          return Promise.reject(Error("network timeout after provider acceptance"));
+        if (calls === 1) return Promise.reject(Error("network timeout after provider acceptance"));
         return Promise.resolve({
           status: "sent" as const,
           provider_message_id: "provider-message-2"

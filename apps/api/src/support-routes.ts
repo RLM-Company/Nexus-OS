@@ -6,10 +6,7 @@ import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
 import { Type } from "typebox";
 import { assertCustomOwnerSession } from "./integrations/custom-connector-session.js";
 import { SupportConflict, SupportQueue } from "./support-queue.js";
-import {
-  SupportDeliveryOutbox,
-  type SupportDeliveryAdapters
-} from "./support-delivery-outbox.js";
+import { SupportDeliveryOutbox, type SupportDeliveryAdapters } from "./support-delivery-outbox.js";
 import {
   SupportChannelIntake,
   type ExternalSupportChannel,
@@ -256,7 +253,11 @@ export function registerSupportRoutes(
   );
   app.post<{
     Params: { id: string };
-    Body: { expected_version: number; priority?: "low" | "normal" | "high" | "urgent"; assigned_to?: string | null };
+    Body: {
+      expected_version: number;
+      priority?: "low" | "normal" | "high" | "urgent";
+      assigned_to?: string | null;
+    };
   }>(
     "/api/v1/support-admin/tickets/:id/triage",
     {
@@ -282,7 +283,11 @@ export function registerSupportRoutes(
   );
   app.post<{
     Params: { id: string };
-    Body: { expected_version: number; outcome: "delivered" | "not_delivered"; provider_message_id?: string };
+    Body: {
+      expected_version: number;
+      outcome: "delivered" | "not_delivered";
+      provider_message_id?: string;
+    };
   }>(
     "/api/v1/support-admin/deliveries/:id/reconcile",
     {

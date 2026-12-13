@@ -21,6 +21,7 @@ same-origin Origin. Назначать можно только участник�
 Владелец видит приоритет и ответы, но не внутренние ID/журнал назначений.
 
 Admin API:
+
 - /api/v1/support-admin/tickets
 - /api/v1/support-admin/summary
 - /api/v1/support-admin/agents

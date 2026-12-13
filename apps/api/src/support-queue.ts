@@ -45,10 +45,7 @@ const validText = (value: string, max: number) =>
   value.length <= max &&
   !hasUnsupportedControl(value);
 const validSubject = (value: string) =>
-  validText(value, 160) &&
-  !value.includes("\r") &&
-  !value.includes("\n") &&
-  !value.includes("\t");
+  validText(value, 160) && !value.includes("\r") && !value.includes("\n") && !value.includes("\t");
 
 export class SupportQueue {
   constructor(private readonly sqlite: DatabaseSync) {}
@@ -302,7 +299,16 @@ export class SupportQueue {
         "INSERT INTO kosmora_support_ticket_events(id,ticket_id,actor_id,event_type,from_value,to_value,version,created_at) VALUES(?,?,?,?,?,?,?,?)"
       );
       if (priorityChanged)
-        event.run(randomUUID(), id, actor, "priority_changed", ticket.priority, priority, version, at);
+        event.run(
+          randomUUID(),
+          id,
+          actor,
+          "priority_changed",
+          ticket.priority,
+          priority,
+          version,
+          at
+        );
       if (assignmentChanged)
         event.run(
           randomUUID(),
@@ -370,7 +376,18 @@ export class SupportQueue {
            VALUES(?,?,?,?,?,?,'open',1,?,?,
              (SELECT generation FROM kosmora_support_channel_consent WHERE owner_id=? AND channel=?))`
         )
-        .run(id, owner, channel, input.client_request_id, input.subject, input.category, at, at, owner, channel);
+        .run(
+          id,
+          owner,
+          channel,
+          input.client_request_id,
+          input.subject,
+          input.category,
+          at,
+          at,
+          owner,
+          channel
+        );
       const messageId = randomUUID();
       this.sqlite
         .prepare(
@@ -427,13 +444,31 @@ export class SupportQueue {
         .prepare(
           "INSERT INTO kosmora_support_ticket_events(id,ticket_id,actor_id,event_type,from_value,to_value,version,created_at) VALUES(?,?,?,?,?,?,?,?)"
         )
-        .run(randomUUID(), id, actor, "reply_added", ticket.status, admin ? "support" : "owner", version + 1, at);
+        .run(
+          randomUUID(),
+          id,
+          actor,
+          "reply_added",
+          ticket.status,
+          admin ? "support" : "owner",
+          version + 1,
+          at
+        );
       if (ticket.status !== nextStatus)
         this.sqlite
           .prepare(
             "INSERT INTO kosmora_support_ticket_events(id,ticket_id,actor_id,event_type,from_value,to_value,version,created_at) VALUES(?,?,?,?,?,?,?,?)"
           )
-          .run(randomUUID(), id, actor, "status_changed", ticket.status, nextStatus, version + 1, at);
+          .run(
+            randomUUID(),
+            id,
+            actor,
+            "status_changed",
+            ticket.status,
+            nextStatus,
+            version + 1,
+            at
+          );
       if (admin && ticket.channel !== "site")
         this.sqlite
           .prepare(

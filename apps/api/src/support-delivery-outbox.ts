@@ -59,15 +59,11 @@ const principal = (row: StoredRow): string | null => {
   if (!row.verified_at) return null;
   if (row.channel === "email") {
     const value = row.email?.toLowerCase();
-    return value && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(value)
-      ? value
-      : null;
+    return value && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(value) ? value : null;
   }
-  return row.telegram_id && /^[1-9][0-9]{0,19}$/u.test(row.telegram_id)
-    ? row.telegram_id
-    : null;
+  return row.telegram_id && /^[1-9][0-9]{0,19}$/u.test(row.telegram_id) ? row.telegram_id : null;
 };
-const safeCode = (value: string) => /^[A-Z0-9_]{1,64}$/u.test(value) ? value : "PROVIDER_ERROR";
+const safeCode = (value: string) => (/^[A-Z0-9_]{1,64}$/u.test(value) ? value : "PROVIDER_ERROR");
 
 export class SupportDeliveryOutbox {
   constructor(
@@ -195,14 +191,12 @@ export class SupportDeliveryOutbox {
       row.cancel_requested ||
       row.owner_id !== claim.owner_id ||
       row.channel !== claim.channel ||
-      row.lifecycle_state && row.lifecycle_state !== "active" ||
+      (row.lifecycle_state && row.lifecycle_state !== "active") ||
       this.recipient(row) !== claim.recipient
     )
       return false;
     const state = this.sqlite
-      .prepare(
-        "SELECT state,claim_token FROM kosmora_support_delivery_outbox WHERE id=?"
-      )
+      .prepare("SELECT state,claim_token FROM kosmora_support_delivery_outbox WHERE id=?")
       .get(claim.id) as { state: string; claim_token: string | null } | undefined;
     return state?.state === "sending" && state.claim_token === claim.claim_token;
   }
@@ -216,11 +210,7 @@ export class SupportDeliveryOutbox {
         .get(claim.id) as
         | { state: string; claim_token: string | null; cancel_requested: number; attempts: number }
         | undefined;
-      if (
-        !current ||
-        current.state !== "sending" ||
-        current.claim_token !== claim.claim_token
-      )
+      if (!current || current.state !== "sending" || current.claim_token !== claim.claim_token)
         return false;
       const at = this.now();
       if (outcome.status === "sent") {
@@ -261,7 +251,13 @@ export class SupportDeliveryOutbox {
               next_attempt_at=?,claim_token=NULL,claimed_until=NULL,version=version+1,updated_at=?
              WHERE id=? AND claim_token=?`
           )
-          .run(safeCode(outcome.code), new Date(Date.parse(at) + delay).toISOString(), at, claim.id, claim.claim_token);
+          .run(
+            safeCode(outcome.code),
+            new Date(Date.parse(at) + delay).toISOString(),
+            at,
+            claim.id,
+            claim.claim_token
+          );
         return true;
       }
       this.sqlite
@@ -306,9 +302,9 @@ export class SupportDeliveryOutbox {
     return "failed";
   }
 
-  async dispatchOne(channel: ExternalSupportChannel): Promise<
-    "disabled" | "idle" | "cancelled" | "sent" | "retry" | "uncertain" | "failed"
-  > {
+  async dispatchOne(
+    channel: ExternalSupportChannel
+  ): Promise<"disabled" | "idle" | "cancelled" | "sent" | "retry" | "uncertain" | "failed"> {
     const adapter = this.adapters[channel];
     if (!adapter) return "disabled";
     const claim = this.claimDue(channel);
@@ -362,9 +358,7 @@ export class SupportDeliveryOutbox {
 
   summary() {
     const rows = this.sqlite
-      .prepare(
-        "SELECT state,COUNT(*) AS count FROM kosmora_support_delivery_outbox GROUP BY state"
-      )
+      .prepare("SELECT state,COUNT(*) AS count FROM kosmora_support_delivery_outbox GROUP BY state")
       .all() as Array<{ state: string; count: number }>;
     return Object.fromEntries(rows.map((row) => [row.state, Number(row.count)]));
   }

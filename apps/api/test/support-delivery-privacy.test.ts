@@ -14,11 +14,7 @@ it("cancels pending support deliveries at the privacy fence", async () => {
         "INSERT INTO auth_accounts(owner_id,email,password_hash,verified_at,created_at,updated_at) VALUES(?,?,?,?,?,?)"
       )
       .run("alice", "alice@example.test", "fixture-password-hash", at, at, at);
-    new SupportChannelIntake(db.sqlite, { email: "d".repeat(64) }).consent(
-      "alice",
-      "email",
-      true
-    );
+    new SupportChannelIntake(db.sqlite, { email: "d".repeat(64) }).consent("alice", "email", true);
     const queue = new SupportQueue(db.sqlite);
     const ticket = queue.create("alice", "email", {
       client_request_id: "privacy-support-001",
@@ -61,11 +57,7 @@ it("fails closed while an outbound support send is still in flight", async () =>
         "INSERT INTO auth_accounts(owner_id,email,password_hash,verified_at,created_at,updated_at) VALUES(?,?,?,?,?,?)"
       )
       .run("alice", "alice@example.test", "fixture-password-hash", at, at, at);
-    new SupportChannelIntake(db.sqlite, { email: "e".repeat(64) }).consent(
-      "alice",
-      "email",
-      true
-    );
+    new SupportChannelIntake(db.sqlite, { email: "e".repeat(64) }).consent("alice", "email", true);
     const queue = new SupportQueue(db.sqlite);
     const ticket = queue.create("alice", "email", {
       client_request_id: "privacy-support-002",
@@ -89,9 +81,7 @@ it("fails closed while an outbound support send is still in flight", async () =>
       "Support deliveries require verified drain"
     );
     expect(
-      db.sqlite
-        .prepare("SELECT state,cancel_requested FROM kosmora_support_delivery_outbox")
-        .get()
+      db.sqlite.prepare("SELECT state,cancel_requested FROM kosmora_support_delivery_outbox").get()
     ).toMatchObject({ state: "sending", cancel_requested: 1 });
   } finally {
     db.close();

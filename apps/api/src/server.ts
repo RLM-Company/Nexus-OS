@@ -516,12 +516,16 @@ try {
     ownerActive: (ownerId) => ownerPrivacy.overview(ownerId).lifecycle === "active"
   });
   ownerPrivacy.register(
-    new AccountCorePrivacyAdapter(database.sqlite, async (owner) => {
-      await Promise.all([
-        managerBackgroundCoordinator?.quiesceOwner(owner),
-        generalChatBackgroundCoordinator?.quiesceOwner(owner)
-      ]);
-    }, (owner) => supportDeliveryOutbox.quiesce(owner))
+    new AccountCorePrivacyAdapter(
+      database.sqlite,
+      async (owner) => {
+        await Promise.all([
+          managerBackgroundCoordinator?.quiesceOwner(owner),
+          generalChatBackgroundCoordinator?.quiesceOwner(owner)
+        ]);
+      },
+      (owner) => supportDeliveryOutbox.quiesce(owner)
+    )
   );
   ownerPrivacy.register(
     new DocumentsPrivacyAdapter(
