@@ -11,6 +11,7 @@ on:
       - ".github/workflows/windows-desktop.yml"
       - "RELEASE_1_0/INTEGRATED_EVIDENCE_RU.md"
       - "RELEASE_1_0/COMPLETE_ACCEPTANCE_RU.md"
+      - "RELEASE_1_0/OFFLINE_FREEZE_RU.md"
   workflow_dispatch:
     inputs:
       live_smoke:
