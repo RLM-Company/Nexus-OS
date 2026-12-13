@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import styles from "./builder.module.css";
+import { PublicationPreview } from "./publication";
 import { ModeProposals } from "./mode-proposals";
 import { ConnectorGrant } from "./execution";
 
@@ -671,6 +672,14 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
           key={saved.draft.connector_id + ":" + String(saved.revision) + ":" + saved.state}
           projectId={projectId}
           saved={saved}
+        />
+      )}
+      {saved?.state === "draft" && (
+        <PublicationPreview
+          key={saved.draft.connector_id + ":" + String(saved.revision)}
+          projectId={projectId}
+          revision={saved.revision}
+          draft={saved.draft}
         />
       )}
       <ModeProposals
