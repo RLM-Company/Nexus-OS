@@ -85,12 +85,20 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
     const query = new URLSearchParams(window.location.search);
     const returnedConnector = query.get("connector");
     const oauthResult = query.get("custom_oauth");
-    if (oauthResult && returnedConnector && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(returnedConnector)) {
+    if (
+      oauthResult &&
+      returnedConnector &&
+      /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(returnedConnector)
+    ) {
       void json<Saved>(path + "/" + encodeURIComponent(returnedConnector), controller.signal)
         .then((value) => {
           if (!controller.signal.aborted) {
             setSaved(value);
-            setMessage(oauthResult === "connected" ? "OAuth завершён. Проверьте состояние ограниченного доступа." : "OAuth отменён.");
+            setMessage(
+              oauthResult === "connected"
+                ? "OAuth завершён. Проверьте состояние ограниченного доступа."
+                : "OAuth отменён."
+            );
           }
         })
         .catch(() => undefined);
