@@ -57,7 +57,9 @@ export class CloudComputeAdmission {
     try {
       if (
         this.sqlite
-          .prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'")
+          .prepare(
+            "SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'"
+          )
           .get(input.owner)
       )
         throw Error("CLOUD_OWNER_FENCED");
@@ -148,7 +150,12 @@ export class CloudComputeAdmission {
    * allocation is terminated. A digest pins evidence, not its truth.
    * Expiry, timeout, process restart or browser request cannot release it.
    */
-  recordVerifiedStop(owner: string, lease: string, digest: string, time = new Date().toISOString()) {
+  recordVerifiedStop(
+    owner: string,
+    lease: string,
+    digest: string,
+    time = new Date().toISOString()
+  ) {
     timestamp(time);
     if (!/^[a-f0-9]{64}$/u.test(digest)) throw Error("CLOUD_STOP_EVIDENCE_INVALID");
     const changed = this.sqlite

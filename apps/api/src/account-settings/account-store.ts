@@ -787,7 +787,9 @@ export class AccountStore {
       usage_holds: query("SELECT * FROM kosmora_usage_holds WHERE owner_id=?"),
       spend_admissions: query("SELECT * FROM kosmora_spend_admissions WHERE owner_id=?"),
       entitlement_terms: query("SELECT * FROM kosmora_entitlement_terms WHERE owner_id=?"),
-      cloud_compute_admissions: query("SELECT * FROM kosmora_cloud_compute_admissions WHERE owner_id=?"),
+      cloud_compute_admissions: query(
+        "SELECT * FROM kosmora_cloud_compute_admissions WHERE owner_id=?"
+      ),
       entitlement_admissions: query(
         "SELECT * FROM kosmora_entitlement_admissions WHERE owner_id=?"
       ),

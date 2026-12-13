@@ -70,9 +70,9 @@ it("fails closed without cloud rights and shares a physical pool across owners",
   });
   expect(() => admission.reserve(request("alice", "second"), time)).toThrow("CLOUD_PLAN_LIMIT");
   expect(() => admission.reserve(request("bob", "second"), time)).toThrow("CLOUD_POOL_LIMIT");
-  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_cloud_compute_admissions").get()?.n).toBe(
-    1
-  );
+  expect(
+    db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_cloud_compute_admissions").get()?.n
+  ).toBe(1);
 });
 
 it("does not release uncertain or expired leases after restart, nor allow duplicate dispatch", async () => {
