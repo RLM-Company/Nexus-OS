@@ -140,9 +140,7 @@ it("drains an in-flight adapter without scheduling a retry after the privacy fen
     resolveSend?.({ status: "retryable", code: "DEFINITE_PROVIDER_REJECTION" });
     await Promise.all([dispatch, quiescing]);
     expect(
-      db.sqlite
-        .prepare("SELECT state,last_error_code FROM kosmora_support_delivery_outbox")
-        .get()
+      db.sqlite.prepare("SELECT state,last_error_code FROM kosmora_support_delivery_outbox").get()
     ).toMatchObject({ state: "cancelled", last_error_code: "DELIVERY_OWNER_FENCED" });
   } finally {
     db.close();
