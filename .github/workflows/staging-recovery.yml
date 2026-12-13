@@ -3,6 +3,7 @@ name: Staging recovery and incident rehearsal
 on:
   push:
     branches:
+      - integration/kosmora-support-delivery-review
       - integration/kosmora-support-queue-review
       - integration/kosmora-final-offline-candidate
       - integration/kosmora-complete-acceptance-review
