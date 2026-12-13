@@ -137,6 +137,43 @@ export class CloudComputeAdmission {
     }
   }
 
+  /** Durable one-shot claim, before any possible external effect.
+   * The uncertain state continues to occupy capacity until a verified stop. */
+  claimDispatch(owner: string, lease: string, time = new Date().toISOString()): void {
+    timestamp(time);
+    this.sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.sqlite
+        .prepare(
+          `SELECT cpu_millis,memory_mib,gpus,duration_seconds
+           FROM kosmora_cloud_compute_admissions
+           WHERE owner_id=? AND lease_id=? AND state='reserved' AND expires_at>?`
+        )
+        .get(owner, lease, time);
+      const plan = entitlementCloud(this.sqlite, owner, this.policy, time);
+      if (
+        !row ||
+        !plan ||
+        plan.max_concurrent < 1 ||
+        Number(row.cpu_millis) > plan.max_cpu_millis ||
+        Number(row.memory_mib) > plan.max_memory_mib ||
+        Number(row.gpus) > plan.max_gpus ||
+        Number(row.duration_seconds) > plan.max_duration_seconds ||
+        this.sqlite
+          .prepare(
+            "SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'"
+          )
+          .get(owner)
+      )
+        throw Error("CLOUD_DISPATCH_DENIED");
+      this.markUncertain(owner, lease);
+      this.sqlite.exec("COMMIT");
+    } catch (error) {
+      this.sqlite.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   markUncertain(owner: string, lease: string): void {
     const changed = this.sqlite
       .prepare(
