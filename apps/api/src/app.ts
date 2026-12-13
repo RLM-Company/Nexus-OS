@@ -1093,12 +1093,18 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       dependencies.customConnectorRuntime.oauth
     );
   if (dependencies.customConnectorRuntime?.oauth)
-    registerCustomOAuthRoutes(app, {
-      ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
-      ...(dependencies.emergencyStopStore ? { stop: dependencies.emergencyStopStore } : {}),
-      ownerActive: (ownerId) => (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
-      origin: dependencies.config.webOrigin, identityFor
-    }, dependencies.customConnectorRuntime.oauth);
+    registerCustomOAuthRoutes(
+      app,
+      {
+        ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+        ...(dependencies.emergencyStopStore ? { stop: dependencies.emergencyStopStore } : {}),
+        ownerActive: (ownerId) =>
+          (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+        origin: dependencies.config.webOrigin,
+        identityFor
+      },
+      dependencies.customConnectorRuntime.oauth
+    );
   if (dependencies.customMcpRuntime)
     registerCustomMcpRoutes(
       app,
