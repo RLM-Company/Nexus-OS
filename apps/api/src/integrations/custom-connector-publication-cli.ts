@@ -1,5 +1,8 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { assembleCatalogPublication, reviewCatalogSubmission } from "./custom-connector-publication.js";
+import {
+  assembleCatalogPublication,
+  reviewCatalogSubmission
+} from "./custom-connector-publication.js";
 
 // Offline operator tooling only. Use reviewed files in protected local custody.
 // Never reads environment secrets, writes a catalog, or contacts a provider.
@@ -30,9 +33,10 @@ try {
     process.stdout.write(JSON.stringify(candidate, null, 2) + "\n");
   } else throw Error("CUSTOM_PUBLICATION_INVALID");
 } catch (error) {
-  const message = error instanceof Error && /^CUSTOM_[A-Z0-9_]+$/u.test(error.message)
-    ? error.message
-    : "CUSTOM_PUBLICATION_FAILED";
+  const message =
+    error instanceof Error && /^CUSTOM_[A-Z0-9_]+$/u.test(error.message)
+      ? error.message
+      : "CUSTOM_PUBLICATION_FAILED";
   process.stderr.write(message + "\n");
   process.exitCode = 1;
 }
