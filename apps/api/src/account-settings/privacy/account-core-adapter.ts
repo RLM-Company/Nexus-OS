@@ -183,6 +183,9 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
       ),
       token_credit_grants: select("SELECT * FROM kosmora_token_credit_grants WHERE owner_id=?"),
       support_tickets: select("SELECT * FROM kosmora_support_tickets WHERE owner_id=?"),
+      support_channel_consent: select(
+        "SELECT channel,consented_at FROM kosmora_support_channel_consent WHERE owner_id=?"
+      ),
       support_messages: select(
         "SELECT m.id,m.ticket_id,m.author_kind,m.message,m.created_at,m.sequence FROM kosmora_support_messages m JOIN kosmora_support_tickets t ON t.id=m.ticket_id WHERE t.owner_id=?"
       ),
@@ -275,6 +278,7 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
         "DELETE FROM kosmora_support_messages WHERE ticket_id IN (SELECT id FROM kosmora_support_tickets WHERE owner_id=?)"
       );
       deleted += n("DELETE FROM kosmora_support_tickets WHERE owner_id=?");
+      deleted += n("DELETE FROM kosmora_support_channel_consent WHERE owner_id=?");
       deleted += n("DELETE FROM adaptive_ui_profiles WHERE owner_id=?");
       deleted += n("DELETE FROM context_memory_settings WHERE owner_id=?");
       deleted += n("DELETE FROM context_memory_usage WHERE owner_id=?");

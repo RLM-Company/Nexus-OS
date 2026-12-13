@@ -6,6 +6,12 @@ import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
 import { Type } from "typebox";
 import { assertCustomOwnerSession } from "./integrations/custom-connector-session.js";
 import { SupportConflict, SupportQueue } from "./support-queue.js";
+import {
+  SupportChannelIntake,
+  type ExternalSupportChannel,
+  type RelayEnvelope,
+  type SupportRelayKeys
+} from "./support-channel-intake.js";
 
 const id = Type.String({ pattern: "^[a-f0-9-]{36}$" });
 const params = Type.Object({ id }, { additionalProperties: false });
@@ -35,12 +41,14 @@ export function registerSupportRoutes(
   deps: {
     sqlite: DatabaseSync;
     admins: readonly string[];
+    relayKeys?: SupportRelayKeys;
     identityStore?: Pick<IdentityStore, "getSession" | "getActor">;
     identityFor: (request: FastifyRequest) => IdentityContext;
     origin: string;
   }
 ) {
   const queue = new SupportQueue(deps.sqlite);
+  const intake = new SupportChannelIntake(deps.sqlite, deps.relayKeys ?? {});
   const origin = new URL(deps.origin).origin;
   const access = (
     request: FastifyRequest,
@@ -83,12 +91,61 @@ export function registerSupportRoutes(
   };
   const base = "/api/v1/support";
   app.get(base + "/channels", (request, reply) =>
-    access(request, reply, false, false, () => ({
+    access(request, reply, false, false, (owner) => ({
       site: { available: true },
-      email: { available: false, reason: "SUPPORT_MAIL_NOT_CONNECTED" },
-      telegram: { available: false, reason: "SUPPORT_TELEGRAM_NOT_CONNECTED" }
+      email: intake.status(owner, "email"),
+      telegram: intake.status(owner, "telegram")
     }))
   );
+  for (const channel of ["email", "telegram"] as const satisfies ExternalSupportChannel[]) {
+    app.post<{ Body: { enabled: boolean } }>(
+      base + "/channels/" + channel + "/consent",
+      {
+        bodyLimit: 1024,
+        validatorCompiler: TypeBoxValidatorCompiler,
+        schema: { body: Type.Object({ enabled: Type.Boolean() }, { additionalProperties: false }) }
+      },
+      (request, reply) =>
+        access(request, reply, false, true, (owner) => {
+          try {
+            assertCustomOwnerSession(deps.identityFor(request), deps.identityStore);
+          } catch {
+            return reply.code(403).send({ error: "SUPPORT_MFA_REQUIRED" });
+          }
+          return intake.consent(owner, channel, request.body.enabled);
+        })
+    );
+    app.post<{ Body: RelayEnvelope }>(
+      base + "/relay/" + channel,
+      {
+        bodyLimit: 32768,
+        validatorCompiler: TypeBoxValidatorCompiler,
+        schema: {
+          body: Type.Object(
+            {
+              sender: Type.String({ minLength: 1, maxLength: 254 }),
+              event_id: Type.String({ minLength: 1, maxLength: 128 }),
+              sent_at: Type.String({ minLength: 24, maxLength: 24 }),
+              subject: Type.String({ minLength: 1, maxLength: 160 }),
+              message: Type.String({ minLength: 1, maxLength: 4000 })
+            },
+            { additionalProperties: false }
+          )
+        }
+      },
+      (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        const signature = request.headers["x-kosmora-support-signature"];
+        try {
+          if (typeof signature !== "string") throw new SupportConflict("SUPPORT_CHANNEL_DENIED");
+          return intake.ingest(channel, request.body, signature);
+        } catch (error) {
+          if (!(error instanceof SupportConflict)) throw error;
+          return reply.code(403).send({ error: "SUPPORT_CHANNEL_DENIED" });
+        }
+      }
+    );
+  }
   app.post<{ Body: Parameters<SupportQueue["create"]>[2] }>(
     base + "/tickets",
     { bodyLimit: 32768, validatorCompiler: TypeBoxValidatorCompiler, schema: { body: create } },
