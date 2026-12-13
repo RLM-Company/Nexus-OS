@@ -618,8 +618,12 @@ it("Koscode uses only the exact-run integration proposal tool and continues the 
     operations: [draft.operations[0]!.id], expected_generation: null, lifetime_seconds: 600
   });
   const name = f.customModes.tools(scope, "koscode", () => true, run.id)[0]!.definition.function.name;
-  responses.push(toolResponse(name, {}, "integration-fixture"), proposalResponse());
-  await f.wait(run.id, "proposed");
+  responses.push(
+    toolResponse(name, {}, "integration-fixture"),
+    toolResponse("propose_patch", { summary: "Fix addition", files: [changes[0]!] }, "patch")
+  );
+  await expect.poll(() => f.get(run.id).status, { timeout: 5000 }).not.toBe("running");
+  expect(f.get(run.id), JSON.stringify({ error: f.get(run.id).error, calls: f.providerCalls.length })).toMatchObject({ status: "proposed" });
   expect(f.providerCalls).toHaveLength(2);
   expect(JSON.stringify(f.providerCalls[0]?.tools)).toContain(name);
   expect(JSON.stringify(f.providerCalls[1]?.messages)).toContain("PROPOSAL_ONLY");
