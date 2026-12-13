@@ -11,6 +11,7 @@ on:
       - integration/kosmora-integrations-v2-oauth
       - integration/kosmora-integrations-v2-modes
       - integration/kosmora-integrations-v2-publication
+      - integration/kosmora-integrations-v2-refresh
 
 permissions:
   contents: read
