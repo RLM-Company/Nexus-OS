@@ -16,17 +16,19 @@ const request: SupportDeliveryRequest = {
 const token = "12345:" + "x".repeat(35);
 
 it("sends Telegram messages as plain text and records the provider receipt", async () => {
-  const fetcher = vi.fn(async () =>
-    new Response(JSON.stringify({ ok: true, result: { message_id: 42 } }), { status: 200 })
-  ) as unknown as typeof fetch;
+  const fetcher = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) =>
+    Promise.resolve(
+      new Response(JSON.stringify({ ok: true, result: { message_id: 42 } }), { status: 200 })
+    )
+  );
   const adapter = createTelegramSupportAdapter(token, fetcher);
   await expect(adapter.send(request)).resolves.toEqual({
     status: "sent",
     provider_message_id: "telegram:42"
   });
-  const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
-  expect(url).toBe(`https://api.telegram.org/bot${token}/sendMessage`);
-  expect(JSON.parse(String(init.body))).toMatchObject({
+  const [url, init] = fetcher.mock.calls[0]!;
+  expect(String(url)).toBe(`https://api.telegram.org/bot${token}/sendMessage`);
+  expect(JSON.parse(init?.body as string)).toMatchObject({
     chat_id: request.recipient,
     text: `Ответ поддержки Kosmora: ${request.subject}\n\n${request.message}`
   });
@@ -34,28 +36,22 @@ it("sends Telegram messages as plain text and records the provider receipt", asy
 });
 
 it("retries only an explicit Telegram rate-limit response", async () => {
-  const rateLimited = createTelegramSupportAdapter(
-    token,
-    (async () => new Response(JSON.stringify({ ok: false }), { status: 429 })) as typeof fetch
-  );
+  const rateLimitedFetch: typeof fetch = () =>
+    Promise.resolve(new Response(JSON.stringify({ ok: false }), { status: 429 }));
+  const rateLimited = createTelegramSupportAdapter(token, rateLimitedFetch);
   await expect(rateLimited.send(request)).resolves.toEqual({
     status: "retryable",
     code: "TELEGRAM_RATE_LIMITED"
   });
-  const serverError = createTelegramSupportAdapter(
-    token,
-    (async () => new Response("upstream error", { status: 502 })) as typeof fetch
-  );
+  const serverErrorFetch: typeof fetch = () =>
+    Promise.resolve(new Response("upstream error", { status: 502 }));
+  const serverError = createTelegramSupportAdapter(token, serverErrorFetch);
   await expect(serverError.send(request)).resolves.toEqual({
     status: "uncertain",
     code: "TELEGRAM_SERVER_OUTCOME_UNKNOWN"
   });
-  const networkError = createTelegramSupportAdapter(
-    token,
-    (async () => {
-      throw Error("connection reset");
-    }) as typeof fetch
-  );
+  const networkErrorFetch: typeof fetch = () => Promise.reject(Error("connection reset"));
+  const networkError = createTelegramSupportAdapter(token, networkErrorFetch);
   await expect(networkError.send(request)).resolves.toMatchObject({ status: "uncertain" });
 });
 

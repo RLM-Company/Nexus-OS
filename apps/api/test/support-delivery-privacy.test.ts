@@ -58,9 +58,9 @@ it("fails closed while an outbound support send is still in flight", async () =>
     const at = new Date().toISOString();
     db.sqlite
       .prepare(
-        "INSERT INTO auth_accounts(owner_id,email,verified_at,created_at,updated_at) VALUES(?,?,?,?,?)"
+        "INSERT INTO auth_accounts(owner_id,email,password_hash,verified_at,created_at,updated_at) VALUES(?,?,?,?,?,?)"
       )
-      .run("alice", "alice@example.test", at, at, at);
+      .run("alice", "alice@example.test", "fixture-password-hash", at, at, at);
     new SupportChannelIntake(db.sqlite, { email: "e".repeat(64) }).consent(
       "alice",
       "email",

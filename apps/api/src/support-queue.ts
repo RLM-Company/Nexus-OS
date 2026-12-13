@@ -34,12 +34,21 @@ export type SupportListFilters = {
   unassigned?: boolean;
 };
 export class SupportConflict extends Error {}
+const hasUnsupportedControl = (value: string) =>
+  [...value].some((character) => {
+    const code = character.charCodeAt(0);
+    return (code < 32 && code !== 9 && code !== 10 && code !== 13) || code === 127;
+  });
 const validText = (value: string, max: number) =>
   typeof value === "string" &&
   value.trim().length > 0 &&
   value.length <= max &&
-  !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value);
-const validSubject = (value: string) => validText(value, 160) && !/[\r\n\t]/u.test(value);
+  !hasUnsupportedControl(value);
+const validSubject = (value: string) =>
+  validText(value, 160) &&
+  !value.includes("\r") &&
+  !value.includes("\n") &&
+  !value.includes("\t");
 
 export class SupportQueue {
   constructor(private readonly sqlite: DatabaseSync) {}

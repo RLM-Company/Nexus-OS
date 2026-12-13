@@ -91,52 +91,14 @@ export function createTelegramSupportAdapter(token: string, fetcher: Fetcher = f
       } catch {
         return { status: "uncertain", code: "TELEGRAM_TRANSPORT_OUTCOME_UNKNOWN" };
       }
+      if (response.status === 429)
+        return { status: "retryable", code: "TELEGRAM_RATE_LIMITED" };
+      if (response.status >= 500)
+        return { status: "uncertain", code: "TELEGRAM_SERVER_OUTCOME_UNKNOWN" };
+      if (!response.ok) return { status: "failed", code: "TELEGRAM_REJECTED" };
       let payload: unknown;
       try {
         payload = await response.json();
       } catch {
         return { status: "uncertain", code: "TELEGRAM_RESPONSE_UNREADABLE" };
       }
-      if (response.status === 429)
-        return { status: "retryable", code: "TELEGRAM_RATE_LIMITED" };
-      if (!response.ok) {
-        return response.status >= 500
-          ? { status: "uncertain", code: "TELEGRAM_SERVER_OUTCOME_UNKNOWN" }
-          : { status: "failed", code: "TELEGRAM_REJECTED" };
-      }
-      if (
-        payload &&
-        typeof payload === "object" &&
-        "ok" in payload &&
-        payload.ok === true &&
-        "result" in payload &&
-        payload.result &&
-        typeof payload.result === "object" &&
-        "message_id" in payload.result &&
-        (typeof payload.result.message_id === "number" ||
-          typeof payload.result.message_id === "string")
-      )
-        return {
-          status: "sent",
-          provider_message_id: "telegram:" + String(payload.result.message_id)
-        };
-      return { status: "uncertain", code: "TELEGRAM_RESPONSE_UNCONFIRMED" };
-    }
-  };
-}
-
-export function configuredSupportDeliveryAdapters(
-  env: NodeJS.ProcessEnv = process.env
-): SupportDeliveryAdapters {
-  const adapters: SupportDeliveryAdapters = {};
-  if (env.KOSMORA_SUPPORT_EMAIL_DELIVERY_ENABLED === "true") {
-    if (!env.KOSMORA_SENDMAIL_PATH || !env.KOSMORA_EMAIL_FROM)
-      throw Error("SUPPORT_EMAIL_DELIVERY_MISCONFIGURED");
-    adapters.email = createLocalMtaSupportAdapter(env.KOSMORA_SENDMAIL_PATH, env.KOSMORA_EMAIL_FROM);
-  }
-  if (env.KOSMORA_SUPPORT_TELEGRAM_DELIVERY_ENABLED === "true") {
-    if (!env.KOSMORA_TELEGRAM_BOT_TOKEN) throw Error("SUPPORT_TELEGRAM_DELIVERY_MISCONFIGURED");
-    adapters.telegram = createTelegramSupportAdapter(env.KOSMORA_TELEGRAM_BOT_TOKEN);
-  }
-  return adapters;
-}

@@ -40,9 +40,12 @@ it("delivers external support replies through an idempotent adapter contract", a
     expect(pending.state).toBe("pending");
     const requests: SupportDeliveryRequest[] = [];
     const adapter = {
-      send: vi.fn(async (request: SupportDeliveryRequest) => {
+      send: vi.fn((request: SupportDeliveryRequest) => {
         requests.push(request);
-        return { status: "sent" as const, provider_message_id: "provider-message-1" };
+        return Promise.resolve({
+          status: "sent" as const,
+          provider_message_id: "provider-message-1"
+        });
       })
     };
     const outbox = new SupportDeliveryOutbox(db.sqlite, { email: adapter });
@@ -74,10 +77,14 @@ it("never retries ambiguous delivery automatically and requires explicit reconci
     queue.respond("tech", ticket.id, 1, "Potentially delivered", true);
     let calls = 0;
     const adapter = {
-      send: vi.fn(async () => {
+      send: vi.fn(() => {
         calls += 1;
-        if (calls === 1) throw Error("network timeout after provider acceptance");
-        return { status: "sent" as const, provider_message_id: "provider-message-2" };
+        if (calls === 1)
+          return Promise.reject(Error("network timeout after provider acceptance"));
+        return Promise.resolve({
+          status: "sent" as const,
+          provider_message_id: "provider-message-2"
+        });
       })
     };
     const outbox = new SupportDeliveryOutbox(db.sqlite, { email: adapter });
