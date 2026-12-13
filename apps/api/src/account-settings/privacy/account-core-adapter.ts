@@ -220,7 +220,9 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
         "SELECT * FROM kosmora_entitlement_admissions WHERE owner_id=?"
       ),
       token_credit_grants: select("SELECT * FROM kosmora_token_credit_grants WHERE owner_id=?"),
-      support_tickets: select("SELECT * FROM kosmora_support_tickets WHERE owner_id=?"),
+      support_tickets: select(
+        "SELECT id,channel,client_request_id,subject,category,status,version,created_at,updated_at,priority,assigned_to FROM kosmora_support_tickets WHERE owner_id=?"
+      ),
       support_channel_consent: select(
         "SELECT channel,consented_at FROM kosmora_support_channel_consent WHERE owner_id=?"
       ),
