@@ -28,7 +28,12 @@ export function customConnectorGrantPrivacy(
     id: "custom-connector-grants",
     async quiesce(owner, epoch) {
       fence(owner, epoch, false);
-      await Promise.all([execution?.quiesce(owner), mcp?.quiesce(owner), builder?.quiesce(owner), oauth?.quiesce(owner)]);
+      await Promise.all([
+        execution?.quiesce(owner),
+        mcp?.quiesce(owner),
+        builder?.quiesce(owner),
+        oauth?.quiesce(owner)
+      ]);
       return { drained: true, fence_epoch: epoch };
     },
     export(owner) {
