@@ -3,6 +3,7 @@ import type { PrivacyAdapter } from "../account-settings/privacy/coordinator.js"
 import type { CustomConnectorExecution } from "./custom-connector-execution.js";
 import type { CustomMcpExecution } from "./custom-connector-mcp-execution.js";
 import type { CustomConnectorBuilder } from "./custom-connector-builder-service.js";
+import type { CustomConnectorOAuth } from "./custom-connector-oauth.js";
 
 /** Mandatory even when external execution is disabled: old sealed grants
  * still belong to the owner and must participate in deletion/export. */
@@ -10,7 +11,8 @@ export function customConnectorGrantPrivacy(
   db: DatabaseSync,
   execution?: CustomConnectorExecution,
   mcp?: CustomMcpExecution,
-  builder?: CustomConnectorBuilder
+  builder?: CustomConnectorBuilder,
+  oauth?: CustomConnectorOAuth
 ): PrivacyAdapter {
   const fence = (owner: string, epoch: number, deleting: boolean) => {
     if (
@@ -26,7 +28,7 @@ export function customConnectorGrantPrivacy(
     id: "custom-connector-grants",
     async quiesce(owner, epoch) {
       fence(owner, epoch, false);
-      await Promise.all([execution?.quiesce(owner), mcp?.quiesce(owner), builder?.quiesce(owner)]);
+      await Promise.all([execution?.quiesce(owner), mcp?.quiesce(owner), builder?.quiesce(owner), oauth?.quiesce(owner)]);
       return { drained: true, fence_epoch: epoch };
     },
     export(owner) {
