@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
 import type { CustomConnectorModeStore, CustomMode } from "./custom-connector-mode-store.js";
+import type { CustomScope } from "./custom-connector-store.js";
 import type { CustomConnectorHandoff } from "./custom-connector-handoff.js";
 
 const projectId = Type.String({ minLength: 1, maxLength: 128 });
@@ -14,7 +15,8 @@ export function registerCustomConnectorModeRoutes(
   app: FastifyInstance,
   deps: Pick<McpRouteDependencies, "origin" | "projects" | "identityFor" | "ownerActive" | "stop">,
   store: CustomConnectorModeStore,
-  handoff?: CustomConnectorHandoff
+  handoff?: CustomConnectorHandoff,
+  subjects?: (scope: CustomScope) => { mode: CustomMode; subject_id: string; status: string }[]
 ) {
   const origin = new URL(deps.origin).origin;
   const scope = (req: FastifyRequest, reply: FastifyReply, project: string, write: boolean) => {
@@ -61,6 +63,15 @@ export function registerCustomConnectorModeRoutes(
         proposals: store.proposals(owned),
         execution_enabled: false
       };
+    } catch (value) {
+      return error(reply, value);
+    }
+  });
+  app.get<{ Params: Params }>(path + "/subjects", { schema: { params: projectParams } }, (req, reply) => {
+    const owned = scope(req, reply, req.params.projectId, false);
+    if (!owned) return;
+    try {
+      return { items: subjects?.(owned) ?? [], execution_enabled: false };
     } catch (value) {
       return error(reply, value);
     }
