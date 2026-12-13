@@ -261,7 +261,7 @@ export class CustomConnectorModeStore {
           .prepare(
             "SELECT proposal_id,operation_id,created_at FROM kosmora_custom_connector_mode_proposals WHERE generation=? ORDER BY created_at DESC"
           )
-          .all(row.generation);
+          .all(row.generation) as Pick<Proposal, "proposal_id" | "operation_id" | "created_at">[];
         return items.map((item) => ({
           ...item,
           generation: row.generation,
