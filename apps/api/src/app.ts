@@ -1,3 +1,4 @@
+import type { CustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
 import { adaptProjectReasoningRequest } from "./account-settings/adaptive-reasoning.js";
 import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; // Harness 2 wiring (2 lines)
 import { registerDocumentWorkspaceRoutes } from "./document-workspace-routes.js";
@@ -314,6 +315,7 @@ import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 export interface AppDependencies {
   serviceAccounts?: ServiceAccounts;
   customConnectorStore?: CustomConnectorStore;
+  customConnectorCatalog?: CustomConnectorCatalog;
   customConnectorBuilder?: CustomConnectorBuilder;
   customConnectorModeStore?: CustomConnectorModeStore;
   customMcpRuntime?: { store: CustomMcpStore; execution: CustomMcpExecution };
@@ -1075,7 +1077,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         origin: dependencies.config.webOrigin,
         identityFor
       },
-      dependencies.customConnectorStore
+      dependencies.customConnectorStore,
+      dependencies.customConnectorCatalog
     );
   if (dependencies.customConnectorRuntime)
     registerCustomConnectorExecutionRoutes(
