@@ -29,7 +29,7 @@ import type { CustomMcpExecution } from "./integrations/custom-connector-mcp-exe
 import { registerCustomMcpRoutes } from "./integrations/custom-connector-mcp-routes.js";
 import type { CustomConnectorBuilder } from "./integrations/custom-connector-builder-service.js";
 import { registerCustomConnectorBuilderRoutes } from "./integrations/custom-connector-builder-routes.js";
-import type { CustomConnectorModeStore } from "./integrations/custom-connector-mode-store.js";
+import type { CustomConnectorModeStore, CustomMode } from "./integrations/custom-connector-mode-store.js";
 import { registerCustomConnectorModeRoutes } from "./integrations/custom-connector-mode-routes.js";
 import { CustomConnectorHandoff } from "./integrations/custom-connector-handoff.js";
 import { registerCustomConnectorLibraryRoutes } from "./integrations/custom-connector-library-routes.js";
@@ -1056,7 +1056,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
           )
         : undefined,
       ({ ownerId, projectId }) => {
-        const subjects = new Map<string, { mode: import('./integrations/custom-connector-mode-store.js').CustomMode; subject_id: string; status: string }>();
+        const subjects = new Map<string, { mode: CustomMode; subject_id: string; status: string }>();
         const works = dependencies.managerWorkStore;
         for (const work of works?.list(projectId, ownerId) ?? []) {
           if (['completed', 'failed', 'cancelled'].includes(work.status)) continue;
