@@ -1223,37 +1223,26 @@ export class ManagerWorkCoordinator {
           store.validateOrganizationMeetingTurn(work, value);
           store.validateOrganizationQuality(work, value);
           store.validateOrganizationRevision(work, value);
-          let savedProposals = 0;
-          for (const [index, call] of proposed.calls.entries()) {
-            if (signal.aborted || this.isStopped(this.current(work.id, work.owner_id))) break;
-            try {
-              await call.tool.invoke(
-                call.args,
-                proposalRequestId([work.id, raw!.runId, String(index)])
-              );
-              savedProposals++;
-            } catch {
-              /* Invalid or revoked proposals are never dispatched. */
+          if (proposed.calls.length && raw) {
+            let savedProposals = 0;
+            for (const [index, call] of proposed.calls.entries()) {
+              const latest = this.current(work.id, work.owner_id);
+              if (signal.aborted || this.isStopped(latest) || latest.version !== work.version)
+                throw Error("EMERGENCY_STOP");
+              try {
+                await call.tool.invoke(call.args, proposalRequestId([work.id, raw.runId, String(index)]));
+                savedProposals++;
+              } catch {
+                /* Invalid or revoked proposals are never dispatched. */
+              }
             }
+            const latest = this.current(work.id, work.owner_id);
+            if (signal.aborted || this.isStopped(latest) || latest.status !== "running" ||
+                latest.stage !== "draft" || latest.version !== work.version)
+              throw Error("EMERGENCY_STOP");
+            work = this.checkpoint(work, "Integration proposals saved: " + String(savedProposals) + "/" +
+                String(proposed.calls.length) + "; no external dispatch");
           }
-          if (signal.aborted || this.isStopped(this.current(work.id, work.owner_id)))
-            throw Error("EMERGENCY_STOP");
-          const afterProposals = this.current(work.id, work.owner_id);
-          if (
-            afterProposals.status !== "running" ||
-            afterProposals.stage !== "draft" ||
-            afterProposals.version !== work.version
-          )
-            throw Error("EMERGENCY_STOP");
-          if (proposed.calls.length)
-            work = this.checkpoint(
-              work,
-              "Integration proposals saved: " +
-                String(savedProposals) +
-                "/" +
-                String(proposed.calls.length) +
-                "; no external dispatch"
-            );
           work.draft = value;
           work.stage = work.plan?.needs_critic ? "review" : "publish";
           work = this.checkpoint(work, "Черновики файлов подготовлены; структура проверена");
