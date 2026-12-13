@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
 import type { CustomConnectorStore } from "./custom-connector-store.js";
+import { prepareCatalogSubmission } from "./custom-connector-publication.js";
 import { planCustomConnectorRequest } from "./custom-connector-request.js";
 import {
   exportCustomConnectorPackage,
@@ -200,6 +201,53 @@ export function registerCustomConnectorLibraryRoutes(
         return exportCustomConnectorPackage(
           store.read(owned, request.params.connectorId, request.query.revision).draft
         );
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
+
+  app.post<{
+    Params: ConnectorParams;
+    Body: {
+      revision: number;
+      draft_sha256: string;
+      id: string;
+      version: number;
+      title: string;
+      summary: string;
+      public_description_confirmed: boolean;
+    };
+  }>(
+    base + "/:connectorId/publication-preview",
+    {
+      bodyLimit: 8192,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            revision,
+            draft_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+            id: Type.String({ pattern: "^[a-z][a-z0-9_-]{0,47}$" }),
+            version: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+            title: Type.String({ minLength: 1, maxLength: 100 }),
+            summary: Type.String({ maxLength: 500 }),
+            public_description_confirmed: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      const owned = scope(request, reply, request.params.projectId, true);
+      if (!owned) return;
+      if (
+        dependencies.identityFor(request).assurance !== "multi_factor" ||
+        request.headers["x-kosmora-integration-consent"] !== "explicit"
+      )
+        return reply.code(403).send({ error: { code: "CUSTOM_MFA_AND_CONSENT_REQUIRED" } });
+      try {
+        return prepareCatalogSubmission(store, owned, request.params.connectorId, request.body);
       } catch (error) {
         return sendError(reply, error);
       }
