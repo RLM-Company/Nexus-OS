@@ -20,6 +20,18 @@ type Ticket = {
   version: number;
   created_at: string;
   updated_at: string;
+  priority: "low" | "normal" | "high" | "urgent";
+  assigned_to: string | null;
+};
+export type SupportTriage = {
+  priority?: "low" | "normal" | "high" | "urgent";
+  assigned_to?: string | null;
+};
+export type SupportListFilters = {
+  status?: "open" | "closed";
+  priority?: "low" | "normal" | "high" | "urgent";
+  assigned_to?: string;
+  unassigned?: boolean;
 };
 export class SupportConflict extends Error {}
 const validText = (value: string, max: number) =>
@@ -71,7 +83,18 @@ export class SupportQueue {
       version: ticket.version,
       created_at: ticket.created_at,
       updated_at: ticket.updated_at,
-      messages
+      priority: ticket.priority,
+      ...(admin ? { assigned_to: ticket.assigned_to } : {}),
+      messages,
+      ...(admin
+        ? {
+            events: this.sqlite
+              .prepare(
+                "SELECT actor_id,event_type,from_value,to_value,version,created_at FROM kosmora_support_ticket_events WHERE ticket_id=? ORDER BY version,created_at,id"
+              )
+              .all(ticket.id)
+          }
+        : {})
     };
   }
 
@@ -82,28 +105,127 @@ export class SupportQueue {
     return this.view(ticket, admin);
   }
 
-  list(owner: string, admin = false, before?: string) {
+  list(owner: string, admin = false, before?: string, filters: SupportListFilters = {}) {
     this.requireActive(owner);
     const rows = this.sqlite
       .prepare(
-        `SELECT t.id,t.owner_id,t.channel,t.subject,t.category,t.status,t.version,t.created_at,t.updated_at
+        `SELECT t.id,t.owner_id,t.channel,t.subject,t.category,t.status,t.version,
+          t.created_at,t.updated_at,t.priority,t.assigned_to
          FROM kosmora_support_tickets t
          WHERE (?=1 OR t.owner_id=?)
          AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
            WHERE l.owner_id=t.owner_id AND l.state<>'active')
          AND (? IS NULL OR t.id<?)
-         ORDER BY t.id DESC LIMIT 51`
+         AND (? IS NULL OR t.status=?)
+         AND (? IS NULL OR t.priority=?)
+         AND (? IS NULL OR t.assigned_to=?)
+         AND (?=0 OR t.assigned_to IS NULL)
+         ORDER BY t.updated_at DESC,t.id DESC LIMIT 51`
       )
-      .all(admin ? 1 : 0, owner, before ?? null, before ?? null);
+      .all(
+        admin ? 1 : 0,
+        owner,
+        before ?? null,
+        before ?? null,
+        admin ? (filters.status ?? null) : null,
+        admin ? (filters.status ?? null) : null,
+        admin ? (filters.priority ?? null) : null,
+        admin ? (filters.priority ?? null) : null,
+        admin ? (filters.assigned_to ?? null) : null,
+        admin ? (filters.assigned_to ?? null) : null,
+        admin && filters.unassigned ? 1 : 0
+      );
     return {
       items: rows.slice(0, 50).map((row) => {
-        if (admin) return row;
         const copy = { ...row };
-        delete copy.owner_id;
+        if (!admin) {
+          delete copy.owner_id;
+          delete copy.assigned_to;
+        }
         return copy;
       }),
       next_cursor: rows.length > 50 ? String(rows[49]?.id) : null
     };
+  }
+
+  summary(actor: string) {
+    this.requireActive(actor);
+    const row = this.sqlite
+      .prepare(
+        `SELECT COUNT(*) AS open,
+          SUM(CASE WHEN assigned_to IS NULL THEN 1 ELSE 0 END) AS unassigned,
+          SUM(CASE WHEN priority='urgent' THEN 1 ELSE 0 END) AS urgent,
+          SUM(CASE WHEN assigned_to=? THEN 1 ELSE 0 END) AS assigned_to_me
+         FROM kosmora_support_tickets WHERE status='open'
+         AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
+           WHERE l.owner_id=kosmora_support_tickets.owner_id AND l.state<>'active')`
+      )
+      .get(actor) as { open: number; unassigned: number; urgent: number; assigned_to_me: number };
+    return {
+      open: Number(row.open ?? 0),
+      unassigned: Number(row.unassigned ?? 0),
+      urgent: Number(row.urgent ?? 0),
+      assigned_to_me: Number(row.assigned_to_me ?? 0)
+    };
+  }
+
+  triage(
+    actor: string,
+    id: string,
+    expectedVersion: number,
+    input: SupportTriage,
+    allowedAssignees: readonly string[]
+  ) {
+    const keys = Object.keys(input);
+    if (
+      !Number.isSafeInteger(expectedVersion) ||
+      expectedVersion < 1 ||
+      keys.length === 0 ||
+      keys.some((key) => !["priority", "assigned_to"].includes(key)) ||
+      (input.priority !== undefined &&
+        !["low", "normal", "high", "urgent"].includes(input.priority)) ||
+      (input.assigned_to !== undefined &&
+        input.assigned_to !== null &&
+        !allowedAssignees.includes(input.assigned_to))
+    )
+      throw new SupportConflict("SUPPORT_INVALID_INPUT");
+    return this.transaction(() => {
+      this.requireActive(actor);
+      const ticket = this.ticket(id);
+      if (!ticket || !this.active(ticket.owner_id)) throw new SupportConflict("SUPPORT_NOT_FOUND");
+      if (ticket.version !== expectedVersion)
+        throw new SupportConflict("SUPPORT_VERSION_CONFLICT");
+      const priority = input.priority ?? ticket.priority;
+      const assignedTo = input.assigned_to === undefined ? ticket.assigned_to : input.assigned_to;
+      const priorityChanged = priority !== ticket.priority;
+      const assignmentChanged = assignedTo !== ticket.assigned_to;
+      if (!priorityChanged && !assignmentChanged) return this.view(ticket, true);
+      const version = ticket.version + 1;
+      if (version > 100) throw new SupportConflict("SUPPORT_MESSAGE_LIMIT");
+      const at = new Date().toISOString();
+      this.sqlite
+        .prepare(
+          "UPDATE kosmora_support_tickets SET priority=?,assigned_to=?,version=?,updated_at=? WHERE id=?"
+        )
+        .run(priority, assignedTo, version, at, id);
+      const event = this.sqlite.prepare(
+        "INSERT INTO kosmora_support_ticket_events(id,ticket_id,actor_id,event_type,from_value,to_value,version,created_at) VALUES(?,?,?,?,?,?,?,?)"
+      );
+      if (priorityChanged)
+        event.run(randomUUID(), id, actor, "priority_changed", ticket.priority, priority, version, at);
+      if (assignmentChanged)
+        event.run(
+          randomUUID(),
+          id,
+          actor,
+          "assignment_changed",
+          ticket.assigned_to,
+          assignedTo,
+          version,
+          at
+        );
+      return this.view(this.ticket(id)!, true);
+    });
   }
 
   /** Email/Telegram callers must first establish a verified owner binding.
@@ -158,13 +280,19 @@ export class SupportQueue {
            VALUES(?,?,?,?,?,?,'open',1,?,?)`
         )
         .run(id, owner, channel, input.client_request_id, input.subject, input.category, at, at);
+      const messageId = randomUUID();
       this.sqlite
         .prepare(
           `INSERT INTO kosmora_support_messages
            (id,ticket_id,author_id,author_kind,message,created_at,sequence)
            VALUES(?,?,?,'owner',?,?,1)`
         )
-        .run(randomUUID(), id, owner, input.message, at);
+        .run(messageId, id, owner, input.message, at);
+      this.sqlite
+        .prepare(
+          "INSERT INTO kosmora_support_ticket_events(id,ticket_id,actor_id,event_type,from_value,to_value,version,created_at) VALUES(?,?,?,'created',NULL,?,1,?)"
+        )
+        .run(randomUUID(), id, owner, input.category, at);
       return this.view(this.ticket(id)!);
     });
   }
@@ -193,15 +321,37 @@ export class SupportQueue {
         throw new SupportConflict("SUPPORT_VERSION_CONFLICT");
       if (ticket.version >= 100) throw new SupportConflict("SUPPORT_MESSAGE_LIMIT");
       const at = new Date().toISOString();
+      const messageId = randomUUID();
       this.sqlite
         .prepare(
           `INSERT INTO kosmora_support_messages
            (id,ticket_id,author_id,author_kind,message,created_at,sequence) VALUES(?,?,?,?,?,?,?)`
         )
-        .run(randomUUID(), id, actor, admin ? "support" : "owner", message, at, version + 1);
+        .run(messageId, id, actor, admin ? "support" : "owner", message, at, version + 1);
+      const nextStatus = close ? "closed" : "open";
       this.sqlite
         .prepare("UPDATE kosmora_support_tickets SET version=?,status=?,updated_at=? WHERE id=?")
-        .run(version + 1, close ? "closed" : "open", at, id);
+        .run(version + 1, nextStatus, at, id);
+      this.sqlite
+        .prepare(
+          "INSERT INTO kosmora_support_ticket_events(id,ticket_id,actor_id,event_type,from_value,to_value,version,created_at) VALUES(?,?,?,?,?,?,?,?)"
+        )
+        .run(randomUUID(), id, actor, "reply_added", ticket.status, admin ? "support" : "owner", version + 1, at);
+      if (ticket.status !== nextStatus)
+        this.sqlite
+          .prepare(
+            "INSERT INTO kosmora_support_ticket_events(id,ticket_id,actor_id,event_type,from_value,to_value,version,created_at) VALUES(?,?,?,?,?,?,?,?)"
+          )
+          .run(randomUUID(), id, actor, "status_changed", ticket.status, nextStatus, version + 1, at);
+      if (admin && ticket.channel !== "site")
+        this.sqlite
+          .prepare(
+            `INSERT INTO kosmora_support_delivery_outbox
+             (id,ticket_id,message_id,owner_id,channel,state,attempts,version,next_attempt_at,
+              cancel_requested,created_at,updated_at)
+             VALUES(?,?,?,?,?,'pending',0,1,?,0,?,?)`
+          )
+          .run(randomUUID(), id, messageId, ticket.owner_id, ticket.channel, at, at, at);
       return this.view(this.ticket(id)!, admin);
     });
   }
