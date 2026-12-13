@@ -100,11 +100,7 @@ it("drains an in-flight adapter without scheduling a retry after the privacy fen
         "INSERT INTO auth_accounts(owner_id,email,password_hash,verified_at,created_at,updated_at) VALUES(?,?,?,?,?,?)"
       )
       .run("alice", "alice@example.test", "fixture-password-hash", at, at, at);
-    new SupportChannelIntake(db.sqlite, { email: "f".repeat(64) }).consent(
-      "alice",
-      "email",
-      true
-    );
+    new SupportChannelIntake(db.sqlite, { email: "f".repeat(64) }).consent("alice", "email", true);
     const queue = new SupportQueue(db.sqlite);
     const ticket = queue.create("alice", "email", {
       client_request_id: "privacy-support-003",
