@@ -9,6 +9,8 @@ type Receipt = { owner: string; lease_id: string; stopped: true; evidence_sha256
  * No production adapter is registered by this module. */
 export interface CloudRunnerAdapter {
   start(allocation: Readonly<Allocation>): Promise<void>;
+  /** Must fence this lease permanently at the host, including late starts.
+   * A transient not-found result is not a termination receipt. */
   verifyStopped(owner: string, lease: string): Promise<Receipt | null>;
 }
 
@@ -34,7 +36,12 @@ export class CloudRunnerController {
 
   async reconcileStopped(owner: string, lease: string): Promise<boolean> {
     const receipt = await this.adapter.verifyStopped(owner, lease);
-    if (!receipt || receipt.owner !== owner || receipt.lease_id !== lease || receipt.stopped !== true)
+    if (
+      !receipt ||
+      receipt.owner !== owner ||
+      receipt.lease_id !== lease ||
+      receipt.stopped !== true
+    )
       return false;
     this.admission.recordVerifiedStop(owner, lease, receipt.evidence_sha256, this.now());
     return true;

@@ -51,6 +51,7 @@ import { registerPayRoutes } from "./pay-routes.js";
 import type { PayFulfillment } from "./pay-fulfillment.js";
 import { registerFinanceControlRoutes } from "./finance-control-routes.js";
 import { registerSecurityAndLegalRoutes, type LegalDocument } from "./security-legal-routes.js";
+import { registerSupportRoutes } from "./support-routes.js";
 import { RuntimeClock } from "@cosmora/model-gateway";
 import { ContextTooLargeError } from "@cosmora/core";
 import { TypeBoxValidatorCompiler, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
@@ -388,6 +389,7 @@ export interface AppDependencies {
   payFulfillment?: PayFulfillment;
   financeAdmins?: readonly string[];
   securityAdmins?: readonly string[];
+  supportAdmins?: readonly string[];
   legalDocuments?: readonly LegalDocument[];
   managerWorkCoordinator?: ManagerWorkCoordinator;
   usageStore?: UsageStore;
@@ -2262,6 +2264,14 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       sqlite: dependencies.accountStore.sqlite,
       admins: dependencies.securityAdmins ?? [],
       documents: dependencies.legalDocuments ?? [],
+      identityFor,
+      origin: dependencies.config.webOrigin
+    });
+  if (dependencies.accountStore)
+    registerSupportRoutes(app, {
+      sqlite: dependencies.accountStore.sqlite,
+      admins: dependencies.supportAdmins ?? [],
+      ...(dependencies.identityStore ? { identityStore: dependencies.identityStore } : {}),
       identityFor,
       origin: dependencies.config.webOrigin
     });

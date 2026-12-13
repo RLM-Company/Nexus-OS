@@ -729,6 +729,7 @@ try {
     payStore: new PayStore(database.sqlite),
     financeAdmins,
     securityAdmins: parseSecurityAdmins(process.env.KOSMORA_SECURITY_ADMIN_IDS),
+    supportAdmins: parseSecurityAdmins(process.env.KOSMORA_SUPPORT_ADMIN_IDS),
     legalDocuments: parseLegalDocuments(process.env.KOSMORA_APPROVED_LEGAL_DOCUMENTS_JSON),
     ...(payOffers
       ? {
