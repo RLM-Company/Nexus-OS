@@ -487,6 +487,8 @@ export class AccountStore {
             attempt,
             stage: kind,
             meter,
+            provider,
+            model,
             units: meter === "model_tokens" ? maxTokens : 1
           });
         } catch {

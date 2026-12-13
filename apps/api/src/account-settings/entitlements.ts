@@ -17,7 +17,8 @@ type Limit = {
   five_hour?: number;
   weekly?: number;
 };
-type Plan = { code: string; version: number; limits: Limit[] };
+type Route = { provider: string; model: string; meter: SpendMeter };
+type Plan = { code: string; version: number; limits: Limit[]; routes?: Route[] };
 export type EntitlementPolicy = { default_plan: string; plans: Plan[] };
 const invalid = () => Error("INVALID_ENTITLEMENT_POLICY");
 const record = (value: unknown): Record<string, unknown> => {
@@ -42,7 +43,8 @@ const code = (value: unknown): string => {
 };
 function parsePlan(raw: unknown): Plan {
   const value = record(raw);
-  keys(value, ["code", "version", "limits"]);
+  const restricted = Object.hasOwn(value, "routes");
+  keys(value, restricted ? ["code", "version", "limits", "routes"] : ["code", "version", "limits"]);
   if (!Array.isArray(value.limits) || value.limits.length > meters.length) throw invalid();
   const used = new Set<string>();
   const limits = value.limits.map((item: unknown): Limit => {
@@ -62,7 +64,34 @@ function parsePlan(raw: unknown): Plan {
     if (five_hour > weekly) throw invalid();
     return { ...legacy, five_hour, weekly };
   });
-  return { code: code(value.code), version: number(value.version), limits };
+  const plan = { code: code(value.code), version: number(value.version), limits };
+  if (!restricted) return plan;
+  if (!Array.isArray(value.routes) || value.routes.length > 128) throw invalid();
+  const seen = new Set<string>();
+  const routes = value.routes.map((item: unknown): Route => {
+    const row = record(item);
+    keys(row, ["provider", "model", "meter"]);
+    const { provider, model } = row;
+    const meter = row.meter as SpendMeter;
+    if (
+      typeof provider !== "string" ||
+      !provider ||
+      provider.length > 128 ||
+      provider.trim() !== provider ||
+      typeof model !== "string" ||
+      !model ||
+      model.length > 200 ||
+      model.trim() !== model ||
+      Array.from(provider + model).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) ||
+      !used.has(meter)
+    )
+      throw invalid();
+    const key = JSON.stringify([provider, model, meter]);
+    if (seen.has(key)) throw invalid();
+    seen.add(key);
+    return { provider, model, meter };
+  });
+  return { ...plan, routes };
 }
 
 export function parseEntitlementPolicy(raw: string | undefined): EntitlementPolicy | null {
@@ -314,6 +343,18 @@ function rollingLimits(sqlite: DatabaseSync, owner: string, limit: Limit, time: 
   };
 }
 
+/** An omitted allowlist preserves legacy behavior; an empty one denies every
+ * model/media route. This is an extra entitlement gate, never a provider grant. */
+export function planAllowsRoute(plan: Plan, route: Partial<Route>): boolean {
+  return (
+    plan.routes === undefined ||
+    plan.routes.some(
+      (item) =>
+        item.provider === route.provider && item.model === route.model && item.meter === route.meter
+    )
+  );
+}
+
 type Admission = {
   id: string;
   owner: string;
@@ -322,6 +363,8 @@ type Admission = {
   stage: "main" | "to_en" | "from_en";
   meter: SpendMeter;
   units: number;
+  provider?: string;
+  model?: string;
 };
 
 /** Same allowance calculation for a read-only preview and the atomic admission.
@@ -329,7 +372,7 @@ type Admission = {
 function calculateEntitlement(
   sqlite: DatabaseSync,
   policy: EntitlementPolicy,
-  input: Pick<Admission, "owner" | "meter" | "units">,
+  input: Pick<Admission, "owner" | "meter" | "units" | "provider" | "model">,
   time: string
 ) {
   number(input.units);
@@ -337,6 +380,7 @@ function calculateEntitlement(
   const { plan } = activePlan(sqlite, policy, input.owner, time);
   const limit = plan.limits.find((item) => item.meter === input.meter);
   if (!limit) throw Error("PLAN_METER_FORBIDDEN");
+  if (!planAllowsRoute(plan, input)) throw Error("PLAN_ROUTE_FORBIDDEN");
   const used = usedUnits(sqlite, input.owner, input.meter, time);
   if (input.units > limit.daily - used.daily) throw Error("PLAN_DAILY_LIMIT");
   const rolling = rollingLimits(sqlite, input.owner, limit, time);
@@ -355,7 +399,7 @@ function calculateEntitlement(
 export function previewEntitlement(
   sqlite: DatabaseSync,
   policy: EntitlementPolicy,
-  input: Pick<Admission, "owner" | "meter" | "units">,
+  input: Pick<Admission, "owner" | "meter" | "units" | "provider" | "model">,
   time = new Date().toISOString()
 ) {
   sqlite.exec("SAVEPOINT entitlement_preview");
@@ -422,7 +466,8 @@ export function entitlementCatalog(policy: EntitlementPolicy | null) {
     plans: (policy?.plans ?? []).map((plan) => ({
       code: plan.code,
       version: plan.version,
-      limits: plan.limits.map((limit) => ({ ...limit }))
+      limits: plan.limits.map((limit) => ({ ...limit })),
+      ...(plan.routes === undefined ? {} : { routes: plan.routes.map((route) => ({ ...route })) })
     }))
   };
 }
@@ -439,6 +484,7 @@ export function entitlementStatus(
     enabled: true,
     plan_code: plan.code,
     plan_version: plan.version,
+    ...(plan.routes === undefined ? {} : { routes: plan.routes.map((route) => ({ ...route })) }),
     term_ends_at: endsAt,
     automatic_renewal: false,
     calendar: "UTC",

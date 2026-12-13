@@ -95,3 +95,17 @@ it("preflight rejects a proposed operation exceeding either rolling window", () 
   };
   expect(assessCommercialProposal(proposed, now).configuration_checks_passed).toBe(false);
 });
+
+it("does not approve a priced route excluded by the default tariff", () => {
+  const input = fixture();
+  const plan = input.entitlements.plans[0]!;
+  expect(
+    assessCommercialProposal(
+      {
+        ...input,
+        entitlements: { ...input.entitlements, plans: [{ ...plan, routes: [] }] }
+      },
+      now
+    ).configuration_checks_passed
+  ).toBe(false);
+});

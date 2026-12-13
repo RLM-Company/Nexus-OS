@@ -297,3 +297,57 @@ it("uses the time index for rolling queries and keeps earlier receipts", async (
     1
   );
 });
+
+it("enforces exact tier routes atomically and freezes them in purchased terms", async () => {
+  const { db } = await fixture();
+  const route = { provider: "mock", model: "permitted", meter: "model_tokens" };
+  const base = { ...config.plans[0]!, routes: [route] };
+  const paid = { ...config.plans[1]!, routes: [{ ...route, model: "premium" }] };
+  const policy = parseEntitlementPolicy(
+    JSON.stringify({ default_plan: "base", plans: [base, paid] })
+  )!;
+  const account = new AccountStore(db.sqlite, null, null, policy);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+  const reserve = (owner: string, run: string, model: string, provider = "mock") =>
+    account.reserve(owner, run, 0, 10, "main", "p", provider, model);
+  expect(() => reserve("a", "denied", "premium")).toThrow(QuotaExceededError);
+  expect(() => reserve("a", "wrong-provider", "permitted", "other")).toThrow(QuotaExceededError);
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_entitlement_admissions").get()?.n).toBe(
+    0
+  );
+  expect(() =>
+    previewEntitlement(db.sqlite, policy, { owner: "a", meter: "model_tokens", units: 10 })
+  ).toThrow("PLAN_ROUTE_FORBIDDEN");
+  expect(reserve("a", "allowed", "permitted")).toBeTruthy();
+  grantPlanTerm(db.sqlite, policy, {
+    owner: "a",
+    source: "route-term",
+    plan: "extended",
+    startsAt: "2026-12-01T00:00:00.000Z",
+    endsAt: "2026-12-02T00:00:00.000Z"
+  });
+  const changed = parseEntitlementPolicy(
+    JSON.stringify({ default_plan: "base", plans: [base, { ...paid, version: 2, routes: [] }] })
+  )!;
+  const updated = new AccountStore(db.sqlite, null, null, changed);
+  expect(updated.reserve("a", "paid", 0, 10, "main", "p", "mock", "premium")).toBeTruthy();
+  expect(() => reserve("b", "foreign", "premium")).toThrow(QuotaExceededError);
+  vi.setSystemTime(new Date("2026-12-02T00:00:00Z"));
+  expect(() => reserve("a", "expired", "premium")).toThrow(QuotaExceededError);
+  expect(entitlementStatus(db.sqlite, "a", policy)).toMatchObject({ routes: [route] });
+});
+
+it("rejects duplicate and unentitled meters in route allowlists", () => {
+  const route = { provider: "mock", model: "m", meter: "model_tokens" };
+  const parse = (routes: object[]) =>
+    parseEntitlementPolicy(
+      JSON.stringify({
+        default_plan: "base",
+        plans: [{ ...config.plans[0], routes }]
+      })
+    );
+  expect(() => parse([route, route])).toThrow("INVALID_ENTITLEMENT_POLICY");
+  expect(() => parse([{ ...route, meter: "media:image" }])).toThrow("INVALID_ENTITLEMENT_POLICY");
+  expect(parse([])?.plans[0]?.routes).toEqual([]);
+});
