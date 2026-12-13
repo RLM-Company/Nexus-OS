@@ -3,6 +3,7 @@ import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
 import type { CustomConnectorGrantStore } from "./custom-connector-grant-store.js";
 import type { CustomConnectorExecution } from "./custom-connector-execution.js";
+import type { CustomConnectorOAuth } from "./custom-connector-oauth.js";
 
 const params = Type.Object({
   projectId: Type.String({ minLength: 1, maxLength: 128 }),
@@ -27,7 +28,8 @@ export function registerCustomConnectorExecutionRoutes(
   app: FastifyInstance,
   deps: Pick<McpRouteDependencies, "origin" | "projects" | "identityFor" | "ownerActive" | "stop">,
   grants: CustomConnectorGrantStore,
-  execution: CustomConnectorExecution
+  execution: CustomConnectorExecution,
+  oauth?: CustomConnectorOAuth
 ) {
   const base = "/api/v1/projects/:projectId/integrations/custom/:connectorId";
   const origin = new URL(deps.origin).origin;
@@ -98,7 +100,9 @@ export function registerCustomConnectorExecutionRoutes(
       if (!deps.stop || deps.stop.getBlockingStop(owned.projectId, owned.ownerId))
         return reply.code(409).send({ error: { code: "CUSTOM_EXECUTION_STOPPED" } });
       try {
-        return grants.connect(owned, req.params.connectorId, req.body);
+        const result = grants.connect(owned, req.params.connectorId, req.body);
+        oauth?.cancel(owned, req.params.connectorId);
+        return result;
       } catch (value) {
         return error(reply, value);
       }
@@ -115,6 +119,7 @@ export function registerCustomConnectorExecutionRoutes(
       if (!owned) return;
       try {
         const result = grants.revoke(owned, req.params.connectorId, req.body.generation);
+        oauth?.cancel(owned, req.params.connectorId);
         execution.abort(owned, req.params.connectorId, req.body.generation);
         return result;
       } catch (value) {
