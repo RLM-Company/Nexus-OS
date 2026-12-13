@@ -18,7 +18,12 @@ const denied = () => new SupportConflict("SUPPORT_CHANNEL_DENIED");
 export function parseSupportRelayKeys(env: NodeJS.ProcessEnv): SupportRelayKeys {
   const result: SupportRelayKeys = {};
   for (const channel of ["email", "telegram"] as const) {
-    const value = env[channel === "email" ? "KOSMORA_SUPPORT_EMAIL_RELAY_KEY" : "KOSMORA_SUPPORT_TELEGRAM_RELAY_KEY"];
+    const value =
+      env[
+        channel === "email"
+          ? "KOSMORA_SUPPORT_EMAIL_RELAY_KEY"
+          : "KOSMORA_SUPPORT_TELEGRAM_RELAY_KEY"
+      ];
     if (value === undefined) continue;
     if (!/^[a-f0-9]{64}$/u.test(value)) throw Error("INVALID_SUPPORT_RELAY_KEY");
     result[channel] = value;
@@ -38,7 +43,11 @@ function canonicalPrincipal(channel: ExternalSupportChannel, value: unknown): st
 /** Signature covers the exact normalized envelope, not arbitrary JSON
  * serialization. Only a trusted relay which independently authenticates
  * the sender may sign. A mail From header alone is never verification. */
-export function relaySignature(channel: ExternalSupportChannel, envelope: RelayEnvelope, key: string) {
+export function relaySignature(
+  channel: ExternalSupportChannel,
+  envelope: RelayEnvelope,
+  key: string
+) {
   return createHmac("sha256", Buffer.from(key, "hex"))
     .update(
       JSON.stringify([
@@ -66,7 +75,9 @@ export class SupportChannelIntake {
 
   private principal(owner: string, channel: ExternalSupportChannel): string | null {
     const row = this.sqlite
-      .prepare("SELECT email,telegram_id FROM auth_accounts WHERE owner_id=? AND verified_at IS NOT NULL")
+      .prepare(
+        "SELECT email,telegram_id FROM auth_accounts WHERE owner_id=? AND verified_at IS NOT NULL"
+      )
       .get(owner);
     return canonicalPrincipal(channel, channel === "email" ? row?.email : row?.telegram_id);
   }
@@ -94,7 +105,9 @@ export class SupportChannelIntake {
   status(owner: string, channel: ExternalSupportChannel) {
     const principal = this.principal(owner, channel);
     const row = this.sqlite
-      .prepare("SELECT principal_sha256 FROM kosmora_support_channel_consent WHERE owner_id=? AND channel=?")
+      .prepare(
+        "SELECT principal_sha256 FROM kosmora_support_channel_consent WHERE owner_id=? AND channel=?"
+      )
       .get(owner, channel);
     return {
       available: false,
@@ -104,7 +117,12 @@ export class SupportChannelIntake {
     };
   }
 
-  ingest(channel: ExternalSupportChannel, envelope: RelayEnvelope, signature: string, now = Date.now()) {
+  ingest(
+    channel: ExternalSupportChannel,
+    envelope: RelayEnvelope,
+    signature: string,
+    now = Date.now()
+  ) {
     const key = this.keys[channel];
     const sender = canonicalPrincipal(channel, envelope.sender);
     const at = Date.parse(envelope.sent_at);

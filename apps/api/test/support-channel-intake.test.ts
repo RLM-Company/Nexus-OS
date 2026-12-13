@@ -42,9 +42,7 @@ it("accepts only signed, consented current senders and deduplicates event IDs", 
     );
     expect(intake.ingest("email", envelope, sign())).toEqual({ accepted: true });
     expect(intake.ingest("email", envelope, sign())).toEqual({ accepted: true });
-    expect(
-      db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_support_tickets").get()?.n
-    ).toBe(1);
+    expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_support_tickets").get()?.n).toBe(1);
     const changed = { ...envelope, message: "conflicting replay" };
     expect(() => intake.ingest("email", changed, sign(changed))).toThrow(
       "SUPPORT_REQUEST_CONFLICT"
@@ -55,7 +53,9 @@ it("accepts only signed, consented current senders and deduplicates event IDs", 
     intake.consent("alice", "email", false);
     expect(() => intake.ingest("email", envelope, sign())).toThrow("SUPPORT_CHANNEL_DENIED");
     intake.consent("alice", "email", true);
-    db.sqlite.prepare("UPDATE auth_accounts SET email=? WHERE owner_id=?").run("new@example.test", "alice");
+    db.sqlite
+      .prepare("UPDATE auth_accounts SET email=? WHERE owner_id=?")
+      .run("new@example.test", "alice");
     expect(intake.status("alice", "email").account_linked).toBe(false);
     const next = { ...envelope, sender: "new@example.test", event_id: "new-event" };
     expect(() => intake.ingest("email", next, sign(next))).toThrow("SUPPORT_CHANNEL_DENIED");
@@ -113,11 +113,13 @@ it("requires current MFA for consent and a separate Telegram relay signature", a
     const accepted = await relay(relaySignature("telegram", envelope, telegramKey));
     expect(accepted.statusCode, accepted.body).toBe(200);
     expect(accepted.json()).toEqual({ accepted: true });
-    db.sqlite.prepare("UPDATE identity_sessions SET status='revoked' WHERE session_id=?").run(identity.session_id);
+    db.sqlite
+      .prepare("UPDATE identity_sessions SET status='revoked' WHERE session_id=?")
+      .run(identity.session_id);
     expect((await consent()).statusCode).toBe(403);
-    expect(
-      parseSupportRelayKeys({ KOSMORA_SUPPORT_EMAIL_RELAY_KEY: emailKey })
-    ).toEqual({ email: emailKey });
+    expect(parseSupportRelayKeys({ KOSMORA_SUPPORT_EMAIL_RELAY_KEY: emailKey })).toEqual({
+      email: emailKey
+    });
     expect(() =>
       parseSupportRelayKeys({
         KOSMORA_SUPPORT_EMAIL_RELAY_KEY: emailKey,
