@@ -22,7 +22,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Validate old and complete snapshot profiles
-        run: node --test deploy/release/test/staging-technical-acceptance.test.mjs deploy/release/test/staging-complete-acceptance.test.mjs
+        run: node --test deploy/release/test/staging-technical-acceptance.test.mjs deploy/release/test/staging-complete-acceptance.test.mjs deploy/release/test/collect-staging-acceptance.test.mjs
       - uses: pnpm/action-setup@v4
         with:
           version: 11.19.0
@@ -30,6 +30,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Formatting diagnostics
         run: |
-          pnpm exec prettier --write deploy/release/staging-technical-acceptance.mjs deploy/release/test/staging-complete-acceptance.test.mjs RELEASE_1_0/COMPLETE_ACCEPTANCE_RU.md .github/workflows/complete-acceptance-review.yml
+          pnpm exec prettier --write deploy/release/staging-technical-acceptance.mjs deploy/release/test/staging-complete-acceptance.test.mjs deploy/release/collect-staging-acceptance.mjs deploy/release/test/collect-staging-acceptance.test.mjs RELEASE_1_0/COMPLETE_ACCEPTANCE_RU.md .github/workflows/complete-acceptance-review.yml
           git diff
           git diff --exit-code

@@ -3,6 +3,7 @@ name: M offline deployment inputs
 on:
   push:
     branches:
+      - integration/kosmora-complete-acceptance-review
       - integration/kosmora-release-evidence-review
       - integration/kosmora-m-deployment-review
       - integration/kosmora-final-review-20261212
