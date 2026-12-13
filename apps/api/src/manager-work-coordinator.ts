@@ -1,3 +1,6 @@
+import type { CustomConnectorModeStore } from "./integrations/custom-connector-mode-store.js";
+import type { ProjectServiceTool } from "./integrations/chat-tools.js";
+import { workIntegrationTarget, workProposalInstruction, splitWorkProposals, proposalRequestId } from "./integrations/custom-connector-runtime-modes.js";
 import { gameV2Instruction, validateGeneratedGameV2 } from "@cosmora/contracts/game-project-v2";
 import { modelWorkSources, supplierWorkSources } from "./work-used-sources.js";
 import { validateGeneratedPresentation } from "@cosmora/contracts/presentation-package";
@@ -104,6 +107,7 @@ export interface ManagerWorkDependencies {
   ownerBudget?: WorkOwnerBudget;
   /** Сохранённые настройки владельца (имя и род) для Koswork. */
   accountStore?: AccountStore;
+  customConnectorModes?: CustomConnectorModeStore;
 }
 
 type PublishWorkInput = {
@@ -389,10 +393,31 @@ export class ManagerWorkCoordinator {
     return work;
   }
 
+  private integrationTools(work: ManagerWork, signal: AbortSignal): ProjectServiceTool[] {
+    if (work.stage !== "draft" || !this.dependencies.customConnectorModes) return [];
+    const targetFor = (current: ManagerWork) => workIntegrationTarget(
+      this.dependencies.store.sqlite,
+      current,
+      current.dag_binding ? this.dependencies.store.dag.get(current.dag_binding.graph_id, current.owner_id) : null
+    );
+    const target = targetFor(work);
+    if (!target) return [];
+    return this.dependencies.customConnectorModes.tools(
+      { ownerId: work.owner_id, projectId: work.project_id }, target.mode, () => {
+        if (signal.aborted) return false;
+        const latest = this.current(work.id, work.owner_id);
+        if (latest.status !== "running" || latest.stage !== "draft" || this.isStopped(latest)) return false;
+        const next = targetFor(latest);
+        return next?.mode === target.mode && next.subject === target.subject;
+      }, target.subject
+    );
+  }
+
   private request(
     work: ManagerWork,
     runId: string,
-    recalledMemory?: ContextMemoryBundle
+    recalledMemory?: ContextMemoryBundle,
+    proposalTools: readonly ProjectServiceTool[] = []
   ): ModelRequest {
     const stage = work.stage as keyof typeof prompts;
     const taskOnly = work.dag_binding?.task_only;
@@ -451,6 +476,7 @@ export class ManagerWorkCoordinator {
         role: "system",
         content:
           prompts[stage] +
+          workProposalInstruction(proposalTools) +
           "\n" +
           formaModelingInstruction(work.request.goal) +
           (work.dag_binding?.organization_dispatch
@@ -609,7 +635,7 @@ export class ManagerWorkCoordinator {
     return tagContextMemoryRequest(request, recalled);
   }
 
-  private async model(work: ManagerWork, signal: AbortSignal): Promise<string> {
+  private async model(work: ManagerWork, signal: AbortSignal) {
     const { store, projects, gateway } = this.dependencies;
     if (signal.aborted || this.isStopped(work)) throw new Error("EMERGENCY_STOP");
     // Every provider dispatch requires the shared AccountStore, even in demo paths.
@@ -697,7 +723,8 @@ export class ManagerWorkCoordinator {
             controller.signal
           );
       controller.signal.throwIfAborted();
-      const request = this.request(work, runId, recalled);
+      const proposalTools = this.integrationTools(work, controller.signal);
+      const request = this.request(work, runId, recalled, proposalTools);
       const snapshot = contextMemoryUsage(request);
       const memoryUsage = (attempt: number, phase: "dispatch_boundary" | "provider_completed") =>
         store.contextMemory.recordUsage({ kind: "project", id: work.project_id }, work.owner_id, {
@@ -844,7 +871,7 @@ export class ManagerWorkCoordinator {
         throw new Error("EXECUTION_BUDGET_EXCEEDED");
       // Empty/invalid output can fail Work without discarding verified provider usage.
       if (!content.trim()) throw new Error("INVALID_MODEL_OUTPUT");
-      return content;
+      return { content, proposalTools, runId };
     } catch (error) {
       if (!runCommitted)
         projects.failRun(
@@ -1055,7 +1082,7 @@ export class ManagerWorkCoordinator {
         let value: unknown;
         try {
           if (raw !== null) {
-            value = parseModelJson(raw);
+            value = parseModelJson(raw.content);
           } else if (stage === "plan") {
             value = businessPlan;
           } else {
@@ -1074,6 +1101,10 @@ export class ManagerWorkCoordinator {
             cause: error
           });
         }
+        const proposed = stage === "draft" && raw !== null
+          ? splitWorkProposals(value, raw.proposalTools)
+          : { draft: value, calls: [] };
+        value = proposed.draft;
         work.inflight_run_id = null;
         if (stage === "plan") {
           if (!Value.Check(ManagerWorkPlanSchema, value)) throw new Error("INVALID_MODEL_OUTPUT");
@@ -1180,6 +1211,16 @@ export class ManagerWorkCoordinator {
           store.validateOrganizationMeetingTurn(work, value);
           store.validateOrganizationQuality(work, value);
           store.validateOrganizationRevision(work, value);
+          let savedProposals = 0;
+          for (const [index, call] of proposed.calls.entries()) {
+            if (signal.aborted || this.isStopped(this.current(work.id, work.owner_id))) break;
+            try {
+              await call.tool.invoke(call.args, proposalRequestId([work.id, raw!.runId, String(index)]));
+              savedProposals++;
+            } catch { /* Invalid or revoked proposals are never dispatched. */ }
+          }
+          if (proposed.calls.length)
+            work = this.checkpoint(work, "Integration proposals saved: " + String(savedProposals) + "/" + String(proposed.calls.length) + "; no external dispatch");
           work.draft = value;
           work.stage = work.plan?.needs_critic ? "review" : "publish";
           work = this.checkpoint(work, "Черновики файлов подготовлены; структура проверена");
