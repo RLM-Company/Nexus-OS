@@ -288,18 +288,26 @@ function exactAuth(root: Obj, operation: Obj, swagger: boolean): ExactAuth | nul
       !isObject(flow.scopes) ||
       scopes.length > 32 ||
       new Set(scopes).size !== scopes.length ||
-      scopes.some((scope: unknown) =>
-        typeof scope !== "string" || !/^[\x21\x23-\x5b\x5d-\x7e]{1,256}$/u.test(scope) ||
-        !Object.hasOwn(flow.scopes as Obj, scope))
-    ) return null;
+      scopes.some(
+        (scope: unknown) =>
+          typeof scope !== "string" ||
+          !/^[\x21\x23-\x5b\x5d-\x7e]{1,256}$/u.test(scope) ||
+          !Object.hasOwn(flow.scopes as Obj, scope)
+      )
+    )
+      return null;
     try {
       baseUrl(flow.authorizationUrl);
       baseUrl(flow.tokenUrl);
       return {
-        kind: "oauth2", authorization_url: new URL(flow.authorizationUrl).href,
-        token_url: new URL(flow.tokenUrl).href, scopes: (scopes as string[]).sort()
+        kind: "oauth2",
+        authorization_url: new URL(flow.authorizationUrl).href,
+        token_url: new URL(flow.tokenUrl).href,
+        scopes: (scopes as string[]).sort()
       };
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
   if (scopes.length !== 0) return null;
   if (scheme.type === "http" && scheme.scheme === "bearer") return { kind: "bearer" };
