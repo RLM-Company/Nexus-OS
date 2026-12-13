@@ -270,13 +270,12 @@ export class SupportDeliveryOutbox {
     });
   }
 
-  async dispatchOne(channel: ExternalSupportChannel): Promise<
-    "disabled" | "idle" | "cancelled" | "sent" | "retry" | "uncertain" | "failed"
-  > {
-    const adapter = this.adapters[channel];
-    if (!adapter) return "disabled";
-    const claim = this.claimDue(channel);
-    if (!claim) return "idle";
+  private readonly inflight = new Map<string, Set<Promise<unknown>>>();
+
+  private async deliverClaim(
+    claim: Claim,
+    adapter: SupportDeliveryAdapter
+  ): Promise<"cancelled" | "sent" | "retry" | "uncertain" | "failed"> {
     if (!this.stillAuthorized(claim)) {
       this.cancel(claim.id, "DELIVERY_CONSENT_OR_IDENTITY_REVOKED", claim.claim_token);
       return "cancelled";
@@ -284,7 +283,7 @@ export class SupportDeliveryOutbox {
     let outcome: SupportDeliveryOutcome;
     try {
       outcome = await adapter.send({
-        channel,
+        channel: claim.channel,
         recipient: claim.recipient,
         subject: claim.subject,
         message: claim.message,
@@ -300,6 +299,49 @@ export class SupportDeliveryOutbox {
     if (outcome.status === "uncertain") return "uncertain";
     if (outcome.status === "retryable" && claim.attempts < this.maxAttempts) return "retry";
     return "failed";
+  }
+
+  async dispatchOne(channel: ExternalSupportChannel): Promise<
+    "disabled" | "idle" | "cancelled" | "sent" | "retry" | "uncertain" | "failed"
+  > {
+    const adapter = this.adapters[channel];
+    if (!adapter) return "disabled";
+    const claim = this.claimDue(channel);
+    if (!claim) return "idle";
+    const pending = this.inflight.get(claim.owner_id) ?? new Set<Promise<unknown>>();
+    this.inflight.set(claim.owner_id, pending);
+    const task = this.deliverClaim(claim, adapter);
+    pending.add(task);
+    try {
+      return await task;
+    } finally {
+      pending.delete(task);
+      if (pending.size === 0) this.inflight.delete(claim.owner_id);
+    }
+  }
+
+  /** Called by the owner privacy fence after it prevents new claims. */
+  async quiesce(owner: string): Promise<void> {
+    await Promise.allSettled([...(this.inflight.get(owner) ?? [])]);
+  }
+
+  /** One bounded pass from the canonical automation scheduler. */
+  async tick(limit = 4): Promise<number> {
+    const bounded = Math.max(1, Math.min(20, Math.floor(limit)));
+    const channels: ExternalSupportChannel[] = ["email", "telegram"];
+    let processed = 0;
+    for (let round = 0; round < bounded; round++) {
+      let progress = false;
+      for (const channel of channels) {
+        const result = await this.dispatchOne(channel);
+        if (result !== "disabled" && result !== "idle") {
+          processed++;
+          progress = true;
+        }
+      }
+      if (!progress) break;
+    }
+    return processed;
   }
 
   list(limit = 100) {
