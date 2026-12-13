@@ -85,13 +85,53 @@ export class StarsOrgStoreConflict extends Error {
 }
 export class StarsOrganizationStoreError extends Error {
   constructor(
-    readonly code: "OWNER_DATA_FENCED" | "STALE_VERSION" | "NOT_FOUND" | "REQUEST_CONFLICT"
+    readonly code:
+      | "OWNER_DATA_FENCED"
+      | "STALE_VERSION"
+      | "NOT_FOUND"
+      | "REQUEST_CONFLICT"
+      | "PLAN_STARS_AGENT_LIMIT"
   ) {
     super(code);
   }
 }
 export class StarsOrgStore {
-  constructor(private readonly sqlite: DatabaseSync) {}
+  constructor(
+    private readonly sqlite: DatabaseSync,
+    private readonly options: { maxOwnerAgents?: (ownerId: string) => number | null } = {}
+  ) {}
+
+  /** Count only current organization revisions, never historical snapshots. */
+  private assertAgentCapacity(
+    ownerId: string,
+    teamScope: string,
+    configuration: StarsOrganizationInput
+  ): void {
+    const cap = this.options.maxOwnerAgents?.(ownerId);
+    if (cap === undefined || cap === null) return;
+    if (!Number.isSafeInteger(cap) || cap < 0)
+      throw new StarsOrganizationStoreError("PLAN_STARS_AGENT_LIMIT");
+    const count = (input: StarsOrganizationInput) =>
+      input.participants.filter((p) => p.kind === "agent" && p.status !== "retired").length;
+    const current = this.organization(teamScope, ownerId);
+    const others = this.sqlite
+      .prepare(
+        `SELECT COUNT(*) AS count FROM stars_org_snapshots s
+         JOIN json_each(s.state_json, '$.configuration.participants') p
+         WHERE s.owner_id=? AND s.team_scope LIKE ? AND s.team_scope<>?
+           AND s.version=(SELECT MAX(t.version) FROM stars_org_snapshots t
+             WHERE t.owner_id=s.owner_id AND t.team_scope=s.team_scope)
+           AND json_extract(p.value, '$.kind')='agent'
+           AND COALESCE(json_extract(p.value, '$.status'),'active')<>'retired'`
+      )
+      .get(ownerId, STARS_ORGANIZATION_PREFIX + "%", teamScope) as { count: number };
+    const prior = current ? count(current.configuration) : 0;
+    const next = count(configuration);
+    // Downgrades do not erase agents; existing over-cap owners can reduce
+    // or maintain their count, but cannot increase it.
+    if (next > prior && others.count + next > cap)
+      throw new StarsOrganizationStoreError("PLAN_STARS_AGENT_LIMIT");
+  }
 
   organizationCanvas(teamScope: string, ownerId: string): OrganizationCanvasView {
     const org = this.organization(teamScope, ownerId);
@@ -2139,6 +2179,7 @@ export class StarsOrgStore {
     configuration: StarsOrganizationInput,
     receipt?: StarsOrganization["management_receipt"]
   ): StarsOrganization {
+    this.assertAgentCapacity(ownerId, teamScope, configuration);
     const next: StarsOrganization = {
       kind: "organization_draft_v1",
       team_scope: teamScope,
