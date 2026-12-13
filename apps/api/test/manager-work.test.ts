@@ -1,3 +1,6 @@
+import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
+import { CustomConnectorModeStore } from "../src/integrations/custom-connector-mode-store.js";
+import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
 import { loadServerConfig } from "@cosmora/config";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
@@ -82,6 +85,7 @@ async function fixture(
     operationTimeoutMs?: number;
     managerContextWindow?: number;
     prepareMemory?: (store: ManagerWorkStore, projectId: string) => void;
+    enableCustomModes?: boolean;
   } = {}
 ) {
   const database = openDatabase(options.databasePath ?? ":memory:");
@@ -150,7 +154,10 @@ async function fixture(
     circuitFailureThreshold: 10,
     circuitOpenMs: 1000
   });
+  const customDrafts = new CustomConnectorStore(database.sqlite);
+  const customModes = new CustomConnectorModeStore(database.sqlite, customDrafts);
   const dependencies = {
+    ...(options.enableCustomModes ? { customConnectorModes: customModes } : {}),
     store,
     projects,
     policy,
@@ -193,9 +200,52 @@ async function fixture(
     work,
     get,
     dependencies,
+    customModes,
+    customDrafts,
     config
   };
 }
+
+it("Work saves a locally validated integration proposal only for the exact authorized task", async () => {
+  let name = "";
+  const f = await fixture({
+    enableCustomModes: true,
+    chunksFor: (request) => request.task_type === "manager_work_draft" ? [
+      JSON.stringify({ files: [{ name: "result.md", content: "Proposed contacts read; no remote data." }],
+        integration_proposals: [{ name, arguments: { query: { limit: 2 } } }] })
+    ] : undefined,
+    onCall: (request) => {
+      if (request.task_type === "manager_work_draft")
+        expect(request.messages[0]?.content).toContain(name);
+      return Promise.resolve();
+    }
+  });
+  const scope = { ownerId: "local-owner", projectId: f.project.id };
+  const input = {
+    connectorId: "fixture", baseUrl: "https://api.example.com",
+    document: JSON.stringify({ openapi: "3.0.3", paths: { "/contacts": { get: {
+      parameters: [{ name: "limit", in: "query", schema: { type: "integer" } }]
+    } } } })
+  };
+  const draft = compileCustomConnectorDraft(input);
+  f.customDrafts.save(scope, input, 0, draft.draft_sha256);
+  const grant = f.customModes.configure(scope, "fixture", {
+    mode: "work", subject_id: f.work.id, revision: 1, draft_sha256: draft.draft_sha256,
+    operations: [draft.operations[0]!.id], expected_generation: null, lifetime_seconds: 600
+  });
+  name = f.customModes.tools(scope, "work", () => true, f.work.id)[0]!.definition.function.name;
+  await f.coordinator.execute(f.work.id, scope.ownerId);
+  expect(f.get().status).toBe("completed");
+  const proposals = f.customModes.proposals(scope);
+  expect(proposals).toHaveLength(1);
+  const row = proposals[0]!;
+  expect(f.customModes.review(scope, grant.generation, String(row.proposal_id))).toMatchObject({
+    mode: "work", subject_id: f.work.id,
+    plan: { url: "https://api.example.com/contacts?limit=2" },
+    execution_authorized: false, external_dispatched: false
+  });
+  expect(f.get().draft).not.toHaveProperty("integration_proposals");
+});
 
 describe("durable Manager work", () => {
   it("reuses the chat handoff after a move and refuses a newly confidential source", async () => {
