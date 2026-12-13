@@ -52,8 +52,7 @@ export class SupportQueue {
 
   private ticket(id: string): Ticket | undefined {
     return this.sqlite.prepare("SELECT * FROM kosmora_support_tickets WHERE id=?").get(id) as
-      | Ticket
-      | undefined;
+      Ticket | undefined;
   }
 
   private view(ticket: Ticket, admin = false) {
@@ -144,7 +143,9 @@ export class SupportQueue {
         )
         .get(owner, new Date(Date.now() - 86400000).toISOString());
       const opened = this.sqlite
-        .prepare("SELECT COUNT(*) AS n FROM kosmora_support_tickets WHERE owner_id=? AND status='open'")
+        .prepare(
+          "SELECT COUNT(*) AS n FROM kosmora_support_tickets WHERE owner_id=? AND status='open'"
+        )
         .get(owner);
       if (Number(recent?.n) >= 10 || Number(opened?.n) >= 20)
         throw new SupportConflict("SUPPORT_QUEUE_LIMIT");
@@ -167,8 +168,20 @@ export class SupportQueue {
     });
   }
 
-  respond(actor: string, id: string, version: number, message: string, admin = false, close = false) {
-    if (!validText(message, 4000) || !Number.isSafeInteger(version) || version < 1 || (close && !admin))
+  respond(
+    actor: string,
+    id: string,
+    version: number,
+    message: string,
+    admin = false,
+    close = false
+  ) {
+    if (
+      !validText(message, 4000) ||
+      !Number.isSafeInteger(version) ||
+      version < 1 ||
+      (close && !admin)
+    )
       throw new SupportConflict("SUPPORT_INVALID_INPUT");
     return this.transaction(() => {
       this.requireActive(actor);

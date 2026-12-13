@@ -101,7 +101,9 @@ export function registerSupportRoutes(
       prefix,
       { validatorCompiler: TypeBoxValidatorCompiler, schema: { querystring: pagination } },
       (request, reply) =>
-        access(request, reply, admin, false, (owner) => queue.list(owner, admin, request.query.before))
+        access(request, reply, admin, false, (owner) =>
+          queue.list(owner, admin, request.query.before)
+        )
     );
     app.get<{ Params: { id: string } }>(
       prefix + "/:id",

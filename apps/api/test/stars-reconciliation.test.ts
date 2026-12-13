@@ -16,11 +16,14 @@ it("appends Stars without altering the technical migration history on upgrade", 
     const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
       entries: Array<{ idx: number; tag: string; when: number }>;
     };
-    expect(journal.entries.at(-1)).toMatchObject({
+    const starsIndex = journal.entries.findIndex((entry) => entry.tag === "0129_stars_team_canvas");
+    expect(starsIndex).toBeGreaterThan(0);
+    expect(journal.entries[starsIndex]).toMatchObject({
       idx: 129,
       tag: "0129_stars_team_canvas"
     });
-    journal.entries.pop();
+    const appended = journal.entries.slice(starsIndex);
+    journal.entries = journal.entries.slice(0, starsIndex);
     writeFileSync(journalPath, JSON.stringify(journal));
     await runMigrations(db, temp);
     const history = () =>
@@ -36,9 +39,11 @@ it("appends Stars without altering the technical migration history on upgrade", 
     expect(table("kosmora_custom_connector_grants")).toBeDefined();
     await runMigrations(db);
     const after = history();
-    expect(after).toHaveLength(before.length + 1);
-    expect(after.slice(0, -1)).toEqual(before);
-    expect(after.at(-1)).toMatchObject({ created_at: 1796649600039 });
+    expect(after).toHaveLength(before.length + appended.length);
+    expect(after.slice(0, before.length)).toEqual(before);
+    expect(after.slice(before.length).map((row) => row.created_at)).toEqual(
+      appended.map((entry) => entry.when)
+    );
     expect(table("stars_team_canvas")).toBeDefined();
     expect(table("kosmora_spend_admissions")).toBeDefined();
     expect(table("kosmora_custom_connector_grants")).toBeDefined();

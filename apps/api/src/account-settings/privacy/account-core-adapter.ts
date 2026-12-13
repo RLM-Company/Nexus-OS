@@ -271,7 +271,9 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
     try {
       const n = (sql: string) => Number(this.sqlite.prepare(sql).run(ownerId).changes);
       let deleted = 0;
-      deleted += n("DELETE FROM kosmora_support_messages WHERE ticket_id IN (SELECT id FROM kosmora_support_tickets WHERE owner_id=?)");
+      deleted += n(
+        "DELETE FROM kosmora_support_messages WHERE ticket_id IN (SELECT id FROM kosmora_support_tickets WHERE owner_id=?)"
+      );
       deleted += n("DELETE FROM kosmora_support_tickets WHERE owner_id=?");
       deleted += n("DELETE FROM adaptive_ui_profiles WHERE owner_id=?");
       deleted += n("DELETE FROM context_memory_settings WHERE owner_id=?");

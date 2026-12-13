@@ -9,7 +9,7 @@ const output = process.argv[2];
 assert.ok(output, "Report path required");
 const source = readFileSync("packages/db/src/manager-work-store.ts", "utf8");
 const query = source.match(
-  /\x60(SELECT w\.state_json FROM manager_work w\n[\s\S]*?ORDER BY w\.rowid LIMIT 50)\x60/
+  /\x60(SELECT w\.rowid AS queue_rowid, w\.state_json FROM manager_work w\n[\s\S]*?ORDER BY w\.rowid LIMIT 50)\x60/
 )?.[1];
 assert.ok(query, "Pending query not found");
 const migration = readFileSync("packages/db/migrations/0122_work_queue_indexes.sql", "utf8");
@@ -44,13 +44,13 @@ for (const count of [1000, 10000, 50000]) {
   const dbs = [fixture(false, count), fixture(true, count)];
   try {
     const statements = dbs.map((db) => db.prepare(query));
-    const expected = statements[0].all(2);
-    assert.deepEqual(statements[1].all(2), expected);
+    const expected = statements[0].all(0, 2);
+    assert.deepEqual(statements[1].all(0, 2), expected);
     const samples = [[], []];
     for (let round = -2; round < 12; round++) {
       for (const arm of round % 2 === 0 ? [0, 1] : [1, 0]) {
         const start = performance.now();
-        for (let i = 0; i < 20; i++) statements[arm].all(2);
+        for (let i = 0; i < 20; i++) statements[arm].all(0, 2);
         if (round >= 0) samples[arm].push((performance.now() - start) / 20);
       }
     }
@@ -63,7 +63,7 @@ for (const count of [1000, 10000, 50000]) {
       plans: dbs.map((db) =>
         db
           .prepare("EXPLAIN QUERY PLAN " + query)
-          .all(2)
+          .all(0, 2)
           .map((row) => row.detail)
       )
     });
@@ -81,7 +81,7 @@ writeFileSync(
       model_calls: 0,
       external_requests: 0,
       samples_per_arm: 12,
-      scope: "In-memory pending query only, not production load or write overhead",
+      scope: "In-memory first pending page SQL only, not owner-cap filtering, production load or write overhead",
       rows
     },
     null,
