@@ -36,7 +36,7 @@ it("cancels pending support deliveries at the privacy fence", async () => {
         "INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES('alice',1,'quiescing','privacy-op',?,?)"
       )
       .run(at, at);
-    const privacy = new AccountCorePrivacyAdapter(db.sqlite, async () => {});
+    const privacy = new AccountCorePrivacyAdapter(db.sqlite, () => Promise.resolve());
     await expect(privacy.quiesce("alice", 1)).resolves.toMatchObject({
       drained: true,
       fence_epoch: 1

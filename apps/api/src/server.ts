@@ -837,8 +837,10 @@ try {
     organizationInitiatives: starsOrgStore,
     externalTick: async (now) => {
       await taskEffects.tick(now);
-      const delivered = await supportDeliveryOutbox.tick(2);
-      if (delivered > 0) app?.log.info({ delivered }, "Support delivery tick");
+      if (emergencyStopStore.getProcessStop() === null) {
+        const delivered = await supportDeliveryOutbox.tick(2);
+        if (delivered > 0) app?.log.info({ delivered }, "Support delivery tick");
+      }
     },
     scheduledChats: {
       schedules: scheduledDispatchStore,

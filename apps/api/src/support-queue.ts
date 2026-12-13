@@ -37,7 +37,7 @@ export class SupportConflict extends Error {}
 const hasUnsupportedControl = (value: string) =>
   [...value].some((character) => {
     const code = character.charCodeAt(0);
-    return (code < 32 && code !== 9 && code !== 10 && code !== 13) || code === 127;
+    return (code < 32 && code !== 9 && code !== 10 && code !== 13) || (code >= 127 && code <= 159);
   });
 const validText = (value: string, max: number) =>
   typeof value === "string" &&
@@ -283,7 +283,7 @@ export class SupportQueue {
       this.requireActive(actor);
       const ticket = this.ticket(id);
       if (!ticket || !this.active(ticket.owner_id)) throw new SupportConflict("SUPPORT_NOT_FOUND");
-      if (ticket.version !== expectedVersion)
+      if (ticket.version !== expectedVersion || ticket.status !== "open")
         throw new SupportConflict("SUPPORT_VERSION_CONFLICT");
       const priority = input.priority ?? ticket.priority;
       const assignedTo = input.assigned_to === undefined ? ticket.assigned_to : input.assigned_to;
@@ -318,8 +318,8 @@ export class SupportQueue {
     });
   }
 
-  /** Email/Telegram callers must first establish a verified owner binding.
-   * Only the site channel is exposed by the HTTP routes in this release. */
+  /** External channel callers must establish a verified owner binding and
+   * current consent. HTTP clients cannot choose a channel on the site route. */
   create(owner: string, channel: SupportChannel, input: Create, assertBinding?: () => void) {
     if (
       !["site", "email", "telegram"].includes(channel) ||

@@ -28,7 +28,7 @@ export function createLocalMtaSupportAdapter(
   const sender = validMailbox(from);
   if (!executable.startsWith("/") || !sender) throw Error("SUPPORT_EMAIL_TRANSPORT_INVALID");
   return {
-    async send(input: SupportDeliveryRequest): Promise<SupportDeliveryOutcome> {
+    send(input: SupportDeliveryRequest): Promise<SupportDeliveryOutcome> {
       const recipient = validMailbox(input.recipient);
       if (!recipient || !validHeader(input.subject))
         return { status: "failed", code: "INVALID_EMAIL_RECIPIENT_OR_SUBJECT" };

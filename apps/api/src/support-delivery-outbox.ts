@@ -16,8 +16,9 @@ export type SupportDeliveryOutcome =
   | { status: "uncertain"; code: string }
   | { status: "failed"; code: string };
 export interface SupportDeliveryAdapter {
-  /** Implementations must deduplicate idempotency_key. Ambiguous transport
-   * outcomes must return uncertain; never guess whether a send succeeded. */
+  /** Deduplicate idempotency_key where the provider supports it. Return
+   * retryable only when non-acceptance is certain; ambiguous outcomes must
+   * return uncertain and are never automatically retried. */
   send(input: SupportDeliveryRequest): Promise<SupportDeliveryOutcome>;
 }
 export type SupportDeliveryAdapters = Partial<
