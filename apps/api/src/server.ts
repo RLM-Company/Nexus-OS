@@ -14,7 +14,8 @@ import { CustomConnectorExecution } from "./integrations/custom-connector-execut
 import {
   CustomConnectorOAuth,
   configuredCustomOAuthProfiles,
-  matchingCustomOAuthProfile
+  matchingCustomOAuthProfile,
+  customOAuthProfileDigest
 } from "./integrations/custom-connector-oauth.js";
 import { CustomCredentialCipher } from "./integrations/custom-connector-credentials.js";
 import { customConnectorGrantPrivacy } from "./integrations/custom-connector-grant-privacy.js";
@@ -313,15 +314,10 @@ try {
       customConnectorStore,
       new CustomCredentialCipher(key),
       Date.now,
-      (draft, operation) => Boolean(matchingCustomOAuthProfile(profiles, draft, operation))
-    );
-    const execution = new CustomConnectorExecution(
-      grants,
-      policyStore,
-      (scope) =>
-        ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
-        !projectStore.getProject(scope.projectId, scope.ownerId) ||
-        Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId))
+      (draft, operation) => {
+        const profile = matchingCustomOAuthProfile(profiles, draft, operation);
+        return profile ? customOAuthProfileDigest(profile) : undefined;
+      }
     );
     const oauth = profiles.length
       ? new CustomConnectorOAuth(
@@ -339,6 +335,16 @@ try {
             !emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId)
         )
       : undefined;
+    const execution = new CustomConnectorExecution(
+      grants,
+      policyStore,
+      (scope) =>
+        ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
+        !projectStore.getProject(scope.projectId, scope.ownerId) ||
+        Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId)),
+      undefined,
+      oauth ? (scope,id,revision,generation,operation,guard) => oauth.refreshIfNeeded(scope,id,revision,generation,operation,guard) : undefined
+    );
     return { grants, execution, ...(oauth ? { oauth } : {}) };
   })();
   const customMcpRuntime = (() => {
