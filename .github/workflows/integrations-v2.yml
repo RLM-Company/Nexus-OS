@@ -3,6 +3,7 @@ name: Integrations v2 draft compiler
 on:
   push:
     branches:
+      - integration/kosmora-release-evidence-review
       - integration/kosmora-integrations-v2-drafts
       - integration/kosmora-integrations-v2-execution
       - integration/kosmora-integrations-v2-mcp
@@ -51,7 +52,7 @@ jobs:
       - name: Stars preview migration safety
         run: pnpm --filter @cosmora/api exec vitest run test/stars-preview-migration.test.ts
       - name: Stars combined schema and canvas
-        if: github.ref_name == 'integration/kosmora-design-rehearsal'
+        if: github.ref_name == 'integration/kosmora-design-rehearsal' || github.ref_name == 'integration/kosmora-release-evidence-review'
         run: pnpm --filter @cosmora/api exec vitest run test/stars-reconciliation.test.ts test/stars-canvas.test.ts
       - name: Web builder typecheck and lint
         run: |
