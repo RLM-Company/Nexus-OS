@@ -95,7 +95,7 @@ export function registerCustomOAuthRoutes(
             identity.assurance !== "multi_factor" || !deps.ownerActive(identity.owner_id))
           throw Error("CUSTOM_OAUTH_CHANGED");
         const result=await oauth.finish(identity.owner_id,identity.session_id,req.params.provider,req.query);
-        target=origin+"/custom-integrations/"+encodeURIComponent(result.project_id)+"?custom_oauth="+result.status;
+        target=origin+"/custom-integrations/"+encodeURIComponent(result.project_id)+"?custom_oauth="+result.status+"&connector="+encodeURIComponent(result.connector_id);
       } catch {
         // Never leak provider code, token, state or raw exchange error.
       }
