@@ -16,7 +16,7 @@ export function registerCustomConnectorModeRoutes(
   deps: Pick<McpRouteDependencies, "origin" | "projects" | "identityFor" | "ownerActive" | "stop">,
   store: CustomConnectorModeStore,
   handoff?: CustomConnectorHandoff,
-  subjects?: (scope: CustomScope) => { mode: CustomMode; subject_id: string; status: string }[]
+  subjects?: (scope: CustomScope) => { mode: CustomMode; subject_id: string; status: string; label?: string }[]
 ) {
   const origin = new URL(deps.origin).origin;
   const scope = (req: FastifyRequest, reply: FastifyReply, project: string, write: boolean) => {
