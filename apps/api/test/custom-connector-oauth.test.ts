@@ -5,7 +5,7 @@ import { compileCustomConnectorDraft } from "../src/integrations/custom-connecto
 import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
 import { CustomConnectorGrantStore } from "../src/integrations/custom-connector-grant-store.js";
 import { CustomCredentialCipher } from "../src/integrations/custom-connector-credentials.js";
-import { CustomConnectorOAuth, configuredCustomOAuthProfiles, exchangeCustomOAuth } from "../src/integrations/custom-connector-oauth.js";
+import { CustomConnectorOAuth, configuredCustomOAuthProfiles, exchangeCustomOAuth, matchingCustomOAuthProfile } from "../src/integrations/custom-connector-oauth.js";
 import { exportCustomConnectorPackage, previewCustomConnectorPackage } from "../src/integrations/custom-connector-package.js";
 
 const origin = "https://kosmora.example.com";
@@ -90,7 +90,7 @@ it("binds state to the owner, session and profile, consumes it once and fences l
     const draft = compileCustomConnectorDraft(source);
     drafts.save(scope, source, 0, draft.draft_sha256);
     let now = 1000000;
-    const grants = new CustomConnectorGrantStore(db.sqlite, drafts, new CustomCredentialCipher(Buffer.alloc(32, 1)), () => now);
+    const grants = new CustomConnectorGrantStore(db.sqlite, drafts, new CustomCredentialCipher(Buffer.alloc(32, 1)), () => now, (draft, operation) => Boolean(matchingCustomOAuthProfile(profiles(), draft, operation)));
     const settings = { revision: 1, draft_sha256: draft.draft_sha256, operations: [draft.operations[0]!.id], lifetime_seconds: 3600, max_calls: 1 };
     expect(() => grants.connect(scope, "crm", { ...settings, credential: { kind: "bearer", value: "manual-token" } })).toThrow("CUSTOM_OAUTH_REQUIRED");
     let challenge = "";
