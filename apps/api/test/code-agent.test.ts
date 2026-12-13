@@ -1,3 +1,6 @@
+import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
+import { CustomConnectorModeStore } from "../src/integrations/custom-connector-mode-store.js";
+import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
@@ -280,6 +283,7 @@ async function fixture(
     githubBarrier?: (path: string, method: string) => Promise<void>;
     registry?: ModelRegistryDocument;
     registryNow?: number;
+    enableCustomModes?: boolean;
   } = {}
 ) {
   const sources = { ...originals, ...options.sourceFiles };
@@ -505,7 +509,10 @@ async function fixture(
       });
     }
   };
+  const customDrafts = new CustomConnectorStore(database.sqlite);
+  const customModes = new CustomConnectorModeStore(database.sqlite, customDrafts);
   const service = new CodeAgentService({
+    ...(options.enableCustomModes ? { customConnectorModes: customModes } : {}),
     ...(options.clock ? { clock: options.clock } : {}),
     ...(options.operationTimeoutMs ? { operationTimeoutMs: options.operationTimeoutMs } : {}),
     store,
@@ -570,6 +577,8 @@ async function fixture(
     policy,
     emergency,
     githubCalls,
+    customModes,
+    customDrafts,
     providerCalls,
     checked,
     get,
@@ -589,6 +598,38 @@ async function fixture(
     }
   };
 }
+
+it("Koscode uses only the exact-run integration proposal tool and continues the patch loop", async () => {
+  const responses: string[] = [];
+  const f = await fixture({ enableCustomModes: true, responses });
+  const scope = { ownerId: owner, projectId: f.project };
+  const input = {
+    connectorId: "fixture", baseUrl: "https://api.example.com",
+    document: JSON.stringify({ openapi: "3.0.3", paths: { "/contacts": { get: {} } } })
+  };
+  const draft = compileCustomConnectorDraft(input);
+  f.customDrafts.save(scope, input, 0, draft.draft_sha256);
+  const run = f.service.create(f.project, LOCAL_DEVELOPMENT_IDENTITY, {
+    task: "Prepare a contact lookup proposal and fix the addition function",
+    base_branch: "main", files: ["src/add.js"]
+  });
+  const grant = f.customModes.configure(scope, "fixture", {
+    mode: "koscode", subject_id: run.id, revision: 1, draft_sha256: draft.draft_sha256,
+    operations: [draft.operations[0]!.id], expected_generation: null, lifetime_seconds: 600
+  });
+  const name = f.customModes.tools(scope, "koscode", () => true, run.id)[0]!.definition.function.name;
+  responses.push(toolResponse(name, {}, "integration-fixture"), proposalResponse());
+  await f.wait(run.id, "proposed");
+  expect(f.providerCalls).toHaveLength(2);
+  expect(JSON.stringify(f.providerCalls[0]?.tools)).toContain(name);
+  expect(JSON.stringify(f.providerCalls[1]?.messages)).toContain("PROPOSAL_ONLY");
+  expect(f.githubCalls.every((call) => call.method === "GET")).toBe(true);
+  const proposals = f.customModes.proposals(scope);
+  expect(proposals).toHaveLength(1);
+  expect(f.customModes.review(scope, grant.generation, proposals[0]!.proposal_id)).toMatchObject({
+    mode: "koscode", subject_id: run.id, external_dispatched: false, execution_authorized: false
+  });
+});
 
 describe("Code agent real gateway/GitHub/policy vertical", () => {
   it("excludes credential-shaped path metadata from an otherwise safe proposal", async () => {
