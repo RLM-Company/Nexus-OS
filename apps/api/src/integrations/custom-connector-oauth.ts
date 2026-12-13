@@ -105,6 +105,13 @@ export function configuredCustomOAuthProfiles(origin: string, env: NodeJS.Proces
   } catch { return []; }
 }
 
+export function matchingCustomOAuthProfile(profiles: readonly Profile[], draft: CustomConnectorDraft, operation: string) {
+  const requirement = draft.operations.find((candidate) => candidate.id === operation)?.exact_auth;
+  if (requirement?.kind !== "oauth2" || !requirement.scopes.length) return undefined;
+  return profiles.find((item) => item.resource === draft.base_url && item.authorize === requirement.authorization_url &&
+    item.token === requirement.token_url && requirement.scopes.every((value) => item.scopes.includes(value)));
+}
+
 export async function exchangeCustomOAuth(
   profile: Profile,
   requirement: Requirement,
@@ -172,9 +179,7 @@ export class CustomConnectorOAuth {
     if (requirement?.kind !== "oauth2" ||
         operations.some((op) => JSON.stringify(op?.exact_auth) !== JSON.stringify(requirement)))
       throw Error("CUSTOM_OAUTH_REQUIREMENT_INVALID");
-    const profile = this.profiles.find((item) => item.resource === saved.draft.base_url &&
-      item.authorize === requirement.authorization_url && item.token === requirement.token_url &&
-      requirement.scopes.every((value) => item.scopes.includes(value)));
+    const profile = matchingCustomOAuthProfile(this.profiles, saved.draft, input.operations[0]!);
     if (!profile) throw Error("CUSTOM_OAUTH_UNAVAILABLE");
     return { requirement, profile };
   }
@@ -236,7 +241,8 @@ export class CustomConnectorOAuth {
       guard();
       const grant=await this.exchange(item.profile,item.requirement,code,item.verifier,guard,undefined,this.now);
       guard();
-      if(grant.expiresAt===null)throw Error("CUSTOM_OAUTH_EXCHANGE_FAILED");
+      if(!validOAuthGrant(grant) || grant.expiresAt===null || JSON.stringify(grant.scope)!==JSON.stringify(item.requirement.scopes))
+        throw Error("CUSTOM_OAUTH_EXCHANGE_FAILED");
       this.grants.connectOAuth(item.scope,item.connector,{...item.input,credential:{kind:"bearer",value:grant.accessToken}},{
         requirement:item.requirement,expiresAt:grant.expiresAt,expectedGeneration:item.expectedGeneration
       });
