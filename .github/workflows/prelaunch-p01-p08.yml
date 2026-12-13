@@ -3,6 +3,7 @@ name: P01-P08 prelaunch preparation
 on:
   push:
     branches:
+      - integration/kosmora-support-delivery-review
       - integration/kosmora-support-queue-review
       - integration/kosmora-cloud-capacity-review
       - integration/kosmora-tariff-lifecycle-review

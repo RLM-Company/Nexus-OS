@@ -20,10 +20,32 @@ type Ticket = {
   version: number;
   created_at: string;
   updated_at: string;
+  priority: "low" | "normal" | "high" | "urgent";
+  assigned_to: string | null;
+};
+export type SupportTriage = {
+  priority?: "low" | "normal" | "high" | "urgent";
+  assigned_to?: string | null;
+};
+export type SupportListFilters = {
+  status?: "open" | "closed";
+  priority?: "low" | "normal" | "high" | "urgent";
+  assigned_to?: string;
+  unassigned?: boolean;
 };
 export class SupportConflict extends Error {}
+const hasUnsupportedControl = (value: string) =>
+  [...value].some((character) => {
+    const code = character.charCodeAt(0);
+    return (code < 32 && code !== 9 && code !== 10 && code !== 13) || (code >= 127 && code <= 159);
+  });
 const validText = (value: string, max: number) =>
-  typeof value === "string" && value.trim().length > 0 && value.length <= max;
+  typeof value === "string" &&
+  value.trim().length > 0 &&
+  value.length <= max &&
+  !hasUnsupportedControl(value);
+const validSubject = (value: string) =>
+  validText(value, 160) && !value.includes("\r") && !value.includes("\n") && !value.includes("\t");
 
 export class SupportQueue {
   constructor(private readonly sqlite: DatabaseSync) {}
@@ -71,7 +93,18 @@ export class SupportQueue {
       version: ticket.version,
       created_at: ticket.created_at,
       updated_at: ticket.updated_at,
-      messages
+      priority: ticket.priority,
+      ...(admin ? { assigned_to: ticket.assigned_to } : {}),
+      messages,
+      ...(admin
+        ? {
+            events: this.sqlite
+              .prepare(
+                "SELECT actor_id,event_type,from_value,to_value,version,created_at FROM kosmora_support_ticket_events WHERE ticket_id=? ORDER BY version,created_at,id"
+              )
+              .all(ticket.id)
+          }
+        : {})
     };
   }
 
@@ -82,37 +115,222 @@ export class SupportQueue {
     return this.view(ticket, admin);
   }
 
-  list(owner: string, admin = false, before?: string) {
+  list(owner: string, admin = false, before?: string, filters: SupportListFilters = {}) {
     this.requireActive(owner);
     const rows = this.sqlite
       .prepare(
-        `SELECT t.id,t.owner_id,t.channel,t.subject,t.category,t.status,t.version,t.created_at,t.updated_at
+        `SELECT t.id,t.owner_id,t.channel,t.subject,t.category,t.status,t.version,
+          t.created_at,t.updated_at,t.priority,t.assigned_to
          FROM kosmora_support_tickets t
          WHERE (?=1 OR t.owner_id=?)
          AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
            WHERE l.owner_id=t.owner_id AND l.state<>'active')
-         AND (? IS NULL OR t.id<?)
-         ORDER BY t.id DESC LIMIT 51`
+         AND (? IS NULL OR (t.updated_at,t.id) <
+           (SELECT cursor.updated_at,cursor.id FROM kosmora_support_tickets cursor WHERE cursor.id=?))
+         AND (? IS NULL OR t.status=?)
+         AND (? IS NULL OR t.priority=?)
+         AND (? IS NULL OR t.assigned_to=?)
+         AND (?=0 OR t.assigned_to IS NULL)
+         ORDER BY t.updated_at DESC,t.id DESC LIMIT 51`
       )
-      .all(admin ? 1 : 0, owner, before ?? null, before ?? null);
+      .all(
+        admin ? 1 : 0,
+        owner,
+        before ?? null,
+        before ?? null,
+        admin ? (filters.status ?? null) : null,
+        admin ? (filters.status ?? null) : null,
+        admin ? (filters.priority ?? null) : null,
+        admin ? (filters.priority ?? null) : null,
+        admin ? (filters.assigned_to ?? null) : null,
+        admin ? (filters.assigned_to ?? null) : null,
+        admin && filters.unassigned ? 1 : 0
+      );
     return {
       items: rows.slice(0, 50).map((row) => {
-        if (admin) return row;
         const copy = { ...row };
-        delete copy.owner_id;
+        if (!admin) {
+          delete copy.owner_id;
+          delete copy.assigned_to;
+        }
         return copy;
       }),
       next_cursor: rows.length > 50 ? String(rows[49]?.id) : null
     };
   }
 
-  /** Email/Telegram callers must first establish a verified owner binding.
-   * Only the site channel is exposed by the HTTP routes in this release. */
+  summary(actor: string) {
+    this.requireActive(actor);
+    const row = this.sqlite
+      .prepare(
+        `SELECT COUNT(*) AS open,
+          SUM(CASE WHEN assigned_to IS NULL THEN 1 ELSE 0 END) AS unassigned,
+          SUM(CASE WHEN priority='urgent' THEN 1 ELSE 0 END) AS urgent,
+          SUM(CASE WHEN assigned_to=? THEN 1 ELSE 0 END) AS assigned_to_me
+         FROM kosmora_support_tickets WHERE status='open'
+         AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
+           WHERE l.owner_id=kosmora_support_tickets.owner_id AND l.state<>'active')`
+      )
+      .get(actor) as { open: number; unassigned: number; urgent: number; assigned_to_me: number };
+    return {
+      open: Number(row.open ?? 0),
+      unassigned: Number(row.unassigned ?? 0),
+      urgent: Number(row.urgent ?? 0),
+      assigned_to_me: Number(row.assigned_to_me ?? 0)
+    };
+  }
+
+  adminNotifications(actor: string) {
+    this.requireActive(actor);
+    const rows = this.sqlite
+      .prepare(
+        `SELECT e.id AS event_id,e.event_type,e.to_value,e.created_at,
+          t.id AS ticket_id,t.subject,t.status,t.priority
+         FROM kosmora_support_ticket_events e
+         JOIN kosmora_support_tickets t ON t.id=e.ticket_id
+         WHERE e.actor_id<>?
+         AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
+           WHERE l.owner_id=t.owner_id AND l.state<>'active')
+         AND (e.event_type='created'
+           OR (e.event_type='assignment_changed' AND e.to_value=?)
+           OR (e.event_type='priority_changed' AND e.to_value='urgent'))
+         ORDER BY e.created_at DESC,e.id DESC LIMIT 100`
+      )
+      .all(actor, actor) as Array<{
+      event_id: string;
+      event_type: string;
+      to_value: string | null;
+      created_at: string;
+      ticket_id: string;
+      subject: string;
+      status: string;
+      priority: string;
+    }>;
+    const read = this.sqlite.prepare(
+      "SELECT 1 FROM notification_reads WHERE owner_id=? AND event_key=?"
+    );
+    const items = rows.map((row) => {
+      const id = "support-admin:" + row.event_id;
+      const title =
+        row.event_type === "created"
+          ? "Новая заявка в поддержку"
+          : row.event_type === "assignment_changed"
+            ? "Заявка назначена вам"
+            : "Срочная заявка в поддержке";
+      return {
+        id,
+        ticket_id: row.ticket_id,
+        event_type: row.event_type,
+        subject: row.subject,
+        status: row.status,
+        priority: row.priority,
+        title,
+        href: "/",
+        occurred_at: row.created_at,
+        read: Boolean(read.get(actor, id))
+      };
+    });
+    return { items, unread: items.filter((item) => !item.read).length };
+  }
+
+  markAdminNotifications(actor: string, ids: string[]) {
+    if (
+      !Array.isArray(ids) ||
+      ids.length < 1 ||
+      ids.length > 100 ||
+      new Set(ids).size !== ids.length ||
+      ids.some((id) => typeof id !== "string" || !/^support-admin:[a-f0-9-]{36}$/u.test(id))
+    )
+      throw new SupportConflict("SUPPORT_INVALID_INPUT");
+    return this.transaction(() => {
+      this.requireActive(actor);
+      const allowed = new Set(this.adminNotifications(actor).items.map((item) => item.id));
+      if (ids.some((id) => !allowed.has(id))) throw new SupportConflict("SUPPORT_NOT_FOUND");
+      const insert = this.sqlite.prepare(
+        "INSERT OR IGNORE INTO notification_reads(owner_id,event_key,read_at) VALUES(?,?,?)"
+      );
+      let marked = 0;
+      for (const id of ids)
+        marked += Number(insert.run(actor, id, new Date().toISOString()).changes);
+      return marked;
+    });
+  }
+
+  triage(
+    actor: string,
+    id: string,
+    expectedVersion: number,
+    input: SupportTriage,
+    allowedAssignees: readonly string[]
+  ) {
+    const keys = Object.keys(input);
+    if (
+      !Number.isSafeInteger(expectedVersion) ||
+      expectedVersion < 1 ||
+      keys.length === 0 ||
+      keys.some((key) => !["priority", "assigned_to"].includes(key)) ||
+      (input.priority !== undefined &&
+        !["low", "normal", "high", "urgent"].includes(input.priority)) ||
+      (input.assigned_to !== undefined &&
+        input.assigned_to !== null &&
+        !allowedAssignees.includes(input.assigned_to))
+    )
+      throw new SupportConflict("SUPPORT_INVALID_INPUT");
+    return this.transaction(() => {
+      this.requireActive(actor);
+      const ticket = this.ticket(id);
+      if (!ticket || !this.active(ticket.owner_id)) throw new SupportConflict("SUPPORT_NOT_FOUND");
+      if (ticket.version !== expectedVersion || ticket.status !== "open")
+        throw new SupportConflict("SUPPORT_VERSION_CONFLICT");
+      const priority = input.priority ?? ticket.priority;
+      const assignedTo = input.assigned_to === undefined ? ticket.assigned_to : input.assigned_to;
+      const priorityChanged = priority !== ticket.priority;
+      const assignmentChanged = assignedTo !== ticket.assigned_to;
+      if (!priorityChanged && !assignmentChanged) return this.view(ticket, true);
+      const version = ticket.version + 1;
+      if (version > 100) throw new SupportConflict("SUPPORT_MESSAGE_LIMIT");
+      const at = new Date().toISOString();
+      this.sqlite
+        .prepare(
+          "UPDATE kosmora_support_tickets SET priority=?,assigned_to=?,version=?,updated_at=? WHERE id=?"
+        )
+        .run(priority, assignedTo, version, at, id);
+      const event = this.sqlite.prepare(
+        "INSERT INTO kosmora_support_ticket_events(id,ticket_id,actor_id,event_type,from_value,to_value,version,created_at) VALUES(?,?,?,?,?,?,?,?)"
+      );
+      if (priorityChanged)
+        event.run(
+          randomUUID(),
+          id,
+          actor,
+          "priority_changed",
+          ticket.priority,
+          priority,
+          version,
+          at
+        );
+      if (assignmentChanged)
+        event.run(
+          randomUUID(),
+          id,
+          actor,
+          "assignment_changed",
+          ticket.assigned_to,
+          assignedTo,
+          version,
+          at
+        );
+      return this.view(this.ticket(id)!, true);
+    });
+  }
+
+  /** External channel callers must establish a verified owner binding and
+   * current consent. HTTP clients cannot choose a channel on the site route. */
   create(owner: string, channel: SupportChannel, input: Create, assertBinding?: () => void) {
     if (
       !["site", "email", "telegram"].includes(channel) ||
       !/^[A-Za-z0-9_-]{12,128}$/u.test(input.client_request_id) ||
-      !validText(input.subject, 160) ||
+      !validSubject(input.subject) ||
       !validText(input.message, 4000) ||
       !["technical", "billing", "account", "privacy", "other"].includes(input.category)
     )
@@ -154,17 +372,35 @@ export class SupportQueue {
       this.sqlite
         .prepare(
           `INSERT INTO kosmora_support_tickets
-           (id,owner_id,channel,client_request_id,subject,category,status,version,created_at,updated_at)
-           VALUES(?,?,?,?,?,?,'open',1,?,?)`
+           (id,owner_id,channel,client_request_id,subject,category,status,version,created_at,updated_at,channel_consent_generation)
+           VALUES(?,?,?,?,?,?,'open',1,?,?,
+             (SELECT generation FROM kosmora_support_channel_consent WHERE owner_id=? AND channel=?))`
         )
-        .run(id, owner, channel, input.client_request_id, input.subject, input.category, at, at);
+        .run(
+          id,
+          owner,
+          channel,
+          input.client_request_id,
+          input.subject,
+          input.category,
+          at,
+          at,
+          owner,
+          channel
+        );
+      const messageId = randomUUID();
       this.sqlite
         .prepare(
           `INSERT INTO kosmora_support_messages
            (id,ticket_id,author_id,author_kind,message,created_at,sequence)
            VALUES(?,?,?,'owner',?,?,1)`
         )
-        .run(randomUUID(), id, owner, input.message, at);
+        .run(messageId, id, owner, input.message, at);
+      this.sqlite
+        .prepare(
+          "INSERT INTO kosmora_support_ticket_events(id,ticket_id,actor_id,event_type,from_value,to_value,version,created_at) VALUES(?,?,?,'created',NULL,?,1,?)"
+        )
+        .run(randomUUID(), id, owner, input.category, at);
       return this.view(this.ticket(id)!);
     });
   }
@@ -193,15 +429,55 @@ export class SupportQueue {
         throw new SupportConflict("SUPPORT_VERSION_CONFLICT");
       if (ticket.version >= 100) throw new SupportConflict("SUPPORT_MESSAGE_LIMIT");
       const at = new Date().toISOString();
+      const messageId = randomUUID();
       this.sqlite
         .prepare(
           `INSERT INTO kosmora_support_messages
            (id,ticket_id,author_id,author_kind,message,created_at,sequence) VALUES(?,?,?,?,?,?,?)`
         )
-        .run(randomUUID(), id, actor, admin ? "support" : "owner", message, at, version + 1);
+        .run(messageId, id, actor, admin ? "support" : "owner", message, at, version + 1);
+      const nextStatus = close ? "closed" : "open";
       this.sqlite
         .prepare("UPDATE kosmora_support_tickets SET version=?,status=?,updated_at=? WHERE id=?")
-        .run(version + 1, close ? "closed" : "open", at, id);
+        .run(version + 1, nextStatus, at, id);
+      this.sqlite
+        .prepare(
+          "INSERT INTO kosmora_support_ticket_events(id,ticket_id,actor_id,event_type,from_value,to_value,version,created_at) VALUES(?,?,?,?,?,?,?,?)"
+        )
+        .run(
+          randomUUID(),
+          id,
+          actor,
+          "reply_added",
+          ticket.status,
+          admin ? "support" : "owner",
+          version + 1,
+          at
+        );
+      if (ticket.status !== nextStatus)
+        this.sqlite
+          .prepare(
+            "INSERT INTO kosmora_support_ticket_events(id,ticket_id,actor_id,event_type,from_value,to_value,version,created_at) VALUES(?,?,?,?,?,?,?,?)"
+          )
+          .run(
+            randomUUID(),
+            id,
+            actor,
+            "status_changed",
+            ticket.status,
+            nextStatus,
+            version + 1,
+            at
+          );
+      if (admin && ticket.channel !== "site")
+        this.sqlite
+          .prepare(
+            `INSERT INTO kosmora_support_delivery_outbox
+             (id,ticket_id,message_id,owner_id,channel,state,attempts,version,next_attempt_at,
+              cancel_requested,created_at,updated_at)
+             VALUES(?,?,?,?,?,'pending',0,1,?,0,?,?)`
+          )
+          .run(randomUUID(), id, messageId, ticket.owner_id, ticket.channel, at, at, at);
       return this.view(this.ticket(id)!, admin);
     });
   }

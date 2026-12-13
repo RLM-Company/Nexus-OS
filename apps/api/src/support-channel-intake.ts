@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { SupportConflict, SupportQueue } from "./support-queue.js";
 
@@ -94,11 +94,14 @@ export class SupportChannelIntake {
     if (!principal) throw denied();
     this.sqlite
       .prepare(
-        `INSERT INTO kosmora_support_channel_consent(owner_id,channel,principal_sha256,consented_at)
-         VALUES(?,?,?,?) ON CONFLICT(owner_id,channel) DO UPDATE SET
-         principal_sha256=excluded.principal_sha256,consented_at=excluded.consented_at`
+        `INSERT INTO kosmora_support_channel_consent(owner_id,channel,principal_sha256,consented_at,generation)
+         VALUES(?,?,?,?,?) ON CONFLICT(owner_id,channel) DO UPDATE SET
+         principal_sha256=excluded.principal_sha256,consented_at=excluded.consented_at,
+         generation=excluded.generation
+         WHERE kosmora_support_channel_consent.principal_sha256<>excluded.principal_sha256
+            OR kosmora_support_channel_consent.generation IS NULL`
       )
-      .run(owner, channel, hash(principal), new Date().toISOString());
+      .run(owner, channel, hash(principal), new Date().toISOString(), randomUUID());
     return { linked: true };
   }
 
@@ -109,10 +112,11 @@ export class SupportChannelIntake {
         "SELECT principal_sha256 FROM kosmora_support_channel_consent WHERE owner_id=? AND channel=?"
       )
       .get(owner, channel);
+    const linked = Boolean(principal && row?.principal_sha256 === hash(principal));
     return {
-      available: false,
+      available: Boolean(this.keys[channel] && linked),
       relay_configured: Boolean(this.keys[channel]),
-      account_linked: Boolean(principal && row?.principal_sha256 === hash(principal)),
+      account_linked: linked,
       live_delivery_verified: false
     };
   }
