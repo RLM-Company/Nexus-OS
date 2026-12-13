@@ -38,7 +38,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Compiler, owner boundary and existing connector regressions
         run: |
-          pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/custom-connector-draft.test.ts test/custom-connector-store.test.ts test/custom-connector-request.test.ts test/custom-connector-credentials.test.ts test/custom-connector-execution.test.ts test/custom-connector-mcp.test.ts test/custom-connector-builder.test.ts test/custom-connector-mode.test.ts test/custom-connector-mcp-bound.test.ts test/custom-connector-package.test.ts test/custom-connector-handoff.test.ts test/custom-connector-oauth.test.ts test/custom-connector-runtime-modes.test.ts test/connector-status.test.ts
+          pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/custom-connector-draft.test.ts test/custom-connector-store.test.ts test/custom-connector-request.test.ts test/custom-connector-credentials.test.ts test/custom-connector-execution.test.ts test/custom-connector-mcp.test.ts test/custom-connector-builder.test.ts test/custom-connector-mode.test.ts test/custom-connector-mcp-bound.test.ts test/custom-connector-package.test.ts test/custom-connector-handoff.test.ts test/custom-connector-oauth.test.ts test/custom-connector-runtime-modes.test.ts test/custom-connector-catalog.test.ts test/connector-status.test.ts
           pnpm --filter @cosmora/tool-runtime exec vitest run test/http-connector.test.ts
           pnpm --filter @cosmora/api typecheck
           pnpm --filter @cosmora/api exec eslint src/integrations/custom-connector-*.ts src/mcp-bound-catalog.ts src/mcp-discovery.ts src/connector-routes.ts test/custom-connector-*.test.ts
