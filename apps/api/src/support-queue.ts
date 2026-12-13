@@ -38,8 +38,8 @@ const validText = (value: string, max: number) =>
   typeof value === "string" &&
   value.trim().length > 0 &&
   value.length <= max &&
-  !/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/u.test(value);
-const validSubject = (value: string) => validText(value, 160) && !/[\\r\\n\\t]/u.test(value);
+  !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value);
+const validSubject = (value: string) => validText(value, 160) && !/[\r\n\t]/u.test(value);
 
 export class SupportQueue {
   constructor(private readonly sqlite: DatabaseSync) {}

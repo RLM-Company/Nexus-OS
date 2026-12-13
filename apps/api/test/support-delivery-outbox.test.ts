@@ -14,9 +14,9 @@ const fixture = async () => {
   const at = new Date().toISOString();
   db.sqlite
     .prepare(
-      "INSERT INTO auth_accounts(owner_id,email,verified_at,created_at,updated_at) VALUES(?,?,?,?,?)"
+      "INSERT INTO auth_accounts(owner_id,email,password_hash,verified_at,created_at,updated_at) VALUES(?,?,?,?,?,?)"
     )
-    .run("alice", "alice@example.test", at, at, at);
+    .run("alice", "alice@example.test", "fixture-password-hash", at, at, at);
   const intake = new SupportChannelIntake(db.sqlite, { email: emailKey });
   intake.consent("alice", "email", true);
   return { db, intake, queue: new SupportQueue(db.sqlite) };

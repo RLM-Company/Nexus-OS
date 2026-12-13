@@ -51,6 +51,7 @@ it("retries only an explicit Telegram rate-limit response", async () => {
     code: "TELEGRAM_SERVER_OUTCOME_UNKNOWN"
   });
   const networkError = createTelegramSupportAdapter(
+    token,
     (async () => {
       throw Error("connection reset");
     }) as typeof fetch
