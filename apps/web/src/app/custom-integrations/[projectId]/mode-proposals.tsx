@@ -100,9 +100,11 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
       .catch(() => {
         if (!controller.signal.aborted) setNotice("Доступ к настройкам режимов не подтверждён.");
       });
-    void request<{ items: Subject[] }>(path + '/subjects', controller.signal).then((value) => {
-      if (!controller.signal.aborted) setSubjects(value.items);
-    }).catch(() => undefined);
+    void request<{ items: Subject[] }>(path + "/subjects", controller.signal)
+      .then((value) => {
+        if (!controller.signal.aborted) setSubjects(value.items);
+      })
+      .catch(() => undefined);
     return () => {
       controller.abort();
       active.current?.abort();
@@ -114,7 +116,9 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
     const value = await request<Inventory>(path, signal);
     signal.throwIfAborted();
     setInventory(value);
-    const discovered = await request<{ items: Subject[] }>(path + '/subjects', signal).catch(() => ({ items: [] }));
+    const discovered = await request<{ items: Subject[] }>(path + "/subjects", signal).catch(
+      () => ({ items: [] })
+    );
     signal.throwIfAborted();
     setSubjects(discovered.items);
   }
@@ -213,13 +217,31 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
               <option value="automation">Автоматизация</option>
             </select>
           </label>
-          {scoped && subjects.some((item) => item.mode === mode) && <label>
-            Выбрать существующую задачу
-            <select value={subjects.some((item) => item.mode === mode && item.subject_id === subject) ? subject : ''} onChange={(event) => { setSubject(event.target.value); setConsent(false); }}>
-              <option value="">Выберите задачу или введите ID вручную</option>
-              {subjects.filter((item) => item.mode === mode).map((item) => <option key={item.subject_id} value={item.subject_id}>{item.subject_id} · {item.status}</option>)}
-            </select>
-          </label>}
+          {scoped && subjects.some((item) => item.mode === mode) && (
+            <label>
+              Выбрать существующую задачу
+              <select
+                value={
+                  subjects.some((item) => item.mode === mode && item.subject_id === subject)
+                    ? subject
+                    : ""
+                }
+                onChange={(event) => {
+                  setSubject(event.target.value);
+                  setConsent(false);
+                }}
+              >
+                <option value="">Выберите задачу или введите ID вручную</option>
+                {subjects
+                  .filter((item) => item.mode === mode)
+                  .map((item) => (
+                    <option key={item.subject_id} value={item.subject_id}>
+                      {item.subject_id} · {item.status}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           {scoped && (
             <label>
               {mode === "automation"
