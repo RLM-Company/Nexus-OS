@@ -126,7 +126,10 @@ export class SupportQueue {
          AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
            WHERE l.owner_id=t.owner_id AND l.state<>'active')
          AND (? IS NULL OR (t.updated_at,t.id) <
-           (SELECT cursor.updated_at,cursor.id FROM kosmora_support_tickets cursor WHERE cursor.id=?))
+           (SELECT cursor.updated_at,cursor.id FROM kosmora_support_tickets cursor WHERE cursor.id=?
+             AND (?=1 OR cursor.owner_id=?)
+             AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle cl
+               WHERE cl.owner_id=cursor.owner_id AND cl.state<>'active')))
          AND (? IS NULL OR t.status=?)
          AND (? IS NULL OR t.priority=?)
          AND (? IS NULL OR t.assigned_to=?)
@@ -138,6 +141,8 @@ export class SupportQueue {
         owner,
         before ?? null,
         before ?? null,
+        admin ? 1 : 0,
+        owner,
         admin ? (filters.status ?? null) : null,
         admin ? (filters.status ?? null) : null,
         admin ? (filters.priority ?? null) : null,
@@ -157,6 +162,35 @@ export class SupportQueue {
       }),
       next_cursor: rows.length > 50 ? String(rows[49]?.id) : null
     };
+  }
+
+  /** Operational threshold, not a contractual SLA. Only the MFA admin route calls this. */
+  operations(actor: string, thresholdMinutes: number, now = Date.now()) {
+    this.requireActive(actor);
+    if (!Number.isSafeInteger(thresholdMinutes) || thresholdMinutes < 1 || thresholdMinutes > 43200)
+      throw new SupportConflict("SUPPORT_INVALID_INPUT");
+    const cutoff = new Date(now - thresholdMinutes * 60000).toISOString();
+    const rows = this.sqlite
+      .prepare(
+        `WITH waiting AS (
+          SELECT t.id,t.priority,t.assigned_to,t.status,t.channel,
+            (SELECT MIN(m.created_at) FROM kosmora_support_messages m
+             WHERE m.ticket_id=t.id AND m.author_kind='owner'
+             AND m.sequence > COALESCE((SELECT MAX(r.sequence)
+               FROM kosmora_support_messages r
+               WHERE r.ticket_id=t.id AND r.author_kind='support'),0)) AS waiting_since
+          FROM kosmora_support_tickets t
+          WHERE NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
+            WHERE l.owner_id=t.owner_id AND l.state<>'active')
+        )
+        SELECT channel,priority,status,COUNT(*) AS tickets,
+          SUM(CASE WHEN status='open' AND waiting_since IS NOT NULL THEN 1 ELSE 0 END) AS waiting,
+          SUM(CASE WHEN status='open' AND waiting_since<=? THEN 1 ELSE 0 END) AS overdue,
+          SUM(CASE WHEN status='open' AND assigned_to IS NULL THEN 1 ELSE 0 END) AS unassigned
+        FROM waiting GROUP BY channel,priority,status ORDER BY channel,priority,status`
+      )
+      .all(cutoff);
+    return { threshold_minutes: thresholdMinutes, as_of: new Date(now).toISOString(), groups: rows };
   }
 
   summary(actor: string) {
