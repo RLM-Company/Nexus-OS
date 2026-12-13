@@ -19,7 +19,10 @@ const params = Type.Object({
 
 export function registerCustomOAuthRoutes(
   app: FastifyInstance,
-  deps: Pick<McpRouteDependencies, "origin" | "projects" | "identityFor" | "ownerActive" | "stop"> & {
+  deps: Pick<
+    McpRouteDependencies,
+    "origin" | "projects" | "identityFor" | "ownerActive" | "stop"
+  > & {
     assertSessionCurrent?: (request: FastifyRequest) => void;
   },
   oauth: CustomConnectorOAuth

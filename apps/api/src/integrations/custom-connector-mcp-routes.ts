@@ -30,7 +30,10 @@ const base = "/api/v1/projects/:projectId/integrations/custom-mcp";
 
 export function registerCustomMcpRoutes(
   app: FastifyInstance,
-  deps: Pick<McpRouteDependencies, "origin" | "projects" | "identityFor" | "ownerActive" | "stop"> & {
+  deps: Pick<
+    McpRouteDependencies,
+    "origin" | "projects" | "identityFor" | "ownerActive" | "stop"
+  > & {
     assertSessionCurrent?: (request: FastifyRequest) => void;
   },
   store: CustomMcpStore,

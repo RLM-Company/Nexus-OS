@@ -13,7 +13,10 @@ type Params = { projectId: string };
 
 export function registerCustomConnectorModeRoutes(
   app: FastifyInstance,
-  deps: Pick<McpRouteDependencies, "origin" | "projects" | "identityFor" | "ownerActive" | "stop"> & {
+  deps: Pick<
+    McpRouteDependencies,
+    "origin" | "projects" | "identityFor" | "ownerActive" | "stop"
+  > & {
     assertSessionCurrent?: (request: FastifyRequest) => void;
   },
   store: CustomConnectorModeStore,

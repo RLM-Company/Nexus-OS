@@ -26,7 +26,10 @@ type Grant = {
 
 export function registerCustomConnectorExecutionRoutes(
   app: FastifyInstance,
-  deps: Pick<McpRouteDependencies, "origin" | "projects" | "identityFor" | "ownerActive" | "stop"> & {
+  deps: Pick<
+    McpRouteDependencies,
+    "origin" | "projects" | "identityFor" | "ownerActive" | "stop"
+  > & {
     assertSessionCurrent?: (request: FastifyRequest) => void;
   },
   grants: CustomConnectorGrantStore,

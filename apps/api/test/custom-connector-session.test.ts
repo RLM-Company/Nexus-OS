@@ -8,8 +8,7 @@ it("revalidates MFA sessions against live identity records without extending act
     await runMigrations(db);
     let now = Date.parse("2026-12-13T10:00:00Z");
     const store = new IdentityStore(db.sqlite, { now: () => now });
-    for (const ownerId of ["owner-a", "owner-b"])
-      store.registerActor(ownerId, ownerId, "owner");
+    for (const ownerId of ["owner-a", "owner-b"]) store.registerActor(ownerId, ownerId, "owner");
     const issued = store.issueSession({
       ownerId: "owner-a",
       actorId: "owner-a",
@@ -47,7 +46,9 @@ it("revalidates MFA sessions against live identity records without extending act
     expect(() => assertCustomOwnerSession(current, store, now + 60000)).toThrow(
       "CUSTOM_SESSION_CHANGED"
     );
-    db.sqlite.prepare("UPDATE identity_actors SET status='disabled' WHERE actor_id=?").run("owner-a");
+    db.sqlite
+      .prepare("UPDATE identity_actors SET status='disabled' WHERE actor_id=?")
+      .run("owner-a");
     expect(() => assertCustomOwnerSession(current, store, now)).toThrow("CUSTOM_SESSION_CHANGED");
   } finally {
     db.close();
