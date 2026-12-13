@@ -95,6 +95,9 @@ test("Stars B preserves a dragged planet and satellites, drawn edges and real ch
   const worker = map.locator('[data-planet="worker"]');
   const satellite = map.locator('[data-planet="satellite"]');
   await expect(worker).toBeVisible();
+  const studioLink = page.getByRole("link", { name: "Agent Studio", exact: true });
+  await expect(studioLink).toBeVisible();
+  await expect(studioLink).toHaveAttribute("href", "/agent-studio");
   await expect(satellite).toHaveClass(/satellite/);
   await expect(page.getByRole("button", { name: "Загрузить карту", exact: true })).toBeHidden();
   const before = await worker.boundingBox(),
@@ -165,6 +168,8 @@ test("Stars B preserves a dragged planet and satellites, drawn edges and real ch
     .click();
   await page.screenshot({ path: "test-results/stars-console-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(studioLink).toBeVisible();
+  await expect(studioLink).toHaveAttribute("href", "/agent-studio");
   await page.getByRole("button", { name: "Показать всю команду", exact: true }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   expect((await map.boundingBox())!.width).toBeGreaterThan(350);

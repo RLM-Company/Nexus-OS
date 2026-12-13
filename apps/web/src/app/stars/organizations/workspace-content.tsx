@@ -500,6 +500,7 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
       <header className={styles.header}>
         <div>
           <Link href="/">Kosmora</Link>
+          <Link href="/agent-studio">Agent Studio</Link>
           <h1>Stars</h1>
           <p className={styles.muted}>Создайте команду или откройте существующую.</p>
         </div>

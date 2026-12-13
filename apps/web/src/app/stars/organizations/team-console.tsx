@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode, type PointerEvent } from "react";
 import type {
   AutonomyLevel,
@@ -718,6 +719,19 @@ export function TeamConsole({
             </div>
           </div>
           <div className="header-actions">
+            <Link
+              href="/agent-studio"
+              className="button"
+              aria-label="Agent Studio"
+              title="Agent Studio"
+              onClick={(event) => {
+                if ((dirty || mapDirty) && !window.confirm("Отказаться от несохранённых изменений?"))
+                  event.preventDefault();
+              }}
+            >
+              <WorkspaceIcon name="multi-agent" />
+              Agent Studio
+            </Link>
             <button
               className="icon-button"
               aria-label="Управление Stars"
