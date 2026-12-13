@@ -116,7 +116,8 @@ it("bounds running Work across projects without blocking another owner's queue",
     })!;
   const first = create(a.id, "alice", "first");
   const blocked = Array.from({ length: 51 }, (_, index) => {
-    const project = index === 0 ? b : projects.createProject("Queue", "q-" + index, "alice").project;
+    const project =
+      index === 0 ? b : projects.createProject("Queue", "q-" + index, "alice").project;
     return create(project.id, "alice", "queued-" + index);
   });
   const other = create(c.id, "bob", "other");
