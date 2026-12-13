@@ -24,6 +24,7 @@ import type { CustomConnectorExecution } from "./integrations/custom-connector-e
 import { registerCustomConnectorExecutionRoutes } from "./integrations/custom-connector-execution-routes.js";
 import type { CustomConnectorOAuth } from "./integrations/custom-connector-oauth.js";
 import { registerCustomOAuthRoutes } from "./integrations/custom-connector-oauth-routes.js";
+import { assertCustomOwnerSession } from "./integrations/custom-connector-session.js";
 import type { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
 import type { CustomMcpExecution } from "./integrations/custom-connector-mcp-execution.js";
 import { registerCustomMcpRoutes } from "./integrations/custom-connector-mcp-routes.js";
@@ -1040,6 +1041,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     ]
   };
   dependencies.serviceToolsCreated?.(serviceTools);
+  // Production external dispatch must not outlive the authenticated MFA session.
+  // Non-production fixtures use explicit static identities and no real providers.
+  const assertCustomSessionCurrent = (request: FastifyRequest) => {
+    if (dependencies.config.nodeEnv === "production")
+      assertCustomOwnerSession(identityFor(request), dependencies.identityStore);
+  };
   if (dependencies.customConnectorModeStore)
     registerCustomConnectorModeRoutes(
       app,
@@ -1049,7 +1056,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         ownerActive: (ownerId) =>
           (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
         origin: dependencies.config.webOrigin,
-        identityFor
+        identityFor,
+        assertSessionCurrent: assertCustomSessionCurrent
       },
       dependencies.customConnectorModeStore,
       dependencies.customConnectorRuntime
@@ -1152,7 +1160,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         ownerActive: (ownerId) =>
           (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
         origin: dependencies.config.webOrigin,
-        identityFor
+        identityFor,
+        assertSessionCurrent: assertCustomSessionCurrent
       },
       dependencies.customConnectorRuntime.grants,
       dependencies.customConnectorRuntime.execution,
@@ -1167,7 +1176,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         ownerActive: (ownerId) =>
           (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
         origin: dependencies.config.webOrigin,
-        identityFor
+        identityFor,
+        assertSessionCurrent: assertCustomSessionCurrent
       },
       dependencies.customConnectorRuntime.oauth
     );
@@ -1180,7 +1190,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         ownerActive: (ownerId) =>
           (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
         origin: dependencies.config.webOrigin,
-        identityFor
+        identityFor,
+        assertSessionCurrent: assertCustomSessionCurrent
       },
       dependencies.customMcpRuntime.store,
       dependencies.customMcpRuntime.execution

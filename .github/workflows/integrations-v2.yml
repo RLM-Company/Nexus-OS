@@ -3,6 +3,7 @@ name: Integrations v2 draft compiler
 on:
   push:
     branches:
+      - integration/kosmora-session-fence-review
       - integration/kosmora-complete-acceptance-review
       - integration/kosmora-release-evidence-review
       - integration/kosmora-integrations-v2-drafts
@@ -44,7 +45,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Compiler, owner boundary and existing connector regressions
         run: |
-          pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/custom-connector-draft.test.ts test/custom-connector-store.test.ts test/custom-connector-request.test.ts test/custom-connector-credentials.test.ts test/custom-connector-execution.test.ts test/custom-connector-mcp.test.ts test/custom-connector-builder.test.ts test/custom-connector-mode.test.ts test/custom-connector-mcp-bound.test.ts test/custom-connector-package.test.ts test/custom-connector-handoff.test.ts test/custom-connector-oauth.test.ts test/custom-connector-runtime-modes.test.ts test/custom-connector-catalog.test.ts test/custom-connector-publication.test.ts test/connector-status.test.ts
+          pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/custom-connector-draft.test.ts test/custom-connector-store.test.ts test/custom-connector-request.test.ts test/custom-connector-credentials.test.ts test/custom-connector-execution.test.ts test/custom-connector-session.test.ts test/custom-connector-mcp.test.ts test/custom-connector-builder.test.ts test/custom-connector-mode.test.ts test/custom-connector-mcp-bound.test.ts test/custom-connector-package.test.ts test/custom-connector-handoff.test.ts test/custom-connector-oauth.test.ts test/custom-connector-runtime-modes.test.ts test/custom-connector-catalog.test.ts test/custom-connector-publication.test.ts test/connector-status.test.ts
           pnpm --filter @cosmora/api exec vitest run test/manager-work.test.ts -t 'Work saves a locally validated integration proposal'
           pnpm --filter @cosmora/api exec vitest run test/code-agent.test.ts -t 'Koscode uses only the exact-run integration proposal tool'
           pnpm --filter @cosmora/tool-runtime exec vitest run test/http-connector.test.ts
@@ -53,7 +54,7 @@ jobs:
       - name: Stars preview migration safety
         run: pnpm --filter @cosmora/api exec vitest run test/stars-preview-migration.test.ts
       - name: Stars combined schema and canvas
-        if: github.ref_name == 'integration/kosmora-design-rehearsal' || github.ref_name == 'integration/kosmora-release-evidence-review' || github.ref_name == 'integration/kosmora-complete-acceptance-review'
+        if: github.ref_name == 'integration/kosmora-design-rehearsal' || github.ref_name == 'integration/kosmora-release-evidence-review' || github.ref_name == 'integration/kosmora-complete-acceptance-review' || github.ref_name == 'integration/kosmora-session-fence-review'
         run: pnpm --filter @cosmora/api exec vitest run test/stars-reconciliation.test.ts test/stars-canvas.test.ts
       - name: Web builder typecheck and lint
         run: |

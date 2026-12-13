@@ -19,7 +19,12 @@ const params = Type.Object({
 
 export function registerCustomOAuthRoutes(
   app: FastifyInstance,
-  deps: Pick<McpRouteDependencies, "origin" | "projects" | "identityFor" | "ownerActive" | "stop">,
+  deps: Pick<
+    McpRouteDependencies,
+    "origin" | "projects" | "identityFor" | "ownerActive" | "stop"
+  > & {
+    assertSessionCurrent?: (request: FastifyRequest) => void;
+  },
   oauth: CustomConnectorOAuth
 ) {
   const origin = new URL(deps.origin).origin;
@@ -148,7 +153,8 @@ export function registerCustomOAuthRoutes(
           identity.owner_id,
           identity.session_id,
           req.params.provider,
-          req.query
+          req.query,
+          () => deps.assertSessionCurrent?.(req)
         );
         target =
           origin +

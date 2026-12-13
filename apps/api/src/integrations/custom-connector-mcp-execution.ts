@@ -76,7 +76,8 @@ export class CustomMcpExecution {
     };
   }
 
-  async invoke(scope: CustomScope, id: string, input: Call) {
+  async invoke(scope: CustomScope, id: string, input: Call, assertContext: () => void = () => {}) {
+    assertContext();
     const reviewed = this.preview(scope, id, input);
     if (reviewed.reviewed_plan_sha256 !== input.reviewed_plan_sha256)
       throw Error("CUSTOM_MCP_PLAN_CHANGED");
@@ -85,6 +86,7 @@ export class CustomMcpExecution {
     let cancelled = false;
     const guard = () => {
       if (cancelled) throw Error("CUSTOM_MCP_CHANGED");
+      assertContext();
       this.assertRunning(scope);
       this.store.active(scope, id, input);
     };

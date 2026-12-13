@@ -26,7 +26,12 @@ type Grant = {
 
 export function registerCustomConnectorExecutionRoutes(
   app: FastifyInstance,
-  deps: Pick<McpRouteDependencies, "origin" | "projects" | "identityFor" | "ownerActive" | "stop">,
+  deps: Pick<
+    McpRouteDependencies,
+    "origin" | "projects" | "identityFor" | "ownerActive" | "stop"
+  > & {
+    assertSessionCurrent?: (request: FastifyRequest) => void;
+  },
   grants: CustomConnectorGrantStore,
   execution: CustomConnectorExecution,
   oauth?: CustomConnectorOAuth
@@ -169,7 +174,9 @@ export function registerCustomConnectorExecutionRoutes(
       const owned = scope(req, reply, true);
       if (!owned) return;
       try {
-        return await execution.invoke(owned, req.params.connectorId, req.body);
+        return await execution.invoke(owned, req.params.connectorId, req.body, () =>
+          deps.assertSessionCurrent?.(req)
+        );
       } catch (value) {
         return error(reply, value);
       }
