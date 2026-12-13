@@ -1070,18 +1070,23 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
           if (trigger.status !== "enabled" || !works || subjects.size >= 100) continue;
           const workflow = works.workflows.get(projectId, ownerId, trigger.workflow_id);
           if (!workflow) continue;
-          const version = trigger.version_policy === "follow_latest" ? workflow.version : trigger.definition_version;
-          const definition = version === workflow.version
-            ? workflow.definition
-            : works.workflows.versions(projectId, ownerId, workflow.id).find((row) => row.version === version)?.definition;
-          for (const node of definition?.nodes ?? []) {
+          const version =
+            trigger.version_policy === "follow_latest" ? workflow.version : trigger.definition_version;
+          const definition =
+            version === workflow.version
+              ? workflow.definition
+              : works.workflows
+                  .versions(projectId, ownerId, workflow.id)
+                  .find((row) => row.version === version)?.definition;
+          if (!definition) continue;
+          for (const node of definition.nodes) {
             if (subjects.size >= 100) break;
             const subject = trigger.id + ":" + String(version) + ":" + node.id;
             subjects.set("automation:" + subject, {
               mode: "automation",
               subject_id: subject,
               status: trigger.status,
-              label: (definition!.name + " / " + node.title).slice(0, 160)
+              label: (definition.name + " / " + node.title).slice(0, 160)
             });
           }
         }
