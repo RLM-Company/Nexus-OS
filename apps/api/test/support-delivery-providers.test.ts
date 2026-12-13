@@ -16,23 +16,26 @@ const request: SupportDeliveryRequest = {
 const token = "12345:" + "x".repeat(35);
 
 it("sends Telegram messages as plain text and records the provider receipt", async () => {
-  const fetcher = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) =>
-    Promise.resolve(
+  let capturedUrl = "";
+  let capturedInit: RequestInit | undefined;
+  const fetcher: typeof fetch = (input, init) => {
+    capturedUrl = String(input);
+    capturedInit = init;
+    return Promise.resolve(
       new Response(JSON.stringify({ ok: true, result: { message_id: 42 } }), { status: 200 })
-    )
-  );
+    );
+  };
   const adapter = createTelegramSupportAdapter(token, fetcher);
   await expect(adapter.send(request)).resolves.toEqual({
     status: "sent",
     provider_message_id: "telegram:42"
   });
-  const [url, init] = fetcher.mock.calls[0]!;
-  expect(String(url)).toBe(`https://api.telegram.org/bot${token}/sendMessage`);
-  expect(JSON.parse(init?.body as string)).toMatchObject({
+  expect(capturedUrl).toBe(`https://api.telegram.org/bot${token}/sendMessage`);
+  expect(JSON.parse(capturedInit?.body as string)).toMatchObject({
     chat_id: request.recipient,
     text: `Ответ поддержки Kosmora: ${request.subject}\n\n${request.message}`
   });
-  expect(init.headers).toMatchObject({ "content-type": "application/json" });
+  expect(capturedInit?.headers).toMatchObject({ "content-type": "application/json" });
 });
 
 it("retries only an explicit Telegram rate-limit response", async () => {

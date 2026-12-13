@@ -326,10 +326,10 @@ export function registerSupportRoutes(
       (request, reply) =>
         access(request, reply, admin, false, (owner) =>
           queue.list(owner, admin, request.query.before, {
-            status: request.query.status,
-            priority: request.query.priority,
-            assigned_to: request.query.assigned_to,
-            unassigned: request.query.unassigned === "true"
+            ...(request.query.status ? { status: request.query.status } : {}),
+            ...(request.query.priority ? { priority: request.query.priority } : {}),
+            ...(request.query.assigned_to ? { assigned_to: request.query.assigned_to } : {}),
+            ...(request.query.unassigned === "true" ? { unassigned: true } : {})
           })
         )
     );

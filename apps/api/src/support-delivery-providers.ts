@@ -31,7 +31,10 @@ export function createLocalMtaSupportAdapter(
     send(input: SupportDeliveryRequest): Promise<SupportDeliveryOutcome> {
       const recipient = validMailbox(input.recipient);
       if (!recipient || !validHeader(input.subject))
-        return { status: "failed", code: "INVALID_EMAIL_RECIPIENT_OR_SUBJECT" };
+        return Promise.resolve({
+          status: "failed",
+          code: "INVALID_EMAIL_RECIPIENT_OR_SUBJECT"
+        });
       return new Promise<SupportDeliveryOutcome>((resolve) => {
         let settled = false;
         const finish = (result: SupportDeliveryOutcome) => {

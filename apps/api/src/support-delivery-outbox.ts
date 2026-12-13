@@ -395,7 +395,7 @@ export class SupportDeliveryOutbox {
               last_error_code='MANUALLY_RECONCILED',version=version+1,updated_at=?
              WHERE id=? AND version=?`
           )
-          .run(providerMessageId, at, id, expectedVersion);
+          .run(providerMessageId!, at, id, expectedVersion);
       } else {
         this.sqlite
           .prepare(
