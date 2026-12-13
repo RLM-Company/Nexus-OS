@@ -99,6 +99,8 @@ export class CustomConnectorGrantStore {
         saved.revision === row.revision &&
         row.expires_at > this.now() &&
         row.calls_admitted < row.max_calls &&
+        row.oauth_refresh_state !== "refreshing" &&
+        row.oauth_refresh_state !== "reauth_required" &&
         (JSON.parse(row.operation_ids_json) as string[]).every(
           (operation) =>
             saved.draft.operations.find((candidate) => candidate.id === operation)?.exact_auth
@@ -173,6 +175,7 @@ export class CustomConnectorGrantStore {
       if (first.kind === "oauth2") {
         if (
           !oauth ||
+          !/^[a-f0-9]{64}$/u.test(oauth.profileSha256) ||
           input.operations.some((operation) => this.oauthAllowed(saved.draft, operation) !== oauth.profileSha256) ||
           JSON.stringify(oauth.requirement) !== JSON.stringify(first) ||
           !Number.isSafeInteger(oauth.expiresAt) ||
@@ -272,6 +275,7 @@ export class CustomConnectorGrantStore {
     return this.transaction(scope, () => {
       const { saved, row } = this.assertActive(scope, id, revision, generation, operation);
       if (row.calls_admitted >= row.max_calls) throw Error("CUSTOM_GRANT_LIMIT");
+      if (row.oauth_refresh_state === "refreshing" || row.oauth_refresh_state === "reauth_required") throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
       if (row.oauth_access_expires_at === null || row.oauth_access_expires_at > this.now() + 5000) return null;
       if (row.oauth_refresh_state !== "ready" || !row.oauth_refresh_ciphertext || !row.oauth_profile_sha256 || row.oauth_refresh_remaining < 1)
         throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
@@ -281,7 +285,7 @@ export class CustomConnectorGrantStore {
       if (token.kind !== "bearer") throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
       const changed = this.db.prepare("UPDATE kosmora_custom_connector_grants SET oauth_refresh_ciphertext=NULL,credential_ciphertext=NULL,oauth_refresh_state='refreshing',oauth_refresh_remaining=oauth_refresh_remaining-1 WHERE generation=? AND oauth_refresh_state='ready'").run(generation).changes;
       if (changed !== 1) throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
-      return { refreshToken: token.value, profileSha256: row.oauth_profile_sha256, saved, credentialScope, purpose };
+      return { refreshToken: token.value, profileSha256: row.oauth_profile_sha256, saved };
     });
   }
 
@@ -322,7 +326,7 @@ export class CustomConnectorGrantStore {
     return this.transaction(scope, () => {
       const { saved, row } = this.assertActive(scope, id, revision, generation, operation);
       if (row.calls_admitted >= row.max_calls) throw Error("CUSTOM_GRANT_LIMIT");
-      if (row.oauth_access_expires_at !== null && row.oauth_access_expires_at <= this.now() + 5000) throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
+      if (row.oauth_access_expires_at !== null && (row.oauth_access_expires_at <= this.now() + 5000 || !row.credential_ciphertext || row.oauth_refresh_state === "refreshing" || row.oauth_refresh_state === "reauth_required")) throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
       const credential =
         row.credential_ciphertext === null
           ? { kind: "none" as const }
