@@ -226,7 +226,7 @@ export class CustomConnectorOAuth {
       throw Error("CUSTOM_OAUTH_CHANGED");
     this.assert(item);
     this.pending.delete(key);
-    if(query.error) return {project_id:item.scope.projectId,status:"cancelled"};
+    if(query.error) return {project_id:item.scope.projectId,connector_id:item.connector,status:"cancelled"};
     if(!query.code || !/^[\x21-\x7e]{1,2048}$/u.test(query.code) || this.active.size>=16)
       throw Error("CUSTOM_OAUTH_CHANGED");
     const entry = {item,cancelled:false,done:Promise.resolve() as Promise<unknown>};
@@ -243,7 +243,7 @@ export class CustomConnectorOAuth {
     });
     entry.done=job;
     this.active.set(key,entry);
-    try {await job;return {project_id:item.scope.projectId,status:"connected"};}
+    try {await job;return {project_id:item.scope.projectId,connector_id:item.connector,status:"connected"};}
     finally {this.active.delete(key);}
   }
 
