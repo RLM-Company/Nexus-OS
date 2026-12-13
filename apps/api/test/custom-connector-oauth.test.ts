@@ -339,3 +339,35 @@ it("refreshes only after exact confirmation, rotates encrypted credentials and n
     expect(effect).toHaveBeenCalledTimes(1);
   } finally {db.close();}
 });
+
+it("uses the registered token endpoint and preserves scopes during refresh-token rotation", async () => {
+  const requirement = compileCustomConnectorDraft(source).operations[0]!.exact_auth!;
+  if (requirement.kind !== "oauth2") throw Error("Bad fixture");
+  const approved = { ...profiles()[0]!, allowRefresh: true };
+  let reply: Record<string, unknown> = {
+    access_token: "fixture-access", refresh_token: "fixture-next",
+    token_type: "Bearer", expires_in: 300, scope: "contacts.read"
+  };
+  const request = vi.fn<typeof requestPinnedPublicHttps>((url, init, guard) => {
+    guard?.();
+    expect(url.href).toBe(profile.token);
+    expect(init?.redirect).toBe("error");
+    if (typeof init?.body !== "string") throw Error("Bad fixture request");
+    const params = new URLSearchParams(init.body);
+    expect(params.get("grant_type")).toBe("refresh_token");
+    expect(params.get("refresh_token")).toBe("fixture-previous");
+    expect(params.get("scope")).toBe("contacts.read");
+    return Promise.resolve(Response.json(reply));
+  });
+  const call = () => refreshCustomOAuth(approved, requirement, "fixture-previous", () => {}, request, () => 1000);
+  expect(await call()).toEqual({accessToken:"fixture-access",refreshToken:"fixture-next",expiresAt:301000,scope:["contacts.read"]});
+  reply = { access_token:"fixture-access", token_type:"Bearer", expires_in:300 };
+  expect(await call()).toMatchObject({refreshToken:"fixture-previous"});
+  reply = { ...reply, refresh_token:null };
+  await expect(call()).rejects.toThrow("CUSTOM_OAUTH_REAUTH_REQUIRED");
+  reply = { ...reply, refresh_token:"fixture-next", scope:"contacts.read contacts.write" };
+  await expect(call()).rejects.toThrow("CUSTOM_OAUTH_REAUTH_REQUIRED");
+  await expect(refreshCustomOAuth({...approved,allowRefresh:false},requirement,"fixture-previous",()=>{},request))
+    .rejects.toThrow("CUSTOM_OAUTH_REAUTH_REQUIRED");
+  expect(request).toHaveBeenCalledTimes(4);
+});
