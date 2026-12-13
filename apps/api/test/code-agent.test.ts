@@ -604,26 +604,37 @@ it("Koscode uses only the exact-run integration proposal tool and continues the 
   const f = await fixture({ enableCustomModes: true, responses });
   const scope = { ownerId: owner, projectId: f.project };
   const input = {
-    connectorId: "fixture", baseUrl: "https://api.example.com",
+    connectorId: "fixture",
+    baseUrl: "https://api.example.com",
     document: JSON.stringify({ openapi: "3.0.3", paths: { "/contacts": { get: {} } } })
   };
   const draft = compileCustomConnectorDraft(input);
   f.customDrafts.save(scope, input, 0, draft.draft_sha256);
   const run = f.service.create(f.project, LOCAL_DEVELOPMENT_IDENTITY, {
     task: "Prepare a contact lookup proposal and fix the addition function",
-    base_branch: "main", files: ["src/add.js"]
+    base_branch: "main",
+    files: ["src/add.js"]
   });
   const grant = f.customModes.configure(scope, "fixture", {
-    mode: "koscode", subject_id: run.id, revision: 1, draft_sha256: draft.draft_sha256,
-    operations: [draft.operations[0]!.id], expected_generation: null, lifetime_seconds: 600
+    mode: "koscode",
+    subject_id: run.id,
+    revision: 1,
+    draft_sha256: draft.draft_sha256,
+    operations: [draft.operations[0]!.id],
+    expected_generation: null,
+    lifetime_seconds: 600
   });
-  const name = f.customModes.tools(scope, "koscode", () => true, run.id)[0]!.definition.function.name;
+  const name = f.customModes.tools(scope, "koscode", () => true, run.id)[0]!.definition.function
+    .name;
   responses.push(
     toolResponse(name, {}, "integration-fixture"),
     toolResponse("propose_patch", { summary: "Fix addition", files: [changes[0]!] }, "patch")
   );
   await expect.poll(() => f.get(run.id).status, { timeout: 5000 }).not.toBe("running");
-  expect(f.get(run.id), JSON.stringify({ error: f.get(run.id).error, calls: f.providerCalls.length })).toMatchObject({ status: "proposed" });
+  expect(
+    f.get(run.id),
+    JSON.stringify({ error: f.get(run.id).error, calls: f.providerCalls.length })
+  ).toMatchObject({ status: "proposed" });
   expect(f.providerCalls).toHaveLength(2);
   expect(JSON.stringify(f.providerCalls[0]?.tools)).toContain(name);
   expect(JSON.stringify(f.providerCalls[1]?.messages)).toContain("PROPOSAL_ONLY");
@@ -631,7 +642,10 @@ it("Koscode uses only the exact-run integration proposal tool and continues the 
   const proposals = f.customModes.proposals(scope);
   expect(proposals).toHaveLength(1);
   expect(f.customModes.review(scope, grant.generation, proposals[0]!.proposal_id)).toMatchObject({
-    mode: "koscode", subject_id: run.id, external_dispatched: false, execution_authorized: false
+    mode: "koscode",
+    subject_id: run.id,
+    external_dispatched: false,
+    execution_authorized: false
   });
 });
 
