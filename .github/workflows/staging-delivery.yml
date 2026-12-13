@@ -159,6 +159,7 @@ jobs:
           await web.body?.cancel();
           assert.equal((await (await get(3100, "/api/v1/model-runtime")).json()).mode, "mock");
           const db = new DatabaseSync("/var/lib/cosmora/staging.db", { readOnly: true });
+          db.exec("PRAGMA busy_timeout=10000");
           try {
             assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
             assert.equal(db.prepare("SELECT active FROM emergency_stops WHERE scope_key='process'").get()?.active, 1);
