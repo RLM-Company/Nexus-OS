@@ -23,6 +23,9 @@ type Grant = {
   max_calls: number;
   calls_admitted: number;
   credential_configured: boolean;
+  oauth_access_expires_at?: number | null;
+  oauth_refresh_state?: "disabled" | "ready" | "refreshing" | "reauth_required";
+  oauth_refresh_remaining?: number;
 };
 type Status = { connected: boolean; grant: Grant | null };
 type Review = {
@@ -104,6 +107,7 @@ export function ConnectorGrant({
   const [credential, setCredential] = useState("");
   const [calls, setCalls] = useState(1);
   const [consent, setConsent] = useState(false);
+  const [refreshAllowed, setRefreshAllowed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const active = useRef<AbortController | null>(null);
@@ -176,7 +180,7 @@ export function ConnectorGrant({
         const result = await api<{ authorization_url: string }>(
           path.replace(/\/grant$/u, "/oauth/begin"),
           signal,
-          fields
+          { ...fields, allow_refresh: refreshAllowed }
         );
         signal.throwIfAborted();
         const target = new URL(result.authorization_url);
@@ -228,6 +232,8 @@ export function ConnectorGrant({
             {status.grant.max_calls} вызовов.{" "}
             {status.connected ? "Активно" : "Исчерпано или истекло"}.
           </p>
+          {status.grant.oauth_refresh_state === "ready" && <p>Обновление при подтверждённом вызове разрешено. Осталось попыток: {status.grant.oauth_refresh_remaining}.</p>}
+          {(status.grant.oauth_refresh_state === "reauth_required" || status.grant.oauth_refresh_state === "refreshing") && <p>Обновление не подтверждено. Если оно не завершится, необходимо заново подключить OAuth. Повтор старого токена запрещён.</p>}
           <button
             type="button"
             disabled={busy}
@@ -261,6 +267,7 @@ export function ConnectorGrant({
                 setSelected(event.target.value);
                 setConsent(false);
                 setCredential("");
+                setRefreshAllowed(false);
               }}
             >
               <option value="">Выберите</option>
@@ -289,11 +296,21 @@ export function ConnectorGrant({
             </label>
           )}
           {auth?.kind === "oauth2" && (
-            <p>
-              OAuth: переход на {auth.authorization_url}. Запрашиваемые права:{" "}
-              {auth.scopes.join(", ") || "без явных scopes"}. Обновление токена не автоматическое;
-              после истечения срока подключитесь заново.
-            </p>
+            <>
+              <p>
+                OAuth: переход на {auth.authorization_url}. Запрашиваемые права:{" "}
+                {auth.scopes.join(", ") || "без явных scopes"}.
+              </p>
+              <label>
+                <input type="checkbox" checked={refreshAllowed} onChange={(event) => {
+                  setRefreshAllowed(event.target.checked);
+                  setConsent(false);
+                }} />
+                Разрешаю сохранить зашифрованный токен обновления и обновлять доступ только
+                перед отдельно подтверждённым вызовом, в течение срока разрешения.
+                Провайдер должен поддерживать эту возможность.
+              </label>
+            </>
           )}
           <label>
             Лимит попыток{" "}
