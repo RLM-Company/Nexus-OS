@@ -3,6 +3,7 @@ name: Staging recovery and incident rehearsal
 on:
   push:
     branches:
+      - integration/kosmora-release-evidence-review
       - integration/kosmora-staging-recovery-review
 
 permissions:

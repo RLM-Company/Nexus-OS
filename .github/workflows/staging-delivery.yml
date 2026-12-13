@@ -3,6 +3,7 @@ name: Staging portable image delivery
 on:
   push:
     branches:
+      - integration/kosmora-release-evidence-review
       - integration/kosmora-staging-delivery-review
   workflow_dispatch:
 
