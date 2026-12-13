@@ -1054,7 +1054,21 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
             dependencies.customConnectorModeStore,
             dependencies.customConnectorRuntime.execution
           )
-        : undefined
+        : undefined,
+      ({ ownerId, projectId }) => {
+        const subjects = new Map<string, { mode: import('./integrations/custom-connector-mode-store.js').CustomMode; subject_id: string; status: string }>();
+        const works = dependencies.managerWorkStore;
+        for (const work of works?.list(projectId, ownerId) ?? []) {
+          if (['completed', 'failed', 'cancelled'].includes(work.status)) continue;
+          const target = dependencies.customConnectorModeStore?.workTarget(work, work.dag_binding ? works?.dag.get(work.dag_binding.graph_id, ownerId) ?? null : null);
+          if (target) subjects.set(target.mode + ':' + target.subject, { mode: target.mode, subject_id: target.subject, status: work.status });
+        }
+        for (const run of dependencies.codeAgentService?.deps.store.list(projectId, ownerId) ?? []) {
+          if (['failed', 'cancelled', 'published'].includes(run.status)) continue;
+          subjects.set('koscode:' + run.id, { mode: 'koscode', subject_id: run.id, status: run.status });
+        }
+        return [...subjects.values()].slice(0, 100);
+      }
     );
   registerCustomConnectorBuilderRoutes(
     app,
