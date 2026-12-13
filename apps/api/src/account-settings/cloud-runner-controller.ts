@@ -34,7 +34,12 @@ export class CloudRunnerController {
 
   async reconcileStopped(owner: string, lease: string): Promise<boolean> {
     const receipt = await this.adapter.verifyStopped(owner, lease);
-    if (!receipt || receipt.owner !== owner || receipt.lease_id !== lease || receipt.stopped !== true)
+    if (
+      !receipt ||
+      receipt.owner !== owner ||
+      receipt.lease_id !== lease ||
+      receipt.stopped !== true
+    )
       return false;
     this.admission.recordVerifiedStop(owner, lease, receipt.evidence_sha256, this.now());
     return true;
