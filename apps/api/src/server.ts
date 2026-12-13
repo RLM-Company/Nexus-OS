@@ -10,6 +10,7 @@ import { configuredServiceAccounts } from "./integrations/oauth-runtime.js";
 import { CustomConnectorStore } from "./integrations/custom-connector-store.js";
 import { CustomConnectorGrantStore } from "./integrations/custom-connector-grant-store.js";
 import { CustomConnectorExecution } from "./integrations/custom-connector-execution.js";
+import { CustomConnectorOAuth, configuredCustomOAuthProfiles } from "./integrations/custom-connector-oauth.js";
 import { CustomCredentialCipher } from "./integrations/custom-connector-credentials.js";
 import { customConnectorGrantPrivacy } from "./integrations/custom-connector-grant-privacy.js";
 import { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
@@ -310,7 +311,21 @@ try {
         !projectStore.getProject(scope.projectId, scope.ownerId) ||
         Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId))
     );
-    return { grants, execution };
+    const profiles = process.env.KOSMORA_CUSTOM_OAUTH_ENABLED === "true"
+      ? configuredCustomOAuthProfiles(config.webOrigin, process.env)
+      : [];
+    const oauth = profiles.length ? new CustomConnectorOAuth(
+      customConnectorStore, grants, profiles,
+      (owner) => {
+        const state = ownerPrivacy.overview(owner);
+        if (state.lifecycle !== "active") throw Error("OWNER_DATA_FENCED");
+        return state.epoch;
+      },
+      (scope) => ownerPrivacy.overview(scope.ownerId).lifecycle === "active" &&
+        Boolean(projectStore.getProject(scope.projectId, scope.ownerId)) &&
+        !emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId)
+    ) : undefined;
+    return { grants, execution, ...(oauth ? { oauth } : {}) };
   })();
   const customMcpRuntime = (() => {
     if (
@@ -498,7 +513,8 @@ try {
       database.sqlite,
       customConnectorRuntime?.execution,
       customMcpRuntime?.execution,
-      customConnectorBuilder
+      customConnectorBuilder,
+      customConnectorRuntime?.oauth
     )
   );
   ownerPrivacy.register(new PresentationPrivacyAdapter(database.sqlite));
