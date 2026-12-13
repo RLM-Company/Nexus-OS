@@ -31,7 +31,8 @@ it("rehearses two isolated beta owners and revocation during a confirmed HTTP ca
     drafts,
     new CustomCredentialCipher(Buffer.alloc(32, 1))
   );
-  for (const ownerId of ["owner-a", "owner-b"]) identityStore.registerActor(ownerId, ownerId, "owner");
+  for (const ownerId of ["owner-a", "owner-b"])
+    identityStore.registerActor(ownerId, ownerId, "owner");
   const session = (ownerId: string, assurance: "multi_factor" | "single_factor" = "multi_factor") =>
     identityStore.issueSession({ ownerId, actorId: ownerId, assurance, ttlMs: 120000 });
   const a = session("owner-a");
@@ -117,12 +118,14 @@ it("rehearses two isolated beta owners and revocation during a confirmed HTTP ca
       404
     );
     expect(
-      (await app.inject({
-        method: "POST",
-        url: url + "/call-preview",
-        headers: headers(weak.token),
-        payload: input
-      })).statusCode
+      (
+        await app.inject({
+          method: "POST",
+          url: url + "/call-preview",
+          headers: headers(weak.token),
+          payload: input
+        })
+      ).statusCode
     ).toBe(403);
     const preview = await app.inject({
       method: "POST",
@@ -180,10 +183,12 @@ it("rehearses two isolated beta owners and revocation during a confirmed HTTP ca
     expect(effect).toHaveBeenCalledTimes(1);
     expect(grants.status(scope, "fixture").grant?.calls_admitted).toBe(1);
     expect(
-      (await app.inject({
-        url: "/api/v1/projects/" + q.id + "/integrations/custom",
-        headers: headers(b.token)
-      })).json()
+      (
+        await app.inject({
+          url: "/api/v1/projects/" + q.id + "/integrations/custom",
+          headers: headers(b.token)
+        })
+      ).json()
     ).toEqual({ items: [] });
     expect(
       JSON.stringify(database.sqlite.prepare("SELECT * FROM policy_operations").all())
