@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import type { requestPinnedPublicHttps } from "../src/mcp-transport.js";
 import { openDatabase, ProjectStore, runMigrations } from "@cosmora/db";
 import { expect, it, vi } from "vitest";
+import type { requestPinnedPublicHttps } from "../src/mcp-transport.js";
 import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
 import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
 import { CustomConnectorGrantStore } from "../src/integrations/custom-connector-grant-store.js";
