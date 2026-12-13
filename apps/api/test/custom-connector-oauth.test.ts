@@ -489,3 +489,100 @@ it("uses the registered token endpoint and preserves scopes during refresh-token
   ).rejects.toThrow("CUSTOM_OAUTH_REAUTH_REQUIRED");
   expect(request).toHaveBeenCalledTimes(4);
 });
+
+it("fences competing refresh claims and late results after revocation or replacement", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    await runMigrations(db);
+    const projects = new ProjectStore(db.sqlite);
+    const project = projects.createEmptyProject("fixture", "Fixture", "owner-a", "ACTIVE");
+    const other = projects.createEmptyProject("other", "Other", "owner-b", "ACTIVE");
+    const scope = { ownerId: "owner-a", projectId: project.id };
+    const otherScope = { ownerId: "owner-b", projectId: other.id };
+    const drafts = new CustomConnectorStore(db.sqlite);
+    const draft = compileCustomConnectorDraft(source);
+    drafts.save(scope, source, 0, draft.draft_sha256);
+    drafts.save(otherScope, source, 0, draft.draft_sha256);
+    const operation = draft.operations[0]!.id;
+    const requirement = draft.operations[0]!.exact_auth!;
+    if (requirement.kind !== "oauth2") throw Error("Bad fixture");
+    const profileSha256 = customOAuthProfileDigest({ ...profiles()[0]!, allowRefresh: true });
+    let now = Date.now();
+    const grants = new CustomConnectorGrantStore(
+      db.sqlite,
+      drafts,
+      new CustomCredentialCipher(Buffer.alloc(32, 1)),
+      () => now,
+      () => profileSha256
+    );
+    const connect = (owner: typeof scope, expectedGeneration: string | null) =>
+      grants.connectOAuth(
+        owner,
+        "crm",
+        {
+          revision: 1,
+          draft_sha256: draft.draft_sha256,
+          operations: [operation],
+          credential: { kind: "bearer", value: "fixture-access" },
+          lifetime_seconds: 3600,
+          max_calls: 2
+        },
+        {
+          requirement,
+          expiresAt: now + 60_000,
+          expectedGeneration,
+          profileSha256,
+          refreshToken: "fixture-refresh"
+        }
+      ).grant!;
+    const original = connect(scope, null);
+    const unrelated = connect(otherScope, null);
+    now += 61_000;
+    expect(grants.claimRefresh(scope, "crm", 1, original.generation, operation)).toMatchObject({
+      refreshToken: "fixture-refresh",
+      profileSha256
+    });
+    expect(() => grants.claimRefresh(scope, "crm", 1, original.generation, operation)).toThrow(
+      "CUSTOM_OAUTH_REAUTH_REQUIRED"
+    );
+    expect(() => grants.admit(scope, "crm", 1, original.generation, operation)).toThrow(
+      "CUSTOM_OAUTH_REAUTH_REQUIRED"
+    );
+    expect(() => grants.claimRefresh(otherScope, "crm", 1, original.generation, operation)).toThrow(
+      "CUSTOM_GRANT_CHANGED"
+    );
+    expect(grants.status(scope, "crm")).toMatchObject({
+      connected: false,
+      grant: { oauth_refresh_state: "refreshing", oauth_refresh_remaining: 23, calls_admitted: 0 }
+    });
+    grants.revoke(scope, "crm", original.generation);
+    const replacement = connect(scope, null);
+    const late = {
+      accessToken: "fixture-late-access",
+      refreshToken: "fixture-late-refresh",
+      expiresAt: now + 60_000
+    };
+    expect(() =>
+      grants.finishRefresh(scope, "crm", 1, original.generation, operation, late, profileSha256)
+    ).toThrow("CUSTOM_GRANT_CHANGED");
+    grants.failRefresh(scope, original.generation);
+    expect(grants.status(scope, "crm").grant).toMatchObject({
+      generation: replacement.generation,
+      oauth_refresh_state: "ready",
+      oauth_refresh_remaining: 24,
+      calls_admitted: 0
+    });
+    expect(grants.status(otherScope, "crm").grant).toMatchObject({
+      generation: unrelated.generation,
+      oauth_refresh_state: "ready",
+      oauth_refresh_remaining: 24,
+      calls_admitted: 0
+    });
+    expect(grants.admit(scope, "crm", 1, replacement.generation, operation)).toEqual({
+      kind: "bearer",
+      value: "fixture-access"
+    });
+  } finally {
+    db.close();
+  }
+});
