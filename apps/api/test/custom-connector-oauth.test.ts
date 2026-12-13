@@ -350,7 +350,7 @@ it("uses the registered token endpoint and preserves scopes during refresh-token
   };
   const request = vi.fn<typeof requestPinnedPublicHttps>((url, init, guard) => {
     guard?.();
-    expect(url.href).toBe(profile.token);
+    expect(url instanceof Request ? url.url : url.toString()).toBe(profile.token);
     expect(init?.redirect).toBe("error");
     if (typeof init?.body !== "string") throw Error("Bad fixture request");
     const params = new URLSearchParams(init.body);
