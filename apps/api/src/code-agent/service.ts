@@ -1048,16 +1048,18 @@ export class CodeAgentService {
     return result;
   }
   private integrationTools(run: CodeAgentRun, signal: AbortSignal): ProjectServiceTool[] {
-    return this.deps.customConnectorModes?.tools(
-      { ownerId: run.owner_id, projectId: run.project_id },
-      "koscode",
-      () => {
-        const latest = this.current(run.id, run.owner_id);
-        this.live(latest, signal);
-        return latest.status === "running" && !signal.aborted;
-      },
-      run.id
-    ) ?? [];
+    return (
+      this.deps.customConnectorModes?.tools(
+        { ownerId: run.owner_id, projectId: run.project_id },
+        "koscode",
+        () => {
+          const latest = this.current(run.id, run.owner_id);
+          this.live(latest, signal);
+          return latest.status === "running" && !signal.aborted;
+        },
+        run.id
+      ) ?? []
+    );
   }
 
   private async model(
@@ -1133,7 +1135,12 @@ export class CodeAgentService {
         attempt: completion.route.attempt,
         calculatedCost: completion.calculatedCost
       });
-      return { content, calls, proposalToolNames: proposalTools.map((tool) => tool.definition.function.name), modelRunId: id };
+      return {
+        content,
+        calls,
+        proposalToolNames: proposalTools.map((tool) => tool.definition.function.name),
+        modelRunId: id
+      };
     } catch (error) {
       this.deps.projects.failRun(
         id,
