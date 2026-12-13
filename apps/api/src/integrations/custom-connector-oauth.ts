@@ -186,6 +186,7 @@ export async function exchangeCustomOAuth(
 ): Promise<OAuthGrant> {
   try {
     guard();
+    if (retainRefresh && !profile.allowRefresh) throw Error();
     const response = await request(
       new URL(profile.token),
       {
@@ -282,7 +283,7 @@ export async function refreshCustomOAuth(
       typeof data.token_type !== "string" || data.token_type.toLowerCase() !== "bearer" ||
       typeof data.expires_in !== "number" || !Number.isSafeInteger(data.expires_in) ||
       data.expires_in < 60 || data.expires_in > 31_536_000) throw Error();
-    const grant = { accessToken:data.access_token, refreshToken:data.refresh_token ?? refreshToken,
+    const grant = { accessToken:data.access_token, refreshToken:data.refresh_token === undefined ? refreshToken : data.refresh_token,
       expiresAt:now()+data.expires_in*1000, scope:scopes };
     if (!validOAuthGrant(grant)) throw Error();
     return grant;
