@@ -1047,6 +1047,19 @@ export class CodeAgentService {
     this.live(this.current(run.id, run.owner_id), signal);
     return result;
   }
+  private integrationTools(run: CodeAgentRun, signal: AbortSignal): ProjectServiceTool[] {
+    return this.deps.customConnectorModes?.tools(
+      { ownerId: run.owner_id, projectId: run.project_id },
+      "koscode",
+      () => {
+        const latest = this.current(run.id, run.owner_id);
+        this.live(latest, signal);
+        return latest.status === "running" && !signal.aborted;
+      },
+      run.id
+    ) ?? [];
+  }
+
   private async model(
     run: CodeAgentRun,
     messages: ModelMessage[],
@@ -1054,18 +1067,7 @@ export class CodeAgentService {
     signal: AbortSignal
   ) {
     this.live(run, signal);
-    const proposalTools =
-      toolMode && this.deps.customConnectorModes
-        ? this.deps.customConnectorModes.tools(
-            { ownerId: run.owner_id, projectId: run.project_id },
-            "koscode",
-            () => {
-              this.live(this.current(run.id, run.owner_id), signal);
-              return !signal.aborted;
-            },
-            run.id
-          )
-        : [];
+    const proposalTools = toolMode ? this.integrationTools(run, signal) : [];
     const id = this.deps.store.createModelRun(run),
       req = this.request(run, id, messages, toolMode, proposalTools);
     const writer = new ModelOutputCheckpointWriter(id, "code", (checkpoint) => {
@@ -1131,7 +1133,7 @@ export class CodeAgentService {
         attempt: completion.route.attempt,
         calculatedCost: completion.calculatedCost
       });
-      return { content, calls, proposalTools, modelRunId: id };
+      return { content, calls, proposalToolNames: proposalTools.map((tool) => tool.definition.function.name), modelRunId: id };
     } catch (error) {
       this.deps.projects.failRun(
         id,
@@ -1369,9 +1371,13 @@ export class CodeAgentService {
           await this.autoCheckProposal(id, owner, signal);
           return;
         } else {
-          const proposal = result.proposalTools.find(
-            (tool) => tool.definition.function.name === call.name
-          );
+          // Policy receipts are serializable, never closures. Re-resolve the exact
+          // generation-bound name against the current owner/run before a local proposal.
+          const proposal = result.proposalToolNames?.includes(call.name)
+            ? this.integrationTools(this.current(id, owner), signal).find(
+                (tool) => tool.definition.function.name === call.name
+              )
+            : undefined;
           if (!proposal) throw new CodeAgentError("TOOL_NOT_ALLOWED");
           this.live(this.current(id, owner), signal);
           try {
