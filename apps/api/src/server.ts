@@ -283,7 +283,12 @@ try {
   const recoveredRuns = projectStore.recoverInterruptedRuns();
   const recoveredChatRuns = generalChatStore.recoverInterruptedRuns();
   const managerWorkStore = new ManagerWorkStore(database.sqlite, {
-    maxConcurrentWork: WORK_EXECUTION_CONCURRENCY
+    maxConcurrentWork: WORK_EXECUTION_CONCURRENCY,
+    maxOwnerConcurrentWork: (owner) =>
+      accountStore.planResources(owner)?.max_concurrent_work ?? null
+  });
+  const starsOrgStore = new StarsOrgStore(database.sqlite, {
+    maxOwnerAgents: (owner) => accountStore.planResources(owner)?.max_stars_agents ?? null
   });
   managerWorkStore.contextMemory.semanticRanker = semanticRanker;
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
@@ -717,7 +722,7 @@ try {
     demoManagerStore,
     managerWorkStore,
     starsMissionStore,
-    starsOrgStore: new StarsOrgStore(database.sqlite),
+    starsOrgStore,
     meetingStore,
     projectAutomationStore: new ProjectAutomationStore(database.sqlite),
     // Merchant activation is a separate release. This integration exposes read-only accounting and a disabled checkout.
@@ -821,7 +826,7 @@ try {
   automationScheduler = new AutomationScheduler({
     store: automationStore,
     scheduledStars: { schedules: scheduledDispatchStore, missions: starsMissionStore },
-    organizationInitiatives: new StarsOrgStore(database.sqlite),
+    organizationInitiatives: starsOrgStore,
     externalTick: (now) => taskEffects.tick(now),
     scheduledChats: {
       schedules: scheduledDispatchStore,

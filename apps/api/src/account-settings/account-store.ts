@@ -5,6 +5,7 @@ import { admitSpend, spendStatus, type SpendPolicy, type SpendMeter } from "./sp
 import {
   admitEntitlement,
   entitlementCatalog,
+  entitlementResources,
   entitlementStatus,
   type EntitlementPolicy
 } from "./entitlements.js";
@@ -116,6 +117,10 @@ export class AccountStore {
     return preference === null
       ? this.operatorTokenCeiling
       : Math.min(preference, this.operatorTokenCeiling);
+  }
+
+  planResources(owner: string) {
+    return entitlementResources(this.sqlite, owner, this.entitlementPolicy);
   }
 
   planCatalog() {
