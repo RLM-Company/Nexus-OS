@@ -302,3 +302,17 @@ it("returns a disabled tariff catalogue when no policy is configured", async () 
   expect(response.headers["cache-control"]).toContain("no-store");
   expect(response.json()).toMatchObject({ configured: false, default_plan: null, plans: [] });
 });
+
+it("reports unconfigured plan lifecycle without inventing a cloud capability", async () => {
+  const { app } = await routeFixture();
+  const response = await app.inject({ url: "/api/v1/personal-settings/plans/lifecycle" });
+  expect(response.statusCode).toBe(200);
+  expect(response.headers["cache-control"]).toContain("no-store");
+  expect(response.json()).toMatchObject({
+    configured: false,
+    active: null,
+    scheduled: [],
+    quota: { configured: false, notices: [] },
+    cloud: { available: false, reason: "REMOTE_NODE_NOT_CONFIGURED" }
+  });
+});

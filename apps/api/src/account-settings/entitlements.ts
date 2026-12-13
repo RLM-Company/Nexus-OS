@@ -511,6 +511,119 @@ export function entitlementCatalog(policy: EntitlementPolicy | null) {
   };
 }
 
+/** Read-only view of committed terms and their frozen revisions. A future
+ * term never activates early, and a gap does not extend an expired term. */
+export function entitlementTimeline(
+  sqlite: DatabaseSync,
+  owner: string,
+  policy: EntitlementPolicy | null,
+  time = new Date().toISOString()
+) {
+  iso(time);
+  if (!policy)
+    return {
+      configured: false,
+      active: null,
+      scheduled: [],
+      has_more: false,
+      automatic_renewal: false
+    };
+  const active = activePlan(sqlite, policy, owner, time);
+  const rows = sqlite
+    .prepare(
+      `SELECT plan_code,plan_version,snapshot_json,starts_at,ends_at
+       FROM kosmora_entitlement_terms WHERE owner_id=? AND starts_at>?
+       ORDER BY starts_at LIMIT 101`
+    )
+    .all(owner, time);
+  let previousEnd = active.endsAt ?? time;
+  const scheduled = rows.slice(0, 100).map((row) => {
+    const plan = parsePlan(JSON.parse(String(row.snapshot_json)));
+    const starts = iso(String(row.starts_at));
+    const ends = iso(String(row.ends_at));
+    if (
+      starts < previousEnd ||
+      starts >= ends ||
+      plan.code !== row.plan_code ||
+      plan.version !== row.plan_version
+    )
+      throw invalid();
+    previousEnd = ends;
+    return {
+      plan_code: plan.code,
+      plan_version: plan.version,
+      starts_at: starts,
+      ends_at: ends
+    };
+  });
+  return {
+    configured: true,
+    active: {
+      plan_code: active.plan.code,
+      plan_version: active.plan.version,
+      ends_at: active.endsAt
+    },
+    scheduled,
+    has_more: rows.length > 100,
+    automatic_renewal: false
+  };
+}
+
+/** Notifications are derived from the same counters as admission, not from
+ * browser estimates. Monthly included units and purchased credits are
+ * deliberately distinguished. No email or push is sent from a read. */
+export function entitlementNotices(
+  sqlite: DatabaseSync,
+  owner: string,
+  policy: EntitlementPolicy | null,
+  time = new Date().toISOString()
+) {
+  if (!policy) return { configured: false, notices: [] };
+  const at = new Date(Date.parse(iso(time)));
+  const { plan } = activePlan(sqlite, policy, owner, time);
+  const credits = creditBalance(sqlite, owner).available;
+  const dayReset = new Date(
+    Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate() + 1)
+  ).toISOString();
+  const monthReset = new Date(
+    Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)
+  ).toISOString();
+  const notices: Array<{
+    meter: SpendMeter;
+    period: "daily" | "monthly" | "five_hour" | "weekly";
+    state: "exhausted" | "credits_available";
+    next_change_at: string | null;
+  }> = [];
+  for (const limit of plan.limits) {
+    const used = usedUnits(sqlite, owner, limit.meter, time);
+    if (used.daily >= limit.daily)
+      notices.push({
+        meter: limit.meter,
+        period: "daily",
+        state: "exhausted",
+        next_change_at: dayReset
+      });
+    if (used.monthly >= limit.monthly)
+      notices.push({
+        meter: limit.meter,
+        period: "monthly",
+        state: limit.meter === "model_tokens" && credits > 0 ? "credits_available" : "exhausted",
+        next_change_at: monthReset
+      });
+    const rolling = rollingLimits(sqlite, owner, limit, time);
+    if (rolling)
+      for (const period of ["five_hour", "weekly"] as const)
+        if (rolling[period].remaining === 0)
+          notices.push({
+            meter: limit.meter,
+            period,
+            state: "exhausted",
+            next_change_at: rolling[period].next_expiry_at
+          });
+  }
+  return { configured: true, notices };
+}
+
 export function entitlementStatus(
   sqlite: DatabaseSync,
   owner: string,

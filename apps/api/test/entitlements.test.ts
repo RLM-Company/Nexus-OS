@@ -3,6 +3,8 @@ import { openDatabase, runMigrations } from "@cosmora/db";
 import { AccountStore, QuotaExceededError } from "../src/account-settings/account-store.js";
 import {
   entitlementCatalog,
+  entitlementNotices,
+  entitlementTimeline,
   entitlementStatus,
   grantPlanTerm,
   grantTokenCredits,
@@ -350,4 +352,56 @@ it("rejects duplicate and unentitled meters in route allowlists", () => {
   expect(() => parse([route, route])).toThrow("INVALID_ENTITLEMENT_POLICY");
   expect(() => parse([{ ...route, meter: "media:image" }])).toThrow("INVALID_ENTITLEMENT_POLICY");
   expect(parse([])?.plans[0]?.routes).toEqual([]);
+});
+
+it("reports scheduled terms without changing the plan before their exact start", async () => {
+  const { db, policy } = await fixture();
+  grantPlanTerm(db.sqlite, policy, {
+    owner: "a",
+    source: "timeline-term",
+    plan: "extended",
+    startsAt: "2026-12-02T00:00:00.000Z",
+    endsAt: "2026-12-03T00:00:00.000Z"
+  });
+  const before = "2026-12-01T23:59:59.999Z";
+  expect(entitlementTimeline(db.sqlite, "a", policy, before)).toMatchObject({
+    active: { plan_code: "base", ends_at: null },
+    scheduled: [{ plan_code: "extended", starts_at: "2026-12-02T00:00:00.000Z" }],
+    automatic_renewal: false
+  });
+  expect(entitlementTimeline(db.sqlite, "b", policy, before).scheduled).toEqual([]);
+  expect(
+    entitlementTimeline(db.sqlite, "a", policy, "2026-12-02T00:00:00.000Z")
+  ).toMatchObject({ active: { plan_code: "extended" }, scheduled: [] });
+  expect(
+    entitlementTimeline(db.sqlite, "a", policy, "2026-12-03T00:00:00.000Z")
+  ).toMatchObject({ active: { plan_code: "base" }, scheduled: [] });
+});
+
+it("derives exhausted quota notices and separates purchased credits", async () => {
+  const { db, policy, account } = await fixture();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+  account.reserve("a", "notice-first", 0, 60, "main", "p", "mock", "m");
+  expect(entitlementNotices(db.sqlite, "a", policy).notices).toEqual([
+    {
+      meter: "model_tokens",
+      period: "daily",
+      state: "exhausted",
+      next_change_at: "2026-12-02T00:00:00.000Z"
+    }
+  ]);
+  vi.setSystemTime(new Date("2026-12-02T00:00:00Z"));
+  account.reserve("a", "notice-second", 0, 20, "main", "p", "mock", "m");
+  grantTokenCredits(db.sqlite, "a", "notice-credit", 40);
+  expect(entitlementNotices(db.sqlite, "a", policy).notices).toEqual([
+    {
+      meter: "model_tokens",
+      period: "monthly",
+      state: "credits_available",
+      next_change_at: "2027-01-01T00:00:00.000Z"
+    }
+  ]);
+  expect(entitlementNotices(db.sqlite, "b", policy).notices).toEqual([]);
+  expect(entitlementNotices(db.sqlite, "a", null)).toEqual({ configured: false, notices: [] });
 });

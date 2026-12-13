@@ -6,6 +6,8 @@ import {
   admitEntitlement,
   entitlementCatalog,
   entitlementResources,
+  entitlementTimeline,
+  entitlementNotices,
   entitlementStatus,
   type EntitlementPolicy
 } from "./entitlements.js";
@@ -117,6 +119,16 @@ export class AccountStore {
     return preference === null
       ? this.operatorTokenCeiling
       : Math.min(preference, this.operatorTokenCeiling);
+  }
+
+  planLifecycle(owner: string) {
+    const time = new Date().toISOString();
+    return {
+      ...entitlementTimeline(this.sqlite, owner, this.entitlementPolicy, time),
+      quota: entitlementNotices(this.sqlite, owner, this.entitlementPolicy, time),
+      cloud: { available: false, reason: "REMOTE_NODE_NOT_CONFIGURED" },
+      observed_at: time
+    };
   }
 
   planResources(owner: string) {

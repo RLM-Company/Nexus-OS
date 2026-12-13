@@ -3,6 +3,7 @@ name: K economics checks
 on:
   push:
     branches:
+      - integration/kosmora-tariff-lifecycle-review
       - integration/kosmora-tariff-resource-policy
       - integration/kosmora-tariff-route-policy
       - integration/kosmora-tariff-catalog-review
@@ -53,5 +54,6 @@ jobs:
         run: |
           pnpm exec prettier --write apps/api/src/account-settings/{spend-policy,spend-scenario,entitlements,admission-audit,resource-economics}.ts apps/api/src/finance-control-routes.ts apps/api/test/{spend-policy,spend-scenario,entitlements,admission-audit,resource-economics,finance-controls}.test.ts apps/web/src/app/finance-admin/{page.tsx,economics-model.ts,economics-model.test.ts,economics-simulator.tsx}
           pnpm exec prettier --write apps/api/test/tariff-resources.test.ts apps/api/src/account-settings/account-store.ts apps/api/src/server.ts packages/db/src/{stars-org-store,manager-work-store}.ts RELEASE_1_0/TARIFF_WINDOWS_RESEARCH_RU.md RELEASE_1_0/TARIFF_RESOURCES_RU.md
+          pnpm exec prettier --write apps/api/src/account-settings/routes.ts apps/api/test/account-settings.test.ts RELEASE_1_0/TARIFF_LIFECYCLE_RU.md
           git diff
           git diff --exit-code
