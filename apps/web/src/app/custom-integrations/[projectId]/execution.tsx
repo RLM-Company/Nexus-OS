@@ -81,7 +81,7 @@ function exactAuth(value: unknown): ExactAuth | null {
     return {
       kind: "oauth2",
       authorization_url: value.authorization_url,
-      scopes: value.scopes as string[]
+      scopes: value.scopes
     };
   return null;
 }
