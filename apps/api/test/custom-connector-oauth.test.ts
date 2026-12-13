@@ -10,7 +10,8 @@ import {
   CustomConnectorOAuth,
   configuredCustomOAuthProfiles,
   exchangeCustomOAuth,
-  matchingCustomOAuthProfile
+  matchingCustomOAuthProfile,
+  customOAuthProfileDigest
 } from "../src/integrations/custom-connector-oauth.js";
 import {
   exportCustomConnectorPackage,
@@ -146,7 +147,10 @@ it("binds state to the owner, session and profile, consumes it once and fences l
       drafts,
       new CustomCredentialCipher(Buffer.alloc(32, 1)),
       () => now,
-      (draft, operation) => Boolean(matchingCustomOAuthProfile(profiles(), draft, operation))
+      (draft, operation) => {
+        const profile = matchingCustomOAuthProfile(profiles(), draft, operation);
+        return profile ? customOAuthProfileDigest(profile) : undefined;
+      }
     );
     const settings = {
       revision: 1,
