@@ -241,10 +241,10 @@ export class NotificationStore {
         const kind =
           row.status === "closed"
             ? "support_closed"
-            : row.last_author === "support"
-              ? "support_reply"
-              : row.last_event === "priority_changed"
-                ? "support_priority"
+            : row.last_event === "priority_changed"
+              ? "support_priority"
+              : row.last_event === "reply_added" && row.last_author === "support"
+                ? "support_reply"
                 : "support_updated";
         const title =
           kind === "support_closed"

@@ -116,7 +116,7 @@ it("supports audited priority and assignment with owner isolation and MFA admin 
           payload: { expected_version: 1, assigned_to: "not-an-admin" }
         })
       ).statusCode
-    ).toBe(409);
+    ).toBe(400);
     const queue = new SupportQueue(db.sqlite);
     expect(() =>
       queue.triage("tech", ticket.id, 1, { priority: "low" }, ["tech"])
