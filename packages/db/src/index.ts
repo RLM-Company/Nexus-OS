@@ -145,6 +145,29 @@ function reconcileServicePreviewMigration(sqlite: DatabaseSync, folder: string):
   }
 }
 
+// Stars preview 0117 used a timestamp beyond technical migrations 0117–0128.
+// Drizzle uses the latest timestamp as a watermark, not a complete hash history.
+// Never silently skip the intervening financial/auth/integration migrations.
+function assertStarsPreviewUpgradeReady(sqlite: DatabaseSync, folder: string): void {
+  if (
+    !sqlite
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='__drizzle_migrations' AND type='table'")
+      .get() ||
+    !sqlite
+      .prepare("SELECT 1 FROM __drizzle_migrations WHERE created_at=? LIMIT 1")
+      .get(1796947200000)
+  )
+    return;
+  if (
+    readMigrationFiles({ migrationsFolder: folder }).some(
+      (entry) => entry.folderMillis === 1796649600027
+    )
+  )
+    throw Error(
+      "SQLITE_STARS_PREVIEW_UPGRADE_REQUIRED: stop API; preserve backup; review migration history offline"
+    );
+}
+
 export const runMigrations = (
   database: Pick<DatabaseHandle, "db" | "sqlite">,
   folder = migrationsFolder
@@ -184,6 +207,7 @@ export const runMigrations = (
       "SQLITE_RETAINED_USAGE_SCHEMA_UPGRADE_REQUIRED: offline schema recovery needed before startup"
     );
   assertDocumentLibraryUpgradeReady(database.sqlite);
+  assertStarsPreviewUpgradeReady(database.sqlite, folder);
   reconcileServicePreviewMigration(database.sqlite, folder);
   return migrate(database.db, applyQueries, { migrationsFolder: folder }).then(() => {
     if (folder === migrationsFolder) upgradeAccountTaskDecomposition(database.sqlite);

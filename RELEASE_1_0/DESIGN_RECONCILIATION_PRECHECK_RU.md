@@ -16,17 +16,11 @@ compare возвращает только 300 путей, поэтому его 
 существовавших файлов дизайн-стороны отдельно сравнены blob SHA общего
 предка и технического кандидата.
 
-| Путь | Изменён на технической стороне |
-| --- | --- |
-| apps/api/src/project-automation-privacy.ts | Нет |
-| apps/api/src/stars-organization-routes.ts | Нет |
-| apps/web/e2e/organization-canvas.spec.ts | Нет |
-| apps/web/src/app/stars/organizations/organization.module.css | Нет |
-| apps/web/src/app/stars/organizations/workspace-content.tsx | Нет |
-| apps/web/src/app/workspace-sections.module.css | Нет |
-| packages/contracts/src/index.ts | Нет |
-| packages/db/migrations/meta/_journal.json | Да |
-| packages/db/src/stars-org-store.ts | Нет |
+Из девяти проверенных существующих путей изменён на технической стороне только
+`packages/db/migrations/meta/_journal.json`. Остальные восемь blob совпадают с
+общим предком: privacy, Stars routes, organization canvas browser test,
+organization styles, workspace content, workspace sections styles, contracts
+index и Stars organization store.
 
 Новые пути дизайн-стороны требуют отдельной проверки существования и
 сравнения при реальном объединении. Семантические конфликты не исключены
@@ -56,3 +50,14 @@ idx 117 — spend admissions. Нельзя брать один журнал вм
 
 Дизайн #1028 не объявлен окончательным. Его ветка, main и production
 не менялись. Никаких миграций в рабочей БД не запускалось.
+
+## Защита от ошибочного запуска старой preview-базы
+
+В техническом кандидате добавлен предварительный барьер в `runMigrations`.
+Если история содержит известную Stars preview отметку 1796947200000 и целевой
+журнал содержит spend admissions (1796649600027), запуск останавливается.
+Drizzle иначе способен пропустить технические миграции по watermark.
+Никаких строк истории не изменяем и не пытаемся автоматически восстановить
+схему. Для будущей 0129 использовать новое время между последней технической
+записью и старой preview отметкой, а не повторять старую отметку. Барьер
+проверяет конкретную известную коллизию, не заменяет аудит всей базы.
