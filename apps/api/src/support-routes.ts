@@ -233,6 +233,22 @@ export function registerSupportRoutes(
         }
       })
   );
+  app.get<{ Querystring: { threshold_minutes: number } }>(
+    "/api/v1/support-admin/operations",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        querystring: Type.Object(
+          { threshold_minutes: Type.Integer({ minimum: 1, maximum: 43200 }) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      access(request, reply, true, false, (owner) =>
+        queue.operations(owner, request.query.threshold_minutes)
+      )
+  );
   app.get("/api/v1/support-admin/summary", (request, reply) =>
     access(request, reply, true, false, (owner) => queue.summary(owner))
   );
