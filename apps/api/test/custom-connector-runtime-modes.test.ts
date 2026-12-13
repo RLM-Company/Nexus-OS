@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ManagerWork } from "@cosmora/contracts";
-import { AutomationStore, ManagerWorkStore, openDatabase, ProjectStore, runMigrations } from "@cosmora/db";
+import {
+  AutomationStore,
+  ManagerWorkStore,
+  openDatabase,
+  ProjectStore,
+  runMigrations
+} from "@cosmora/db";
 import { expect, it } from "vitest";
 import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
 import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
@@ -210,7 +216,12 @@ it("resolves an actual automation run to its pinned trigger/version/node and rej
     );
     const store = new AutomationStore(db.sqlite);
     const works = new ManagerWorkStore(db.sqlite);
-    const node = { id: "node-a", title: "Fixture task", goal: "Prepare a proposal", depends_on: [] };
+    const node = {
+      id: "node-a",
+      title: "Fixture task",
+      goal: "Prepare a proposal",
+      depends_on: []
+    };
     const definition = works.workflows.create(
       project.id,
       "owner-a",
