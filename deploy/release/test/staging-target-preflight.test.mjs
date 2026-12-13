@@ -32,6 +32,7 @@ const resolved = () => ({
         API_PORT: "3100",
         WEB_ORIGIN: "http://127.0.0.1:3000",
         DATABASE_URL: "file:/var/lib/cosmora/staging.db",
+        KOSMORA_MEDIA_DIR: "/var/lib/cosmora/media",
         MODEL_PROVIDER: "mock",
         MODEL_PROVIDER_ID: "mock",
         MODEL_FALLBACK_TO_MOCK: "false",
@@ -185,6 +186,14 @@ test("low memory is a blocker; exposed port or external mount cannot pass", asyn
   assert.equal(report.readiness_inputs_passed, false);
   state.config.services.api.ports = [{ target: 3100, published: "3100" }];
   await assert.rejects(inspectStagingTarget(input, deps), /STAGING_UNEXPECTED_FIELD_PORTS/u);
+});
+
+test("preflight rejects missing media persistence or a path outside the approved volume", async (t) => {
+  const { state, input, deps } = fixture(t);
+  delete state.config.services.api.environment.KOSMORA_MEDIA_DIR;
+  await assert.rejects(inspectStagingTarget(input, deps));
+  state.config.services.api.environment.KOSMORA_MEDIA_DIR = "/tmp/outside-volume";
+  await assert.rejects(inspectStagingTarget(input, deps));
 });
 
 test("memory parser uses MemAvailable, not total memory or swap", () => {
