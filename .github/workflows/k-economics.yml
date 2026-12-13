@@ -3,6 +3,7 @@ name: K economics checks
 on:
   push:
     branches:
+      - integration/kosmora-k11-k16-review
       - integration/kosmora-support-delivery-review
       - integration/kosmora-support-intake-review
       - integration/kosmora-support-queue-review
