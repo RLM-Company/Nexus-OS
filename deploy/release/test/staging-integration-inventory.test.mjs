@@ -258,8 +258,14 @@ test("rejects contradictory custom connector readiness and does not echo private
   const report = await inspectStagingIntegrations({ env, request });
   assert.ok(!JSON.stringify(report).includes("private-fixture-metadata"));
   readiness.wiring.http = false;
-  await assert.rejects(inspectStagingIntegrations({ env, request }), /INTEGRATION_INVENTORY_SCHEMA_INVALID/u);
+  await assert.rejects(
+    inspectStagingIntegrations({ env, request }),
+    /INTEGRATION_INVENTORY_SCHEMA_INVALID/u
+  );
   readiness.wiring.http = true;
   readiness.live_verified = true;
-  await assert.rejects(inspectStagingIntegrations({ env, request }), /INTEGRATION_INVENTORY_SCHEMA_INVALID/u);
+  await assert.rejects(
+    inspectStagingIntegrations({ env, request }),
+    /INTEGRATION_INVENTORY_SCHEMA_INVALID/u
+  );
 });

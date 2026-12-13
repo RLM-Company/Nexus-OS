@@ -168,7 +168,15 @@ export async function inspectStagingIntegrations({ env = process.env, request = 
           record(item) && typeof item.id === "string" && typeof item.transport_wired === "boolean"
       )
   );
-  const wiringKeys = ["draft_library", "ai_builder", "proposal_modes", "http", "oauth", "mcp", "catalog"];
+  const wiringKeys = [
+    "draft_library",
+    "ai_builder",
+    "proposal_modes",
+    "http",
+    "oauth",
+    "mcp",
+    "catalog"
+  ];
   requireShape(
     custom.format === "kosmora.custom-connector-readiness.v1" &&
       record(custom.wiring) &&
