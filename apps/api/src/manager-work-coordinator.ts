@@ -723,7 +723,7 @@ export class ManagerWorkCoordinator {
             controller.signal
           );
       controller.signal.throwIfAborted();
-      const proposalTools = this.integrationTools(work, controller.signal);
+      const proposalTools = this.integrationTools(work, signal);
       const request = this.request(work, runId, recalled, proposalTools);
       const snapshot = contextMemoryUsage(request);
       const memoryUsage = (attempt: number, phase: "dispatch_boundary" | "provider_completed") =>
@@ -1219,6 +1219,9 @@ export class ManagerWorkCoordinator {
               savedProposals++;
             } catch { /* Invalid or revoked proposals are never dispatched. */ }
           }
+          if (signal.aborted || this.isStopped(this.current(work.id, work.owner_id))) throw Error("EMERGENCY_STOP");
+          const afterProposals = this.current(work.id, work.owner_id);
+          if (afterProposals.status !== "running" || afterProposals.stage !== "draft" || afterProposals.version !== work.version) throw Error("EMERGENCY_STOP");
           if (proposed.calls.length)
             work = this.checkpoint(work, "Integration proposals saved: " + String(savedProposals) + "/" + String(proposed.calls.length) + "; no external dispatch");
           work.draft = value;
