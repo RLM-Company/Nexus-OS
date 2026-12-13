@@ -1,6 +1,10 @@
 import type { CustomConnectorModeStore } from "./integrations/custom-connector-mode-store.js";
 import type { ProjectServiceTool } from "./integrations/chat-tools.js";
-import { workIntegrationTarget, workProposalInstruction, splitWorkProposals, proposalRequestId } from "./integrations/custom-connector-runtime-modes.js";
+import {
+  workProposalInstruction,
+  splitWorkProposals,
+  proposalRequestId
+} from "./integrations/custom-connector-runtime-modes.js";
 import { gameV2Instruction, validateGeneratedGameV2 } from "@cosmora/contracts/game-project-v2";
 import { modelWorkSources, supplierWorkSources } from "./work-used-sources.js";
 import { validateGeneratedPresentation } from "@cosmora/contracts/presentation-package";
@@ -394,22 +398,29 @@ export class ManagerWorkCoordinator {
   }
 
   private integrationTools(work: ManagerWork, signal: AbortSignal): ProjectServiceTool[] {
-    if (work.stage !== "draft" || !this.dependencies.customConnectorModes) return [];
-    const targetFor = (current: ManagerWork) => workIntegrationTarget(
-      this.dependencies.store.sqlite,
-      current,
-      current.dag_binding ? this.dependencies.store.dag.get(current.dag_binding.graph_id, current.owner_id) : null
-    );
+    const modeStore = this.dependencies.customConnectorModes;
+    if (work.stage !== "draft" || !modeStore) return [];
+    const targetFor = (current: ManagerWork) =>
+      modeStore.workTarget(
+        current,
+        current.dag_binding
+          ? this.dependencies.store.dag.get(current.dag_binding.graph_id, current.owner_id)
+          : null
+      );
     const target = targetFor(work);
     if (!target) return [];
-    return this.dependencies.customConnectorModes.tools(
-      { ownerId: work.owner_id, projectId: work.project_id }, target.mode, () => {
+    return modeStore.tools(
+      { ownerId: work.owner_id, projectId: work.project_id },
+      target.mode,
+      () => {
         if (signal.aborted) return false;
         const latest = this.current(work.id, work.owner_id);
-        if (latest.status !== "running" || latest.stage !== "draft" || this.isStopped(latest)) return false;
+        if (latest.status !== "running" || latest.stage !== "draft" || this.isStopped(latest))
+          return false;
         const next = targetFor(latest);
         return next?.mode === target.mode && next.subject === target.subject;
-      }, target.subject
+      },
+      target.subject
     );
   }
 
@@ -1101,9 +1112,10 @@ export class ManagerWorkCoordinator {
             cause: error
           });
         }
-        const proposed = stage === "draft" && raw !== null
-          ? splitWorkProposals(value, raw.proposalTools)
-          : { draft: value, calls: [] };
+        const proposed =
+          stage === "draft" && raw !== null
+            ? splitWorkProposals(value, raw.proposalTools)
+            : { draft: value, calls: [] };
         value = proposed.draft;
         work.inflight_run_id = null;
         if (stage === "plan") {
@@ -1215,15 +1227,33 @@ export class ManagerWorkCoordinator {
           for (const [index, call] of proposed.calls.entries()) {
             if (signal.aborted || this.isStopped(this.current(work.id, work.owner_id))) break;
             try {
-              await call.tool.invoke(call.args, proposalRequestId([work.id, raw!.runId, String(index)]));
+              await call.tool.invoke(
+                call.args,
+                proposalRequestId([work.id, raw!.runId, String(index)])
+              );
               savedProposals++;
-            } catch { /* Invalid or revoked proposals are never dispatched. */ }
+            } catch {
+              /* Invalid or revoked proposals are never dispatched. */
+            }
           }
-          if (signal.aborted || this.isStopped(this.current(work.id, work.owner_id))) throw Error("EMERGENCY_STOP");
+          if (signal.aborted || this.isStopped(this.current(work.id, work.owner_id)))
+            throw Error("EMERGENCY_STOP");
           const afterProposals = this.current(work.id, work.owner_id);
-          if (afterProposals.status !== "running" || afterProposals.stage !== "draft" || afterProposals.version !== work.version) throw Error("EMERGENCY_STOP");
+          if (
+            afterProposals.status !== "running" ||
+            afterProposals.stage !== "draft" ||
+            afterProposals.version !== work.version
+          )
+            throw Error("EMERGENCY_STOP");
           if (proposed.calls.length)
-            work = this.checkpoint(work, "Integration proposals saved: " + String(savedProposals) + "/" + String(proposed.calls.length) + "; no external dispatch");
+            work = this.checkpoint(
+              work,
+              "Integration proposals saved: " +
+                String(savedProposals) +
+                "/" +
+                String(proposed.calls.length) +
+                "; no external dispatch"
+            );
           work.draft = value;
           work.stage = work.plan?.needs_critic ? "review" : "publish";
           work = this.checkpoint(work, "Черновики файлов подготовлены; структура проверена");
