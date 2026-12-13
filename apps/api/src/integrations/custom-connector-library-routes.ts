@@ -1,3 +1,4 @@
+import type { CustomConnectorCatalog } from "./custom-connector-catalog.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
@@ -32,7 +33,8 @@ const sendError = (reply: FastifyReply, error: unknown) => {
 export function registerCustomConnectorLibraryRoutes(
   app: FastifyInstance,
   dependencies: Pick<McpRouteDependencies, "origin" | "identityFor" | "ownerActive" | "projects">,
-  store: CustomConnectorStore
+  store: CustomConnectorStore,
+  catalog?: CustomConnectorCatalog
 ) {
   const origin = new URL(dependencies.origin).origin;
   const scope = (
@@ -61,6 +63,35 @@ export function registerCustomConnectorLibraryRoutes(
   type ProjectParams = { projectId: string };
   type ConnectorParams = ProjectParams & { connectorId: string };
   const params = Type.Object({ projectId: project, connectorId: id });
+  const catalogPath = "/api/v1/projects/:projectId/integrations/custom-catalog";
+  app.get<{ Params: ProjectParams }>(
+    catalogPath, { schema: { params: Type.Object({ projectId: project }) } },
+    (request, reply) => {
+      if (!scope(request, reply, request.params.projectId, false)) return;
+      return catalog?.list() ?? { available: false, items: [], execution_enabled: false };
+    }
+  );
+  app.post<{ Params: ProjectParams; Body: { id: string; version: number; catalog_sha256: string; package_sha256: string } }>(
+    catalogPath + "/preview", {
+      bodyLimit: 1024, schema: { params: Type.Object({ projectId: project }), body: Type.Object({
+        id: Type.String({ pattern: "^[a-z][a-z0-9_-]{0,47}$" }),
+        version: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+        catalog_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+        package_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" })
+      }, { additionalProperties: false }) }
+    },
+    (request, reply) => {
+      if (!scope(request, reply, request.params.projectId, true)) return;
+      if (!catalog) return reply.code(503).send({ error: { code: "CUSTOM_CATALOG_UNAVAILABLE" } });
+      try {
+        const input = request.body;
+        return catalog.preview(input.id, input.version, input.catalog_sha256, input.package_sha256);
+      } catch {
+        return reply.code(409).send({ error: { code: "CUSTOM_CATALOG_CHANGED" } });
+      }
+    }
+  );
+
 
   app.get<{ Params: ProjectParams }>(
     base,
