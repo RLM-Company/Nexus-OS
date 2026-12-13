@@ -1,3 +1,5 @@
+import type { ManagerWork } from "@cosmora/contracts";
+import { workIntegrationTarget } from "./custom-connector-runtime-modes.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { CustomScope, CustomConnectorStore } from "./custom-connector-store.js";
@@ -39,6 +41,10 @@ export class CustomConnectorModeStore {
     private readonly drafts: CustomConnectorStore,
     private readonly now = Date.now
   ) {}
+
+  workTarget(work: ManagerWork, graph: Parameters<typeof workIntegrationTarget>[2]) {
+    return workIntegrationTarget(this.db, work, graph);
+  }
 
   private tx<T>(scope: CustomScope, action: () => T) {
     this.db.exec("BEGIN IMMEDIATE");
@@ -107,13 +113,17 @@ export class CustomConnectorModeStore {
         throw Error("CUSTOM_MODE_GRANT_INVALID");
       const rows = this.rows(scope);
       const previous = rows.find(
-        (row) => row.connector_id === connector && row.mode === input.mode && row.subject_id === subject
+        (row) =>
+          row.connector_id === connector && row.mode === input.mode && row.subject_id === subject
       );
       if ((previous?.generation ?? null) !== input.expected_generation)
         throw Error("CUSTOM_MODE_CHANGED");
       const other = rows.filter(
         (row) =>
-          row.mode === input.mode && row.subject_id === subject && row.connector_id !== connector && row.expires_at > this.now()
+          row.mode === input.mode &&
+          row.subject_id === subject &&
+          row.connector_id !== connector &&
+          row.expires_at > this.now()
       );
       if (other.reduce((total, row) => total + ids(row).length, 0) + input.operations.length > 8)
         throw Error("CUSTOM_MODE_TOOL_LIMIT");
@@ -292,7 +302,12 @@ export class CustomConnectorModeStore {
     };
   }
 
-  tools(scope: CustomScope, mode: CustomMode, allowed: () => boolean, subject = ""): ProjectServiceTool[] {
+  tools(
+    scope: CustomScope,
+    mode: CustomMode,
+    allowed: () => boolean,
+    subject = ""
+  ): ProjectServiceTool[] {
     try {
       validateMode(mode, subject);
       if (!allowed()) return [];
@@ -343,7 +358,9 @@ export class CustomConnectorModeStore {
             definition: {
               type: "function",
               function: {
-                name: "custom_plan_" + hash([mode, subject, row.generation, row.connector_id, operation]).slice(0, 24),
+                name:
+                  "custom_plan_" +
+                  hash([mode, subject, row.generation, row.connector_id, operation]).slice(0, 24),
                 description:
                   "Prepare an owner-review proposal only for " +
                   row.connector_id +
