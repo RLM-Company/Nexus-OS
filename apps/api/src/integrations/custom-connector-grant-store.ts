@@ -32,7 +32,8 @@ export class CustomConnectorGrantStore {
     private readonly db: DatabaseSync,
     private readonly drafts: CustomConnectorStore,
     private readonly cipher: CustomCredentialCipher,
-    private readonly now = Date.now
+    private readonly now = Date.now,
+    private readonly oauthAllowed: (draft: CustomConnectorDraft, operation: string) => boolean = () => false
   ) {}
 
   private transaction<T>(scope: CustomScope, callback: () => T): T {
@@ -135,7 +136,7 @@ export class CustomConnectorGrantStore {
       let ciphertext: string | null = null;
       let expiresAt = this.now() + input.lifetime_seconds * 1000;
       if (first.kind === "oauth2") {
-        if (!oauth || JSON.stringify(oauth.requirement) !== JSON.stringify(first) ||
+        if (!oauth || input.operations.some((operation) => !this.oauthAllowed(saved.draft, operation)) || JSON.stringify(oauth.requirement) !== JSON.stringify(first) ||
             !Number.isSafeInteger(oauth.expiresAt) || oauth.expiresAt <= this.now() + 5000)
           throw Error("CUSTOM_OAUTH_REQUIRED");
         expiresAt = Math.min(expiresAt, oauth.expiresAt);
@@ -205,6 +206,9 @@ export class CustomConnectorGrantStore {
       !(JSON.parse(row.operation_ids_json) as string[]).includes(operation)
     )
       throw Error("CUSTOM_GRANT_CHANGED");
+    const requirement = saved.draft.operations.find((candidate) => candidate.id === operation)?.exact_auth;
+    if (requirement?.kind === "oauth2" && !this.oauthAllowed(saved.draft, operation))
+      throw Error("CUSTOM_OAUTH_UNAVAILABLE");
     return { saved, row };
   }
 
