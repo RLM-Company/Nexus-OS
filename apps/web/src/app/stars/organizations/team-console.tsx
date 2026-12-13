@@ -725,7 +725,10 @@ export function TeamConsole({
               aria-label="Agent Studio"
               title="Agent Studio"
               onClick={(event) => {
-                if ((dirty || mapDirty) && !window.confirm("Отказаться от несохранённых изменений?"))
+                if (
+                  (dirty || mapDirty) &&
+                  !window.confirm("Отказаться от несохранённых изменений?")
+                )
                   event.preventDefault();
               }}
             >
