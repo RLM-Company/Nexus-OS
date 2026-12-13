@@ -4,7 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import styles from "./builder.module.css";
 
-type ExactAuth = { kind: "none" } | { kind: "bearer" } | { kind: "api_key"; name: string };
+type ExactAuth =
+  | { kind: "none" }
+  | { kind: "bearer" }
+  | { kind: "api_key"; name: string }
+  | { kind: "oauth2"; authorization_url: string; scopes: string[] };
 type Draft = {
   connector_id: string;
   draft_sha256: string;
@@ -66,6 +70,19 @@ function exactAuth(value: unknown): ExactAuth | null {
   if (value.kind === "none" || value.kind === "bearer") return { kind: value.kind };
   if (value.kind === "api_key" && "name" in value && typeof value.name === "string")
     return { kind: "api_key", name: value.name };
+  if (
+    value.kind === "oauth2" &&
+    "authorization_url" in value &&
+    typeof value.authorization_url === "string" &&
+    "scopes" in value &&
+    Array.isArray(value.scopes) &&
+    value.scopes.every((scope: unknown) => typeof scope === "string")
+  )
+    return {
+      kind: "oauth2",
+      authorization_url: value.authorization_url,
+      scopes: value.scopes
+    };
   return null;
 }
 
@@ -140,21 +157,43 @@ export function ConnectorGrant({
       !auth ||
       !consent ||
       saved.state !== "draft" ||
-      (auth.kind !== "none" && !credential)
+      (auth.kind !== "none" && auth.kind !== "oauth2" && !credential)
     )
       return;
-    const secret = auth.kind === "none" ? null : { ...auth, value: credential };
+    const secret =
+      auth.kind === "none" || auth.kind === "oauth2" ? null : { ...auth, value: credential };
     setConsent(false);
     setCredential("");
     void run(async (signal) => {
-      const value = await api<Status>(path, signal, {
+      const fields = {
         revision: saved.revision,
         draft_sha256: saved.draft.draft_sha256,
         operations: [op.id],
-        credential: secret,
         lifetime_seconds: 3600,
         max_calls: calls
-      });
+      };
+      if (auth.kind === "oauth2") {
+        const result = await api<{ authorization_url: string }>(
+          path.replace(/\/grant$/u, "/oauth/begin"),
+          signal,
+          fields
+        );
+        signal.throwIfAborted();
+        const target = new URL(result.authorization_url);
+        const approved = new URL(auth.authorization_url);
+        if (
+          target.protocol !== "https:" ||
+          target.username ||
+          target.password ||
+          target.origin !== approved.origin ||
+          target.pathname !== approved.pathname ||
+          target.hash
+        )
+          throw Error("Unexpected OAuth destination");
+        window.location.assign(target.href);
+        return;
+      }
+      const value = await api<Status>(path, signal, { ...fields, credential: secret });
       signal.throwIfAborted();
       setStatus(value);
       setNotice("Доступ выдан. Для каждого вызова требуется отдельное подтверждение.");
@@ -234,7 +273,7 @@ export function ConnectorGrant({
                 ))}
             </select>
           </label>
-          {auth && auth.kind !== "none" && (
+          {auth && auth.kind !== "none" && auth.kind !== "oauth2" && (
             <label>
               Ключ или токен{" "}
               <input
@@ -248,6 +287,13 @@ export function ConnectorGrant({
                 }}
               />
             </label>
+          )}
+          {auth?.kind === "oauth2" && (
+            <p>
+              OAuth: переход на {auth.authorization_url}. Запрашиваемые права:{" "}
+              {auth.scopes.join(", ") || "без явных scopes"}. Обновление токена не автоматическое;
+              после истечения срока подключитесь заново.
+            </p>
           )}
           <label>
             Лимит попыток{" "}
@@ -277,14 +323,14 @@ export function ConnectorGrant({
               !op ||
               !auth ||
               !consent ||
-              (auth.kind !== "none" && !credential) ||
+              (auth.kind !== "none" && auth.kind !== "oauth2" && !credential) ||
               !Number.isInteger(calls) ||
               calls < 1 ||
               calls > 100
             }
             onClick={connect}
           >
-            Выдать ограниченный доступ
+            {auth?.kind === "oauth2" ? "Подключить через OAuth" : "Выдать ограниченный доступ"}
           </button>
         </fieldset>
       )}

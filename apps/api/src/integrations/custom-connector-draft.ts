@@ -255,7 +255,11 @@ function authKinds(root: Obj, operation: Obj, swagger: boolean): Auth[] {
   return [...kinds].sort();
 }
 
-type ExactAuth = { kind: "none" } | { kind: "bearer" } | { kind: "api_key"; name: string };
+type ExactAuth =
+  | { kind: "none" }
+  | { kind: "bearer" }
+  | { kind: "api_key"; name: string }
+  | { kind: "oauth2"; authorization_url: string; token_url: string; scopes: string[] };
 /** A flattened auth classification is never authority to execute. Admit only
  * one unambiguous supported requirement; leave all other schemes review-only. */
 function exactAuth(root: Obj, operation: Obj, swagger: boolean): ExactAuth | null {
@@ -267,12 +271,45 @@ function exactAuth(root: Obj, operation: Obj, swagger: boolean): ExactAuth | nul
   if (!requirements.length) return { kind: "none" };
   if (requirements.length !== 1) return null;
   const [name, scopes] = requirements[0]!;
-  if (!Array.isArray(scopes) || scopes.length !== 0) return null;
+  if (!Array.isArray(scopes)) return null;
   const schemes = obj(
     swagger ? (root.securityDefinitions ?? {}) : (obj(root.components ?? {}).securitySchemes ?? {})
   );
   if (!Object.hasOwn(schemes, name)) return null;
   const scheme = dereference(root, schemes[name]);
+  if (scheme.type === "oauth2" && !swagger) {
+    // OAuth is executable only through an independently operator-registered
+    // profile, never through an endpoint or token supplied by a draft.
+    if (!isObject(scheme.flows) || !isObject(scheme.flows.authorizationCode)) return null;
+    const flow = scheme.flows.authorizationCode;
+    if (
+      typeof flow.authorizationUrl !== "string" ||
+      typeof flow.tokenUrl !== "string" ||
+      !isObject(flow.scopes) ||
+      scopes.length > 32 ||
+      new Set(scopes).size !== scopes.length ||
+      scopes.some(
+        (scope: unknown) =>
+          typeof scope !== "string" ||
+          !/^[\x21\x23-\x5b\x5d-\x7e]{1,256}$/u.test(scope) ||
+          !Object.hasOwn(flow.scopes as Obj, scope)
+      )
+    )
+      return null;
+    try {
+      baseUrl(flow.authorizationUrl);
+      baseUrl(flow.tokenUrl);
+      return {
+        kind: "oauth2",
+        authorization_url: new URL(flow.authorizationUrl).href,
+        token_url: new URL(flow.tokenUrl).href,
+        scopes: (scopes as string[]).sort()
+      };
+    } catch {
+      return null;
+    }
+  }
+  if (scopes.length !== 0) return null;
   if (scheme.type === "http" && scheme.scheme === "bearer") return { kind: "bearer" };
   if (scheme.type === "apiKey" && scheme.in === "header" && typeof scheme.name === "string") {
     const header = scheme.name.toLowerCase();

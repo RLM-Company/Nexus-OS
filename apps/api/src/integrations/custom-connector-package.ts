@@ -33,10 +33,23 @@ export function exportCustomConnectorPackage(draft: CustomConnectorDraft) {
       const scheme =
         op.exact_auth.kind === "bearer"
           ? { type: "http", scheme: "bearer" }
-          : { type: "apiKey", in: "header", name: op.exact_auth.name };
+          : op.exact_auth.kind === "oauth2"
+            ? {
+                type: "oauth2",
+                flows: {
+                  authorizationCode: {
+                    authorizationUrl: op.exact_auth.authorization_url,
+                    tokenUrl: op.exact_auth.token_url,
+                    scopes: Object.fromEntries(
+                      op.exact_auth.scopes.map((scope) => [scope, "Requires owner review"])
+                    )
+                  }
+                }
+              }
+            : { type: "apiKey", in: "header", name: op.exact_auth.name };
       const key = "auth_" + digest(scheme).slice(0, 24);
       securitySchemes[key] = scheme;
-      security = [{ [key]: [] }];
+      security = [{ [key]: op.exact_auth.kind === "oauth2" ? op.exact_auth.scopes : [] }];
     }
     const item =
       paths[op.path] ?? (paths[op.path] = Object.create(null) as Record<string, unknown>);
