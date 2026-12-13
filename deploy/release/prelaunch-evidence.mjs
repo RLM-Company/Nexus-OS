@@ -37,10 +37,28 @@ export function prepareFeedback(input) {
     ) ||
     !commitSha(input.commit) ||
     !allowed(input.surface, [
-      "chat", "work", "koscode", "stars", "studio", "search", "integrations", "windows", "account", "billing", "other"
+      "chat",
+      "work",
+      "koscode",
+      "stars",
+      "studio",
+      "search",
+      "integrations",
+      "windows",
+      "account",
+      "billing",
+      "other"
     ]) ||
     !allowed(input.category, [
-      "incorrect_result", "unavailable", "performance", "access", "data_loss", "duplicate_effect", "unexpected_charge", "privacy", "other"
+      "incorrect_result",
+      "unavailable",
+      "performance",
+      "access",
+      "data_loss",
+      "duplicate_effect",
+      "unexpected_charge",
+      "privacy",
+      "other"
     ]) ||
     !allowed(input.impact, ["blocked", "degraded", "minor"]) ||
     !allowed(input.reproducibility, ["always", "sometimes", "once", "unknown"])
@@ -56,7 +74,11 @@ export function prepareFeedback(input) {
     category: input.category,
     impact: input.impact,
     reproducibility: input.reproducibility,
-    triage: incident ? "stop_and_review" : input.impact === "blocked" ? "priority_review" : "normal_review",
+    triage: incident
+      ? "stop_and_review"
+      : input.impact === "blocked"
+        ? "priority_review"
+        : "normal_review",
     automatic_submission: false
   };
 }
@@ -109,7 +131,8 @@ export function inspectPrelaunchIndex(input, expectedCommit) {
  * Hash is an independent operator anchor, not a publisher signature. */
 export async function verifyInstaller(file, expectedSha256) {
   if (!sha(expectedSha256)) throw Error("PRELAUNCH_INSTALLER_ANCHOR_INVALID");
-  const fingerprint = (stat) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+  const fingerprint = (stat) =>
+    [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
   const before = lstatSync(file, { bigint: true });
   if (!before.isFile() || before.nlink !== 1n || before.size <= 0n || before.size > 314572800n)
     throw Error("PRELAUNCH_INSTALLER_FILE_INVALID");
@@ -130,7 +153,13 @@ export async function verifyInstaller(file, expectedSha256) {
 export async function verifyReleaseFiles(directory, installer, commit, receiptSha, installerSha) {
   const linux = await verifyTransfer(directory, commit, receiptSha);
   const windows = await verifyInstaller(installer, installerSha);
-  return { commit, linux, windows, same_candidate_origin_independently_verified: false, deployment_authorized: false };
+  return {
+    commit,
+    linux,
+    windows,
+    same_candidate_origin_independently_verified: false,
+    deployment_authorized: false
+  };
 }
 
 const readSmall = (file) => {
@@ -148,7 +177,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     else if (action === "index" && args.length === 2) {
       result = inspectPrelaunchIndex(readSmall(args[0]), args[1]);
       if (!result.evidence_index_complete) process.exitCode = 2;
-    } else if (action === "artifacts" && args.length === 5) result = await verifyReleaseFiles(...args);
+    } else if (action === "artifacts" && args.length === 5)
+      result = await verifyReleaseFiles(...args);
     else throw Error("PRELAUNCH_ARGUMENTS_INVALID");
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   } catch {

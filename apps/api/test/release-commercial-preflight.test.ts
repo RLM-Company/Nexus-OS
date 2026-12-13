@@ -37,7 +37,9 @@ const fixture = () => ({
     { kind: "terms", version: "draft", text: "Synthetic terms" },
     { kind: "privacy_notice", version: "draft", text: "Synthetic privacy notice" }
   ],
-  routes: [{ provider: "fixture-provider", model: "fixture-model", meter: "model_tokens", max_units: 1000 }]
+  routes: [
+    { provider: "fixture-provider", model: "fixture-model", meter: "model_tokens", max_units: 1000 }
+  ]
 });
 
 it("checks existing policy parsers and exact quotes without echoing private configuration", () => {
@@ -61,16 +63,16 @@ it("does not treat an omitted, expired or unbounded route as free", () => {
   input.routes[0]!.model = "unpriced";
   expect(assessCommercialProposal(input, now).configuration_checks_passed).toBe(false);
   input.routes[0]!.model = "fixture-model";
-  expect(assessCommercialProposal(input, Date.parse("2027-01-01T00:00:00Z")).configuration_checks_passed).toBe(false);
+  expect(
+    assessCommercialProposal(input, Date.parse("2027-01-01T00:00:00Z")).configuration_checks_passed
+  ).toBe(false);
   input.routes[0]!.max_units = 20000;
   expect(assessCommercialProposal(input, now).configuration_checks_passed).toBe(false);
 });
 
 it("rejects duplicate administrators, invalid offers, unexpected keys and duplicate routes", () => {
   const input = fixture();
-  expect(() =>
-    assessCommercialProposal({ ...input, finance_admins: ["a", "a"] }, now)
-  ).toThrow();
+  expect(() => assessCommercialProposal({ ...input, finance_admins: ["a", "a"] }, now)).toThrow();
   expect(() =>
     assessCommercialProposal({ ...input, offers: [{ ...input.offers[0], plan: "missing" }] }, now)
   ).toThrow();

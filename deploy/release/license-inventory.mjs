@@ -3,10 +3,11 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const directories = (path) => readdirSync(path, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
-  .map((entry) => entry.name)
-  .sort();
+const directories = (path) =>
+  readdirSync(path, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
+    .map((entry) => entry.name)
+    .sort();
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 function packageDirectories(path) {
@@ -79,7 +80,9 @@ export function inspectInstalledLicenses(store) {
     format: "kosmora.installed-js-license-inventory.v1",
     package_count: items.length,
     unreadable_entries: unreadable,
-    missing_license_or_notice: items.filter((item) => !item.declared_license || !item.notices.length).length,
+    missing_license_or_notice: items.filter(
+      (item) => !item.declared_license || !item.notices.length
+    ).length,
     items,
     shipped_binary_coverage_verified: false,
     redistribution_review_verified: false

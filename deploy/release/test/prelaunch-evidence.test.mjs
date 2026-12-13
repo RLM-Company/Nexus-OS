@@ -43,7 +43,12 @@ test("incomplete or contradictory evidence never authorizes release", () => {
   );
   const filled = {
     ...input,
-    evidence: report.gates.map(({ gate }) => ({ gate, commit, sha256: anchor, result: "pass_reported" }))
+    evidence: report.gates.map(({ gate }) => ({
+      gate,
+      commit,
+      sha256: anchor,
+      result: "pass_reported"
+    }))
   };
   const indexed = inspectPrelaunchIndex(filled, commit);
   assert.equal(indexed.evidence_index_complete, true);
