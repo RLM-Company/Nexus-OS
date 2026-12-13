@@ -1230,18 +1230,32 @@ export class ManagerWorkCoordinator {
               if (signal.aborted || this.isStopped(latest) || latest.version !== work.version)
                 throw Error("EMERGENCY_STOP");
               try {
-                await call.tool.invoke(call.args, proposalRequestId([work.id, raw.runId, String(index)]));
+                await call.tool.invoke(
+                  call.args,
+                  proposalRequestId([work.id, raw.runId, String(index)])
+                );
                 savedProposals++;
               } catch {
                 /* Invalid or revoked proposals are never dispatched. */
               }
             }
             const latest = this.current(work.id, work.owner_id);
-            if (signal.aborted || this.isStopped(latest) || latest.status !== "running" ||
-                latest.stage !== "draft" || latest.version !== work.version)
+            if (
+              signal.aborted ||
+              this.isStopped(latest) ||
+              latest.status !== "running" ||
+              latest.stage !== "draft" ||
+              latest.version !== work.version
+            )
               throw Error("EMERGENCY_STOP");
-            work = this.checkpoint(work, "Integration proposals saved: " + String(savedProposals) + "/" +
-                String(proposed.calls.length) + "; no external dispatch");
+            work = this.checkpoint(
+              work,
+              "Integration proposals saved: " +
+                String(savedProposals) +
+                "/" +
+                String(proposed.calls.length) +
+                "; no external dispatch"
+            );
           }
           work.draft = value;
           work.stage = work.plan?.needs_critic ? "review" : "publish";
