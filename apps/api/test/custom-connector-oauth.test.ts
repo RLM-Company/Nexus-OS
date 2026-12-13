@@ -84,30 +84,28 @@ it("exchanges code with S256 verifier and exact scope, rejects unexpected privil
   if (requirement.kind !== "oauth2") throw Error("Bad fixture");
   const approved = profiles()[0]!;
   let returnedScope = "contacts.read";
-  const request = vi.fn<typeof requestPinnedPublicHttps>(
-    (url, init, guard) => {
-      guard?.();
-      expect(url).toEqual(new URL(profile.token));
-      expect(init?.redirect).toBe("error");
-      expect(typeof init?.body).toBe("string");
-      if (typeof init?.body !== "string") throw Error("Bad request");
-      const values = new URLSearchParams(init.body);
-      expect(values.get("code_verifier")).toBe("v".repeat(43));
-      expect(values.get("client_secret")).toBe("fixture-client-secret");
-      expect(values.get("redirect_uri")).toBe(
-        origin + "/api/v1/integrations/custom-oauth/fixture/callback"
-      );
-      return Promise.resolve(
-        Response.json({
-          access_token: "fixture-access-token",
-          refresh_token: "fixture-refresh-token",
-          token_type: "Bearer",
-          expires_in: 300,
-          scope: returnedScope
-        })
-      );
-    }
-  );
+  const request = vi.fn<typeof requestPinnedPublicHttps>((url, init, guard) => {
+    guard?.();
+    expect(url).toEqual(new URL(profile.token));
+    expect(init?.redirect).toBe("error");
+    expect(typeof init?.body).toBe("string");
+    if (typeof init?.body !== "string") throw Error("Bad request");
+    const values = new URLSearchParams(init.body);
+    expect(values.get("code_verifier")).toBe("v".repeat(43));
+    expect(values.get("client_secret")).toBe("fixture-client-secret");
+    expect(values.get("redirect_uri")).toBe(
+      origin + "/api/v1/integrations/custom-oauth/fixture/callback"
+    );
+    return Promise.resolve(
+      Response.json({
+        access_token: "fixture-access-token",
+        refresh_token: "fixture-refresh-token",
+        token_type: "Bearer",
+        expires_in: 300,
+        scope: returnedScope
+      })
+    );
+  });
   const grant = await exchangeCustomOAuth(
     approved,
     requirement,
