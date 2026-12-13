@@ -343,7 +343,10 @@ try {
         !projectStore.getProject(scope.projectId, scope.ownerId) ||
         Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId)),
       undefined,
-      oauth ? (scope,id,revision,generation,operation,guard) => oauth.refreshIfNeeded(scope,id,revision,generation,operation,guard) : undefined
+      oauth
+        ? (scope, id, revision, generation, operation, guard) =>
+            oauth.refreshIfNeeded(scope, id, revision, generation, operation, guard)
+        : undefined
     );
     return { grants, execution, ...(oauth ? { oauth } : {}) };
   })();

@@ -232,8 +232,19 @@ export function ConnectorGrant({
             {status.grant.max_calls} вызовов.{" "}
             {status.connected ? "Активно" : "Исчерпано или истекло"}.
           </p>
-          {status.grant.oauth_refresh_state === "ready" && <p>Обновление при подтверждённом вызове разрешено. Осталось попыток: {status.grant.oauth_refresh_remaining}.</p>}
-          {(status.grant.oauth_refresh_state === "reauth_required" || status.grant.oauth_refresh_state === "refreshing") && <p>Обновление не подтверждено. Если оно не завершится, необходимо заново подключить OAuth. Повтор старого токена запрещён.</p>}
+          {status.grant.oauth_refresh_state === "ready" && (
+            <p>
+              Обновление при подтверждённом вызове разрешено. Осталось попыток:{" "}
+              {status.grant.oauth_refresh_remaining}.
+            </p>
+          )}
+          {(status.grant.oauth_refresh_state === "reauth_required" ||
+            status.grant.oauth_refresh_state === "refreshing") && (
+            <p>
+              Обновление не подтверждено. Если оно не завершится, необходимо заново подключить
+              OAuth. Повтор старого токена запрещён.
+            </p>
+          )}
           <button
             type="button"
             disabled={busy}
@@ -302,13 +313,17 @@ export function ConnectorGrant({
                 {auth.scopes.join(", ") || "без явных scopes"}.
               </p>
               <label>
-                <input type="checkbox" checked={refreshAllowed} onChange={(event) => {
-                  setRefreshAllowed(event.target.checked);
-                  setConsent(false);
-                }} />
-                Разрешаю сохранить зашифрованный токен обновления и обновлять доступ только
-                перед отдельно подтверждённым вызовом, в течение срока разрешения.
-                Провайдер должен поддерживать эту возможность.
+                <input
+                  type="checkbox"
+                  checked={refreshAllowed}
+                  onChange={(event) => {
+                    setRefreshAllowed(event.target.checked);
+                    setConsent(false);
+                  }}
+                />
+                Разрешаю сохранить зашифрованный токен обновления и обновлять доступ только перед
+                отдельно подтверждённым вызовом, в течение срока разрешения. Провайдер должен
+                поддерживать эту возможность.
               </label>
             </>
           )}

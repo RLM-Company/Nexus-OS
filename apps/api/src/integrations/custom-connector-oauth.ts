@@ -171,7 +171,18 @@ export function matchingCustomOAuthProfile(
 }
 
 export function customOAuthProfileDigest(profile: Profile) {
-  return hash(JSON.stringify([profile.id, profile.resource, profile.authorize, profile.token, profile.clientId, profile.redirect, profile.scopes, profile.allowRefresh === true]));
+  return hash(
+    JSON.stringify([
+      profile.id,
+      profile.resource,
+      profile.authorize,
+      profile.token,
+      profile.clientId,
+      profile.redirect,
+      profile.scopes,
+      profile.allowRefresh === true
+    ])
+  );
 }
 
 export async function exchangeCustomOAuth(
@@ -236,7 +247,9 @@ export async function exchangeCustomOAuth(
       throw Error();
     const grant = {
       accessToken: data.access_token,
-      ...(retainRefresh && data.refresh_token !== undefined ? { refreshToken: data.refresh_token } : {}),
+      ...(retainRefresh && data.refresh_token !== undefined
+        ? { refreshToken: data.refresh_token }
+        : {}),
       expiresAt: now() + data.expires_in * 1000,
       scope: scopes
     };
@@ -258,36 +271,63 @@ export async function refreshCustomOAuth(
   try {
     guard();
     if (!profile.allowRefresh) throw Error();
-    const response = await request(new URL(profile.token), {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(15_000),
-      headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        refresh_token: refreshToken,
-        client_id: profile.clientId,
-        scope: requirement.scopes.join(" "),
-        ...(profile.clientSecret ? { client_secret: profile.clientSecret } : {})
-      }).toString()
-    }, guard, "CUSTOM_OAUTH");
+    const response = await request(
+      new URL(profile.token),
+      {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+        headers: {
+          accept: "application/json",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: refreshToken,
+          client_id: profile.clientId,
+          scope: requirement.scopes.join(" "),
+          ...(profile.clientSecret ? { client_secret: profile.clientSecret } : {})
+        }).toString()
+      },
+      guard,
+      "CUSTOM_OAUTH"
+    );
     if (!response.ok || response.redirected) {
       await response.body?.cancel();
       throw Error();
     }
-    const data = record(JSON.parse((await readBoundedDriveBody(response, 32_768)).toString("utf8")) as unknown);
+    const data = record(
+      JSON.parse((await readBoundedDriveBody(response, 32_768)).toString("utf8")) as unknown
+    );
     guard();
-    const scopes = data.scope === undefined ? requirement.scopes :
-      typeof data.scope === "string" ? data.scope.split(" ").filter(Boolean).sort() : null;
-    if (!scopes || JSON.stringify(scopes) !== JSON.stringify(requirement.scopes) ||
-      typeof data.token_type !== "string" || data.token_type.toLowerCase() !== "bearer" ||
-      typeof data.expires_in !== "number" || !Number.isSafeInteger(data.expires_in) ||
-      data.expires_in < 60 || data.expires_in > 31_536_000) throw Error();
-    const grant = { accessToken:data.access_token, refreshToken:data.refresh_token === undefined ? refreshToken : data.refresh_token,
-      expiresAt:now()+data.expires_in*1000, scope:scopes };
+    const scopes =
+      data.scope === undefined
+        ? requirement.scopes
+        : typeof data.scope === "string"
+          ? data.scope.split(" ").filter(Boolean).sort()
+          : null;
+    if (
+      !scopes ||
+      JSON.stringify(scopes) !== JSON.stringify(requirement.scopes) ||
+      typeof data.token_type !== "string" ||
+      data.token_type.toLowerCase() !== "bearer" ||
+      typeof data.expires_in !== "number" ||
+      !Number.isSafeInteger(data.expires_in) ||
+      data.expires_in < 60 ||
+      data.expires_in > 31_536_000
+    )
+      throw Error();
+    const grant = {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token === undefined ? refreshToken : data.refresh_token,
+      expiresAt: now() + data.expires_in * 1000,
+      scope: scopes
+    };
     if (!validOAuthGrant(grant)) throw Error();
     return grant;
-  } catch { throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED"); }
+  } catch {
+    throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
+  }
 }
 
 export class CustomConnectorOAuth {
@@ -338,7 +378,8 @@ export class CustomConnectorOAuth {
     )
       throw Error("CUSTOM_OAUTH_REQUIREMENT_INVALID");
     const profile = matchingCustomOAuthProfile(this.profiles, saved.draft, input.operations[0]!);
-    if (!profile || (input.allow_refresh === true && !profile.allowRefresh)) throw Error("CUSTOM_OAUTH_UNAVAILABLE");
+    if (!profile || (input.allow_refresh === true && !profile.allowRefresh))
+      throw Error("CUSTOM_OAUTH_UNAVAILABLE");
     return { requirement, profile };
   }
 
@@ -465,7 +506,11 @@ export class CustomConnectorOAuth {
           expiresAt: grant.expiresAt,
           expectedGeneration: item.expectedGeneration,
           profileSha256: customOAuthProfileDigest(item.profile),
-          ...(item.input.allow_refresh === true && item.profile.allowRefresh === true && grant.refreshToken ? { refreshToken: grant.refreshToken } : {})
+          ...(item.input.allow_refresh === true &&
+          item.profile.allowRefresh === true &&
+          grant.refreshToken
+            ? { refreshToken: grant.refreshToken }
+            : {})
         }
       );
     });
@@ -484,30 +529,64 @@ export class CustomConnectorOAuth {
   }
 
   /** Called only inside the confirmed execution path; never by status or preview. */
-  async refreshIfNeeded(scope: CustomScope, id: string, revision: number, generation: string, operation: string, guard: () => void) {
+  async refreshIfNeeded(
+    scope: CustomScope,
+    id: string,
+    revision: number,
+    generation: string,
+    operation: string,
+    guard: () => void
+  ) {
     guard();
-    const ticket = this.grants.claimRefresh(scope,id,revision,generation,operation);
+    const ticket = this.grants.claimRefresh(scope, id, revision, generation, operation);
     if (!ticket) return;
     try {
-      const profile = matchingCustomOAuthProfile(this.profiles,ticket.saved.draft,operation);
-      const requirement = ticket.saved.draft.operations.find((candidate) => candidate.id === operation)?.exact_auth;
-      if (!profile?.allowRefresh || customOAuthProfileDigest(profile) !== ticket.profileSha256 || requirement?.kind !== "oauth2")
+      const profile = matchingCustomOAuthProfile(this.profiles, ticket.saved.draft, operation);
+      const requirement = ticket.saved.draft.operations.find(
+        (candidate) => candidate.id === operation
+      )?.exact_auth;
+      if (
+        !profile?.allowRefresh ||
+        customOAuthProfileDigest(profile) !== ticket.profileSha256 ||
+        requirement?.kind !== "oauth2"
+      )
         throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
       const check = () => {
         guard();
         if (!this.allowed(scope)) throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
       };
       check();
-      const grant = await this.refreshExchange(profile, requirement, ticket.refreshToken, check, undefined, this.now);
+      const grant = await this.refreshExchange(
+        profile,
+        requirement,
+        ticket.refreshToken,
+        check,
+        undefined,
+        this.now
+      );
       check();
-      if (!validOAuthGrant(grant) || grant.expiresAt === null || !grant.refreshToken ||
-          JSON.stringify(grant.scope) !== JSON.stringify(requirement.scopes))
+      if (
+        !validOAuthGrant(grant) ||
+        grant.expiresAt === null ||
+        !grant.refreshToken ||
+        JSON.stringify(grant.scope) !== JSON.stringify(requirement.scopes)
+      )
         throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
-      this.grants.finishRefresh(scope,id,revision,generation,operation,
-        {accessToken:grant.accessToken,refreshToken:grant.refreshToken,expiresAt:grant.expiresAt},
-        ticket.profileSha256);
+      this.grants.finishRefresh(
+        scope,
+        id,
+        revision,
+        generation,
+        operation,
+        {
+          accessToken: grant.accessToken,
+          refreshToken: grant.refreshToken,
+          expiresAt: grant.expiresAt
+        },
+        ticket.profileSha256
+      );
     } catch {
-      this.grants.failRefresh(scope,generation);
+      this.grants.failRefresh(scope, generation);
       throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
     }
   }

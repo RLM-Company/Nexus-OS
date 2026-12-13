@@ -33,7 +33,14 @@ export class CustomConnectorExecution {
     private readonly policy: PolicyStore,
     private readonly stopped: (scope: CustomScope) => boolean,
     private readonly transport = executeCustomHttpsRequest,
-    private readonly refresh?: (scope: CustomScope, id: string, revision: number, generation: string, operation: string, guard: () => void) => Promise<void>
+    private readonly refresh?: (
+      scope: CustomScope,
+      id: string,
+      revision: number,
+      generation: string,
+      operation: string,
+      guard: () => void
+    ) => Promise<void>
   ) {}
 
   private assertRunning(scope: CustomScope) {

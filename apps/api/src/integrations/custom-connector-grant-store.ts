@@ -18,7 +18,7 @@ type GrantRow = {
   oauth_profile_sha256: string | null;
   oauth_access_expires_at: number | null;
   oauth_refresh_ciphertext: string | null;
-  oauth_refresh_state: 'disabled' | 'ready' | 'refreshing' | 'reauth_required';
+  oauth_refresh_state: "disabled" | "ready" | "refreshing" | "reauth_required";
   oauth_refresh_remaining: number;
 };
 type CreateGrant = {
@@ -176,7 +176,9 @@ export class CustomConnectorGrantStore {
         if (
           !oauth ||
           !/^[a-f0-9]{64}$/u.test(oauth.profileSha256) ||
-          input.operations.some((operation) => this.oauthAllowed(saved.draft, operation) !== oauth.profileSha256) ||
+          input.operations.some(
+            (operation) => this.oauthAllowed(saved.draft, operation) !== oauth.profileSha256
+          ) ||
           JSON.stringify(oauth.requirement) !== JSON.stringify(first) ||
           !Number.isSafeInteger(oauth.expiresAt) ||
           oauth.expiresAt <= this.now() + 5000
@@ -198,7 +200,13 @@ export class CustomConnectorGrantStore {
       }
       const generation = randomUUID();
       const refreshCiphertext = oauth?.refreshToken
-        ? this.cipher.seal({ ...credentialScope, purpose: "oauth-refresh:" + generation + ":" + oauth.profileSha256 }, { kind: "bearer", value: oauth.refreshToken })
+        ? this.cipher.seal(
+            {
+              ...credentialScope,
+              purpose: "oauth-refresh:" + generation + ":" + oauth.profileSha256
+            },
+            { kind: "bearer", value: oauth.refreshToken }
+          )
         : null;
       this.db
         .prepare(
@@ -216,7 +224,18 @@ export class CustomConnectorGrantStore {
           input.max_calls,
           new Date(this.now()).toISOString()
         );
-      this.db.prepare("UPDATE kosmora_custom_connector_grants SET oauth_profile_sha256=?,oauth_access_expires_at=?,oauth_refresh_ciphertext=?,oauth_refresh_state=?,oauth_refresh_remaining=? WHERE generation=?").run(oauth?.profileSha256 ?? null, oauth?.expiresAt ?? null, refreshCiphertext, refreshCiphertext ? 'ready' : 'disabled', refreshCiphertext ? 24 : 0, generation);
+      this.db
+        .prepare(
+          "UPDATE kosmora_custom_connector_grants SET oauth_profile_sha256=?,oauth_access_expires_at=?,oauth_refresh_ciphertext=?,oauth_refresh_state=?,oauth_refresh_remaining=? WHERE generation=?"
+        )
+        .run(
+          oauth?.profileSha256 ?? null,
+          oauth?.expiresAt ?? null,
+          refreshCiphertext,
+          refreshCiphertext ? "ready" : "disabled",
+          refreshCiphertext ? 24 : 0,
+          generation
+        );
       return this.status(scope, id);
     });
   }
@@ -262,46 +281,102 @@ export class CustomConnectorGrantStore {
   }
 
   private oauthUsable(draft: CustomConnectorDraft, operation: string, row: GrantRow) {
-    return Boolean(row.oauth_profile_sha256 && this.oauthAllowed(draft, operation) === row.oauth_profile_sha256 &&
+    return Boolean(
+      row.oauth_profile_sha256 &&
+      this.oauthAllowed(draft, operation) === row.oauth_profile_sha256 &&
       row.oauth_access_expires_at !== null &&
       (row.oauth_access_expires_at > this.now() + 5000 ||
         row.oauth_refresh_state === "refreshing" ||
-        (row.oauth_refresh_state === "ready" && row.oauth_refresh_remaining > 0 && row.oauth_refresh_ciphertext)));
+        (row.oauth_refresh_state === "ready" &&
+          row.oauth_refresh_remaining > 0 &&
+          row.oauth_refresh_ciphertext))
+    );
   }
 
   /** Burn the refresh credential durably BEFORE dispatch. A crash or uncertain
    * result cannot cause a retry. The old access token is not usable during refresh. */
-  claimRefresh(scope: CustomScope, id: string, revision: number, generation: string, operation: string) {
+  claimRefresh(
+    scope: CustomScope,
+    id: string,
+    revision: number,
+    generation: string,
+    operation: string
+  ) {
     return this.transaction(scope, () => {
       const { saved, row } = this.assertActive(scope, id, revision, generation, operation);
       if (row.calls_admitted >= row.max_calls) throw Error("CUSTOM_GRANT_LIMIT");
-      if (row.oauth_refresh_state === "refreshing" || row.oauth_refresh_state === "reauth_required") throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
-      if (row.oauth_access_expires_at === null || row.oauth_access_expires_at > this.now() + 5000) return null;
-      if (row.oauth_refresh_state !== "ready" || !row.oauth_refresh_ciphertext || !row.oauth_profile_sha256 || row.oauth_refresh_remaining < 1)
+      if (row.oauth_refresh_state === "refreshing" || row.oauth_refresh_state === "reauth_required")
+        throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
+      if (row.oauth_access_expires_at === null || row.oauth_access_expires_at > this.now() + 5000)
+        return null;
+      if (
+        row.oauth_refresh_state !== "ready" ||
+        !row.oauth_refresh_ciphertext ||
+        !row.oauth_profile_sha256 ||
+        row.oauth_refresh_remaining < 1
+      )
         throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
       const purpose = "oauth-refresh:" + generation + ":" + row.oauth_profile_sha256;
-      const credentialScope = { ...scope, connectorId: id, revision, draftSha256: saved.draft.draft_sha256, baseUrl: saved.draft.base_url };
+      const credentialScope = {
+        ...scope,
+        connectorId: id,
+        revision,
+        draftSha256: saved.draft.draft_sha256,
+        baseUrl: saved.draft.base_url
+      };
       const token = this.cipher.open({ ...credentialScope, purpose }, row.oauth_refresh_ciphertext);
       if (token.kind !== "bearer") throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
-      const changed = this.db.prepare("UPDATE kosmora_custom_connector_grants SET oauth_refresh_ciphertext=NULL,credential_ciphertext=NULL,oauth_refresh_state='refreshing',oauth_refresh_remaining=oauth_refresh_remaining-1 WHERE generation=? AND oauth_refresh_state='ready'").run(generation).changes;
+      const changed = this.db
+        .prepare(
+          "UPDATE kosmora_custom_connector_grants SET oauth_refresh_ciphertext=NULL,credential_ciphertext=NULL,oauth_refresh_state='refreshing',oauth_refresh_remaining=oauth_refresh_remaining-1 WHERE generation=? AND oauth_refresh_state='ready'"
+        )
+        .run(generation).changes;
       if (changed !== 1) throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
       return { refreshToken: token.value, profileSha256: row.oauth_profile_sha256, saved };
     });
   }
 
-  finishRefresh(scope: CustomScope, id: string, revision: number, generation: string, operation: string,
-    grant: { accessToken: string; refreshToken: string; expiresAt: number }, profileSha256: string) {
+  finishRefresh(
+    scope: CustomScope,
+    id: string,
+    revision: number,
+    generation: string,
+    operation: string,
+    grant: { accessToken: string; refreshToken: string; expiresAt: number },
+    profileSha256: string
+  ) {
     return this.transaction(scope, () => {
-      const { saved, row } = this.assertActive(scope,id,revision,generation,operation);
-      if (row.oauth_refresh_state !== "refreshing" || row.oauth_profile_sha256 !== profileSha256 ||
-          !Number.isSafeInteger(grant.expiresAt) || grant.expiresAt <= this.now() + 5000)
+      const { saved, row } = this.assertActive(scope, id, revision, generation, operation);
+      if (
+        row.oauth_refresh_state !== "refreshing" ||
+        row.oauth_profile_sha256 !== profileSha256 ||
+        !Number.isSafeInteger(grant.expiresAt) ||
+        grant.expiresAt <= this.now() + 5000
+      )
         throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
-      const credentialScope = { ...scope, connectorId: id, revision, draftSha256: saved.draft.draft_sha256, baseUrl: saved.draft.base_url };
-      const access = this.cipher.seal(credentialScope, { kind:"bearer", value:grant.accessToken });
-      const refresh = row.oauth_refresh_remaining > 0
-        ? this.cipher.seal({ ...credentialScope, purpose: "oauth-refresh:" + generation + ":" + profileSha256 }, {kind:"bearer",value:grant.refreshToken})
-        : null;
-      const changed = this.db.prepare("UPDATE kosmora_custom_connector_grants SET credential_ciphertext=?,oauth_access_expires_at=?,oauth_refresh_ciphertext=?,oauth_refresh_state=? WHERE generation=? AND oauth_refresh_state='refreshing'").run(access,grant.expiresAt,refresh,refresh ? 'ready' : 'disabled',generation).changes;
+      const credentialScope = {
+        ...scope,
+        connectorId: id,
+        revision,
+        draftSha256: saved.draft.draft_sha256,
+        baseUrl: saved.draft.base_url
+      };
+      const access = this.cipher.seal(credentialScope, {
+        kind: "bearer",
+        value: grant.accessToken
+      });
+      const refresh =
+        row.oauth_refresh_remaining > 0
+          ? this.cipher.seal(
+              { ...credentialScope, purpose: "oauth-refresh:" + generation + ":" + profileSha256 },
+              { kind: "bearer", value: grant.refreshToken }
+            )
+          : null;
+      const changed = this.db
+        .prepare(
+          "UPDATE kosmora_custom_connector_grants SET credential_ciphertext=?,oauth_access_expires_at=?,oauth_refresh_ciphertext=?,oauth_refresh_state=? WHERE generation=? AND oauth_refresh_state='refreshing'"
+        )
+        .run(access, grant.expiresAt, refresh, refresh ? "ready" : "disabled", generation).changes;
       if (changed !== 1) throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
     });
   }
@@ -310,9 +385,15 @@ export class CustomConnectorGrantStore {
     // A replacement or deleted owner must not be modified by a late result.
     try {
       this.transaction(scope, () => {
-        this.db.prepare("UPDATE kosmora_custom_connector_grants SET oauth_refresh_state='reauth_required',oauth_refresh_ciphertext=NULL,credential_ciphertext=NULL,oauth_refresh_remaining=0 WHERE owner_id=? AND project_id=? AND generation=? AND oauth_refresh_state='refreshing'").run(scope.ownerId,scope.projectId,generation);
+        this.db
+          .prepare(
+            "UPDATE kosmora_custom_connector_grants SET oauth_refresh_state='reauth_required',oauth_refresh_ciphertext=NULL,credential_ciphertext=NULL,oauth_refresh_remaining=0 WHERE owner_id=? AND project_id=? AND generation=? AND oauth_refresh_state='refreshing'"
+          )
+          .run(scope.ownerId, scope.projectId, generation);
       });
-    } catch { /* Already fenced; the deleted or fenced grant is unusable. */ }
+    } catch {
+      /* Already fenced; the deleted or fenced grant is unusable. */
+    }
   }
 
   /** Count before network, never refund an unknown external outcome. */
@@ -326,7 +407,14 @@ export class CustomConnectorGrantStore {
     return this.transaction(scope, () => {
       const { saved, row } = this.assertActive(scope, id, revision, generation, operation);
       if (row.calls_admitted >= row.max_calls) throw Error("CUSTOM_GRANT_LIMIT");
-      if (row.oauth_access_expires_at !== null && (row.oauth_access_expires_at <= this.now() + 5000 || !row.credential_ciphertext || row.oauth_refresh_state === "refreshing" || row.oauth_refresh_state === "reauth_required")) throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
+      if (
+        row.oauth_access_expires_at !== null &&
+        (row.oauth_access_expires_at <= this.now() + 5000 ||
+          !row.credential_ciphertext ||
+          row.oauth_refresh_state === "refreshing" ||
+          row.oauth_refresh_state === "reauth_required")
+      )
+        throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
       const credential =
         row.credential_ciphertext === null
           ? { kind: "none" as const }
