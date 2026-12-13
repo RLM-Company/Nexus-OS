@@ -3,6 +3,7 @@ name: Complete offline evidence validator
 on:
   push:
     branches:
+      - integration/kosmora-support-queue-review
       - integration/kosmora-final-offline-candidate
       - integration/kosmora-complete-acceptance-review
 
