@@ -1066,15 +1066,18 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         const works = dependencies.managerWorkStore;
         // A scheduled procedure must be grantable BEFORE its first execution.
         // Never offer a floating permission for follow_latest: resolve one exact version.
-        for (const trigger of dependencies.automationStore?.listTriggers(ownerId, projectId) ?? []) {
+        for (const trigger of dependencies.automationStore?.listTriggers(ownerId, projectId) ??
+          []) {
           if (trigger.status !== "enabled" || !works || subjects.size >= 100) continue;
           const workflow = works.workflows.get(projectId, ownerId, trigger.workflow_id);
           if (!workflow) continue;
           const version =
-            trigger.version_policy === "follow_latest" ? workflow.version : trigger.definition_version;
+            trigger.version_policy === "follow_latest"
+              ? workflow.version
+              : trigger.definition_version;
           const definition =
             version === workflow.version
-              ? workflow.definition
+              ? workflow
               : works.workflows
                   .versions(projectId, ownerId, workflow.id)
                   .find((row) => row.version === version)?.definition;
