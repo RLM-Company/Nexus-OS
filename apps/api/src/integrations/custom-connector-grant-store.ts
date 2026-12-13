@@ -78,7 +78,11 @@ export class CustomConnectorGrantStore {
         saved.state === "draft" &&
         saved.revision === row.revision &&
         row.expires_at > this.now() &&
-        row.calls_admitted < row.max_calls,
+        row.calls_admitted < row.max_calls &&
+        (JSON.parse(row.operation_ids_json) as string[]).every((operation) =>
+          saved.draft.operations.find((candidate) => candidate.id === operation)?.exact_auth?.kind !== "oauth2" ||
+          this.oauthAllowed(saved.draft, operation)
+        ),
       grant: this.metadata(row)
     };
   }
