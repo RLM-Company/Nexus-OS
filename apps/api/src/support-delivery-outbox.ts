@@ -205,10 +205,19 @@ export class SupportDeliveryOutbox {
     return this.transaction(() => {
       const current = this.sqlite
         .prepare(
-          "SELECT state,claim_token,cancel_requested,attempts FROM kosmora_support_delivery_outbox WHERE id=?"
+          `SELECT o.state,o.claim_token,o.cancel_requested,o.attempts,l.state AS owner_state
+           FROM kosmora_support_delivery_outbox o
+           LEFT JOIN kosmora_owner_data_lifecycle l ON l.owner_id=o.owner_id
+           WHERE o.id=?`
         )
         .get(claim.id) as
-        | { state: string; claim_token: string | null; cancel_requested: number; attempts: number }
+        | {
+            state: string;
+            claim_token: string | null;
+            cancel_requested: number;
+            attempts: number;
+            owner_state: string | null;
+          }
         | undefined;
       if (!current || current.state !== "sending" || current.claim_token !== claim.claim_token)
         return false;
@@ -229,10 +238,6 @@ export class SupportDeliveryOutbox {
           .run(outcome.provider_message_id, at, claim.id, claim.claim_token);
         return true;
       }
-      if (current.cancel_requested) {
-        this.cancel(claim.id, "DELIVERY_CANCEL_REQUESTED", claim.claim_token);
-        return true;
-      }
       if (outcome.status === "uncertain") {
         this.sqlite
           .prepare(
@@ -241,6 +246,13 @@ export class SupportDeliveryOutbox {
              WHERE id=? AND claim_token=?`
           )
           .run(safeCode(outcome.code), at, claim.id, claim.claim_token);
+        return true;
+      }
+      if (
+        current.cancel_requested ||
+        (current.owner_state !== null && current.owner_state !== "active")
+      ) {
+        this.cancel(claim.id, "DELIVERY_OWNER_FENCED", claim.claim_token);
         return true;
       }
       if (outcome.status === "retryable" && current.attempts < this.maxAttempts) {
