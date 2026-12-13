@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import {
   configuredSupportDeliveryAdapters,
   createTelegramSupportAdapter
@@ -19,7 +19,7 @@ it("sends Telegram messages as plain text and records the provider receipt", asy
   let capturedUrl = "";
   let capturedInit: RequestInit | undefined;
   const fetcher: typeof fetch = (input, init) => {
-    capturedUrl = String(input);
+    capturedUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     capturedInit = init;
     return Promise.resolve(
       new Response(JSON.stringify({ ok: true, result: { message_id: 42 } }), { status: 200 })
