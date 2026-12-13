@@ -284,7 +284,8 @@ try {
   const recoveredChatRuns = generalChatStore.recoverInterruptedRuns();
   const managerWorkStore = new ManagerWorkStore(database.sqlite, {
     maxConcurrentWork: WORK_EXECUTION_CONCURRENCY,
-    maxOwnerConcurrentWork: (owner) => accountStore.planResources(owner)?.max_concurrent_work ?? null
+    maxOwnerConcurrentWork: (owner) =>
+      accountStore.planResources(owner)?.max_concurrent_work ?? null
   });
   const starsOrgStore = new StarsOrgStore(database.sqlite, {
     maxOwnerAgents: (owner) => accountStore.planResources(owner)?.max_stars_agents ?? null

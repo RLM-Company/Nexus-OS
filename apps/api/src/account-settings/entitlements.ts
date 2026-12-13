@@ -107,7 +107,9 @@ function parsePlan(raw: unknown): Plan {
       !model ||
       model.length > 200 ||
       model.trim() !== model ||
-      Array.from(provider + model).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) ||
+      Array.from(provider + model).some(
+        (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
+      ) ||
       !used.has(meter)
     )
       throw invalid();

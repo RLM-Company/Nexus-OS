@@ -540,7 +540,7 @@ export class ManagerWorkStore {
     // Apply admission boundaries before the bounded window. Otherwise a full
     // window of tasks claim() must reject can hide all eligible work forever.
     const query = this.sqlite.prepare(
-          `SELECT w.rowid AS queue_rowid, w.state_json FROM manager_work w
+      `SELECT w.rowid AS queue_rowid, w.state_json FROM manager_work w
            WHERE w.rowid>? AND json_extract(w.state_json, '$.status') = 'queued'
            AND (SELECT COUNT(*) FROM manager_work r WHERE r.project_id = w.project_id
              AND json_extract(r.state_json, '$.status') = 'running') < ?

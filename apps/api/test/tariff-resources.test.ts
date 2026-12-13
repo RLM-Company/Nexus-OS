@@ -1,5 +1,11 @@
 import type { StarsOrganizationInput } from "@cosmora/contracts";
-import { ManagerWorkStore, openDatabase, ProjectStore, runMigrations, StarsOrgStore } from "@cosmora/db";
+import {
+  ManagerWorkStore,
+  openDatabase,
+  ProjectStore,
+  runMigrations,
+  StarsOrgStore
+} from "@cosmora/db";
 import { afterEach, expect, it, vi } from "vitest";
 import { AccountStore } from "../src/account-settings/account-store.js";
 import { grantPlanTerm, parseEntitlementPolicy } from "../src/account-settings/entitlements.js";
@@ -79,13 +85,19 @@ it("counts agents across current organizations and permits reductions after a do
     stars.replaceOrganization(first.team_scope, "alice", "alice", 1, organization("First", 2))
   ).toThrow("PLAN_STARS_AGENT_LIMIT");
   stars.replaceOrganization(second.team_scope, "alice", "alice", 1, organization("Second", 0));
-  expect(stars.organization(second.team_scope, "alice", 1)?.configuration.participants).toHaveLength(1);
-  expect(stars.organization(second.team_scope, "alice")?.configuration.participants).toHaveLength(0);
+  expect(
+    stars.organization(second.team_scope, "alice", 1)?.configuration.participants
+  ).toHaveLength(1);
+  expect(stars.organization(second.team_scope, "alice")?.configuration.participants).toHaveLength(
+    0
+  );
   expect(() =>
     stars.replaceOrganization(first.team_scope, "alice", "alice", 1, organization("First", 2))
   ).toThrow("PLAN_STARS_AGENT_LIMIT");
   stars.replaceOrganization(first.team_scope, "alice", "alice", 1, organization("First", 0));
-  expect(stars.createOrganization("alice", "alice", "third", organization("Third", 1))).toBeTruthy();
+  expect(
+    stars.createOrganization("alice", "alice", "third", organization("Third", 1))
+  ).toBeTruthy();
 });
 
 it("bounds running Work across projects without blocking another owner's queue", async () => {
@@ -103,7 +115,10 @@ it("bounds running Work across projects without blocking another owner's queue",
       max_output_tokens: 6000
     })!;
   const first = create(a.id, "alice", "first");
-  const blocked = Array.from({ length: 51 }, (_, index) => create(b.id, "alice", "queued-" + index));
+  const blocked = Array.from({ length: 51 }, (_, index) => {
+    const project = index === 0 ? b : projects.createProject("Queue", "q-" + index, "alice").project;
+    return create(project.id, "alice", "queued-" + index);
+  });
   const other = create(c.id, "bob", "other");
   expect(work.claim(first)?.status).toBe("running");
   expect(work.claim(blocked[0]!)).toBeNull();
