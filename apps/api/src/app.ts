@@ -21,6 +21,8 @@ import type { CustomConnectorStore } from "./integrations/custom-connector-store
 import type { CustomConnectorGrantStore } from "./integrations/custom-connector-grant-store.js";
 import type { CustomConnectorExecution } from "./integrations/custom-connector-execution.js";
 import { registerCustomConnectorExecutionRoutes } from "./integrations/custom-connector-execution-routes.js";
+import type { CustomConnectorOAuth } from "./integrations/custom-connector-oauth.js";
+import { registerCustomOAuthRoutes } from "./integrations/custom-connector-oauth-routes.js";
 import type { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
 import type { CustomMcpExecution } from "./integrations/custom-connector-mcp-execution.js";
 import { registerCustomMcpRoutes } from "./integrations/custom-connector-mcp-routes.js";
@@ -318,6 +320,7 @@ export interface AppDependencies {
   customConnectorRuntime?: {
     grants: CustomConnectorGrantStore;
     execution: CustomConnectorExecution;
+    oauth?: CustomConnectorOAuth;
   };
   serviceConnections?: readonly ServiceConnection[];
   mcpDiscovery?: McpDiscovery | undefined;
@@ -1086,8 +1089,16 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         identityFor
       },
       dependencies.customConnectorRuntime.grants,
-      dependencies.customConnectorRuntime.execution
+      dependencies.customConnectorRuntime.execution,
+      dependencies.customConnectorRuntime.oauth
     );
+  if (dependencies.customConnectorRuntime?.oauth)
+    registerCustomOAuthRoutes(app, {
+      ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+      ...(dependencies.emergencyStopStore ? { stop: dependencies.emergencyStopStore } : {}),
+      ownerActive: (ownerId) => (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+      origin: dependencies.config.webOrigin, identityFor
+    }, dependencies.customConnectorRuntime.oauth);
   if (dependencies.customMcpRuntime)
     registerCustomMcpRoutes(
       app,
