@@ -71,6 +71,24 @@ it("supports audited priority and assignment with owner isolation and MFA admin 
     expect(
       (await app.inject({ url: "/api/v1/support-admin/summary" })).json()
     ).toMatchObject({ open: 1, unassigned: 0, urgent: 1, assigned_to_me: 1 });
+    const adminNotifications = await app.inject({
+      url: "/api/v1/support-admin/notifications"
+    });
+    expect(adminNotifications.json()).toMatchObject({
+      unread: 1,
+      items: [{ ticket_id: ticket.id, title: "Новая заявка в поддержку" }]
+    });
+    const adminEventId = adminNotifications.json<{ items: Array<{ id: string }> }>().items[0]!.id;
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/support-admin/notifications/read",
+          headers: { origin },
+          payload: { ids: [adminEventId] }
+        })
+      ).json()
+    ).toEqual({ marked: 1 });
     expect((await app.inject({ url: "/api/v1/support-admin/agents" })).json()).toEqual({
       items: [{ id: "tech" }, { id: "tech-2" }]
     });

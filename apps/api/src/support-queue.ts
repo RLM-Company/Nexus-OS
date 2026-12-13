@@ -174,6 +174,82 @@ export class SupportQueue {
     };
   }
 
+  adminNotifications(actor: string) {
+    this.requireActive(actor);
+    const rows = this.sqlite
+      .prepare(
+        `SELECT e.id AS event_id,e.event_type,e.to_value,e.created_at,
+          t.id AS ticket_id,t.subject,t.status,t.priority
+         FROM kosmora_support_ticket_events e
+         JOIN kosmora_support_tickets t ON t.id=e.ticket_id
+         WHERE e.actor_id<>?
+         AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
+           WHERE l.owner_id=t.owner_id AND l.state<>'active')
+         AND (e.event_type='created'
+           OR (e.event_type='assignment_changed' AND e.to_value=?)
+           OR (e.event_type='priority_changed' AND e.to_value='urgent'))
+         ORDER BY e.created_at DESC,e.id DESC LIMIT 100`
+      )
+      .all(actor, actor) as Array<{
+      event_id: string;
+      event_type: string;
+      to_value: string | null;
+      created_at: string;
+      ticket_id: string;
+      subject: string;
+      status: string;
+      priority: string;
+    }>;
+    const read = this.sqlite.prepare(
+      "SELECT 1 FROM notification_reads WHERE owner_id=? AND event_key=?"
+    );
+    const items = rows.map((row) => {
+      const id = "support-admin:" + row.event_id;
+      const title =
+        row.event_type === "created"
+          ? "Новая заявка в поддержку"
+          : row.event_type === "assignment_changed"
+            ? "Заявка назначена вам"
+            : "Срочная заявка в поддержке";
+      return {
+        id,
+        ticket_id: row.ticket_id,
+        event_type: row.event_type,
+        subject: row.subject,
+        status: row.status,
+        priority: row.priority,
+        title,
+        href: "/",
+        occurred_at: row.created_at,
+        read: Boolean(read.get(actor, id))
+      };
+    });
+    return { items, unread: items.filter((item) => !item.read).length };
+  }
+
+  markAdminNotifications(actor: string, ids: string[]) {
+    if (
+      !Array.isArray(ids) ||
+      ids.length < 1 ||
+      ids.length > 100 ||
+      new Set(ids).size !== ids.length ||
+      ids.some((id) => typeof id !== "string" || !/^support-admin:[a-f0-9-]{36}$/u.test(id))
+    )
+      throw new SupportConflict("SUPPORT_INVALID_INPUT");
+    return this.transaction(() => {
+      this.requireActive(actor);
+      const allowed = new Set(this.adminNotifications(actor).items.map((item) => item.id));
+      if (ids.some((id) => !allowed.has(id))) throw new SupportConflict("SUPPORT_NOT_FOUND");
+      const insert = this.sqlite.prepare(
+        "INSERT OR IGNORE INTO notification_reads(owner_id,event_key,read_at) VALUES(?,?,?)"
+      );
+      let marked = 0;
+      for (const id of ids)
+        marked += Number(insert.run(actor, id, new Date().toISOString()).changes);
+      return marked;
+    });
+  }
+
   triage(
     actor: string,
     id: string,

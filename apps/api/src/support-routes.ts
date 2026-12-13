@@ -205,6 +205,37 @@ export function registerSupportRoutes(
     (request, reply) =>
       access(request, reply, false, true, (owner) => queue.create(owner, "site", request.body))
   );
+  app.get("/api/v1/support-admin/notifications", (request, reply) =>
+    access(request, reply, true, false, (owner) => queue.adminNotifications(owner))
+  );
+  app.post<{ Body: { ids: string[] } }>(
+    "/api/v1/support-admin/notifications/read",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        body: Type.Object(
+          {
+            ids: Type.Array(Type.String({ minLength: 1, maxLength: 200 }), {
+              minItems: 1,
+              maxItems: 100,
+              uniqueItems: true
+            })
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      access(request, reply, true, true, (owner) => {
+        try {
+          return { marked: queue.markAdminNotifications(owner, request.body.ids) };
+        } catch (error) {
+          if (!(error instanceof SupportConflict)) throw error;
+          const status = error.message === "SUPPORT_NOT_FOUND" ? 404 : 400;
+          return reply.code(status).send({ error: error.message });
+        }
+      })
+  );
   app.get("/api/v1/support-admin/summary", (request, reply) =>
     access(request, reply, true, false, (owner) => queue.summary(owner))
   );
