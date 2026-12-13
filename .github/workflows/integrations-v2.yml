@@ -12,6 +12,7 @@ on:
       - integration/kosmora-integrations-v2-modes
       - integration/kosmora-integrations-v2-publication
       - integration/kosmora-integrations-v2-refresh
+      - integration/kosmora-staging-acceptance-review
 
 permissions:
   contents: read
@@ -46,14 +47,20 @@ jobs:
           pnpm --filter @cosmora/tool-runtime exec vitest run test/http-connector.test.ts
           pnpm --filter @cosmora/api typecheck
           pnpm --filter @cosmora/api exec eslint src/integrations/custom-connector-*.ts src/mcp-bound-catalog.ts src/mcp-discovery.ts src/connector-routes.ts test/custom-connector-*.test.ts
+      - name: Stars preview migration safety
+        run: pnpm --filter @cosmora/api exec vitest run test/stars-preview-migration.test.ts
       - name: Web builder typecheck and lint
         run: |
           pnpm --filter @cosmora/contracts exec vitest run test/architecture-boundaries.test.ts
           pnpm --filter @cosmora/web typecheck
           pnpm --filter @cosmora/web exec eslint src/app/custom-integrations
+      - name: Exact candidate snapshot regressions
+        run: node --test deploy/release/test/staging-technical-acceptance.test.mjs
       - name: Formatting diagnostics
         if: always()
         run: |
           pnpm exec prettier --write apps/api/src/integrations/custom-connector-*.ts apps/api/src/mcp-bound-catalog.ts apps/api/src/mcp-discovery.ts apps/api/src/connector-routes.ts apps/api/src/app.ts apps/api/src/server.ts apps/api/src/documents-v2-generation-transport.ts apps/api/src/integrations/chat-tools.ts apps/api/src/manager-background-run-coordinator.ts apps/api/src/manager-work-coordinator.ts apps/api/src/code-agent/service.ts apps/api/src/account-settings/privacy/integrated-adapters.ts apps/api/test/custom-connector-*.test.ts apps/api/test/manager-work.test.ts apps/api/test/code-agent.test.ts packages/db/migrations/meta/_journal.json apps/web/src/app/custom-integrations apps/web/e2e/custom-connector-builder.spec.ts RELEASE_1_0/INTEGRATIONS_2_0_RU.md .github/workflows/integrations-v2.yml
+          pnpm exec prettier --write deploy/release/staging-technical-acceptance.mjs deploy/release/test/staging-technical-acceptance.test.mjs RELEASE_1_0/STAGING_TECHNICAL_ACCEPTANCE_RU.md
+          pnpm exec prettier --write packages/db/src/index.ts apps/api/test/stars-preview-migration.test.ts RELEASE_1_0/DESIGN_RECONCILIATION_PRECHECK_RU.md
           git diff
           git diff --exit-code
