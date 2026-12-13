@@ -57,11 +57,13 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
   readonly id = "account-core";
   constructor(
     private readonly sqlite: DatabaseSync,
-    private readonly stopOwnedExecutions: (ownerId: string, epoch: number) => Promise<void>
+    private readonly stopOwnedExecutions: (ownerId: string, epoch: number) => Promise<void>,
+    private readonly stopSupportDeliveries?: (ownerId: string, epoch: number) => Promise<void>
   ) {}
 
   async quiesce(ownerId: string, epoch: number): Promise<{ drained: true; fence_epoch: number }> {
     await this.stopOwnedExecutions(ownerId, epoch);
+    await this.stopSupportDeliveries?.(ownerId, epoch);
     // Stop unsent support deliveries. In-flight sends are fenced and drained
     // before deletion; expired leases become uncertain and are never replayed.
     const at = new Date().toISOString();

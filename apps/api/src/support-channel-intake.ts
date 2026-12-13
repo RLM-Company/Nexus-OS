@@ -109,10 +109,11 @@ export class SupportChannelIntake {
         "SELECT principal_sha256 FROM kosmora_support_channel_consent WHERE owner_id=? AND channel=?"
       )
       .get(owner, channel);
+    const linked = Boolean(principal && row?.principal_sha256 === hash(principal));
     return {
-      available: false,
+      available: Boolean(this.keys[channel] && linked),
       relay_configured: Boolean(this.keys[channel]),
-      account_linked: Boolean(principal && row?.principal_sha256 === hash(principal)),
+      account_linked: linked,
       live_delivery_verified: false
     };
   }

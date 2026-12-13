@@ -35,7 +35,11 @@ export type SupportListFilters = {
 };
 export class SupportConflict extends Error {}
 const validText = (value: string, max: number) =>
-  typeof value === "string" && value.trim().length > 0 && value.length <= max;
+  typeof value === "string" &&
+  value.trim().length > 0 &&
+  value.length <= max &&
+  !/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/u.test(value);
+const validSubject = (value: string) => validText(value, 160) && !/[\\r\\n\\t]/u.test(value);
 
 export class SupportQueue {
   constructor(private readonly sqlite: DatabaseSync) {}
@@ -235,7 +239,7 @@ export class SupportQueue {
     if (
       !["site", "email", "telegram"].includes(channel) ||
       !/^[A-Za-z0-9_-]{12,128}$/u.test(input.client_request_id) ||
-      !validText(input.subject, 160) ||
+      !validSubject(input.subject) ||
       !validText(input.message, 4000) ||
       !["technical", "billing", "account", "privacy", "other"].includes(input.category)
     )

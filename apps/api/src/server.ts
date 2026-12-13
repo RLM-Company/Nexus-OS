@@ -140,6 +140,8 @@ import { canvasPrivacyAdapter } from "./canvas/canvas-privacy.js";
 import { ProjectAutomationStore } from "@cosmora/db";
 import { AutomationScheduler } from "./automation-scheduler.js";
 import { ScheduledTaskEffects, configuredTaskMailer } from "./scheduled-task-effects.js";
+import { SupportDeliveryOutbox } from "./support-delivery-outbox.js";
+import { configuredSupportDeliveryAdapters } from "./support-delivery-providers.js";
 import { AutomationRunner } from "./automation-runner.js";
 import { PayStore } from "@cosmora/db";
 import { LocalMemoryRanker } from "./semantic-memory/local-ranker.js";
@@ -241,6 +243,8 @@ try {
   const presentationRenderStore = new PresentationRenderStore(database.sqlite);
   const imageStudioStore = new ImageStudioStore(database.sqlite);
   const notificationStore = new NotificationStore(database.sqlite);
+  const supportDeliveryAdapters = configuredSupportDeliveryAdapters(process.env);
+  const supportDeliveryOutbox = new SupportDeliveryOutbox(database.sqlite, supportDeliveryAdapters);
   const adaptiveUIStore = new AdaptiveUIStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
   const researchStore = new ResearchStore(database.sqlite);
@@ -517,7 +521,7 @@ try {
         managerBackgroundCoordinator?.quiesceOwner(owner),
         generalChatBackgroundCoordinator?.quiesceOwner(owner)
       ]);
-    })
+    }, (owner) => supportDeliveryOutbox.quiesce(owner))
   );
   ownerPrivacy.register(
     new DocumentsPrivacyAdapter(
@@ -630,6 +634,7 @@ try {
     presentationRenderStore,
     imageStudioStore,
     notificationStore,
+    supportDeliveryAdapters,
     adaptiveUIStore,
     ownerSkillStore,
     ownerPrivacy,
@@ -830,7 +835,11 @@ try {
     store: automationStore,
     scheduledStars: { schedules: scheduledDispatchStore, missions: starsMissionStore },
     organizationInitiatives: starsOrgStore,
-    externalTick: (now) => taskEffects.tick(now),
+    externalTick: async (now) => {
+      await taskEffects.tick(now);
+      const delivered = await supportDeliveryOutbox.tick(2);
+      if (delivered > 0) app?.log.info({ delivered }, "Support delivery tick");
+    },
     scheduledChats: {
       schedules: scheduledDispatchStore,
       chats: generalChatStore,

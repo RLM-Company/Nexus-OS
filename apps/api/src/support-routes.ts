@@ -140,8 +140,14 @@ export function registerSupportRoutes(
   app.get(base + "/channels", (request, reply) =>
     access(request, reply, false, false, (owner) => ({
       site: { available: true },
-      email: intake.status(owner, "email"),
-      telegram: intake.status(owner, "telegram")
+      email: {
+        ...intake.status(owner, "email"),
+        outbound_delivery_configured: Boolean(deps.deliveryAdapters?.email)
+      },
+      telegram: {
+        ...intake.status(owner, "telegram"),
+        outbound_delivery_configured: Boolean(deps.deliveryAdapters?.telegram)
+      }
     }))
   );
   for (const channel of ["email", "telegram"] as const satisfies ExternalSupportChannel[]) {
