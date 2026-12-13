@@ -10,6 +10,7 @@ type Begin = {
   operations: string[];
   lifetime_seconds: number;
   max_calls: number;
+  allow_refresh?: boolean;
 };
 const params = Type.Object({
   projectId: Type.String({ minLength: 1, maxLength: 128 }),
@@ -80,7 +81,8 @@ export function registerCustomOAuthRoutes(
               uniqueItems: true
             }),
             lifetime_seconds: Type.Integer({ minimum: 60, maximum: 86400 }),
-            max_calls: Type.Integer({ minimum: 1, maximum: 100 })
+            max_calls: Type.Integer({ minimum: 1, maximum: 100 }),
+            allow_refresh: Type.Optional(Type.Boolean())
           },
           { additionalProperties: false }
         )

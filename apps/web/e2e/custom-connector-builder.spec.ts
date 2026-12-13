@@ -29,6 +29,7 @@ test("custom connector import previews locally, requires review and saves a scop
   let modeGrants = 0;
   let externalGrant = false;
   let confirmations = 0;
+  let submissions = 0;
   const grantGeneration = "f0000003-0000-4000-8000-000000000003";
   const planDigest = "d".repeat(64);
   const generation = "f0000001-0000-4000-8000-000000000001";
@@ -92,6 +93,33 @@ test("custom connector import previews locally, requires review and saves a scop
           execution_authorized: false
         }
       });
+    if (path === base + "/crm/publication-preview") {
+      submissions++;
+      expect(req.headers()["x-kosmora-integration-consent"]).toBe("explicit");
+      expect(req.postDataJSON()).toEqual({
+        revision: 1,
+        draft_sha256: digest,
+        id: "fixture-crm",
+        version: 1,
+        title: "Fixture CRM",
+        summary: "Public fixture",
+        public_description_confirmed: true
+      });
+      return route.fulfill({
+        json: {
+          format: "kosmora.custom-catalog-submission.v1",
+          entry: {
+            id: "fixture-crm",
+            version: 1,
+            title: "Fixture CRM",
+            summary: "Public fixture",
+            package_json: "fixture-package"
+          },
+          published: false,
+          submission_sha256: "e".repeat(64)
+        }
+      });
+    }
     if (path === base + "/crm/grant") {
       if (req.method() === "POST") {
         expect(req.postDataJSON()).toEqual({
@@ -192,6 +220,23 @@ test("custom connector import previews locally, requires review and saves a scop
   await page.getByLabel("Проверил операции и адрес. Сохраняю только черновик.").check();
   await save.click();
   await expect(page.getByText("crm · v1 · черновик")).toBeVisible();
+  expect(writes).toBe(1);
+  const publication = page.getByRole("region", { name: "Подготовка публикации" });
+  await publication.getByLabel("Идентификатор в каталоге").fill("fixture-crm");
+  await publication.getByLabel("Название", { exact: true }).fill("Fixture CRM");
+  await publication.getByLabel("Описание", { exact: true }).fill("Public fixture");
+  const submit = publication.getByRole("button", { name: "Подготовить пакет публикации" });
+  await expect(submit).toBeDisabled();
+  await publication.getByLabel(/Я проверил публичные адреса/).check();
+  await submit.click();
+  await expect(
+    publication.getByText("Не опубликовано. Проверьте содержимое файла перед передачей модератору.")
+  ).toBeVisible();
+  expect(submissions).toBe(1);
+  const downloadPromise = page.waitForEvent("download");
+  await publication.getByRole("button", { name: "Скачать пакет для модерации" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("fixture-crm.submission.json");
   expect(writes).toBe(1);
   const modes = page.getByRole("region", { name: "Интеграции в режимах" });
   await modes.getByLabel("GET /contacts", { exact: true }).check();

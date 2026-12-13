@@ -10,6 +10,7 @@ export type CustomCredentialScope = {
   revision: number;
   draftSha256: string;
   baseUrl: string;
+  purpose?: string;
 };
 
 const aad = (scope: CustomCredentialScope) => {
@@ -31,7 +32,8 @@ const aad = (scope: CustomCredentialScope) => {
       scope.connectorId,
       scope.revision,
       scope.draftSha256,
-      scope.baseUrl
+      scope.baseUrl,
+      ...(scope.purpose ? [scope.purpose] : [])
     ])
   );
 };

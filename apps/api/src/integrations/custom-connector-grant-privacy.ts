@@ -41,7 +41,7 @@ export function customConnectorGrantPrivacy(
         records: {
           grants: db
             .prepare(
-              "SELECT project_id,connector_id,revision,generation,operation_ids_json,expires_at,max_calls,calls_admitted,created_at,credential_ciphertext IS NOT NULL AS credential_configured FROM kosmora_custom_connector_grants WHERE owner_id=? ORDER BY project_id,connector_id"
+              "SELECT project_id,connector_id,revision,generation,operation_ids_json,expires_at,max_calls,calls_admitted,created_at,oauth_access_expires_at,oauth_refresh_state,oauth_refresh_remaining,credential_ciphertext IS NOT NULL AS credential_configured FROM kosmora_custom_connector_grants WHERE owner_id=? ORDER BY project_id,connector_id"
             )
             .all(owner),
           mcp_connections: db
