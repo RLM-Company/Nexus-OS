@@ -585,9 +585,7 @@ export function entitlementNotices(
   const dayReset = new Date(
     Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate() + 1)
   ).toISOString();
-  const monthReset = new Date(
-    Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)
-  ).toISOString();
+  const monthReset = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)).toISOString();
   const notices: Array<{
     meter: SpendMeter;
     period: "daily" | "monthly" | "five_hour" | "weekly";

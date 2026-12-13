@@ -370,12 +370,14 @@ it("reports scheduled terms without changing the plan before their exact start",
     automatic_renewal: false
   });
   expect(entitlementTimeline(db.sqlite, "b", policy, before).scheduled).toEqual([]);
-  expect(
-    entitlementTimeline(db.sqlite, "a", policy, "2026-12-02T00:00:00.000Z")
-  ).toMatchObject({ active: { plan_code: "extended" }, scheduled: [] });
-  expect(
-    entitlementTimeline(db.sqlite, "a", policy, "2026-12-03T00:00:00.000Z")
-  ).toMatchObject({ active: { plan_code: "base" }, scheduled: [] });
+  expect(entitlementTimeline(db.sqlite, "a", policy, "2026-12-02T00:00:00.000Z")).toMatchObject({
+    active: { plan_code: "extended" },
+    scheduled: []
+  });
+  expect(entitlementTimeline(db.sqlite, "a", policy, "2026-12-03T00:00:00.000Z")).toMatchObject({
+    active: { plan_code: "base" },
+    scheduled: []
+  });
 });
 
 it("derives exhausted quota notices and separates purchased credits", async () => {
