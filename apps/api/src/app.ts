@@ -25,6 +25,7 @@ import { registerCustomConnectorExecutionRoutes } from "./integrations/custom-co
 import type { CustomConnectorOAuth } from "./integrations/custom-connector-oauth.js";
 import { registerCustomOAuthRoutes } from "./integrations/custom-connector-oauth-routes.js";
 import { assertCustomOwnerSession } from "./integrations/custom-connector-session.js";
+import { registerCustomConnectorReadiness } from "./integrations/custom-connector-readiness.js";
 import type { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
 import type { CustomMcpExecution } from "./integrations/custom-connector-mcp-execution.js";
 import { registerCustomMcpRoutes } from "./integrations/custom-connector-mcp-routes.js";
@@ -1019,6 +1020,23 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.serviceConnections,
     dependencies.serviceAccounts,
     dependencies.httpConnectorWriteTransport
+  );
+  registerCustomConnectorReadiness(
+    app,
+    {
+      identityFor,
+      ownerActive: (ownerId) =>
+        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active"
+    },
+    {
+      draft_library: Boolean(dependencies.customConnectorStore),
+      ai_builder: Boolean(dependencies.customConnectorBuilder),
+      proposal_modes: Boolean(dependencies.customConnectorModeStore),
+      http: Boolean(dependencies.customConnectorRuntime),
+      oauth: Boolean(dependencies.customConnectorRuntime?.oauth),
+      mcp: Boolean(dependencies.customMcpRuntime),
+      catalog: Boolean(dependencies.customConnectorStore && dependencies.customConnectorCatalog)
+    }
   );
   const modeTools = (ownerId: string, projectId: string, mode: "chat" | "project_chat") =>
     dependencies.customConnectorModeStore?.tools(

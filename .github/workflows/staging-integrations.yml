@@ -3,6 +3,7 @@ name: Staging integration inventory
 on:
   push:
     branches:
+      - integration/kosmora-capability-readiness-review
       - integration/kosmora-complete-acceptance-review
       - integration/kosmora-release-evidence-review
       - integration/kosmora-staging-integrations-review

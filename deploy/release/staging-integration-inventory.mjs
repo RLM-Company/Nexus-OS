@@ -9,7 +9,8 @@ const ROUTES = Object.freeze([
   "/api/v1/personal-settings/usage/quota",
   "/api/v1/media/capabilities",
   "/api/v1/research/status",
-  "/api/v1/integrations/status"
+  "/api/v1/integrations/status",
+  "/api/v1/integrations/custom-readiness"
 ]);
 const nonnegative = (n) => Number.isSafeInteger(n) && n >= 0;
 const record = (value) => !!value && typeof value === "object" && !Array.isArray(value);
@@ -155,6 +156,7 @@ export async function inspectStagingIntegrations({ env = process.env, request = 
   const media = await get(ROUTES[5]);
   const research = await get(ROUTES[6]);
   const catalog = await get(ROUTES[7]);
+  const custom = await get(ROUTES[8]);
   requireShape(
     record(media.capabilities) &&
       typeof research.available === "boolean" &&
@@ -165,6 +167,24 @@ export async function inspectStagingIntegrations({ env = process.env, request = 
         (item) =>
           record(item) && typeof item.id === "string" && typeof item.transport_wired === "boolean"
       )
+  );
+  const wiringKeys = [
+    "draft_library",
+    "ai_builder",
+    "proposal_modes",
+    "http",
+    "oauth",
+    "mcp",
+    "catalog"
+  ];
+  requireShape(
+    custom.format === "kosmora.custom-connector-readiness.v1" &&
+      record(custom.wiring) &&
+      wiringKeys.every((key) => typeof custom.wiring[key] === "boolean") &&
+      (!custom.wiring.oauth || custom.wiring.http) &&
+      custom.external_execution_requires_confirmation === true &&
+      custom.network_dispatched === false &&
+      custom.live_verified === false
   );
   const finalQuota = readQuota(await get(ROUTES[4]));
   if (JSON.stringify(finalQuota) !== JSON.stringify(quota))
@@ -194,7 +214,7 @@ export async function inspectStagingIntegrations({ env = process.env, request = 
     external_acceptance_verified: false
   });
   return {
-    format: "kosmora.staging-integration-inventory.v1",
+    format: "kosmora.staging-integration-inventory.v2",
     candidate_commit_operator_asserted: commit,
     checked_at: new Date().toISOString(),
     local_status_requests: observations,
@@ -202,6 +222,8 @@ export async function inspectStagingIntegrations({ env = process.env, request = 
     fresh_owner_accounting_observed: true,
     quota,
     budget_prerequisites_observed: budgetPrerequisites,
+    custom_connector_wiring: Object.fromEntries(wiringKeys.map((key) => [key, custom.wiring[key]])),
+    custom_connector_live_verified: false,
     services: {
       text: next(externalText, "Verify exact route rate and approve one bounded live request"),
       images: next(
