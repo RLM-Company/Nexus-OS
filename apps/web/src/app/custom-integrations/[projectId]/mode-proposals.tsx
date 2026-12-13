@@ -31,7 +31,7 @@ type Proposal = {
   proposal_id: string;
   operation_id: string;
 };
-type Subject = { mode: Mode; subject_id: string; status: string };
+type Subject = { mode: Mode; subject_id: string; status: string; label?: string };
 type Inventory = { grants: Grant[]; proposals: Proposal[]; execution_enabled: false };
 const labels: Record<Mode, string> = {
   chat: "Chat",
@@ -236,7 +236,7 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
                   .filter((item) => item.mode === mode)
                   .map((item) => (
                     <option key={item.subject_id} value={item.subject_id}>
-                      {item.subject_id} · {item.status}
+                      {item.label ? item.label + ' · ' : ''}{item.subject_id} · {item.status}
                     </option>
                   ))}
               </select>
