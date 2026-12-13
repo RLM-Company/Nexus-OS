@@ -1,4 +1,4 @@
-import { parseEntitlementPolicy } from "./account-settings/entitlements.js";
+import { parseEntitlementPolicy, planAllowsRoute } from "./account-settings/entitlements.js";
 import { parseSpendPolicy, quoteSpend, type SpendMeter } from "./account-settings/spend-policy.js";
 import { parsePayOffers } from "./pay-fulfillment.js";
 import { parseFinanceAdmins } from "./finance-control-routes.js";
@@ -80,7 +80,9 @@ export function assessCommercialProposal(raw: unknown, now = Date.now()) {
     const plan = entitlement?.plans.find((item) => item.code === entitlement.default_plan);
     const limit = plan?.limits.find((item) => item.meter === meter);
     const defaultPlanAllows =
+      !!plan &&
       !!limit &&
+      planAllowsRoute(plan, { provider: row.provider, model: row.model, meter }) &&
       row.max_units <= limit.daily &&
       row.max_units <= limit.monthly &&
       (limit.five_hour === undefined || row.max_units <= limit.five_hour) &&
