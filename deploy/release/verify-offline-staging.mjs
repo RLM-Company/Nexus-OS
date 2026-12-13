@@ -75,6 +75,7 @@ export function verifyOfflineStaging(config, image, project) {
     API_PORT: "3100",
     WEB_ORIGIN: "http://127.0.0.1:3000",
     DATABASE_URL: "file:/var/lib/cosmora/staging.db",
+    KOSMORA_MEDIA_DIR: "/var/lib/cosmora/media",
     MODEL_PROVIDER: "mock",
     MODEL_PROVIDER_ID: "mock",
     MODEL_FALLBACK_TO_MOCK: "false",

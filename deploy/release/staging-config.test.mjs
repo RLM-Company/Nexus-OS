@@ -19,6 +19,7 @@ test("resolved Compose isolates volumes, networks, mock runtime and all credenti
   assert.equal(verifyOfflineStaging(config, image, project).deployment_authorized, false);
   for (const modify of [
     (x) => (x.services.api.environment.MODEL_API_KEY = "fixture"),
+    (x) => (x.services.api.environment.KOSMORA_MEDIA_DIR = "/tmp/outside-volume"),
     (x) => (x.services.api.network_mode = "host"),
     (x) => (x.services.api.ports = [{ target: 3100, published: "3100" }]),
     (x) => (x.volumes.staging_data.name = "production"),
