@@ -1,6 +1,8 @@
-import { createHash } from "node:crypto";
-import { openDatabase, ProjectStore, runMigrations } from "@cosmora/db";
+import { createHash, randomUUID } from "node:crypto";
+import { openDatabase, PolicyStore, ProjectStore, runMigrations } from "@cosmora/db";
 import { expect, it, vi } from "vitest";
+import { CustomConnectorExecution } from "../src/integrations/custom-connector-execution.js";
+import type { executeCustomHttpsRequest } from "../src/integrations/custom-connector-https.js";
 import type { requestPinnedPublicHttps } from "../src/mcp-transport.js";
 import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
 import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
@@ -11,7 +13,8 @@ import {
   configuredCustomOAuthProfiles,
   exchangeCustomOAuth,
   matchingCustomOAuthProfile,
-  customOAuthProfileDigest
+  customOAuthProfileDigest,
+  refreshCustomOAuth
 } from "../src/integrations/custom-connector-oauth.js";
 import {
   exportCustomConnectorPackage,
@@ -248,4 +251,91 @@ it("binds state to the owner, session and profile, consumes it once and fences l
   } finally {
     db.close();
   }
+});
+
+it("refreshes only after exact confirmation, rotates encrypted credentials and never retries unknown outcomes", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    await runMigrations(db);
+    const project = new ProjectStore(db.sqlite).createEmptyProject("fixture", "Fixture", "owner-a", "ACTIVE");
+    const scope = { ownerId: "owner-a", projectId: project.id };
+    const drafts = new CustomConnectorStore(db.sqlite);
+    const draft = compileCustomConnectorDraft(source);
+    drafts.save(scope, source, 0, draft.draft_sha256);
+    const operation = draft.operations[0]!.id;
+    const requirement = draft.operations[0]!.exact_auth!;
+    if (requirement.kind !== "oauth2") throw Error("Bad fixture");
+    const approved = configuredCustomOAuthProfiles(origin, {
+      KOSMORA_CUSTOM_OAUTH_PROFILES_JSON: JSON.stringify([{ ...profile, allow_refresh: true }]),
+      KOSMORA_CUSTOM_OAUTH_SECRET_FIXTURE: "fixture-client-secret"
+    });
+    let enabled = true;
+    let now = Date.now();
+    const grants = new CustomConnectorGrantStore(db.sqlite, drafts, new CustomCredentialCipher(Buffer.alloc(32, 1)), () => now,
+      () => enabled ? customOAuthProfileDigest(approved[0]!) : undefined);
+    const settings = { revision: 1, draft_sha256: draft.draft_sha256, operations: [operation], lifetime_seconds: 3600, max_calls: 3, allow_refresh: true };
+    const exchange = vi.fn<typeof exchangeCustomOAuth>((_profile,_requirement,_code,_verifier,guard,_request,_now,retainRefresh) => {
+      guard();
+      expect(retainRefresh).toBe(true);
+      return Promise.resolve({accessToken:"fixture-access-old",refreshToken:"fixture-refresh-old",expiresAt:now+60_000,scope:["contacts.read"]});
+    });
+    let fail = false;
+    const refresh = vi.fn<typeof refreshCustomOAuth>((_profile,_requirement,token,guard) => {
+      guard();
+      expect(token).toBe(fail ? "fixture-refresh-new" : "fixture-refresh-old");
+      const row = db.sqlite.prepare("SELECT oauth_refresh_ciphertext,credential_ciphertext,oauth_refresh_state FROM kosmora_custom_connector_grants").get();
+      expect(row).toMatchObject({oauth_refresh_ciphertext:null,credential_ciphertext:null,oauth_refresh_state:"refreshing"});
+      if(fail)return Promise.reject(Error("unknown fixture outcome"));
+      return Promise.resolve({accessToken:"fixture-access-new",refreshToken:"fixture-refresh-new",expiresAt:now+60_000,scope:["contacts.read"]});
+    });
+    const oauth = new CustomConnectorOAuth(drafts,grants,approved,()=>1,()=>enabled,exchange,()=>now,refresh);
+    const url = new URL(oauth.begin(scope,"crm","session-a",settings).authorization_url);
+    await oauth.finish(scope.ownerId,"session-a","fixture",{state:url.searchParams.get("state")!,code:"fixture-code"});
+    const grant = grants.status(scope,"crm").grant!;
+    expect(grant).toMatchObject({oauth_refresh_state:"ready",oauth_refresh_remaining:24});
+    expect(grant.expires_at).toBe(now+3_600_000);
+    const policy = new PolicyStore(db.sqlite);
+    const issued = new Date().toISOString();
+    const p = policy.ensureProfile(project.id,issued)!;
+    policy.updateProfile({projectId:project.id,baseLevel:"A5",overrides:[],expectedVersion:p.version,issuedAt:issued});
+    const effect = vi.fn<typeof executeCustomHttpsRequest>((input)=>{
+      input.assertActive();
+      expect(input.credential).toEqual({kind:"bearer",value:"fixture-access-new"});
+      return Promise.resolve({status:200,body:{fixture:true}});
+    });
+    const execution = new CustomConnectorExecution(grants,policy,()=>false,effect,
+      (s,id,revision,generation,op,guard)=>oauth.refreshIfNeeded(s,id,revision,generation,op,guard));
+    const base = {revision:1,generation:grant.generation,operation_id:operation,arguments:{}};
+    const plan = execution.plan(scope,"crm",base);
+    const call = {...base,request_id:randomUUID(),reviewed_plan_sha256:plan.reviewed_plan_sha256};
+    now+=61_000;
+    expect(await execution.invoke(scope,"crm",call)).toMatchObject({status:"WAITING_CONFIRMATION"});
+    expect(refresh).not.toHaveBeenCalled();
+    expect(effect).not.toHaveBeenCalled();
+    const approve = () => {
+      const confirmation = policy.listConfirmations(project.id,"PENDING")[0]!;
+      policy.decideConfirmation({confirmationId:confirmation.confirmation_id,challengeNonce:confirmation.challenge_nonce,
+        decision:"approve",decidedBy:scope.ownerId,approvalMethod:"session",decidedAt:new Date().toISOString()});
+    };
+    approve();
+    expect(await execution.invoke(scope,"crm",call)).toMatchObject({status:"EXECUTED"});
+    expect(await execution.invoke(scope,"crm",call)).toMatchObject({status:"EXECUTED",replayed:true});
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(effect).toHaveBeenCalledTimes(1);
+    expect(grants.status(scope,"crm").grant).toMatchObject({generation:grant.generation,calls_admitted:1,oauth_refresh_remaining:23,expires_at:grant.expires_at});
+    expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM kosmora_custom_connector_grants").all())).not.toContain("fixture-refresh-new");
+    enabled=false;
+    expect(()=>execution.plan(scope,"crm",base)).toThrow("CUSTOM_OAUTH_UNAVAILABLE");
+    enabled=true;
+    fail=true;
+    now+=61_000;
+    const next={...call,request_id:randomUUID()};
+    expect(await execution.invoke(scope,"crm",next)).toMatchObject({status:"WAITING_CONFIRMATION"});
+    approve();
+    await expect(execution.invoke(scope,"crm",next)).rejects.toThrow("CUSTOM_OAUTH_UNAVAILABLE");
+    expect(grants.status(scope,"crm")).toMatchObject({connected:false,grant:{oauth_refresh_state:"reauth_required",oauth_refresh_remaining:0}});
+    await expect(execution.invoke(scope,"crm",next)).rejects.toThrow("CUSTOM_OAUTH_UNAVAILABLE");
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(effect).toHaveBeenCalledTimes(1);
+  } finally {db.close();}
 });
