@@ -33,6 +33,17 @@ type Preview = {
   evidence: { method: string; path: string; excerpt: string }[];
 };
 type Saved = { revision: number; state: string; draft: Draft };
+type CatalogEntry = {
+  id: string;
+  version: number;
+  title: string;
+  summary: string;
+  connector_id: string;
+  base_url: string;
+  operation_count: number;
+  package_sha256: string;
+};
+type Catalog = { available: boolean; catalog_sha256?: string; items: CatalogEntry[] };
 
 async function json<T>(
   url: string,
@@ -56,6 +67,9 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
   const path = "/api/v1/projects/" + encodeURIComponent(projectId) + "/integrations/custom";
   const [items, setItems] = useState<Item[] | null>(null);
   const [available, setAvailable] = useState(false);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [catalogQuery, setCatalogQuery] = useState("");
+  const catalogPath = path.replace(/custom$/u, "custom-catalog");
   const [mode, setMode] = useState<"import" | "ai" | "portable">("import");
   const [id, setId] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
@@ -103,6 +117,11 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
         })
         .catch(() => undefined);
     }
+    void json<Catalog>(catalogPath, controller.signal)
+      .then((value) => {
+        if (!controller.signal.aborted) setCatalog(value);
+      })
+      .catch(() => undefined);
     void json<{ available: boolean }>(path + "/builder", controller.signal)
       .then((value) => {
         if (!controller.signal.aborted) setAvailable(value.available);
@@ -114,7 +133,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
       active.current?.abort();
       active.current = null;
     };
-  }, [path]);
+  }, [path, catalogPath]);
 
   function invalidate() {
     setPreview(null);
@@ -200,6 +219,37 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
     });
   }
 
+  function selectCatalog(entry: CatalogEntry) {
+    if (!items || !catalog?.catalog_sha256) return;
+    const digest = catalog.catalog_sha256;
+    invalidate();
+    void run(async (signal) => {
+      const result = await json<{ draft: Draft; document: string }>(
+        catalogPath + "/preview",
+        signal,
+        "POST",
+        {
+          id: entry.id,
+          version: entry.version,
+          catalog_sha256: digest,
+          package_sha256: entry.package_sha256
+        }
+      );
+      signal.throwIfAborted();
+      setMode("portable");
+      setSource("");
+      setPreview({
+        ...result,
+        evidence: [],
+        expectedRevision:
+          items.find((item) => item.connector_id === result.draft.connector_id)?.revision ?? 0
+      });
+      setMessage(
+        "Пакет из каталога подготовлен к проверке. Подключение и выдача доступа не выполнены."
+      );
+    });
+  }
+
   function save() {
     if (!preview || !reviewed || preview.draft.execution_enabled !== false) return;
     void run(async (signal) => {
@@ -241,6 +291,64 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
       <div role="status" aria-live="polite">
         {message}
       </div>
+      <section className={styles.panel} aria-label="Каталог интеграций">
+        <h2>Каталог интеграций</h2>
+        <p>
+          Общий каталог опубликованных оператором пакетов. Перед сохранением проверьте операции и
+          адрес. Публикация не подтверждает личность стороннего автора и не выдаёт доступ.
+        </p>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void run(async (signal) => {
+              const value = await json<Catalog>(catalogPath, signal);
+              signal.throwIfAborted();
+              setCatalog(value);
+            })
+          }
+        >
+          Обновить каталог
+        </button>
+        {!catalog?.available ? (
+          <p>Каталог ещё не опубликован.</p>
+        ) : (
+          <>
+            <label>
+              Поиск в каталоге
+              <input
+                value={catalogQuery}
+                maxLength={100}
+                onChange={(event) => setCatalogQuery(event.target.value)}
+              />
+            </label>
+            {catalog.items
+              .filter((entry) =>
+                (entry.title + " " + entry.summary + " " + entry.connector_id)
+                  .toLowerCase()
+                  .includes(catalogQuery.trim().toLowerCase())
+              )
+              .map((entry) => (
+                <article key={entry.id} className={styles.panel}>
+                  <strong>
+                    {entry.title} · v{entry.version}
+                  </strong>
+                  <p>{entry.summary}</p>
+                  <p>
+                    {entry.base_url} · операций: {entry.operation_count}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy || !items}
+                    onClick={() => selectCatalog(entry)}
+                  >
+                    Проверить пакет из каталога
+                  </button>
+                </article>
+              ))}
+          </>
+        )}
+      </section>
       <section className={styles.panel} aria-label="Новый коннектор">
         <h2>Новый коннектор или ревизия</h2>
         <fieldset disabled={busy} className={styles.form}>

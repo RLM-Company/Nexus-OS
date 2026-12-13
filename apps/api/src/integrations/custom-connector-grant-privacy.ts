@@ -51,12 +51,12 @@ export function customConnectorGrantPrivacy(
             .all(owner),
           mode_grants: db
             .prepare(
-              "SELECT project_id,connector_id,mode,revision,generation,operation_ids_json,expires_at FROM kosmora_custom_connector_mode_grants WHERE owner_id=? ORDER BY project_id,connector_id,mode"
+              "SELECT project_id,connector_id,mode,subject_id,revision,generation,operation_ids_json,expires_at FROM kosmora_custom_connector_mode_grants WHERE owner_id=? ORDER BY project_id,connector_id,mode"
             )
             .all(owner),
           mode_proposals: db
             .prepare(
-              "SELECT g.project_id,g.connector_id,g.mode,p.generation,p.proposal_id,p.operation_id,p.arguments_json,p.plan_sha256,p.created_at FROM kosmora_custom_connector_mode_proposals p JOIN kosmora_custom_connector_mode_grants g USING(generation) WHERE g.owner_id=? ORDER BY p.created_at"
+              "SELECT g.project_id,g.connector_id,g.mode,g.subject_id,p.generation,p.proposal_id,p.operation_id,p.arguments_json,p.plan_sha256,p.created_at FROM kosmora_custom_connector_mode_proposals p JOIN kosmora_custom_connector_mode_grants g USING(generation) WHERE g.owner_id=? ORDER BY p.created_at"
             )
             .all(owner)
         },

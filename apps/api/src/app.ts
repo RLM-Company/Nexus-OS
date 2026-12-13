@@ -1,3 +1,4 @@
+import type { CustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
 import { adaptProjectReasoningRequest } from "./account-settings/adaptive-reasoning.js";
 import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; // Harness 2 wiring (2 lines)
 import { registerDocumentWorkspaceRoutes } from "./document-workspace-routes.js";
@@ -28,7 +29,10 @@ import type { CustomMcpExecution } from "./integrations/custom-connector-mcp-exe
 import { registerCustomMcpRoutes } from "./integrations/custom-connector-mcp-routes.js";
 import type { CustomConnectorBuilder } from "./integrations/custom-connector-builder-service.js";
 import { registerCustomConnectorBuilderRoutes } from "./integrations/custom-connector-builder-routes.js";
-import type { CustomConnectorModeStore } from "./integrations/custom-connector-mode-store.js";
+import type {
+  CustomConnectorModeStore,
+  CustomMode
+} from "./integrations/custom-connector-mode-store.js";
 import { registerCustomConnectorModeRoutes } from "./integrations/custom-connector-mode-routes.js";
 import { CustomConnectorHandoff } from "./integrations/custom-connector-handoff.js";
 import { registerCustomConnectorLibraryRoutes } from "./integrations/custom-connector-library-routes.js";
@@ -314,6 +318,7 @@ import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 export interface AppDependencies {
   serviceAccounts?: ServiceAccounts;
   customConnectorStore?: CustomConnectorStore;
+  customConnectorCatalog?: CustomConnectorCatalog;
   customConnectorBuilder?: CustomConnectorBuilder;
   customConnectorModeStore?: CustomConnectorModeStore;
   customMcpRuntime?: { store: CustomMcpStore; execution: CustomMcpExecution };
@@ -1052,7 +1057,67 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
             dependencies.customConnectorModeStore,
             dependencies.customConnectorRuntime.execution
           )
-        : undefined
+        : undefined,
+      ({ ownerId, projectId }) => {
+        const subjects = new Map<
+          string,
+          { mode: CustomMode; subject_id: string; status: string; label?: string }
+        >();
+        const works = dependencies.managerWorkStore;
+        // A scheduled procedure must be grantable BEFORE its first execution.
+        // Never offer a floating permission for follow_latest: resolve one exact version.
+        for (const trigger of dependencies.automationStore?.listTriggers(ownerId, projectId) ??
+          []) {
+          if (trigger.status !== "enabled" || !works || subjects.size >= 100) continue;
+          const workflow = works.workflows.get(projectId, ownerId, trigger.workflow_id);
+          if (!workflow) continue;
+          const version =
+            trigger.version_policy === "follow_latest"
+              ? workflow.version
+              : trigger.definition_version;
+          const definition =
+            version === workflow.version
+              ? workflow
+              : works.workflows
+                  .versions(projectId, ownerId, workflow.id)
+                  .find((row) => row.version === version)?.definition;
+          if (!definition) continue;
+          for (const node of definition.nodes) {
+            if (subjects.size >= 100) break;
+            const subject = trigger.id + ":" + String(version) + ":" + node.id;
+            subjects.set("automation:" + subject, {
+              mode: "automation",
+              subject_id: subject,
+              status: trigger.status,
+              label: (definition.name + " / " + node.title).slice(0, 160)
+            });
+          }
+        }
+        for (const work of works?.list(projectId, ownerId) ?? []) {
+          if (["completed", "failed", "cancelled"].includes(work.status)) continue;
+          const target = dependencies.customConnectorModeStore?.workTarget(
+            work,
+            work.dag_binding ? (works?.dag.get(work.dag_binding.graph_id, ownerId) ?? null) : null
+          );
+          if (target)
+            subjects.set(target.mode + ":" + target.subject, {
+              mode: target.mode,
+              subject_id: target.subject,
+              status: work.status
+            });
+        }
+        for (const run of dependencies.codeAgentService?.deps.store.list(projectId, ownerId) ??
+          []) {
+          if (["failed", "cancelled", "published"].includes(run.status)) continue;
+          subjects.set("koscode:" + run.id, {
+            mode: "koscode",
+            subject_id: run.id,
+            status: run.status,
+            label: run.task.slice(0, 160)
+          });
+        }
+        return [...subjects.values()].slice(0, 100);
+      }
     );
   registerCustomConnectorBuilderRoutes(
     app,
@@ -1075,7 +1140,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         origin: dependencies.config.webOrigin,
         identityFor
       },
-      dependencies.customConnectorStore
+      dependencies.customConnectorStore,
+      dependencies.customConnectorCatalog
     );
   if (dependencies.customConnectorRuntime)
     registerCustomConnectorExecutionRoutes(

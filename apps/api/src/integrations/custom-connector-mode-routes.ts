@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
 import type { CustomConnectorModeStore, CustomMode } from "./custom-connector-mode-store.js";
+import type { CustomScope } from "./custom-connector-store.js";
 import type { CustomConnectorHandoff } from "./custom-connector-handoff.js";
 
 const projectId = Type.String({ minLength: 1, maxLength: 128 });
@@ -14,7 +15,10 @@ export function registerCustomConnectorModeRoutes(
   app: FastifyInstance,
   deps: Pick<McpRouteDependencies, "origin" | "projects" | "identityFor" | "ownerActive" | "stop">,
   store: CustomConnectorModeStore,
-  handoff?: CustomConnectorHandoff
+  handoff?: CustomConnectorHandoff,
+  subjects?: (
+    scope: CustomScope
+  ) => { mode: CustomMode; subject_id: string; status: string; label?: string }[]
 ) {
   const origin = new URL(deps.origin).origin;
   const scope = (req: FastifyRequest, reply: FastifyReply, project: string, write: boolean) => {
@@ -65,11 +69,25 @@ export function registerCustomConnectorModeRoutes(
       return error(reply, value);
     }
   });
+  app.get<{ Params: Params }>(
+    path + "/subjects",
+    { schema: { params: projectParams } },
+    (req, reply) => {
+      const owned = scope(req, reply, req.params.projectId, false);
+      if (!owned) return;
+      try {
+        return { items: subjects?.(owned) ?? [], execution_enabled: false };
+      } catch (value) {
+        return error(reply, value);
+      }
+    }
+  );
   app.put<{
     Params: Params;
     Body: {
       connector_id: string;
       mode: CustomMode;
+      subject_id?: string;
       revision: number;
       draft_sha256: string;
       operations: string[];
@@ -85,7 +103,17 @@ export function registerCustomConnectorModeRoutes(
         body: Type.Object(
           {
             connector_id: Type.String({ pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$" }),
-            mode: Type.Union([Type.Literal("chat"), Type.Literal("project_chat")]),
+            mode: Type.Union([
+              Type.Literal("chat"),
+              Type.Literal("project_chat"),
+              Type.Literal("work"),
+              Type.Literal("koscode"),
+              Type.Literal("stars"),
+              Type.Literal("automation")
+            ]),
+            subject_id: Type.Optional(
+              Type.String({ maxLength: 256, pattern: "^[A-Za-z0-9_:.-]*$" })
+            ),
             revision: Type.Integer({ minimum: 1, maximum: 16 }),
             draft_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
             operations: Type.Array(Type.String({ pattern: "^op_[a-f0-9]{24}$" }), {

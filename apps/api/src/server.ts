@@ -1,3 +1,4 @@
+import { configuredCustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
 import { TableGenerationService } from "./table-generation-service.js";
 import type { DocumentSourceScope } from "@cosmora/db";
 import { createDocumentGenerationTransport } from "./documents-v2-generation-transport.js";
@@ -287,6 +288,7 @@ try {
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
   const customConnectorStore = new CustomConnectorStore(database.sqlite);
+  const customConnectorCatalog = configuredCustomConnectorCatalog(process.env);
   const customConnectorModeStore = new CustomConnectorModeStore(
     database.sqlite,
     customConnectorStore
@@ -433,6 +435,7 @@ try {
     ownerBudget: accountStore,
     accountStore,
     maxConcurrentWork: WORK_EXECUTION_CONCURRENCY,
+    customConnectorModes: customConnectorModeStore,
     store: managerWorkStore,
     projects: projectStore,
     policy: policyStore,
@@ -457,6 +460,7 @@ try {
     gateway: modelRuntime.gateway,
     manager: modelRuntime.manager,
     runner: configuredCodeAgentExecutor(),
+    customConnectorModes: customConnectorModeStore,
     ownerBudget: sharedBudget
   });
   const elevenLabsCredential = process.env.KOSMORA_MEDIA_ELEVENLABS_API_KEY?.trim();
@@ -569,6 +573,7 @@ try {
   const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
     customConnectorStore,
+    ...(customConnectorCatalog ? { customConnectorCatalog } : {}),
     customConnectorModeStore,
     ...(customConnectorBuilder ? { customConnectorBuilder } : {}),
     ...(customConnectorRuntime ? { customConnectorRuntime } : {}),
