@@ -1,3 +1,4 @@
+import { configuredCustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
 import { TableGenerationService } from "./table-generation-service.js";
 import type { DocumentSourceScope } from "@cosmora/db";
 import { createDocumentGenerationTransport } from "./documents-v2-generation-transport.js";
@@ -287,6 +288,7 @@ try {
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
   const customConnectorStore = new CustomConnectorStore(database.sqlite);
+  const customConnectorCatalog = configuredCustomConnectorCatalog(process.env);
   const customConnectorModeStore = new CustomConnectorModeStore(
     database.sqlite,
     customConnectorStore
@@ -571,6 +573,7 @@ try {
   const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
     customConnectorStore,
+    ...(customConnectorCatalog ? { customConnectorCatalog } : {}),
     customConnectorModeStore,
     ...(customConnectorBuilder ? { customConnectorBuilder } : {}),
     ...(customConnectorRuntime ? { customConnectorRuntime } : {}),
