@@ -105,6 +105,7 @@ const retained = [
   "canonical and retained usage accounting",
   "payment orders, frozen offers, fulfillment and finance approval evidence",
   "prospective spend, plan terms, entitlements and token credit receipts",
+  "cloud compute admission and termination receipts",
   "enrolled authentication factors and recovery-code hashes",
   "versioned legal acknowledgment evidence",
   "uncertain budget holds",

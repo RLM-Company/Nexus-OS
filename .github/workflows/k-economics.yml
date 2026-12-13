@@ -3,6 +3,7 @@ name: K economics checks
 on:
   push:
     branches:
+      - integration/kosmora-cloud-capacity-review
       - integration/kosmora-tariff-lifecycle-review
       - integration/kosmora-tariff-resource-policy
       - integration/kosmora-tariff-route-policy
@@ -43,7 +44,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Economics regression tests
         run: |
-          pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/resource-economics.test.ts test/admission-audit.test.ts test/spend-scenario.test.ts test/spend-policy.test.ts test/entitlements.test.ts test/tariff-resources.test.ts test/account-settings.test.ts test/account-finance.test.ts test/finance-controls.test.ts
+          pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/resource-economics.test.ts test/admission-audit.test.ts test/spend-scenario.test.ts test/spend-policy.test.ts test/entitlements.test.ts test/tariff-resources.test.ts test/cloud-compute-admission.test.ts test/account-settings.test.ts test/account-finance.test.ts test/finance-controls.test.ts
           pnpm --filter @cosmora/web exec vitest run src/app/finance-admin/economics-model.test.ts
           pnpm --filter @cosmora/web typecheck
           pnpm --filter @cosmora/api typecheck
@@ -55,5 +56,6 @@ jobs:
           pnpm exec prettier --write apps/api/src/account-settings/{spend-policy,spend-scenario,entitlements,admission-audit,resource-economics}.ts apps/api/src/finance-control-routes.ts apps/api/test/{spend-policy,spend-scenario,entitlements,admission-audit,resource-economics,finance-controls}.test.ts apps/web/src/app/finance-admin/{page.tsx,economics-model.ts,economics-model.test.ts,economics-simulator.tsx}
           pnpm exec prettier --write apps/api/test/tariff-resources.test.ts apps/api/src/account-settings/account-store.ts apps/api/src/server.ts packages/db/src/{stars-org-store,manager-work-store}.ts RELEASE_1_0/TARIFF_WINDOWS_RESEARCH_RU.md RELEASE_1_0/TARIFF_RESOURCES_RU.md
           pnpm exec prettier --write apps/api/src/account-settings/routes.ts apps/api/test/account-settings.test.ts RELEASE_1_0/TARIFF_LIFECYCLE_RU.md
+          pnpm exec prettier --write apps/api/src/account-settings/cloud-compute-admission.ts apps/api/test/cloud-compute-admission.test.ts apps/api/src/account-settings/privacy/{account-core-adapter,coordinator}.ts packages/db/migrations/meta/_journal.json RELEASE_1_0/CLOUD_COMPUTE_ADMISSION_RU.md
           git diff
           git diff --exit-code

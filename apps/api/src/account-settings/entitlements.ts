@@ -22,12 +22,22 @@ type PlanResources = {
   max_stars_agents: number;
   max_concurrent_work: number;
 };
+export type CloudEntitlement = {
+  max_concurrent: number;
+  max_cpu_millis: number;
+  max_memory_mib: number;
+  max_gpus: number;
+  max_duration_seconds: number;
+  monthly_cpu_millis_seconds: number;
+  monthly_gpu_seconds: number;
+};
 type Plan = {
   code: string;
   version: number;
   limits: Limit[];
   routes?: Route[];
   resources?: PlanResources;
+  cloud?: CloudEntitlement;
 };
 export type EntitlementPolicy = { default_plan: string; plans: Plan[] };
 const invalid = () => Error("INVALID_ENTITLEMENT_POLICY");
@@ -55,12 +65,14 @@ function parsePlan(raw: unknown): Plan {
   const value = record(raw);
   const restricted = Object.hasOwn(value, "routes");
   const resourceLimited = Object.hasOwn(value, "resources");
+  const cloudLimited = Object.hasOwn(value, "cloud");
   keys(value, [
     "code",
     "version",
     "limits",
     ...(restricted ? ["routes"] : []),
-    ...(resourceLimited ? ["resources"] : [])
+    ...(resourceLimited ? ["resources"] : []),
+    ...(cloudLimited ? ["cloud"] : [])
   ]);
   if (!Array.isArray(value.limits) || value.limits.length > meters.length) throw invalid();
   const used = new Set<string>();
@@ -89,6 +101,36 @@ function parsePlan(raw: unknown): Plan {
     const concurrent = number(resources.max_concurrent_work, 0);
     if (agents > 10000 || concurrent > 256) throw invalid();
     plan.resources = { max_stars_agents: agents, max_concurrent_work: concurrent };
+  }
+  if (cloudLimited) {
+    const cloud = record(value.cloud);
+    keys(cloud, [
+      "max_concurrent",
+      "max_cpu_millis",
+      "max_memory_mib",
+      "max_gpus",
+      "max_duration_seconds",
+      "monthly_cpu_millis_seconds",
+      "monthly_gpu_seconds"
+    ]);
+    const parsed: CloudEntitlement = {
+      max_concurrent: number(cloud.max_concurrent, 0),
+      max_cpu_millis: number(cloud.max_cpu_millis, 0),
+      max_memory_mib: number(cloud.max_memory_mib, 0),
+      max_gpus: number(cloud.max_gpus, 0),
+      max_duration_seconds: number(cloud.max_duration_seconds, 0),
+      monthly_cpu_millis_seconds: number(cloud.monthly_cpu_millis_seconds, 0),
+      monthly_gpu_seconds: number(cloud.monthly_gpu_seconds, 0)
+    };
+    if (
+      parsed.max_concurrent > 256 ||
+      parsed.max_cpu_millis > 256000 ||
+      parsed.max_memory_mib > 1048576 ||
+      parsed.max_gpus > 64 ||
+      parsed.max_duration_seconds > 86400
+    )
+      throw invalid();
+    plan.cloud = parsed;
   }
   if (!restricted) return plan;
   if (!Array.isArray(value.routes) || value.routes.length > 128) throw invalid();
@@ -493,6 +535,17 @@ export function entitlementResources(
   return plan.resources ? { ...plan.resources } : null;
 }
 
+export function entitlementCloud(
+  sqlite: DatabaseSync,
+  owner: string,
+  policy: EntitlementPolicy | null,
+  time = new Date().toISOString()
+) {
+  if (!policy) return null;
+  const { plan } = activePlan(sqlite, policy, owner, iso(time));
+  return plan.cloud ? { ...plan.cloud } : null;
+}
+
 export function entitlementCatalog(policy: EntitlementPolicy | null) {
   return {
     configured: policy !== null,
@@ -506,7 +559,8 @@ export function entitlementCatalog(policy: EntitlementPolicy | null) {
       version: plan.version,
       limits: plan.limits.map((limit) => ({ ...limit })),
       ...(plan.routes === undefined ? {} : { routes: plan.routes.map((route) => ({ ...route })) }),
-      ...(plan.resources ? { resources: { ...plan.resources } } : {})
+      ...(plan.resources ? { resources: { ...plan.resources } } : {}),
+      ...(plan.cloud ? { cloud: { ...plan.cloud } } : {})
     }))
   };
 }
@@ -636,6 +690,7 @@ export function entitlementStatus(
     plan_version: plan.version,
     ...(plan.routes === undefined ? {} : { routes: plan.routes.map((route) => ({ ...route })) }),
     ...(plan.resources ? { resources: { ...plan.resources } } : {}),
+    ...(plan.cloud ? { cloud: { ...plan.cloud } } : {}),
     term_ends_at: endsAt,
     automatic_renewal: false,
     calendar: "UTC",

@@ -86,6 +86,14 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
     );
     if (active)
       throw new Error(`Owner has ${active} in-flight executions; abort/drain callback incomplete`);
+    if (
+      this.sqlite
+        .prepare(
+          "SELECT 1 FROM kosmora_cloud_compute_admissions WHERE owner_id=? AND state<>'stopped'"
+        )
+        .get(ownerId)
+    )
+      throw new Error("Cloud allocations require verified termination before privacy operation");
     return { drained: true, fence_epoch: epoch };
   }
 
@@ -174,6 +182,9 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
         "SELECT * FROM kosmora_entitlement_admissions WHERE owner_id=?"
       ),
       token_credit_grants: select("SELECT * FROM kosmora_token_credit_grants WHERE owner_id=?"),
+      cloud_compute_admissions: select(
+        "SELECT * FROM kosmora_cloud_compute_admissions WHERE owner_id=?"
+      ),
       payment_orders: select(
         "SELECT id,owner_id,plan_code,amount_minor,currency,status,created_at,updated_at FROM pay_orders WHERE owner_id=?"
       ),
