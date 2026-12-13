@@ -1054,13 +1054,18 @@ export class CodeAgentService {
     signal: AbortSignal
   ) {
     this.live(run, signal);
-    const proposalTools = toolMode && this.deps.customConnectorModes
-      ? this.deps.customConnectorModes.tools(
-          { ownerId: run.owner_id, projectId: run.project_id }, "koscode", () => {
-            this.live(this.current(run.id, run.owner_id), signal);
-            return !signal.aborted;
-          }, run.id
-        ) : [];
+    const proposalTools =
+      toolMode && this.deps.customConnectorModes
+        ? this.deps.customConnectorModes.tools(
+            { ownerId: run.owner_id, projectId: run.project_id },
+            "koscode",
+            () => {
+              this.live(this.current(run.id, run.owner_id), signal);
+              return !signal.aborted;
+            },
+            run.id
+          )
+        : [];
     const id = this.deps.store.createModelRun(run),
       req = this.request(run, id, messages, toolMode, proposalTools);
     const writer = new ModelOutputCheckpointWriter(id, "code", (checkpoint) => {
@@ -1364,13 +1369,18 @@ export class CodeAgentService {
           await this.autoCheckProposal(id, owner, signal);
           return;
         } else {
-          const proposal = result.proposalTools.find((tool) => tool.definition.function.name === call.name);
+          const proposal = result.proposalTools.find(
+            (tool) => tool.definition.function.name === call.name
+          );
           if (!proposal) throw new CodeAgentError("TOOL_NOT_ALLOWED");
           this.live(this.current(id, owner), signal);
           try {
             // Code data remains subject to the existing secret-content check.
             assertCodeContextContentSafe(JSON.stringify(args));
-            output = await proposal.invoke(args, proposalRequestId([id, result.modelRunId, call.id]));
+            output = await proposal.invoke(
+              args,
+              proposalRequestId([id, result.modelRunId, call.id])
+            );
           } catch {
             output = { status: "UNAVAILABLE", external_dispatched: false };
           }
