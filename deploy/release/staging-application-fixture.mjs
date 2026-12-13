@@ -77,6 +77,14 @@ async function verifyRuntime() {
     assert.equal(health.database, "ok");
   }
   assert.equal((await request(3100, "/api/v1/model-runtime")).mode, "mock");
+  const custom = await request(3100, "/api/v1/integrations/custom-readiness");
+  assert.equal(custom.format, "kosmora.custom-connector-readiness.v1");
+  assert.equal(custom.wiring.http, false);
+  assert.equal(custom.wiring.oauth, false);
+  assert.equal(custom.wiring.mcp, false);
+  assert.equal(custom.wiring.catalog, false);
+  assert.equal(custom.live_verified, false);
+  assert.equal(custom.network_dispatched, false);
   inspectFixtureDatabase("/var/lib/cosmora/staging.db");
 }
 

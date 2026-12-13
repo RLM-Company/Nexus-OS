@@ -48,6 +48,21 @@ const fixture = () => ({
     }
   },
   "/api/v1/research/status": { available: true, model_usage: "accounted_gateway" },
+  "/api/v1/integrations/custom-readiness": {
+    format: "kosmora.custom-connector-readiness.v1",
+    wiring: {
+      draft_library: true,
+      ai_builder: false,
+      proposal_modes: true,
+      http: true,
+      oauth: true,
+      mcp: false,
+      catalog: false
+    },
+    external_execution_requires_confirmation: true,
+    network_dispatched: false,
+    live_verified: false
+  },
   "/api/v1/integrations/status": {
     project_id: "private-fixture-id",
     connectors: [
@@ -79,8 +94,8 @@ test("inventory reads only local status and distinguishes advertised readiness f
   const { request, calls } = setup();
   const report = await inspectStagingIntegrations({ env, request });
   assert.equal(report.candidate_commit_operator_asserted, commit);
-  assert.equal(report.local_status_requests, 10);
-  assert.equal(calls.length, 10);
+  assert.equal(report.local_status_requests, 11);
+  assert.equal(calls.length, 11);
   assert.equal(report.budget_prerequisites_observed, true);
   assert.equal(report.services.text.status, "advertised_not_live_verified");
   assert.equal(report.services.images.status, "advertised_not_live_verified");
@@ -88,6 +103,9 @@ test("inventory reads only local status and distinguishes advertised readiness f
   assert.equal(report.services.github.catalog_transport_wired, true);
   assert.equal(report.services.google_drive.catalog_transport_wired, false);
   assert.equal(report.services.github.external_acceptance_verified, false);
+  assert.equal(report.custom_connector_wiring.http, true);
+  assert.equal(report.custom_connector_wiring.mcp, false);
+  assert.equal(report.custom_connector_live_verified, false);
   assert.equal(report.live_execution_authorized, false);
   assert.equal(report.exact_route_prices_verified, false);
   assert.equal(report.generation_requests_dispatched_by_inventory, 0);
@@ -226,9 +244,22 @@ test("actual loopback HTTP accepts only GET status routes and never follows a re
   t.after(() => new Promise((ok) => server.close(ok)));
   const local = { ...env, KOSMORA_STAGING_API_ORIGIN: "http://127.0.0.1:" + server.address().port };
   const report = await inspectStagingIntegrations({ env: local });
-  assert.equal(report.local_status_requests, 10);
+  assert.equal(report.local_status_requests, 11);
   redirect = true;
   await assert.rejects(inspectStagingIntegrations({ env: local }));
-  assert.equal(calls.length, 11);
+  assert.equal(calls.length, 12);
   assert.ok(!calls.includes("/must-not-follow"));
+});
+
+test("rejects contradictory custom connector readiness and does not echo private metadata", async () => {
+  const { values, request } = setup();
+  const readiness = values["/api/v1/integrations/custom-readiness"];
+  readiness.wiring.private = "private-fixture-metadata";
+  const report = await inspectStagingIntegrations({ env, request });
+  assert.ok(!JSON.stringify(report).includes("private-fixture-metadata"));
+  readiness.wiring.http = false;
+  await assert.rejects(inspectStagingIntegrations({ env, request }), /INTEGRATION_INVENTORY_SCHEMA_INVALID/u);
+  readiness.wiring.http = true;
+  readiness.live_verified = true;
+  await assert.rejects(inspectStagingIntegrations({ env, request }), /INTEGRATION_INVENTORY_SCHEMA_INVALID/u);
 });
