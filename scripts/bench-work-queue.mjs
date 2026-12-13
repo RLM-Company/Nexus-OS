@@ -81,7 +81,8 @@ writeFileSync(
       model_calls: 0,
       external_requests: 0,
       samples_per_arm: 12,
-      scope: "In-memory first pending page SQL only, not owner-cap filtering, production load or write overhead",
+      scope:
+        "In-memory first pending page SQL only, not owner-cap filtering, production load or write overhead",
       rows
     },
     null,
