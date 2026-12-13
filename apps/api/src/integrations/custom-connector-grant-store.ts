@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { CustomScope, CustomConnectorStore } from "./custom-connector-store.js";
+import type { CustomConnectorDraft, CustomScope, CustomConnectorStore } from "./custom-connector-store.js";
 import type { CustomCredentialCipher } from "./custom-connector-credentials.js";
 
 type GrantRow = {
@@ -19,6 +19,11 @@ type CreateGrant = {
   credential: unknown;
   lifetime_seconds: number;
   max_calls: number;
+};
+type OAuthAuthorization = {
+  requirement: Extract<NonNullable<CustomConnectorDraft["operations"][number]["exact_auth"]>, { kind: "oauth2" }>;
+  expiresAt: number;
+  expectedGeneration: string | null;
 };
 type Credential = ReturnType<CustomCredentialCipher["open"]> | { kind: "none" };
 
@@ -78,7 +83,17 @@ export class CustomConnectorGrantStore {
   }
 
   connect(scope: CustomScope, id: string, input: CreateGrant) {
+    return this.connectInternal(scope, id, input);
+  }
+
+  connectOAuth(scope: CustomScope, id: string, input: CreateGrant, authorization: OAuthAuthorization) {
+    return this.connectInternal(scope, id, input, authorization);
+  }
+
+  private connectInternal(scope: CustomScope, id: string, input: CreateGrant, oauth?: OAuthAuthorization) {
     return this.transaction(scope, () => {
+      if (oauth && (this.row(scope, id)?.generation ?? null) !== oauth.expectedGeneration)
+        throw Error("CUSTOM_GRANT_CHANGED");
       const saved = this.drafts.read(scope, id);
       if (
         saved.state !== "draft" ||
@@ -118,13 +133,20 @@ export class CustomConnectorGrantStore {
         baseUrl: saved.draft.base_url
       };
       let ciphertext: string | null = null;
+      let expiresAt = this.now() + input.lifetime_seconds * 1000;
+      if (first.kind === "oauth2") {
+        if (!oauth || JSON.stringify(oauth.requirement) !== JSON.stringify(first) ||
+            !Number.isSafeInteger(oauth.expiresAt) || oauth.expiresAt <= this.now() + 5000)
+          throw Error("CUSTOM_OAUTH_REQUIRED");
+        expiresAt = Math.min(expiresAt, oauth.expiresAt);
+      } else if (oauth) throw Error("CUSTOM_AUTH_REQUIREMENT_MISMATCH");
       if (first.kind === "none") {
         if (input.credential !== null) throw Error("CUSTOM_CREDENTIAL_NOT_REQUIRED");
       } else {
         ciphertext = this.cipher.seal(credentialScope, input.credential);
         const value = this.cipher.open(credentialScope, ciphertext);
         if (
-          value.kind !== first.kind ||
+          value.kind !== (first.kind === "oauth2" ? "bearer" : first.kind) ||
           (first.kind === "api_key" &&
             (value.kind !== "api_key" || value.name.toLowerCase() !== first.name))
         )
@@ -143,7 +165,7 @@ export class CustomConnectorGrantStore {
           generation,
           JSON.stringify([...input.operations].sort()),
           ciphertext,
-          this.now() + input.lifetime_seconds * 1000,
+          expiresAt,
           input.max_calls,
           new Date(this.now()).toISOString()
         );
