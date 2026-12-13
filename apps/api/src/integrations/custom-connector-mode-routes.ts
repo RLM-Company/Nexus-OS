@@ -86,8 +86,17 @@ export function registerCustomConnectorModeRoutes(
         body: Type.Object(
           {
             connector_id: Type.String({ pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$" }),
-            mode: Type.Union([Type.Literal("chat"), Type.Literal("project_chat"), Type.Literal("work"), Type.Literal("koscode"), Type.Literal("stars"), Type.Literal("automation")]),
-            subject_id: Type.Optional(Type.String({ maxLength: 256, pattern: "^[A-Za-z0-9_:.-]*$" })),
+            mode: Type.Union([
+              Type.Literal("chat"),
+              Type.Literal("project_chat"),
+              Type.Literal("work"),
+              Type.Literal("koscode"),
+              Type.Literal("stars"),
+              Type.Literal("automation")
+            ]),
+            subject_id: Type.Optional(
+              Type.String({ maxLength: 256, pattern: "^[A-Za-z0-9_:.-]*$" })
+            ),
             revision: Type.Integer({ minimum: 1, maximum: 16 }),
             draft_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
             operations: Type.Array(Type.String({ pattern: "^op_[a-f0-9]{24}$" }), {
