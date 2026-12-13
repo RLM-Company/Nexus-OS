@@ -122,3 +122,19 @@ export function createTelegramSupportAdapter(token: string, fetcher: Fetcher = f
     }
   };
 }
+
+export function configuredSupportDeliveryAdapters(
+  env: NodeJS.ProcessEnv = process.env
+): SupportDeliveryAdapters {
+  const adapters: SupportDeliveryAdapters = {};
+  if (env.KOSMORA_SUPPORT_EMAIL_DELIVERY_ENABLED === "true") {
+    if (!env.KOSMORA_SENDMAIL_PATH || !env.KOSMORA_EMAIL_FROM)
+      throw Error("SUPPORT_EMAIL_DELIVERY_MISCONFIGURED");
+    adapters.email = createLocalMtaSupportAdapter(env.KOSMORA_SENDMAIL_PATH, env.KOSMORA_EMAIL_FROM);
+  }
+  if (env.KOSMORA_SUPPORT_TELEGRAM_DELIVERY_ENABLED === "true") {
+    if (!env.KOSMORA_TELEGRAM_BOT_TOKEN) throw Error("SUPPORT_TELEGRAM_DELIVERY_MISCONFIGURED");
+    adapters.telegram = createTelegramSupportAdapter(env.KOSMORA_TELEGRAM_BOT_TOKEN);
+  }
+  return adapters;
+}
