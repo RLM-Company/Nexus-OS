@@ -70,8 +70,7 @@ export async function collectSnapshot(commit, ids, read) {
   // lock on Actions; the operator must check again before using the evidence.
   for (const entry of workflows) {
     const latest = readRun(await read(root + entry.run.id), entry.run.id, commit);
-    if (JSON.stringify(latest) !== JSON.stringify(entry.run))
-      throw Error("COLLECTION_RUN_CHANGED");
+    if (JSON.stringify(latest) !== JSON.stringify(entry.run)) throw Error("COLLECTION_RUN_CHANGED");
   }
   return { format: "kosmora.staging-ci-snapshot.v2", commit, workflows };
 }
@@ -106,8 +105,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   } catch (error) {
     const code = error instanceof Error ? error.message : "";
     process.stderr.write(
-      (/^(?:COLLECTION|ACCEPTANCE)_[A-Z0-9_]+$/u.test(code) ? code : "COLLECTION_FAILED") +
-        "\n"
+      (/^(?:COLLECTION|ACCEPTANCE)_[A-Z0-9_]+$/u.test(code) ? code : "COLLECTION_FAILED") + "\n"
     );
     process.exitCode = 1;
   }
