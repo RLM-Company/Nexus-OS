@@ -67,15 +67,19 @@ export function registerCustomConnectorModeRoutes(
       return error(reply, value);
     }
   });
-  app.get<{ Params: Params }>(path + "/subjects", { schema: { params: projectParams } }, (req, reply) => {
-    const owned = scope(req, reply, req.params.projectId, false);
-    if (!owned) return;
-    try {
-      return { items: subjects?.(owned) ?? [], execution_enabled: false };
-    } catch (value) {
-      return error(reply, value);
+  app.get<{ Params: Params }>(
+    path + "/subjects",
+    { schema: { params: projectParams } },
+    (req, reply) => {
+      const owned = scope(req, reply, req.params.projectId, false);
+      if (!owned) return;
+      try {
+        return { items: subjects?.(owned) ?? [], execution_enabled: false };
+      } catch (value) {
+        return error(reply, value);
+      }
     }
-  });
+  );
   app.put<{
     Params: Params;
     Body: {
