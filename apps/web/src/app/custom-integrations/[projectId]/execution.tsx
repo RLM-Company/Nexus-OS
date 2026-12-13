@@ -70,9 +70,19 @@ function exactAuth(value: unknown): ExactAuth | null {
   if (value.kind === "none" || value.kind === "bearer") return { kind: value.kind };
   if (value.kind === "api_key" && "name" in value && typeof value.name === "string")
     return { kind: "api_key", name: value.name };
-  if (value.kind === "oauth2" && "authorization_url" in value && typeof value.authorization_url === "string" &&
-      "scopes" in value && Array.isArray(value.scopes) && value.scopes.every((scope: unknown) => typeof scope === "string"))
-    return { kind: "oauth2", authorization_url: value.authorization_url, scopes: value.scopes as string[] };
+  if (
+    value.kind === "oauth2" &&
+    "authorization_url" in value &&
+    typeof value.authorization_url === "string" &&
+    "scopes" in value &&
+    Array.isArray(value.scopes) &&
+    value.scopes.every((scope: unknown) => typeof scope === "string")
+  )
+    return {
+      kind: "oauth2",
+      authorization_url: value.authorization_url,
+      scopes: value.scopes as string[]
+    };
   return null;
 }
 
@@ -150,7 +160,8 @@ export function ConnectorGrant({
       (auth.kind !== "none" && auth.kind !== "oauth2" && !credential)
     )
       return;
-    const secret = auth.kind === "none" || auth.kind === "oauth2" ? null : { ...auth, value: credential };
+    const secret =
+      auth.kind === "none" || auth.kind === "oauth2" ? null : { ...auth, value: credential };
     setConsent(false);
     setCredential("");
     void run(async (signal) => {
@@ -162,12 +173,22 @@ export function ConnectorGrant({
         max_calls: calls
       };
       if (auth.kind === "oauth2") {
-        const result = await api<{ authorization_url: string }>(path.replace(/\/grant$/u, "/oauth/begin"), signal, fields);
+        const result = await api<{ authorization_url: string }>(
+          path.replace(/\/grant$/u, "/oauth/begin"),
+          signal,
+          fields
+        );
         signal.throwIfAborted();
         const target = new URL(result.authorization_url);
         const approved = new URL(auth.authorization_url);
-        if (target.protocol !== "https:" || target.username || target.password ||
-            target.origin !== approved.origin || target.pathname !== approved.pathname || target.hash)
+        if (
+          target.protocol !== "https:" ||
+          target.username ||
+          target.password ||
+          target.origin !== approved.origin ||
+          target.pathname !== approved.pathname ||
+          target.hash
+        )
           throw Error("Unexpected OAuth destination");
         window.location.assign(target.href);
         return;
@@ -267,7 +288,13 @@ export function ConnectorGrant({
               />
             </label>
           )}
-          {auth?.kind === "oauth2" && <p>OAuth: переход на {auth.authorization_url}. Запрашиваемые права: {auth.scopes.join(", ") || "без явных scopes"}. Обновление токена не автоматическое; после истечения срока подключитесь заново.</p>}
+          {auth?.kind === "oauth2" && (
+            <p>
+              OAuth: переход на {auth.authorization_url}. Запрашиваемые права:{" "}
+              {auth.scopes.join(", ") || "без явных scopes"}. Обновление токена не автоматическое;
+              после истечения срока подключитесь заново.
+            </p>
+          )}
           <label>
             Лимит попыток{" "}
             <input
