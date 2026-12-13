@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ManagerWork } from "@cosmora/contracts";
-import { AutomationStore, openDatabase, ProjectStore, runMigrations } from "@cosmora/db";
+import { AutomationStore, ManagerWorkStore, openDatabase, ProjectStore, runMigrations } from "@cosmora/db";
 import { expect, it } from "vitest";
 import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
 import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
@@ -138,7 +138,10 @@ it("preserves a real legacy Chat grant and proposal across migration 0127", asyn
     writeFileSync(journalPath, JSON.stringify(journal));
     await runMigrations(db, folder);
     const project = new ProjectStore(db.sqlite).createEmptyProject(
-      "legacy", "Legacy", "owner-a", "ACTIVE"
+      "legacy",
+      "Legacy",
+      "owner-a",
+      "ACTIVE"
     );
     const scope = { ownerId: "owner-a", projectId: project.id };
     const source = {
@@ -154,18 +157,36 @@ it("preserves a real legacy Chat grant and proposal across migration 0127", asyn
     const proposal = randomUUID();
     const plan = planCustomConnectorRequest(draft, operation, {});
     const digest = createHash("sha256")
-      .update(JSON.stringify([scope.ownerId, scope.projectId, generation, "chat", 1, operation, plan]))
+      .update(
+        JSON.stringify([scope.ownerId, scope.projectId, generation, "chat", 1, operation, plan])
+      )
       .digest("hex");
-    db.sqlite.prepare(
-      "INSERT INTO kosmora_custom_connector_mode_grants(owner_id,project_id,connector_id,mode,revision,generation,operation_ids_json,expires_at) VALUES(?,?,?,?,?,?,?,?)"
-    ).run(scope.ownerId, scope.projectId, "crm", "chat", 1, generation, JSON.stringify([operation]), Date.now() + 600000);
-    db.sqlite.prepare(
-      "INSERT INTO kosmora_custom_connector_mode_proposals(generation,proposal_id,operation_id,arguments_json,plan_sha256,created_at) VALUES(?,?,?,?,?,?)"
-    ).run(generation, proposal, operation, "{}", digest, Date.now());
+    db.sqlite
+      .prepare(
+        "INSERT INTO kosmora_custom_connector_mode_grants(owner_id,project_id,connector_id,mode,revision,generation,operation_ids_json,expires_at) VALUES(?,?,?,?,?,?,?,?)"
+      )
+      .run(
+        scope.ownerId,
+        scope.projectId,
+        "crm",
+        "chat",
+        1,
+        generation,
+        JSON.stringify([operation]),
+        Date.now() + 600000
+      );
+    db.sqlite
+      .prepare(
+        "INSERT INTO kosmora_custom_connector_mode_proposals(generation,proposal_id,operation_id,arguments_json,plan_sha256,created_at) VALUES(?,?,?,?,?,?)"
+      )
+      .run(generation, proposal, operation, "{}", digest, Date.now());
     await runMigrations(db);
     const store = new CustomConnectorModeStore(db.sqlite, drafts);
     expect(store.review(scope, generation, proposal)).toMatchObject({
-      mode: "chat", subject_id: "", plan, execution_authorized: false
+      mode: "chat",
+      subject_id: "",
+      plan,
+      execution_authorized: false
     });
     expect(store.tools(scope, "work", () => true, "legacy")).toEqual([]);
     store.revoke(scope, generation);
@@ -182,28 +203,54 @@ it("resolves an actual automation run to its pinned trigger/version/node and rej
   try {
     await runMigrations(db);
     const project = new ProjectStore(db.sqlite).createEmptyProject(
-      "fixture", "Fixture", "owner-a", "ACTIVE"
+      "fixture",
+      "Fixture",
+      "owner-a",
+      "ACTIVE"
     );
     const store = new AutomationStore(db.sqlite);
+    const works = new ManagerWorkStore(db.sqlite);
+    const node = { id: "node-a", title: "Fixture task", goal: "Prepare a proposal", depends_on: [] };
+    const definition = works.workflows.create(
+      project.id,
+      "owner-a",
+      {
+        name: "Fixture workflow",
+        description: "Synthetic owner-scoped workflow",
+        parameters: [],
+        nodes: [node],
+        requirements: ["work.files.create"],
+        expected_results: ["report.md"]
+      },
+      "fixture-workflow"
+    );
     const trigger = store.createTrigger("owner-a", project.id, "owner-a", {
-      client_request_id: randomUUID(), workflow_id: "fixture-workflow",
-      definition_version: 3, kind: "manual", inputs: {}
+      client_request_id: randomUUID(),
+      workflow_id: definition.id,
+      definition_version: definition.version,
+      kind: "manual",
+      inputs: {}
     });
     const queued = store.enqueue("owner-a", project.id, trigger, "owner-a");
     const claimed = store.claim("owner-a", queued.id, "fixture", 60000, "owner-a")!;
-    const graph = {
-      id: randomUUID(), project_id: project.id, owner_id: "owner-a",
-      client_request_id: "automation:fixture", mode: "active"
-    };
+    const graph = works.dag.create(project.id, "owner-a", "owner-a", {
+      client_request_id: "automation:fixture",
+      title: "Fixture graph",
+      nodes: [node]
+    });
     store.transition("owner-a", claimed.id, claimed.version, {
-      status: "running", dagId: graph.id
+      status: "running",
+      dagId: graph.id
     });
     const work = {
-      id: "work-a", owner_id: "owner-a", project_id: project.id,
+      id: "work-a",
+      owner_id: "owner-a",
+      project_id: project.id,
       dag_binding: { graph_id: graph.id, node_id: "node-a", attempt: 1, bound: true }
     } as ManagerWork;
     expect(workIntegrationTarget(db.sqlite, work, graph)).toEqual({
-      mode: "automation", subject: trigger.id + ":3:node-a"
+      mode: "automation",
+      subject: trigger.id + ":" + String(definition.version) + ":node-a"
     });
     store.controlTrigger("owner-a", project.id, trigger.id, trigger.version, "paused");
     expect(workIntegrationTarget(db.sqlite, work, graph)).toBeNull();
