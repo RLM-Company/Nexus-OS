@@ -108,7 +108,7 @@ export class SupportQueue {
 
   /** Email/Telegram callers must first establish a verified owner binding.
    * Only the site channel is exposed by the HTTP routes in this release. */
-  create(owner: string, channel: SupportChannel, input: Create) {
+  create(owner: string, channel: SupportChannel, input: Create, assertBinding?: () => void) {
     if (
       !["site", "email", "telegram"].includes(channel) ||
       !/^[A-Za-z0-9_-]{12,128}$/u.test(input.client_request_id) ||
@@ -119,6 +119,7 @@ export class SupportQueue {
       throw new SupportConflict("SUPPORT_INVALID_INPUT");
     return this.transaction(() => {
       this.requireActive(owner);
+      assertBinding?.();
       const prior = this.sqlite
         .prepare(
           "SELECT * FROM kosmora_support_tickets WHERE owner_id=? AND channel=? AND client_request_id=?"

@@ -52,6 +52,7 @@ import type { PayFulfillment } from "./pay-fulfillment.js";
 import { registerFinanceControlRoutes } from "./finance-control-routes.js";
 import { registerSecurityAndLegalRoutes, type LegalDocument } from "./security-legal-routes.js";
 import { registerSupportRoutes } from "./support-routes.js";
+import type { SupportRelayKeys } from "./support-channel-intake.js";
 import { RuntimeClock } from "@cosmora/model-gateway";
 import { ContextTooLargeError } from "@cosmora/core";
 import { TypeBoxValidatorCompiler, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
@@ -390,6 +391,7 @@ export interface AppDependencies {
   financeAdmins?: readonly string[];
   securityAdmins?: readonly string[];
   supportAdmins?: readonly string[];
+  supportRelayKeys?: SupportRelayKeys;
   legalDocuments?: readonly LegalDocument[];
   managerWorkCoordinator?: ManagerWorkCoordinator;
   usageStore?: UsageStore;
@@ -860,6 +862,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?", 1)[0] ?? "";
     if (path === "/api/v1/health") return;
+    if (
+      request.method === "POST" &&
+      dependencies.accountStore &&
+      (path === "/api/v1/support/relay/email" || path === "/api/v1/support/relay/telegram")
+    )
+      return;
     // Signed inbound webhook deliveries authenticate with HMAC inside the route.
     if (request.method === "POST" && path.startsWith("/api/v1/developer/v1/webhooks/receive/"))
       return;
@@ -2271,6 +2279,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerSupportRoutes(app, {
       sqlite: dependencies.accountStore.sqlite,
       admins: dependencies.supportAdmins ?? [],
+      relayKeys: dependencies.supportRelayKeys ?? {},
       ...(dependencies.identityStore ? { identityStore: dependencies.identityStore } : {}),
       identityFor,
       origin: dependencies.config.webOrigin

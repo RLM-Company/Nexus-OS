@@ -92,6 +92,7 @@ import { parseEntitlementPolicy } from "./account-settings/entitlements.js";
 import { PayFulfillment, parsePayOffers } from "./pay-fulfillment.js";
 import { parseFinanceAdmins } from "./finance-control-routes.js";
 import { parseSecurityAdmins, parseLegalDocuments } from "./security-legal-routes.js";
+import { parseSupportRelayKeys } from "./support-channel-intake.js";
 import { loadModelRegistryDocument } from "./model-runtime.js";
 import { ResearchStore } from "./research/research-store.js";
 import { MediaService } from "./media/media-service.js";
@@ -730,6 +731,7 @@ try {
     financeAdmins,
     securityAdmins: parseSecurityAdmins(process.env.KOSMORA_SECURITY_ADMIN_IDS),
     supportAdmins: parseSecurityAdmins(process.env.KOSMORA_SUPPORT_ADMIN_IDS),
+    supportRelayKeys: parseSupportRelayKeys(process.env),
     legalDocuments: parseLegalDocuments(process.env.KOSMORA_APPROVED_LEGAL_DOCUMENTS_JSON),
     ...(payOffers
       ? {
