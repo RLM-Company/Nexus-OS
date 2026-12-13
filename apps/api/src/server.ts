@@ -433,6 +433,7 @@ try {
     ownerBudget: accountStore,
     accountStore,
     maxConcurrentWork: WORK_EXECUTION_CONCURRENCY,
+    customConnectorModes: customConnectorModeStore,
     store: managerWorkStore,
     projects: projectStore,
     policy: policyStore,
@@ -457,6 +458,7 @@ try {
     gateway: modelRuntime.gateway,
     manager: modelRuntime.manager,
     runner: configuredCodeAgentExecutor(),
+    customConnectorModes: customConnectorModeStore,
     ownerBudget: sharedBudget
   });
   const elevenLabsCredential = process.env.KOSMORA_MEDIA_ELEVENLABS_API_KEY?.trim();
