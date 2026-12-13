@@ -36,11 +36,15 @@ export function exportCustomConnectorPackage(draft: CustomConnectorDraft) {
           : op.exact_auth.kind === "oauth2"
             ? {
                 type: "oauth2",
-                flows: { authorizationCode: {
-                  authorizationUrl: op.exact_auth.authorization_url,
-                  tokenUrl: op.exact_auth.token_url,
-                  scopes: Object.fromEntries(op.exact_auth.scopes.map((scope) => [scope, "Requires owner review"]))
-                } }
+                flows: {
+                  authorizationCode: {
+                    authorizationUrl: op.exact_auth.authorization_url,
+                    tokenUrl: op.exact_auth.token_url,
+                    scopes: Object.fromEntries(
+                      op.exact_auth.scopes.map((scope) => [scope, "Requires owner review"])
+                    )
+                  }
+                }
               }
             : { type: "apiKey", in: "header", name: op.exact_auth.name };
       const key = "auth_" + digest(scheme).slice(0, 24);
