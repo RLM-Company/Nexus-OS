@@ -18,7 +18,12 @@ it("requires owner MFA and consent, then assembles an offline reviewed version w
   try {
     await runMigrations(db);
     const projects = new ProjectStore(db.sqlite);
-    const project = projects.createEmptyProject("private-project-identifier", "Fixture", "owner-a", "ACTIVE");
+    const project = projects.createEmptyProject(
+      "private-project-identifier",
+      "Fixture",
+      "owner-a",
+      "ACTIVE"
+    );
     const scope = { ownerId: "owner-a", projectId: project.id };
     const source = {
       connectorId: "crm",
@@ -33,7 +38,7 @@ it("requires owner MFA and consent, then assembles an offline reviewed version w
     const draft = compileCustomConnectorDraft(source);
     drafts.save(scope, source, 0, draft.draft_sha256);
     let owner = "owner-a";
-    let identity = LOCAL_DEVELOPMENT_IDENTITY;
+    let identity = { ...LOCAL_DEVELOPMENT_IDENTITY, assurance: "single_factor" as const } as typeof LOCAL_DEVELOPMENT_IDENTITY;
     const origin = "https://kosmora.example";
     registerCustomConnectorLibraryRoutes(
       app,
@@ -69,6 +74,7 @@ it("requires owner MFA and consent, then assembles an offline reviewed version w
     owner = "owner-b";
     expect((await call()).statusCode).toBe(404);
     owner = "owner-a";
+    expect((await call()).statusCode).toBe(403);
     identity = { ...LOCAL_DEVELOPMENT_IDENTITY, assurance: "multi_factor" };
     expect((await call(payload, origin, "no")).statusCode).toBe(403);
     expect((await call({ ...payload, draft_sha256: "0".repeat(64) })).statusCode).toBe(409);
