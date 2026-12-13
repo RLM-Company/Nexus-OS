@@ -1,3 +1,6 @@
+import type { CustomConnectorModeStore } from "../integrations/custom-connector-mode-store.js";
+import type { ProjectServiceTool } from "../integrations/chat-tools.js";
+import { proposalRequestId } from "../integrations/custom-connector-runtime-modes.js";
 import { validGithubIssueContext, type GithubIssueContext } from "../github-issue-context.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { CapabilityId, IdentityContext, ModelMessage, ModelRequest } from "@cosmora/contracts";
@@ -212,6 +215,7 @@ export interface CodeAgentDependencies {
   manager: ManagerService;
   runner: CodeAgentWorkspaceRunner;
   ownerBudget?: CodeOwnerBudget;
+  customConnectorModes?: CustomConnectorModeStore;
 }
 export class CodeAgentService {
   private readonly clock: RuntimeClock;
@@ -999,7 +1003,8 @@ export class CodeAgentService {
     run: CodeAgentRun,
     id: string,
     messages: ModelMessage[],
-    toolMode: boolean
+    toolMode: boolean,
+    proposalTools: readonly ProjectServiceTool[] = []
   ): ModelRequest {
     // Cover task/issue/repository and tool metadata too, not just file contents.
     // Refuse before route reservation or provider dispatch; never rewrite input bytes.
@@ -1013,18 +1018,19 @@ export class CodeAgentService {
     req.role = "analyst";
     req.agent_id = "kosmora-code-agent";
     req.task_type = "manager_work_draft";
+    const definitions = toolMode ? [...tools, ...proposalTools.map((tool) => tool.definition)] : [];
     req.messages = messages;
     req.routing.fallback_allowed = false;
     // Include definitions and metadata in the conservative context reservation.
     req.routing.estimated_input_tokens =
       estimateInputTokensUpperBound(messages) +
-      Buffer.byteLength(JSON.stringify(toolMode ? tools : [])) +
+      Buffer.byteLength(JSON.stringify(definitions)) +
       Buffer.byteLength(
         JSON.stringify(
           messages.map((m) => ({ tool_calls: m.tool_calls, tool_call_id: m.tool_call_id }))
         )
       );
-    if (toolMode) req.tools = tools;
+    if (toolMode) req.tools = definitions;
     const clockScope = this.taskClocks.get(run.id);
     if (clockScope) this.clock.bind(req, clockScope);
     return req;
@@ -1048,8 +1054,15 @@ export class CodeAgentService {
     signal: AbortSignal
   ) {
     this.live(run, signal);
+    const proposalTools = toolMode && this.deps.customConnectorModes
+      ? this.deps.customConnectorModes.tools(
+          { ownerId: run.owner_id, projectId: run.project_id }, "koscode", () => {
+            this.live(this.current(run.id, run.owner_id), signal);
+            return !signal.aborted;
+          }, run.id
+        ) : [];
     const id = this.deps.store.createModelRun(run),
-      req = this.request(run, id, messages, toolMode);
+      req = this.request(run, id, messages, toolMode, proposalTools);
     const writer = new ModelOutputCheckpointWriter(id, "code", (checkpoint) => {
       if (
         this.stoppedOwners.has(run.owner_id) ||
@@ -1113,7 +1126,7 @@ export class CodeAgentService {
         attempt: completion.route.attempt,
         calculatedCost: completion.calculatedCost
       });
-      return { content, calls };
+      return { content, calls, proposalTools, modelRunId: id };
     } catch (error) {
       this.deps.projects.failRun(
         id,
@@ -1350,7 +1363,18 @@ export class CodeAgentService {
           );
           await this.autoCheckProposal(id, owner, signal);
           return;
-        } else throw new CodeAgentError("TOOL_NOT_ALLOWED");
+        } else {
+          const proposal = result.proposalTools.find((tool) => tool.definition.function.name === call.name);
+          if (!proposal) throw new CodeAgentError("TOOL_NOT_ALLOWED");
+          this.live(this.current(id, owner), signal);
+          try {
+            // Code data remains subject to the existing secret-content check.
+            assertCodeContextContentSafe(JSON.stringify(args));
+            output = await proposal.invoke(args, proposalRequestId([id, result.modelRunId, call.id]));
+          } catch {
+            output = { status: "UNAVAILABLE", external_dispatched: false };
+          }
+        }
         messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
       }
     }
