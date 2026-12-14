@@ -970,6 +970,7 @@ test("recovers one confirmed handoff across two tabs after an accepted response 
   const original = (await root.json()) as GeneralChatMessageAcceptedResponse;
   await request.get(original.stream_url);
   await page.goto("/?chat=" + original.chat.id);
+  await page.getByRole("button", { name: "Действия с ответом" }).last().click();
   await page.getByRole("button", { name: "Начать новый чат с этого ответа", exact: true }).click();
   const origin = page.getByRole("link", { name: "Исходный ответ", exact: true });
   await expect(origin).toBeVisible();
