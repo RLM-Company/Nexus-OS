@@ -1,0 +1,438 @@
+import { createHash } from "node:crypto";
+import { isIP } from "node:net";
+
+type Obj = Record<string, unknown>;
+type Scalar = "string" | "integer" | "number" | "boolean";
+type Field = { name: string; type: Scalar; required: boolean };
+type Parameter = Field & { location: "path" | "query" };
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+type Auth = "api_key" | "bearer" | "basic" | "oauth2" | "unsupported";
+const methods = ["get", "post", "put", "patch", "delete"] as const;
+const scalarTypes = new Set(["string", "integer", "number", "boolean"]);
+const identifier = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
+const fieldName = /^[A-Za-z_][A-Za-z0-9_.-]{0,79}$/u;
+const forbiddenKey = new Set(["__proto__", "prototype", "constructor"]);
+const dangerousArgument =
+  /^(?:_method|authorization|cookie|host|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret)$/iu;
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+const isObject = (value: unknown): value is Obj =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const obj = (value: unknown): Obj => {
+  if (!isObject(value)) throw Error("CUSTOM_SPEC_SHAPE_INVALID");
+  return value;
+};
+
+function inspectJson(root: unknown) {
+  let count = 0;
+  const walk = (value: unknown, depth: number) => {
+    if (++count > 30_000 || depth > 32) throw Error("CUSTOM_SPEC_COMPLEXITY_LIMIT");
+    if (Array.isArray(value)) {
+      if (value.length > 2000) throw Error("CUSTOM_SPEC_COMPLEXITY_LIMIT");
+      for (const child of value) walk(child, depth + 1);
+    } else if (isObject(value)) {
+      for (const [key, child] of Object.entries(value)) {
+        if (forbiddenKey.has(key)) throw Error("CUSTOM_SPEC_FORBIDDEN_KEY");
+        // No external references, remote schemas or network resolution.
+        if (key === "$ref" && (typeof child !== "string" || !child.startsWith("#/")))
+          throw Error("CUSTOM_SPEC_EXTERNAL_REFERENCE");
+        walk(child, depth + 1);
+      }
+    }
+  };
+  walk(root, 0);
+}
+
+function dereference(root: Obj, input: unknown): Obj {
+  let current = obj(input);
+  const seen = new Set<string>();
+  while (Object.hasOwn(current, "$ref")) {
+    const ref = current.$ref;
+    if (
+      typeof ref !== "string" ||
+      !ref.startsWith("#/") ||
+      seen.has(ref) ||
+      seen.size >= 8 ||
+      Object.keys(current).length !== 1
+    )
+      throw Error("CUSTOM_UNSUPPORTED_REFERENCE");
+    seen.add(ref);
+    let next: unknown = root;
+    for (const segment of ref.slice(2).split("/")) {
+      const key = segment.replace(/~1/gu, "/").replace(/~0/gu, "~");
+      const parent = obj(next);
+      if (forbiddenKey.has(key) || !Object.hasOwn(parent, key))
+        throw Error("CUSTOM_UNSUPPORTED_REFERENCE");
+      next = parent[key];
+    }
+    current = obj(next);
+  }
+  return current;
+}
+
+// A syntactic draft check, NOT DNS/SSRF clearance. No I/O is performed.
+// Execution will require independent destination and egress validation.
+function baseUrl(value: string) {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw Error("CUSTOM_BASE_URL_INVALID");
+  }
+  if (
+    value.length > 512 ||
+    /[\s\\%?#]/u.test(value) ||
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.port ||
+    isIP(url.hostname.replace(/^\[|\]$/gu, "")) ||
+    !url.hostname.includes(".") ||
+    /(?:^|\.)(?:localhost|local|internal|home|lan|onion)$/iu.test(url.hostname) ||
+    !/^\/(?:[A-Za-z0-9_.-]+\/?)*$/u.test(url.pathname) ||
+    url.pathname.split("/").some((part) => part === "." || part === "..") ||
+    value.includes("/../") ||
+    value.includes("/./")
+  )
+    throw Error("CUSTOM_BASE_URL_INVALID");
+  return url.origin + url.pathname.replace(/\/$/u, "");
+}
+
+function pathNames(path: string) {
+  if (
+    path.length > 256 ||
+    !/^\/(?:[A-Za-z0-9_.-]+|\{[A-Za-z_][A-Za-z0-9_-]{0,79}\})?(?:\/(?:[A-Za-z0-9_.-]+|\{[A-Za-z_][A-Za-z0-9_-]{0,79}\}))*$/u.test(
+      path
+    ) ||
+    path.split("/").some((part) => part === "." || part === "..")
+  )
+    throw Error("CUSTOM_UNSUPPORTED_PATH");
+  const names = [...path.matchAll(/\{([^}]+)\}/gu)].map((match) => match[1]!);
+  if (new Set(names).size !== names.length) throw Error("CUSTOM_UNSUPPORTED_PATH");
+  return names;
+}
+
+function scalar(root: Obj, raw: unknown): Scalar {
+  const schema = dereference(root, raw);
+  if (
+    typeof schema.type !== "string" ||
+    !scalarTypes.has(schema.type) ||
+    [
+      "allOf",
+      "oneOf",
+      "anyOf",
+      "not",
+      "enum",
+      "const",
+      "nullable",
+      "pattern",
+      "format",
+      "minimum",
+      "maximum",
+      "exclusiveMinimum",
+      "exclusiveMaximum",
+      "multipleOf",
+      "minLength",
+      "maxLength",
+      "default",
+      "readOnly",
+      "writeOnly"
+    ].some((key) => Object.hasOwn(schema, key))
+  )
+    throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
+  return schema.type as Scalar;
+}
+
+function parameters(root: Obj, raw: unknown, swagger: boolean) {
+  const result = new Map<string, Parameter>();
+  if (raw === undefined) return result;
+  if (!Array.isArray(raw) || raw.length > 64) throw Error("CUSTOM_UNSUPPORTED_PARAMETER");
+  for (const value of raw) {
+    const parameter = dereference(root, value);
+    if (swagger && parameter.in === "body") continue;
+    const name = parameter.name;
+    if (
+      typeof name !== "string" ||
+      !fieldName.test(name) ||
+      forbiddenKey.has(name) ||
+      dangerousArgument.test(name) ||
+      (parameter.in !== "path" && parameter.in !== "query") ||
+      parameter.allowReserved === true ||
+      parameter.allowEmptyValue === true ||
+      Object.hasOwn(parameter, "content") ||
+      (parameter.style !== undefined &&
+        parameter.style !== (parameter.in === "path" ? "simple" : "form"))
+    )
+      throw Error("CUSTOM_UNSUPPORTED_PARAMETER");
+    const location = parameter.in;
+    if (location === "path" && parameter.required !== true)
+      throw Error("CUSTOM_UNSUPPORTED_PARAMETER");
+    const type = scalar(root, swagger ? parameter : parameter.schema);
+    const key = location + ":" + name;
+    if (result.has(key)) throw Error("CUSTOM_DUPLICATE_PARAMETER");
+    result.set(key, { name, location, type, required: parameter.required === true });
+  }
+  return result;
+}
+
+function bodyFields(root: Obj, raw: unknown): Field[] {
+  const schema = dereference(root, raw);
+  if (
+    schema.type !== "object" ||
+    schema.additionalProperties !== false ||
+    !isObject(schema.properties) ||
+    Object.keys(schema.properties).length > 64 ||
+    [
+      "allOf",
+      "oneOf",
+      "anyOf",
+      "not",
+      "patternProperties",
+      "dependentRequired",
+      "dependencies",
+      "minProperties",
+      "maxProperties"
+    ].some((key) => Object.hasOwn(schema, key))
+  )
+    throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
+  const required = schema.required ?? [];
+  if (
+    !Array.isArray(required) ||
+    required.some(
+      (name) => typeof name !== "string" || !Object.hasOwn(schema.properties as Obj, name)
+    ) ||
+    new Set(required).size !== required.length
+  )
+    throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
+  return Object.entries(schema.properties)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, value]) => {
+      if (!fieldName.test(name) || forbiddenKey.has(name) || dangerousArgument.test(name))
+        throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
+      return { name, type: scalar(root, value), required: required.includes(name) };
+    });
+}
+
+function requestBody(root: Obj, path: Obj, operation: Obj, swagger: boolean) {
+  if (swagger) {
+    const raw = [
+      ...(Array.isArray(path.parameters) ? (path.parameters as unknown[]) : []),
+      ...(Array.isArray(operation.parameters) ? (operation.parameters as unknown[]) : [])
+    ];
+    const bodies = raw.map((item) => dereference(root, item)).filter((item) => item.in === "body");
+    if (!bodies.length) return null;
+    const consumes = operation.consumes ?? root.consumes;
+    if (bodies.length !== 1 || !Array.isArray(consumes) || !consumes.includes("application/json"))
+      throw Error("CUSTOM_UNSUPPORTED_BODY");
+    return { required: bodies[0]!.required === true, fields: bodyFields(root, bodies[0]!.schema) };
+  }
+  if (operation.requestBody === undefined) return null;
+  const body = dereference(root, operation.requestBody);
+  const media = obj(obj(body.content)["application/json"]);
+  return { required: body.required === true, fields: bodyFields(root, media.schema) };
+}
+
+function authKinds(root: Obj, operation: Obj, swagger: boolean): Auth[] {
+  const security = operation.security ?? root.security ?? [];
+  if (!Array.isArray(security) || security.length > 16) throw Error("CUSTOM_UNSUPPORTED_SECURITY");
+  const schemes = obj(
+    swagger ? (root.securityDefinitions ?? {}) : (obj(root.components ?? {}).securitySchemes ?? {})
+  );
+  const kinds = new Set<Auth>();
+  for (const alternative of security) {
+    const requirement = obj(alternative);
+    for (const name of Object.keys(requirement)) {
+      if (!Object.hasOwn(schemes, name)) throw Error("CUSTOM_UNSUPPORTED_SECURITY");
+      const scheme = dereference(root, schemes[name]);
+      const type = scheme.type;
+      if (type === "apiKey") kinds.add("api_key");
+      else if (type === "oauth2") kinds.add("oauth2");
+      else if (type === "basic" || (type === "http" && scheme.scheme === "basic"))
+        kinds.add("basic");
+      else if (type === "http" && scheme.scheme === "bearer") kinds.add("bearer");
+      else kinds.add("unsupported");
+    }
+  }
+  return [...kinds].sort();
+}
+
+type ExactAuth =
+  | { kind: "none" }
+  | { kind: "bearer" }
+  | { kind: "api_key"; name: string }
+  | { kind: "oauth2"; authorization_url: string; token_url: string; scopes: string[] };
+/** A flattened auth classification is never authority to execute. Admit only
+ * one unambiguous supported requirement; leave all other schemes review-only. */
+function exactAuth(root: Obj, operation: Obj, swagger: boolean): ExactAuth | null {
+  const security = operation.security ?? root.security ?? [];
+  if (!Array.isArray(security)) return null;
+  if (!security.length) return { kind: "none" };
+  if (security.length !== 1) return null;
+  const requirements = Object.entries(obj(security[0]));
+  if (!requirements.length) return { kind: "none" };
+  if (requirements.length !== 1) return null;
+  const [name, scopes] = requirements[0]!;
+  if (!Array.isArray(scopes)) return null;
+  const schemes = obj(
+    swagger ? (root.securityDefinitions ?? {}) : (obj(root.components ?? {}).securitySchemes ?? {})
+  );
+  if (!Object.hasOwn(schemes, name)) return null;
+  const scheme = dereference(root, schemes[name]);
+  if (scheme.type === "oauth2" && !swagger) {
+    // OAuth is executable only through an independently operator-registered
+    // profile, never through an endpoint or token supplied by a draft.
+    if (!isObject(scheme.flows) || !isObject(scheme.flows.authorizationCode)) return null;
+    const flow = scheme.flows.authorizationCode;
+    if (
+      typeof flow.authorizationUrl !== "string" ||
+      typeof flow.tokenUrl !== "string" ||
+      !isObject(flow.scopes) ||
+      scopes.length > 32 ||
+      new Set(scopes).size !== scopes.length ||
+      scopes.some(
+        (scope: unknown) =>
+          typeof scope !== "string" ||
+          !/^[\x21\x23-\x5b\x5d-\x7e]{1,256}$/u.test(scope) ||
+          !Object.hasOwn(flow.scopes as Obj, scope)
+      )
+    )
+      return null;
+    try {
+      baseUrl(flow.authorizationUrl);
+      baseUrl(flow.tokenUrl);
+      return {
+        kind: "oauth2",
+        authorization_url: new URL(flow.authorizationUrl).href,
+        token_url: new URL(flow.tokenUrl).href,
+        scopes: (scopes as string[]).sort()
+      };
+    } catch {
+      return null;
+    }
+  }
+  if (scopes.length !== 0) return null;
+  if (scheme.type === "http" && scheme.scheme === "bearer") return { kind: "bearer" };
+  if (scheme.type === "apiKey" && scheme.in === "header" && typeof scheme.name === "string") {
+    const header = scheme.name.toLowerCase();
+    if (
+      /^(?:x-api-key|api-key|x-auth-token|x-access-token|x-[a-z0-9-]{1,40}-api-key)$/u.test(header)
+    )
+      return { kind: "api_key", name: header };
+  }
+  return null;
+}
+
+export type CustomConnectorDraftInput = {
+  connectorId: string;
+  baseUrl: string;
+  document: string;
+};
+
+/** Compile uploaded JSON into a deterministic, inert, review-only proposal.
+ * No document text, credentials, examples, remote references, executable code,
+ * or automatic network destinations are imported into the runtime.
+ * The supported subset is deliberately explicit; other operations are skipped.
+ */
+export function compileCustomConnectorDraft(input: CustomConnectorDraftInput) {
+  if (
+    !identifier.test(input.connectorId) ||
+    ["builder", "preview"].includes(input.connectorId.toLowerCase()) ||
+    typeof input.baseUrl !== "string" ||
+    typeof input.document !== "string" ||
+    Buffer.byteLength(input.document) > 256_000
+  )
+    throw Error("CUSTOM_DRAFT_INPUT_INVALID");
+  const selectedBase = baseUrl(input.baseUrl);
+  const root = obj(JSON.parse(input.document) as unknown);
+  inspectJson(root);
+  const swagger = root.swagger === "2.0";
+  if (!swagger && !(typeof root.openapi === "string" && /^3\.[01]\.\d+$/u.test(root.openapi)))
+    throw Error("CUSTOM_SPEC_VERSION_UNSUPPORTED");
+  const paths = obj(root.paths);
+  if (Object.keys(paths).length > 128) throw Error("CUSTOM_SPEC_COMPLEXITY_LIMIT");
+  const operations: Array<{
+    id: string;
+    method: Method;
+    path: string;
+    parameters: Parameter[];
+    body: ReturnType<typeof requestBody>;
+    auth_kinds: Auth[];
+    exact_auth: ExactAuth | null;
+    proposed_kind: "read" | "write";
+    confirmation_required: true;
+    enabled: false;
+  }> = [];
+  const skipped: Array<{ operation_index: number; reason: string }> = [];
+  let count = 0;
+  for (const [path, rawPath] of Object.entries(paths).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0
+  )) {
+    const pathItem = obj(rawPath);
+    // Path-item references and inherited server overrides must not be silently ignored.
+    if (Object.hasOwn(pathItem, "$ref")) throw Error("CUSTOM_PATH_ITEM_REFERENCE_UNSUPPORTED");
+    for (const method of methods) {
+      if (!Object.hasOwn(pathItem, method)) continue;
+      if (++count > 256) throw Error("CUSTOM_SPEC_COMPLEXITY_LIMIT");
+      try {
+        const operation = obj(pathItem[method]);
+        if (pathItem.servers !== undefined || operation.servers !== undefined)
+          throw Error("CUSTOM_OPERATION_SERVER_OVERRIDE");
+        const names = pathNames(path);
+        const params = parameters(root, pathItem.parameters, swagger);
+        for (const [key, value] of parameters(root, operation.parameters, swagger))
+          params.set(key, value);
+        const values = [...params.values()].sort((a, b) => {
+          const left = a.location + ":" + a.name,
+            right = b.location + ":" + b.name;
+          return left < right ? -1 : left > right ? 1 : 0;
+        });
+        if (
+          values.filter((item) => item.location === "path").length !== names.length ||
+          names.some((name) => !params.has("path:" + name))
+        )
+          throw Error("CUSTOM_UNSUPPORTED_PARAMETER");
+        const body = requestBody(root, pathItem, operation, swagger);
+        if (method === "get" && body !== null) throw Error("CUSTOM_UNSUPPORTED_BODY");
+        operations.push({
+          id: "op_" + digest(method + " " + path).slice(0, 24),
+          method: method.toUpperCase() as Method,
+          path,
+          parameters: values,
+          body,
+          auth_kinds: authKinds(root, operation, swagger),
+          exact_auth: exactAuth(root, operation, swagger),
+          proposed_kind: method === "get" ? "read" : "write",
+          confirmation_required: true,
+          enabled: false
+        });
+      } catch (error) {
+        const code = error instanceof Error ? error.message : "";
+        skipped.push({
+          operation_index: count,
+          reason: /^CUSTOM_[A-Z0-9_]+$/u.test(code) ? code : "CUSTOM_UNSUPPORTED_OPERATION"
+        });
+      }
+    }
+    // Do not mistake unsupported methods for successful imports.
+    for (const method of ["head", "options", "trace"]) {
+      if (Object.hasOwn(pathItem, method)) {
+        if (++count > 256) throw Error("CUSTOM_SPEC_COMPLEXITY_LIMIT");
+        skipped.push({ operation_index: count, reason: "CUSTOM_UNSUPPORTED_METHOD" });
+      }
+    }
+  }
+  const draft = {
+    format: "kosmora.custom-connector-draft.v1",
+    connector_id: input.connectorId,
+    base_url: selectedBase,
+    source_format: swagger ? "swagger-2-json" : "openapi-3-json",
+    source_sha256: digest(input.document),
+    operations,
+    skipped,
+    review_required: true,
+    destination_verified: false,
+    credentials_imported: false,
+    transport_wired: false,
+    execution_enabled: false
+  };
+  return { ...draft, draft_sha256: digest(JSON.stringify(draft)) };
+}

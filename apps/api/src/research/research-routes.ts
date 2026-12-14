@@ -5,6 +5,9 @@ import { evaluatePolicy } from "@cosmora/policy-engine";
 import {
   RESEARCH_LIMITS,
   RESEARCH_PROFILES,
+  normalizeResearchScope,
+  researchRunProfile,
+  type ResearchScope,
   researchHtml,
   researchMarkdown,
   type ResearchRun,
@@ -16,6 +19,7 @@ import type { ProjectStore, PolicyStore, EmergencyStopStore } from "@cosmora/db"
 import type { WebSearch } from "../web-search.js";
 import type { ResearchStore } from "./research-store.js";
 import { ResearchCoordinator } from "./research-coordinator.js";
+import { validateResearchPlan } from "./search-planner.js";
 import { ResearchPageReader } from "./page-reader.js";
 import { ResearchSynthesis, type ResearchOwnerBudget } from "./research-synthesis.js";
 import type { ModelGateway } from "@cosmora/model-gateway";
@@ -115,6 +119,8 @@ export function registerResearchRoutes(options: {
       question: string;
       synthesize: boolean;
       search_mode?: ResearchSearchMode;
+      planned_queries?: string[];
+      scope?: ResearchScope;
       client_request_id?: string;
       parent_run_id?: string;
       reuse_parent_evidence?: boolean;
@@ -133,6 +139,34 @@ export function registerResearchRoutes(options: {
                 Type.Literal("deep_search"),
                 Type.Literal("deep_research")
               ])
+            ),
+            planned_queries: Type.Optional(
+              Type.Array(Type.String({ minLength: 3, maxLength: 240 }), {
+                minItems: 1,
+                maxItems: 10
+              })
+            ),
+            scope: Type.Optional(
+              Type.Object(
+                {
+                  max_queries: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
+                  max_sources: Type.Optional(Type.Integer({ minimum: 1, maximum: 12 })),
+                  language: Type.Optional(Type.String({ maxLength: 5 })),
+                  time_range: Type.Optional(
+                    Type.Union([Type.Literal("day"), Type.Literal("month"), Type.Literal("year")])
+                  ),
+                  allow_domains: Type.Optional(
+                    Type.Array(Type.String({ maxLength: 253 }), { maxItems: 8 })
+                  ),
+                  exclude_domains: Type.Optional(
+                    Type.Array(Type.String({ maxLength: 253 }), { maxItems: 8 })
+                  ),
+                  prefer_domains: Type.Optional(
+                    Type.Array(Type.String({ maxLength: 253 }), { maxItems: 8 })
+                  )
+                },
+                { additionalProperties: false }
+              )
             ),
             synthesize: Type.Boolean(),
             parent_run_id: Type.Optional(Type.String({ format: "uuid" })),
@@ -159,6 +193,27 @@ export function registerResearchRoutes(options: {
         return reply.code(400).send({ error: { code: "RESEARCH_REFINEMENT_INVALID" } });
       if (!projects.getProject(project_id, owner_id))
         return reply.code(404).send({ error: { code: "PROJECT_NOT_FOUND" } });
+      let plannedQueries: string[] | undefined;
+      try {
+        plannedQueries = validateResearchPlan(request.body.planned_queries, search_mode);
+      } catch {
+        return reply.code(400).send({ error: { code: "RESEARCH_PLAN_INVALID" } });
+      }
+      let scope: ResearchScope | undefined;
+      try {
+        scope = normalizeResearchScope(request.body.scope, search_mode);
+        if (
+          plannedQueries &&
+          plannedQueries.length >
+            researchRunProfile({
+              ...(search_mode ? { search_mode } : {}),
+              ...(scope ? { scope } : {})
+            }).maxQueries
+        )
+          throw Error("RESEARCH_SCOPE_INVALID");
+      } catch {
+        return reply.code(400).send({ error: { code: "RESEARCH_SCOPE_INVALID" } });
+      }
       const question = request.body.question.trim();
       if (
         question.length < 8 ||
@@ -170,6 +225,9 @@ export function registerResearchRoutes(options: {
         : randomUUID();
       const replay = (previous: ResearchRun) =>
         previous.question === question &&
+        JSON.stringify(previous.scope ?? null) === JSON.stringify(scope ?? null) &&
+        JSON.stringify(previous.planned_queries ?? null) ===
+          JSON.stringify(plannedQueries ?? null) &&
         previous.initial_model_requested === synthesize &&
         (previous.search_mode ?? "search") === (search_mode ?? "search") &&
         previous.parent_run_id === parent_run_id &&
@@ -247,7 +305,9 @@ export function registerResearchRoutes(options: {
           synthesize,
           parent_run_id,
           reuse_parent_evidence,
-          search_mode
+          search_mode,
+          plannedQueries,
+          scope
         );
       } catch {
         if (client_request_id) {
@@ -475,7 +535,7 @@ export function registerResearchRoutes(options: {
       };
     }
   );
-  app.get<{ Params: Params & { format: "md" | "html" } }>(
+  app.get<{ Params: Params & { format: "md" | "html" }; Querystring: { version?: string } }>(
     "/api/v1/research/:id/export/:format",
     {
       schema: {
@@ -484,6 +544,10 @@ export function registerResearchRoutes(options: {
             id: Type.String({ format: "uuid" }),
             format: Type.Union([Type.Literal("md"), Type.Literal("html")])
           },
+          { additionalProperties: false }
+        ),
+        querystring: Type.Object(
+          { version: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })) },
           { additionalProperties: false }
         )
       }
@@ -495,6 +559,7 @@ export function registerResearchRoutes(options: {
       const body = isHtml ? researchHtml(run) : researchMarkdown(run);
       const revision = `"${createHash("sha256").update(body).digest("hex")}"`;
       if (
+        (request.query.version !== undefined && request.query.version !== run.updated_at) ||
         (request.headers["x-research-updated-at"] !== undefined &&
           request.headers["x-research-updated-at"] !== run.updated_at) ||
         (request.headers["if-match"] !== undefined && request.headers["if-match"] !== revision)

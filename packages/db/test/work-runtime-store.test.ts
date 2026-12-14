@@ -563,3 +563,65 @@ describe("project memory and durable work records", () => {
     }
   });
 });
+
+describe("J06/J07 bounded read paths", () => {
+  it("uses the queue indexes and preserves FIFO and live count through state transitions", async () => {
+    const f = await setup();
+    try {
+      const first = f.store.create(f.a.id, "owner-a", "owner-a", request)!;
+      const second = f.store.create(f.a.id, "owner-a", "owner-a", {
+        ...request,
+        client_request_id: "second"
+      })!;
+      expect(f.store.pending().map((w) => w.id)).toEqual([first.id, second.id]);
+      expect(f.store.liveWorkCount()).toBe(2);
+      expect(f.store.claim(first)?.status).toBe("running");
+      expect(f.store.pending().map((w) => w.id)).toEqual([second.id]);
+      expect(f.store.liveWorkCount()).toBe(2);
+      const indexes = f.db.sqlite
+        .prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'manager_work_%_idx'")
+        .all()
+        .map((row) => row.name);
+      expect(indexes).toEqual(
+        expect.arrayContaining([
+          "manager_work_queued_idx",
+          "manager_work_running_project_idx",
+          "manager_work_live_status_idx"
+        ])
+      );
+      expect(f.db.sqlite.prepare("PRAGMA integrity_check").get()).toMatchObject({
+        integrity_check: "ok"
+      });
+    } finally {
+      f.db.close();
+    }
+  });
+
+  it("returns the same bounded lists, in the same order, only to the project owner", async () => {
+    const f = await setup();
+    try {
+      const older = f.store.create(f.a.id, "owner-a", "owner-a", request)!;
+      const newer = f.store.create(f.a.id, "owner-a", "owner-a", {
+        ...request,
+        client_request_id: "newer"
+      })!;
+      expect(f.store.list(f.a.id, "owner-a").map((w) => w.id)).toEqual([newer.id, older.id]);
+      expect(f.store.list(f.a.id, "owner-b")).toEqual([]);
+      const nodes = [{ id: "step", title: "Step", goal: "Result", depends_on: [] }];
+      const graphA = f.store.dag.create(f.a.id, "owner-a", "owner-a", {
+        client_request_id: "graph-a",
+        title: "First",
+        nodes
+      });
+      const graphB = f.store.dag.create(f.a.id, "owner-a", "owner-a", {
+        client_request_id: "graph-b",
+        title: "Second",
+        nodes
+      });
+      expect(f.store.dag.list(f.a.id, "owner-a").map((g) => g.id)).toEqual([graphB.id, graphA.id]);
+      expect(f.store.dag.list(f.a.id, "owner-b")).toEqual([]);
+    } finally {
+      f.db.close();
+    }
+  });
+});

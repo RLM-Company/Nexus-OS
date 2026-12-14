@@ -57,11 +57,49 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
   readonly id = "account-core";
   constructor(
     private readonly sqlite: DatabaseSync,
-    private readonly stopOwnedExecutions: (ownerId: string, epoch: number) => Promise<void>
+    private readonly stopOwnedExecutions: (ownerId: string, epoch: number) => Promise<void>,
+    private readonly stopSupportDeliveries?: (ownerId: string, epoch: number) => Promise<void>
   ) {}
 
   async quiesce(ownerId: string, epoch: number): Promise<{ drained: true; fence_epoch: number }> {
     await this.stopOwnedExecutions(ownerId, epoch);
+    await this.stopSupportDeliveries?.(ownerId, epoch);
+    // Stop unsent support deliveries. In-flight sends are fenced and drained
+    // before deletion; expired leases become uncertain and are never replayed.
+    const at = new Date().toISOString();
+    this.sqlite
+      .prepare(
+        `UPDATE kosmora_support_delivery_outbox SET state='cancelled',
+          last_error_code='OWNER_PRIVACY_FENCE',claim_token=NULL,claimed_until=NULL,
+          version=version+1,updated_at=?
+         WHERE owner_id=? AND state IN ('pending','retry')`
+      )
+      .run(at, ownerId);
+    this.sqlite
+      .prepare(
+        `UPDATE kosmora_support_delivery_outbox SET state='uncertain',
+          last_error_code='OWNER_PRIVACY_FENCE_EXPIRED',claim_token=NULL,claimed_until=NULL,
+          version=version+1,updated_at=?
+         WHERE owner_id=? AND state='sending' AND claimed_until<=?`
+      )
+      .run(at, ownerId, at);
+    this.sqlite
+      .prepare(
+        `UPDATE kosmora_support_delivery_outbox SET cancel_requested=1,
+          version=version+1,updated_at=? WHERE owner_id=? AND state='sending'`
+      )
+      .run(at, ownerId);
+    const activeSupportDeliveries = Number(
+      (
+        this.sqlite
+          .prepare(
+            "SELECT COUNT(*) AS n FROM kosmora_support_delivery_outbox WHERE owner_id=? AND state='sending'"
+          )
+          .get(ownerId) as { n: number }
+      ).n
+    );
+    if (activeSupportDeliveries)
+      throw new Error("Support deliveries require verified drain before privacy operation");
     // Durable queue is cancelled, NEVER restarted during deletion. Only owned rows.
     this.sqlite
       .prepare(
@@ -86,6 +124,14 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
     );
     if (active)
       throw new Error(`Owner has ${active} in-flight executions; abort/drain callback incomplete`);
+    if (
+      this.sqlite
+        .prepare(
+          "SELECT 1 FROM kosmora_cloud_compute_admissions WHERE owner_id=? AND state<>'stopped'"
+        )
+        .get(ownerId)
+    )
+      throw new Error("Cloud allocations require verified termination before privacy operation");
     return { drained: true, fence_epoch: epoch };
   }
 
@@ -168,6 +214,42 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
       execution_preferences: select("SELECT * FROM kosmora_execution_preferences WHERE owner_id=?"),
       media_usage: select("SELECT * FROM kosmora_media_usage WHERE owner_id=?"),
       token_holds: select("SELECT * FROM kosmora_usage_holds WHERE owner_id=?"),
+      spend_admissions: select("SELECT * FROM kosmora_spend_admissions WHERE owner_id=?"),
+      entitlement_terms: select("SELECT * FROM kosmora_entitlement_terms WHERE owner_id=?"),
+      entitlement_admissions: select(
+        "SELECT * FROM kosmora_entitlement_admissions WHERE owner_id=?"
+      ),
+      token_credit_grants: select("SELECT * FROM kosmora_token_credit_grants WHERE owner_id=?"),
+      support_tickets: select(
+        "SELECT id,channel,client_request_id,subject,category,status,version,created_at,updated_at,priority,assigned_to FROM kosmora_support_tickets WHERE owner_id=?"
+      ),
+      support_channel_consent: select(
+        "SELECT channel,consented_at FROM kosmora_support_channel_consent WHERE owner_id=?"
+      ),
+      support_ticket_events: select(
+        "SELECT e.id,e.ticket_id,e.event_type,e.from_value,e.to_value,e.version,e.created_at FROM kosmora_support_ticket_events e JOIN kosmora_support_tickets t ON t.id=e.ticket_id WHERE t.owner_id=?"
+      ),
+      support_escalations: select(
+        "SELECT e.id,e.ticket_id,e.waiting_sequence,e.waiting_since,e.threshold_minutes,e.created_at FROM kosmora_support_escalations e JOIN kosmora_support_tickets t ON t.id=e.ticket_id WHERE t.owner_id=?"
+      ),
+      support_delivery_outbox: select(
+        "SELECT id,ticket_id,message_id,channel,state,attempts,version,next_attempt_at,last_error_code,provider_message_id,created_at,updated_at FROM kosmora_support_delivery_outbox WHERE owner_id=?"
+      ),
+      support_messages: select(
+        "SELECT m.id,m.ticket_id,m.author_kind,m.message,m.created_at,m.sequence FROM kosmora_support_messages m JOIN kosmora_support_tickets t ON t.id=m.ticket_id WHERE t.owner_id=?"
+      ),
+      cloud_compute_admissions: select(
+        "SELECT * FROM kosmora_cloud_compute_admissions WHERE owner_id=?"
+      ),
+      payment_orders: select(
+        "SELECT id,owner_id,plan_code,amount_minor,currency,status,created_at,updated_at FROM pay_orders WHERE owner_id=?"
+      ),
+      pay_offers: select("SELECT * FROM kosmora_pay_offers WHERE owner_id=?"),
+      pay_fulfillments: select("SELECT * FROM kosmora_pay_fulfillments WHERE owner_id=?"),
+      verified_refunds: select(
+        "SELECT order_id,amount_minor,created_at FROM kosmora_verified_refunds WHERE owner_id=?"
+      ),
+      legal_acknowledgments: select("SELECT * FROM kosmora_legal_acknowledgments WHERE owner_id=?"),
       retained_accounting: select("SELECT * FROM kosmora_retained_accounting WHERE owner_id=?"),
       chat_usage: select(
         "SELECT u.* FROM general_chat_model_usage u JOIN general_chats c ON c.id=u.chat_id WHERE c.owner_id=?"
@@ -244,6 +326,21 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
     try {
       const n = (sql: string) => Number(this.sqlite.prepare(sql).run(ownerId).changes);
       let deleted = 0;
+      deleted += n("DELETE FROM kosmora_support_delivery_outbox WHERE owner_id=?");
+      deleted += n(
+        "DELETE FROM notification_reads WHERE event_key IN (SELECT 'support-admin:' || e.id FROM kosmora_support_escalations e JOIN kosmora_support_tickets t ON t.id=e.ticket_id WHERE t.owner_id=?)"
+      );
+      deleted += n(
+        "DELETE FROM kosmora_support_escalations WHERE ticket_id IN (SELECT id FROM kosmora_support_tickets WHERE owner_id=?)"
+      );
+      deleted += n(
+        "DELETE FROM kosmora_support_ticket_events WHERE ticket_id IN (SELECT id FROM kosmora_support_tickets WHERE owner_id=?)"
+      );
+      deleted += n(
+        "DELETE FROM kosmora_support_messages WHERE ticket_id IN (SELECT id FROM kosmora_support_tickets WHERE owner_id=?)"
+      );
+      deleted += n("DELETE FROM kosmora_support_tickets WHERE owner_id=?");
+      deleted += n("DELETE FROM kosmora_support_channel_consent WHERE owner_id=?");
       deleted += n("DELETE FROM adaptive_ui_profiles WHERE owner_id=?");
       deleted += n("DELETE FROM context_memory_settings WHERE owner_id=?");
       deleted += n("DELETE FROM context_memory_usage WHERE owner_id=?");
@@ -285,6 +382,11 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
       deleted += n("DELETE FROM kosmora_execution_preferences WHERE owner_id=?");
       // Media rows contain billing counters only; retain them alongside canonical usage.
       deleted += n("DELETE FROM kosmora_data_delete_challenges WHERE owner_id=?");
+      // A pending login/enrollment must not survive deletion. Enrolled factors and
+      // identity records remain part of the explicitly retained security data.
+      deleted += n("DELETE FROM auth_mfa_logins WHERE owner_id=?");
+      deleted += n("DELETE FROM auth_mfa_enrollments WHERE owner_id=?");
+      deleted += n("DELETE FROM auth_password_resets WHERE owner_id=?");
       // Keep all canonical usage that migrated to retained accounting BEFORE FK cascades.
       this.sqlite.exec("COMMIT");
       return { deleted_records: deleted };

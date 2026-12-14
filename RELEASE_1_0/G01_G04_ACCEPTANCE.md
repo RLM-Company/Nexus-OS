@@ -1,0 +1,10 @@
+# G01–G04 — Prospective cost admission
+
+The original canonical usage ledger remains the accounting source. The optional KOSMORA_SPEND_POLICY_JSON config supplies operator-reviewed maximum prices, verified_at, valid_until and reference for exact provider/model/meter triples. No prices or keys are provisioned here.
+
+- G01: strict price metadata, unique routes, expiry checked before admission. Existing expired model routing registries are not extended or activated. Unknown external price fails closed when policy is enabled.
+- G02: integer micros of one explicitly selected currency, separate token and per-operation media meters; no FX conversion and no synthetic media token price. Media rates must bound the entire existing operation.
+- G03: SQLite migration 0117 adds prospective admission receipts; owner/global/run ceiling checked in the same transaction as the existing token reserve. Rounded up using integer arithmetic. Retained for audit; owner-scoped export includes receipts. No automatic release or refill, including after cancellation, to avoid understating uncertain spend. Not actual billing or provider invoice reconciliation.
+- G04: aggregate owner/global budget and same-run budget prevent repeated admitted attempts from consuming unlimited configured spend. Existing holds are not redispatched when policy is enabled. Distinct agent runs share the owner ceiling, not a mission-specific ceiling. Coverage is limited to execution paths calling AccountStore.reserve; tool/search/cloud compute are not yet metered. No new external request.
+
+Policy disabled by default; existing behavior retained. Limits count prospective quotes from activation, not historical costs, and are not an invoice or a guaranteed provider-side charge limit. No pricing, reset/refund, monthly entitlement, agent delegation budget, production configuration or live verification is delivered. Before enabling, verify all actual routes, media bounds, provider rate cards, usage estimates and external tool costs. No paid calls or deployment.

@@ -109,8 +109,13 @@
 }
 @media (max-width: 560px) {
   .toolbar {
+    flex-wrap: wrap;
     gap: 4px;
     padding-inline: 9px;
+  }
+  .language {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .counts {
     display: none;

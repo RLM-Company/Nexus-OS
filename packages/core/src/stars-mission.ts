@@ -186,7 +186,8 @@ export function applyStarsMissionEvent(
   now = Date.now()
 ): StarsMission {
   check(state, event.expected_version);
-  if (state.stage === "cancelled" && event.type !== "resume") return state;
+  if (state.stage === "cancelled") return state;
+  if (state.stage === "completed" && event.type !== "accept") return state;
 
   switch (event.type) {
     case "brief": {
@@ -237,7 +238,7 @@ export function applyStarsMissionEvent(
     }
     case "assign": {
       const member = agent(state, event.agent_id);
-      if (!member) return state;
+      if (!member || !["assigned", "working"].includes(member.status)) return state;
       const task = event.task.trim();
       if (!task) return state;
       return bump(
@@ -273,7 +274,7 @@ export function applyStarsMissionEvent(
     case "result": {
       if (terminal(state)) return state;
       const member = agent(state, event.agent_id);
-      if (!member || member.status === "failed" || member.status === "replaced") return state;
+      if (!member || !["assigned", "working"].includes(member.status)) return state;
       // A dependent executor may report only after every prerequisite has
       // actually finished. A failed/replaced prerequisite stays open via its
       // handoff, so a late result cannot bypass the dependency gate.
@@ -371,7 +372,7 @@ export function applyStarsMissionEvent(
     case "handoff": {
       const from = agent(state, event.from);
       const to = agent(state, event.to);
-      if (!from || !to) return state;
+      if (!from || !to || !["assigned", "working"].includes(to.status)) return state;
       return bump(
         {
           ...state,
@@ -443,6 +444,7 @@ export function applyStarsMissionEvent(
     case "accept": {
       if (state.stage !== "completed" || !state.results.some((r) => r.verification === "verified"))
         return state;
+      if (state.accepted_by_human) return state;
       return bump(
         { ...state, accepted_by_human: event.actor },
         `human acceptance by ${event.actor}`
@@ -460,7 +462,9 @@ export function applyStarsMissionEvent(
           ...state,
           stage: "cancelled",
           question: null,
-          agents: state.agents.map((a) => ({ ...a, status: "cancelled" as const }))
+          agents: state.agents.map((a) =>
+            ["assigned", "working"].includes(a.status) ? { ...a, status: "cancelled" as const } : a
+          )
         },
         "mission cancelled"
       );

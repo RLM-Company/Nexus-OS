@@ -1,0 +1,42 @@
+name: Release E provider acceptance
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.head_ref == 'feat/release-e01-provider-runtime' || github.ref_name == 'feat/release-e01-provider-runtime'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Configuration and credentials
+        run: pnpm --filter @cosmora/config exec vitest run
+      - name: Routing, admission and provider transport
+        if: always()
+        run: pnpm --filter @cosmora/model-gateway exec vitest run
+      - name: Model runtime and connection guards
+        if: always()
+        run: |
+          pnpm --filter @cosmora/api exec vitest run test/model-runtime.test.ts test/usage.test.ts test/service-model-source.test.ts
+          pnpm test:connection

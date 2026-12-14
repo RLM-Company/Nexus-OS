@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import styles from "./personal-settings.module.css";
 import { UsageMetrics, UsageActivity } from "./usage-analytics";
+import { FinancePanel } from "./finance-panel";
 import PrivacyPanel from "./privacy-panel";
 import { Switch, SystemMessage } from "../ui/kosmora-controls";
 import { ModelPicker } from "../ui/model-picker";
@@ -327,6 +328,7 @@ export default function PersonalSettings() {
           <section id="account-usage">
             <h2>Использование и квота</h2>
             <UsageMetrics summary={usage?.summary} />
+            <FinancePanel />
             <Switch
               disabled={busy}
               checked={prefs.max_total_tokens !== null}

@@ -459,6 +459,7 @@ test("renders an OBJ-lite package in the Games editor and restores its assets fr
     .getByRole("navigation", { name: "Артефакты проекта" })
     .getByRole("button", { name: /Звёздный пилот.*v1/ })
     .click();
+  await canvas.getByRole("button", { name: "Пакет JSON" }).click();
   await expect(source).toHaveValue(value);
   await source.fill(JSON.stringify(initial));
   page.once("dialog", (dialog) => void dialog.accept());
@@ -467,5 +468,7 @@ test("renders an OBJ-lite package in the Games editor and restores its assets fr
     mimeType: "application/zip",
     buffer: archive
   });
+  await expect(canvas.getByRole("textbox", { name: "game.js", exact: true })).toBeVisible();
+  await canvas.getByRole("button", { name: "Пакет JSON" }).click();
   await expect(source).toHaveValue(value);
 });

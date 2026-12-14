@@ -73,6 +73,7 @@ export class OpenAICompatibleAdapter implements ModelProviderAdapter {
     );
     const response = await this.#fetch(`${this.#baseUrl}/chat/completions`, {
       method: "POST",
+      redirect: "error",
       headers: {
         authorization: `Bearer ${this.#apiKey}`,
         "content-type": "application/json"

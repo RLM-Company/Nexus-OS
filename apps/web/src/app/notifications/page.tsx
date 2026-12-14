@@ -8,7 +8,7 @@ import styles from "./notifications.module.css";
 
 type Item = {
   id: string;
-  source: "work" | "research" | "task";
+  source: "work" | "research" | "task" | "support";
   source_id: string;
   kind: string;
   title: string;
@@ -175,7 +175,7 @@ export default function NotificationsPage() {
           <Link href="/">← Kosmora</Link>
           <small>АККАУНТ / СОБЫТИЯ</small>
           <h1>Уведомления</h1>
-          <p>Важные состояния Work, исследований и запланированных задач в одном месте.</p>
+          <p>Важные события Work, исследований, задач и обращений в поддержку в одном месте.</p>
         </div>
         <span className={styles.counter}>{feed.unread} непрочитано</span>
       </header>
@@ -219,7 +219,7 @@ export default function NotificationsPage() {
             <p className={styles.empty}>Лента отключена в настройках.</p>
           ) : feed.items.length === 0 ? (
             <p className={styles.empty}>
-              Пока нет событий. Здесь появятся результаты Work и исследований.
+              Пока нет событий. Здесь появятся результаты Work, исследований и обновления поддержки.
             </p>
           ) : (
             <ol>
@@ -235,7 +235,9 @@ export default function NotificationsPage() {
                             ? "WORK"
                             : item.source === "task"
                               ? "ЗАДАЧА"
-                              : "ИССЛЕДОВАНИЕ"}
+                              : item.source === "support"
+                                ? "ПОДДЕРЖКА"
+                                : "ИССЛЕДОВАНИЕ"}
                         </small>
                         <strong>{item.title}</strong>
                         {item.priority === "action_required" && <small>Требует внимания</small>}

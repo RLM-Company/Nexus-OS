@@ -31,6 +31,8 @@ export class ManagerRuntimeProjectStore extends ProjectStore {
          FROM runs r
          JOIN projects p ON p.id = r.project_id
          WHERE r.status = 'queued' AND p.status = 'ACTIVE'
+           AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle f
+             WHERE f.owner_id=p.owner_id AND f.state<>'active')
            AND NOT EXISTS (SELECT 1 FROM runs prior WHERE prior.project_id=r.project_id
              AND (prior.status='running' OR (prior.status='queued' AND prior.rowid<r.rowid)))
          ORDER BY r.created_at ASC,r.rowid ASC
@@ -44,6 +46,10 @@ export class ManagerRuntimeProjectStore extends ProjectStore {
       .prepare(
         `UPDATE runs SET status = 'running', updated_at = ?
          WHERE id = ? AND status = 'queued'
+           AND EXISTS (SELECT 1 FROM projects p WHERE p.id=runs.project_id
+             AND p.status='ACTIVE' AND NOT EXISTS (
+               SELECT 1 FROM kosmora_owner_data_lifecycle f
+               WHERE f.owner_id=p.owner_id AND f.state<>'active'))
            AND NOT EXISTS (SELECT 1 FROM runs prior WHERE prior.project_id=runs.project_id
              AND (prior.status='running' OR (prior.status='queued' AND prior.rowid<runs.rowid)))`
       )

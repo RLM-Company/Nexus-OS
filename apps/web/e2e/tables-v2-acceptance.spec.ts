@@ -6,7 +6,7 @@ import { unzipSync, strFromU8 } from "fflate";
 test("Tables 2.0 saves and reloads a complete workbook and exports both sheets", async ({
   page,
   request
-}) => {
+}, info) => {
   const project = randomUUID();
   expect(
     (
@@ -81,4 +81,11 @@ test("Tables 2.0 saves and reloads a complete workbook and exports both sheets",
   expect(strFromU8(zip["xl/worksheets/sheet1.xml"]!)).toContain("<v>42</v>");
   expect(strFromU8(zip["xl/worksheets/sheet2.xml"]!)).toContain("<v>84</v>");
   expect(strFromU8(zip["xl/styles.xml"]!)).toContain("FFABCDEF");
+  expect(strFromU8(zip["xl/workbook.xml"]!)).toContain('name="Source"');
+  expect(strFromU8(zip["xl/workbook.xml"]!)).toContain('name="Total"');
+  await file.saveAs(info.outputPath("tables-v2-acceptance.xlsx"));
+  const afterExport = JSON.parse(
+    (await (await request.get(base + "/" + id)).json()).revision.content
+  );
+  expect(afterExport).toEqual(saved);
 });

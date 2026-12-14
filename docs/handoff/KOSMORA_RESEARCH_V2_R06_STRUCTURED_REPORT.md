@@ -1,0 +1,3 @@
+# R06 — Structured research reports
+
+The Deep Research workspace and existing Markdown/HTML exports now use a shared deterministic eight-section report: purpose, methodology, findings, aspect coverage, conflicts, limitations, follow-up questions and evidence register. The outline includes navigation and links to saved excerpts. Incomplete runs are explicitly preliminary; missing synthesis is not fabricated. Existing detailed evidence and audit sections remain available. No additional model dispatch, new provider, new export format or database migration. Search and Deep Search remain unchanged. CI pending.

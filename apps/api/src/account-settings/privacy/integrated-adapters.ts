@@ -577,7 +577,9 @@ export class PolicyProjectsPrivacyAdapter implements PrivacyAdapter {
     "policy_operations",
     "confirmation_requests",
     "permission_contracts",
-    "autonomy_profiles"
+    "autonomy_profiles",
+    "kosmora_custom_connector_heads",
+    "kosmora_custom_connector_revisions"
   ] as const;
   constructor(private readonly sql: DatabaseSync) {}
   async quiesce(_owner: string, epoch: number) {

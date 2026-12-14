@@ -9,12 +9,14 @@ export interface ModelRegistryOptions {
 
 export class ModelRegistry {
   readonly #document: ModelRegistryDocument;
+  readonly #now: () => number;
 
   constructor(document: ModelRegistryDocument, options: ModelRegistryOptions = {}) {
     if (document.schema_version !== 1 || !document.registry_version.trim()) {
       throw new Error("Unsupported or invalid model registry document");
     }
-    const currentTime = (options.now ?? Date.now)();
+    this.#now = options.now ?? Date.now;
+    const currentTime = this.#now();
     if (!Number.isFinite(currentTime)) throw new Error("Invalid Model Registry clock");
     const keys = new Set<string>();
     for (const entry of document.entries) {
@@ -58,6 +60,21 @@ export class ModelRegistry {
       }
     }
     this.#document = structuredClone(document);
+  }
+
+  /** Recheck expiry on every new route selection, not only at process startup. */
+  activeEntries(): readonly ModelRegistryEntry[] {
+    const now = this.#now();
+    if (!Number.isFinite(now)) return [];
+    // Filter the private snapshot before cloning. Disabled/expired routes need
+    // no allocation, and callers still receive a detached mutable copy.
+    return structuredClone(
+      this.#document.entries.filter(
+        (entry) =>
+          entry.status === "active" &&
+          (entry.protocol === "mock" || Date.parse(entry.source.valid_until ?? "") > now)
+      )
+    );
   }
 
   get version(): string {
