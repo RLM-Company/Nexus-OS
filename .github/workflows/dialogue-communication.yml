@@ -8,6 +8,9 @@ on:
       - "packages/core/src/manager.ts"
       - "packages/contracts/src/profile-candidates.ts"
       - "apps/api/src/account-settings/communication-preferences.ts"
+      - "apps/api/src/account-settings/communication-preferences-schema.ts"
+      - "scripts/integration-native-smoke.mjs"
+      - "scripts/integration-privacy-e2e-smoke.mjs"
       - "apps/api/src/account-settings/owner-identity.ts"
       - ".github/workflows/dialogue-communication.yml"
   push:
@@ -48,6 +51,6 @@ jobs:
       - name: Formatting diagnostics
         if: always()
         run: |
-          pnpm exec prettier --write packages/core/src/{chat,manager,index,context-memory,dialogue-communication,dialogue-communication.test,kosmora-ai-prompt.test}.ts packages/core/test/{chat,manager}.test.ts packages/contracts/src/profile-candidates.ts packages/contracts/src/stars-organization.ts packages/core/test/stars-organization.test.ts apps/api/src/work-dag-coordinator.ts packages/db/src/context-memory-store.ts apps/api/src/account-settings/{communication-preferences,account-store,owner-identity,routes,relay-execution}.ts apps/api/src/account-settings/privacy/account-core-adapter.ts apps/api/test/{account-settings,owner-identity,profile-candidates,profile-chat-path}.test.ts packages/db/migrations/meta/_journal.json docs/product/KOSMORA_DIALOGUE_COMMUNICATION_RU.md .github/workflows/dialogue-communication.yml
+          pnpm exec prettier --write packages/core/src/{chat,manager,index,context-memory,dialogue-communication,dialogue-communication.test,kosmora-ai-prompt.test}.ts packages/core/test/{chat,manager}.test.ts packages/contracts/src/profile-candidates.ts packages/contracts/src/stars-organization.ts packages/core/test/stars-organization.test.ts apps/api/src/work-dag-coordinator.ts packages/db/src/context-memory-store.ts apps/api/src/account-settings/{communication-preferences,communication-preferences-schema,account-store,owner-identity,routes,relay-execution}.ts scripts/integration-native-smoke.mjs scripts/integration-privacy-e2e-smoke.mjs apps/api/src/account-settings/privacy/account-core-adapter.ts apps/api/test/{account-settings,owner-identity,profile-candidates,profile-chat-path}.test.ts packages/db/migrations/meta/_journal.json docs/product/KOSMORA_DIALOGUE_COMMUNICATION_RU.md .github/workflows/dialogue-communication.yml
           git diff
           git diff --exit-code
