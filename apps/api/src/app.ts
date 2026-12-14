@@ -872,8 +872,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       (path === "/api/v1/support/relay/email" || path === "/api/v1/support/relay/telegram")
     )
       return;
-    if (request.method === "POST" && dependencies.payStore && path === "/api/v1/pay/relay")
-      return;
+    if (request.method === "POST" && dependencies.payStore && path === "/api/v1/pay/relay") return;
     // Signed inbound webhook deliveries authenticate with HMAC inside the route.
     if (request.method === "POST" && path.startsWith("/api/v1/developer/v1/webhooks/receive/"))
       return;

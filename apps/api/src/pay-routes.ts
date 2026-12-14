@@ -79,13 +79,15 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
   app.get("/api/v1/pay/reconciliation", (request) =>
     store.reconciliation(identityFor(request).owner_id)
   );
-  app.get("/api/v1/pay/subscription", (request) =>
-    options.fulfillment?.subscription(identityFor(request).owner_id) ?? {
-      renewal_mode: "manual",
-      automatic_renewal: false,
-      cancellation_required: false,
-      terms: []
-    }
+  app.get(
+    "/api/v1/pay/subscription",
+    (request) =>
+      options.fulfillment?.subscription(identityFor(request).owner_id) ?? {
+        renewal_mode: "manual",
+        automatic_renewal: false,
+        cancellation_required: false,
+        terms: []
+      }
   );
 
   app.get<{ Querystring: { limit?: number } }>(
@@ -241,7 +243,11 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
   const recover = async (owner: string, id: string, paymentId: string) => {
     store.assertWritable(owner);
     const order = store.getOrder(owner, id);
-    if (!gateway || !order || (order.provider_payment_id && order.provider_payment_id !== paymentId))
+    if (
+      !gateway ||
+      !order ||
+      (order.provider_payment_id && order.provider_payment_id !== paymentId)
+    )
       throw new PayConflictError("PAYMENT_RECOVERY_UNAVAILABLE");
     const remote = await gateway.getPayment(paymentId);
     if (remote.id !== paymentId) throw new PayConflictError("PAYMENT_RECOVERY_EVIDENCE_MISMATCH");
@@ -296,9 +302,11 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
         try {
           return await recover(identity.owner_id, request.params.orderId, request.body.payment_id);
         } catch (error) {
-          return reply.code(error instanceof PayConflictError ? 409 : 502).send(
-            errorBody(request.id, "PAYMENT_RECOVERY_FAILED", "Payment recovery needs review")
-          );
+          return reply
+            .code(error instanceof PayConflictError ? 409 : 502)
+            .send(
+              errorBody(request.id, "PAYMENT_RECOVERY_FAILED", "Payment recovery needs review")
+            );
         }
       })
   );
@@ -331,9 +339,15 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
           store.recordVerifiedRefund(identity.owner_id, order.id, evidence);
           return { verified: true, executed: false, entitlement_adjustment: "manual_review" };
         } catch (error) {
-          return reply.code(error instanceof PayConflictError ? 409 : 502).send(
-            errorBody(request.id, "REFUND_VERIFICATION_FAILED", "Refund verification needs review")
-          );
+          return reply
+            .code(error instanceof PayConflictError ? 409 : 502)
+            .send(
+              errorBody(
+                request.id,
+                "REFUND_VERIFICATION_FAILED",
+                "Refund verification needs review"
+              )
+            );
         }
       })
   );
@@ -379,7 +393,9 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
           await recover(order.owner_id, order.id, body.payment_id);
           return { accepted: true };
         } catch (error) {
-          return reply.code(error instanceof PayConflictError ? 409 : 502).send({ accepted: false });
+          return reply
+            .code(error instanceof PayConflictError ? 409 : 502)
+            .send({ accepted: false });
         }
       })
   );

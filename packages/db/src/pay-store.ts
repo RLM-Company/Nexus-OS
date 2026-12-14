@@ -430,7 +430,9 @@ export class PayStore {
       }
       const total = Number(
         this.sqlite
-          .prepare("SELECT COALESCE(SUM(amount_minor),0) n FROM kosmora_verified_refunds WHERE order_id=?")
+          .prepare(
+            "SELECT COALESCE(SUM(amount_minor),0) n FROM kosmora_verified_refunds WHERE order_id=?"
+          )
           .get(id)?.n
       );
       if (total + remote.amountMinor > order.amount_minor)

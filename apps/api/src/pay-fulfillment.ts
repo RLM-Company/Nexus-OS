@@ -132,9 +132,7 @@ export class PayFulfillment {
         this.sqlite.exec("COMMIT");
         return;
       }
-      if (
-        this.sqlite.prepare("SELECT 1 FROM kosmora_verified_refunds WHERE order_id=?").get(id)
-      )
+      if (this.sqlite.prepare("SELECT 1 FROM kosmora_verified_refunds WHERE order_id=?").get(id))
         throw new PayConflictError("REFUNDED_PAYMENT_REQUIRES_MANUAL_REVIEW");
       const offer = checkedOffer(JSON.parse(String(row.snapshot_json)));
       if (offer.code !== row.plan_code || offer.amount_minor !== row.amount_minor) throw invalid();
