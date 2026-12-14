@@ -53,6 +53,8 @@ const parsePayment = (value: unknown): ProviderPayment => {
     throw new Error("Malformed provider payment evidence");
   const status: ProviderPayment["status"] =
     row.status === "waiting_for_capture" ? "pending" : (row.status as ProviderPayment["status"]);
+  const metadata = row.metadata as Record<string, unknown> | undefined;
+  const orderId = metadata?.kosmora_order_id;
   const url = confirmation?.confirmation_url;
   if (
     url !== undefined &&
@@ -66,10 +68,7 @@ const parsePayment = (value: unknown): ProviderPayment => {
     amountMinor: parseAmount(amount.value),
     currency: "RUB",
     ...(typeof url === "string" ? { confirmationUrl: url } : {}),
-    ...(typeof (row.metadata as Record<string, unknown> | undefined)?.kosmora_order_id ===
-    "string"
-      ? { orderId: String((row.metadata as Record<string, unknown>).kosmora_order_id) }
-      : {})
+    ...(typeof orderId === "string" ? { orderId } : {})
   };
 };
 

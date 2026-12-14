@@ -191,3 +191,68 @@ it("requires two configured real owner identities and independent MFA approval; 
     "immutable"
   );
 });
+
+it("does not grant an unfulfilled purchase after verified refund evidence", async () => {
+  const { db, offers, store } = await fixture();
+  const fulfillment = new PayFulfillment(db.sqlite, offers);
+  const order = store.createOrder({
+    ownerId: "a",
+    customerRef: "a",
+    planCode: "pack",
+    amountMinor: 100,
+    idempotencyKey: "refund-fixture-key",
+    fulfillmentSnapshot: fulfillment.snapshot("pack", 100)!
+  });
+  store.claimDispatch("a", order.id);
+  store.attachProviderPayment("a", order.id, "bank-refund", "https://bank.example/order");
+  store.applyVerifiedStatus("a", order.id, {
+    id: "bank-refund",
+    status: "succeeded",
+    paid: true,
+    amountMinor: 100,
+    currency: "RUB"
+  });
+  store.recordVerifiedRefund("a", order.id, {
+    id: "refund-fixture",
+    paymentId: "bank-refund",
+    status: "succeeded",
+    amountMinor: 100,
+    currency: "RUB"
+  });
+  expect(() => fulfillment.settle("a", order.id)).toThrow(
+    "REFUNDED_PAYMENT_REQUIRES_MANUAL_REVIEW"
+  );
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_token_credit_grants").get()?.n).toBe(0);
+  expect(store.reconciliation("a")).toMatchObject({ unfulfilled_paid: 1 });
+});
+
+it("queues manual renewals without overlapping or recurring charges", async () => {
+  const { db, offers, store } = await fixture();
+  const fulfillment = new PayFulfillment(db.sqlite, offers);
+  for (const suffix of ["first", "second"]) {
+    const order = store.createOrder({
+      ownerId: "a",
+      customerRef: "a",
+      planCode: "month",
+      amountMinor: 99000,
+      idempotencyKey: "renewal-fixture-" + suffix,
+      fulfillmentSnapshot: fulfillment.snapshot("month", 99000)!
+    });
+    store.claimDispatch("a", order.id);
+    store.attachProviderPayment("a", order.id, "bank-" + suffix, "https://bank.example/order");
+    store.applyVerifiedStatus("a", order.id, {
+      id: "bank-" + suffix,
+      status: "succeeded",
+      paid: true,
+      amountMinor: 99000,
+      currency: "RUB"
+    });
+    fulfillment.settle("a", order.id);
+    fulfillment.settle("a", order.id);
+  }
+  const value = fulfillment.subscription("a");
+  expect(value).toMatchObject({ renewal_mode: "manual", automatic_renewal: false });
+  expect(value.terms).toHaveLength(2);
+  expect(value.terms[0]?.ends_at).toBe(value.terms[1]?.starts_at);
+  expect(fulfillment.subscription("b").terms).toEqual([]);
+});
