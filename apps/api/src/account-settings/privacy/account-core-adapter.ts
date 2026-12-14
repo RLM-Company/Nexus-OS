@@ -229,6 +229,9 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
       support_ticket_events: select(
         "SELECT e.id,e.ticket_id,e.event_type,e.from_value,e.to_value,e.version,e.created_at FROM kosmora_support_ticket_events e JOIN kosmora_support_tickets t ON t.id=e.ticket_id WHERE t.owner_id=?"
       ),
+      support_escalations: select(
+        "SELECT e.id,e.ticket_id,e.waiting_sequence,e.waiting_since,e.threshold_minutes,e.created_at FROM kosmora_support_escalations e JOIN kosmora_support_tickets t ON t.id=e.ticket_id WHERE t.owner_id=?"
+      ),
       support_delivery_outbox: select(
         "SELECT id,ticket_id,message_id,channel,state,attempts,version,next_attempt_at,last_error_code,provider_message_id,created_at,updated_at FROM kosmora_support_delivery_outbox WHERE owner_id=?"
       ),
@@ -243,6 +246,9 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
       ),
       pay_offers: select("SELECT * FROM kosmora_pay_offers WHERE owner_id=?"),
       pay_fulfillments: select("SELECT * FROM kosmora_pay_fulfillments WHERE owner_id=?"),
+      verified_refunds: select(
+        "SELECT order_id,amount_minor,created_at FROM kosmora_verified_refunds WHERE owner_id=?"
+      ),
       legal_acknowledgments: select("SELECT * FROM kosmora_legal_acknowledgments WHERE owner_id=?"),
       retained_accounting: select("SELECT * FROM kosmora_retained_accounting WHERE owner_id=?"),
       chat_usage: select(
@@ -321,6 +327,12 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
       const n = (sql: string) => Number(this.sqlite.prepare(sql).run(ownerId).changes);
       let deleted = 0;
       deleted += n("DELETE FROM kosmora_support_delivery_outbox WHERE owner_id=?");
+      deleted += n(
+        "DELETE FROM notification_reads WHERE event_key IN (SELECT 'support-admin:' || e.id FROM kosmora_support_escalations e JOIN kosmora_support_tickets t ON t.id=e.ticket_id WHERE t.owner_id=?)"
+      );
+      deleted += n(
+        "DELETE FROM kosmora_support_escalations WHERE ticket_id IN (SELECT id FROM kosmora_support_tickets WHERE owner_id=?)"
+      );
       deleted += n(
         "DELETE FROM kosmora_support_ticket_events WHERE ticket_id IN (SELECT id FROM kosmora_support_tickets WHERE owner_id=?)"
       );

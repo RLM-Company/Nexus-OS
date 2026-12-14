@@ -28,6 +28,7 @@ it("supports audited priority and assignment with owner isolation and MFA admin 
     registerSupportRoutes(app, {
       sqlite: db.sqlite,
       admins: ["tech", "tech-2"],
+      escalationMinutes: 60,
       identityStore: identities,
       identityFor: () => identity,
       origin
@@ -95,7 +96,30 @@ it("supports audited priority and assignment with owner isolation and MFA admin 
     expect((await app.inject({ url: "/api/v1/support-admin/agents" })).json()).toEqual({
       items: [{ id: "tech" }, { id: "tech-2" }]
     });
+    const operationsUrl = "/api/v1/support-admin/operations?threshold_minutes=1";
+    const operations = await app.inject({ url: operationsUrl });
+    expect(operations.statusCode, operations.body).toBe(200);
+    expect(operations.json()).toMatchObject({
+      threshold_minutes: 1,
+      escalation_threshold_minutes: 60,
+      groups: [
+        {
+          channel: "site",
+          priority: "urgent",
+          status: "open",
+          tickets: 1,
+          waiting: 1,
+          overdue: 0,
+          unassigned: 0
+        }
+      ]
+    });
+    const operationalQueue = new SupportQueue(db.sqlite);
+    expect(operationalQueue.operations("tech", 1, Date.now() + 120000).groups).toMatchObject([
+      { waiting: 1, overdue: 1 }
+    ]);
     identity = alice;
+    expect((await app.inject({ url: operationsUrl })).statusCode).toBe(403);
     const ownerView = await app.inject({ url: base + "/" + ticket.id });
     expect(ownerView.json()).toMatchObject({ priority: "urgent" });
     expect(ownerView.body).not.toContain("assigned_to");
@@ -109,6 +133,7 @@ it("supports audited priority and assignment with owner isolation and MFA admin 
       }).token
     )!;
     expect((await app.inject({ url: "/api/v1/support-admin/summary" })).statusCode).toBe(403);
+    expect((await app.inject({ url: operationsUrl })).statusCode).toBe(403);
     identity = tech;
     expect(
       (
@@ -120,6 +145,7 @@ it("supports audited priority and assignment with owner isolation and MFA admin 
         })
       ).statusCode
     ).toBe(400);
+    expect((await app.inject({ url: operationsUrl })).statusCode).toBe(200);
     const queue = new SupportQueue(db.sqlite);
     expect(() => queue.triage("tech", ticket.id, 1, { priority: "low" }, ["tech"])).toThrow(
       "SUPPORT_VERSION_CONFLICT"

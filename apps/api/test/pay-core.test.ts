@@ -3,7 +3,8 @@ import { loadServerConfig } from "@cosmora/config";
 import type { PayOrder } from "@cosmora/db";
 import { openDatabase, PayConflictError, PayStore, runMigrations } from "@cosmora/db";
 import { buildApp } from "../src/app.js";
-import type { PayGateway, ProviderPayment } from "../src/pay-gateway.js";
+import type { PayGateway, ProviderPayment, ProviderRefund } from "../src/pay-gateway.js";
+import { payRelaySignature } from "../src/pay-routes.js";
 
 class FakeBank implements PayGateway {
   createCalls = 0;
@@ -11,9 +12,12 @@ class FakeBank implements PayGateway {
   status: ProviderPayment["status"] = "pending";
   paid = false;
   wrongAmount = false;
+  orderId: string | undefined;
+  refund: ProviderRefund | undefined;
 
   createPayment(input: { orderId: string; amountMinor: number }): Promise<ProviderPayment> {
     this.createCalls += 1;
+    this.orderId = input.orderId;
     return Promise.resolve({
       id: `bank-${input.orderId}`,
       status: "pending",
@@ -31,8 +35,14 @@ class FakeBank implements PayGateway {
       status: this.status,
       paid: this.paid,
       amountMinor: this.wrongAmount ? 12300 : 99000,
-      currency: "RUB"
+      currency: "RUB",
+      ...(this.orderId ? { orderId: this.orderId } : {})
     });
+  }
+
+  getRefund(): Promise<ProviderRefund> {
+    if (!this.refund) return Promise.reject(Error("Missing fixture refund"));
+    return Promise.resolve(this.refund);
   }
 }
 
@@ -53,6 +63,7 @@ describe("Kosmora Pay MVP: owner-only billing with verified receipts", () => {
       database,
       payStore: store,
       payGateway: bank,
+      payRelayKey: "a".repeat(64),
       payPlans: { pro: 99000 }
     });
   });
@@ -359,5 +370,232 @@ describe("Kosmora Pay MVP: owner-only billing with verified receipts", () => {
     expect(() =>
       database.sqlite.prepare("DELETE FROM pay_order_dispatches WHERE order_id=?").run(id)
     ).toThrow("immutable");
+  });
+
+  it("recovers an uncertain create using exact provider metadata without another charge", async () => {
+    const spy = vi.spyOn(bank, "createPayment").mockRejectedValue(Error("synthetic timeout"));
+    expect((await checkout()).statusCode).toBe(502);
+    const order = store.listOrders("local-owner")[0]!;
+    expect(store.reconciliation("local-owner")).toMatchObject({ uncertain_creates: 1 });
+    const recover = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/v1/pay/orders/${order.id}/recover`,
+        payload: { payment_id: "bank-recovery" }
+      });
+    bank.status = "succeeded";
+    bank.paid = true;
+    bank.orderId = "unrelated-order";
+    expect((await recover()).statusCode).toBe(409);
+    bank.orderId = order.id;
+    bank.wrongAmount = true;
+    expect((await recover()).statusCode).toBe(409);
+    bank.wrongAmount = false;
+    expect((await recover()).statusCode).toBe(200);
+    expect((await recover()).statusCode).toBe(200);
+    expect(store.getOrder("local-owner", order.id)?.status).toBe("succeeded");
+    expect(store.reconciliation("local-owner")).toMatchObject({ uncertain_creates: 0 });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(store.summary("local-owner").succeeded_count).toBe(1);
+  });
+
+  it("treats signed relay notifications only as a trigger for a verified read", async () => {
+    const order = (await checkout()).json<PayOrder>();
+    const key = "a".repeat(64);
+    const body = {
+      order_id: order.id,
+      payment_id: order.provider_payment_id!,
+      sent_at: new Date().toISOString()
+    };
+    const relay = (payload: typeof body, signature: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/pay/relay",
+        payload,
+        headers: { "x-kosmora-pay-signature": signature }
+      });
+    expect((await relay(body, "b".repeat(64))).statusCode).toBe(403);
+    const stale = { ...body, sent_at: new Date(Date.now() - 600000).toISOString() };
+    expect((await relay(stale, payRelaySignature(stale, key))).statusCode).toBe(403);
+    expect(bank.readCalls).toBe(0);
+    const signature = payRelaySignature(body, key);
+    expect((await relay(body, signature)).statusCode).toBe(200);
+    expect(store.getOrder("local-owner", order.id)?.status).toBe("pending");
+    bank.status = "succeeded";
+    bank.paid = true;
+    expect((await relay(body, signature)).statusCode).toBe(200);
+    expect((await relay(body, signature)).statusCode).toBe(200);
+    expect(store.summary("local-owner").succeeded_count).toBe(1);
+    expect(bank.createCalls).toBe(1);
+  });
+
+  it("records provider-verified refunds once, capped by original payment", async () => {
+    const order = (await checkout()).json<PayOrder>();
+    bank.status = "succeeded";
+    bank.paid = true;
+    const verified = await app.inject({
+      method: "POST",
+      url: `/api/v1/pay/orders/${order.id}/verify`
+    });
+    expect(verified.statusCode).toBe(200);
+    const verifyRefund = (id: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/v1/pay/orders/${order.id}/refund-verify`,
+        payload: { refund_id: id }
+      });
+    bank.refund = {
+      id: "refund-1",
+      paymentId: "wrong-payment",
+      status: "succeeded",
+      amountMinor: 50000,
+      currency: "RUB"
+    };
+    expect((await verifyRefund("refund-1")).statusCode).toBe(409);
+    bank.refund.paymentId = order.provider_payment_id!;
+    bank.refund.status = "pending";
+    expect((await verifyRefund("refund-1")).statusCode).toBe(409);
+    bank.refund.status = "succeeded";
+    expect((await verifyRefund("refund-1")).statusCode).toBe(200);
+    expect((await verifyRefund("refund-1")).statusCode).toBe(200);
+    bank.refund = { ...bank.refund, id: "refund-2", amountMinor: 50000 };
+    expect((await verifyRefund("refund-2")).statusCode).toBe(409);
+    bank.refund.amountMinor = 49000;
+    expect((await verifyRefund("refund-2")).statusCode).toBe(200);
+    expect(store.reconciliation("local-owner")).toMatchObject({
+      verified_refund_minor: 99000,
+      complete_provider_reconciliation: false
+    });
+    expect(store.reconciliation("other-owner")).toMatchObject({ verified_refund_minor: 0 });
+    expect(store.summary("local-owner").succeeded_gross_minor).toBe(99000);
+    expect(() => database.sqlite.prepare("DELETE FROM kosmora_verified_refunds").run()).toThrow(
+      "immutable"
+    );
+  });
+
+  it("replays the original amount even after the catalog changes", async () => {
+    const first = (await checkout()).json<PayOrder>();
+    await app.close();
+    app = buildApp({ config, database, payStore: store, payGateway: bank, payPlans: {} });
+    const replay = await checkout();
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json<PayOrder>()).toMatchObject({ id: first.id, amount_minor: 99000 });
+    expect(bank.createCalls).toBe(1);
+    expect((await app.inject("/api/v1/pay/subscription")).json()).toMatchObject({
+      renewal_mode: "manual",
+      automatic_renewal: false,
+      cancellation_required: false
+    });
+  });
+
+  it("cannot bypass an unresolved order by changing the customer reference", async () => {
+    expect((await checkout()).statusCode).toBe(200);
+    const duplicate = await app.inject({
+      method: "POST",
+      url: "/api/v1/pay/checkout",
+      headers: { "idempotency-key": "second-customer-key-123" },
+      payload: { ...payload, customer_ref: "different-customer" }
+    });
+    expect(duplicate.statusCode).toBe(409);
+    expect(bank.createCalls).toBe(1);
+  });
+
+  it("cancels only undispatched local renewals and never reuses a canceled order", async () => {
+    const local = store.createOrder({
+      ownerId: "local-owner",
+      customerRef: payload.customer_ref,
+      planCode: payload.plan_code,
+      amountMinor: 99000,
+      idempotencyKey: orderHeaders["idempotency-key"]
+    });
+    const cancel = (id: string) =>
+      app.inject({ method: "POST", url: `/api/v1/pay/orders/${id}/cancel-undispatched` });
+    expect((await cancel(local.id)).json()).toMatchObject({ status: "canceled" });
+    expect((await cancel(local.id)).statusCode).toBe(200);
+    expect((await checkout()).json()).toMatchObject({ id: local.id, status: "canceled" });
+    expect(bank.createCalls).toBe(0);
+    const next = await app.inject({
+      method: "POST",
+      url: "/api/v1/pay/checkout",
+      headers: { "idempotency-key": "next-renewal-key-123" },
+      payload
+    });
+    expect(next.statusCode).toBe(200);
+    expect((await cancel(next.json<PayOrder>().id)).statusCode).toBe(409);
+    expect(bank.createCalls).toBe(1);
+  });
+
+  it("does not probe the provider for foreign or undispatched orders", async () => {
+    const make = (ownerId: string) =>
+      store.createOrder({
+        ownerId,
+        customerRef: "fixture",
+        planCode: "pro",
+        amountMinor: 99000,
+        idempotencyKey: "security-fixture-key"
+      });
+    const foreign = make("other-owner");
+    const own = make("local-owner");
+    store.claimDispatch("other-owner", foreign.id);
+    for (const id of [foreign.id, own.id]) {
+      const result = await app.inject({
+        method: "POST",
+        url: `/api/v1/pay/orders/${id}/recover`,
+        payload: { payment_id: "bank-security" }
+      });
+      expect(result.statusCode).toBe(409);
+    }
+    expect(bank.readCalls).toBe(0);
+    expect(bank.createCalls).toBe(0);
+  });
+
+  it("does not recover an order after a privacy fence appears during a provider read", async () => {
+    vi.spyOn(bank, "createPayment").mockRejectedValue(Error("synthetic timeout"));
+    expect((await checkout()).statusCode).toBe(502);
+    const order = store.listOrders("local-owner")[0]!;
+    vi.spyOn(bank, "getPayment").mockImplementation(async (id) => {
+      database.sqlite
+        .prepare(
+          "INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES('local-owner',1,'quiescing','fixture','now','now')"
+        )
+        .run();
+      return {
+        id,
+        orderId: order.id,
+        status: "succeeded",
+        paid: true,
+        amountMinor: 99000,
+        currency: "RUB"
+      };
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/v1/pay/orders/${order.id}/recover`,
+      payload: { payment_id: "bank-security" }
+    });
+    expect(response.statusCode).toBe(409);
+    expect(store.getOrder("local-owner", order.id)).toMatchObject({
+      status: "created",
+      provider_payment_id: null
+    });
+  });
+
+  it("rejects a signed relay when the local key is absent", async () => {
+    const order = (await checkout()).json<PayOrder>();
+    await app.close();
+    app = buildApp({ config, database, payStore: store, payGateway: bank, payPlans: {} });
+    const body = {
+      order_id: order.id,
+      payment_id: order.provider_payment_id!,
+      sent_at: new Date().toISOString()
+    };
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/pay/relay",
+      payload: body,
+      headers: { "x-kosmora-pay-signature": payRelaySignature(body, "a".repeat(64)) }
+    });
+    expect(response.statusCode).toBe(403);
+    expect(bank.readCalls).toBe(0);
   });
 });

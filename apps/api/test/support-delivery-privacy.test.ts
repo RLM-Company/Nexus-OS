@@ -146,3 +146,49 @@ it("drains an in-flight adapter without scheduling a retry after the privacy fen
     db.close();
   }
 });
+
+it("exports and erases support escalation records and their read receipts", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    await runMigrations(db);
+    const queue = new SupportQueue(db.sqlite);
+    const input = {
+      client_request_id: "privacy-escalation-001",
+      subject: "Privacy fixture",
+      category: "privacy" as const,
+      message: "Question"
+    };
+    const alice = queue.create("alice", "site", input);
+    const bob = queue.create("bob", "site", input);
+    expect(queue.escalateOverdue(1, Date.now() + 120000)).toBe(2);
+    const events = queue.adminNotifications("tech").items;
+    const aliceEvent = events.find(
+      (item) => item.ticket_id === alice.id && item.event_type === "waiting_escalated"
+    )!;
+    const bobEvent = events.find(
+      (item) => item.ticket_id === bob.id && item.event_type === "waiting_escalated"
+    )!;
+    expect(queue.markAdminNotifications("tech", [aliceEvent.id, bobEvent.id])).toBe(2);
+    const adapter = new AccountCorePrivacyAdapter(db.sqlite, async () => {});
+    const exported = await adapter.export("alice");
+    expect(exported.records.support_escalations).toMatchObject([{ ticket_id: alice.id }]);
+    const at = new Date().toISOString();
+    db.sqlite
+      .prepare(
+        "INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES('alice',1,'deleting','escalation-privacy-op',?,?)"
+      )
+      .run(at, at);
+    expect(queue.adminNotifications("tech").items.some((item) => item.id === aliceEvent.id)).toBe(
+      false
+    );
+    await adapter.delete("alice", 1);
+    expect(db.sqlite.prepare("SELECT ticket_id FROM kosmora_support_escalations").all()).toEqual([
+      { ticket_id: bob.id }
+    ]);
+    expect(
+      db.sqlite.prepare("SELECT event_key FROM notification_reads WHERE owner_id='tech'").all()
+    ).toEqual([{ event_key: bobEvent.id }]);
+  } finally {
+    db.close();
+  }
+});

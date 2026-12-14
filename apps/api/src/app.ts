@@ -387,6 +387,7 @@ export interface AppDependencies {
   projectAutomationStore?: ProjectAutomationStore;
   payStore?: PayStore;
   payGateway?: PayGateway;
+  payRelayKey?: string;
   payPlans?: Record<string, number>;
   payFulfillment?: PayFulfillment;
   financeAdmins?: readonly string[];
@@ -394,6 +395,7 @@ export interface AppDependencies {
   supportAdmins?: readonly string[];
   supportRelayKeys?: SupportRelayKeys;
   supportDeliveryAdapters?: SupportDeliveryAdapters;
+  supportEscalationMinutes?: number | null;
   legalDocuments?: readonly LegalDocument[];
   managerWorkCoordinator?: ManagerWorkCoordinator;
   usageStore?: UsageStore;
@@ -870,6 +872,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       (path === "/api/v1/support/relay/email" || path === "/api/v1/support/relay/telegram")
     )
       return;
+    if (request.method === "POST" && dependencies.payStore && path === "/api/v1/pay/relay") return;
     // Signed inbound webhook deliveries authenticate with HMAC inside the route.
     if (request.method === "POST" && path.startsWith("/api/v1/developer/v1/webhooks/receive/"))
       return;
@@ -1233,6 +1236,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       plans: dependencies.payPlans ?? {},
       ...(dependencies.payFulfillment ? { fulfillment: dependencies.payFulfillment } : {}),
       ...(dependencies.payGateway ? { gateway: dependencies.payGateway } : {}),
+      ...(dependencies.payRelayKey ? { relayKey: dependencies.payRelayKey } : {}),
       stopped: () =>
         dependencies.emergencyStopStore?.getProcessStop() !== null &&
         dependencies.emergencyStopStore?.getProcessStop() !== undefined,
@@ -2266,6 +2270,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerFinanceControlRoutes(app, {
       sqlite: dependencies.accountStore.sqlite,
       admins: dependencies.financeAdmins ?? [],
+      ...(dependencies.identityStore ? { identityStore: dependencies.identityStore } : {}),
       identityFor,
       origin: dependencies.config.webOrigin
     });
@@ -2283,6 +2288,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       admins: dependencies.supportAdmins ?? [],
       relayKeys: dependencies.supportRelayKeys ?? {},
       deliveryAdapters: dependencies.supportDeliveryAdapters ?? {},
+      escalationMinutes: dependencies.supportEscalationMinutes ?? null,
       ...(dependencies.identityStore ? { identityStore: dependencies.identityStore } : {}),
       identityFor,
       origin: dependencies.config.webOrigin

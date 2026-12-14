@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { openDatabase, PayStore, runMigrations } from "@cosmora/db";
+import { IdentityStore, openDatabase, PayStore, runMigrations } from "@cosmora/db";
 import type { IdentityContext } from "@cosmora/contracts";
 import { PayFulfillment, parsePayOffers } from "../src/pay-fulfillment.js";
 import { parseEntitlementPolicy, entitlementStatus } from "../src/account-settings/entitlements.js";
@@ -128,6 +128,13 @@ it("requires two configured real owner identities and independent MFA approval; 
   const { db } = await fixture();
   const app = Fastify();
   apps.push(app);
+  const identities = new IdentityStore(db.sqlite);
+  const issue = (owner: string, assurance: "single_factor" | "multi_factor") => {
+    identities.registerActor(owner, owner, "owner");
+    return identities.resolveSession(
+      identities.issueSession({ ownerId: owner, actorId: owner, assurance, ttlMs: 60000 }).token
+    )!;
+  };
   let identity: IdentityContext = { ...LOCAL_DEVELOPMENT_IDENTITY, owner_id: "a", actor_id: "a" };
   const path = "/api/v1/finance-admin";
   const admins = parseFinanceAdmins(JSON.stringify(["a", "b"]));
@@ -135,11 +142,12 @@ it("requires two configured real owner identities and independent MFA approval; 
   registerFinanceControlRoutes(app, {
     sqlite: db.sqlite,
     admins,
+    identityStore: identities,
     identityFor: () => identity,
     origin: "https://kosmora.example"
   });
   expect((await app.inject(path + "/summary")).statusCode).toBe(403);
-  identity = { ...identity, assurance: "single_factor" };
+  identity = issue("a", "single_factor");
   expect((await app.inject(path + "/summary")).json()).toMatchObject({
     confirmed_gross_minor: { total: 0, orders: 0 },
     actual_profit: null,
@@ -162,6 +170,8 @@ it("requires two configured real owner identities and independent MFA approval; 
     });
   expect((await create()).statusCode).toBe(403);
   identity = { ...identity, assurance: "multi_factor" };
+  expect((await create()).statusCode).toBe(403);
+  identity = issue("a", "multi_factor");
   const created = (await create()).json<{ id: string; accepted: boolean }>();
   expect(created.accepted).toBe(true);
   const approve = () =>
@@ -169,7 +179,7 @@ it("requires two configured real owner identities and independent MFA approval; 
   expect((await approve()).json()).toMatchObject({ accepted: false });
   identity = { ...identity, owner_id: "outside", actor_id: "outside" };
   expect((await approve()).statusCode).toBe(403);
-  identity = { ...identity, owner_id: "b", actor_id: "b" };
+  identity = issue("b", "multi_factor");
   expect((await approve()).json()).toMatchObject({ accepted: true, executed: false });
   expect((await approve()).json()).toMatchObject({ accepted: true, executed: false });
   expect((await app.inject(path + "/proposals")).json()).toMatchObject({
@@ -186,8 +196,77 @@ it("requires two configured real owner identities and independent MFA approval; 
   expect((await app.inject(path + "/proposals")).json()).toMatchObject({
     items: [{ id: created.id, state: "administrator_changed", executed: false }]
   });
+  db.sqlite
+    .prepare("UPDATE identity_sessions SET status='revoked' WHERE session_id=?")
+    .run(identity.session_id);
+  expect((await create()).statusCode).toBe(403);
   expect(db.sqlite.prepare("SELECT COUNT(*) n FROM pay_orders").get()?.n).toBe(0);
   expect(() => db.sqlite.prepare("DELETE FROM kosmora_finance_approvals").run()).toThrow(
     "immutable"
   );
+});
+
+it("does not grant an unfulfilled purchase after verified refund evidence", async () => {
+  const { db, offers, store } = await fixture();
+  const fulfillment = new PayFulfillment(db.sqlite, offers);
+  const order = store.createOrder({
+    ownerId: "a",
+    customerRef: "a",
+    planCode: "pack",
+    amountMinor: 100,
+    idempotencyKey: "refund-fixture-key",
+    fulfillmentSnapshot: fulfillment.snapshot("pack", 100)!
+  });
+  store.claimDispatch("a", order.id);
+  store.attachProviderPayment("a", order.id, "bank-refund", "https://bank.example/order");
+  store.applyVerifiedStatus("a", order.id, {
+    id: "bank-refund",
+    status: "succeeded",
+    paid: true,
+    amountMinor: 100,
+    currency: "RUB"
+  });
+  store.recordVerifiedRefund("a", order.id, {
+    id: "refund-fixture",
+    paymentId: "bank-refund",
+    status: "succeeded",
+    amountMinor: 100,
+    currency: "RUB"
+  });
+  expect(() => fulfillment.settle("a", order.id)).toThrow(
+    "REFUNDED_PAYMENT_REQUIRES_MANUAL_REVIEW"
+  );
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM kosmora_token_credit_grants").get()?.n).toBe(0);
+  expect(store.reconciliation("a")).toMatchObject({ unfulfilled_paid: 1 });
+});
+
+it("queues manual renewals without overlapping or recurring charges", async () => {
+  const { db, offers, store } = await fixture();
+  const fulfillment = new PayFulfillment(db.sqlite, offers);
+  for (const suffix of ["first", "second"]) {
+    const order = store.createOrder({
+      ownerId: "a",
+      customerRef: "a",
+      planCode: "month",
+      amountMinor: 99000,
+      idempotencyKey: "renewal-fixture-" + suffix,
+      fulfillmentSnapshot: fulfillment.snapshot("month", 99000)!
+    });
+    store.claimDispatch("a", order.id);
+    store.attachProviderPayment("a", order.id, "bank-" + suffix, "https://bank.example/order");
+    store.applyVerifiedStatus("a", order.id, {
+      id: "bank-" + suffix,
+      status: "succeeded",
+      paid: true,
+      amountMinor: 99000,
+      currency: "RUB"
+    });
+    fulfillment.settle("a", order.id);
+    fulfillment.settle("a", order.id);
+  }
+  const value = fulfillment.subscription("a");
+  expect(value).toMatchObject({ renewal_mode: "manual", automatic_renewal: false });
+  expect(value.terms).toHaveLength(2);
+  expect(value.terms[0]?.ends_at).toBe(value.terms[1]?.starts_at);
+  expect(fulfillment.subscription("b").terms).toEqual([]);
 });

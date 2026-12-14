@@ -93,6 +93,7 @@ import { PayFulfillment, parsePayOffers } from "./pay-fulfillment.js";
 import { parseFinanceAdmins } from "./finance-control-routes.js";
 import { parseSecurityAdmins, parseLegalDocuments } from "./security-legal-routes.js";
 import { parseSupportRelayKeys } from "./support-channel-intake.js";
+import { parsePayRelayKey } from "./pay-routes.js";
 import { loadModelRegistryDocument } from "./model-runtime.js";
 import { ResearchStore } from "./research/research-store.js";
 import { MediaService } from "./media/media-service.js";
@@ -141,6 +142,7 @@ import { ProjectAutomationStore } from "@cosmora/db";
 import { AutomationScheduler } from "./automation-scheduler.js";
 import { ScheduledTaskEffects, configuredTaskMailer } from "./scheduled-task-effects.js";
 import { SupportDeliveryOutbox } from "./support-delivery-outbox.js";
+import { configuredSupportEscalationMinutes, SupportQueue } from "./support-queue.js";
 import { configuredSupportDeliveryAdapters } from "./support-delivery-providers.js";
 import { AutomationRunner } from "./automation-runner.js";
 import { PayStore } from "@cosmora/db";
@@ -197,6 +199,7 @@ try {
     throw Error("Invalid KOSMORA_OWNER_TOKEN_CEILING");
   const entitlementPolicy = parseEntitlementPolicy(process.env.KOSMORA_ENTITLEMENT_POLICY_JSON);
   const payOffers = parsePayOffers(process.env.KOSMORA_PAY_OFFERS_JSON, entitlementPolicy);
+  const payRelayKey = parsePayRelayKey(process.env.KOSMORA_PAY_RELAY_KEY);
   const financeAdmins = parseFinanceAdmins(process.env.KOSMORA_FINANCE_ADMIN_IDS);
   const accountStore = new AccountStore(
     database.sqlite,
@@ -244,6 +247,10 @@ try {
   const imageStudioStore = new ImageStudioStore(database.sqlite);
   const notificationStore = new NotificationStore(database.sqlite);
   const supportDeliveryAdapters = configuredSupportDeliveryAdapters(process.env);
+  const supportAdmins = parseSecurityAdmins(process.env.KOSMORA_SUPPORT_ADMIN_IDS);
+  const configuredEscalation = configuredSupportEscalationMinutes(process.env);
+  const supportEscalationMinutes = supportAdmins.length > 0 ? configuredEscalation : null;
+  const supportQueue = new SupportQueue(database.sqlite);
   const supportDeliveryOutbox = new SupportDeliveryOutbox(database.sqlite, supportDeliveryAdapters);
   const adaptiveUIStore = new AdaptiveUIStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
@@ -737,9 +744,11 @@ try {
     projectAutomationStore: new ProjectAutomationStore(database.sqlite),
     // Merchant activation is a separate release. This integration exposes read-only accounting and a disabled checkout.
     payStore: new PayStore(database.sqlite),
+    ...(payRelayKey ? { payRelayKey } : {}),
     financeAdmins,
     securityAdmins: parseSecurityAdmins(process.env.KOSMORA_SECURITY_ADMIN_IDS),
-    supportAdmins: parseSecurityAdmins(process.env.KOSMORA_SUPPORT_ADMIN_IDS),
+    supportAdmins,
+    supportEscalationMinutes,
     supportRelayKeys: parseSupportRelayKeys(process.env),
     legalDocuments: parseLegalDocuments(process.env.KOSMORA_APPROVED_LEGAL_DOCUMENTS_JSON),
     ...(payOffers
@@ -842,6 +851,10 @@ try {
     externalTick: async (now) => {
       await taskEffects.tick(now);
       if (emergencyStopStore.getProcessStop() === null) {
+        if (supportEscalationMinutes !== null) {
+          const escalated = supportQueue.escalateOverdue(supportEscalationMinutes, Date.parse(now));
+          if (escalated > 0) app?.log.info({ escalated }, "Support escalation tick");
+        }
         const delivered = await supportDeliveryOutbox.tick(2);
         if (delivered > 0) app?.log.info({ delivered }, "Support delivery tick");
       }

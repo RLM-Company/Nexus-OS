@@ -84,6 +84,7 @@ export function registerSupportRoutes(
     sqlite: DatabaseSync;
     admins: readonly string[];
     deliveryAdapters?: SupportDeliveryAdapters;
+    escalationMinutes?: number | null;
     relayKeys?: SupportRelayKeys;
     identityStore?: Pick<IdentityStore, "getSession" | "getActor">;
     identityFor: (request: FastifyRequest) => IdentityContext;
@@ -232,6 +233,23 @@ export function registerSupportRoutes(
           return reply.code(status).send({ error: error.message });
         }
       })
+  );
+  app.get<{ Querystring: { threshold_minutes: number } }>(
+    "/api/v1/support-admin/operations",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        querystring: Type.Object(
+          { threshold_minutes: Type.Integer({ minimum: 1, maximum: 43200 }) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      access(request, reply, true, false, (owner) => ({
+        ...queue.operations(owner, request.query.threshold_minutes),
+        escalation_threshold_minutes: deps.escalationMinutes ?? null
+      }))
   );
   app.get("/api/v1/support-admin/summary", (request, reply) =>
     access(request, reply, true, false, (owner) => queue.summary(owner))
