@@ -92,6 +92,7 @@ export function ChatAttachmentPicker({
   onAdd,
   onRemove,
   textOnly = false,
+  projectDrop = false,
   onOpenTool,
   onDeepSearch
 }: {
@@ -102,6 +103,7 @@ export function ChatAttachmentPicker({
   onAdd: (files: File[]) => void;
   onRemove: (index: number) => void;
   textOnly?: boolean;
+  projectDrop?: boolean;
   onOpenTool?: (tool: "research" | "images" | "video") => void;
   onDeepSearch?: () => void;
 }) {
@@ -158,15 +160,16 @@ export function ChatAttachmentPicker({
       <button
         type="button"
         ref={triggerRef}
-        className="attachment-clip"
-        aria-label="Добавить в чат"
-        aria-expanded={open}
+        className={projectDrop ? "ps-upload" : "attachment-clip"}
+        aria-label={projectDrop ? "Добавить файл в проект" : "Добавить в чат"}
+        aria-expanded={projectDrop ? undefined : open}
         title={textOnly ? "Прикрепить файл" : "Прикрепить файл или фото"}
         aria-busy={reading}
-        disabled={disabled || reading}
-        onClick={() => setOpen(!open)}
+        disabled={disabled || reading || (projectDrop && !canAttach)}
+        onClick={() => (projectDrop ? pick(documents) : setOpen(!open))}
       >
         <WorkspaceIcon name="plus" />
+        {projectDrop && <span>{reading ? "Читаем файл…" : "Добавить или перетащить файл"}</span>}
       </button>
       {open && (
         <div className="attachment-actions">

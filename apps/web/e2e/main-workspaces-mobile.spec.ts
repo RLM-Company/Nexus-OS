@@ -18,10 +18,8 @@ test("keeps every main workspace usable at 390x844", async ({ page }) => {
   await expect(mobileNav).toBeVisible();
 
   for (const workspace of mobileWorkspaces) {
-    const isMode = ["Koscode", "Koswork", "Stars"].includes(workspace.button);
-    await mobileNav
-      .getByRole("button", { name: isMode ? "Режимы" : "Все разделы", exact: true })
-      .click();
+    const isMode = ["Koscode"].includes(workspace.button);
+    await mobileNav.getByRole("button", { name: "Все разделы", exact: true }).click();
     const menu = page.getByRole("dialog", { name: "Ваше пространство" });
     await expect(menu.getByRole("button", { name: /^(Sound|Music|Видео)$/ })).toHaveCount(0);
     const destinations = isMode ? menu.locator(".drawer-modes") : menu;

@@ -68,8 +68,8 @@ export function teamPlanets(
       const siblings = nodes.filter((n) => n.satellite_of === node.satellite_of);
       const index = siblings.findIndex((n) => n.participant_id === node.participant_id);
       const angle = index * 1.7;
-      node.x = parent.x + Math.cos(angle) * 185;
-      node.y = parent.y + Math.sin(angle) * 160;
+      node.x = parent.x + Math.cos(angle) * 133;
+      node.y = parent.y + Math.sin(angle) * 133;
     }
   }
   return nodes;

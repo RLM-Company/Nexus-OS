@@ -250,7 +250,7 @@ for (const lostResponses of [1, 2]) {
     const chatLink = `/?chat=${chat.id}`;
     await page.goto(chatLink);
     const transfer = page.getByRole("button", { name: "Передать поручение в Koswork" });
-    await expect(transfer).toBeHidden();
+    await expect(transfer).toBeVisible();
     if (lostResponses === 1) {
       await expect(page.locator(".message.assistant .response-actions")).toBeVisible();
       await page.locator(".messages").evaluate((element) => {
@@ -268,7 +268,7 @@ for (const lostResponses of [1, 2]) {
       await page.screenshot({ path: "../../qa/user-message-clean-mobile.png", fullPage: true });
       await page.setViewportSize({ width: 1280, height: 720 });
     }
-    await page.getByLabel("Дополнительные действия с сообщением", { exact: true }).click();
+
     await transfer.click();
     if (lostResponses === 2) {
       await expect(
@@ -276,10 +276,16 @@ for (const lostResponses of [1, 2]) {
       ).toBeVisible();
       expect(attempts).toBe(2);
       await page.reload();
-      await page.getByLabel("Дополнительные действия с сообщением", { exact: true }).click();
+
       await transfer.click();
     }
     await expect.poll(() => receipt?.id).toBeTruthy();
+    const card = page.locator(".work-inline");
+    await expect(card.locator(".wi-top [data-state]")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp("chat=" + chat.id));
+    await page.reload();
+    await expect(card.getByRole("link", { name: /К проекту/ })).toBeVisible();
+    await card.getByRole("link", { name: /К проекту/ }).click();
     await expect(page).toHaveURL(new RegExp(`work=${receipt!.id}`));
     expect(attempts).toBe(lostResponses + 1);
     await expect(page.getByRole("link", { name: "Исходное поручение из чата" })).toHaveAttribute(

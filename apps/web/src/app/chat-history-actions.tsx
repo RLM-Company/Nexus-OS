@@ -1,4 +1,5 @@
 "use client";
+import { GlowSwitch } from "./aurora";
 import { useEffect, useRef, useState } from "react";
 import { ChatExportControls } from "./chat-export-controls";
 import type { ExportableChatMessage } from "./chat-export";
@@ -98,6 +99,7 @@ export function ChatHistoryActions({
         </summary>
         <div className={styles.panel}>
           <strong>Настройки чата</strong>
+          <GlowSwitch />
           <button
             type="button"
             disabled={!messages.length}

@@ -1,7 +1,13 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode, type PointerEvent } from "react";
+import {
+  useLayoutEffect,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type PointerEvent
+} from "react";
 import type {
   AutonomyLevel,
   OrganizationCanvas,
@@ -11,6 +17,8 @@ import type {
   StarsOrganization,
   StarsOrganizationInput
 } from "@cosmora/contracts";
+import { Face, Wardrobe, Welcome, looks, type Look } from "./cosmos";
+import { Stardust } from "./stardust";
 import { WorkspaceIcon, type IconName } from "../../workspace-icons";
 import { membershipRequest, MemberRequestError } from "./organization-members";
 import type { AssignmentView } from "./organization-editor";
@@ -23,7 +31,10 @@ import {
   levelNumber,
   type TeamPlanet
 } from "./team-graph";
+import { AgentControls } from "./agent-controls";
+import { OrganizationMemory } from "./organization-memory";
 import { TeamChat, type ChatRoom } from "./team-chat";
+import { Preferences } from "./orbit-preferences";
 import styles from "./team-console.module.css";
 
 type Section =
@@ -49,11 +60,10 @@ const sections: Array<[Section, string, IconName]> = [
   ["meetings", "Совещания", "video"],
   ["log", "Журнал", "repeat"],
   ["connections", "Подключения", "apps"],
-  ["members", "Участники", "owner"],
+  ["members", "Участники и приглашения", "owner"],
   ["settings", "Настройки", "settings"]
 ];
 const emptyCanvas: OrganizationCanvas = { nodes: [], edges: [], viewport: { zoom: 1, x: 0, y: 0 } };
-const colors = ["blue", "ice", "sand", "slate"] as const;
 const field = (data: FormData, key: string) => {
   const value = data.get(key);
   return typeof value === "string" ? value : "";
@@ -138,7 +148,9 @@ export function TeamConsole({
   const [mapIssue, setMapIssue] = useState("");
   const [selected, setSelected] = useState("");
   const [selectedEdge, setSelectedEdge] = useState("");
-  const [inspectorTab, setInspectorTab] = useState<"overview" | "chat" | "tasks">("overview");
+  const [inspectorTab, setInspectorTab] = useState<
+    "overview" | "chat" | "tasks" | "prefs" | "memory"
+  >("overview");
   const [room, setRoom] = useState<ChatRoom>({ kind: "all" });
   const [menu, setMenu] = useState(false);
   const [mode, setMode] = useState<"move" | "connect">("move");
@@ -177,6 +189,8 @@ export function TeamConsole({
   const life = useRef<AbortController | null>(null);
   const activityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fitted = useRef(false);
+  const fittedWidth = useRef(0);
+  const fittedHeight = useRef(0);
   const base = "/api/v1/stars/organizations/" + encodeURIComponent(organization.team_scope);
   const disabled = busy || dirty || mustRefresh;
   const planets = teamPlanets(draft, canvas);
@@ -216,7 +230,9 @@ export function TeamConsole({
     }
   }
   const edges: Edge[] = [
-    ...reportingEdges(draft),
+    ...reportingEdges(draft).filter(
+      (edge) => !planets.some((p) => p.participant_id === edge.to && p.satellite_of === edge.from)
+    ),
     ...canvas.edges,
     ...observed.values(),
     ...planets
@@ -242,18 +258,23 @@ export function TeamConsole({
       x: bounds(x - ((x - current.x) * zoom) / current.zoom),
       y: bounds(y - ((y - current.y) * zoom) / current.zoom)
     }));
-    setMapDirty(true);
   };
   const edgePath = (e: Edge, points?: Map<string, { x: number; y: number }>, viewport = view) => {
     const from = points?.get(e.from) ?? planets.find((p) => p.participant_id === e.from),
       to = points?.get(e.to) ?? planets.find((p) => p.participant_id === e.to);
     if (!from || !to) return "";
+    const bend = e.kind === "report" ? 1 : -1;
     const a = { x: from.x * viewport.zoom + viewport.x, y: from.y * viewport.zoom + viewport.y },
       b = { x: to.x * viewport.zoom + viewport.x, y: to.y * viewport.zoom + viewport.y };
-    return `M${a.x} ${a.y} Q${(a.x + b.x) / 2 + 18} ${(a.y + b.y) / 2 - 24} ${b.x} ${b.y}`;
+    return `M${a.x} ${a.y} Q${(a.x + b.x) / 2 + bend * 34} ${(a.y + b.y) / 2 - bend * 38} ${b.x} ${b.y}`;
   };
   const navigate = (next: Section) => {
+    pop(null);
+    setNotice("");
+    setMode("move");
+    setLinkStart("");
     setSection(next);
+    setShowChart(false);
     setMenu(false);
     setVisited((current) => (current.includes(next) ? current : [...current, next]));
   };
@@ -281,7 +302,7 @@ export function TeamConsole({
       Math.min(
         1.25,
         (width - panel - 150) / Math.max(260, maxX - minX),
-        (height - 155) / Math.max(260, maxY - minY)
+        (height - 195) / Math.max(260, maxY - minY)
       )
     );
     setView({
@@ -341,11 +362,20 @@ export function TeamConsole({
     return () => observer.disconnect();
   }, [section]);
   useEffect(() => {
-    if (mapLoaded && planets.length > 0 && !fitted.current && size.width > 0) {
+    if (!mapLoaded || !planets.length || !size.width || section !== "map") return;
+    const resized = fittedWidth.current > 0 && Math.abs(fittedWidth.current - size.width) > 100;
+    if (
+      !fitted.current ||
+      resized ||
+      (fittedHeight.current > 0 && Math.abs(size.height - fittedHeight.current) > 50) ||
+      (!fittedWidth.current && size.width < 600)
+    ) {
       fit();
       fitted.current = true;
     }
-  }, [mapLoaded, size.width, size.height, planets.length]);
+    fittedWidth.current = size.width;
+    fittedHeight.current = size.height;
+  }, [mapLoaded, size.width, size.height, planets.length, section]);
   useEffect(() => {
     const stop = () => {
       if (document.hidden) setActivity(null);
@@ -398,7 +428,7 @@ export function TeamConsole({
         setCanvas(saved.canvas);
         setCanvasVersion(saved.version);
         setMapDirty(false);
-        setNotice("Расположение и связи сохранены у команды.");
+        setNotice("");
       }
     } catch (error) {
       if (!signal.aborted) fail(error);
@@ -420,6 +450,8 @@ export function TeamConsole({
         setEdgeFrom(linkStart);
         setEdgeTo(id);
         setLinkStart("");
+        setMode("move");
+        setNotice("");
         openForm("edge");
       }
       return;
@@ -441,11 +473,342 @@ export function TeamConsole({
     }));
     setMapDirty(true);
   };
+  const [names, setNames] = useState(true),
+    [paths, setPaths] = useState(true);
+  const [filter, setFilter] = useState("");
+  const [palette, setPalette] = useState("violet");
+  const railStart = useRef(0);
+  const [fold, collapse] = useState(false);
+  const [tour, showTour] = useState(false);
+  const [skins, setSkins] = useState<Record<string, Look>>({});
+  const [look, styleAgent] = useState<Look>({ skin: "orbi", mood: "idle" });
+  const [popup, pop] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [line, trace] = useState<{ from: string; x: number; y: number } | null>(null);
+  const [ready, init] = useState(false);
+  const [storageIssue, warnStorage] = useState(false);
+  const spawn = useRef<{ x: number; y: number } | null>(null);
+  const placement = useRef<{ id: string; coords: Map<string, { x: number; y: number }> } | null>(
+    null
+  );
+  const hold = useRef<number | undefined>(undefined);
+  const fingers = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ dist: number; x: number; y: number; zoom: number } | null>(null);
+  const [reduced, reduce] = useState(false);
+  const prefKey = "stars.view.17." + organization.team_scope;
+  const animated = motion && !reduced;
+  const costume = (id: string): Look => {
+    const i = planets.findIndex((p) => p.participant_id === id);
+    const choice = skins[id] ?? { skin: looks[Math.max(0, i) % looks.length]!, mood: "idle" };
+    return planets[i]?.status === "paused" ? { ...choice, mood: "sleep" } : choice;
+  };
+  useEffect(() => {
+    const mq = matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => reduce(mq.matches || document.documentElement.dataset.still === "true");
+    update();
+    mq.addEventListener("change", update);
+    try {
+      const pref = JSON.parse(localStorage.getItem(prefKey) || "{}") as {
+        palette?: string;
+        names?: boolean;
+        paths?: boolean;
+        motion?: boolean;
+        fold?: boolean;
+        skins?: Record<string, Look>;
+      };
+      setPalette(pref.palette || "violet");
+      setMotion(pref.motion !== false);
+      setNames(pref.names !== false);
+      setPaths(pref.paths !== false);
+      collapse(!!pref.fold);
+      setSkins(pref.skins || {});
+      showTour(!localStorage.getItem("stars.intro.18"));
+    } catch {
+      showTour(true);
+    }
+    init(true);
+    return () => {
+      mq.removeEventListener("change", update);
+      clearTimeout(hold.current);
+    };
+  }, [prefKey]);
+  useEffect(() => {
+    if (ready)
+      try {
+        localStorage.setItem(
+          prefKey,
+          JSON.stringify({ skins, palette, motion, fold, names, paths })
+        );
+        warnStorage(false);
+      } catch {
+        warnStorage(true);
+      }
+  }, [ready, prefKey, skins, palette, motion, fold, names, paths]);
+  useEffect(() => {
+    if (!mapDirty || !mapLoaded || disabled || mapBusy || mapIssue) return;
+    const timer = setTimeout(() => {
+      void saveCanvas();
+    }, 750);
+    return () => clearTimeout(timer);
+  }, [mapDirty, mapLoaded, disabled, mapBusy, mapIssue, canvas, organization.version]);
+  useEffect(() => {
+    const pt = placement.current;
+    if (
+      !pt ||
+      busy ||
+      dirty ||
+      !mapLoaded ||
+      !organization.configuration.participants.some((p) => p.id === pt.id)
+    )
+      return;
+    placement.current = null;
+    snapshotNodes(pt.coords);
+  }, [busy, dirty, mapLoaded, organization.version]);
+  useEffect(() => {
+    if (!notice && !receipt) return;
+    const timer = setTimeout(() => setNotice(""), 3200);
+    return () => clearTimeout(timer);
+  }, [notice, receipt]);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || section !== "map") return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (drag.current) return;
+      const rect = map.getBoundingClientRect(),
+        x = e.clientX - rect.left,
+        y = e.clientY - rect.top;
+      setView((v) => {
+        const zoom = Math.max(
+          0.15,
+          Math.min(
+            3,
+            v.zoom * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.04 : e.ctrlKey ? 0.01 : 0.0016))
+          )
+        );
+        return {
+          zoom,
+          x: bounds(x - ((x - v.x) * zoom) / v.zoom),
+          y: bounds(y - ((y - v.y) * zoom) / v.zoom)
+        };
+      });
+    };
+    map.addEventListener("wheel", wheel, { passive: false });
+    return () => map.removeEventListener("wheel", wheel);
+  }, [section]);
+  useEffect(() => {
+    const close = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !dialogRef.current?.open && !tour) {
+        pop(null);
+        setMenu(false);
+        setSelected("");
+        setSelectedEdge("");
+        trace(null);
+        setLinkStart("");
+        setMode("move");
+        setNotice("");
+        setShowChart(false);
+      }
+    };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [tour]);
+  const openAt = (x: number, y: number, id = "") => {
+    pop({ x, y, id });
+    setSelectedEdge("");
+    setSelected("");
+    setMode("move");
+    setLinkStart("");
+  };
+  const createAt = (x: number, y: number) => {
+    spawn.current = { x: bounds((x - view.x) / view.zoom), y: bounds((y - view.y) / view.zoom) };
+    setSelected("");
+    setSelectedEdge("");
+    openForm("create");
+  };
+  const touchStart = (e: PointerEvent<HTMLDivElement>) => {
+    pop(null);
+    if (e.button !== 0 || (e.target as Element).closest(".map-empty")) return;
+    const r = e.currentTarget.getBoundingClientRect(),
+      x = e.clientX - r.left,
+      y = e.clientY - r.top;
+    const id = (e.target as Element).closest<HTMLElement>("[data-planet]")?.dataset.planet || "";
+    if (e.pointerType === "touch") {
+      fingers.current.set(e.pointerId, { x, y });
+      clearTimeout(hold.current);
+      if (fingers.current.size === 2) {
+        drag.current = null;
+        const [a, b] = Array.from(fingers.current.values());
+        if (!a || !b) return;
+        pinch.current = {
+          dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+          x: ((a.x + b.x) / 2 - view.x) / view.zoom,
+          y: ((a.y + b.y) / 2 - view.y) / view.zoom,
+          zoom: view.zoom
+        };
+        e.currentTarget.setPointerCapture(e.pointerId);
+        return;
+      }
+      hold.current = window.setTimeout(() => {
+        drag.current = null;
+        wasDragging.current = true;
+        openAt(x, y, id);
+      }, 520);
+    }
+    if (e.shiftKey && id && !disabled && !mapBusy) {
+      trace({ from: id, x, y });
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (!id && !(e.target as Element).closest(".edge-hit")) {
+      setSelected("");
+      setSelectedEdge("");
+      setShowChart(false);
+    }
+    startDrag(e);
+  };
+  const touchMove = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (d && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 5) clearTimeout(hold.current);
+    if (line || pinch.current || fingers.current.has(e.pointerId)) {
+      const r = e.currentTarget.getBoundingClientRect(),
+        x = e.clientX - r.left,
+        y = e.clientY - r.top;
+      if (line) {
+        trace({ ...line, x, y });
+        return;
+      }
+      fingers.current.set(e.pointerId, { x, y });
+      const p = pinch.current;
+      if (p) {
+        const [a, b] = Array.from(fingers.current.values());
+        if (!a || !b) return;
+        const zoom = Math.max(
+          0.15,
+          Math.min(3, (p.zoom * Math.hypot(a.x - b.x, a.y - b.y)) / p.dist)
+        );
+        setView({
+          zoom,
+          x: bounds((a.x + b.x) / 2 - p.x * zoom),
+          y: bounds((a.y + b.y) / 2 - p.y * zoom)
+        });
+        return;
+      }
+    }
+    moveDrag(e);
+  };
+  const touchEnd = (e: PointerEvent<HTMLDivElement>, cancelled = false) => {
+    clearTimeout(hold.current);
+    fingers.current.delete(e.pointerId);
+    if (pinch.current) {
+      pinch.current = null;
+      fingers.current.clear();
+      return;
+    }
+    if (line) {
+      const id = document
+        .elementFromPoint(e.clientX, e.clientY)
+        ?.closest<HTMLElement>("[data-planet]")?.dataset.planet;
+      if (!cancelled && id && id !== line.from) {
+        setEdgeFrom(line.from);
+        setEdgeTo(id);
+        openForm("edge");
+      }
+      trace(null);
+      return;
+    }
+    endDrag(e, cancelled);
+  };
+  // Orbit only in the presentation layer. Never write transient positions into shared storage.
+  const phase = useRef(0);
+  useLayoutEffect(() => {
+    const map = mapRef.current;
+    if (!map || section !== "map" || !planets.some((p) => p.satellite_of)) return;
+    let raf = 0,
+      last = performance.now();
+    const pts = new Map(planets.map((p) => [p.participant_id, { x: p.x, y: p.y }]));
+    const nodes = Array.from(map.querySelectorAll<HTMLElement>(".satellite[data-planet]"));
+    const paths = Array.from(map.querySelectorAll<SVGPathElement>("[data-edge-path]"));
+    if (!animated) {
+      for (const el of nodes) {
+        const p = planets.find((n) => n.participant_id === el.dataset.planet);
+        if (p) {
+          const a = projectPoint(p);
+          el.style.transform = "translate(" + a.x + "px," + a.y + "px) translate(-50%,-50%)";
+        }
+      }
+      for (const path of paths) {
+        const e = edges.find((e) => e.id === path.dataset.edgePath);
+        if (e) path.setAttribute("d", edgePath(e));
+      }
+      return;
+    }
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      const dt = now - last;
+      if (dt < 32) return;
+      last = now;
+      if (drag.current || line || popup || nodes.some((el) => el.matches(":hover,:focus-visible")))
+        return;
+      phase.current += Math.min(64, dt) * 0.00021;
+      for (const el of nodes) {
+        const p = planets.find((n) => n.participant_id === el.dataset.planet);
+        if (!p?.satellite_of) continue;
+        const parent = planets.find((n) => n.participant_id === p.satellite_of),
+          center = pts.get(p.satellite_of);
+        if (!parent || !center) continue;
+        const dx = p.x - parent.x,
+          dy = p.y - parent.y,
+          t = phase.current;
+        const pt = {
+          x: center.x + (dx * Math.cos(t) - dy * Math.sin(t)),
+          y: center.y + dy * Math.cos(t) + dx * Math.sin(t)
+        };
+        pts.set(p.participant_id, pt);
+        const a = projectPoint(pt);
+        el.style.transform = "translate(" + a.x + "px," + a.y + "px) translate(-50%,-50%)";
+      }
+      for (const path of paths) {
+        const e = edges.find((e) => e.id === path.dataset.edgePath);
+        if (e) path.setAttribute("d", edgePath(e, pts));
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [section, animated, canvas, view, draft, line, popup, taskPlans, messages]);
+
+  const [direction, setDirection] = useState("all");
+  const [showChart, setShowChart] = useState(false);
+  const rotate = (direction: number) => {
+    if (!planets.length || disabled || mapBusy || !mapLoaded) return;
+    const center =
+      planets.find((p) => p.assignments.some((a) => a.role === "chief")) ?? planets[0]!;
+    const angle = (direction * Math.PI) / 12;
+    snapshotNodes(
+      new Map(
+        planets.map((p) => {
+          const x = p.x - center.x,
+            y = p.y - center.y;
+          return [
+            p.participant_id,
+            {
+              x: center.x + x * Math.cos(angle) - y * Math.sin(angle),
+              y: center.y + x * Math.sin(angle) + y * Math.cos(angle)
+            }
+          ];
+        })
+      )
+    );
+  };
   const startDrag = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || mapBusy || !mapLoaded) return;
     wasDragging.current = false;
     if ((e.target as Element).closest(".edge-hit")) return;
     const target = (e.target as Element).closest<HTMLElement>("[data-planet]");
+    if (mode === "connect" && !target) {
+      setMode("move");
+      setLinkStart("");
+      setNotice("");
+    }
     if (mode === "connect" && target) return;
     if ((e.target as Element).closest("button") && !target) return;
     drag.current = {
@@ -521,7 +884,6 @@ export function TeamConsole({
       if (!cancelled && d.id) snapshotNodes(d.points);
       else if (!cancelled) {
         setView(d.nextView ?? d.view);
-        setMapDirty(true);
       } else {
         setView({ ...d.view });
         setCanvas((current) => ({ ...current }));
@@ -532,12 +894,19 @@ export function TeamConsole({
   };
   const openForm = (next: NonNullable<typeof formMode>) => {
     focusBeforeDialog.current = document.activeElement as HTMLElement;
+    pop(null);
+    styleAgent(
+      next === "edit"
+        ? (skins[selected] ?? costume(selected))
+        : { skin: looks[planets.length % looks.length]!, mood: "idle" }
+    );
     setFormError("");
     setLevel(next === "create" ? "A2" : (participant?.autonomy ?? "A2"));
     setFormMode(next);
     requestAnimationFrame(() => dialogRef.current?.showModal());
   };
   const closeForm = () => {
+    spawn.current = null;
     dialogRef.current?.close();
     setFormMode(null);
     focusBeforeDialog.current?.focus();
@@ -613,6 +982,16 @@ export function TeamConsole({
           autonomy: level,
           satellite: data.get("satellite") === "on"
         });
+        const id = next.participants[next.participants.length - 1]!.id;
+        setSkins((current) => ({ ...current, [id]: look }));
+        if (spawn.current && data.get("satellite") !== "on")
+          placement.current = {
+            id,
+            coords: new Map([
+              ...planets.map((p) => [p.participant_id, { x: p.x, y: p.y }] as const),
+              [id, spawn.current]
+            ])
+          };
         onSave(next);
         closeForm();
         return;
@@ -652,21 +1031,7 @@ export function TeamConsole({
               : p
           )
         };
-        const color = data.get("color");
-        if (colors.includes(color as (typeof colors)[number])) {
-          setCanvas((c) => ({
-            ...c,
-            nodes: planets.map((p) => ({
-              participant_id: p.participant_id,
-              x: p.x,
-              y: p.y,
-              color:
-                p.participant_id === participant.id ? (color as (typeof colors)[number]) : p.color,
-              satellite_of: p.satellite_of
-            }))
-          }));
-          setMapDirty(true);
-        }
+        setSkins((current) => ({ ...current, [participant.id]: look }));
         onSave(next);
         closeForm();
       }
@@ -681,183 +1046,313 @@ export function TeamConsole({
     ).values()
   ];
   return (
-    <section className={styles.console} aria-label="Stars — управление командой" data-variant="b">
+    <section
+      className={styles.console}
+      aria-label="Stars — управление командой"
+      data-variant="b"
+      data-stars-world={palette}
+      data-space={section}
+      data-fold={fold}
+      data-motion={animated}
+      data-tour={tour}
+      data-names={names}
+      data-paths={paths}
+    >
+      {tour && (
+        <Welcome
+          still={!animated}
+          close={() => {
+            showTour(false);
+            try {
+              localStorage.setItem("stars.intro.18", "1");
+            } catch {
+              warnStorage(true);
+            }
+          }}
+        />
+      )}
+      <button className="space-mobile" aria-label="Разделы Stars" onClick={() => setMenu(!menu)}>
+        <WorkspaceIcon name="panel-open" />
+      </button>
+      {menu && (
+        <button
+          className="space-dismiss"
+          aria-label="Закрыть меню"
+          onClick={() => setMenu(false)}
+        />
+      )}
+      <div
+        className="rail-pull"
+        aria-hidden="true"
+        onPointerDown={(e) => {
+          railStart.current = e.clientX;
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (
+            e.currentTarget.hasPointerCapture(e.pointerId) &&
+            Math.abs(e.clientX - railStart.current) > 20
+          )
+            collapse(e.clientX < railStart.current);
+        }}
+      />
       <aside className={"stars-navigation " + (menu ? "open" : "")} aria-label="Разделы Stars">
         <nav>
+          <a
+            href="/"
+            className="back-home"
+            aria-label="В Kosmora"
+            title="В Kosmora"
+            onClick={(e) => {
+              if ((dirty || mapDirty) && !confirm("Выйти из Stars без сохранения изменений?"))
+                e.preventDefault();
+            }}
+          >
+            <WorkspaceIcon name="arrow" />
+            <span>В Kosmora</span>
+          </a>
+          <button
+            className="world-brand"
+            title={fold ? "Развернуть меню" : "Свернуть меню"}
+            aria-label={fold ? "Развернуть меню" : "Свернуть меню"}
+            onClick={() => collapse(!fold)}
+          >
+            <WorkspaceIcon name={fold ? "panel-open" : "panel-close"} />
+            <span>Stars</span>
+            <i className="brand-star">
+              <WorkspaceIcon name="multi-agent" />
+            </i>
+          </button>
+          <a
+            href="/agent-studio"
+            aria-label="Agent Studio"
+            title="Agent Studio"
+            className="agent-studio-link"
+            onClick={(e) => {
+              if ((dirty || mapDirty) && !confirm("Выйти из Stars без сохранения изменений?"))
+                e.preventDefault();
+            }}
+          >
+            <WorkspaceIcon name="studio" />
+            <span>Agent Studio</span>
+          </a>
           {sections.map(([key, title, icon]) => (
             <button
               type="button"
               title={title}
+              data-destination={key}
               aria-label={title}
               aria-current={section === key ? "page" : undefined}
               key={key}
               onClick={() => navigate(key)}
             >
               <WorkspaceIcon name={icon} />
-              <span className="nav-label">{title}</span>
+              <span className="nav-label">{key === "members" ? "Участники" : title}</span>
             </button>
           ))}
+          <button
+            type="button"
+            title="Графики"
+            aria-label="Графики"
+            aria-pressed={showChart}
+            onClick={() => {
+              navigate("map");
+              setSelected("");
+              setSelectedEdge("");
+              setShowChart(!showChart);
+            }}
+          >
+            <WorkspaceIcon name="canvas" />
+            <span className="nav-label">Графики</span>
+          </button>
+          <button
+            type="button"
+            title="Организации"
+            aria-label="Организации"
+            onClick={() => {
+              if (!(mapDirty || dirty) || confirm("Перейти к списку организаций без сохранения?"))
+                onDirectory();
+            }}
+          >
+            <WorkspaceIcon name="projects" />
+            <span className="nav-label">Организации</span>
+          </button>
         </nav>
       </aside>
       <div className="stars-main">
-        <header className="main-header">
-          <div className="heading">
-            <button
-              className="icon-button mobile-menu"
-              onClick={() => setMenu((v) => !v)}
-              aria-label="Открыть разделы"
-            >
-              <WorkspaceIcon name="panel-open" />
-            </button>
-            <div>
-              <div className="breadcrumb">
-                <button onClick={onDirectory}>Stars</button>
-                <span>/</span>
-                {organization.configuration.name}
+        {section !== "map" && (
+          <div className="workspace-sky">
+            <Stardust x={0} y={0} />
+          </div>
+        )}
+        {section !== "map" && (
+          <header className="main-header">
+            <div className="heading">
+              <button
+                className="icon-button mobile-menu"
+                onClick={() => setMenu((v) => !v)}
+                aria-label="Открыть разделы"
+              >
+                <WorkspaceIcon name="panel-open" />
+              </button>
+              <div>
+                <div className="breadcrumb">
+                  <button onClick={onDirectory}>Stars</button>
+                  <span>/</span>
+                  {organization.configuration.name}
+                </div>
+                <h1>{activeSection[1]}</h1>
               </div>
-              <h1>{activeSection[1]}</h1>
             </div>
-          </div>
-          <div className="header-actions">
-            <Link
-              href="/agent-studio"
-              className="button"
-              aria-label="Agent Studio"
-              title="Agent Studio"
-              onClick={(event) => {
-                if (
-                  (dirty || mapDirty) &&
-                  !window.confirm("Отказаться от несохранённых изменений?")
-                )
-                  event.preventDefault();
-              }}
-            >
-              <WorkspaceIcon name="multi-agent" />
-              Agent Studio
-            </Link>
             <button
-              className="icon-button"
-              aria-label="Управление Stars"
-              title="Настройки команды"
-              onClick={() => navigate("settings")}
+              className="return-sky"
+              onClick={() => navigate("map")}
+              aria-label="Вернуться на карту"
             >
-              <WorkspaceIcon name="settings" />
+              <WorkspaceIcon name="close" />
             </button>
-            <button
-              className="button primary"
-              onClick={() => {
-                setSelected("");
-                openForm("create");
-              }}
-              disabled={disabled}
-            >
-              <WorkspaceIcon name="plus" />
-              Добавить агента
-            </button>
-          </div>
-        </header>
+          </header>
+        )}
+        {storageIssue && (
+          <p role="alert" className="console-notice">
+            Не удалось сохранить оформление на устройстве.
+          </p>
+        )}
         {(issue || mapIssue) && (
           <p role="alert" className="console-notice error">
             {issue || mapIssue}
+            {mapIssue && (
+              <button
+                onClick={() => {
+                  if (!mapDirty || confirm("Заменить локальную карту сохранённой?"))
+                    void reloadCanvas();
+                }}
+              >
+                Загрузить карту
+              </button>
+            )}
             <button onClick={onReload}>Обновить команду</button>
           </p>
         )}
-        {(receipt || notice) && (
+        {(notice || (receipt && section !== "map")) && (
           <p role="status" className="console-notice">
-            {receipt || notice}
+            {notice || receipt}
           </p>
         )}
         <div className="stars-workspace">
+          {section === "map" && showChart && (
+            <aside className="orbit-chart">
+              <button
+                type="button"
+                aria-label="Закрыть графики"
+                onClick={() => setShowChart(false)}
+              >
+                ×
+              </button>
+              <h2>Связи команды</h2>
+              <select
+                value={direction}
+                aria-label="Направление связей"
+                onChange={(e) => setDirection(e.target.value)}
+              >
+                <option value="all">Все связи</option>
+                <option value="in">Входящие</option>
+                <option value="out">Исходящие</option>
+              </select>
+              <p>
+                {planets.length} агентов · {edges.length} связей
+              </p>
+              {planets.map((p) => {
+                const n = edges.filter(
+                  (e) =>
+                    (direction !== "in" && e.from === p.participant_id) ||
+                    (direction !== "out" && e.to === p.participant_id)
+                ).length;
+                return (
+                  <div key={p.participant_id}>
+                    <span className="meter-label">
+                      <Face look={costume(p.participant_id)} />
+                      {p.name}
+                      <b>{n}</b>
+                    </span>
+                    <meter
+                      min={0}
+                      max={Math.max(1, edges.length)}
+                      value={n}
+                      aria-label={"Связи · " + p.name}
+                    />
+                  </div>
+                );
+              })}
+            </aside>
+          )}
           <div className="map-layout" hidden={section !== "map"}>
             <section className="map-region" aria-label="Карта агентов">
-              <div className="map-toolbar">
-                <p>
-                  <strong>{planets.length} участников</strong>
-                  <br />
-                  {mode === "connect"
-                    ? linkStart
-                      ? "Выберите вторую планету"
-                      : "Выберите две планеты для связи"
-                    : "Перетаскивайте планеты и фон карты"}
-                </p>
-                <div className="map-actions">
-                  {(mapIssue || !mapLoaded) && (
-                    <button
-                      className="button"
-                      disabled={mapBusy}
-                      onClick={() => {
-                        if (
-                          !mapDirty ||
-                          window.confirm("Заменить несохранённую карту серверной версией?")
-                        )
-                          void reloadCanvas();
-                      }}
-                    >
-                      Загрузить карту
-                    </button>
-                  )}
-                  <div className="segmented">
-                    <button
-                      aria-pressed={mode === "move"}
-                      onClick={() => {
-                        setMode("move");
-                        setLinkStart("");
-                      }}
-                    >
-                      Перемещение
-                    </button>
-                    <button
-                      aria-pressed={mode === "connect"}
-                      onClick={() => {
-                        setMode("connect");
-                        setLinkStart("");
-                      }}
-                    >
-                      Связать
-                    </button>
-                  </div>
-                  <button
-                    className="button subtle"
-                    onClick={() => void saveCanvas()}
-                    disabled={!mapDirty || mapBusy || disabled || !mapLoaded}
-                  >
-                    {mapBusy ? "Сохраняю…" : "Сохранить карту"}
-                  </button>
-                </div>
-              </div>
               <div
                 className="map"
                 ref={mapRef}
-                onPointerDown={startDrag}
-                onPointerMove={moveDrag}
-                onPointerUp={(e) => endDrag(e)}
-                onPointerCancel={(e) => endDrag(e, true)}
-                onWheel={(e) => {
-                  if (!e.ctrlKey && !e.metaKey) return;
+                tabIndex={0}
+                role="region"
+                aria-label="Карта команды. Enter — добавить агента, 0 — показать всех"
+                onPointerDown={touchStart}
+                onPointerMove={touchMove}
+                onPointerUp={(e) => touchEnd(e)}
+                onPointerCancel={(e) => touchEnd(e, true)}
+                onDoubleClick={(e) => {
+                  if (!disabled && !(e.target as Element).closest("button,.edge-hit")) {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    createAt(e.clientX - r.left, e.clientY - r.top);
+                  }
+                }}
+                onContextMenu={(e) => {
                   e.preventDefault();
-                  const rect = e.currentTarget.getBoundingClientRect(),
-                    x = e.clientX - rect.left,
-                    y = e.clientY - rect.top;
-                  const z = Math.max(0.15, Math.min(3, view.zoom * Math.exp(-e.deltaY * 0.005)));
-                  setView({
-                    zoom: z,
-                    x: x - ((x - view.x) * z) / view.zoom,
-                    y: y - ((y - view.y) * z) / view.zoom
-                  });
-                  setMapDirty(true);
+                  clearTimeout(hold.current);
+                  const r = e.currentTarget.getBoundingClientRect();
+                  openAt(
+                    e.clientX - r.left,
+                    e.clientY - r.top,
+                    (e.target as Element).closest<HTMLElement>("[data-planet]")?.dataset.planet ||
+                      ""
+                  );
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "0") fit();
+                  if (e.key === "+" || e.key === "=") zoomTo(Math.min(3, view.zoom * 1.18));
+                  if (e.key === "-") zoomTo(Math.max(0.15, view.zoom / 1.18));
+                  if (e.key === "Enter" && e.target === e.currentTarget && !disabled)
+                    createAt(size.width / 2, size.height / 2);
                 }}
               >
-                <div className="star-field" />
+                <Stardust x={view.x} y={view.y} />
                 <svg
                   className="team-lines"
                   aria-label="Связи между агентами"
                   width={size.width}
                   height={size.height}
                 >
+                  {line && (
+                    <path
+                      className="trail"
+                      d={
+                        "M" +
+                        projectPoint(planets.find((p) => p.participant_id === line.from)!).x +
+                        " " +
+                        projectPoint(planets.find((p) => p.participant_id === line.from)!).y +
+                        " L" +
+                        line.x +
+                        " " +
+                        line.y
+                      }
+                    />
+                  )}
                   {edges.map((e) => {
                     const d = edgePath(e);
                     return d ? (
-                      <g key={e.id}>
+                      <g
+                        key={e.id}
+                        data-dim={!!selected && e.from !== selected && e.to !== selected}
+                      >
+                        <path data-edge-path={e.id} d={d} className="flow-dot" />
                         <path
                           data-edge-path={e.id}
                           className={
@@ -866,6 +1361,7 @@ export function TeamConsole({
                           d={d}
                         />
                         <path
+                          data-edge-path={e.id}
                           className="edge-hit"
                           d={d}
                           role="button"
@@ -892,7 +1388,7 @@ export function TeamConsole({
                       </g>
                     ) : null;
                   })}
-                  {motion && activity && (
+                  {animated && activity && (
                     <circle key={activity.key} r="4" className="signal-particle">
                       <animateMotion
                         path={edgePath({ id: "signal", ...activity, kind: "chat", label: "" })}
@@ -946,7 +1442,7 @@ export function TeamConsole({
                         }
                       }}
                     >
-                      <span className="planet-sphere" />
+                      <Face look={costume(p.participant_id)} />
                       <strong>{p.name}</strong>
                       <small>
                         {p.satellite_of ? "Спутник · " : ""}
@@ -957,6 +1453,7 @@ export function TeamConsole({
                 })}
                 {!planets.length && (
                   <div className="empty map-empty">
+                    <Face look={{ skin: "violet", mood: "happy" }} />
                     <h2>Соберите свою команду</h2>
                     <p>
                       Создайте первого агента. Он появится на карте, а субагенты будут его
@@ -964,7 +1461,10 @@ export function TeamConsole({
                     </p>
                     <button
                       className="button primary"
-                      onClick={() => openForm("create")}
+                      onClick={() => {
+                        setSelected("");
+                        openForm("create");
+                      }}
                       disabled={disabled}
                     >
                       Добавить агента
@@ -972,84 +1472,115 @@ export function TeamConsole({
                   </div>
                 )}
               </div>
-              <footer className="map-footer">
-                <div className="legend">
-                  <span>
-                    <i />
-                    Подчинение
-                  </span>
-                  <span className="chat">
-                    <i />
-                    Чат
-                  </span>
-                  <span className="dependency">
-                    <i />
-                    Связь задач
-                  </span>
-                  <span className="satellite">
-                    <i />
-                    Субагент
-                  </span>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={motion}
-                      onChange={(e) => {
-                        setMotion(e.target.checked);
-                        if (!e.target.checked) setActivity(null);
+              {popup && (
+                <div
+                  className="sky-context"
+                  style={{
+                    left: Math.max(6, Math.min(popup.x, size.width - 234)),
+                    top: Math.max(6, Math.min(popup.y, size.height - 308))
+                  }}
+                >
+                  {popup.id ? (
+                    <>
+                      <button
+                        onClick={() => {
+                          choose(popup.id);
+                          pop(null);
+                        }}
+                      >
+                        Открыть профиль
+                      </button>
+                      <button
+                        onClick={() => {
+                          pop(null);
+                          openChat(popup.id);
+                        }}
+                      >
+                        Написать агенту
+                      </button>
+                      <button
+                        disabled={disabled}
+                        onClick={() => {
+                          setMode("connect");
+                          setLinkStart(popup.id);
+                          setNotice("Выберите второго агента");
+                          pop(null);
+                        }}
+                      >
+                        Связать с агентом
+                      </button>
+                      <button
+                        disabled={disabled}
+                        onClick={() => {
+                          setSelected(popup.id);
+                          openForm("create");
+                        }}
+                      >
+                        Создать субагента
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button disabled={disabled} onClick={() => createAt(popup.x, popup.y)}>
+                        Создать агента
+                      </button>
+                      <button
+                        onClick={() => {
+                          fit();
+                          pop(null);
+                        }}
+                      >
+                        Показать всю команду
+                      </button>
+                      <button
+                        onClick={() => {
+                          rotate(-1);
+                          pop(null);
+                        }}
+                      >
+                        Повернуть влево
+                      </button>
+                      <button
+                        onClick={() => {
+                          rotate(1);
+                          pop(null);
+                        }}
+                      >
+                        Повернуть вправо
+                      </button>
+                      <button onClick={() => navigate("settings")}>Оформление карты</button>
+                      <button
+                        onClick={() => {
+                          showTour(true);
+                          pop(null);
+                        }}
+                      >
+                        Как пользоваться Stars
+                      </button>
+                    </>
+                  )}
+                  {mapDirty && (
+                    <button
+                      disabled={disabled || mapBusy}
+                      onClick={() => {
+                        void saveCanvas();
+                        pop(null);
                       }}
-                    />
-                    Анимации
-                  </label>
+                    >
+                      Сохранить карту
+                    </button>
+                  )}
                 </div>
-                <div className="map-tools">
-                  <button
-                    className="icon-button"
-                    aria-label="Уменьшить карту"
-                    onClick={() => {
-                      zoomTo(Math.max(0.15, view.zoom / 1.2));
-                    }}
-                  >
-                    −
-                  </button>
-                  <label>
-                    <span className="sr-only">Масштаб карты</span>
-                    <input
-                      aria-label="Масштаб карты"
-                      type="range"
-                      min="15"
-                      max="300"
-                      value={Math.round(view.zoom * 100)}
-                      onChange={(e) => {
-                        zoomTo(Number(e.target.value) / 100);
-                      }}
-                    />
-                  </label>
-                  <span>{Math.round(view.zoom * 100)}%</span>
-                  <button
-                    className="icon-button"
-                    aria-label="Увеличить карту"
-                    onClick={() => {
-                      zoomTo(Math.min(3, view.zoom * 1.2));
-                    }}
-                  >
-                    +
-                  </button>
-                  <button
-                    className="icon-button"
-                    title="Показать всю команду"
-                    aria-label="Показать всю команду"
-                    onClick={fit}
-                  >
-                    <WorkspaceIcon name="canvas" />
-                  </button>
-                </div>
-              </footer>
+              )}
             </section>
             {(planet || edge) && (
-              <aside className="stars-inspector" aria-label="Выбранный агент или связь">
+              <aside
+                className="stars-inspector"
+                data-tab={planet ? inspectorTab : "edge"}
+                aria-label="Выбранный агент или связь"
+              >
                 <div className="inspector-top">
-                  {planet ? "Агент команды" : "Связь агентов"}
+                  {planet ? "Профиль" : "Связь агентов"}
                   <button
                     className="icon-button"
                     aria-label="Закрыть карточку"
@@ -1064,7 +1595,7 @@ export function TeamConsole({
                 {planet ? (
                   <>
                     <div className="profile">
-                      <div className={"profile-planet " + planet.color} />
+                      <Face look={costume(planet.participant_id)} />
                       <h2>{planet.name}</h2>
                       <p className="role">{planet.function}</p>
                       <span className={"status " + (planet.status === "paused" ? "paused" : "")}>
@@ -1078,7 +1609,9 @@ export function TeamConsole({
                       {[
                         ["overview", "Обзор"],
                         ["chat", "Чат"],
-                        ["tasks", "Задачи"]
+                        ["tasks", "Задачи"],
+                        ["prefs", "Параметры"],
+                        ["memory", "Память"]
                       ].map(([key, title]) => (
                         <button
                           key={key}
@@ -1089,7 +1622,7 @@ export function TeamConsole({
                         </button>
                       ))}
                     </div>
-                    <div className="inspector-content">
+                    <div className="inspector-content" data-inspect={inspectorTab}>
                       {inspectorTab === "overview" ? (
                         <>
                           <div className="detail-row">
@@ -1110,7 +1643,7 @@ export function TeamConsole({
                             <strong>{planet.autonomy}</strong> ·{" "}
                             {permissionLabels[levelNumber(planet.autonomy)]}
                             <p className="bottom-note">
-                              Потолок после всех ограничений:{" "}
+                              Доступно с учётом ограничений —{" "}
                               {organization.assignments
                                 .filter((a) =>
                                   planet.assignments.some((p) => p.id === a.assignment_id)
@@ -1122,38 +1655,85 @@ export function TeamConsole({
                           <button
                             className="button subtle"
                             onClick={() => {
+                              setSelected("");
+                              setNotice("Выберите второго агента");
                               setEdgeFrom(planet.participant_id);
                               setMode("connect");
                               setLinkStart(planet.participant_id);
                             }}
                           >
-                            Нарисовать связь
+                            Связать с агентом
                           </button>
                         </>
+                      ) : inspectorTab === "prefs" ? (
+                        <AgentControls
+                          key={selected + organization.version}
+                          id={selected}
+                          draft={draft}
+                          save={onSave}
+                          disabled={disabled}
+                        />
+                      ) : inspectorTab === "memory" ? (
+                        <OrganizationMemory
+                          key={selected + organization.version}
+                          agent={selected}
+                          organization={organization}
+                          disabled={disabled}
+                          onAccessLost={onAccessLost}
+                        />
                       ) : inspectorTab === "chat" ? (
                         <>
-                          <p className="description">
-                            Полный чат с агентом, история ответов и запуск работы.
-                          </p>
+                          <TeamChat
+                            key={planet.participant_id + ":" + organization.version}
+                            organization={organization}
+                            room={{ kind: "agent", id: planet.participant_id }}
+                            setRoom={setRoom}
+                            onActivity={flash}
+                            onAccessLost={onAccessLost}
+                            disabled={disabled}
+                            avatar={(id) => <Face look={costume(id)} />}
+                            compact
+                          />
                           <button
-                            className="button primary"
+                            className="button"
                             onClick={() => openChat(planet.participant_id)}
                           >
-                            <WorkspaceIcon name="chats" />
-                            Открыть чат
+                            Все диалоги
                           </button>
                         </>
                       ) : (
                         <>
-                          <p className="description">
-                            Все задачи команды, зависимости, передачи, проверка и запуск исполнения.
-                          </p>
+                          {taskPlans
+                            .filter((plan) => plan.organization_version === organization.version)
+                            .flatMap((plan) =>
+                              plan.input.nodes
+                                .filter((n) =>
+                                  planet.assignments.some((a) => a.id === n.assignment_id)
+                                )
+                                .map((n) => (
+                                  <div className="detail-row" key={plan.input.title + n.id}>
+                                    <small>{plan.input.title}</small>
+                                    <strong>{n.title}</strong>
+                                  </div>
+                                ))
+                            )}
+                          {!taskPlans.some(
+                            (plan) =>
+                              plan.organization_version === organization.version &&
+                              plan.input.nodes.some((n) =>
+                                planet.assignments.some((a) => a.id === n.assignment_id)
+                              )
+                          ) && (
+                            <p className="description">
+                              В загруженных планах нет поручений для этого агента.
+                            </p>
+                          )}
                           <button className="button primary" onClick={() => navigate("tasks")}>
                             Открыть задачи
                           </button>
                         </>
                       )}
-                      <div className="inspector-actions">
+                      <div className="inspector-actions" hidden={inspectorTab !== "overview"}>
                         <button
                           className="button subtle"
                           onClick={() => openForm("edit")}
@@ -1198,7 +1778,7 @@ export function TeamConsole({
                   </>
                 ) : (
                   edge && (
-                    <div className="inspector-content">
+                    <div className="inspector-content" data-inspect={inspectorTab}>
                       <h2>{edge.label || edgeNames[edge.kind]}</h2>
                       <p className="connection-summary">
                         {planets.find((p) => p.participant_id === edge.from)?.name} →{" "}
@@ -1268,44 +1848,78 @@ export function TeamConsole({
                     setRoom={setRoom}
                     disabled={disabled}
                     onAccessLost={onAccessLost}
+                    avatar={(id) => <Face look={costume(id)} />}
                     onActivity={flash}
                     advanced={panels.chat}
+                    inspect={(id, tab) => {
+                      setSelected(id);
+                      setSelectedEdge("");
+                      setInspectorTab(tab);
+                      navigate("map");
+                    }}
                   />
                 ) : key === "agents" ? (
                   <>
                     <div className="content-heading">
                       <div>
-                        <h2>Ваша команда</h2>
-                        <p>
-                          Одна планета — один участник. Назначения и история сохраняются отдельно.
-                        </p>
+                        <label className="crew-search">
+                          <WorkspaceIcon name="search" />
+                          <input
+                            type="search"
+                            aria-label="Найти агента"
+                            placeholder="Имя или роль"
+                            value={filter}
+                            onChange={(e) => setFilter(e.target.value)}
+                          />
+                        </label>
                       </div>
                       <button
                         className="button"
-                        onClick={() => openForm("create")}
+                        onClick={() => {
+                          setSelected("");
+                          openForm("create");
+                        }}
                         disabled={disabled}
                       >
                         Добавить агента
                       </button>
                     </div>
-                    {planets.map((p) => (
-                      <button
-                        key={p.participant_id}
-                        className="agent-row"
-                        onClick={() => {
-                          setSelected(p.participant_id);
-                          navigate("map");
-                        }}
-                      >
-                        <span className={"profile-planet " + p.color} />
-                        <span className="agent-row-info">
-                          <strong>{p.name}</strong>
-                          <small>{p.function}</small>
-                        </span>
-                        <span>{p.autonomy}</span>
-                        <WorkspaceIcon name="arrow" />
-                      </button>
-                    ))}
+                    <div className="crew-list">
+                      {planets
+                        .filter((p) =>
+                          (p.name + " " + p.function)
+                            .toLowerCase()
+                            .includes(filter.toLowerCase().trim())
+                        )
+                        .map((p) => (
+                          <button
+                            key={p.participant_id}
+                            className="agent-row"
+                            onClick={() => {
+                              setSelected(p.participant_id);
+                              setInspectorTab("overview");
+                              setSelectedEdge("");
+                              navigate("map");
+                            }}
+                          >
+                            <Face look={costume(p.participant_id)} />
+                            <span className="agent-row-info">
+                              <strong>{p.name}</strong>
+                              <small>
+                                {p.status === "paused" ? "На паузе · " : ""}
+                                {p.function}
+                              </small>
+                            </span>
+                            <span>{p.autonomy}</span>
+                            <WorkspaceIcon name="arrow" />
+                          </button>
+                        ))}
+                    </div>
+                    <p className="no-match">
+                      {filter
+                        ? "Никого не нашли. Попробуйте другое имя."
+                        : "Добавьте первого агента на карту."}
+                    </p>
                     <details className="advanced">
                       <summary>Расширенная структура и назначения</summary>
                       {panels.advanced}
@@ -1351,6 +1965,7 @@ export function TeamConsole({
                       ))
                     ) : (
                       <div className="empty">
+                        <Face look={{ skin: "orbi", mood: "think" }} />
                         <h3>Опубликованных файлов пока нет</h3>
                         <p>Результаты выполнения также доступны в задачах и чатах агентов.</p>
                         <button className="button" onClick={() => navigate("tasks")}>
@@ -1402,40 +2017,67 @@ export function TeamConsole({
                         </div>
                       </article>
                     ))}
-                    {!messages.items.length && <p className="description">Сообщений пока нет.</p>}
+                    {!messages.items.length && (
+                      <p className="description">Новые сообщения команды появятся здесь.</p>
+                    )}
                   </>
                 ) : (
                   <>
                     {key === "settings" && (
                       <>
-                        <h2>Правила команды</h2>
-                        <Permission
-                          value={draft.autonomy}
-                          onChange={(autonomy) => onChange({ ...draft, autonomy })}
-                          label="Уровень разрешений команды"
-                        />
-                        <div className="setting-actions">
-                          <button
-                            className="button primary"
-                            disabled={!dirty || busy || mustRefresh}
-                            onClick={() => onSave(draft)}
-                          >
-                            Сохранить структуру
-                          </button>
-                          <button className="button" onClick={onReload} disabled={busy}>
-                            Загрузить сохранённую версию
-                          </button>
-                        </div>
-                        <p className="description">
-                          Версия {organization.version}.{" "}
-                          {dirty
-                            ? "Есть несохранённые изменения."
-                            : "Изменения структуры сохранены."}{" "}
-                          Уровни не заменяют отдельные разрешения на устройства и сервисы.
-                        </p>
+                        <Preferences
+                          dirty={dirty}
+                          palette={palette}
+                          select={setPalette}
+                          options={{ motion, names, paths }}
+                          update={(id, value) =>
+                            ({ motion: setMotion, names: setNames, paths: setPaths })[id](value)
+                          }
+                          actors={["violet", "orbi"].map((skin, i) =>
+                            planets[i] ? costume(planets[i].participant_id) : { skin, mood: "idle" }
+                          )}
+                          again={() => {
+                            navigate("map");
+                            showTour(true);
+                          }}
+                        >
+                          <h2>Правила команды</h2>
+                          <Permission
+                            value={draft.autonomy}
+                            onChange={(autonomy) => onChange({ ...draft, autonomy })}
+                            label="Уровень разрешений команды"
+                          />
+                          <div className="setting-actions">
+                            <button
+                              className="button primary"
+                              disabled={!dirty || busy || mustRefresh}
+                              onClick={() => onSave(draft)}
+                            >
+                              Сохранить структуру
+                            </button>
+                            <button className="button" onClick={onReload} disabled={busy}>
+                              Загрузить сохранённую версию
+                            </button>
+                          </div>
+                          <p className="description">
+                            Версия {organization.version}.{" "}
+                            {dirty
+                              ? "Есть несохранённые изменения."
+                              : "Изменения структуры сохранены."}{" "}
+                            Уровни не заменяют отдельные разрешения на устройства и сервисы.
+                          </p>
+                          {panels.settings}
+                        </Preferences>
                       </>
                     )}
-                    {panels[key]}
+                    {key === "members" && (
+                      <a href="/stars/organizations/members" className="button">
+                        Мои приглашения и должности
+                      </a>
+                    )}
+                    {key !== "settings" &&
+                      (key !== "memory" || section === "memory") &&
+                      panels[key]}
                     {key === "tasks" && (
                       <details className="advanced">
                         <summary>Расписание и инициативы</summary>
@@ -1450,12 +2092,15 @@ export function TeamConsole({
       </div>
       <dialog
         ref={dialogRef}
-        onCancel={() => setFormMode(null)}
+        onCancel={() => {
+          spawn.current = null;
+          setFormMode(null);
+        }}
         onClose={() => focusBeforeDialog.current?.focus()}
         aria-labelledby="stars-agent-dialog-title"
       >
         {formMode && (
-          <form key={formMode + ":" + selected} onSubmit={submitForm}>
+          <form data-editor={formMode} key={formMode + ":" + selected} onSubmit={submitForm}>
             <div className="dialog-header">
               <h2 id="stars-agent-dialog-title">
                 {formMode === "create"
@@ -1478,6 +2123,7 @@ export function TeamConsole({
             <div className="dialog-body">
               {formMode === "create" || formMode === "edit" ? (
                 <>
+                  <Wardrobe look={look} onChange={styleAgent} />
                   <label className="form-label">
                     Имя
                     <input
@@ -1544,23 +2190,6 @@ export function TeamConsole({
                           defaultValue={participant?.agent_profile?.behavior}
                         />
                       </label>
-                      <label className="form-label">
-                        Цвет планеты
-                        <select name="color" className="form-input" defaultValue={planet?.color}>
-                          {colors.map((color) => (
-                            <option key={color} value={color}>
-                              {
-                                {
-                                  blue: "Стальной",
-                                  ice: "Ледяной",
-                                  sand: "Песочный",
-                                  slate: "Графитовый"
-                                }[color]
-                              }
-                            </option>
-                          ))}
-                        </select>
-                      </label>
                     </>
                   )}
                   <label className="form-label">
@@ -1604,7 +2233,8 @@ export function TeamConsole({
               ) : (
                 <>
                   <label className="form-label">
-                    Тип связи
+                    {planets.find((p) => p.participant_id === edgeFrom)?.name} →{" "}
+                    {planets.find((p) => p.participant_id === edgeTo)?.name} · Тип связи
                     <select className="form-input" name="kind">
                       <option value="collaboration">Сотрудничество</option>
                       <option value="chat">Чат</option>

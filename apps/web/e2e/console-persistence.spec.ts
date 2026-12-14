@@ -9,18 +9,15 @@ test("persists a selected workspace across reload without creating a project", a
   });
 
   await page.goto("/");
-  await page.getByLabel("Режимы Kosmora", { exact: true }).click();
-  await page
-    .locator(".workspace-mode-menu")
-    .getByRole("button", { name: "Koswork", exact: true })
-    .click();
-  await expect(page.getByRole("button", { name: "Работа", exact: true })).toHaveAttribute(
+  await page.locator(".account-trigger").click();
+  await page.locator(".account-menu").getByRole("button", { name: "Koswork", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Work", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true"
   );
 
   await page.reload();
-  await expect(page.getByRole("button", { name: "Работа", exact: true })).toHaveAttribute(
+  await expect(page.getByRole("button", { name: "Work", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true"
   );
@@ -32,7 +29,7 @@ test("keeps the persisted workspace usable at 390x844", async ({ page }) => {
   await page.goto("/");
 
   const mobileNav = page.getByRole("navigation", { name: "Мобильная навигация" });
-  await mobileNav.getByRole("button", { name: "Режимы", exact: true }).click();
+  await mobileNav.getByRole("button", { name: "Все разделы", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Ваше пространство" })
     .locator(".drawer-modes")

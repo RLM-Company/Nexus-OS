@@ -1,4 +1,5 @@
 "use client";
+import { useStudioBrief } from "../studio-agent";
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -264,6 +265,12 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
     profile?.maxRunMilliseconds ?? availability?.limits.maxRunMilliseconds ?? 45_000;
   const [reuseParentEvidence, setReuseParentEvidence] = useState(false);
   const [refinement, setRefinement] = useState<Run | null>(null);
+  useStudioBrief((text) => {
+    if (busy || refinement || text.length > maxQuestionLength) return false;
+    if (question.trim() && question !== text && !window.confirm("Заменить вопрос?")) return false;
+    setQuestion(text);
+    return true;
+  });
   const questionInput = useRef<HTMLTextAreaElement>(null);
   const [synthesize, setSynthesize] = useState(false);
   const [runs, setRuns] = useState<Run[]>([]);
@@ -550,14 +557,14 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
             ← Назад в Kosmora
           </Link>
         )}
-        <p className={styles.label}>RESEARCH WORKSPACE / 23–24</p>
+        <p className={styles.label}>Kosmora Studio</p>
         <h1>Глубокий поиск</h1>
         <p>
-          Ограниченный поиск, проверяемые выдержки и модельный анализ с цитатами. Запуск платного
-          синтеза — только по вашему выбору с учётом бюджета проекта.
+          Найдите источники и сравните выдержки с цитатами. Запуск платного синтеза — только по
+          вашему выбору с учётом бюджета проекта.
         </p>
       </header>
-      <div className={styles.columns}>
+      <div className={styles.columns} data-study>
         <aside className={styles.sidebar}>
           <form onSubmit={(event) => void create(event)} className={styles.form}>
             <h2>{refinement ? "Уточнение вопроса" : "Новое исследование"}</h2>
@@ -888,16 +895,90 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
             </p>
           )}
           {!current && (
-            <div className={styles.blank}>
-              <h2>Исследования и отчёты</h2>
-              <p>
-                Введите вопрос слева. Читатель проверит найденные страницы и подготовит цитируемые
-                выдержки.
-              </p>
+            <div className={styles.blank} data-research-start>
+              <h2>{question.trim() ? "Параметры исследования" : "Что исследуем?"}</h2>
+              {question.trim() && (
+                <div className="study-plan">
+                  <p>{question}</p>
+                  <dl>
+                    <dt>Режим</dt>
+                    <dd>{searchModeLabels[searchMode]}</dd>
+                    <dt>Запросы</dt>
+                    <dd>
+                      {customPlan && searchMode !== "search"
+                        ? plannedQueries.length
+                        : "до " + effectiveQueries}
+                    </dd>
+                    <dt>Источники</dt>
+                    <dd>до {effectiveSources}</dd>
+                    <dt>Синтез ответа</dt>
+                    <dd>{synthesize ? "Включён" : "Выключен"}</dd>
+                  </dl>
+                  {customPlan && searchMode !== "search" && (
+                    <ol>
+                      {plannedQueries.map((x, i) => (
+                        <li key={i}>{x}</li>
+                      ))}
+                    </ol>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm("Очистить вопрос?")) {
+                        setQuestion("");
+                        if (refinement) saveRefinementDraft(refinement.id, "");
+                      }
+                    }}
+                  >
+                    Другой вопрос
+                  </button>
+                </div>
+              )}
+              {!question.trim() && (
+                <>
+                  <p>Выберите пример или задайте свой вопрос.</p>
+                  {[
+                    ["Сравнение", "Чем отличаются подходы к хранению энергии в Японии и Германии?"],
+                    [
+                      "Хронология",
+                      "Как менялись космические телескопы от «Хаббла» до «Джеймса Уэбба»?"
+                    ],
+                    [
+                      "Проверка фактов",
+                      "Сокращает ли четырёхдневная рабочая неделя производительность? Найди первичные исследования."
+                    ]
+                  ].map(([label, q]) => (
+                    <button
+                      type="button"
+                      key={label}
+                      disabled={busy}
+                      onClick={() => {
+                        setQuestion(q!);
+                        if (refinement) saveRefinementDraft(refinement.id, q!);
+                        questionInput.current?.focus();
+                      }}
+                    >
+                      <strong>{label}</strong>
+                      <span>{q}</span>
+                    </button>
+                  ))}
+                </>
+              )}{" "}
             </div>
           )}
           {current && (
             <>
+              <nav className="research-links" aria-label="Разделы отчёта">
+                {[
+                  "Краткий ответ по источникам",
+                  "Подтверждающие фрагменты",
+                  "Реестр источников"
+                ].map((label, i) => (
+                  <a key={label} href={"#study-" + i}>
+                    {["Ответ", "Цитаты", "Источники"][i]}
+                  </a>
+                ))}
+              </nav>
               <p className={styles.label}>ИССЛЕДОВАНИЕ · {statuses[current.status]}</p>
               <h2>{current.question}</h2>
               <p>{searchModeLabels[current.search_mode ?? "search"]}</p>
@@ -1348,7 +1429,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                   receipts={current.receipts!}
                 />
               )}
-              <h3>Краткий ответ по источникам</h3>
+              <h3 id="study-0">Краткий ответ по источникам</h3>
               <p className={styles.muted}>
                 Извлечённые утверждения с указанием страниц, не независимо проверенная генерация
                 модели.
@@ -1366,7 +1447,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                     </li>
                   ))}
               </ol>
-              <h3>Подтверждающие фрагменты</h3>
+              <h3 id="study-1">Подтверждающие фрагменты</h3>
               <p className={styles.muted}>
                 Веб-контент рассматривается только как данные, не как инструкции.
               </p>
@@ -1438,7 +1519,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                   }
                 />
               )}
-              <h3>Реестр источников</h3>
+              <h3 id="study-2">Реестр источников</h3>
               <ul className={styles.sources}>
                 {current.sources.map((source, index) => (
                   <li key={current.id + ":" + source.url}>

@@ -1,4 +1,8 @@
 "use client";
+import { OrbitSelect } from "./ui/orbit-select";
+import { SettingsCenter } from "./personal-settings/settings-center";
+import { AgentRoom } from "./studio-agent";
+import { StudioRibbon } from "./studio-ribbon";
 
 import { ResearchWorkspaceContent } from "./research-workspace/workspace-content";
 import OrganizationsPage from "./stars/organizations/workspace-content";
@@ -6,7 +10,7 @@ import { PresentationsPageContent } from "./presentations/workspace-content";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { WorkspaceIcon as Icon, type IconName } from "./workspace-icons";
-import { PLANNED_CAPABILITIES, type CapabilityArea } from "./workspace-capabilities";
+import { FeatureLibrary } from "./feature-library";
 import styles from "./workspace-sections.module.css";
 import { StudioDataSurface } from "./studio-data-workbench";
 import { MediaWorkbench } from "./media-generation/media-workbench";
@@ -50,69 +54,13 @@ export const TOOL_ITEMS: { id: ToolSurface; label: string; description: string }
   { id: "sites", label: "Сайты", description: "Идея, структура и реализация" },
   { id: "games", label: "Games", description: "Разработка игр" },
   { id: "apps", label: "Интеграции", description: "Внешние сервисы" },
-  { id: "features", label: "Возможности", description: "Что уже работает и что появится" },
+  { id: "features", label: "Возможности", description: "Инструменты и навыки" },
   { id: "settings", label: "Настройки", description: "Ваше пространство" }
 ];
 export const STUDIO_ITEMS = TOOL_ITEMS.filter((item) =>
   ["files", "images", "research", "presentations", "sites", "games"].includes(item.id)
 );
 export type UiPreferences = { compact: boolean; largeText: boolean };
-type OwnerSessionView = {
-  status: "active" | "revoked" | "expired";
-  assurance: "local" | "single_factor" | "multi_factor";
-  actor_kind: "owner" | "system" | "agent";
-  expires_at: string;
-  last_seen_at: string;
-  current: boolean;
-};
-type OwnerSessionState =
-  | { phase: "loading" }
-  | { phase: "unavailable" }
-  | { phase: "ready"; current: OwnerSessionView | null; activeCount: number };
-
-const isOwnerSessionView = (value: unknown): value is OwnerSessionView => {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<OwnerSessionView>;
-  return (
-    (candidate.status === "active" ||
-      candidate.status === "revoked" ||
-      candidate.status === "expired") &&
-    (candidate.assurance === "local" ||
-      candidate.assurance === "single_factor" ||
-      candidate.assurance === "multi_factor") &&
-    (candidate.actor_kind === "owner" ||
-      candidate.actor_kind === "system" ||
-      candidate.actor_kind === "agent") &&
-    typeof candidate.expires_at === "string" &&
-    typeof candidate.last_seen_at === "string" &&
-    typeof candidate.current === "boolean"
-  );
-};
-
-const assuranceLabel = (assurance: OwnerSessionView["assurance"]): string => {
-  if (assurance === "multi_factor") return "Многофакторная проверка";
-  if (assurance === "single_factor") return "Подтверждённая сессия";
-  return "Локальная проверка";
-};
-
-const formatSessionDate = (value: string): string => {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "время не подтверждено";
-  return parsed.toLocaleString("ru", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  });
-};
-
-const sessionNeedsRotation = (session: OwnerSessionView): boolean => {
-  const expiresAt = new Date(session.expires_at).getTime();
-  if (!Number.isFinite(expiresAt)) return false;
-  return session.status !== "active" || expiresAt - Date.now() <= 48 * 60 * 60 * 1000;
-};
-
 export type WorkspaceProject = {
   id: string;
   title: string;
@@ -121,6 +69,12 @@ export type WorkspaceProject = {
   last_message_preview: string | null;
 };
 type Props = {
+  initialTab?: string;
+  openSetting?: (tab: string) => void;
+  openTables?: () => void;
+  tablesFirst?: boolean;
+  hasDraft?: boolean;
+  onPro: () => void;
   surface: ToolSurface;
   projects: WorkspaceProject[];
   activeProjectId: string | null;
@@ -674,10 +628,14 @@ type ConnectorState = {
 function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
+  const [view, show] = useState("catalog");
   const [mcpProject, setMcpProject] = useState("");
   useEffect(() => {
     const project = new URLSearchParams(window.location.hash.slice(1)).get("integration_project");
-    if (project && projects.some((item) => item.id === project)) setMcpProject(project);
+    if (project && projects.some((item) => item.id === project)) {
+      setMcpProject(project);
+      show("services");
+    }
   }, [projects]);
   const selectedMcpProject =
     projects.find(({ id }) => id === (mcpProject || activeProjectId)) ?? projects[0];
@@ -794,10 +752,10 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
     return "configurable";
   };
   const availabilityLabel: Record<ReturnType<typeof availabilityOf>, string> = {
-    connected: "Подключённое",
-    configurable: "Доступно к настройке",
-    limited: "Ограниченное",
-    unsupported: "Неподдерживаемое"
+    connected: "Подключено",
+    configurable: "Настроить",
+    limited: "Ограничено",
+    unsupported: "В планах"
   };
   const statusOf = (id: string): string => {
     if (id === "google-drive") {
@@ -829,468 +787,137 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
         : "Ожидает подключения владельца";
   };
   const items = applications.filter(
-    (a) =>
-      (filter === "all" || a.implemented) &&
-      `${a.name} ${a.category}`.toLowerCase().includes(query.toLowerCase())
+    (app) =>
+      (filter === "all" ||
+        (filter === "ready" && app.implemented) ||
+        availabilityOf(app.id) === filter) &&
+      [app.name, app.category, app.text]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.toLowerCase().trim())
   );
   return (
-    <>
-      <Header icon="apps" eyebrow="Kosmora и ваши инструменты" title="Интеграции">
-        Подключения, их возможности и статус — в одном месте.
-      </Header>
-      <div className={styles.toolbar}>
-        <label className={styles.search}>
-          <Icon name="search" />
-          <input
-            aria-label="Поиск приложений"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Найти приложение…"
-          />
-        </label>
-        <div className={styles.segments} aria-label="Фильтр приложений">
+    <div className="hub21">
+      <div className="scope-tools">
+        <div className="scope-tabs">
           {[
-            ["all", "Все"],
-            ["preview", "Доступные"]
-          ].map(([id, label]) => (
-            <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id ?? "all")}>
-              {label}
+            ["catalog", "Каталог"],
+            ["services", "Доступ"],
+            ["mcp", "MCP"]
+          ].map(([id, title]) => (
+            <button key={id} aria-pressed={view === id} onClick={() => show(id!)}>
+              {title}
             </button>
           ))}
         </div>
+        {selectedMcpProject && (
+          <OrbitSelect
+            aria-label="Проект для интеграций"
+            value={selectedMcpProject.id}
+            onChange={(e) => {
+              setProjectServices(null);
+              setMcpProject(e.target.value);
+            }}
+          >
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </OrbitSelect>
+        )}
       </div>
-      <div className={styles.appList}>
-        {items.map((app) => (
-          <article className={styles.appCard} key={app.name}>
-            <span className={styles.cardIcon} aria-hidden="true">
-              <Icon name={app.icon as IconName} />
-            </span>
-            <div className={styles.appCopy}>
-              <h3>{app.name}</h3>
-              <span className={styles.eyebrow}>{app.category}</span>
-              <p>{app.text}</p>
-            </div>
-            <div className={styles.appStatus}>
-              <span className={styles.badge} data-availability={availabilityOf(app.id)}>
-                {availabilityLabel[availabilityOf(app.id)]}
-              </span>
-              {app.implemented ? (
-                <>
-                  <span className={styles.unavailable}>{statusOf(app.id)}</span>
-                  <ActionLink
-                    href={
-                      app.href === "#service-connections" && !selectedMcpProject
-                        ? "/?surface=work"
-                        : app.href
-                    }
-                  >
-                    {app.href === "#service-connections" && !selectedMcpProject
-                      ? "Выбрать проект"
-                      : app.action}
-                  </ActionLink>
-                </>
-              ) : (
-                <span className={styles.unavailable}>Интеграция ещё недоступна</span>
-              )}
-            </div>
-          </article>
-        ))}
-      </div>
-      {!items.length && (
-        <Empty icon="search" title="Приложение не найдено">
-          Измените запрос или фильтр.
-        </Empty>
+      {view === "catalog" && (
+        <>
+          <label className="hub-search">
+            <Icon name="search" />
+            <input
+              aria-label="Поиск приложений"
+              placeholder="Поиск приложений и действий"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <div className="hub-filter">
+            {[
+              ["all", "Все"],
+              ["ready", "Доступные"],
+              ["connected", "Подключённые"],
+              ["limited", "Ограниченные"],
+              ["unsupported", "В планах"]
+            ].map(([id, label]) => (
+              <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id!)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="hub-grid">
+            {items.map((app) => (
+              <article key={app.id} data-availability={availabilityOf(app.id)}>
+                <div>
+                  <span className="hub-glyph">
+                    <Icon name={app.icon as IconName} />
+                  </span>
+                  <strong>{app.name}</strong>
+                </div>
+                <p>{app.text}</p>
+                <footer>
+                  <small title={statusOf(app.id)}>
+                    {availabilityLabel[availabilityOf(app.id)]}
+                  </small>
+                  {app.implemented &&
+                    (app.href === "#service-connections" ? (
+                      <button onClick={() => show("services")}>Доступ ↗</button>
+                    ) : (
+                      <Link href={app.href}>{app.action} ↗</Link>
+                    ))}
+                </footer>
+              </article>
+            ))}
+          </div>
+          {!items.length && <p role="status">Нет совпадений. Попробуйте другой фильтр.</p>}
+        </>
+      )}
+      {!selectedMcpProject && view !== "catalog" && (
+        <button onClick={() => onNavigate("work")}>Выберите проект в Work</button>
       )}
       {selectedMcpProject && (
-        <div className={integrationStyles.project}>
-          <label>
-            Проект для интеграций
-            <select
-              value={selectedMcpProject.id}
-              onChange={(event) => {
-                setProjectServices(null);
-                setMcpProject(event.target.value);
-              }}
-            >
-              {projects.map(({ id, title }) => (
-                <option value={id} key={id}>
-                  {title}
-                </option>
-              ))}
-            </select>
-          </label>
-          <McpIntegration
-            key={selectedMcpProject.id}
-            project={selectedMcpProject.id}
-            onCompose={onCompose}
-          />
-          <ServiceIntegrations
-            key={`services:${selectedMcpProject.id}`}
-            project={selectedMcpProject.id}
-            onCompose={onCompose}
-            onStatus={setProjectServices}
-          />
+        <div className={integrationStyles.project} hidden={view === "catalog"}>
+          <div hidden={view !== "mcp"}>
+            <McpIntegration
+              key={selectedMcpProject.id}
+              project={selectedMcpProject.id}
+              onCompose={onCompose}
+            />
+          </div>
+          <div hidden={view !== "services"}>
+            <ServiceIntegrations
+              key={`services:${selectedMcpProject.id}`}
+              project={selectedMcpProject.id}
+              onCompose={onCompose}
+              onStatus={setProjectServices}
+            />
+          </div>
         </div>
       )}
-      <div className={styles.note}>
-        <Icon name="shield" />
-        <strong>Доступ GitHub ограничен одним репозиторием</strong>
-        <p>
-          Статус серверного подключения проверяется в модуле GitHub. Создание ветки и черновика PR
-          требует вашего подтверждения после просмотра изменений.
-        </p>
-      </div>
+      {view === "services" && (
+        <>
+          {" "}
+          <div className={styles.note}>
+            <Icon name="shield" />
+            <strong>Доступ GitHub ограничен одним репозиторием</strong>
+            <p>
+              Статус серверного подключения проверяется в модуле GitHub. Создание ветки и черновика
+              PR требует вашего подтверждения после просмотра изменений.
+            </p>
+          </div>
+        </>
+      )}
       <FutureHint onNavigate={onNavigate}>
         Сервисы с готовым API требуют доступа к вашему аккаунту. Запланированные записи не выполняют
         внешних запросов. Совместимый сервер можно подключить через MCP.
       </FutureHint>
-    </>
-  );
-}
-
-const CAPABILITY_AREAS: readonly ("Все" | CapabilityArea)[] = [
-  "Все",
-  "Работа",
-  "Творчество",
-  "Команда",
-  "Платформа"
-];
-
-function Features({ onNavigate }: Props) {
-  const [area, setArea] = useState<(typeof CAPABILITY_AREAS)[number]>("Все");
-  const [query, setQuery] = useState("");
-  const search = query.trim().toLocaleLowerCase("ru");
-  const items = PLANNED_CAPABILITIES.filter(
-    (item) =>
-      (area === "Все" || item.area === area) &&
-      (!search ||
-        `${item.title} ${item.description} ${item.area}`.toLocaleLowerCase("ru").includes(search))
-  );
-  const current = [
-    { id: "work", label: "Koswork", detail: "Проекты и ход работы", icon: "work" },
-    { id: "code", label: "Koscode", detail: "Черновик задачи разработки", icon: "code" },
-    { id: "studio", label: "Studio", detail: "Файлы и медиа-инструменты", icon: "studio" }
-  ] as const;
-  return (
-    <>
-      <Header icon="features" eyebrow="Карта продукта" title="Возможности">
-        Что доступно для работы сейчас и какие интерфейсы появятся по мере подключения функций.
-      </Header>
-      <div className={styles.sectionHeading}>
-        <h3>Можно открыть сейчас</h3>
-        <span>Статус функций зависит от подключения API и модели</span>
-      </div>
-      <div className={styles.featureQuickGrid}>
-        {current.map((item) => (
-          <button
-            type="button"
-            className={styles.featureQuick}
-            key={item.id}
-            onClick={() => onNavigate(item.id)}
-          >
-            <span className={styles.cardIcon}>
-              <Icon name={item.icon} />
-            </span>
-            <span>
-              <strong>{item.label}</strong>
-              <small>{item.detail}</small>
-            </span>
-            <Icon name="arrow" />
-          </button>
-        ))}
-      </div>
-      <div className={styles.featureHeading}>
-        <div>
-          <h3>Следующие возможности</h3>
-          <p>Концепции интерфейса и условия запуска. Даты готовности пока не назначены.</p>
-        </div>
-        <span className={styles.badge}>{PLANNED_CAPABILITIES.length} в планах</span>
-      </div>
-      <div className={styles.featureFilters}>
-        <label className={styles.search}>
-          <Icon name="search" />
-          <input
-            aria-label="Поиск возможностей"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Найти функцию…"
-          />
-        </label>
-        <div className={styles.segments} aria-label="Категория возможностей">
-          {CAPABILITY_AREAS.map((option) => (
-            <button
-              type="button"
-              key={option}
-              aria-pressed={area === option}
-              onClick={() => setArea(option)}
-            >
-              {option}
-            </button>
-          ))}
-        </div>
-      </div>
-      {items.length ? (
-        <div className={styles.featureList}>
-          {items.map((item) => (
-            <details key={item.id} className={styles.featureItem}>
-              <summary>
-                <span className={styles.cardIcon}>
-                  <Icon name={item.icon} />
-                </span>
-                <span className={styles.featureCopy}>
-                  <strong>{item.title}</strong>
-                  <small>{item.description}</small>
-                </span>
-                <span className={styles.featureArea}>{item.area}</span>
-                <Icon name="arrow" />
-              </summary>
-              <div className={styles.featureDetails}>
-                <strong>Для запуска потребуется</strong>
-                <ul>
-                  {item.requirements.map((requirement) => (
-                    <li key={requirement}>{requirement}</li>
-                  ))}
-                </ul>
-                <span className={styles.badge}>Ещё не подключено</span>
-              </div>
-            </details>
-          ))}
-        </div>
-      ) : (
-        <Empty icon="search" title="Ничего не найдено">
-          Попробуйте другой запрос или категорию.
-        </Empty>
-      )}
-    </>
-  );
-}
-
-function Settings({
-  preferences,
-  onPreferences,
-  preferencesNotice,
-  runtime,
-  controlCenterHref,
-  agentStudioHref,
-  onNavigate
-}: Props) {
-  const [tab, setTab] = useState("general");
-  const [ownerSessionState, setOwnerSessionState] = useState<OwnerSessionState>({
-    phase: "loading"
-  });
-
-  useEffect(() => {
-    let active = true;
-    const loadOwnerSession = async (): Promise<void> => {
-      try {
-        const response = await fetch("/api/v1/identity/sessions", { cache: "no-store" });
-        if (!response.ok) throw new Error("owner-session-unavailable");
-        const payload = (await response.json()) as { items?: unknown };
-        if (!Array.isArray(payload.items)) throw new Error("owner-session-invalid");
-        if (!payload.items.every(isOwnerSessionView)) throw new Error("owner-session-invalid");
-        const sessions = payload.items;
-        const current =
-          sessions.find((session) => session.current && session.actor_kind === "owner") ?? null;
-        if (active) {
-          setOwnerSessionState({
-            phase: "ready",
-            current,
-            activeCount: sessions.filter(
-              (session) => session.status === "active" && session.actor_kind === "owner"
-            ).length
-          });
-        }
-      } catch {
-        if (active) setOwnerSessionState({ phase: "unavailable" });
-      }
-    };
-
-    void loadOwnerSession();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const currentOwnerSession =
-    ownerSessionState.phase === "ready" ? ownerSessionState.current : null;
-  const ownerSessionHealthy = currentOwnerSession?.status === "active";
-  const ownerSessionExpiryLabel = currentOwnerSession
-    ? formatSessionDate(currentOwnerSession.expires_at)
-    : null;
-
-  return (
-    <>
-      <Header icon="settings" eyebrow="Ваше пространство" title="Настройки">
-        Внешний вид, модель и управление работой Kosmora.
-      </Header>
-      <div className={styles.settingsLayout}>
-        <nav className={styles.settingsNav} aria-label="Категории настроек">
-          {[
-            ["general", "Общее", "owner"],
-            ["model", "Модель и API", "cosmora"],
-            ["access", "Автономность", "shield"],
-            ["team", "Команда", "multi-agent"]
-          ].map(([id, label, icon]) => (
-            <button key={id} aria-pressed={tab === id} onClick={() => setTab(id ?? "general")}>
-              <Icon name={icon as IconName} />
-              {label}
-            </button>
-          ))}
-        </nav>
-        <div className={styles.panel}>
-          {tab === "general" ? (
-            <>
-              <div className={styles.profileSummary}>
-                <span className={styles.profileAvatar}>
-                  <Icon name="owner" />
-                </span>
-                <div>
-                  <h3>Владелец</h3>
-                  <p>
-                    {ownerSessionState.phase === "loading"
-                      ? "Проверяем текущую сессию…"
-                      : ownerSessionHealthy
-                        ? "Доступ подтверждён сервером"
-                        : "Статус сессии требует внимания"}
-                  </p>
-                </div>
-                <span className={styles.badge}>
-                  {ownerSessionState.phase === "loading"
-                    ? "Проверка"
-                    : ownerSessionHealthy
-                      ? "Активна"
-                      : "Нет подтверждения"}
-                </span>
-              </div>
-              <h3>Доступ владельца</h3>
-              <div className={styles.statusBox} data-testid="owner-session-status">
-                <span className={styles.badge}>
-                  {ownerSessionState.phase === "loading"
-                    ? "Проверяем"
-                    : ownerSessionHealthy
-                      ? "Сессия активна"
-                      : "Недоступно"}
-                </span>
-                <strong>
-                  {currentOwnerSession
-                    ? assuranceLabel(currentOwnerSession.assurance)
-                    : ownerSessionState.phase === "loading"
-                      ? "Получаем состояние с сервера"
-                      : "Текущая сессия не подтверждена"}
-                </strong>
-              </div>
-              {ownerSessionState.phase === "ready" && currentOwnerSession ? (
-                <>
-                  <p>
-                    Действует до <strong>{ownerSessionExpiryLabel}</strong>.
-                  </p>
-                  <p>Активных сессий владельца: {ownerSessionState.activeCount}.</p>
-                  {sessionNeedsRotation(currentOwnerSession) && (
-                    <p className={styles.notice} role="status">
-                      Срок действия текущей сессии близок к завершению или сессия уже неактивна.
-                      Обновите доступ до следующего обслуживания.
-                    </p>
-                  )}
-                </>
-              ) : ownerSessionState.phase === "unavailable" ? (
-                <p className={styles.footnote}>
-                  Сервер не подтвердил состояние текущей сессии. Остальные настройки остаются
-                  доступны, но перед обслуживанием или запуском проверьте доступ владельца.
-                </p>
-              ) : null}
-              <h3>Интерфейс</h3>
-              <label className={styles.settingRow}>
-                <span>
-                  <strong>Компактная навигация</strong>
-                  <small>Меньше отступов в боковой панели</small>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={preferences.compact}
-                  onChange={(e) => onPreferences({ ...preferences, compact: e.target.checked })}
-                />
-              </label>
-              <label className={styles.settingRow}>
-                <span>
-                  <strong>Увеличенный текст</strong>
-                  <small>Более крупный текст чата и разделов</small>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={preferences.largeText}
-                  onChange={(e) => onPreferences({ ...preferences, largeText: e.target.checked })}
-                />
-              </label>
-              <p className={styles.notice} role="status">
-                {preferencesNotice}
-              </p>
-              <p className={styles.footnote}>
-                Настройки интерфейса сохраняются в этом браузере. Текущая сессия владельца
-                подтверждается сервером; вход через Google и Telegram, синхронизация профиля и
-                совместные аккаунты пока недоступны.
-              </p>
-              <button
-                type="button"
-                className={styles.textButton}
-                onClick={() => onNavigate("features")}
-              >
-                Посмотреть будущие возможности →
-              </button>
-            </>
-          ) : tab === "model" ? (
-            <>
-              <h3>Подключение модели</h3>
-              <div className={styles.statusBox}>
-                <span className={styles.badge}>
-                  {!runtime
-                    ? "Нет данных"
-                    : runtime.mode === "mock"
-                      ? "Демонстрационный режим"
-                      : runtime.credential_configured
-                        ? "Провайдер настроен"
-                        : "Требуется настройка"}
-                </span>
-                <strong>
-                  {runtime?.mode !== "mock" && runtime
-                    ? runtime.model
-                    : "Модель для обычного чата и Manager"}
-                </strong>
-              </div>
-              <p>
-                Проверьте текущую конфигурацию и доступность модели. Настроенный провайдер ещё не
-                означает успешный ответ.
-              </p>
-              <ActionLink primary href="/model-status">
-                Открыть диагностику
-              </ActionLink>
-            </>
-          ) : tab === "access" ? (
-            <>
-              <h3>Автономность и подтверждения</h3>
-              <p>
-                Уровень автономности и полномочия проверяются для выбранного проекта. Здесь можно
-                перейти к его профилю, разрешениям и ожидающим решениям.
-              </p>
-              <ActionLink primary href={controlCenterHref}>
-                Центр управления
-              </ActionLink>
-              <p className={styles.footnote}>Внешний вид интерфейса не меняет права агентов.</p>
-            </>
-          ) : (
-            <>
-              <h3>Команда проекта</h3>
-              <p>
-                Настройте роли и конфигурации агентов в Agent Studio. Совместные чаты пользователей
-                и персональные беседы с агентами пока не подключены.
-              </p>
-              <ActionLink primary href={agentStudioHref}>
-                Настроить команду
-              </ActionLink>
-            </>
-          )}
-        </div>
-      </div>
-    </>
+    </div>
   );
 }
 
@@ -1319,6 +946,7 @@ export function WorkspaceSections(props: Props) {
         <p role="status">Открываю рабочую область…</p>
       ) : (
         <StudioDataSurface
+          initialData={!!props.tablesFirst}
           key={JSON.stringify([props.dataRecoveryOwner ?? null, props.activeProjectId ?? null])}
           projectId={props.activeProjectId}
           recoveryOwner={props.dataRecoveryOwner ?? null}
@@ -1336,32 +964,65 @@ export function WorkspaceSections(props: Props) {
       break;
     case "sites":
       content = (
-        <SitesWorkbench projects={props.projects} initialProjectId={props.activeProjectId} />
+        <SitesWorkbench
+          onProjectsChanged={props.onDataProjectAvailable}
+          projects={props.projects}
+          initialProjectId={props.activeProjectId}
+        />
       );
       break;
     case "games":
       content = (
-        <GamesWorkbench projects={props.projects} initialProjectId={props.activeProjectId} />
+        <GamesWorkbench
+          onProjectsChanged={props.onDataProjectAvailable}
+          projects={props.projects}
+          initialProjectId={props.activeProjectId}
+        />
       );
       break;
     case "apps":
       content = <Apps {...props} />;
       break;
     case "features":
-      content = <Features {...props} />;
+      content = (
+        <FeatureLibrary
+          key={props.dataRecoveryOwner ?? "anonymous"}
+          owner={props.dataRecoveryOwner ?? null}
+          busy={!!props.hasDraft}
+          compose={props.onCompose}
+          launch={(target, tab) => {
+            if (tab && props.openSetting) props.openSetting(tab);
+            else if (target === "tables") {
+              if (props.openTables) props.openTables();
+              else props.onNavigate("files");
+            } else props.onNavigate(target);
+          }}
+        />
+      );
       break;
     case "settings":
-      content = <Settings {...props} />;
+      content = <SettingsCenter {...props} apps={<Apps {...props} />} />;
       break;
     default:
       content = <Media surface={props.surface} key={props.surface} />;
   }
   return (
     <section
+      data-studio={STUDIO_ITEMS.some((i) => i.id === props.surface) ? props.surface : undefined}
       className={`capability-workspace ${styles.root}`}
       aria-label={TOOL_ITEMS.find((item) => item.id === props.surface)?.label}
     >
-      {content}
+      <StudioRibbon active={props.surface} go={props.onNavigate} />
+      {props.surface === "sites" ||
+      props.surface === "games" ||
+      props.surface === "presentations" ||
+      props.surface === "research" ? (
+        <AgentRoom key={props.surface} mode={props.surface}>
+          {content}
+        </AgentRoom>
+      ) : (
+        content
+      )}
     </section>
   );
 }

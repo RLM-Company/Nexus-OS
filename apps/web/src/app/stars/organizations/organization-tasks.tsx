@@ -218,14 +218,16 @@ export function OrganizationTasks({
   };
   return (
     <section className={styles.panel} aria-label="Поручения организации">
-      <h2>Поручения и зависимости</h2>
+      <h2>Новый план</h2>
       <p className={styles.muted}>
-        Планирование, ручная приёмка и отдельное разрешение на исполнение в Work DAG.
+        Добавьте задачи, выберите исполнителей и укажите порядок работы. Запуск подтверждается
+        отдельно.
       </p>
       <fieldset className={styles.form} disabled={disabled || busy}>
         <label>
           Название плана
           <input
+            placeholder="Например, запуск продукта"
             maxLength={160}
             value={title}
             disabled={Boolean(pending)}
@@ -330,7 +332,7 @@ export function OrganizationTasks({
       </fieldset>
       {issue && <p className={styles.notice}>{issue}</p>}
       <button type="button" disabled={busy} onClick={() => load()}>
-        Загрузить планы поручений
+        Показать планы команды
       </button>
       {plans.items.map((plan) => (
         <section key={plan.id} className={styles.panel}>

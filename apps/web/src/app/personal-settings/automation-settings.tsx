@@ -1,5 +1,6 @@
 "use client";
 
+import { OrbitSelect } from "../ui/orbit-select";
 import { useCallback, useEffect, useState } from "react";
 import styles from "./personal-settings.module.css";
 
@@ -234,53 +235,53 @@ export function AutomationSettings() {
       <div className={styles.scheduleForm}>
         <label>
           Проект
-          <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+          <OrbitSelect value={projectId} onChange={(e) => setProjectId(e.target.value)}>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
             ))}
-          </select>
+          </OrbitSelect>
         </label>
         <label>
           Сценарий
-          <select value={workflowId} onChange={(e) => setWorkflowId(e.target.value)}>
+          <OrbitSelect value={workflowId} onChange={(e) => setWorkflowId(e.target.value)}>
             {workflows.map((w) => (
               <option key={w.id} value={w.id}>
                 {w.name} · v{w.version}
               </option>
             ))}
-          </select>
+          </OrbitSelect>
         </label>
         <label>
           Запуск
-          <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+          <OrbitSelect value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
             <option value="manual">Вручную</option>
             <option value="event">По событию</option>
             <option value="schedule">По расписанию</option>
-          </select>
+          </OrbitSelect>
         </label>
         <label>
           Версия сценария
-          <select
+          <OrbitSelect
             value={versionPolicy}
             onChange={(e) => setVersionPolicy(e.target.value as typeof versionPolicy)}
           >
             <option value="pinned">Зафиксирована</option>
             <option value="follow_latest">Следовать актуальной</option>
-          </select>
+          </OrbitSelect>
         </label>
         {kind === "schedule" && (
           <>
             <label>
               Повтор
-              <select value={mode} onChange={(e) => setMode(e.target.value)}>
+              <OrbitSelect value={mode} onChange={(e) => setMode(e.target.value)}>
                 {Object.entries(MODE_LABEL).map(([value, label]) => (
                   <option key={value} value={value}>
                     {label}
                   </option>
                 ))}
-              </select>
+              </OrbitSelect>
             </label>
             <label>
               Часовой пояс

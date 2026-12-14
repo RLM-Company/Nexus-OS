@@ -1,7 +1,10 @@
 "use client";
+import { Fragment } from "react";
+import { Pet } from "./pet";
+import { Companion } from "./companion";
 
 import Link from "next/link";
-import { DesktopLink } from "./adaptive-ui/widgets";
+import { ChatOrder, orderChats, useChatOrder } from "./chat-order";
 import { useOrbitArrival } from "./ui/orbit-motion";
 import { OrbitModeSwitch } from "./ui/orbit-mode-switch";
 import { KoscodeNavigation } from "./koscode-navigation";
@@ -17,7 +20,7 @@ import {
 import { assessTaskComplexity, chooseGreeting, type TaskComplexity } from "./chat-mode";
 import { SidebarResize, useSidebarWidth, useSidebarCollapse } from "./sidebar-resize";
 import { InstallApp } from "./install-app";
-import { ChatResponse } from "./chat-response";
+import { AnswerTools, ChatResponse } from "./chat-response";
 import chatCodeStyles from "./chat-code.module.css";
 import { VoiceComposer } from "./voice/voice-composer";
 import { CompactVoicePlayback } from "./voice/voice-playback";
@@ -38,7 +41,7 @@ import { ClarificationCardPanel } from "./clarification-card";
 import { ChatTaskPlanPanel } from "./chat-task-plan-panel";
 import { useChatTaskPlan } from "./use-chat-task-plan";
 import { ChatSearchTrigger } from "./chat-search-trigger";
-import { ProjectTitleEditor } from "./project-title-editor";
+import { ProjectSpace } from "./project-space";
 import { QuickSwitcher } from "./quick-switcher";
 import { pinsFirst } from "./pinned-navigation";
 import {
@@ -89,10 +92,7 @@ import {
   ChatMessageAttachments,
   useChatAttachments
 } from "./chat-attachments";
-import {
-  KosmoraComposerActions,
-  type KosmoraComposerActionsValue
-} from "./kosmora-composer-actions";
+import type { KosmoraComposerActionsValue } from "./kosmora-composer-actions";
 import { isValidChatAttachments, type ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import {
   WorkspaceSections,
@@ -110,7 +110,10 @@ type Project = {
   updated_at: string;
 };
 
-type ProjectSummary = Project & { last_message_preview: string | null };
+type ProjectSummary = Project & {
+  membership_role?: "viewer" | "editor";
+  last_message_preview: string | null;
+};
 
 type Message = {
   id: string;
@@ -384,6 +387,21 @@ const ShieldIcon = () => (
   </svg>
 );
 
+const FoldIcon = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.65"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="2.75" y="3.75" width="18.5" height="16.5" rx="4" />
+    <path d="M9 4v16" />
+    <path className="fold-mark" d="m16.5 9-3 3 3 3" />
+  </svg>
+);
 const SendIcon = () => (
   <svg aria-hidden="true" viewBox="0 0 24 24">
     <path
@@ -619,7 +637,9 @@ export default function Home() {
   const [runtime, setRuntime] = useState<ModelRuntimeStatus | null>(null);
   const [, setLastCompletedRoute] = useState<CompletedRoute | null>(null);
   const [runPhase, setRunPhase] = useState<RunPhase>("idle");
-  const [liveProgress, setLiveProgress] = useState<LiveProgress | null>(null);
+  const [progressEvents, setLiveProgress] = useState<LiveProgress[]>([]);
+  const liveProgress = progressEvents.at(-1);
+  const [away, setAway] = useState(false);
   const [projectView, setProjectView] = useState<ProjectView>("chat");
   /** Новый чат, который ещё не создан, но должен родиться в папке проекта. */
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
@@ -631,6 +651,8 @@ export default function Home() {
   }, []);
   const sidebarWidth = useSidebarWidth();
   const sidebarCollapse = useSidebarCollapse();
+  const folded =
+    sidebarWidth.preview === null ? sidebarCollapse.collapsed : sidebarWidth.preview === 0;
   useEffect(() => {
     const reopen = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") {
@@ -641,6 +663,8 @@ export default function Home() {
     window.addEventListener("keydown", reopen);
     return () => window.removeEventListener("keydown", reopen);
   }, [sidebarCollapse.toggle]);
+  const [tablesFirst, setTablesFirst] = useState(false);
+  const [accountTab, setAccountTab] = useState("general");
   const [surface, setSurface] = useState<WorkspaceSurface>("manager");
   const [chatMode, setChatMode] = useState<ChatMode>("kosmora");
   const [codeSpace, setCodeSpace] = useState(false);
@@ -681,6 +705,24 @@ export default function Home() {
 
   const [voiceAssistantOpen, setVoiceAssistantOpen] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const [searchVisible, showSearch] = useState(false);
+  const searchTrigger = useRef<HTMLButtonElement>(null);
+  const sort = useChatOrder();
+  const fold = useRef<HTMLButtonElement>(null);
+  const unfold = useRef<HTMLButtonElement>(null);
+  function togglePanel() {
+    sidebarCollapse.toggle();
+    requestAnimationFrame(() =>
+      (sidebarCollapse.collapsed ? fold : unfold).current?.focus({ preventScroll: true })
+    );
+  }
+  function toggleSearch() {
+    if (searchVisible) {
+      setNavigationQuery("");
+      searchTrigger.current?.focus();
+    }
+    showSearch(!searchVisible);
+  }
   const navigationSearchRef = useRef<HTMLInputElement | null>(null);
   const viewEpochRef = useRef(0);
   const selectedProjectRef = useRef<string | null>(null);
@@ -697,8 +739,11 @@ export default function Home() {
   const projectPromotionPendingRef = useRef(false);
   const activeLocalChat = localChats.find((chat) => chat.id === activeLocalChatId) ?? null;
   const navigationSearch = navigationQuery.trim().toLocaleLowerCase("ru");
-  const spaceChats = localChats.filter((chat) =>
-    codeSpace ? ["coscode", "work"].includes(chat.mode ?? "kosmora") : chat.mode !== "coscode"
+  const spaceChats = orderChats(
+    localChats.filter((chat) =>
+      codeSpace ? ["coscode", "work"].includes(chat.mode ?? "kosmora") : chat.mode !== "coscode"
+    ),
+    sort.order
   );
   const matchingChats = pinsFirst(
     spaceChats.filter(
@@ -1250,6 +1295,7 @@ export default function Home() {
 
   useEffect(() => {
     followMessagesRef.current = true;
+    setAway(false);
   }, [activeLocalChatId, activeProject?.id]);
   useEffect(() => {
     if (!followMessagesRef.current) return;
@@ -1790,7 +1836,11 @@ export default function Home() {
         const next = parseLiveProgress(String(raw.data), accepted.run_id);
         if (next)
           setLiveProgress((current) =>
-            current?.runId === next.runId && current.sequence >= next.sequence ? current : next
+            current.at(-1)?.runId !== next.runId
+              ? [next]
+              : current.at(-1)!.sequence >= next.sequence
+                ? current
+                : [...current.slice(-49), next]
           );
       });
       const updateMessages = (
@@ -1998,6 +2048,15 @@ export default function Home() {
     initialRouteReady &&
     draftStorageReadyKey === attachmentScope
   );
+  const restoreAtAnswer =
+    canRestoreRunDraft && !activeProject && chatMode === "kosmora" && recoverableMessage?.run_id
+      ? localChatMessages.find(
+          (m) =>
+            m.role === "assistant" &&
+            m.run_id === recoverableMessage.run_id &&
+            (m.status === "failed" || m.status === "cancelled")
+        )?.id
+      : undefined;
   const demoSource = latestDemoSource(messages);
   const latestDemoRun = demoRuns[0] ?? null;
 
@@ -2580,6 +2639,7 @@ export default function Home() {
     : "/agent-studio";
 
   const selectSurface = (nextSurface: WorkspaceSurface): void => {
+    setTablesFirst(false);
     if (["manager", "work", "code"].includes(nextSurface)) {
       const nextMode: ChatMode =
         nextSurface === "code" ? "coscode" : nextSurface === "work" ? "work" : "kosmora";
@@ -2595,6 +2655,7 @@ export default function Home() {
       window.history.replaceState(window.history.state, "", route.pathname + route.search);
       return;
     }
+    setCodeSpace(false);
     setSurface(nextSurface);
     if (nextSurface === "manager") {
       replaceConsoleRoute(
@@ -2620,41 +2681,118 @@ export default function Home() {
   return (
     <div
       className={`app-shell product-shell${preferences.compact ? " compact-navigation" : ""}${preferences.largeText ? " large-text" : ""}`}
-      style={{ "--sidebar-width": `${sidebarWidth.width}px` } as CSSProperties}
-      data-sidebar-collapsed={sidebarCollapse.collapsed || undefined}
+      style={
+        { "--sidebar-width": `${sidebarWidth.preview ?? sidebarWidth.width}px` } as CSSProperties
+      }
+      data-sidebar-collapsed={folded || undefined}
     >
       <button
         type="button"
         className="sidebar-collapse-toggle"
-        aria-label={
-          sidebarCollapse.collapsed ? "Развернуть боковую панель" : "Свернуть боковую панель"
-        }
-        title={sidebarCollapse.collapsed ? "Развернуть боковую панель" : "Свернуть боковую панель"}
-        aria-expanded={!sidebarCollapse.collapsed}
-        onClick={sidebarCollapse.toggle}
+        hidden={!folded}
+        ref={unfold}
+        aria-label="Развернуть боковую панель"
+        title="Развернуть боковую панель"
+        aria-expanded={false}
+        onClick={togglePanel}
       >
-        <WorkspaceIcon name={sidebarCollapse.collapsed ? "panel-open" : "panel-close"} />
+        <FoldIcon />{" "}
       </button>
-      <aside
-        className="sidebar"
-        data-space={codeSpace ? "coscode" : "kosmora"}
-        inert={sidebarCollapse.collapsed}
-      >
-        <SidebarResize width={sidebarWidth.width} onChange={sidebarWidth.setWidth} />
-        <WorkspaceModeMenu
-          surface={
-            surface === "manager"
-              ? codeSpace
-                ? "code"
-                : chatMode === "work"
-                  ? "work"
-                  : "manager"
-              : surface
-          }
-          onNavigate={selectSurface}
-        />
+      <SidebarResize
+        width={sidebarWidth.width}
+        onChange={sidebarWidth.setWidth}
+        collapsed={sidebarCollapse.collapsed}
+        onToggle={sidebarCollapse.toggle}
+        onPreview={sidebarWidth.setPreview}
+      />
+      <aside className="sidebar" data-space={codeSpace ? "coscode" : "kosmora"} inert={folded}>
+        <div className="rail-head">
+          <WorkspaceModeMenu
+            surface={
+              surface === "manager"
+                ? codeSpace
+                  ? "code"
+                  : chatMode === "work"
+                    ? "work"
+                    : "manager"
+                : surface
+            }
+            onNavigate={selectSurface}
+          />
+
+          <button
+            type="button"
+            className="rail-fold"
+            aria-label="Свернуть боковую панель"
+            title="Свернуть боковую панель"
+            aria-expanded={true}
+            ref={fold}
+            onClick={togglePanel}
+          >
+            <FoldIcon />
+          </button>
+        </div>
+        <div className="rail-stars">
+          <button
+            type="button"
+            className="k-stars"
+            aria-current={surface === "multi-agent" ? "page" : undefined}
+            onClick={() => selectSurface("multi-agent")}
+          >
+            <Companion />
+            Stars
+          </button>
+          <ChatOrder {...sort} />
+          <button
+            type="button"
+            ref={searchTrigger}
+            className="rail-search"
+            title="Поиск"
+            aria-label={codeSpace ? "Найти сессию или проект" : "Найти чат или проект"}
+            aria-expanded={searchVisible}
+            onClick={toggleSearch}
+          >
+            <WorkspaceIcon name="search" />
+          </button>
+        </div>
+        {searchVisible && (
+          <div className="navigation-search">
+            <WorkspaceIcon name="search" />
+            <input
+              ref={navigationSearchRef}
+              autoFocus
+              aria-label={codeSpace ? "Поиск сессий и проектов Koscode" : "Поиск чатов и проектов"}
+              placeholder={codeSpace ? "Поиск сессий и проектов Koscode" : "Поиск чатов и проектов"}
+              value={navigationQuery}
+              onChange={(event) => {
+                setNavigationQuery(event.target.value);
+                if (event.target.value.trim()) {
+                  setChatsExpanded(true);
+                  setProjectsExpanded(true);
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") toggleSearch();
+              }}
+            />
+            {navigationQuery && (
+              <button
+                type="button"
+                aria-label="Очистить поиск"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  navigationSearchRef.current?.focus({ preventScroll: true });
+                  setNavigationQuery("");
+                }}
+              >
+                <WorkspaceIcon name="close" />
+              </button>
+            )}
+          </div>
+        )}
         {codeSpace ? (
           <KoscodeNavigation
+            externalQuery={navigationQuery}
             projects={projects}
             sessions={pinsFirst(spaceChats, pins.chats).map((chat) => ({
               id: chat.id,
@@ -2709,226 +2847,7 @@ export default function Home() {
               <span className="new-chat-label">Новый чат</span>
             </button>
 
-            <div className="navigation-search">
-              <WorkspaceIcon name="search" />
-              <input
-                ref={navigationSearchRef}
-                aria-label="Поиск чатов и проектов"
-                placeholder="Поиск чатов и проектов"
-                value={navigationQuery}
-                onChange={(event) => {
-                  setNavigationQuery(event.target.value);
-                  if (event.target.value.trim()) {
-                    setChatsExpanded(true);
-                    setProjectsExpanded(true);
-                  }
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") setNavigationQuery("");
-                }}
-              />
-              {navigationQuery && (
-                <button
-                  type="button"
-                  aria-label="Очистить поиск"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    navigationSearchRef.current?.focus({ preventScroll: true });
-                    setNavigationQuery("");
-                  }}
-                >
-                  <WorkspaceIcon name="close" />
-                </button>
-              )}
-            </div>
             <nav className="navigation" aria-label="Основная навигация">
-              <section className="sidebar-section">
-                <button
-                  type="button"
-                  className="projects-heading sidebar-section-toggle"
-                  aria-expanded={chatsExpanded}
-                  aria-controls="sidebar-chat-list"
-                  onClick={() => setChatsExpanded((current) => !current)}
-                >
-                  <ToolIcon kind="chats" />
-                  <span>Чаты</span>
-                  <small>{spaceChats.length}</small>
-                  <span className="section-chevron" aria-hidden="true">
-                    ›
-                  </span>
-                </button>
-                {chatsExpanded && (
-                  <div
-                    className={`project-list chat-list${localChats.length === 0 ? " empty-list" : ""}`}
-                    id="sidebar-chat-list"
-                  >
-                    {matchingChats.map((chat) => (
-                      <div className="pinnable-navigation-item" key={chat.id}>
-                        <button
-                          type="button"
-                          className={
-                            surface === "manager" && activeLocalChatId === chat.id
-                              ? "project-item chat-item active"
-                              : "project-item chat-item"
-                          }
-                          onClick={() => void openLocalChat(chat.id)}
-                        >
-                          <span>
-                            <strong id={`pin-chat-${chat.id}`}>{chat.title}</strong>
-                            <small>{chat.last_message_preview ?? "Обычный чат"}</small>
-                          </span>
-                        </button>
-                        <ChatItemMenu
-                          id={chat.id}
-                          title={chat.title}
-                          pinned={pins.chats.includes(chat.id)}
-                          disabled={!pinsHydrated || (sending && activeLocalChatId === chat.id)}
-                          projectId={chat.project_id ?? null}
-                          projects={projects}
-                          onPin={() => changePin("chats", chat.id)}
-                          onOpen={() => void openLocalChat(chat.id)}
-                          onRename={(title) =>
-                            setLocalChats((current) =>
-                              current.map((item) =>
-                                item.id === chat.id ? { ...item, title } : item
-                              )
-                            )
-                          }
-                          onMove={(projectId) =>
-                            setLocalChats((current) =>
-                              current.map((item) =>
-                                item.id === chat.id ? { ...item, project_id: projectId } : item
-                              )
-                            )
-                          }
-                          onDelete={() => {
-                            setLocalChats((current) =>
-                              current.filter((item) => item.id !== chat.id)
-                            );
-                            if (activeLocalChatId === chat.id) newChat();
-                          }}
-                        />
-                      </div>
-                    ))}
-                    {navigationSearch && matchingChats.length === 0 && (
-                      <p className="empty-projects">Чаты не найдены.</p>
-                    )}
-                    {localChatsHydrated && localChats.length === 0 && !navigationSearch && (
-                      <p className="empty-projects">Пока нет чатов</p>
-                    )}
-                  </div>
-                )}
-              </section>
-              {pinNotice && (
-                <p className="pin-notice" role="status">
-                  {pinNotice}
-                </p>
-              )}
-              <section className="sidebar-section">
-                <button
-                  type="button"
-                  className="projects-heading sidebar-section-toggle"
-                  aria-expanded={projectsExpanded}
-                  aria-controls="sidebar-project-list"
-                  onClick={() => setProjectsExpanded((current) => !current)}
-                >
-                  <ToolIcon kind="projects" />
-                  <span>Проекты</span>
-                  <small>{projects.length}</small>
-                  <span className="section-chevron" aria-hidden="true">
-                    ›
-                  </span>
-                </button>
-                {projectsExpanded && (
-                  <div className="project-list" id="sidebar-project-list">
-                    <button
-                      type="button"
-                      className="sidebar-create-project"
-                      onClick={() => setCreateProjectOpen(true)}
-                    >
-                      <WorkspaceIcon name="projects" />
-                      <span>Создать проект</span>
-                      <span aria-hidden="true">+</span>
-                    </button>
-                    {matchingProjects.map((project) => (
-                      <div className="pinnable-navigation-item" key={project.id}>
-                        <button
-                          className={
-                            surface === "manager" && activeProject?.id === project.id
-                              ? "project-item active"
-                              : "project-item"
-                          }
-                          onClick={() => {
-                            setOpenProjectFolderId((current) =>
-                              current === project.id ? null : project.id
-                            );
-                            void openProject(project.id);
-                          }}
-                        >
-                          <span className="project-glyph">
-                            {project.title.slice(0, 1).toUpperCase()}
-                          </span>
-                          <span>
-                            <strong id={`pin-project-${project.id}`}>{project.title}</strong>
-                            <small>{project.last_message_preview ?? "Новый проект"}</small>
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          className="navigation-pin"
-                          aria-label={`${pins.projects.includes(project.id) ? "Открепить" : "Закрепить"} проект`}
-                          aria-describedby={`pin-project-${project.id}`}
-                          aria-pressed={pins.projects.includes(project.id)}
-                          disabled={!pinsHydrated}
-                          onClick={() => changePin("projects", project.id)}
-                        >
-                          <PinIcon />
-                        </button>
-                        {openProjectFolderId === project.id && (
-                          <div
-                            className="project-chat-folder"
-                            aria-label={`Чаты проекта ${project.title}`}
-                          >
-                            {localChats
-                              .filter((chat) => chat.project_id === project.id)
-                              .map((chat) => (
-                                <button
-                                  key={chat.id}
-                                  type="button"
-                                  className={
-                                    activeLocalChatId === chat.id
-                                      ? "project-chat-item active"
-                                      : "project-chat-item"
-                                  }
-                                  onClick={() => void openLocalChat(chat.id)}
-                                >
-                                  <span>{chat.title}</span>
-                                </button>
-                              ))}
-                            <button
-                              type="button"
-                              className="project-chat-item new"
-                              onClick={() => {
-                                if (codeSpace) setChatMode("coscode");
-                                resetToLocalChat(null, true);
-                                setPendingProjectId(project.id);
-                              }}
-                            >
-                              + Новый чат в проекте
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                    {navigationSearch && matchingProjects.length === 0 && (
-                      <p className="empty-projects">Проекты не найдены.</p>
-                    )}
-                    {!loading && projects.length === 0 && !navigationSearch && (
-                      <p className="empty-projects">Пока нет проектов</p>
-                    )}
-                  </div>
-                )}
-              </section>
               <div className="sidebar-tools" aria-label="Рабочие области">
                 {TOOL_ITEMS.filter(
                   (item) =>
@@ -3015,14 +2934,198 @@ export default function Home() {
                   <span>Возможности</span>
                 </button>
               </div>
+              <section className="sidebar-section">
+                <button
+                  type="button"
+                  className="projects-heading sidebar-section-toggle"
+                  aria-expanded={projectsExpanded}
+                  aria-controls="sidebar-project-list"
+                  onClick={() => setProjectsExpanded((current) => !current)}
+                >
+                  <ToolIcon kind="projects" />
+                  <span>Проекты</span>
+                  <small>{projects.length}</small>
+                  <span className="section-chevron" aria-hidden="true">
+                    ›
+                  </span>
+                </button>
+                {projectsExpanded && (
+                  <div className="project-list" id="sidebar-project-list">
+                    <button
+                      type="button"
+                      className="sidebar-create-project"
+                      onClick={() => setCreateProjectOpen(true)}
+                    >
+                      <WorkspaceIcon name="paintbrush" />
+                      Создать проект
+                    </button>
+                    {matchingProjects.map((project) => (
+                      <div className="pinnable-navigation-item" key={project.id}>
+                        <button
+                          className={
+                            surface === "manager" && activeProject?.id === project.id
+                              ? "project-item active"
+                              : "project-item"
+                          }
+                          onClick={() => {
+                            setOpenProjectFolderId((current) =>
+                              current === project.id ? null : project.id
+                            );
+                            void openProject(project.id);
+                          }}
+                        >
+                          <WorkspaceIcon name="projects" />
+                          <span>
+                            <strong id={`pin-project-${project.id}`}>{project.title}</strong>
+                            <small>{project.last_message_preview ?? "Новый проект"}</small>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="navigation-pin"
+                          aria-label={`${pins.projects.includes(project.id) ? "Открепить" : "Закрепить"} проект`}
+                          aria-describedby={`pin-project-${project.id}`}
+                          aria-pressed={pins.projects.includes(project.id)}
+                          disabled={!pinsHydrated}
+                          onClick={() => changePin("projects", project.id)}
+                        >
+                          <PinIcon />
+                        </button>
+                        {openProjectFolderId === project.id && (
+                          <div
+                            className="project-chat-folder"
+                            aria-label={`Чаты проекта ${project.title}`}
+                          >
+                            {localChats
+                              .filter((chat) => chat.project_id === project.id)
+                              .map((chat) => (
+                                <button
+                                  key={chat.id}
+                                  type="button"
+                                  className={
+                                    activeLocalChatId === chat.id
+                                      ? "project-chat-item active"
+                                      : "project-chat-item"
+                                  }
+                                  onClick={() => void openLocalChat(chat.id)}
+                                >
+                                  <span>{chat.title}</span>
+                                </button>
+                              ))}
+                            <button
+                              type="button"
+                              className="project-chat-item new"
+                              onClick={() => {
+                                if (codeSpace) setChatMode("coscode");
+                                resetToLocalChat(null, true);
+                                setPendingProjectId(project.id);
+                              }}
+                            >
+                              + Новый чат в проекте
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                    {navigationSearch && matchingProjects.length === 0 && (
+                      <p className="empty-projects">Проекты не найдены.</p>
+                    )}
+                  </div>
+                )}
+              </section>
+              <section className="sidebar-section">
+                <button
+                  type="button"
+                  className="projects-heading sidebar-section-toggle"
+                  aria-expanded={chatsExpanded}
+                  aria-controls="sidebar-chat-list"
+                  onClick={() => setChatsExpanded((current) => !current)}
+                >
+                  <ToolIcon kind="chats" />
+                  <span>Чаты</span>
+                  <small>{spaceChats.length}</small>
+                  <span className="section-chevron" aria-hidden="true">
+                    ›
+                  </span>
+                </button>
+                {chatsExpanded && (
+                  <div
+                    className={`project-list chat-list${localChats.length === 0 ? " empty-list" : ""}`}
+                    id="sidebar-chat-list"
+                  >
+                    {matchingChats.map((chat) => (
+                      <div className="pinnable-navigation-item" key={chat.id}>
+                        <button
+                          type="button"
+                          className={
+                            surface === "manager" && activeLocalChatId === chat.id
+                              ? "project-item chat-item active"
+                              : "project-item chat-item"
+                          }
+                          onClick={() => void openLocalChat(chat.id)}
+                        >
+                          <WorkspaceIcon name="chats" />
+                          <span>
+                            <strong id={`pin-chat-${chat.id}`}>{chat.title}</strong>
+                            <small>{chat.last_message_preview ?? "Обычный чат"}</small>
+                          </span>
+                        </button>
+                        <ChatItemMenu
+                          id={chat.id}
+                          title={chat.title}
+                          pinned={pins.chats.includes(chat.id)}
+                          disabled={!pinsHydrated || (sending && activeLocalChatId === chat.id)}
+                          projectId={chat.project_id ?? null}
+                          projects={projects}
+                          onPin={() => changePin("chats", chat.id)}
+                          onOpen={() => void openLocalChat(chat.id)}
+                          onRename={(title) =>
+                            setLocalChats((current) =>
+                              current.map((item) =>
+                                item.id === chat.id ? { ...item, title } : item
+                              )
+                            )
+                          }
+                          onMove={(projectId) =>
+                            setLocalChats((current) =>
+                              current.map((item) =>
+                                item.id === chat.id ? { ...item, project_id: projectId } : item
+                              )
+                            )
+                          }
+                          onDelete={() => {
+                            setLocalChats((current) =>
+                              current.filter((item) => item.id !== chat.id)
+                            );
+                            if (activeLocalChatId === chat.id) newChat();
+                          }}
+                        />
+                      </div>
+                    ))}
+                    {navigationSearch && matchingChats.length === 0 && (
+                      <p className="empty-projects">Чаты не найдены.</p>
+                    )}
+                    {localChatsHydrated && localChats.length === 0 && !navigationSearch && (
+                      <p className="empty-projects">Пока нет чатов</p>
+                    )}
+                  </div>
+                )}
+              </section>
+              {pinNotice && (
+                <p className="pin-notice" role="status">
+                  {pinNotice}
+                </p>
+              )}
             </nav>
-            <DesktopLink />
           </>
         )}
 
         <AccountMenu
-          onSettings={() => selectSurface("settings")}
-          controlCenterHref={controlCenterHref}
+          busy={sending}
+          onSettings={(tab) => {
+            setAccountTab(tab);
+            selectSurface("settings");
+          }}
         />
       </aside>
 
@@ -3035,8 +3138,15 @@ export default function Home() {
               : "workspace"
         }
         id="workspace"
+        data-view={surface === "manager" && codeSpace ? "code" : surface}
+
         ref={workspaceRef}
       >
+        <div className="k-sky" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </div>
         <header
           className={`topbar${surface === "manager" && !activeProject && !activeLocalChatId && !codeSpace ? " has-mode-switch" : ""}`}
         >
@@ -3140,7 +3250,7 @@ export default function Home() {
         </header>
 
         {codeSpace && surface === "manager" && (
-          <div className={koscodeStyles.workspaceContext}>
+          <div data-code-context className={koscodeStyles.workspaceContext}>
             <span>
               <WorkspaceIcon name="projects" />
               {projects.find(
@@ -3254,23 +3364,77 @@ export default function Home() {
         </div>
 
         {activeProject && projectView === "project" && (
-          <div className="project-context view-panel" role="tabpanel" aria-label="Проект">
-            <ProjectTitleEditor
-              key={activeProject.id}
-              project={activeProject}
-              onSaved={(renamed) => {
-                setActiveProject((current) =>
-                  current?.id === renamed.id ? { ...current, ...renamed } : current
-                );
-                setProjects((current) =>
-                  current
-                    .map((project) =>
-                      project.id === renamed.id ? { ...project, ...renamed } : project
-                    )
-                    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-                );
-              }}
-            />
+          <ProjectSpace
+            manage={projects.some((p) => p.id === activeProject.id && !p.membership_role)}
+            count={messages.length}
+            key={activeProject.id}
+            project={activeProject}
+            onSaved={(renamed) => {
+              setActiveProject((current) =>
+                current?.id === renamed.id ? { ...current, ...renamed } : current
+              );
+              setProjects((current) =>
+                current
+                  .map((project) =>
+                    project.id === renamed.id ? { ...project, ...renamed } : project
+                  )
+                  .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+              );
+            }}
+            attention={
+              ((policySignals.pendingConfirmations?.length ?? 0) > 0 ||
+                (policySignals.recoveryRequired?.length ?? 0) > 0) && (
+                <section className="manager-attention" aria-label="Требуется внимание владельца">
+                  <header>
+                    <span className="attention-icon">
+                      <ShieldIcon />
+                    </span>
+                    <span>
+                      <small>Подтверждено сервером</small>
+                      <strong>Требуется внимание владельца</strong>
+                    </span>
+                  </header>
+                  <div className="attention-list">
+                    {policySignals.pendingConfirmations?.slice(0, 1).map((confirmation) => (
+                      <article
+                        className="attention-card confirmation"
+                        key={confirmation.confirmation_id}
+                      >
+                        <div>
+                          <small>
+                            Решение владельца · {policySignals.pendingConfirmations?.length}
+                          </small>
+                          <strong>{confirmation.intent.purpose}</strong>
+                          <p>{confirmation.intent.capability_ids.join(" · ")}</p>
+                          <span>
+                            {confirmation.requires_step_up
+                              ? "Потребуется step-up"
+                              : "Текущая сессия владельца"}
+                          </span>
+                        </div>
+                        <Link href={`${controlCenterHref}#pending-confirmations`}>
+                          Проверить решение
+                        </Link>
+                      </article>
+                    ))}
+                    {policySignals.recoveryRequired?.slice(0, 1).map((operation) => (
+                      <article className="attention-card recovery" key={operation.operation_id}>
+                        <div>
+                          <small>Восстановление · {policySignals.recoveryRequired?.length}</small>
+                          <strong>Внешний результат неизвестен</strong>
+                          <p>{operation.reasons.join(" · ")}</p>
+                          <span>{operation.capability_ids.join(" · ")}</span>
+                        </div>
+                        <Link href={`${controlCenterHref}#policy-recovery-required-title`}>
+                          Проверить результат
+                        </Link>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              )
+            }
+          >
             <section className="project-facts" aria-label="Информация о проекте">
               <span>
                 <small>Статус проекта</small>
@@ -3295,7 +3459,7 @@ export default function Home() {
                 </strong>
               </span>
               <span>
-                <small>Recovery</small>
+                <small>Восстановление</small>
                 <strong>
                   {policySignals.recoveryRequired === null
                     ? "Нет данных"
@@ -3320,59 +3484,7 @@ export default function Home() {
                 <strong>{messages.length}</strong>
               </span>
             </section>
-
-            {((policySignals.pendingConfirmations?.length ?? 0) > 0 ||
-              (policySignals.recoveryRequired?.length ?? 0) > 0) && (
-              <section className="manager-attention" aria-label="Требуется внимание владельца">
-                <header>
-                  <span className="attention-icon">
-                    <ShieldIcon />
-                  </span>
-                  <span>
-                    <small>Server-confirmed state</small>
-                    <strong>Требуется внимание владельца</strong>
-                  </span>
-                </header>
-                <div className="attention-list">
-                  {policySignals.pendingConfirmations?.slice(0, 1).map((confirmation) => (
-                    <article
-                      className="attention-card confirmation"
-                      key={confirmation.confirmation_id}
-                    >
-                      <div>
-                        <small>
-                          Решение владельца · {policySignals.pendingConfirmations?.length}
-                        </small>
-                        <strong>{confirmation.intent.purpose}</strong>
-                        <p>{confirmation.intent.capability_ids.join(" · ")}</p>
-                        <span>
-                          {confirmation.requires_step_up
-                            ? "Потребуется step-up"
-                            : "Текущая сессия владельца"}
-                        </span>
-                      </div>
-                      <Link href={`${controlCenterHref}#pending-confirmations`}>
-                        Проверить решение
-                      </Link>
-                    </article>
-                  ))}
-                  {policySignals.recoveryRequired?.slice(0, 1).map((operation) => (
-                    <article className="attention-card recovery" key={operation.operation_id}>
-                      <div>
-                        <small>Recovery · {policySignals.recoveryRequired?.length}</small>
-                        <strong>Внешний результат неизвестен</strong>
-                        <p>{operation.reasons.join(" · ")}</p>
-                        <span>{operation.capability_ids.join(" · ")}</span>
-                      </div>
-                      <Link href={`${controlCenterHref}#policy-recovery-required-title`}>
-                        Сверить recovery
-                      </Link>
-                    </article>
-                  ))}
-                </div>
-              </section>
-            )}
-          </div>
+          </ProjectSpace>
         )}
 
         {activeProject &&
@@ -3586,7 +3698,7 @@ export default function Home() {
           </section>
         ) : localChatMessages.length > 0 ? (
           <section
-            className="chat-panel general-chat-panel"
+            className={`chat-panel general-chat-panel ${chatMode === "kosmora" ? chatCodeStyles.reading : ""}`}
             aria-label={codeSpace ? "Сессия Koscode" : "Обычный чат Kosmora"}
           >
             {activeLocalChatId && (
@@ -3621,7 +3733,7 @@ export default function Home() {
               <div>
                 <strong>Kosmora</strong>
                 <small>Переписка</small>
-                {liveProgress && liveProgress.runId === activeRunId && (
+                {chatMode !== "kosmora" && liveProgress && liveProgress.runId === activeRunId && (
                   <small>Последнее действие: {liveProgress.label}</small>
                 )}
               </div>
@@ -3631,206 +3743,260 @@ export default function Home() {
             </div>
             <div
               className="messages"
-              aria-live="polite"
+              aria-live={chatMode === "kosmora" ? "off" : "polite"}
               onScroll={(event) => {
                 const area = event.currentTarget;
                 followMessagesRef.current =
                   area.scrollHeight - area.scrollTop - area.clientHeight < 64;
+                setAway(!followMessagesRef.current);
               }}
             >
               {localChatMessages
                 .filter((message) => !queuedChatMessages.includes(message))
                 .map((message) => (
-                  <article
-                    key={message.id}
-                    id={`chat-message-${message.id}`}
-                    tabIndex={-1}
-                    className={`message ${message.role}`}
-                  >
-                    {message.role === "user" && (
-                      <span className="message-avatar">
-                        <WorkspaceIcon name="owner" />
-                      </span>
-                    )}
-                    <div>
+                  <Fragment key={message.id}>
+                    {" "}
+                    <article
+                      id={`chat-message-${message.id}`}
+                      tabIndex={-1}
+                      className={`message ${message.role}`}
+                    >
                       {message.role === "user" && (
-                        <header>
-                          <strong>Вы</strong>
-                        </header>
+                        <span className="message-avatar">
+                          <WorkspaceIcon name="owner" />
+                        </span>
                       )}
-                      {message.role === "assistant" &&
-                        message.run_id &&
-                        localChatMessages.some(
-                          (source) =>
-                            source.run_id === message.run_id &&
-                            source.role === "user" &&
-                            source.text_action?.kind === "rewrite"
-                        ) &&
-                        message.status === "completed" && <strong>Новая версия</strong>}
-                      <ChatResponse
-                        messageId={message.id}
-                        createdAt={message.created_at}
-                        scheduleChatId={activeLocalChatId ?? undefined}
-                        content={displayedGeneralContent(message)}
-                        assistant={message.role === "assistant"}
-                        complete={message.status === "completed"}
-                        streaming={message.status === "streaming"}
-                        responseStatus={message.status}
-                        actions={
-                          <>
-                            {(chatMode === "kosmora" ||
-                              (chatMode === "work" && !activeLocalChat?.confidential)) &&
-                              activeLocalChatId &&
-                              message.role === "user" &&
-                              message.status === "completed" && (
-                                <details className="user-message-menu">
-                                  <summary
-                                    aria-label="Дополнительные действия с сообщением"
-                                    title="Дополнительные действия"
-                                  >
-                                    <WorkspaceIcon name="more" />
-                                  </summary>
-                                  <div className="user-message-menu-panel">
-                                    {chatMode === "kosmora" ? (
-                                      <button
-                                        type="button"
-                                        disabled={sending || loading || executionGate !== "clear"}
-                                        onClick={() =>
-                                          void submit(undefined, undefined, message.content)
-                                        }
-                                      >
-                                        <WorkspaceIcon name="search" /> Искать в интернете
-                                      </button>
-                                    ) : (
-                                      <ChatWorkHandoff
-                                        key={`${draftOwnerScope}:${message.id}`}
-                                        chatId={activeLocalChatId}
-                                        messageId={message.id}
-                                        disabled={loading || executionGate !== "clear"}
-                                      />
-                                    )}
-                                  </div>
-                                </details>
-                              )}
-                            {message.role === "assistant" && message.status === "completed" && (
-                              <CompactVoicePlayback text={message.content} />
-                            )}
-                            {activeLocalChatId &&
-                              message.role === "assistant" &&
-                              message.status === "completed" && (
-                                <ChatToCanvas
-                                  key={message.id}
-                                  chatId={activeLocalChatId}
-                                  message={message}
-                                  projects={projects}
-                                />
-                              )}
-                            {activeLocalChatId &&
-                              message.status !== "streaming" &&
-                              message.status !== "pending" && (
-                                <ChatBranchButton
-                                  assistant={message.role === "assistant"}
-                                  disabled={sending || loading || executionGate !== "clear"}
-                                  onClick={() =>
-                                    setBranchSelection({ chatId: activeLocalChatId, message })
-                                  }
-                                />
-                              )}
-                            {chatMode === "kosmora" &&
-                              activeLocalChatId &&
-                              message.role === "assistant" &&
-                              message.status === "completed" && (
-                                <ChatForkButton
-                                  key={activeLocalChatId + ":" + message.id}
-                                  chatId={activeLocalChatId}
-                                  messageId={message.id}
-                                  confidential={activeLocalChat?.confidential ?? true}
-                                  disabled={loading || executionGate !== "clear"}
-                                  onOpen={(id) => void openChatBranch(id)}
-                                  onError={setError}
-                                />
-                              )}
-                          </>
-                        }
-                        onFollowUp={(prompt) => {
-                          setDraft((current) =>
-                            current.trim() ? `${current}\n\n${prompt}` : prompt
-                          );
-                          composerRef.current?.focus();
-                        }}
-                      />
-                      {message.role === "user" &&
-                        message.text_action?.kind === "rewrite" &&
-                        message.text_action.selection && (
-                          <details>
-                            <summary>Исходный фрагмент</summary>
-                            <blockquote style={{ whiteSpace: "pre-wrap" }}>
-                              {message.text_action.selection}
-                            </blockquote>
-                          </details>
+                      <div>
+                        {message.role === "user" && (
+                          <header>
+                            <strong>Вы</strong>
+                          </header>
                         )}
-                      {chatMode === "kosmora" &&
-                        message.role === "assistant" &&
-                        message.status === "completed" &&
-                        message.content.trim() && (
+                        {message.role === "assistant" &&
+                          message.run_id &&
+                          localChatMessages.some(
+                            (source) =>
+                              source.run_id === message.run_id &&
+                              source.role === "user" &&
+                              source.text_action?.kind === "rewrite"
+                          ) &&
+                          message.status === "completed" && <strong>Новая версия</strong>}
+                        {chatMode === "kosmora" &&
+                          message.role === "assistant" &&
+                          message.run_id &&
+                          liveProgress?.runId === message.run_id && (
+                            <details className={chatCodeStyles.sources}>
+                              <summary>
+                                {liveProgress.label} · {progressEvents.length}
+                              </summary>
+                              <ol>
+                                {progressEvents.map((item) => (
+                                  <li key={item.sequence}>{item.label}</li>
+                                ))}
+                              </ol>
+                            </details>
+                          )}
+                        <ChatResponse
+                          searched={
+                            chatMode === "kosmora" &&
+                            message.role === "assistant" &&
+                            !!message.run_id &&
+                            localChatMessages.some(
+                              (m) =>
+                                m.role === "user" && m.run_id === message.run_id && m.web_search
+                            )
+                          }
+                          messageId={message.id}
+                          createdAt={message.created_at}
+                          scheduleChatId={activeLocalChatId ?? undefined}
+                          content={displayedGeneralContent(message)}
+                          assistant={message.role === "assistant"}
+                          complete={message.status === "completed"}
+                          streaming={message.status === "streaming"}
+                          responseStatus={message.status}
+                          actions={(() => {
+                            const controls = (
+                              <>
+                                {chatMode === "kosmora" &&
+                                  activeLocalChatId &&
+                                  message.role === "user" &&
+                                  message.status === "completed" && (
+                                    <details className="user-message-menu">
+                                      <summary
+                                        aria-label="Дополнительные действия с сообщением"
+                                        title="Дополнительные действия"
+                                      >
+                                        <WorkspaceIcon name="more" />
+                                      </summary>
+                                      <div className="user-message-menu-panel">
+                                        <button
+                                          type="button"
+                                          disabled={sending || loading || executionGate !== "clear"}
+                                          onClick={() =>
+                                            void submit(undefined, undefined, message.content)
+                                          }
+                                        >
+                                          <WorkspaceIcon name="search" /> Искать в интернете
+                                        </button>
+                                      </div>
+                                    </details>
+                                  )}
+                                {message.role === "assistant" && message.status === "completed" && (
+                                  <CompactVoicePlayback text={message.content} />
+                                )}
+                                {activeLocalChatId &&
+                                  message.role === "assistant" &&
+                                  message.status === "completed" && (
+                                    <ChatToCanvas
+                                      key={message.id}
+                                      chatId={activeLocalChatId}
+                                      message={message}
+                                      projects={projects}
+                                    />
+                                  )}
+                                {activeLocalChatId &&
+                                  message.status !== "streaming" &&
+                                  message.status !== "pending" && (
+                                    <ChatBranchButton
+                                      assistant={message.role === "assistant"}
+                                      disabled={sending || loading || executionGate !== "clear"}
+                                      onClick={() =>
+                                        setBranchSelection({ chatId: activeLocalChatId, message })
+                                      }
+                                    />
+                                  )}
+                                {chatMode === "kosmora" &&
+                                  activeLocalChatId &&
+                                  message.role === "assistant" &&
+                                  message.status === "completed" && (
+                                    <ChatForkButton
+                                      key={activeLocalChatId + ":" + message.id}
+                                      chatId={activeLocalChatId}
+                                      messageId={message.id}
+                                      confidential={activeLocalChat?.confidential ?? true}
+                                      disabled={loading || executionGate !== "clear"}
+                                      onOpen={(id) => void openChatBranch(id)}
+                                      onError={setError}
+                                    />
+                                  )}
+                              </>
+                            );
+                            return chatMode === "kosmora" && message.role === "assistant" ? (
+                              <AnswerTools>
+                                {controls}{" "}
+                                {chatMode === "kosmora" &&
+                                  message.role === "assistant" &&
+                                  message.status === "completed" &&
+                                  message.content.trim() && (
+                                    <button
+                                      type="button"
+                                      className="message-action"
+                                      title="Искать в интернете"
+                                      aria-label="Искать в интернете"
+                                      disabled={sending || loading || executionGate !== "clear"}
+                                      onClick={() =>
+                                        void submit(undefined, undefined, message.content)
+                                      }
+                                    >
+                                      <WorkspaceIcon name="search" />
+                                    </button>
+                                  )}
+                              </AnswerTools>
+                            ) : (
+                              controls
+                            );
+                          })()}
+                          onFollowUp={(prompt) => {
+                            setDraft((current) =>
+                              current.trim() ? `${current}\n\n${prompt}` : prompt
+                            );
+                            composerRef.current?.focus();
+                          }}
+                        />
+                        {message.role === "user" &&
+                          message.text_action?.kind === "rewrite" &&
+                          message.text_action.selection && (
+                            <details>
+                              <summary>Исходный фрагмент</summary>
+                              <blockquote style={{ whiteSpace: "pre-wrap" }}>
+                                {message.text_action.selection}
+                              </blockquote>
+                            </details>
+                          )}
+                        {message.id === restoreAtAnswer && (
                           <button
                             type="button"
-                            className="kosmora-actions-trigger"
-                            disabled={sending || loading || executionGate !== "clear"}
-                            onClick={() => void submit(undefined, undefined, message.content)}
+                            className={chatCodeStyles.restore}
+                            onClick={restoreRunDraft}
                           >
-                            Искать в интернете
+                            <WorkspaceIcon name="repeat" />
+                            Вернуть запрос в поле ввода
                           </button>
                         )}
-                      <ChatMessageAttachments files={message.attachments ?? []} />
-                      {chatMode === "kosmora" &&
-                        activeLocalChatId &&
-                        message.role === "user" &&
-                        message.status === "completed" &&
-                        activeLocalChat &&
-                        !activeLocalChat.confidential && (
-                          <>
-                            <button
-                              type="button"
-                              className="kosmora-actions-trigger"
-                              disabled={loading || executionGate !== "clear"}
-                              onClick={() =>
-                                setSupplierSelection({
-                                  chatId: activeLocalChatId,
-                                  messageId: message.id
-                                })
-                              }
-                            >
-                              {canStartSupplierWork(message)
-                                ? "Сравнить поставщиков в Koswork"
-                                : "Сравнить документы поставщиков в Koswork"}
-                            </button>
-                            {supplierSelection?.chatId === activeLocalChatId &&
-                              supplierSelection.messageId === message.id && (
-                                <SupplierWorkHandoff
-                                  key={`${draftOwnerScope}:${message.id}`}
-                                  chatId={activeLocalChatId}
-                                  message={message}
-                                  ownerScope={draftOwnerScope ?? null}
-                                  navigationStamp={() =>
-                                    `${viewEpochRef.current}:${latestDraftRef.current.revision}`
-                                  }
-                                  projects={projects.filter(
-                                    (project) =>
-                                      project.status === "ACTIVE" || project.status === "DRAFT"
-                                  )}
-                                  restrictedProjectId={
-                                    localChats.find((chat) => chat.id === activeLocalChatId)
-                                      ?.project_id ?? null
-                                  }
-                                  disabled={loading || executionGate !== "clear"}
-                                  onClose={() => setSupplierSelection(null)}
-                                />
-                              )}
-                          </>
-                        )}
-                    </div>
-                  </article>
+                        <ChatMessageAttachments files={message.attachments ?? []} />
+                        {chatMode === "kosmora" &&
+                          activeLocalChatId &&
+                          message.role === "user" &&
+                          message.status === "completed" &&
+                          activeLocalChat &&
+                          !activeLocalChat.confidential && (
+                            <>
+                              <button
+                                type="button"
+                                className="kosmora-actions-trigger"
+                                disabled={loading || executionGate !== "clear"}
+                                onClick={() =>
+                                  setSupplierSelection({
+                                    chatId: activeLocalChatId,
+                                    messageId: message.id
+                                  })
+                                }
+                              >
+                                {canStartSupplierWork(message)
+                                  ? "Сравнить поставщиков в Koswork"
+                                  : "Сравнить документы поставщиков в Koswork"}
+                              </button>
+                              {supplierSelection?.chatId === activeLocalChatId &&
+                                supplierSelection.messageId === message.id && (
+                                  <SupplierWorkHandoff
+                                    key={`${draftOwnerScope}:${message.id}`}
+                                    chatId={activeLocalChatId}
+                                    message={message}
+                                    ownerScope={draftOwnerScope ?? null}
+                                    navigationStamp={() =>
+                                      `${viewEpochRef.current}:${latestDraftRef.current.revision}`
+                                    }
+                                    projects={projects.filter(
+                                      (project) =>
+                                        project.status === "ACTIVE" || project.status === "DRAFT"
+                                    )}
+                                    restrictedProjectId={
+                                      localChats.find((chat) => chat.id === activeLocalChatId)
+                                        ?.project_id ?? null
+                                    }
+                                    disabled={loading || executionGate !== "clear"}
+                                    onClose={() => setSupplierSelection(null)}
+                                  />
+                                )}
+                            </>
+                          )}
+                      </div>
+                    </article>{" "}
+                    {chatMode === "work" &&
+                      activeLocalChatId &&
+                      activeLocalChat &&
+                      !activeLocalChat.confidential &&
+                      message.role === "user" &&
+                      message.status === "completed" && (
+                        <ChatWorkHandoff
+                          key={JSON.stringify([draftOwnerScope, activeLocalChatId, message.id])}
+                          owner={draftOwnerScope ?? null}
+                          chatId={activeLocalChatId}
+                          messageId={message.id}
+                          disabled={loading || sending || executionGate !== "clear"}
+                        />
+                      )}
+                  </Fragment>
                 ))}
               {projectProposal && (
                 <aside className="project-proposal" aria-label="Предложение создать проект">
@@ -3899,11 +4065,35 @@ export default function Home() {
               )}
               <div ref={messagesEndRef} />
             </div>
+            {away && chatMode === "kosmora" && (
+              <button
+                type="button"
+                className={chatCodeStyles.latest}
+                title="К последнему сообщению"
+                aria-label="К последнему сообщению"
+                onClick={() => {
+                  followMessagesRef.current = true;
+                  setAway(false);
+                  const area = messagesEndRef.current?.closest<HTMLElement>(".messages");
+                  if (area) area.scrollTo({ top: area.scrollHeight, behavior: "instant" });
+                }}
+              >
+                ↓
+              </button>
+            )}
           </section>
         ) : !activeProject ? (
           <>
-            <section className="hero">
-              <h2>{codeSpace ? "Что будем разрабатывать?" : greeting}</h2>
+            <section className="hero" data-chat-mode={chatMode}>
+              <Pet />
+              {codeSpace ? (
+                <h2>Что будем разрабатывать?</h2>
+              ) : (
+                <h2 className="mode-greeting" aria-live="polite">
+                  <span aria-hidden={chatMode === "work"}>{greeting}</span>
+                  <span aria-hidden={chatMode !== "work"}>Над чем поработаем?</span>
+                </h2>
+              )}
               {!codeSpace && greetingProfile?.display_name && (
                 <p className="hero-greeting-name">
                   {greetingProfile.display_name},{" "}
@@ -4079,16 +4269,10 @@ export default function Home() {
                   }
                 />
               }
-              <ModelPicker disabled={sending || loading || !initialRouteReady} />
-              {!activeProject && (
-                <KosmoraComposerActions
-                  key={composerDraftKey}
-                  disabled={sending || loading || !initialRouteReady}
-                  value={composerActions}
-                  onChange={(actions) => updateDraftActions(composerDraftKey, actions)}
-                  composerRef={composerRef}
-                />
-              )}
+              <ModelPicker
+                advanced={chatMode === "work" || codeSpace}
+                disabled={sending || loading || !initialRouteReady}
+              />
             </div>
             <div className="composer-footer">
               <VoiceComposer
@@ -4139,7 +4323,7 @@ export default function Home() {
                       ↻ Повторить
                     </button>
                   )}
-                  {canRestoreRunDraft && (
+                  {canRestoreRunDraft && !restoreAtAnswer && (
                     <button type="button" className="restore-run" onClick={restoreRunDraft}>
                       ↻ Вернуть запрос в редактор
                     </button>
@@ -4176,7 +4360,8 @@ export default function Home() {
                       aria-label={draft.trim() ? "Отправить" : "Открыть голосового помощника"}
                       title={draft.trim() ? "Отправить" : "Голосовой помощник"}
                     >
-                      {draft.trim() ? <SendIcon /> : <WorkspaceIcon name="sound" />}
+                      <WorkspaceIcon name="sound" />
+                      <SendIcon />
                     </button>
                   </span>
                 </div>
@@ -4185,6 +4370,16 @@ export default function Home() {
           </div>
         </form>
 
+        {surface === "manager" && !activeProject && !localChatMessages.length && !codeSpace && (
+          <div className="k-quick">
+            {(["research", "images", "presentations"] as const).map((id, i) => (
+              <button type="button" key={id} onClick={() => selectSurface(id)}>
+                <WorkspaceIcon name={id} />
+                {["Исследование", "Изображения", "Презентации"][i]}
+              </button>
+            ))}
+          </div>
+        )}
         {voiceAssistantOpen && (
           <VoiceAssistant
             key={activeProject?.id ?? "general"}
@@ -4268,7 +4463,19 @@ export default function Home() {
 
         {surface !== "manager" && (
           <WorkspaceSections
-            key={surface}
+            onPro={() => selectSurface("manager")}
+            initialTab={accountTab}
+            tablesFirst={tablesFirst}
+            hasDraft={!!draft.trim() || !!chatAttachments.files.length}
+            openSetting={(tab) => {
+              setAccountTab(tab);
+              selectSurface("settings");
+            }}
+            openTables={() => {
+              selectSurface("files");
+              setTablesFirst(true);
+            }}
+            key={surface + accountTab}
             surface={surface}
             projects={projects}
             agentStudioHref={agentStudioHref}
@@ -4307,11 +4514,11 @@ export default function Home() {
       {createProjectOpen && (
         <CreateProjectDialog
           onClose={() => setCreateProjectOpen(false)}
-          onCreated={(id) => {
+          onCreated={(id, view) => {
             setCreateProjectOpen(false);
             setProjectsExpanded(true);
             void loadProjects().catch(() => undefined);
-            void openProject(id);
+            void openProject(id, view);
           }}
         />
       )}

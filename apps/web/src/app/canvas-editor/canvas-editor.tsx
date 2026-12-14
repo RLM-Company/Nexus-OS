@@ -275,9 +275,13 @@ function ScopedCanvasEditor({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [siteMode, setSiteMode] = useState<"overview" | "preview" | "code" | "diff">("overview");
+  const [siteMode, setSiteMode] = useState<"overview" | "preview" | "code" | "diff">(
+    sitePreview && initialDraft?.storageId.startsWith("template-") ? "preview" : "overview"
+  );
   const [siteFileSelection, setSiteFileSelection] = useState({ scope: "", path: "index.html" });
-  const [siteFilesVisible, setSiteFilesVisible] = useState(true);
+  const [siteFilesVisible, setSiteFilesVisible] = useState(
+    !initialDraft?.storageId.startsWith("template-")
+  );
   const [siteFilePending, setSiteFilePending] = useState(false);
   // Runtime error of the last game launch, bound to the exact game.js version.
   // A diagnostic from an older run never presents itself as the current error.

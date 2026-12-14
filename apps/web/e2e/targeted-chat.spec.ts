@@ -1,6 +1,11 @@
 import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
 
 async function mode(page: Page, name: string) {
+  if (name === "Koswork") {
+    await page.locator(".account-trigger").click();
+    await page.locator(".account-menu").getByText("Koswork").click();
+    return;
+  }
   await page.getByLabel("Режимы Kosmora", { exact: true }).click();
   await page.locator(".workspace-mode-menu").getByRole("button", { name, exact: true }).click();
 }
@@ -86,7 +91,7 @@ test("Kosmora and Work share navigation; Koscode isolates its chats and includes
   await expect(sessions.getByRole("button", { name: new RegExp(`^Обычный ${tag}`) })).toHaveCount(
     0
   );
-  await mode(page, "Kosmora");
+  await mode(page, "Kosmora AI");
   await expect(sidebar).toHaveAttribute("data-space", "kosmora");
   expect(normal.chat.id).toBeTruthy();
 });

@@ -134,9 +134,11 @@ export type PricingPlan = {
 /** Future billing surface accepts real configured plans only, with no invented prices or checkout. */
 export function PricingTable({
   plans,
+  previewPlan,
   onSelect
 }: {
   plans: PricingPlan[];
+  previewPlan?: string;
   onSelect?: (id: string) => void;
 }) {
   return (
@@ -145,9 +147,14 @@ export function PricingTable({
         <p>Тарифы ещё не опубликованы.</p>
       ) : (
         plans.map((plan) => (
-          <article key={plan.id} data-highlighted={plan.highlighted || undefined}>
+          <article
+            key={plan.id}
+            data-plan={plan.id}
+            data-selected={previewPlan === plan.id || undefined}
+            data-highlighted={plan.highlighted || undefined}
+          >
             <h3>{plan.name}</h3>
-            <strong>{plan.price}</strong>
+            {plan.price && <strong>{plan.price}</strong>}
             <p>{plan.description}</p>
             <ul>
               {plan.features.map((feature) => (
@@ -157,8 +164,18 @@ export function PricingTable({
                 </li>
               ))}
             </ul>
-            <button type="button" disabled={!onSelect} onClick={() => onSelect?.(plan.id)}>
-              Выбрать {plan.name}
+            <button
+              type="button"
+              disabled={!onSelect || previewPlan === plan.id}
+              onClick={() => onSelect?.(plan.id)}
+            >
+              {!previewPlan
+                ? "Выбрать " + plan.name
+                : previewPlan === plan.id
+                  ? "Текущий тариф"
+                  : plan.id === "base"
+                    ? "Вернуться на Базовый"
+                    : "Купить " + plan.name}
             </button>
           </article>
         ))

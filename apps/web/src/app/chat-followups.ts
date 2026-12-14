@@ -61,3 +61,16 @@ export function contextualFollowUps(content: string): FollowUp[] {
           }
   ];
 }
+
+/** Keep the full command set available, but only suggest relevant continuations. */
+export function visibleFollowUps(content: string) {
+  if (content.trim().length < 72) return [];
+  const options = contextualFollowUps(content);
+  const focused = options.filter(({ label }) =>
+    ["Проверить код", "Уточнить неизвестное", "Проверить источники", "Проверить план"].includes(
+      label
+    )
+  );
+  if (!focused.length) return [options[0]!, options[2]!];
+  return focused.slice(0, 2);
+}

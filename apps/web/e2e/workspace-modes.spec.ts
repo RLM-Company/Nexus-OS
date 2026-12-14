@@ -2,6 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { isWorkspaceWrite } from "./fixtures/navigation-writes";
 
 const desktopMode = async (page: Page, mode: "Kosmora" | "Koswork" | "Koscode") => {
+  if (mode === "Koswork") {
+    await page.locator(".account-trigger").click();
+    await page.locator(".account-menu").getByText("Koswork").click();
+    return;
+  }
   await page.getByLabel("Режимы Kosmora", { exact: true }).click();
   await page
     .locator(".workspace-mode-menu")
@@ -24,11 +29,11 @@ test("brand mode disclosure supports keyboard closing and replaces duplicate nav
   await trigger.focus();
   await trigger.press("Enter");
   await expect(disclosure).toHaveAttribute("open", "");
-  await expect(disclosure.getByRole("button", { name: "Kosmora", exact: true })).toHaveAttribute(
+  await expect(disclosure.getByRole("button", { name: "Kosmora AI", exact: true })).toHaveAttribute(
     "aria-current",
     "page"
   );
-  await expect(disclosure.getByRole("button", { name: "Koswork", exact: true })).toBeVisible();
+  await expect(disclosure.getByRole("button", { name: "Koswork", exact: true })).toHaveCount(0);
   await expect(disclosure.getByRole("button", { name: "Koscode", exact: true })).toBeVisible();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Escape");
@@ -49,7 +54,7 @@ test("switching Work and Code preserves an unsent chat draft and a shareable rou
 
   await desktopMode(page, "Koswork");
   await expect(page).toHaveURL(/(?:\?|&)mode=work(?:&|$)/);
-  await expect(page.getByRole("button", { name: "Работа", exact: true })).toHaveAttribute(
+  await expect(page.getByRole("button", { name: "Work", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true"
   );
@@ -74,7 +79,7 @@ test("mode menu aligns links and buttons within the sidebar at desktop widths", 
     const panelBox = await panel.boundingBox();
     expect(panelBox).not.toBeNull();
     const rows = panel.locator("button, a");
-    await expect(rows).toHaveCount(4);
+    await expect(rows).toHaveCount(2);
     await expect(panel.getByRole("link", { name: /Настройки/ })).toHaveCount(0);
     let labelLeft: number | undefined;
     for (const row of await rows.all()) {
@@ -109,13 +114,13 @@ test("mobile mode drawer returns to the existing chat draft", async ({ page }) =
   const draft = "Мобильный черновик для презентации";
   await page.getByLabel("Сообщение Kosmora", { exact: true }).fill(draft);
   const nav = page.getByRole("navigation", { name: "Мобильная навигация" });
-  const trigger = nav.getByRole("button", { name: "Режимы", exact: true });
+  const trigger = nav.getByRole("button", { name: "Все разделы", exact: true });
   const drawer = page.getByRole("dialog", { name: "Ваше пространство" });
 
-  for (const mode of ["Koswork", "Koscode", "Kosmora"] as const) {
+  for (const mode of ["Koswork", "Koscode", "Kosmora AI"] as const) {
     await trigger.click();
     await drawer
-      .locator(".drawer-modes")
+      .locator(mode === "Koswork" ? ".drawer-links" : ".drawer-modes")
       .getByRole("button", { name: new RegExp(`^${mode}(?:\\s|$)`) })
       .click();
     await expect(drawer).toBeHidden();

@@ -1,4 +1,8 @@
 "use client";
+import { useStudioBrief } from "../studio-agent";
+import { CreateProjectDialog } from "../create-project-dialog";
+
+import { StudioExamples } from "./studio-examples";
 import { validateGeneratedGameV2 } from "@cosmora/contracts/game-project-v2";
 
 import Link from "next/link";
@@ -78,10 +82,12 @@ async function api<T>(url: string, signal: AbortSignal, body?: unknown): Promise
 export function SitesWorkbench({
   projects,
   initialProjectId,
+  onProjectsChanged,
   kind = "website"
 }: {
   projects: { id: string; title: string; status: string }[];
   initialProjectId: string | null;
+  onProjectsChanged?: () => void;
   kind?: "website" | "game" | "game_project";
 }) {
   const [projectId, setProjectId] = useState(initialProjectId ?? "");
@@ -90,73 +96,110 @@ export function SitesWorkbench({
   useEffect(() => {
     if (initialProjectId) setProjectId((current) => current || initialProjectId);
   }, [initialProjectId]);
-  return (
-    <section className={styles.root} aria-label={game ? "Игровая студия" : "Студия сайтов"}>
-      <header className={styles.header}>
-        <small>Kosmora Studio</small>
-        <h2>{game ? "Games" : "Сайты"}</h2>
-        <p>
-          {game
-            ? kind === "game_project"
-              ? "Разрабатывайте браузерные игры: собственная механика, исходники, запуск, консоль и версии проекта."
-              : "Быстрые прототипы на готовых механиках: настройте правила и скачайте игру."
-            : "Создавайте сайты с ИИ, редактируйте исходники, проверяйте результат и сохраняйте версии."}
-        </p>
-      </header>
-      <label>
-        {game ? "Проект игры" : "Проект сайта"}
-        <select
-          value={projectId}
-          onChange={(event) => {
-            const nextProjectId = event.target.value;
-            if (nextProjectId === projectId) return;
-            if (
-              editorDirty &&
-              !window.confirm(
-                "Несохранённые изменения: применённые правки могут остаться в черновике браузера; неприменённые правки файла будут потеряны. Сначала примените и сохраните их. Всё равно переключить проект?"
-              )
+  const [creating, createDialog] = useState(false);
+  const [scope, setScope] = useState(0);
+  const [created, setCreated] = useState<string[]>([]);
+  const [brief, setBrief] = useState("");
+  const projectMenu = (
+    <div className="build-project">
+      <select
+        aria-label={game ? "Проект игры" : "Проект сайта"}
+        value={projectId}
+        onChange={(event) => {
+          const nextProjectId = event.target.value;
+          if (nextProjectId === projectId) return;
+          if (
+            editorDirty &&
+            !window.confirm(
+              "Несохранённые изменения: применённые правки могут остаться в черновике браузера; неприменённые правки файла будут потеряны. Сначала примените и сохраните их. Всё равно переключить проект?"
             )
-              return;
-            setEditorDirty(false);
-            setProjectId(nextProjectId);
-          }}
-        >
-          <option value="">Выберите проект</option>
-          {projects.map((project) => (
-            <option key={project.id} value={project.id}>
-              {project.title}
+          )
+            return;
+          setEditorDirty(false);
+          if (projectId) setScope((n) => n + 1);
+          setProjectId(nextProjectId);
+        }}
+      >
+        <option value="">Выберите проект</option>
+        {projects.map((project) => (
+          <option key={project.id} value={project.id}>
+            {project.title}
+          </option>
+        ))}
+        {created
+          .filter((id) => !projects.some((p) => p.id === id))
+          .map((id) => (
+            <option key={id} value={id}>
+              Новый проект
             </option>
           ))}
-        </select>
-      </label>
-      {projectId ? (
-        <SiteProject
-          key={`${kind}:${projectId}`}
-          projectId={projectId}
-          kind={kind}
-          editorDirty={editorDirty}
-          onEditorDirtyChange={setEditorDirty}
-          canGenerate={projects.some(
-            (project) => project.id === projectId && project.status === "ACTIVE"
-          )}
+      </select>
+      <button
+        type="button"
+        aria-label="Создать проект"
+        title="Создать проект"
+        onClick={() => {
+          if (
+            !editorDirty ||
+            window.confirm("Перейти к новому проекту и оставить несохранённые изменения?")
+          )
+            createDialog(true);
+        }}
+      >
+        +
+      </button>
+    </div>
+  );
+  return (
+    <section
+      className={styles.root}
+      data-builder={kind}
+      aria-label={game ? "Игровая студия" : "Студия сайтов"}
+    >
+      {creating && (
+        <CreateProjectDialog
+          onClose={() => createDialog(false)}
+          onCreated={(id) => {
+            createDialog(false);
+            setCreated((prev) => [...prev, id]);
+            setEditorDirty(false);
+            if (projectId) setScope((n) => n + 1);
+            setProjectId(id);
+            onProjectsChanged?.();
+          }}
         />
-      ) : (
-        <p className={styles.caption}>
-          Выберите проект: в нём будут храниться задачи, исходники и версии{" "}
-          {game ? "игры" : "сайта"}.
-        </p>
       )}
+      <SiteProject
+        key={kind + ":" + scope}
+        projectId={projectId}
+        kind={kind}
+        editorDirty={editorDirty}
+        onEditorDirtyChange={setEditorDirty}
+        brief={brief}
+        setBrief={setBrief}
+        projectMenu={projectMenu}
+        canGenerate={
+          projects.find((p) => p.id === projectId)?.status === "ACTIVE" ||
+          (!projects.some((p) => p.id === projectId) && created.includes(projectId))
+        }
+      />
     </section>
   );
 }
 
 function SiteProject({
+  brief,
+  setBrief,
+  projectMenu,
   projectId,
   canGenerate,
   kind,
   editorDirty,
   onEditorDirtyChange
 }: {
+  brief: string;
+  setBrief: (s: string) => void;
+  projectMenu: React.ReactNode;
   projectId: string;
   canGenerate: boolean;
   kind: "website" | "game" | "game_project";
@@ -169,12 +212,12 @@ function SiteProject({
     ? { ...labels, running: "Создаём игру", completed: "Прототип готов" }
     : labels;
   const [gameRuntime, setGameRuntime] = useState<"legacy" | "canvas2d_worker" | "web3d_sandbox">(
-    "legacy"
+    "web3d_sandbox"
   );
   const [gameMechanics, setGameMechanics] = useState("");
   const [gameStyle, setGameStyle] = useState("");
   const [genre, setGenre] = useState<GameGenre>("arcade");
-  const [brief, setBrief] = useState("");
+
   const [multiPage, setMultiPage] = useState(false);
   const [pageList, setPageList] = useState("about\ncontact");
   const [siteAudience, setSiteAudience] = useState("");
@@ -202,6 +245,7 @@ function SiteProject({
   const selected = works.find((work) => work.id === selectedId) ?? works[0];
   const running = works.some(active);
   useEffect(() => {
+    if (!projectId) return;
     const controller = new AbortController();
     life.current = controller;
     let timer: ReturnType<typeof setTimeout>;
@@ -309,6 +353,8 @@ function SiteProject({
         const work = await api<ManagerWork>(base, signal, pending.current);
         if (signal.aborted) return;
         remember(work);
+        setBrief("");
+        setOptions(false);
         pending.current = null;
         setUncertain(false);
       } catch (cause) {
@@ -331,6 +377,8 @@ function SiteProject({
       );
       if (work) {
         remember(work);
+        setBrief("");
+        setOptions(false);
         pending.current = null;
         setUncertain(false);
       } else
@@ -420,188 +468,45 @@ function SiteProject({
         throw cause;
       }
     });
-  const [agentVisible, setAgentVisible] = useState(true);
+  const [options, setOptions] = useState(false);
+  const [wide, setWide] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const ready =
+    !!brief.trim() &&
+    loaded &&
+    canGenerate &&
+    !busy &&
+    !running &&
+    gate === "clear" &&
+    (game || multiValid);
+  useStudioBrief((text) => {
+    if (text.length > 7000 || busy || uncertain || kind === "game") return false;
+    if (brief.trim() && brief !== text && !window.confirm("Заменить текущее задание?"))
+      return false;
+    setBrief(text);
+    setWide(false);
+    if (sourceProject) setGameRuntime("web3d_sandbox");
+    return true;
+  });
   const agent = (
     <>
-      <form
-        className={styles.form}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void create();
-        }}
-      >
-        {kind === "game" && (
-          <label>
-            Механика игры
-            <select
-              value={genre}
-              disabled={busy || uncertain}
-              onChange={(event) => setGenre(event.target.value as GameGenre)}
-            >
-              <option value="arcade">Сбор предметов и препятствия</option>
-              <option value="memory">Найди пары</option>
-              <option value="quiz">Викторина</option>
-            </select>
-          </label>
-        )}
-        <label>
-          Что создаём?
-          <textarea
-            value={brief}
-            onChange={(event) => setBrief(event.target.value)}
-            maxLength={7000}
-            disabled={busy || uncertain}
-            rows={4}
-            placeholder={
-              sourceProject
-                ? "Опишите игру: механика, управление, уровни, условия победы и визуальный стиль. Например: платформер про лунного робота с гравитацией, прыжками, препятствиями и перезапуском…"
-                : game
-                  ? "Тема, названия предметов, сложность или содержание вопросов. Например: космическая аркада — собрать звёзды и избегать астероидов…"
-                  : "Например, страница студии архитектуры: проекты, услуги, команда и контакты. Спокойная типографика, адаптация для телефона…"
-            }
-          />
-        </label>
-        {sourceProject && (
-          <fieldset className={styles.generationSettings}>
-            <legend>Игровой проект</legend>
-            <label>
-              Движок
-              <select
-                aria-label="Движок игры"
-                value={gameRuntime}
-                disabled={busy || uncertain}
-                onChange={(e) => setGameRuntime(e.target.value as typeof gameRuntime)}
-              >
-                <option value="legacy">Совместимый Canvas 2D (v1)</option>
-                <option value="canvas2d_worker">Canvas 2D (v2)</option>
-                <option value="web3d_sandbox">3D — лабиринт и коллизии (v2)</option>
-              </select>
-            </label>
-            <label>
-              Механики и управление
-              <textarea
-                maxLength={400}
-                value={gameMechanics}
-                disabled={busy || uncertain}
-                onChange={(e) => setGameMechanics(e.target.value)}
-              />
-            </label>
-            <label>
-              Стиль игры
-              <input
-                maxLength={400}
-                value={gameStyle}
-                disabled={busy || uncertain}
-                onChange={(e) => setGameStyle(e.target.value)}
-              />
-            </label>
-          </fieldset>
-        )}
-        {!game && (
-          <fieldset className={styles.generationSettings}>
-            <legend>Структура сайта</legend>
-            <label>
-              <select
-                aria-label="Тип сайта"
-                value={multiPage ? "multi" : "single"}
-                disabled={busy || uncertain}
-                onChange={(event) => setMultiPage(event.target.value === "multi")}
-              >
-                <option value="single">Одна HTML-страница</option>
-                <option value="multi">Несколько страниц + общий CSS</option>
-              </select>
-            </label>
-            {multiPage && (
-              <>
-                <label>
-                  Дополнительные страницы (адреса)
-                  <textarea
-                    rows={3}
-                    value={pageList}
-                    maxLength={210}
-                    disabled={busy || uncertain}
-                    onChange={(event) => setPageList(event.target.value)}
-                  />
-                </label>
-                <small className={styles.caption}>
-                  index.html добавляется автоматически. До пяти дополнительных адресов латиницей, по
-                  одному на строку.
-                </small>
-                {!multiValid && <p role="alert">Укажите от 1 до 5 уникальных адресов без index.</p>}
-                <label>
-                  Целевая аудитория
-                  <input
-                    value={siteAudience}
-                    maxLength={400}
-                    disabled={busy || uncertain}
-                    onChange={(event) => setSiteAudience(event.target.value)}
-                  />
-                </label>
-                <label>
-                  Визуальный стиль
-                  <input
-                    value={siteStyle}
-                    maxLength={400}
-                    disabled={busy || uncertain}
-                    onChange={(event) => setSiteStyle(event.target.value)}
-                  />
-                </label>
-              </>
-            )}
-          </fieldset>
-        )}
-        {!game && (
-          <SiteDesignPanel
-            projectId={projectId}
-            enabled={canGenerate && gate === "clear"}
-            disabled={busy || uncertain}
-            value={design}
-            onChange={setDesign}
-          />
-        )}
-        <div className={styles.row}>
-          <button
-            type="submit"
-            className={styles.primary}
-            disabled={
-              !brief.trim() ||
-              !loaded ||
-              !canGenerate ||
-              busy ||
-              running ||
-              gate !== "clear" ||
-              (!game && !multiValid)
-            }
-          >
-            {uncertain
-              ? "Повторить отправку с тем же ключом"
-              : game
-                ? "Создать игру"
-                : "Создать сайт"}
-          </button>
-          {uncertain && (
-            <button type="button" disabled={busy} onClick={() => void recover()}>
-              Проверить запуск
-            </button>
-          )}
+      <div className="agent-title">
+        <div>
+          <small>{game ? "Games" : "Sites"} · Kosmora</small>
+          <h2>{game ? "Проект игры" : "Проект сайта"}</h2>
         </div>
-        <p className={styles.caption}>
-          {sourceProject
-            ? "ИИ создаст scene.html, styles.css и game.js. Исходники можно менять, запускать в браузере, сохранять версиями и экспортировать целым проектом. Выберите v2 для структурированного проекта или ограниченного игрового 3D-мира."
-            : game
-              ? "До трёх обращений к ИИ: план, данные игры и проверка по сложности. После создания можно играть без новых запросов к модели."
-              : "До трёх обращений к ИИ: план, HTML/CSS и проверка по сложности. Результат сохраняется в проекте; публикация в интернете выполняется отдельно."}
-        </p>
-        {!canGenerate && (
-          <p>Генерация доступна в активном проекте. Сохранённые файлы можно открыть в редакторе.</p>
-        )}
-        {gate !== "clear" && <p role="status">{executionGateLabels[gate]}</p>}
-      </form>
+      </div>
+      {projectMenu}
+      {!projectId && (
+        <p className="project-hint">Для отправки выберите проект или создайте его кнопкой «+».</p>
+      )}
       {error && <SystemMessage>{error}</SystemMessage>}
       {historyError && <SystemMessage>{historyError}</SystemMessage>}
       {!!works.length && (
         <section
           className={styles.task}
+          data-thread-reply
           aria-label={game ? "Задачи создания игр" : "Задачи создания сайтов"}
         >
           <label>
@@ -620,6 +525,7 @@ function SiteProject({
           </label>
           {selected && (
             <>
+              <p className="build-message">{selected.request.goal}</p>
               <strong role="status">{statusLabels[selected.status]}</strong>
               {selected.plan && <p>{selected.plan.summary}</p>}
               <ol>
@@ -721,6 +627,7 @@ function SiteProject({
                             return;
                           }
                         }
+                        setEditorOpen(true);
                         setSeed({
                           storageId,
                           title: selected.plan?.summary.slice(0, 60) || (game ? "Игра" : "Сайт"),
@@ -761,6 +668,241 @@ function SiteProject({
           )}
         </section>
       )}
+
+      <form
+        className="build-compose"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ready) void create();
+        }}
+      >
+        <textarea
+          aria-label="Что создаём?"
+          ref={input}
+          rows={3}
+          maxLength={7000}
+          value={brief}
+          disabled={busy || uncertain}
+          placeholder={
+            game
+              ? "Опишите мир, правила и управление…"
+              : "Опишите идею сайта, его стиль и аудиторию…"
+          }
+          onChange={(e) => setBrief(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              if (ready) e.currentTarget.form?.requestSubmit();
+              else if (!projectId)
+                e.currentTarget.closest("aside")?.querySelector("select")?.focus();
+            }
+          }}
+        />
+        <div className="build-controls">
+          <button type="button" aria-expanded={options} onClick={() => setOptions(!options)}>
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            >
+              <path d="M2 6h4m4 0h8M2 14h9m4 0h3" />
+              <circle cx="8" cy="6" r="2" />
+              <circle cx="13" cy="14" r="2" />
+            </svg>
+            {game ? (kind === "game" ? "Механика" : "Движок и стиль") : "Структура и стиль"}
+          </button>
+          {projectId && (
+            <button
+              type="button"
+              aria-pressed={editorOpen}
+              onClick={() => setEditorOpen(!editorOpen)}
+            >
+              {editorOpen ? "Скрыть редактор" : "Редактор"}
+            </button>
+          )}
+          <button
+            type="submit"
+            className="build-send"
+            aria-label={
+              uncertain
+                ? "Повторить отправку с тем же ключом"
+                : game
+                  ? "Создать игру"
+                  : "Создать сайт"
+            }
+            title={!projectId ? "Сначала выберите проект" : game ? "Создать игру" : "Создать сайт"}
+            disabled={!ready}
+          >
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M12 20V4m-7 7 7-7 7 7" />
+            </svg>
+          </button>
+          {uncertain && (
+            <button type="button" disabled={busy} onClick={() => void recover()}>
+              Проверить запуск
+            </button>
+          )}
+        </div>
+
+        <div hidden={!options} className="build-options">
+          {kind === "game" && (
+            <label>
+              Механика игры
+              <select
+                value={genre}
+                disabled={busy || uncertain}
+                onChange={(event) => setGenre(event.target.value as GameGenre)}
+              >
+                <option value="arcade">Сбор предметов и препятствия</option>
+                <option value="memory">Найди пары</option>
+                <option value="quiz">Викторина</option>
+              </select>
+            </label>
+          )}
+          {sourceProject && (
+            <fieldset className={styles.generationSettings}>
+              <legend>Игровой проект</legend>
+              <label>
+                Движок
+                <select
+                  aria-label="Движок игры"
+                  value={gameRuntime}
+                  disabled={busy || uncertain}
+                  onChange={(e) => setGameRuntime(e.target.value as typeof gameRuntime)}
+                >
+                  <option value="legacy">Совместимый Canvas 2D (v1)</option>
+                  <option value="canvas2d_worker">Canvas 2D (v2)</option>
+                  <option value="web3d_sandbox">3D — лабиринт и коллизии (v2)</option>
+                </select>
+              </label>
+              <label>
+                Механики и управление
+                <textarea
+                  maxLength={400}
+                  value={gameMechanics}
+                  disabled={busy || uncertain}
+                  onChange={(e) => setGameMechanics(e.target.value)}
+                />
+              </label>
+              <label>
+                Стиль игры
+                <input
+                  maxLength={400}
+                  value={gameStyle}
+                  disabled={busy || uncertain}
+                  onChange={(e) => setGameStyle(e.target.value)}
+                />
+              </label>
+            </fieldset>
+          )}
+          {!game && (
+            <fieldset className={styles.generationSettings}>
+              <legend>Структура сайта</legend>
+              <label>
+                <select
+                  aria-label="Тип сайта"
+                  value={multiPage ? "multi" : "single"}
+                  disabled={busy || uncertain}
+                  onChange={(event) => setMultiPage(event.target.value === "multi")}
+                >
+                  <option value="single">Одна HTML-страница</option>
+                  <option value="multi">Несколько страниц + общий CSS</option>
+                </select>
+              </label>
+              {multiPage && (
+                <>
+                  <label>
+                    Дополнительные страницы (адреса)
+                    <textarea
+                      rows={3}
+                      value={pageList}
+                      maxLength={210}
+                      disabled={busy || uncertain}
+                      onChange={(event) => setPageList(event.target.value)}
+                    />
+                  </label>
+                  <small className={styles.caption}>
+                    index.html добавляется автоматически. До пяти дополнительных адресов латиницей,
+                    по одному на строку.
+                  </small>
+                  {!multiValid && (
+                    <p role="alert">Укажите от 1 до 5 уникальных адресов без index.</p>
+                  )}
+                  <label>
+                    Целевая аудитория
+                    <input
+                      value={siteAudience}
+                      maxLength={400}
+                      disabled={busy || uncertain}
+                      onChange={(event) => setSiteAudience(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Визуальный стиль
+                    <input
+                      value={siteStyle}
+                      maxLength={400}
+                      disabled={busy || uncertain}
+                      onChange={(event) => setSiteStyle(event.target.value)}
+                    />
+                  </label>
+                </>
+              )}
+            </fieldset>
+          )}
+          {!game && !!projectId && (
+            <SiteDesignPanel
+              projectId={projectId}
+              enabled={canGenerate && gate === "clear"}
+              disabled={busy || uncertain}
+              value={design}
+              onChange={setDesign}
+            />
+          )}
+          <p className={styles.caption}>
+            {sourceProject
+              ? "ИИ создаст scene.html, styles.css и game.js. Исходники можно менять, запускать в браузере, сохранять версиями и экспортировать целым проектом. Выберите v2 для структурированного проекта или ограниченного игрового 3D-мира."
+              : game
+                ? "До трёх обращений к ИИ: план, данные игры и проверка по сложности. После создания можно играть без новых запросов к модели."
+                : "До трёх обращений к ИИ: план, HTML/CSS и проверка по сложности. Результат сохраняется в проекте; публикация в интернете выполняется отдельно."}
+          </p>
+        </div>
+        {projectId && (
+          <>
+            {" "}
+            {!canGenerate && (
+              <p>
+                Генерация доступна в активном проекте. Сохранённые файлы можно открыть в редакторе.
+              </p>
+            )}
+            {gate !== "clear" && <p role="status">{executionGateLabels[gate]}</p>}
+          </>
+        )}
+      </form>
+      {editorDirty && <p role="status">В редакторе есть несохранённые изменения</p>}
+      {!selected && !options && !editorOpen && (
+        <StudioExamples
+          game={game}
+          choose={(value) => {
+            if (brief.trim() && !window.confirm("Заменить текст задания примером?")) return;
+            setBrief(value);
+            input.current?.focus();
+          }}
+        />
+      )}
     </>
   );
   const editor = (
@@ -775,45 +917,31 @@ function SiteProject({
       {...(seed ? { initialDraft: seed } : {})}
     />
   );
-  if (game && !sourceProject)
-    return (
-      <>
-        {agent}
-        {editor}
-      </>
-    );
+
   return (
     <section
-      className={styles.studioShell}
-      aria-label={sourceProject ? "Рабочая область Games" : "Рабочая область Sites"}
+      className="build-layout"
+      data-split={editorOpen && !wide}
+      data-editing={editorOpen}
+      aria-label={game ? "Рабочая область Games" : "Рабочая область Sites"}
     >
-      <div className={styles.studioBar}>
-        <strong>{sourceProject ? "Games / Студия" : "Sites / Студия"}</strong>
-        <span className={styles.caption}>
-          {editorDirty ? "Есть несохранённые изменения" : "Нет несохранённых изменений"}
-        </span>
-        <button
-          type="button"
-          aria-expanded={agentVisible}
-          onClick={() => setAgentVisible((value) => !value)}
-        >
-          {agentVisible ? "Скрыть агента" : "Показать агента"}
-        </button>
-      </div>
-      <div className={styles.studioGrid} data-agent={agentVisible ? "open" : "closed"}>
-        <aside
-          className={styles.agentPane}
-          aria-label={sourceProject ? "Агент разработки игры" : "Агент разработки сайта"}
-          hidden={!agentVisible}
-        >
-          <div className={styles.agentHeading}>
-            <strong>Агент разработки</strong>
-            <small>Work</small>
+      <aside
+        hidden={wide}
+        className="build-thread"
+        aria-label={game ? "Агент разработки игры" : "Агент разработки сайта"}
+      >
+        {agent}
+      </aside>
+      {projectId && (
+        <div hidden={!editorOpen} className="build-editor">
+          <div className="build-wide">
+            <button type="button" aria-expanded={!wide} onClick={() => setWide(!wide)}>
+              {wide ? "Показать агента" : "Скрыть агента"}
+            </button>
           </div>
-          {agent}
-        </aside>
-        <div className={styles.studioEditor}>{editor}</div>
-      </div>
+          {editor}
+        </div>
+      )}
     </section>
   );
 }

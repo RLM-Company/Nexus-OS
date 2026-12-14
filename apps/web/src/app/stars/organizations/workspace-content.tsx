@@ -1,5 +1,7 @@
 "use client";
 
+import { Welcome } from "./cosmos";
+import { Stardust } from "./stardust";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type {
@@ -53,6 +55,7 @@ const same = (a: StarsOrganizationInput, b: StarsOrganizationInput) =>
   JSON.stringify(a) === JSON.stringify(b);
 
 export default function OrganizationsPage({ embedded = false }: { embedded?: boolean } = {}) {
+  const [firstLook, setFirstLook] = useState(false);
   const [directory, setDirectory] = useState<Directory>({ items: [], next_cursor: null });
   const [record, setRecord] = useState<RecordView | null>(null);
   const [management, setManagement] = useState<{
@@ -109,7 +112,15 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
       .then(async (catalog) => {
         const selected = new URL(window.location.href).searchParams.get("team");
         const id = selected ?? catalog.items[0]?.team_scope;
-        if (!id || controller.signal.aborted) return;
+        if (controller.signal.aborted) return;
+        if (!id) {
+          try {
+            setFirstLook(!localStorage.getItem("stars.intro.18"));
+          } catch {
+            setFirstLook(true);
+          }
+          return;
+        }
         const next = await request<RecordView>(
           endpoint + "/" + encodeURIComponent(id),
           controller.signal
@@ -435,7 +446,6 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
                 disabled={busy || dirty || mustRefresh}
                 onAccessLost={accessLost}
               />
-              <Link href="/stars/organizations/members">Мои приглашения и должности</Link>
             </div>
           ),
           memory: (
@@ -494,12 +504,82 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
       />
     );
   }
+  if (!directory.items.length && !issue)
+    return (
+      <div
+        data-stars-world="violet"
+        data-space="lobby"
+        data-tour={firstLook}
+        className="star-lobby"
+      >
+        <Stardust x={0} y={0} />
+        {firstLook && (
+          <Welcome
+            close={() => {
+              setFirstLook(false);
+              try {
+                localStorage.setItem("stars.intro.18", "1");
+              } catch {
+                /* Private session */
+              }
+            }}
+          />
+        )}
+        {!firstLook && (
+          <section>
+            <Link href="/">← В Kosmora</Link>
+            <h1>Stars</h1>
+            {busy && !pendingCreate ? (
+              <p role="status">Открываем карту…</p>
+            ) : (
+              <>
+                <p>Создайте команду, чтобы добавить первых агентов.</p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    create();
+                  }}
+                >
+                  <input
+                    required
+                    aria-label="Название команды"
+                    maxLength={120}
+                    placeholder="Название команды"
+                    value={pendingCreate?.name ?? name}
+                    disabled={busy || !!pendingCreate}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                  <button
+                    className="next-star"
+                    disabled={busy || !(pendingCreate?.name ?? name.trim())}
+                  >
+                    {busy ? "Создаём…" : "Создать команду"}
+                  </button>
+                </form>
+                <Link href="/stars/organizations/members">Мои приглашения</Link>
+                <button
+                  onClick={() =>
+                    void run(
+                      (signal) => refreshDirectory(signal),
+                      () => setIssue("Не удалось обновить каталог.")
+                    )
+                  }
+                >
+                  Обновить каталог
+                </button>
+              </>
+            )}
+          </section>
+        )}
+      </div>
+    );
   const Container = embedded ? "section" : "main";
   return (
-    <Container className={styles.page} aria-label="Organization Canvas">
+    <Container data-stellar-directory="" className={styles.page} aria-label="Organization Canvas">
       <header className={styles.header}>
         <div>
-          <Link href="/">Kosmora</Link>
+          <Link href="/">← В Kosmora</Link>
+          <Link href="/stars/organizations/members">Мои приглашения</Link>
           <Link href="/agent-studio">Agent Studio</Link>
           <h1>Stars</h1>
           <p className={styles.muted}>Создайте команду или откройте существующую.</p>
@@ -526,7 +606,8 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
           {receipt}
         </p>
       )}
-      <section className={styles.panel} aria-label="Каталог организаций">
+
+      <section id="teams" className={styles.panel} aria-label="Каталог организаций">
         <h2>Ваши организации</h2>
         <form
           className={styles.bar}

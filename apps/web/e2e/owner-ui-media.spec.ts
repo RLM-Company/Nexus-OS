@@ -21,11 +21,12 @@ test("centered mode control and project creation without a model call", async ({
   const control = await switcher.boundingBox();
   expect(Math.abs(control!.x + control!.width / 2 - header!.x - header!.width / 2)).toBeLessThan(3);
   expect(control!.height).toBeGreaterThanOrEqual(44);
-  await switcher.getByRole("button", { name: "Работа", exact: true }).click();
-  await expect(switcher.getByRole("button", { name: "Работа", exact: true })).toHaveAttribute(
+  await switcher.getByRole("button", { name: "Koscode", exact: true }).click();
+  await expect(switcher.getByRole("button", { name: "Koscode", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true"
   );
+  await switcher.getByRole("button", { name: "Kosmora AI" }).click();
   await page.screenshot({ path: "../../qa/owner-ui-centered.png" });
   const projects = page.locator("#sidebar-project-list");
   await expect(projects.locator(":scope > button").first()).toHaveText("Создать проект+");

@@ -90,6 +90,8 @@ test("Stars B preserves a dragged planet and satellites, drawn edges and real ch
   expect(created.status()).toBe(201);
   const org = (await created.json()) as StarsOrganization;
   const url = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("stars.intro.18", "1"));
   await page.goto("/stars/organizations?team=" + encodeURIComponent(org.team_scope));
   const map = page.getByRole("region", { name: "Карта агентов", exact: true });
   const worker = map.locator('[data-planet="worker"]');
@@ -115,20 +117,24 @@ test("Stars B preserves a dragged planet and satellites, drawn edges and real ch
   expect(after!.x - before!.x).toBeCloseTo(65, 0);
   expect(moonAfter!.x - moonBefore!.x).toBeCloseTo(65, 0);
   expect(moonAfter!.y - moonBefore!.y).toBeCloseTo(35, 0);
-  await page.getByRole("button", { name: "Сохранить карту", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Расположение и связи сохранены");
+  await expect
+    .poll(
+      async () =>
+        ((await (await request.get(url + "/canvas")).json()) as OrganizationCanvasView).version
+    )
+    .toBe(1);
   const saved = (await (await request.get(url + "/canvas")).json()) as OrganizationCanvasView;
   expect(saved.canvas.nodes.find((n) => n.participant_id === "satellite")!.satellite_of).toBe(
     "worker"
   );
-  await page.getByRole("button", { name: "Связать", exact: true }).click();
-  await worker.click();
+  await worker.click({ button: "right" });
+  await page.getByRole("button", { name: "Связать с агентом", exact: true }).click();
   await map.locator('[data-planet="chief"]').click();
   await expect(page.getByRole("dialog", { name: "Новая связь" })).toBeVisible();
   await page.getByLabel("Тип связи").selectOption("chat");
   await page.getByLabel("Подпись", { exact: true }).fill("Обсуждают выпуск");
   await page.getByRole("dialog").getByRole("button", { name: "Сохранить", exact: true }).click();
-  await page.getByRole("button", { name: "Сохранить карту", exact: true }).click();
+
   await expect
     .poll(
       async () =>
@@ -138,10 +144,15 @@ test("Stars B preserves a dragged planet and satellites, drawn edges and real ch
   await page.reload();
   await expect(worker).toBeVisible();
   await expect(map.getByRole("button", { name: /Обсуждают выпуск/ })).toBeVisible();
-  const zoom = page.getByRole("slider", { name: "Масштаб карты" });
-  const old = Number(await zoom.inputValue());
-  await page.getByRole("button", { name: "Увеличить карту", exact: true }).click();
-  expect(Number(await zoom.inputValue())).toBeGreaterThan(old);
+  const zoom = map.locator(".map");
+  const distance = async () =>
+    Math.abs(
+      (await worker.boundingBox())!.x -
+        (await map.locator('[data-planet="chief"]').boundingBox())!.x
+    );
+  const old = await distance();
+  await zoom.press("+");
+  await expect.poll(distance).toBeGreaterThan(old);
   await worker.click();
   await page.getByRole("button", { name: "Настроить", exact: true }).click();
   await expect(
@@ -149,28 +160,31 @@ test("Stars B preserves a dragged planet and satellites, drawn edges and real ch
   ).toBeVisible();
   await page.getByRole("button", { name: "Отмена", exact: true }).click();
   await page.getByRole("navigation").getByRole("button", { name: "Чат", exact: true }).click();
-  await page.locator(".chat-rooms").getByRole("button", { name: /Нова/ }).click();
+  await page.locator(".talk19:visible").getByRole("button", { name: /Нова/ }).click();
   await page
     .getByRole("textbox", { name: "Сообщение в чат" })
     .fill("Привет, Нова. Проверь структуру проекта.");
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
   await expect(page.getByRole("log")).toContainText("Привет, Нова");
-  await page.getByRole("button", { name: "Обновить", exact: true }).click();
-  await expect(page.locator(".chat-message.owner>.chat-text")).toHaveCount(1);
+  await page.getByRole("button", { name: "Обновить чат", exact: true }).click();
+  await expect(page.locator(".stream19 .mine19>.body19")).toHaveCount(1);
   await page
-    .locator(".chat-rooms")
+    .locator(".talk19:visible")
     .getByRole("button", { name: /Общий чат/ })
     .click();
-  await expect(page.getByRole("log")).not.toContainText("Привет, Нова");
+  await expect(page.getByRole("button", { name: "Общий чат", pressed: true })).toBeVisible();
+  await expect(page.locator(".talk19:visible")).not.toContainText("Привет, Нова");
   await page
     .getByRole("navigation")
     .getByRole("button", { name: "Карта команды", exact: true })
     .click();
   await page.screenshot({ path: "test-results/stars-console-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(".space-mobile").click();
   await expect(studioLink).toBeVisible();
   await expect(studioLink).toHaveAttribute("href", "/agent-studio");
-  await page.getByRole("button", { name: "Показать всю команду", exact: true }).click();
+  await page.locator(".stars-navigation [data-destination=map]").click();
+  await zoom.press("0");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   expect((await map.boundingBox())!.width).toBeGreaterThan(350);
   await page.screenshot({ path: "test-results/stars-console-mobile.png", fullPage: true });
