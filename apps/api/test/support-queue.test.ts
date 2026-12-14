@@ -233,3 +233,34 @@ it("requires an explicit valid operational escalation threshold", () => {
       configuredSupportEscalationMinutes({ KOSMORA_SUPPORT_ESCALATION_MINUTES: value })
     ).toThrow("SUPPORT_ESCALATION_CONFIG_INVALID");
 });
+
+it("drains overdue tickets in bounded oldest-first batches", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    await runMigrations(db);
+    const queue = new SupportQueue(db.sqlite);
+    const input = {
+      client_request_id: "batch-escalation-001",
+      category: "technical" as const,
+      subject: "Batch fixture",
+      message: "Question"
+    };
+    const first = queue.create("alice", "site", input);
+    const second = queue.create("bob", "site", input);
+    const now = Date.parse("2026-01-01T00:00:00.000Z");
+    const setTime = db.sqlite.prepare(
+      "UPDATE kosmora_support_messages SET created_at=? WHERE ticket_id=?"
+    );
+    setTime.run(new Date(now).toISOString(), first.id);
+    setTime.run(new Date(now + 1000).toISOString(), second.id);
+    expect(queue.escalateOverdue(1, now + 120000, 1)).toBe(1);
+    expect(queue.get("tech", first.id, true)).toMatchObject({
+      escalations: [{ waiting_sequence: 1 }]
+    });
+    expect(queue.get("tech", second.id, true)).toMatchObject({ escalations: [] });
+    expect(queue.escalateOverdue(1, now + 120000, 1)).toBe(1);
+    expect(queue.escalateOverdue(1, now + 120000, 1)).toBe(0);
+  } finally {
+    db.close();
+  }
+});
