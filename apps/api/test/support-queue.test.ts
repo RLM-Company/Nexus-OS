@@ -97,3 +97,67 @@ it("deduplicates verified internal channel imports without accepting a client-se
     db.close();
   }
 });
+
+it("isolates pagination cursors and measures each active waiting interval", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    await runMigrations(db);
+    const queue = new SupportQueue(db.sqlite);
+    const input = {
+      client_request_id: "operations-fixture",
+      category: "technical" as const,
+      subject: "Operations fixture",
+      message: "Question"
+    };
+    const alice = queue.create("alice", "site", input);
+    const bob = queue.create("bob", "site", input);
+    const start = "2026-01-01T00:00:00.000Z";
+    const now = Date.parse(start);
+    db.sqlite
+      .prepare("UPDATE kosmora_support_tickets SET updated_at=? WHERE id=?")
+      .run(start, alice.id);
+    db.sqlite
+      .prepare("UPDATE kosmora_support_tickets SET updated_at=? WHERE id=?")
+      .run(new Date(now + 1000).toISOString(), bob.id);
+    expect(queue.list("alice", false, bob.id).items).toEqual([]);
+    expect(queue.list("tech", true, bob.id).items).toMatchObject([{ id: alice.id }]);
+    db.sqlite
+      .prepare("UPDATE kosmora_support_messages SET created_at=? WHERE ticket_id=?")
+      .run(start, alice.id);
+    db.sqlite
+      .prepare(
+        "INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES('bob',1,'quiescing','operations-fence',?,?)"
+      )
+      .run(start, start);
+    expect(queue.list("tech", true, bob.id).items).toEqual([]);
+    expect(queue.operations("tech", 1, now + 59999).groups).toMatchObject([
+      { tickets: 1, waiting: 1, overdue: 0 }
+    ]);
+    expect(queue.operations("tech", 1, now + 60000).groups).toMatchObject([
+      { tickets: 1, waiting: 1, overdue: 1 }
+    ]);
+    queue.respond("tech", alice.id, 1, "Answer", true);
+    expect(queue.operations("tech", 1, now + 60000).groups).toMatchObject([
+      { tickets: 1, waiting: 0, overdue: 0 }
+    ]);
+    queue.respond("alice", alice.id, 2, "Follow-up");
+    db.sqlite
+      .prepare("UPDATE kosmora_support_messages SET created_at=? WHERE ticket_id=? AND sequence=3")
+      .run(new Date(now + 120000).toISOString(), alice.id);
+    expect(queue.operations("tech", 1, now + 179999).groups).toMatchObject([
+      { tickets: 1, waiting: 1, overdue: 0 }
+    ]);
+    expect(queue.operations("tech", 1, now + 180000).groups).toMatchObject([
+      { tickets: 1, waiting: 1, overdue: 1 }
+    ]);
+    queue.respond("tech", alice.id, 3, "Resolved", true, true);
+    expect(queue.operations("tech", 1, now + 180000).groups).toMatchObject([
+      { tickets: 1, status: "closed", waiting: 0, overdue: 0 }
+    ]);
+    expect(() => queue.operations("tech", 0)).toThrow("SUPPORT_INVALID_INPUT");
+    expect(() => queue.operations("tech", 43201)).toThrow("SUPPORT_INVALID_INPUT");
+    expect(() => queue.operations("bob", 1)).toThrow("SUPPORT_OWNER_FENCED");
+  } finally {
+    db.close();
+  }
+});

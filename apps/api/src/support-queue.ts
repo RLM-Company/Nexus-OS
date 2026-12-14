@@ -190,7 +190,11 @@ export class SupportQueue {
         FROM waiting GROUP BY channel,priority,status ORDER BY channel,priority,status`
       )
       .all(cutoff);
-    return { threshold_minutes: thresholdMinutes, as_of: new Date(now).toISOString(), groups: rows };
+    return {
+      threshold_minutes: thresholdMinutes,
+      as_of: new Date(now).toISOString(),
+      groups: rows
+    };
   }
 
   summary(actor: string) {

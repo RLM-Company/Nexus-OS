@@ -73,6 +73,6 @@ owner privacy операцию. Перед удалением pending/retry до
 в заявках не поддерживаются.
 
 Миграции: 0132_support_queue, 0133_support_channel_consent,
-0134_support_triage_delivery. UI владельца и панель техадминистратора
+0134_support_triage_delivery, 0135_support_consent_generation. UI владельца и панель техадминистратора
 требуют отдельной визуальной приёмки. Ни один реальный канал не
 включён и сообщения не отправлялись в рамках разработки.
