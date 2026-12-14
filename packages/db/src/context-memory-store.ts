@@ -743,7 +743,7 @@ export class ContextMemoryStore {
         if (scope === "personal" && !settings.use_personal) continue;
         // Only a genuinely singular field can replace its older observed value.
         // Preferences, decisions and constraints may be independent.
-        if (fact.slot === "name") {
+        if (fact.slot === "name" || fact.slot === "communication-address") {
           const key = JSON.stringify([scope, scopeId, fact.slot]);
           if (seenSingletons.has(key)) continue;
           seenSingletons.add(key);

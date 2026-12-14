@@ -115,11 +115,21 @@ describe("agent lifecycle and profile revisions", () => {
       function: "Finance",
       behavior: "Sceptical",
       instructions: "Check totals",
-      lifetime: "permanent"
+      lifetime: "permanent",
+      communication: {
+        tone: "analytic",
+        verbosity: "detailed",
+        address: "formal",
+        emoji: "none"
+      }
     };
     input.assignments[1]!.instructions = "Business A only";
     input.assignments[2]!.instructions = "Business B only";
-    expect(organizationAssignments(scope, input)).toHaveLength(3);
+    const baseline = organizationAssignments(scope, input);
+    expect(baseline).toHaveLength(3);
+    input.participants[1]!.agent_profile.communication!.tone = "creative";
+    expect(organizationAssignments(scope, input)).toEqual(baseline);
+    expect(input.participants[0]!.agent_profile).toBeUndefined();
     input.participants[2]!.agent_profile = input.participants[1]!.agent_profile;
     expect(() => organizationAssignments(scope, input)).toThrow("INVALID_ORGANIZATION");
   });

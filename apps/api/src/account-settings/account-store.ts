@@ -20,6 +20,11 @@ import {
   type ExecutionPreferences
 } from "./execution-profile.js";
 
+import {
+  communicationPreferences,
+  type CommunicationPreferences
+} from "./communication-preferences.js";
+
 export type Gender = "masculine" | "feminine" | "neutral";
 export type OptimizeFor = "balanced" | "quality" | "latency" | "cost";
 export type AccountPreferences = {
@@ -39,6 +44,7 @@ export type AccountPreferences = {
   /** В каком роде говорит ассистент; neutral — отдельный вариант. */
   assistant_gender: Gender;
   updated_at: string | null;
+  communication?: CommunicationPreferences;
 };
 export type PreferenceUpdate = Omit<
   AccountPreferences,
@@ -48,6 +54,7 @@ export type PreferenceUpdate = Omit<
   | "user_gender"
   | "assistant_gender"
   | "task_decomposition"
+  | "communication"
 > & {
   expected_version: number;
   /** Необязательны для обратной совместимости со старыми клиентами/тестами. */
@@ -234,7 +241,8 @@ export class AccountStore {
     const row = this.sqlite
       .prepare("SELECT * FROM kosmora_account_preferences WHERE owner_id=?")
       .get(owner) as RecordRow | undefined;
-    return row
+    const communication = communicationPreferences(this.sqlite, owner);
+    const settings: AccountPreferences = row
       ? {
           version: Number(row.version),
           relay_enabled: Boolean(row.relay_enabled),
@@ -251,6 +259,7 @@ export class AccountStore {
           updated_at: row.updated_at as string
         }
       : { ...defaults };
+    return communication.version ? { ...settings, communication } : settings;
   }
   update(owner: string, next: PreferenceUpdate): AccountPreferences {
     boundedLimit(next.max_total_tokens);

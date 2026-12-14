@@ -554,6 +554,8 @@ describe("Kosmora Pay MVP: owner-only billing with verified receipts", () => {
     expect((await checkout()).statusCode).toBe(502);
     const order = store.listOrders("local-owner")[0]!;
     vi.spyOn(bank, "getPayment").mockImplementation(async (id) => {
+      // Preserve an asynchronous provider boundary before the privacy fence appears.
+      await Promise.resolve();
       database.sqlite
         .prepare(
           "INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES('local-owner',1,'quiescing','fixture','now','now')"

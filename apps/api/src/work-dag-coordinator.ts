@@ -526,6 +526,8 @@ export class WorkDagCoordinator {
           participant: participant.name,
           role: position.title,
           profile: participant.agent_profile ?? null,
+          communication_policy:
+            "Use this agent's profile.communication for tone, verbosity, address and emoji only; task format, evidence and existing execution rules take precedence. Never inherit another participant's style or permissions.",
           position_instructions: position.instructions ?? "",
           ...(managementGrant ? { delegation_candidates: candidates } : {}),
           ...(creationGrant ? { creation_candidates: creationCandidates } : {}),
@@ -2132,6 +2134,8 @@ export class WorkDagCoordinator {
           participant: participant.name,
           role: position.title,
           profile: participant.agent_profile ?? null,
+          communication_policy:
+            "Use this agent's profile.communication for tone, verbosity, address and emoji only; task format, evidence and existing execution rules take precedence. Never inherit another participant's style or permissions.",
           position_instructions: position.instructions ?? "",
           reassignment: { reason, previous_error: prior.error_code }
         }),

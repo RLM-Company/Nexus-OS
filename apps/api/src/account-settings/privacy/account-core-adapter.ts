@@ -140,6 +140,9 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
       this.sqlite.prepare(query).all(ownerId) as Record<string, unknown>[];
     const records: Record<string, unknown[]> = {
       preferences: select("SELECT * FROM kosmora_account_preferences WHERE owner_id=?"),
+      communication_preferences: select(
+        "SELECT * FROM kosmora_communication_preferences WHERE owner_id=?"
+      ),
       adaptive_ui: select("SELECT * FROM adaptive_ui_profiles WHERE owner_id=?"),
       context_memory: select("SELECT * FROM context_memory_entries WHERE owner_id=?"),
       context_memory_versions: select(
@@ -378,6 +381,7 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
       deleted += n("DELETE FROM navigation_pins WHERE owner_id=?");
       deleted += n("DELETE FROM navigation_legacy_imports WHERE owner_id=?");
       deleted += n("DELETE FROM kosmora_account_preferences WHERE owner_id=?");
+      deleted += n("DELETE FROM kosmora_communication_preferences WHERE owner_id=?");
       deleted += n("DELETE FROM kosmora_reasoning_preferences WHERE owner_id=?");
       deleted += n("DELETE FROM kosmora_execution_preferences WHERE owner_id=?");
       // Media rows contain billing counters only; retain them alongside canonical usage.

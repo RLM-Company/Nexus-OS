@@ -2,6 +2,8 @@ import { openDatabase, runMigrations } from "@cosmora/db";
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import { registerAccountRoutes } from "../src/account-settings/routes.js";
+import { ownerIdentityPrompt } from "../src/account-settings/owner-identity.js";
+import { AccountCorePrivacyAdapter } from "../src/account-settings/privacy/account-core-adapter.js";
 import { LOCAL_DEVELOPMENT_IDENTITY } from "../src/identity.js";
 import {
   AccountStore,
@@ -53,6 +55,55 @@ const routeFixture = async () => {
   return { app, store };
 };
 describe("owner account settings", () => {
+  it("stores communication settings independently, with owner isolation and version checks", async () => {
+    const { app, store } = await routeFixture();
+    const url = "/api/v1/personal-settings/communication";
+    const payload = {
+      expected_version: 0,
+      adaptive: false,
+      address: "formal",
+      tone: "professional",
+      emoji: "none",
+      structure: "prose"
+    };
+    expect((await app.inject(url)).json()).toMatchObject({
+      communication: { version: 0, adaptive: true, tone: "auto" }
+    });
+    const invalid = await app.inject({
+      method: "PUT",
+      url,
+      payload: { ...payload, tone: "unknown" }
+    });
+    expect(invalid.statusCode).toBe(400);
+    const saved = await app.inject({ method: "PUT", url, payload });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({ communication: { version: 1, adaptive: false } });
+    expect((await app.inject({ method: "PUT", url, payload })).statusCode).toBe(409);
+    store.update("owner", preferenceUpdate);
+    const reloaded = new AccountStore(store.sqlite);
+    expect(reloaded.get("other").communication).toBeUndefined();
+    const prompt = ownerIdentityPrompt(reloaded.get("owner"));
+    expect(prompt).toContain("Автоматическая адаптация манеры общения отключена");
+    expect(prompt).toContain("Обычно обращайся на «вы»");
+    expect(prompt).toContain("профессиональный");
+    expect(prompt).toContain("Не добавляй эмодзи");
+    const privacy = new AccountCorePrivacyAdapter(store.sqlite, async () => {});
+    expect((await privacy.export("owner")).records.communication_preferences).toHaveLength(1);
+    expect((await privacy.export("other")).records.communication_preferences).toEqual([]);
+    const at = new Date().toISOString();
+    store.sqlite
+      .prepare(
+        "INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES('owner',1,'deleting','dialogue-fixture',?,?)"
+      )
+      .run(at, at);
+    expect(
+      (await app.inject({ method: "PUT", url, payload: { ...payload, expected_version: 1 } }))
+        .statusCode
+    ).toBe(409);
+    await privacy.delete("owner", 1);
+    expect(store.get("owner").communication).toBeUndefined();
+  });
+
   it("upgrades the deployed profile schema twice without changing existing preferences", async () => {
     const store = await fixture();
     store.update("owner", { ...preferenceUpdate, chat_style: "detailed" });

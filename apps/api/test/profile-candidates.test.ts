@@ -75,6 +75,27 @@ describe("reviewed profile extraction", () => {
     store.contextMemory.forget(saved.id, saved.version, LOCAL_OWNER_ID);
     expect((await scan()).items).toHaveLength(0);
   });
+  it("suggests a communication preference only from an allowed explicit statement", async () => {
+    const old = add("Всегда обращайся ко мне на ты.");
+    const latest = add("Всегда обращайся ко мне на вы.");
+    db.sqlite
+      .prepare("UPDATE general_chat_messages SET created_at=? WHERE id=?")
+      .run("2099-01-01T00:00:00.000Z", latest.userMessage.id);
+    enable([old.chat.id, latest.chat.id]);
+    const page = await scan();
+    const candidates = page.items.filter((item) => item.slot === "communication-address");
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]?.input.content).toContain("на вы");
+    expect(store.contextMemory.list(LOCAL_OWNER_ID).items).toEqual([]);
+    const saved = (await confirm(candidates[0]!.id)).json<ContextMemoryEntry>();
+    expect(saved.kind).toBe("preference");
+    expect(saved.scope).toBe("personal");
+    expect(saved.source?.role).toBe("user");
+    const quoted = add("Пример: Всегда обращайся ко мне на ты.");
+    enable([quoted.chat.id]);
+    expect((await scan()).items).toEqual([]);
+  });
+
   it("offers explicit replacement with versioned history instead of silently overwriting", async () => {
     enable([chatId]);
     const old = store.contextMemory.create(
