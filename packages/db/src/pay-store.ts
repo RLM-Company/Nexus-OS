@@ -333,6 +333,14 @@ export class PayStore {
     }
   }
 
+  hasDispatch(ownerId: string, id: string): boolean {
+    return Boolean(
+      this.sqlite
+        .prepare("SELECT 1 FROM pay_order_dispatches WHERE order_id=? AND owner_id=?")
+        .get(id, ownerId)
+    );
+  }
+
   /** Internal lookup for authenticated provider relay only. */
   findOrderForRelay(id: string): PayOrder | null {
     const row = this.sqlite.prepare("SELECT * FROM pay_orders WHERE id=?").get(id);

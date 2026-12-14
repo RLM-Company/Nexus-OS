@@ -524,4 +524,78 @@ describe("Kosmora Pay MVP: owner-only billing with verified receipts", () => {
     expect((await cancel(next.json<PayOrder>().id)).statusCode).toBe(409);
     expect(bank.createCalls).toBe(1);
   });
+
+  it("does not probe the provider for foreign or undispatched orders", async () => {
+    const make = (ownerId: string) =>
+      store.createOrder({
+        ownerId,
+        customerRef: "fixture",
+        planCode: "pro",
+        amountMinor: 99000,
+        idempotencyKey: "security-fixture-key"
+      });
+    const foreign = make("other-owner");
+    const own = make("local-owner");
+    store.claimDispatch("other-owner", foreign.id);
+    for (const id of [foreign.id, own.id]) {
+      const result = await app.inject({
+        method: "POST",
+        url: `/api/v1/pay/orders/${id}/recover`,
+        payload: { payment_id: "bank-security" }
+      });
+      expect(result.statusCode).toBe(409);
+    }
+    expect(bank.readCalls).toBe(0);
+    expect(bank.createCalls).toBe(0);
+  });
+
+  it("does not recover an order after a privacy fence appears during a provider read", async () => {
+    vi.spyOn(bank, "createPayment").mockRejectedValue(Error("synthetic timeout"));
+    expect((await checkout()).statusCode).toBe(502);
+    const order = store.listOrders("local-owner")[0]!;
+    vi.spyOn(bank, "getPayment").mockImplementation(async (id) => {
+      database.sqlite
+        .prepare(
+          "INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES('local-owner',1,'quiescing','fixture','now','now')"
+        )
+        .run();
+      return {
+        id,
+        orderId: order.id,
+        status: "succeeded",
+        paid: true,
+        amountMinor: 99000,
+        currency: "RUB"
+      };
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/v1/pay/orders/${order.id}/recover`,
+      payload: { payment_id: "bank-security" }
+    });
+    expect(response.statusCode).toBe(409);
+    expect(store.getOrder("local-owner", order.id)).toMatchObject({
+      status: "created",
+      provider_payment_id: null
+    });
+  });
+
+  it("rejects a signed relay when the local key is absent", async () => {
+    const order = (await checkout()).json<PayOrder>();
+    await app.close();
+    app = buildApp({ config, database, payStore: store, payGateway: bank, payPlans: {} });
+    const body = {
+      order_id: order.id,
+      payment_id: order.provider_payment_id!,
+      sent_at: new Date().toISOString()
+    };
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/pay/relay",
+      payload: body,
+      headers: { "x-kosmora-pay-signature": payRelaySignature(body, "a".repeat(64)) }
+    });
+    expect(response.statusCode).toBe(403);
+    expect(bank.readCalls).toBe(0);
+  });
 });

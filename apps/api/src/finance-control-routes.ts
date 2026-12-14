@@ -3,6 +3,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { IdentityContext } from "@cosmora/contracts";
 import { Type } from "typebox";
+import type { IdentityStore } from "@cosmora/db";
+import { assertCustomOwnerSession } from "./integrations/custom-connector-session.js";
 
 export function parseFinanceAdmins(raw: string | undefined): string[] {
   if (raw === undefined) return [];
@@ -24,6 +26,7 @@ type Dependencies = {
   admins: readonly string[];
   identityFor: (request: FastifyRequest) => IdentityContext;
   origin: string;
+  identityStore?: Pick<IdentityStore, "getSession" | "getActor">;
 };
 
 export function registerFinanceControlRoutes(app: FastifyInstance, options: Dependencies) {
@@ -59,6 +62,13 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
         request.headers["x-kosmora-finance-consent"] !== "explicit")
     )
       return reply.code(403).send({ error: "FINANCE_MFA_AND_CONSENT_REQUIRED" });
+    if (mutate) {
+      try {
+        assertCustomOwnerSession(identity, options.identityStore);
+      } catch {
+        return reply.code(403).send({ error: "FINANCE_MFA_AND_CONSENT_REQUIRED" });
+      }
+    }
     return reply.send(fn(identity.actor_id));
   };
   app.get(path + "/summary", (request, reply) =>

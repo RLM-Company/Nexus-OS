@@ -2270,6 +2270,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerFinanceControlRoutes(app, {
       sqlite: dependencies.accountStore.sqlite,
       admins: dependencies.financeAdmins ?? [],
+      ...(dependencies.identityStore ? { identityStore: dependencies.identityStore } : {}),
       identityFor,
       origin: dependencies.config.webOrigin
     });

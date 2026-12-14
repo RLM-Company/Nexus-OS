@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { openDatabase, PayStore, runMigrations } from "@cosmora/db";
+import { IdentityStore, openDatabase, PayStore, runMigrations } from "@cosmora/db";
 import type { IdentityContext } from "@cosmora/contracts";
 import { PayFulfillment, parsePayOffers } from "../src/pay-fulfillment.js";
 import { parseEntitlementPolicy, entitlementStatus } from "../src/account-settings/entitlements.js";
@@ -128,6 +128,13 @@ it("requires two configured real owner identities and independent MFA approval; 
   const { db } = await fixture();
   const app = Fastify();
   apps.push(app);
+  const identities = new IdentityStore(db.sqlite);
+  const issue = (owner: string, assurance: "single_factor" | "multi_factor") => {
+    identities.registerActor(owner, owner, "owner");
+    return identities.resolveSession(
+      identities.issueSession({ ownerId: owner, actorId: owner, assurance, ttlMs: 60000 }).token
+    )!;
+  };
   let identity: IdentityContext = { ...LOCAL_DEVELOPMENT_IDENTITY, owner_id: "a", actor_id: "a" };
   const path = "/api/v1/finance-admin";
   const admins = parseFinanceAdmins(JSON.stringify(["a", "b"]));
@@ -135,11 +142,12 @@ it("requires two configured real owner identities and independent MFA approval; 
   registerFinanceControlRoutes(app, {
     sqlite: db.sqlite,
     admins,
+    identityStore: identities,
     identityFor: () => identity,
     origin: "https://kosmora.example"
   });
   expect((await app.inject(path + "/summary")).statusCode).toBe(403);
-  identity = { ...identity, assurance: "single_factor" };
+  identity = issue("a", "single_factor");
   expect((await app.inject(path + "/summary")).json()).toMatchObject({
     confirmed_gross_minor: { total: 0, orders: 0 },
     actual_profit: null,
@@ -162,6 +170,8 @@ it("requires two configured real owner identities and independent MFA approval; 
     });
   expect((await create()).statusCode).toBe(403);
   identity = { ...identity, assurance: "multi_factor" };
+  expect((await create()).statusCode).toBe(403);
+  identity = issue("a", "multi_factor");
   const created = (await create()).json<{ id: string; accepted: boolean }>();
   expect(created.accepted).toBe(true);
   const approve = () =>
@@ -169,7 +179,7 @@ it("requires two configured real owner identities and independent MFA approval; 
   expect((await approve()).json()).toMatchObject({ accepted: false });
   identity = { ...identity, owner_id: "outside", actor_id: "outside" };
   expect((await approve()).statusCode).toBe(403);
-  identity = { ...identity, owner_id: "b", actor_id: "b" };
+  identity = issue("b", "multi_factor");
   expect((await approve()).json()).toMatchObject({ accepted: true, executed: false });
   expect((await approve()).json()).toMatchObject({ accepted: true, executed: false });
   expect((await app.inject(path + "/proposals")).json()).toMatchObject({
@@ -186,6 +196,10 @@ it("requires two configured real owner identities and independent MFA approval; 
   expect((await app.inject(path + "/proposals")).json()).toMatchObject({
     items: [{ id: created.id, state: "administrator_changed", executed: false }]
   });
+  db.sqlite
+    .prepare("UPDATE identity_sessions SET status='revoked' WHERE session_id=?")
+    .run(identity.session_id);
+  expect((await create()).statusCode).toBe(403);
   expect(db.sqlite.prepare("SELECT COUNT(*) n FROM pay_orders").get()?.n).toBe(0);
   expect(() => db.sqlite.prepare("DELETE FROM kosmora_finance_approvals").run()).toThrow(
     "immutable"
