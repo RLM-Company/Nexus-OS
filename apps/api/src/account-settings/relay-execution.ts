@@ -179,14 +179,13 @@ export class RelayExecution {
         ...(preference.preferred_model ? { preferred_model_alias: preference.preferred_model } : {})
       }
     };
-    adjusted.messages = [
-      ...adjusted.messages.slice(0, 1),
-      {
-        role: "system",
-        content: ownerIdentityPrompt(this.store.get(owner))
-      },
-      ...adjusted.messages.slice(1)
-    ];
+    const identityBlock = ownerIdentityPrompt(preference, profile.name);
+    if (!adjusted.messages.some((message) => message.role === "system" && message.content.includes(identityBlock)))
+      adjusted.messages = [
+        ...adjusted.messages.slice(0, 1),
+        { role: "system", content: identityBlock },
+        ...adjusted.messages.slice(1)
+      ];
     if (execution.version > 0)
       adjusted.messages = [
         ...adjusted.messages.slice(0, 1),
@@ -198,9 +197,9 @@ export class RelayExecution {
       ];
     const style =
       preference.chat_style === "concise"
-        ? "Answer as concisely as possible."
+        ? "Prefer concise answers unless the current request or genre requires more detail."
         : preference.chat_style === "detailed"
-          ? "Explain thoroughly with examples when relevant."
+          ? "Prefer thorough explanations when relevant; follow explicit current length requirements."
           : null;
     if (style)
       adjusted.messages = [

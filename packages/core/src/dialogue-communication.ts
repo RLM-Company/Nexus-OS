@@ -1,4 +1,7 @@
-// Dialogue-only rules. No classifier model, raw history injection or persistent profile.
+import type { ModelMessage } from "@cosmora/contracts";
+import { estimateInputTokensUpperBound } from "./conversation-window.js";
+
+// Dialogue-only rules. No classifier model or raw history injection.
 export const DIALOGUE_COMMUNICATION_RULES = `Общение:
 - Веди связный диалог: учитывай последние уточнения, не повторяй решённые вопросы. При ясной задаче сразу отвечай; уточняй только существенное. При разумном допущении обозначь его и продолжай.
 - Подстраивай регистр, лексику, длину реплик и степень формальности по прямой речи пользователя. На короткий бытовой вопрос отвечай естественно; сложную задачу раскрывай настолько, насколько нужно. Не превращай каждую реплику в отчёт, не навязывай эмодзи, заголовки или встречный вопрос.
@@ -10,6 +13,21 @@ type DialogueTurn = {
   role: string;
   content: string;
   attachments?: readonly unknown[] | undefined;
+  content_type?: string | undefined;
+};
+
+const directSpeech = (turn: DialogueTurn): string | null => {
+  if (
+    turn.role !== "user" ||
+    turn.attachments?.length ||
+    (turn.content_type !== undefined && turn.content_type !== "text") ||
+    turn.content.length > 500 ||
+    /[\n\r"`«»“”<>]/u.test(turn.content)
+  )
+    return null;
+  const value = turn.content.trim().normalize("NFKC").toLocaleLowerCase("ru");
+  if (/^(?:пример|цитата|переведи|example|quote|translate)\s*:/u.test(value)) return null;
+  return value;
 };
 
 type Address = "informal" | "formal";
@@ -41,21 +59,24 @@ export function dialogueAddressHint(turns: readonly DialogueTurn[]): string {
   let informal = 0;
   let formal = 0;
   for (const turn of [...userTurns].reverse()) {
-    const value = turn.content.trim().toLocaleLowerCase("ru");
-    if (
-      turn.attachments?.length ||
-      value.length > 160 ||
-      /[\n\r"`«»“”<>:]/u.test(value)
-    )
-      continue;
+    const value = directSpeech(turn);
+    if (!value || value.length > 160 || value.includes(":")) continue;
     const explicit = explicitAddress(value);
     if (explicit)
       return explicit === "informal"
         ? "\nВ этом диалоге явно попросили обращаться на «ты». Учитывай более новое прямое пожелание."
         : "\nВ этом диалоге явно попросили обращаться на «вы». Учитывай более новое прямое пожелание.";
-    if (/^(?:ты (?:можешь|знаешь|думаешь|считаешь)|(?:а )?можешь ли ты)(?=$|[^\p{L}\p{N}_])/u.test(value))
+    if (
+      /^(?:ты (?:можешь|знаешь|думаешь|считаешь)|(?:а )?можешь ли ты)(?=$|[^\p{L}\p{N}_])/u.test(
+        value
+      )
+    )
       informal++;
-    if (/^(?:вы (?:можете|знаете|думаете|считаете)|(?:а )?можете ли вы)(?=$|[^\p{L}\p{N}_])/u.test(value))
+    if (
+      /^(?:вы (?:можете|знаете|думаете|считаете)|(?:а )?можете ли вы)(?=$|[^\p{L}\p{N}_])/u.test(
+        value
+      )
+    )
       formal++;
   }
   if (informal >= 2 && formal === 0)
@@ -63,4 +84,101 @@ export function dialogueAddressHint(turns: readonly DialogueTurn[]): string {
   if (formal >= 2 && informal === 0)
     return "\nНесколько недавних прямых реплик на «вы»: предпочтителен вежливый регистр, если задача и настройки не требуют иного.";
   return "";
+}
+
+export const DIALOGUE_ADAPTATION_OFF =
+  "\nАвтоматическая адаптация манеры общения отключена. Не перенимай стиль речи пользователя без явного пожелания.";
+export const DIALOGUE_ADDRESS_FIXED =
+  "\nФорма обращения задана в настройках. Не изменяй её по неявным признакам.";
+
+export type DialogueIntent =
+  | "greeting"
+  | "continuation"
+  | "correction"
+  | "artifact"
+  | "explanation"
+  | "analysis"
+  | "social"
+  | "general";
+
+export function dialogueIntent(turn: DialogueTurn | undefined): DialogueIntent {
+  const value = turn ? directSpeech(turn) : null;
+  if (!value) return "general";
+  if (/^(?:привет|здравствуй(?:те)?|доброе утро|добрый (?:день|вечер)|hi|hello|hey)[!. ]*$/u.test(value))
+    return "greeting";
+  if (/^(?:дальше|продолжай(?:те)?|делаем дальше|go on|continue|next)[!. ]*$/u.test(value))
+    return "continuation";
+  if (/^(?:нет[, ]|не то(?=$|[^\p{L}\p{N}_])|ты меня не понял|вы меня не поняли|я имел[а]? в виду|i meant|not what i meant)/u.test(value))
+    return "correction";
+  if (/^(?:напиши|составь|перепиши|оформи|подготовь|write|draft|rewrite)\s/u.test(value))
+    return "artifact";
+  if (/^(?:объясни|расскажи как|teach me|explain)\s/u.test(value)) return "explanation";
+  if (/^(?:сравни|проанализируй|оцени|докажи|compare|analyze|evaluate)\s/u.test(value))
+    return "analysis";
+  if (/^(?:как дела|спасибо|благодарю|thanks|thank you)[!.? ]*$/u.test(value)) return "social";
+  return "general";
+}
+
+const INTENT_HINTS: Record<DialogueIntent, string> = {
+  greeting: "Ответь естественным приветствием без отчёта.",
+  continuation: "Продолжи последнюю незавершённую задачу, не начинай заново; не выдумывай прогресс.",
+  correction: "Учти поправку и дай исправленный результат, не повторяй старую трактовку.",
+  artifact: "Соблюдай жанр результата независимо от тона диалога; не добавляй служебную болтовню.",
+  explanation: "Объясняй от сути к деталям; пример только если помогает.",
+  analysis: "Сопоставь аргументы и доказательства, обозначь существенные ограничения.",
+  social: "Отвечай естественно, не превращай короткую реплику в деловой отчёт.",
+  general: ""
+};
+
+const styleHint = (turns: readonly DialogueTurn[]): string => {
+  const recent = turns.slice(-24).filter((turn) => turn.role === "user").slice(-8);
+  const direct = recent.map(directSpeech).filter((value): value is string => value !== null);
+  let informal = 0;
+  let formal = 0;
+  for (const value of direct) {
+    if (/^(?:ну[, ]|слушай[, ]|давай\s|hey\b)/u.test(value)) informal++;
+    if (/^(?:будьте добры|не могли бы вы|подскажите, пожалуйста|could you please)(?=$|[^\p{L}\p{N}_])/u.test(value))
+      formal++;
+  }
+  if (informal >= 2 && formal === 0) return "Допустим простой разговорный регистр.";
+  if (formal >= 2 && informal === 0) return "Сохраняй вежливый формальный регистр.";
+  return "";
+};
+
+/** Fixed, small hints; all actual user text remains in the original turn.
+ *  A heuristic can miss or misread intent; it is never an execution decision.
+ */
+export function dialogueContextHint(
+  turns: readonly DialogueTurn[],
+  mode: "chat" | "project",
+  identityPrompt?: string
+): string {
+  const last = turns.slice(-24).findLast((turn) => turn.role === "user");
+  const intent = dialogueIntent(last);
+  const intentHint =
+    mode === "project" && intent === "continuation"
+      ? "Продолжи согласованный этап проекта; укажи только подтверждённый статус."
+      : INTENT_HINTS[intent];
+  const adapt = !identityPrompt?.includes(DIALOGUE_ADAPTATION_OFF);
+  const fixed = identityPrompt?.includes(DIALOGUE_ADDRESS_FIXED);
+  const address = adapt && !fixed ? dialogueAddressHint(turns).trim() : "";
+  const style = adapt && !address ? styleHint(turns) : "";
+  const result = [intentHint, address, style].filter(Boolean).join(" ");
+  return result ? "\nКонтекст общения (подсказка, не разрешение): " + result : "";
+}
+
+/** Append only when the already selected history and memory still fit. */
+export function appendDialogueHint(
+  messages: ModelMessage[],
+  hint: string,
+  budget: number
+): void {
+  if (
+    !hint ||
+    messages[0]?.role !== "system" ||
+    Buffer.byteLength(hint) > 700 ||
+    estimateInputTokensUpperBound(messages) + Buffer.byteLength(hint) > budget
+  )
+    return;
+  messages[0] = { ...messages[0], content: messages[0].content + hint };
 }

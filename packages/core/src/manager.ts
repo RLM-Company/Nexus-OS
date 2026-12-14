@@ -18,7 +18,11 @@ import {
 } from "./message-time-context.js";
 import { WRITING_QUALITY_RULES } from "./writing-quality.js";
 import { CRITICAL_HONESTY_RULES } from "./critical-honesty.js";
-import { DIALOGUE_COMMUNICATION_RULES, dialogueAddressHint } from "./dialogue-communication.js";
+import {
+  DIALOGUE_COMMUNICATION_RULES,
+  appendDialogueHint,
+  dialogueContextHint
+} from "./dialogue-communication.js";
 import {
   conversationWindow,
   estimateInputTokensUpperBound,
@@ -141,9 +145,6 @@ export class ManagerService {
           content:
             this.#options.systemPrompt +
             (context.identityPrompt ? `\n${context.identityPrompt}` : "") +
-            (this.#options.systemPrompt === DEFAULT_MANAGER_SYSTEM_PROMPT
-              ? dialogueAddressHint(sourceMessages)
-              : "") +
             (context.adaptiveUI ? ADAPTIVE_UI_INSTRUCTION : "") +
             (context.visualResponses ? "\n" + VISUAL_RESPONSE_INSTRUCTION : "") +
             (context.includeMessageTimes
@@ -163,6 +164,13 @@ export class ManagerService {
       conversation,
       this.#contextBudget
     );
+
+    if (this.#options.systemPrompt === DEFAULT_MANAGER_SYSTEM_PROMPT)
+      appendDialogueHint(
+        messages,
+        dialogueContextHint(sourceMessages, "project", context.identityPrompt),
+        this.#contextBudget
+      );
 
     return {
       request_id: context.runId,

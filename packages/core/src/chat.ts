@@ -26,7 +26,11 @@ import { compactChatHistory } from "./history-compaction.js";
 import { tagContextMemoryRequest } from "./memory-usage.js";
 import { WRITING_QUALITY_RULES } from "./writing-quality.js";
 import { CRITICAL_HONESTY_RULES } from "./critical-honesty.js";
-import { DIALOGUE_COMMUNICATION_RULES, dialogueAddressHint } from "./dialogue-communication.js";
+import {
+  DIALOGUE_COMMUNICATION_RULES,
+  appendDialogueHint,
+  dialogueContextHint
+} from "./dialogue-communication.js";
 import { formaModelingInstruction } from "./forma-modeling.js";
 
 export const CHAT_ASSISTANT_ID = "cosmora-chat";
@@ -208,9 +212,6 @@ export class ChatService {
               .join("\n")
           ) +
           (context.identityPrompt ? `\n${context.identityPrompt}` : "") +
-          (this.#options.systemPrompt === DEFAULT_CHAT_SYSTEM_PROMPT
-            ? dialogueAddressHint(context.messages)
-            : "") +
           (context.adaptiveUI ? ADAPTIVE_UI_INSTRUCTION : "") +
           (context.visualResponses ? "\n" + VISUAL_RESPONSE_INSTRUCTION : "") +
           (context.includeMessageTimes
@@ -228,6 +229,13 @@ export class ChatService {
       inputBudget: this.#contextBudget,
       query: context.messages.findLast((message) => message.role === "user")?.content
     });
+
+    if (this.#options.systemPrompt === DEFAULT_CHAT_SYSTEM_PROMPT)
+      appendDialogueHint(
+        messages,
+        dialogueContextHint(context.messages, "chat", context.identityPrompt),
+        this.#contextBudget
+      );
 
     return tagContextMemoryRequest(
       {

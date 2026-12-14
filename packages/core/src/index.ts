@@ -9,6 +9,7 @@ export * from "./intelligence-graph-workspace.js";
 export * from "./intelligence-graph-context.js";
 export * from "./manager.js";
 export * from "./chat.js";
+export * from "./dialogue-communication.js";
 export * from "./skill-conflict-resolution.js";
 export * from "./skill-correction-proposal.js";
 export * from "./skill-result-evaluation.js";
