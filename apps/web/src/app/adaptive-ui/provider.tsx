@@ -75,8 +75,18 @@ export function AdaptiveUIProvider({ children }: { children: ReactNode }) {
     };
   }, [pathname, reload]);
   const profile = settings?.profiles.find((p) => p.name === settings.active) ?? defaultProfile;
+  const previousTheme = useRef<string | null>(null);
   useEffect(() => {
     const root = document.documentElement;
+    const animate =
+      previousTheme.current !== null &&
+      previousTheme.current !== profile.theme &&
+      !profile.reducedMotion &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    previousTheme.current = profile.theme;
+    if (animate) root.classList.add("orbit-changing");
+    const timer = window.setTimeout(() => root.classList.remove("orbit-changing"), 460);
+
     root.dataset.adaptiveTheme = profile.theme;
     root.dataset.adaptiveAccent = profile.accent;
     root.dataset.adaptiveFont = profile.font;
@@ -86,6 +96,13 @@ export function AdaptiveUIProvider({ children }: { children: ReactNode }) {
     if (profile.reducedMotion) root.dataset.adaptiveMotion = "reduced";
     else delete root.dataset.adaptiveMotion;
     return () => {
+      window.clearTimeout(timer);
+      root.classList.remove("orbit-changing");
+    };
+  }, [profile]);
+  useEffect(
+    () => () => {
+      const root = document.documentElement;
       delete root.dataset.adaptiveTheme;
       delete root.dataset.adaptiveAccent;
       delete root.dataset.adaptiveFont;
@@ -93,8 +110,9 @@ export function AdaptiveUIProvider({ children }: { children: ReactNode }) {
       delete root.dataset.adaptiveRadius;
       delete root.dataset.adaptiveSidebar;
       delete root.dataset.adaptiveMotion;
-    };
-  }, [profile]);
+    },
+    []
+  );
   const save = useCallback(
     async (next: AdaptiveSettings, undo = false) => {
       if (!ownerScope || !parseAdaptiveSettings(next)) throw Error("Некорректная конфигурация.");

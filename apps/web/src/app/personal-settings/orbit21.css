@@ -1,0 +1,325 @@
+@media (prefers-reduced-motion: no-preference) {
+  html.orbit-changing:not([data-adaptive-motion="reduced"]),
+  html.orbit-changing:not([data-adaptive-motion="reduced"]) body,
+  html.orbit-changing:not([data-adaptive-motion="reduced"]) body * {
+    transition-property: color, background-color, border-color, box-shadow, fill, stroke !important;
+    transition-duration: 380ms !important;
+    transition-timing-function: cubic-bezier(0.22, 0.7, 0.22, 1) !important;
+  }
+  html:not([data-adaptive-motion="reduced"]) .orbit-popup {
+    animation: list21 0.15s ease-out;
+  }
+}
+@keyframes list21 {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.988);
+  }
+}
+html[data-design="orbit"] {
+  --pick: var(--pigment, #7738db);
+  --tint: color-mix(in srgb, var(--pick) 10%, transparent);
+  --rim: color-mix(in srgb, var(--text) 12%, transparent);
+  &[data-adaptive-theme="dark"] {
+    --pick: color-mix(in srgb, var(--pigment) 49%, white);
+  }
+  & .orbit-field {
+    display: inline-flex;
+    min-width: 0;
+    max-width: 100%;
+    vertical-align: middle;
+  }
+  & .orbit-field select[hidden],
+  & .hub21 [hidden] {
+    display: none !important;
+  }
+  & .orbit-field > button[role="combobox"] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+    min-height: 41px;
+    margin: 0;
+    background: color-mix(in srgb, var(--text) 4%, transparent);
+    border: 1px solid var(--rim);
+    border-radius: 12px;
+    padding: 9px 12px;
+    font-size: 14px;
+    font-weight: 450;
+    color: var(--text);
+    cursor: pointer;
+    text-align: left;
+  }
+  & .orbit-field > button span {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  & .orbit-field > button svg {
+    flex: none;
+    opacity: 0.68;
+    width: 16px;
+    height: 16px;
+  }
+  & .orbit-field > button[aria-expanded="true"] {
+    border-color: var(--pick);
+    box-shadow: 0 0 0 3px var(--tint);
+  }
+  & .orbit-field > button[aria-expanded="true"] svg {
+    transform: rotate(180deg);
+  }
+  & .orbit-popup {
+    position: fixed;
+    z-index: 2147483646;
+    box-sizing: border-box;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 5px;
+    border-radius: 16px;
+    background: var(--bg, #fff);
+    border: 1px solid var(--rim);
+    box-shadow:
+      0 9px 38px #0b072223,
+      0 2px 6px #14053309;
+    color: var(--text);
+    font: 14px/1.4 var(--font-ui, system-ui);
+    scrollbar-width: thin;
+  }
+  & .orbit-popup [role="option"] {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    padding: 9px 11px;
+    border-radius: 11px;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  & .orbit-popup [aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
+  }
+  & .orbit-popup [aria-selected="true"] {
+    color: var(--pick);
+    font-weight: 550;
+  }
+  & .orbit-popup [role="option"]:hover,
+  & .orbit-popup:not(:hover) [data-focus="true"] {
+    background: var(--tint);
+  }
+  & .orbit-popup svg {
+    margin-left: auto;
+    width: 17px;
+    height: 17px;
+    flex: none;
+  }
+  & [data-swatch] {
+    display: inline-block;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: linear-gradient(125deg, #fbfaff 58%, #e4d9ff 59%);
+    border: 1px solid #8884;
+  }
+  & [data-swatch="dark"] {
+    background: linear-gradient(125deg, #171722 58%, #55506c 59%);
+  }
+  & [data-swatch="warm"] {
+    background: linear-gradient(125deg, #fff6e5 58%, #e9c395 59%);
+  }
+  & .pref-body .adaptive-appearance-fields label .orbit-field,
+  & .scope-panel label .orbit-field {
+    width: 100%;
+  }
+  & .account-fields label > .orbit-field {
+    margin-left: auto;
+    width: 48%;
+  }
+  & .scope-tools,
+  & .hub-filter,
+  & .scope-tabs,
+  & .hub-search,
+  & .hub-grid article > div,
+  & .hub-grid footer {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  & .scope-tools {
+    justify-content: space-between;
+    margin: 0 0 22px;
+    flex-wrap: wrap;
+  }
+  & .scope-tools > .orbit-field {
+    flex: 1;
+    max-width: min(100%, 310px);
+    min-width: 150px;
+  }
+  & .scope-tabs {
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+    padding: 4px;
+    border-radius: 15px;
+    gap: 3px;
+  }
+  & :is(.scope-tabs, .hub-filter) button {
+    border: none;
+    min-height: 34px;
+    border-radius: 11px;
+    background: none;
+    color: var(--muted);
+    padding: 6px 12px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  & .scope-tabs button[aria-pressed="true"] {
+    background: var(--bg);
+    color: var(--text);
+    box-shadow: 0 1px 5px #14082414;
+  }
+  & .scope-panel fieldset {
+    padding: 20px;
+    margin: 16px 0;
+    display: grid;
+    gap: 12px;
+  }
+  & .scope-panel legend {
+    font-weight: 600;
+    font-size: 16px;
+    padding-inline: 6px;
+  }
+  & .scope-panel label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  & .scope-panel :is(details, summary) {
+    padding: 7px 0;
+  }
+  & .scope-panel summary {
+    cursor: pointer;
+    font-weight: 550;
+  }
+  & .scope-panel details {
+    border-top: 1px solid var(--rim);
+  }
+  & .scope-panel fieldset button:not([role]),
+  & .hub21 button:not(.scope-tabs button, .hub-filter button, [role]) {
+    border: 1px solid var(--rim);
+    padding: 9px 13px;
+    border-radius: 12px;
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+  }
+  & .scope-panel a,
+  & .hub21 a {
+    color: var(--pick);
+    text-decoration: none;
+  }
+  & .hub21 {
+    container-type: inline-size;
+    color: var(--text);
+  }
+  & .hub21 label.hub-search {
+    border: 1px solid var(--rim);
+    background: color-mix(in srgb, var(--text) 3%, transparent);
+    padding: 0 14px;
+    border-radius: 14px;
+    display: flex;
+  }
+  & .hub21 .hub-search input[type] {
+    width: 100%;
+  }
+  & .hub21 label.hub-search input:not([type="checkbox"]) {
+    border: 0;
+    box-shadow: none;
+    background: none;
+    width: 100%;
+    padding: 12px 0;
+  }
+  & .hub-search svg {
+    width: 19px;
+    height: 19px;
+  }
+  & .hub-filter {
+    gap: 4px;
+    flex-wrap: wrap;
+    margin-block: 14px;
+  }
+  & .hub-filter button[aria-pressed="true"],
+  & .hub-filter button:hover {
+    color: var(--pick);
+    background: var(--tint);
+  }
+  & .hub-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(264px, 100%), 1fr));
+    gap: 12px;
+  }
+  & .hub-grid article {
+    border: 1px solid var(--rim);
+    padding: 18px;
+    border-radius: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  & .hub-grid strong {
+    font-size: 16px;
+    letter-spacing: -0.02em;
+  }
+  & .hub-glyph {
+    background: var(--tint);
+    color: var(--pick);
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    width: 38px;
+    height: 38px;
+  }
+  & .hub-glyph svg {
+    width: 21px;
+    height: 21px;
+  }
+  & .hub-grid article p {
+    font-size: 13px;
+    margin: 0;
+    color: var(--muted);
+  }
+  & .hub-grid footer {
+    margin-top: auto;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  & .hub-grid footer small {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  & .hub-grid [data-availability="connected"] small {
+    color: var(--pick);
+  }
+  & .hub21 .hub-grid article footer button:not([role]),
+  & .hub-grid footer a {
+    font-size: 13px;
+    color: var(--pick);
+    background: none;
+    padding: 4px 0;
+    border: 0;
+  }
+  & .hub21 section {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  & .hub21 :is(input, select, textarea) {
+    max-width: 100%;
+  }
+}
+@container (max-width:610px) {
+  html[data-design="orbit"] .account-fields label > .orbit-field {
+    width: 100%;
+  }
+}

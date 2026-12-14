@@ -1,6 +1,6 @@
 "use client";
 
-import { contextualFollowUps } from "./chat-followups";
+import { visibleFollowUps } from "./chat-followups";
 import {
   memo,
   useContext,
@@ -15,6 +15,7 @@ import Markdown, { type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { WorkspaceIcon } from "./workspace-icons";
 import { LoadingDots } from "./ui/feedback";
+import { codeExtension, sheetText } from "./chat-result";
 import styles from "./chat-code.module.css";
 import { CodeText } from "./ui/code-text";
 import { FormaWorkbench } from "./forma/forma-workbench";
@@ -45,7 +46,7 @@ function CopyButton({
   label,
   iconOnly = false
 }: {
-  content: string;
+  content: string | (() => string);
   label: string;
   iconOnly?: boolean;
 }) {
@@ -74,16 +75,18 @@ function CopyButton({
           setState("failed");
           return;
         }
-        void navigator.clipboard.writeText(content).then(
-          () => {
-            if (current !== attempt.current) return;
-            setState("copied");
-            reset.current = setTimeout(() => setState("idle"), 2000);
-          },
-          () => {
-            if (current === attempt.current) setState("failed");
-          }
-        );
+        void navigator.clipboard
+          .writeText(typeof content === "function" ? content() : content)
+          .then(
+            () => {
+              if (current !== attempt.current) return;
+              setState("copied");
+              reset.current = setTimeout(() => setState("idle"), 2000);
+            },
+            () => {
+              if (current === attempt.current) setState("failed");
+            }
+          );
       }}
     >
       <WorkspaceIcon name={state === "copied" ? "check" : "copy"} />
@@ -106,7 +109,11 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
     : undefined;
   if (language === "language-kosmora-view")
     return <VisualResponse raw={content} offset={node?.position?.start.offset} />;
-  const name = language?.slice(9).replace(/[^a-z0-9]/gi, "") || "txt";
+  const name =
+    language
+      ?.slice(9)
+      .replace(/[^a-z0-9+#]/gi, "")
+      .slice(0, 24) || "txt";
   const diff = name === "diff" || name === "patch";
   const lines = content.replace(/\n$/, "").split("\n");
   const added = diff
@@ -131,12 +138,15 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
             +{added} / −{removed}
           </span>
         )}
-        <CopyButton content={content} label="Копировать код" />
+        <CopyButton content={content} label="Копировать код" iconOnly />
         <button
           type="button"
-          onClick={() => downloadText(content, `kosmora-code.${diff ? "patch" : name}`)}
+          disabled={!ready}
+          aria-label="Скачать код"
+          title={ready ? "Скачать код" : "Скачивание после завершения ответа"}
+          onClick={() => downloadText(content, `kosmora-code.${codeExtension(name)}`)}
         >
-          <WorkspaceIcon name="download" /> Скачать код
+          <WorkspaceIcon name="download" />
         </button>
       </div>
       <pre className={styles.body}>
@@ -163,6 +173,158 @@ function CodeBlock({ children, node }: ComponentProps<"pre"> & ExtraProps) {
     </div>
   );
 }
+function ResultTable({ children }: { children?: ReactNode }) {
+  const { ready } = useContext(ScheduleChatContext);
+  const table = useRef<HTMLTableElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const rows = () =>
+    Array.from(table.current!.rows, (r) => Array.from(r.cells, (c) => c.innerText));
+  function tools() {
+    return (
+      ready && (
+        <>
+          <CopyButton
+            iconOnly
+            label="Копировать таблицу"
+            content={() => sheetText(rows(), false)}
+          />
+          <button
+            type="button"
+            title="Скачать CSV"
+            aria-label="Скачать CSV"
+            onClick={() =>
+              downloadText(
+                "\uFEFF" + sheetText(rows(), true),
+                "Kosmora.csv",
+                "text/csv;charset=utf-8"
+              )
+            }
+          >
+            <WorkspaceIcon name="download" />
+          </button>
+        </>
+      )
+    );
+  }
+  const [expanded, expand] = useState(false);
+  return (
+    <div className={styles.panel}>
+      <div className={styles.toolbar}>
+        <span className={styles.language}>
+          <WorkspaceIcon name="canvas" />
+          Таблица
+        </span>
+        {tools()}
+        <button
+          type="button"
+          title="Развернуть таблицу"
+          aria-label="Развернуть таблицу"
+          onClick={() => {
+            expand(true);
+            dialog.current?.showModal();
+          }}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          >
+            <path d="M4 10V4h6m4 0h6v6m0 4v6h-6M4 14v6h6" />
+          </svg>
+        </button>
+      </div>
+      <div className="response-table" tabIndex={0} role="region" aria-label="Данные таблицы">
+        <table ref={table}>{children}</table>
+      </div>
+      <dialog
+        ref={dialog}
+        className={styles.sheet}
+        aria-label="Таблица"
+        onClose={() => expand(false)}
+      >
+        <div className={styles.toolbar}>
+          <span className={styles.language}>Таблица</span>
+          {tools()}
+          <button
+            type="button"
+            title="Закрыть"
+            aria-label="Закрыть таблицу"
+            onClick={() => dialog.current?.close()}
+          >
+            <WorkspaceIcon name="close" />
+          </button>
+        </div>
+        {expanded && (
+          <div className="response-table" tabIndex={0} role="region" aria-label="Все данные">
+            <table>{children}</table>
+          </div>
+        )}
+      </dialog>
+    </div>
+  );
+}
+
+function SourceList() {
+  const base = useRef<HTMLDivElement>(null);
+  const [links, setLinks] = useState<{ url: string; title: string }[]>([]);
+  useEffect(() => {
+    const urls = new Map<string, string>();
+    for (const a of base.current?.parentElement?.querySelectorAll<HTMLAnchorElement>(
+      "a[data-citation]"
+    ) ?? []) {
+      try {
+        const url = new URL(a.href);
+        if (!["http:", "https:"].includes(url.protocol)) continue;
+        if (!urls.has(url.href)) urls.set(url.href, a.innerText.trim() || url.hostname);
+      } catch {
+        continue;
+      }
+    }
+    setLinks(Array.from(urls, ([url, title]) => ({ url, title })));
+  }, []);
+  return (
+    <div ref={base}>
+      {links.length > 0 && (
+        <details className={styles.sources}>
+          <summary>Источники · {links.length}</summary>
+          <small>Ссылки из ответа с веб-поиском</small>
+          {links.map(({ url, title }) => (
+            <a key={url} href={url} target="_blank" rel="noopener noreferrer">
+              {title}
+              <small>{new URL(url).hostname}</small>
+            </a>
+          ))}
+        </details>
+      )}
+    </div>
+  );
+}
+export function AnswerTools({ children }: { children: ReactNode }) {
+  const target = useRef<HTMLDetailsElement>(null);
+  return (
+    <details
+      className={styles.tools}
+      ref={target}
+      onKeyDown={(e) => {
+        if (
+          e.key === "Escape" &&
+          !target.current?.querySelector("dialog[open]") &&
+          target.current
+        ) {
+          target.current.open = false;
+          target.current.querySelector("summary")?.focus();
+        }
+      }}
+    >
+      <summary aria-label="Действия с ответом" title="Действия с ответом">
+        <WorkspaceIcon name="more" />
+      </summary>
+      <div>{children}</div>
+    </details>
+  );
+}
 const ResponseMarkdown = memo(function ResponseMarkdown({ content }: { content: string }) {
   return (
     <Markdown
@@ -180,7 +342,7 @@ const ResponseMarkdown = memo(function ResponseMarkdown({ content }: { content: 
         pre: CodeBlock,
         a: ({ children, href }) =>
           href ? (
-            <a href={href} target="_blank" rel="noopener noreferrer">
+            <a data-citation="" href={href} target="_blank" rel="noopener noreferrer">
               {children}
             </a>
           ) : (
@@ -210,11 +372,7 @@ const ResponseMarkdown = memo(function ResponseMarkdown({ content }: { content: 
           ) : (
             <span>{alt ? `[Изображение: ${alt}]` : "[Изображение]"}</span>
           ),
-        table: ({ children }) => (
-          <div className="response-table">
-            <table>{children}</table>
-          </div>
-        )
+        table: ResultTable
       }}
     >
       {content}
@@ -248,6 +406,7 @@ export function ChatResponse({
   createdAt,
   scheduleChatId,
   messageId,
+  searched = false,
   actions
 }: {
   content: string | null;
@@ -259,6 +418,7 @@ export function ChatResponse({
   createdAt?: string;
   scheduleChatId?: string | undefined;
   messageId?: string;
+  searched?: boolean;
   actions?: ReactNode;
 }) {
   const status = responseStatus ?? (complete ? "completed" : streaming ? "streaming" : "pending");
@@ -277,9 +437,14 @@ export function ChatResponse({
     }),
     [ready, messageId, onFollowUp]
   );
+  const suggestions = ready && assistant && onFollowUp && content ? visibleFollowUps(content) : [];
   if (!content) {
     if (assistant && (status === "failed" || status === "cancelled"))
-      return <small className={styles.liveResponseLabel}>{liveLabel}</small>;
+      return (
+        <small role="status" className={styles.liveResponseLabel}>
+          {streaming ? "Формирую ответ" : liveLabel}
+        </small>
+      );
     if (assistant && status === "completed") return <p>Ответ завершён без текста.</p>;
     return <LoadingDots label="Формирую ответ" />;
   }
@@ -298,7 +463,11 @@ export function ChatResponse({
     );
   return (
     <div className="chat-response" data-streaming={streaming || undefined}>
-      {liveLabel && <small className={styles.liveResponseLabel}>{liveLabel}</small>}
+      {liveLabel && (
+        <small role="status" className={styles.liveResponseLabel}>
+          {streaming ? "Формирую ответ" : liveLabel}
+        </small>
+      )}
       <ScheduleChatContext.Provider value={scheduleContext}>
         <AdaptiveProposalContext.Provider value={ready}>
           <VisualChatContext.Provider value={visualContext}>
@@ -306,6 +475,7 @@ export function ChatResponse({
           </VisualChatContext.Provider>
         </AdaptiveProposalContext.Provider>
       </ScheduleChatContext.Provider>
+      {ready && searched && <SourceList key={content} />}
       {complete && (
         <div className="response-actions">
           <CopyButton content={content} label="Копировать ответ" iconOnly />
@@ -319,9 +489,9 @@ export function ChatResponse({
           <CopyButton content={content} label="Копировать незавершённый ответ" />
         </div>
       )}
-      {complete && onFollowUp && (
+      {complete && onFollowUp && suggestions.length > 0 && (
         <div className="response-followups" aria-label="Продолжить разговор">
-          {contextualFollowUps(content).map((item) => (
+          {suggestions.map((item) => (
             <button key={item.label} type="button" onClick={() => onFollowUp(item.prompt)}>
               {item.label} <span aria-hidden="true">↗</span>
             </button>

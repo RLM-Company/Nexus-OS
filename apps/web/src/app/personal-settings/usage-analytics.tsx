@@ -1,4 +1,5 @@
 "use client";
+import { OrbitSelect } from "../ui/orbit-select";
 import { useEffect, useRef, useState } from "react";
 import styles from "./usage-analytics.module.css";
 
@@ -97,15 +98,19 @@ export function UsageActivity({ rows }: { rows: Row[] }) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <select aria-label="Тип запроса" value={kind} onChange={(e) => setKind(e.target.value)}>
+        <OrbitSelect
+          aria-label="Тип запроса"
+          value={kind}
+          onChange={(e) => setKind(e.target.value)}
+        >
           <option value="">Все типы</option>
           {[...new Set(rows.map((r) => r.kind))].map((value) => (
             <option key={value} value={value}>
               {value}
             </option>
           ))}
-        </select>
-        <select
+        </OrbitSelect>
+        <OrbitSelect
           aria-label="Состояние запроса"
           value={status}
           onChange={(e) => setStatus(e.target.value)}
@@ -116,7 +121,7 @@ export function UsageActivity({ rows }: { rows: Row[] }) {
               {statusName(value)}
             </option>
           ))}
-        </select>
+        </OrbitSelect>
       </div>
       {(kind || status || query) && (
         <div className={styles.chips} aria-label="Активные фильтры">

@@ -1016,3 +1016,49 @@ test("MCP access stays revoked after reload and its journal link remains availab
   ).toBeVisible();
   expect(changes).toBe(2);
 });
+
+test("Kosmora rail aligns icons and labels including actual chats and projects", async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1366, height: 880 });
+  await fixture(page);
+  await expect(page.locator("#sidebar-project-list .project-item").first()).toBeVisible();
+  await expect(page.locator(".sidebar .chat-item").first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [268, 224, 344]) {
+    await page
+      .locator(".product-shell")
+      .evaluate((el, w) => el.style.setProperty("--sidebar-width", w + "px"), width);
+    await page.screenshot({ path: "../../qa/rail-" + width + ".png" });
+    const points = await page
+      .locator(
+        ".sidebar :is(.brand,.new-project,.sidebar-section-toggle,.sidebar-tool,.sidebar-create-project,.project-item,.account-trigger,.k-stars)"
+      )
+      .evaluateAll((rows) =>
+        rows
+          .filter((row) => row.clientWidth)
+          .map((row) => {
+            const glyph = row.querySelector("svg,.avatar")!.getBoundingClientRect();
+            const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+            let start = 0;
+            while (walker.nextNode()) {
+              const n = walker.currentNode;
+              if (!n.textContent?.trim()) continue;
+              const rect = new Range();
+              rect.selectNode(n);
+              if (rect.getBoundingClientRect().width) {
+                start = rect.getBoundingClientRect().left;
+                break;
+              }
+            }
+            return { label: row.className, icon: glyph.x + glyph.width / 2, text: start };
+          })
+      );
+    for (const k of ["icon", "text"] as const) {
+      const values = points.map((row) => row[k]);
+      expect
+        .soft(Math.max(...values) - Math.min(...values), JSON.stringify(points))
+        .toBeLessThanOrEqual(1);
+    }
+  }
+});

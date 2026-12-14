@@ -1,4 +1,5 @@
 "use client";
+import { OrbitSelect } from "./ui/orbit-select";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import styles from "./integration-tools.module.css";
@@ -154,7 +155,7 @@ export function McpToolRunner({
       {tools.length > 1 && (
         <label>
           Операция
-          <select
+          <OrbitSelect
             value={tool}
             disabled={busy}
             onChange={(e) => {
@@ -167,7 +168,7 @@ export function McpToolRunner({
                 {item.name} · {item.kind === "write" ? "Изменение данных" : "Чтение"}
               </option>
             ))}
-          </select>
+          </OrbitSelect>
         </label>
       )}
       {argumentField ? (

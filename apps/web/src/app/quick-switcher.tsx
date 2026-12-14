@@ -1,11 +1,26 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ToolSurface } from "./workspace-sections";
+import { WorkspaceIcon, type IconName } from "./workspace-icons";
 import styles from "./quick-switcher.module.css";
 
 type Destination = { id: string; title: string };
-type Result = { key: string; label: string; group: string; run: () => void };
+const destinations = [
+  ["work", "Work"],
+  ["code", "Koscode"],
+  ["multi-agent", "Stars"],
+  ["files", "Файлы"],
+  ["images", "Изображения"],
+  ["research", "Исследования"],
+  ["presentations", "Презентации"],
+  ["sites", "Сайты"],
+  ["games", "Игры"],
+  ["apps", "Интеграции"],
+  ["features", "Возможности"],
+  ["settings", "Настройки"]
+] as const satisfies ReadonlyArray<readonly [ToolSurface & IconName, string]>;
+type Result = { icon: IconName; key: string; label: string; group: string; run: () => void };
 
 export function QuickSwitcher({
   hiddenTrigger = false,
@@ -33,8 +48,12 @@ export function QuickSwitcher({
 
   useEffect(() => {
     const shortcut = (event: globalThis.KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
-        if (event.isComposing) return;
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        (event.key.toLowerCase() === "k" || event.code === "KeyK")
+      ) {
+        if (event.isComposing || event.defaultPrevented || event.shiftKey) return;
         event.preventDefault();
         if (document.querySelector("dialog[open]") && !dialog.current?.open) return;
         if (!dialog.current?.open)
@@ -68,27 +87,39 @@ export function QuickSwitcher({
     run();
   };
   const actions: Result[] = [
-    { key: "new-chat", label: "Новый чат", group: "Действия", run: onNewChat },
+    { key: "new-chat", icon: "new-chat", label: "Новый чат", group: "Действия", run: onNewChat },
     {
       key: "history-search",
+      icon: "search",
       label: "Поиск по истории",
       group: "Действия",
       run: () => window.location.assign("/search")
     },
-    { key: "work", label: "Work", group: "Разделы", run: () => onNavigate("work") },
-    { key: "code", label: "Code", group: "Разделы", run: () => onNavigate("code") }
+    ...destinations.map(([key, label]) => ({
+      key,
+      label,
+      icon: key,
+      group: ["research", "presentations", "images", "games", "sites", "files"].includes(key)
+        ? "Studio"
+        : ["work", "code", "multi-agent"].includes(key)
+          ? "Режимы"
+          : "Пространство",
+      run: () => onNavigate(key)
+    }))
   ];
   const options: Result[] = [
     ...actions,
     ...chats.map((chat) => ({
       key: `chat:${chat.id}`,
       label: chat.title,
+      icon: "chats" as const,
       group: "Чаты",
       run: () => onOpenChat(chat.id)
     })),
     ...projects.map((project) => ({
       key: `project:${project.id}`,
       label: project.title,
+      icon: "projects" as const,
       group: "Проекты",
       run: () => onOpenProject(project.id)
     }))
@@ -134,7 +165,7 @@ export function QuickSwitcher({
           setOpen(true);
         }}
       >
-        <span aria-hidden="true">⌕</span>
+        <WorkspaceIcon name="search" />
         <kbd>Ctrl K</kbd>
       </button>
       <dialog
@@ -149,16 +180,19 @@ export function QuickSwitcher({
       >
         <div className={styles.content}>
           <div className={styles.search}>
+            <WorkspaceIcon name="search" />
             <input
               ref={input}
               type="search"
+              autoComplete="off"
+              spellCheck={false}
               aria-label="Найти чат, проект или раздел"
               placeholder="Чат, проект или раздел…"
               maxLength={120}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && results.length) {
+                if (!event.nativeEvent.isComposing && event.key === "Enter" && results.length) {
                   event.preventDefault();
                   choose(results[0]!.run);
                 }
@@ -168,21 +202,24 @@ export function QuickSwitcher({
               Esc
             </button>
           </div>
-          <div className={styles.results}>
-            {results.map((result) => (
-              <button
-                data-quick-result
-                type="button"
-                key={result.key}
-                onClick={() => choose(result.run)}
-              >
-                <span>{result.label}</span>
-                <small>{result.group}</small>
-              </button>
+          <div className={styles.results} key={search}>
+            {results.map((result, index) => (
+              <Fragment key={result.key}>
+                {index > 0 && results[index - 1]?.group !== result.group && (
+                  <div className={styles.divider} aria-hidden="true" />
+                )}
+                <button data-quick-result type="button" onClick={() => choose(result.run)}>
+                  <WorkspaceIcon name={result.icon} />
+                  <span>{result.label}</span>
+                  {results[index - 1]?.group !== result.group && <small>{result.group}</small>}
+                </button>
+              </Fragment>
             ))}
-            {!results.length && <p>Совпадений нет</p>}
+            {!results.length && <p role="status">Совпадений нет. Попробуйте другое название.</p>}
           </div>
-          <p className={styles.hint}>↑ ↓ — выбор · Enter — открыть · Esc — закрыть</p>
+          <p className={styles.hint}>
+            <kbd>↑</kbd> <kbd>↓</kbd> Выбор <kbd>Enter</kbd> Открыть <kbd>Esc</kbd> Закрыть
+          </p>
         </div>
       </dialog>
     </>

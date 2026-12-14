@@ -1,4 +1,5 @@
 "use client";
+import { Companion } from "../companion";
 
 import Link from "next/link";
 import { KoscodeNavigation } from "../koscode-navigation";
@@ -802,6 +803,17 @@ export default function CodeAgentPage() {
             </button>
           )}
         </div>
+        <button
+          type="button"
+          className="k-stars"
+          onClick={() => {
+            if (confirmDiscard()) window.location.assign("/?surface=multi-agent");
+          }}
+        >
+          <Companion />
+          Stars
+          <WorkspaceIcon name="multi-agent" />
+        </button>
         <KoscodeNavigation
           projects={projects}
           sessions={runs.map((item) => ({
@@ -834,11 +846,8 @@ export default function CodeAgentPage() {
           }}
         />
         <AccountMenu
-          controlCenterHref={
-            project ? `/control-center?project=${encodeURIComponent(project)}` : "/control-center"
-          }
-          onSettings={() => {
-            if (confirmDiscard()) window.location.assign("/?surface=settings");
+          onSettings={(tab) => {
+            if (confirmDiscard()) window.location.assign("/?surface=settings&tab=" + tab);
           }}
         />
       </aside>

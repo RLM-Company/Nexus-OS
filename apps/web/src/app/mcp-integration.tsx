@@ -1,5 +1,6 @@
 "use client";
 
+import { OrbitSelect } from "./ui/orbit-select";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
@@ -166,7 +167,7 @@ export function McpIntegration({
           {documents.length > 1 && (
             <label>
               Документ для импорта
-              <select
+              <OrbitSelect
                 value={selectedDocument.id}
                 disabled={documentBusy}
                 onChange={(event) => setDocumentId(event.target.value)}
@@ -176,7 +177,7 @@ export function McpIntegration({
                     {name}
                   </option>
                 ))}
-              </select>
+              </OrbitSelect>
             </label>
           )}
           <McpDocument

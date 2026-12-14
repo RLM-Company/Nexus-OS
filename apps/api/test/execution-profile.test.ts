@@ -120,11 +120,20 @@ it("Turbo changes the actual request, skips optional translation and preserves o
   expect(prepared.relay).toBe(false);
   expect(stream).not.toHaveBeenCalled();
   expect(prepared.request.routing.optimize_for).toBe("latency");
-  expect(prepared.request.constraints.reasoning_effort).toBe("low");
+  expect(prepared.request.constraints.reasoning_effort).toBe("high");
   expect(prepared.request.constraints.max_output_tokens).toBe(4096);
   expect(prepared.request.messages.some((m) => m.content.includes("initiative level: 5/6"))).toBe(
     true
   );
   expect(request.messages).toHaveLength(2);
   expect(store.getReasoning("owner")).toBe("high");
+  store.setReasoning("owner", null);
+  const automatic = await relay.prepare(
+    "owner",
+    "chat",
+    "run",
+    request,
+    new AbortController().signal
+  );
+  expect(automatic.request.constraints.reasoning_effort).toBe("low");
 });

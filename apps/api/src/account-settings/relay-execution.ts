@@ -150,15 +150,14 @@ export class RelayExecution {
     const supportsReasoning = /^(gpt-[56]|o[1-9])/i.test(
       preference.preferred_model ?? request.routing.preferred_model_alias ?? ""
     );
+    const savedEffort = this.store.getReasoning(owner);
     const effort =
-      supportsReasoning && execution.turbo
+      savedEffort ??
+      (supportsReasoning && (execution.turbo || execution.model_profile === "mercurius")
         ? "low"
-        : (this.store.getReasoning(owner) ??
-          (supportsReasoning && execution.model_profile === "mercurius"
-            ? "low"
-            : supportsReasoning && execution.model_profile === "jupiter"
-              ? "high"
-              : null));
+        : supportsReasoning && execution.model_profile === "jupiter"
+          ? "high"
+          : null);
     const adjusted = {
       ...request,
       constraints: {
@@ -213,8 +212,7 @@ export class RelayExecution {
       ];
     adjusted.routing.estimated_input_tokens = estimateInputTokensUpperBound(adjusted.messages);
     if (!relay) {
-      const manualEffort =
-        this.store.getReasoning(owner) ?? request.constraints.reasoning_effort ?? null;
+      const manualEffort = savedEffort ?? request.constraints.reasoning_effort ?? null;
       const allowAutoRoute =
         decompositionAllowed &&
         preference.task_decomposition &&

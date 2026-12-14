@@ -72,17 +72,16 @@ test("shows a searchable plan with real entry points and honest future requireme
   await expect(
     page.locator(".capability-workspace").getByRole("heading", { name: "Возможности", exact: true })
   ).toBeVisible();
-  await expect(page.getByText(/^\d+ в планах$/)).toBeVisible();
-  await page.getByRole("button", { name: "Команда", exact: true }).click();
-  await expect(page.getByText("Коллективный Work")).toBeVisible();
-  await expect(page.getByText("Глубинное исследование")).toBeHidden();
-  await page.getByText("Коллективный Work").click();
-  await expect(page.getByText(/Главный владелец управляет ролями/)).toBeVisible();
-  await page.getByRole("button", { name: "Все", exact: true }).click();
-  await page.getByRole("textbox", { name: "Поиск возможностей" }).fill("автономность");
-  await expect(page.getByText("Custom автономность")).toBeVisible();
-  await page.getByRole("textbox", { name: "Поиск возможностей" }).fill("");
-  await page.getByRole("button", { name: /Studio.*Файлы и медиа-инструменты/ }).click();
+  const catalog = page.locator(".fc");
+  await catalog.getByRole("button", { name: "Скоро", exact: true }).click();
+  await expect(catalog.getByText(/^\d+ в планах$/)).toBeVisible();
+  await catalog.getByText("Коллективный Work").click();
+  await expect(catalog.getByText(/Главный владелец управляет ролями/)).toBeVisible();
+  await catalog.getByRole("textbox", { name: "Поиск возможностей" }).fill("автономность");
+  await expect(catalog.getByText("Custom автономность")).toBeVisible();
+  await catalog.getByRole("button", { name: "Все", exact: true }).click();
+  await catalog.getByRole("textbox", { name: "Поиск возможностей" }).fill("PDF");
+  await catalog.getByRole("button", { name: "Открыть · Документы" }).click();
   await expect(page).toHaveURL(/surface=files/);
   await expect(page.getByRole("heading", { name: "Kosmora Studio", level: 2 })).toHaveCount(0);
 });
@@ -155,7 +154,7 @@ test("Koscode keeps a development brief as an unsent draft across mode changes",
     "Добавить поиск по названиям проектов\nКритерии готовности: поиск не зависит от регистра"
   );
   await modeTrigger.click();
-  await modeMenu.getByRole("button", { name: "Koswork", exact: true }).click();
+  await modeMenu.getByRole("button", { name: "Kosmora AI", exact: true }).click();
   await modeTrigger.click();
   await modeMenu.getByRole("button", { name: "Koscode", exact: true }).click();
   await expect(page.locator('.sidebar[data-space="coscode"]')).toBeVisible();

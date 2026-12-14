@@ -233,15 +233,14 @@ test("keeps sidebar focus on keyboard-operated controls", async ({ page }) => {
   const modeTrigger = sidebar.getByLabel("Режимы Kosmora", { exact: true });
   const modeMenu = sidebar.locator(".workspace-mode-menu");
 
-  for (const name of ["Koswork", "Koscode"]) {
+  for (const name of ["Kosmora AI", "Koscode"]) {
     await expect(
       sidebar.locator(".sidebar-tools").getByRole("button", { name, exact: true })
     ).toHaveCount(0);
     await modeTrigger.focus();
     await page.keyboard.press("Enter");
     await expect(modeMenu).toHaveAttribute("open", "");
-    const destinations =
-      name === "Koswork" ? ["Kosmora", "Koswork"] : ["Kosmora", "Koswork", "Koscode"];
+    const destinations = name === "Kosmora AI" ? ["Kosmora AI"] : ["Kosmora AI", "Koscode"];
     for (const destination of destinations) {
       await page.keyboard.press("Tab");
       await expect(modeMenu.getByRole("button", { name: destination, exact: true })).toBeFocused();
@@ -255,7 +254,7 @@ test("keeps sidebar focus on keyboard-operated controls", async ({ page }) => {
   }
   // Return from the separate Koscode workspace before testing shared navigation.
   await modeTrigger.click();
-  await modeMenu.getByRole("button", { name: "Kosmora", exact: true }).click();
+  await modeMenu.getByRole("button", { name: "Kosmora AI", exact: true }).click();
 
   await newChat.focus();
   await page.keyboard.press("Tab");

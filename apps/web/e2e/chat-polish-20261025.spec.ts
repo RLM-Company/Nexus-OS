@@ -25,6 +25,7 @@ test("branded profiles, autonomy and Turbo are persisted without starting a mode
   ).toHaveAttribute("aria-pressed", "true");
   await page.reload();
   await expect(picker.locator("summary")).toContainText("Kosmora Jupiter");
+  await picker.locator("summary").click();
   await expect(
     page.getByRole("button", { name: "Мегабыстрый режим", exact: true })
   ).toHaveAttribute("aria-pressed", "true");

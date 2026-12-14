@@ -250,3 +250,265 @@
   margin-bottom: 0.5rem;
   opacity: 0.75;
 }
+.panel .toolbar,
+.sheet .toolbar {
+  flex-wrap: nowrap !important;
+  gap: 3px;
+  padding: 4px 8px 4px 14px;
+  background: color-mix(in srgb, var(--text) 3%, var(--surface));
+  color: var(--text);
+}
+.toolbar .language {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 11px;
+  letter-spacing: 0.035em;
+}
+.panel .toolbar button,
+.sheet .toolbar button,
+.tools summary,
+.latest {
+  display: inline-grid !important;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  color: inherit;
+  cursor: pointer;
+}
+.toolbar button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.toolbar button svg,
+.tools summary svg,
+.restore svg {
+  width: 16px;
+  height: 16px;
+}
+.sheet {
+  width: min(1120px, 94vw);
+  padding: 0;
+  max-height: 90dvh;
+  background: var(--surface, #fff);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 24px 80px #09051c29;
+}
+.sheet::backdrop {
+  background: #100e234f;
+  backdrop-filter: blur(5px);
+}
+.panel :global(.response-table) {
+  margin: 0;
+  overflow: auto;
+  max-height: min(54vh, 480px);
+  scrollbar-width: thin;
+}
+.sheet :global(.response-table) {
+  max-height: calc(88dvh - 54px);
+}
+.panel :global(.response-table) table {
+  width: 100%;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.panel :global(.response-table) :is(td, th) {
+  min-width: max-content;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  padding: 11px 15px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}
+.panel :global(.response-table) th {
+  position: sticky;
+  top: 0;
+  background: var(--panel, var(--surface));
+  z-index: 1;
+  font-weight: 600;
+}
+.panel :global(.response-table) tbody tr:last-child td {
+  border: 0;
+}
+.panel :global(.response-table) tbody tr:hover {
+  background: color-mix(in srgb, var(--pigment, #7545de) 5%, transparent);
+}
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  position: relative;
+}
+.tools summary {
+  list-style: none;
+}
+.tools summary::-webkit-details-marker {
+  display: none;
+}
+.tools summary:hover,
+.tools[open] summary,
+.restore:hover {
+  background: var(--lavender);
+  color: var(--pigment);
+}
+.tools[open] > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.tools :global(.chat-canvas-action) {
+  position: static;
+}
+.tools :global(.chat-canvas-menu) {
+  left: -32px;
+}
+.sources {
+  font-size: 14px;
+  margin: 12px 0;
+  color: var(--muted);
+}
+.sources summary {
+  cursor: pointer;
+  font-weight: 500;
+  width: fit-content;
+}
+.sources a {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.sources small {
+  color: var(--muted);
+}
+.reading {
+  position: relative;
+}
+.latest {
+  position: absolute;
+  bottom: 8px;
+  left: calc(50% - 18px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  z-index: 4;
+  box-shadow: 0 3px 10px #150e2414;
+  font-size: 20px;
+}
+.restore {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  color: var(--pigment);
+  border: 1px solid var(--line);
+  background: transparent;
+  cursor: pointer;
+}
+.reading :global(.chat-response) > p {
+  line-height: 1.65;
+  margin: 10px 0;
+  text-wrap: pretty;
+}
+.reading :global(.chat-response) > :is(h1, h2, h3, h4) {
+  line-height: 1.28;
+  letter-spacing: -0.025em;
+  margin: 1.4em 0 0.45em;
+  text-wrap: balance;
+}
+.reading :global(.chat-response) > :first-child {
+  margin-top: 0;
+}
+.reading :global(.chat-response) > blockquote {
+  border-inline-start: 3px solid var(--pigment);
+  padding-inline-start: 16px;
+  margin: 16px 0;
+}
+.reading :global(.chat-response .response-actions) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.liveResponseLabel {
+  font-size: 13px;
+}
+:global(.chat-response[data-streaming]) > .liveResponseLabel::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pigment, #7948ef);
+  margin-right: 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :global(.chat-response[data-streaming]) > .liveResponseLabel::before {
+    animation: breathe 1.3s ease-in-out infinite alternate;
+  }
+  .reading :global(.chat-response) > :is(p, ul, ol, h2, h3, blockquote),
+  .tools[open] > div,
+  .sheet[open],
+  .latest,
+  .sources[open] > a {
+    animation: reveal 0.18s ease-out;
+  }
+}
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+@keyframes breathe {
+  to {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--pigment) 15%, transparent);
+    opacity: 0.6;
+  }
+}
+@media (max-width: 640px) {
+  .sheet[open] {
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 100dvh;
+    margin: auto 0 0;
+    border-radius: 20px 20px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .panel :global(.response-table) :is(td, th) {
+    font-size: 13px;
+    padding: 10px 12px;
+  }
+  .panel .toolbar button,
+  .sheet .toolbar button,
+  .tools summary {
+    width: 38px;
+    height: 38px;
+  }
+  .panel :global(.response-table) {
+    background:
+      linear-gradient(to left, var(--surface) 45%, transparent) right center/48px 100% no-repeat
+        local,
+      linear-gradient(to left, #61518b1f, transparent) right center/18px 100% no-repeat scroll;
+  }
+  .tools :global(.chat-canvas-menu) {
+    width: min(72vw, 300px);
+  }
+}

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { type Meter, WindowBalances } from "../quota-ring";
 import styles from "./usage-analytics.module.css";
 
 type Finance = {
@@ -19,7 +20,7 @@ type Quota = {
     plan_code?: string;
     term_ends_at?: string | null;
     credits?: { available: number };
-    limits?: { meter: string; daily_remaining: number; monthly_remaining: number }[];
+    limits?: (Meter & { daily_remaining: number; monthly_remaining: number })[];
   };
 };
 const number = (value: number | null | undefined) =>
@@ -58,6 +59,13 @@ export function FinancePanel() {
 
   return (
     <div aria-label="Финансы и тариф">
+      {data && (
+        <div className="pref-balances">
+          <WindowBalances
+            meter={data.quota.entitlement.limits?.find((l) => l.meter === "model_tokens")}
+          />
+        </div>
+      )}
       <h3>Финансы и тариф</h3>
       <button type="button" onClick={() => setRevision((value) => value + 1)}>
         Обновить финансовые данные
