@@ -27,6 +27,10 @@ const compile = (source, target) => {
 };
 try {
   writeFileSync(join(temp, "package.json"), '{"type":"module"}');
+  compile(
+    "apps/api/src/account-settings/communication-preferences.ts",
+    "communication-preferences.js"
+  );
   compile("apps/api/src/account-settings/account-store.ts", "account-store.js");
   compile("apps/api/src/account-settings/migration.ts", "migration.js");
   compile("apps/api/src/account-settings/privacy/archive.ts", "archive.js");

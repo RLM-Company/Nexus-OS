@@ -6,11 +6,11 @@ import { AccountFinanceSummarySchema, type IdentityContext } from "@cosmora/cont
 import { accountFinanceSummary } from "./finance-summary.js";
 import {
   CommunicationConflict,
-  CommunicationUpdateSchema,
   communicationPreferences,
   updateCommunication,
   type CommunicationUpdate
 } from "./communication-preferences.js";
+import { CommunicationUpdateSchema } from "./communication-preferences-schema.js";
 import {
   PreferenceConflictError,
   type AccountStore,
