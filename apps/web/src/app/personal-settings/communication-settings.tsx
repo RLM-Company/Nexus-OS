@@ -18,7 +18,7 @@ async function readPreferences(signal?: AbortSignal): Promise<CommunicationPrefe
   const response = await fetch(endpoint, {
     credentials: "same-origin",
     cache: "no-store",
-    signal
+    signal: signal ?? null
   });
   if (!response.ok) throw new Error("Не удалось загрузить настройки общения.");
   const payload = (await response.json()) as { communication?: unknown };
