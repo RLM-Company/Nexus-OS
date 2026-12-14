@@ -69,7 +69,11 @@ describe("owner account settings", () => {
     expect((await app.inject(url)).json()).toMatchObject({
       communication: { version: 0, adaptive: true, tone: "auto" }
     });
-    const invalid = await app.inject({ method: "PUT", url, payload: { ...payload, tone: "unknown" } });
+    const invalid = await app.inject({
+      method: "PUT",
+      url,
+      payload: { ...payload, tone: "unknown" }
+    });
     expect(invalid.statusCode).toBe(400);
     const saved = await app.inject({ method: "PUT", url, payload });
     expect(saved.statusCode, saved.body).toBe(200);

@@ -130,7 +130,8 @@ export function dialogueIntent(turn: DialogueTurn | undefined): DialogueIntent {
 
 const INTENT_HINTS: Record<DialogueIntent, string> = {
   greeting: "Ответь естественным приветствием без отчёта.",
-  continuation: "Продолжи последнюю незавершённую задачу, не начинай заново; не выдумывай прогресс.",
+  continuation:
+    "Продолжи последнюю незавершённую задачу, не начинай заново; не выдумывай прогресс.",
   correction: "Учти поправку и дай исправленный результат, не повторяй старую трактовку.",
   artifact: "Соблюдай жанр результата независимо от тона диалога; не добавляй служебную болтовню.",
   explanation: "Объясняй от сути к деталям; пример только если помогает.",
@@ -140,7 +141,10 @@ const INTENT_HINTS: Record<DialogueIntent, string> = {
 };
 
 const styleHint = (turns: readonly DialogueTurn[]): string => {
-  const recent = turns.slice(-24).filter((turn) => turn.role === "user").slice(-8);
+  const recent = turns
+    .slice(-24)
+    .filter((turn) => turn.role === "user")
+    .slice(-8);
   const direct = recent.map(directSpeech).filter((value): value is string => value !== null);
   let informal = 0;
   let formal = 0;

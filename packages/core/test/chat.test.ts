@@ -89,7 +89,11 @@ describe("ChatService", () => {
     const plain = service.buildRequest({
       chatId: "chat-1",
       runId: "plain",
-      messages: [original, message("assistant", "Это сложение"), message("user", "Как её протестировать?")]
+      messages: [
+        original,
+        message("assistant", "Это сложение"),
+        message("user", "Как её протестировать?")
+      ]
     });
     const attachments = [
       {

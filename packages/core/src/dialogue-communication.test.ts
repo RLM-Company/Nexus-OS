@@ -14,12 +14,12 @@ const user = (content: string) => ({ role: "user", content });
 describe("dialogue address hints", () => {
   it("requires repeated unambiguous soft evidence", () => {
     expect(dialogueAddressHint([user("Ты можешь помочь?")])).toBe("");
-    expect(
-      dialogueAddressHint([user("Ты можешь помочь?"), user("Ты знаешь это?")])
-    ).toContain("на «ты»");
-    expect(
-      dialogueAddressHint([user("Вы можете помочь?"), user("Вы знаете это?")])
-    ).toContain("на «вы»");
+    expect(dialogueAddressHint([user("Ты можешь помочь?"), user("Ты знаешь это?")])).toContain(
+      "на «ты»"
+    );
+    expect(dialogueAddressHint([user("Вы можете помочь?"), user("Вы знаете это?")])).toContain(
+      "на «вы»"
+    );
     expect(
       dialogueAddressHint([
         user("Ты можешь помочь?"),
@@ -30,9 +30,9 @@ describe("dialogue address hints", () => {
   });
 
   it("honors the latest explicit request within the recent conversation", () => {
-    expect(
-      dialogueAddressHint([user("Давай на ты"), user("Обращайся ко мне на вы.")])
-    ).toContain("явно попросили обращаться на «вы»");
+    expect(dialogueAddressHint([user("Давай на ты"), user("Обращайся ко мне на вы.")])).toContain(
+      "явно попросили обращаться на «вы»"
+    );
     expect(dialogueAddressHint([user("На вы"), user("Давай на ты")])).toContain(
       "явно попросили обращаться на «ты»"
     );
@@ -91,8 +91,11 @@ describe("dynamic communication hints", () => {
     expect(dialogueContextHint(history, "chat", DIALOGUE_ADAPTATION_OFF)).toBe("");
     expect(dialogueContextHint(history, "chat", DIALOGUE_ADDRESS_FIXED)).toBe("");
     expect(
-      dialogueContextHint([...history, user("Всегда обращайся ко мне на вы")], "chat",
-        DIALOGUE_ADAPTATION_OFF)
+      dialogueContextHint(
+        [...history, user("Всегда обращайся ко мне на вы")],
+        "chat",
+        DIALOGUE_ADAPTATION_OFF
+      )
     ).toContain("явно попросили обращаться на «вы»");
   });
 
