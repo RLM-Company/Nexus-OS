@@ -18,6 +18,7 @@ import {
 } from "./message-time-context.js";
 import { WRITING_QUALITY_RULES } from "./writing-quality.js";
 import { CRITICAL_HONESTY_RULES } from "./critical-honesty.js";
+import { DIALOGUE_COMMUNICATION_RULES, dialogueAddressHint } from "./dialogue-communication.js";
 import {
   conversationWindow,
   estimateInputTokensUpperBound,
@@ -41,6 +42,8 @@ export const DEFAULT_MANAGER_SYSTEM_PROMPT = `Ты — Kosmora Manager, упра
 7. Пиши кратко, но сохраняй важные ограничения, критерии готовности и риски.
 
 ${WRITING_QUALITY_RULES}
+
+${DIALOGUE_COMMUNICATION_RULES}
 
 ${CRITICAL_HONESTY_RULES}`;
 
@@ -138,6 +141,9 @@ export class ManagerService {
           content:
             this.#options.systemPrompt +
             (context.identityPrompt ? `\n${context.identityPrompt}` : "") +
+            (this.#options.systemPrompt === DEFAULT_MANAGER_SYSTEM_PROMPT
+              ? dialogueAddressHint(sourceMessages)
+              : "") +
             (context.adaptiveUI ? ADAPTIVE_UI_INSTRUCTION : "") +
             (context.visualResponses ? "\n" + VISUAL_RESPONSE_INSTRUCTION : "") +
             (context.includeMessageTimes
