@@ -42,7 +42,11 @@ const AgentProfile = Type.Object(
             Type.Literal("balanced"),
             Type.Literal("detailed")
           ]),
-          address: Type.Union([Type.Literal("auto"), Type.Literal("informal"), Type.Literal("formal")]),
+          address: Type.Union([
+            Type.Literal("auto"),
+            Type.Literal("informal"),
+            Type.Literal("formal")
+          ]),
           emoji: Type.Union([Type.Literal("none"), Type.Literal("moderate")])
         },
         { additionalProperties: false }

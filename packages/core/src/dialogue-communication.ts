@@ -92,8 +92,7 @@ export const DIALOGUE_ADAPTATION_OFF =
 export const DIALOGUE_ADDRESS_FIXED =
   "\nФорма обращения задана в настройках. Не изменяй её по неявным признакам.";
 
-export const DIALOGUE_TONE_FIXED =
-  "\nТон задан в настройках; не меняй его по слабым сигналам.";
+export const DIALOGUE_TONE_FIXED = "\nТон задан в настройках; не меняй его по слабым сигналам.";
 export const DIALOGUE_FORMAT_FIXED =
   "\nФорма текста задана в настройках; не меняй её по слабым сигналам.";
 
@@ -126,9 +125,7 @@ const formatHint = (turns: readonly DialogueTurn[], identityPrompt?: string): st
     const match = choices.find((choice) => choice.pattern.test(value));
     return match ? [match.hint] : [];
   });
-  return matches.length >= 2 && matches.every((match) => match === matches[0])
-    ? matches[0]!
-    : "";
+  return matches.length >= 2 && matches.every((match) => match === matches[0]) ? matches[0]! : "";
 };
 
 export type DialogueIntent =
