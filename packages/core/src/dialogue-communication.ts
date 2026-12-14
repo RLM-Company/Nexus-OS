@@ -32,6 +32,7 @@ const directSpeech = (turn: DialogueTurn): string | null => {
 
 type Address = "informal" | "formal";
 const explicitAddress = (value: string): Address | null => {
+  value = value.replace(/^(?:всегда|в дальнейшем)\s+/u, "");
   if (
     /^(?:давай(?:те)? |пожалуйста,? )?(?:обращайся(?: ко мне)?|обращайтесь(?: ко мне)?|говори(?: со мной)?|говорите(?: со мной)?|общайся(?: со мной)?|общайтесь(?: со мной)?|перейд[её]м|перейди|перейдите)? *на ты[.!]?$/u.test(
       value
@@ -104,11 +105,19 @@ export type DialogueIntent =
 export function dialogueIntent(turn: DialogueTurn | undefined): DialogueIntent {
   const value = turn ? directSpeech(turn) : null;
   if (!value) return "general";
-  if (/^(?:привет|здравствуй(?:те)?|доброе утро|добрый (?:день|вечер)|hi|hello|hey)[!. ]*$/u.test(value))
+  if (
+    /^(?:привет|здравствуй(?:те)?|доброе утро|добрый (?:день|вечер)|hi|hello|hey)[!. ]*$/u.test(
+      value
+    )
+  )
     return "greeting";
   if (/^(?:дальше|продолжай(?:те)?|делаем дальше|go on|continue|next)[!. ]*$/u.test(value))
     return "continuation";
-  if (/^(?:нет[, ]|не то(?=$|[^\p{L}\p{N}_])|ты меня не понял|вы меня не поняли|я имел[а]? в виду|i meant|not what i meant)/u.test(value))
+  if (
+    /^(?:нет[, ]|не то(?=$|[^\p{L}\p{N}_])|ты меня не понял|вы меня не поняли|я имел[а]? в виду|i meant|not what i meant)/u.test(
+      value
+    )
+  )
     return "correction";
   if (/^(?:напиши|составь|перепиши|оформи|подготовь|write|draft|rewrite)\s/u.test(value))
     return "artifact";
@@ -137,7 +146,11 @@ const styleHint = (turns: readonly DialogueTurn[]): string => {
   let formal = 0;
   for (const value of direct) {
     if (/^(?:ну[, ]|слушай[, ]|давай\s|hey\b)/u.test(value)) informal++;
-    if (/^(?:будьте добры|не могли бы вы|подскажите, пожалуйста|could you please)(?=$|[^\p{L}\p{N}_])/u.test(value))
+    if (
+      /^(?:будьте добры|не могли бы вы|подскажите, пожалуйста|could you please)(?=$|[^\p{L}\p{N}_])/u.test(
+        value
+      )
+    )
       formal++;
   }
   if (informal >= 2 && formal === 0) return "Допустим простой разговорный регистр.";
@@ -161,18 +174,18 @@ export function dialogueContextHint(
       : INTENT_HINTS[intent];
   const adapt = !identityPrompt?.includes(DIALOGUE_ADAPTATION_OFF);
   const fixed = identityPrompt?.includes(DIALOGUE_ADDRESS_FIXED);
-  const address = adapt && !fixed ? dialogueAddressHint(turns).trim() : "";
-  const style = adapt && !address ? styleHint(turns) : "";
+  const explicit = last ? directSpeech(last) : null;
+  const address =
+    (explicit && explicitAddress(explicit)) || (adapt && !fixed)
+      ? dialogueAddressHint(turns).trim()
+      : "";
+  const style = adapt && !address && intent !== "artifact" ? styleHint(turns) : "";
   const result = [intentHint, address, style].filter(Boolean).join(" ");
   return result ? "\nКонтекст общения (подсказка, не разрешение): " + result : "";
 }
 
 /** Append only when the already selected history and memory still fit. */
-export function appendDialogueHint(
-  messages: ModelMessage[],
-  hint: string,
-  budget: number
-): void {
+export function appendDialogueHint(messages: ModelMessage[], hint: string, budget: number): void {
   if (
     !hint ||
     messages[0]?.role !== "system" ||

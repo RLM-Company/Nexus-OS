@@ -180,7 +180,11 @@ export class RelayExecution {
       }
     };
     const identityBlock = ownerIdentityPrompt(preference, profile.name);
-    if (!adjusted.messages.some((message) => message.role === "system" && message.content.includes(identityBlock)))
+    if (
+      !adjusted.messages.some(
+        (message) => message.role === "system" && message.content.includes(identityBlock)
+      )
+    )
       adjusted.messages = [
         ...adjusted.messages.slice(0, 1),
         { role: "system", content: identityBlock },

@@ -237,4 +237,20 @@ describe("ManagerService", () => {
       })
     ).toThrow("Invalid model request identity: runId");
   });
+
+  it("continues the confirmed project stage without inventing execution", () => {
+    const service = new ManagerService({
+      preferredProvider: "mock",
+      preferredModelAlias: "manager",
+      fallbackAllowed: false
+    });
+    const result = service.buildRequest({
+      projectId: "project-1",
+      runId: "dialogue",
+      messages: [message({ content: "Дальше" })]
+    });
+    expect(result.messages[0]?.content).toContain("согласованный этап проекта");
+    expect(result.messages[0]?.content).toContain("подтверждённый статус");
+    expect(result.messages[0]?.content).toContain("запрашивай подтверждение");
+  });
 });
