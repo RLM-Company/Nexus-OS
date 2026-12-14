@@ -247,8 +247,7 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
       !gateway ||
       !order ||
       (order.provider_payment_id && order.provider_payment_id !== paymentId) ||
-      (!order.provider_payment_id &&
-        (order.status !== "created" || !store.hasDispatch(owner, id)))
+      (!order.provider_payment_id && (order.status !== "created" || !store.hasDispatch(owner, id)))
     )
       throw new PayConflictError("PAYMENT_RECOVERY_UNAVAILABLE");
     const remote = await gateway.getPayment(paymentId);
