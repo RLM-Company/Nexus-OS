@@ -50,6 +50,7 @@ jobs:
           pnpm --filter @cosmora/core exec vitest run --maxWorkers=2 src/dialogue-communication.test.ts src/kosmora-ai-prompt.test.ts test/chat.test.ts test/manager.test.ts test/context-memory.test.ts test/context-memory-packing.test.ts test/chat-skill-precedence.test.ts test/stars-organization.test.ts
           pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/account-settings.test.ts test/owner-identity.test.ts test/profile-candidates.test.ts test/profile-chat-path.test.ts test/relay-execution.test.ts test/relay-main-accounting.test.ts test/organization-agent-communication.test.ts
           pnpm --filter @cosmora/web exec vitest run src/app/personal-settings/communication-settings-state.test.ts
+          pnpm --filter @cosmora/web typecheck
           pnpm --filter @cosmora/core typecheck
           pnpm --filter @cosmora/api typecheck
       - name: Formatting diagnostics
