@@ -22,6 +22,7 @@ on:
       - ".github/workflows/dialogue-communication.yml"
   push:
     branches:
+      - integration/kosmora-1.0-unified-review
       - feat/kosmora-dialogue-communication-v1
 
 permissions:

@@ -24,9 +24,7 @@ test("owner can change and reload communication preferences", async ({ page }) =
     assistant_gender: "neutral"
   };
 
-  await page.addInitScript(() =>
-    localStorage.setItem("kosmora:profile-onboarding.v1", "done")
-  );
+  await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
   await page.route("**/api/v1/personal-settings", (route) =>
     route.fulfill({ json: { settings: accountSettings, available_models: [] } })
   );
@@ -63,9 +61,7 @@ test("owner can change and reload communication preferences", async ({ page }) =
   });
   await expect(adaptive).toBeChecked();
   await adaptive.uncheck();
-  const saved = settings
-    .getByRole("status")
-    .filter({ hasText: "Настройки общения сохранены." });
+  const saved = settings.getByRole("status").filter({ hasText: "Настройки общения сохранены." });
   await expect(saved).toBeVisible();
 
   const address = settings.getByRole("combobox", { name: "Форма обращения" });

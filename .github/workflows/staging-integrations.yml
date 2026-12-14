@@ -3,6 +3,7 @@ name: Staging integration inventory
 on:
   push:
     branches:
+      - integration/kosmora-1.0-unified-review
       - integration/kosmora-support-delivery-review
       - integration/kosmora-support-queue-review
       - integration/kosmora-final-offline-candidate
