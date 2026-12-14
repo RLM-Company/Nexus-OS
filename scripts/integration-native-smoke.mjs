@@ -61,7 +61,7 @@ try {
     assert.equal(applied.length, journal.entries.length);
     assert.deepEqual(
       journal.entries.filter((x) => x.idx >= 25).map((x) => x.idx),
-      [25, 26, 27, 28, 30, 31, 32, 34, 35]
+      [25, 26, 27, 28, 30, 31, 32, 34, 35, 138]
     );
     assert.equal(sqlite.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
   });
