@@ -39,5 +39,10 @@ describe("organization agent communication prompt", () => {
         material({ tone: "inject", verbosity: "detailed", address: "formal", emoji: "none" })
       )
     ).toBe("");
+    expect(
+      organizationAgentCommunicationPrompt(
+        material({ tone: "constructor", verbosity: "detailed", address: "formal", emoji: "none" })
+      )
+    ).toBe("");
   });
 });

@@ -50,13 +50,13 @@ export function organizationAgentCommunicationPrompt(
   const value = root.profile.communication;
   if (
     typeof value.tone !== "string" ||
-    !(value.tone in toneLabels) ||
+    !Object.hasOwn(toneLabels, value.tone) ||
     typeof value.verbosity !== "string" ||
-    !(value.verbosity in verbosityLabels) ||
+    !Object.hasOwn(verbosityLabels, value.verbosity) ||
     typeof value.address !== "string" ||
-    !(value.address in addressLabels) ||
+    !Object.hasOwn(addressLabels, value.address) ||
     typeof value.emoji !== "string" ||
-    !(value.emoji in emojiLabels)
+    !Object.hasOwn(emojiLabels, value.emoji)
   )
     return "";
   const tone = toneLabels[value.tone as keyof typeof toneLabels];
