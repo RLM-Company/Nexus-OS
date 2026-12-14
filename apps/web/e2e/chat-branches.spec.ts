@@ -432,7 +432,6 @@ test("hands two copied files to Koswork, retries after reload and returns to the
     await expect(attached).toContainText(name);
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
   await page.getByRole("button", { name: "Действия с ответом" }).last().click();
-  await page.getByRole("button", { name: "Действия с ответом" }).last().click();
   const fork = page.getByRole("button", { name: "Начать новый чат с этого ответа" });
   await expect(fork).toBeEnabled();
   const originalChat = new URL(page.url()).searchParams.get("chat");
@@ -694,6 +693,7 @@ test("preserves a dated Research snapshot alongside chat files through Work acce
   expect((await post).postDataJSON()).toMatchObject({
     attachments: [{ name: "requirements.json" }, { name: "offers.json" }]
   });
+  await page.getByRole("button", { name: "Действия с ответом" }).last().click();
   const fork = page.getByRole("button", { name: "Начать новый чат с этого ответа" });
   await expect(fork).toBeEnabled();
   const originalChat = new URL(page.url()).searchParams.get("chat");
