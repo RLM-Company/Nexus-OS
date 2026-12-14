@@ -5,6 +5,7 @@ import styles from "./personal-settings.module.css";
 import { UsageMetrics, UsageActivity } from "./usage-analytics";
 import { Switch, SystemMessage } from "../ui/kosmora-controls";
 import { ModelPicker } from "../ui/model-picker";
+import { CommunicationSettings } from "./communication-settings";
 import {
   classifyProfileSaveFailure,
   profileSaveIntent,
@@ -286,6 +287,7 @@ export function AccountFields({ tab }: { tab: string }) {
                   <option value="detailed">Подробный</option>
                 </OrbitSelect>
               </label>
+              <CommunicationSettings />
               <p className={styles.muted}>
                 Доступны только проверенные и реально подключённые модели. Невозможные функции не
                 предлагаются.
