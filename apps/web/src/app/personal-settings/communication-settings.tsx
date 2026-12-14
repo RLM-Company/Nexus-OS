@@ -33,10 +33,7 @@ async function responseError(response: Response): Promise<Error> {
     const payload = (await response.json()) as {
       error?: string | { code?: string };
     };
-    detail =
-      typeof payload.error === "string"
-        ? payload.error
-        : payload.error?.code ?? "";
+    detail = typeof payload.error === "string" ? payload.error : (payload.error?.code ?? "");
   } catch {
     // The HTTP status remains sufficient to report a failed save.
   }

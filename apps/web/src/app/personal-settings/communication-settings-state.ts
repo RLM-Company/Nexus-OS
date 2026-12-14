@@ -46,9 +46,16 @@ export function isCommunicationPreferences(value: unknown): value is Communicati
     (item.version ?? -1) >= 0 &&
     typeof item.adaptive === "boolean" &&
     ["auto", "informal", "formal"].includes(item.address ?? "") &&
-    ["auto", "neutral", "friendly", "professional", "direct", "analytic", "creative", "ironic"].includes(
-      item.tone ?? ""
-    ) &&
+    [
+      "auto",
+      "neutral",
+      "friendly",
+      "professional",
+      "direct",
+      "analytic",
+      "creative",
+      "ironic"
+    ].includes(item.tone ?? "") &&
     ["auto", "none", "moderate"].includes(item.emoji ?? "") &&
     ["auto", "prose", "structured"].includes(item.structure ?? "")
   );
