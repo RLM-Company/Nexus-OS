@@ -3,6 +3,8 @@ import {
   appendDialogueHint,
   DIALOGUE_ADAPTATION_OFF,
   DIALOGUE_ADDRESS_FIXED,
+  DIALOGUE_FORMAT_FIXED,
+  DIALOGUE_TONE_FIXED,
   dialogueAddressHint,
   dialogueContextHint,
   dialogueIntent
@@ -105,6 +107,15 @@ describe("dynamic communication hints", () => {
     const artifact = dialogueContextHint([...history, user("Напиши письмо")], "chat");
     expect(artifact).toContain("жанр результата");
     expect(artifact).not.toContain("разговорный регистр");
+  });
+
+  it("uses repeated format requests, but not conflicting requests or fixed settings", () => {
+    const history = [user("Отвечай кратко"), user("Отвечай кратко"), user("Что дальше?")];
+    expect(dialogueContextHint(history, "chat")).toContain("краткие реплики");
+    expect(dialogueContextHint(history, "chat", DIALOGUE_FORMAT_FIXED)).toBe("");
+    expect(dialogueContextHint([...history, user("Отвечай подробно")], "chat")).toBe("");
+    const informal = [user("Ну давай"), user("Слушай, что думаешь?")];
+    expect(dialogueContextHint(informal, "chat", DIALOGUE_TONE_FIXED)).toBe("");
   });
 
   it("never displaces selected memory or history and caps optional overhead", () => {

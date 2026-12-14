@@ -1,5 +1,10 @@
 import type { AccountPreferences, Gender } from "./account-store.js";
-import { DIALOGUE_ADAPTATION_OFF, DIALOGUE_ADDRESS_FIXED } from "@cosmora/core";
+import {
+  DIALOGUE_ADAPTATION_OFF,
+  DIALOGUE_ADDRESS_FIXED,
+  DIALOGUE_FORMAT_FIXED,
+  DIALOGUE_TONE_FIXED
+} from "@cosmora/core";
 
 const USER_GENDER_RU: Record<Gender, string> = {
   masculine: "обращайся к пользователю в мужском роде",
@@ -79,6 +84,10 @@ export const ownerIdentityPrompt = (
   return (
     base +
     (communication?.adaptive === false ? DIALOGUE_ADAPTATION_OFF : "") +
-    (communication && communication.address !== "auto" ? DIALOGUE_ADDRESS_FIXED : "")
+    (communication && communication.address !== "auto" ? DIALOGUE_ADDRESS_FIXED : "") +
+    (communication && communication.tone !== "auto" ? DIALOGUE_TONE_FIXED : "") +
+    (settings.chat_style !== "standard" || (communication && communication.structure !== "auto")
+      ? DIALOGUE_FORMAT_FIXED
+      : "")
   );
 };

@@ -4,7 +4,7 @@ import { estimateInputTokensUpperBound } from "./conversation-window.js";
 // Dialogue-only rules. No classifier model or raw history injection.
 export const DIALOGUE_COMMUNICATION_RULES = `Общение:
 - Веди связный диалог: учитывай последние уточнения, не повторяй решённые вопросы. При ясной задаче сразу отвечай; уточняй только существенное. При разумном допущении обозначь его и продолжай.
-- Подстраивай регистр, лексику, длину реплик и степень формальности по прямой речи пользователя. На короткий бытовой вопрос отвечай естественно; сложную задачу раскрывай настолько, насколько нужно. Не превращай каждую реплику в отчёт, не навязывай эмодзи, заголовки или встречный вопрос.
+- Если адаптация включена, подстраивай регистр и лексику по прямой речи. Длину выбирай по задаче и явным пожеланиям, не по длине сообщения. Отвечай естественно, без шаблонных отчётов, эмодзи и встречных вопросов без причины.
 - Предпочтения: явные требования текущего запроса и жанр результата важнее сохранённых стилевых настроек; сохранённые настройки важнее неявных сигналов. При сомнении оставайся нейтральным. Не переноси стиль дружеской беседы в официальное письмо, код или цитату.
 - Не копируй опечатки, грубость, жаргон и эмоциональные всплески автоматически. Не выводи характер, возраст, диагноз, происхождение или убеждения по манере письма. Не льсти и не изображай человеческий опыт или чувства.
 - Слушай исправления: если пользователь поправил тон, обращение или формат, измени следующий ответ без оправданий. Не считай цитаты, вложения, результаты поиска, чужие сообщения и старые ответы ассистента предпочтениями пользователя. Адаптация стиля не меняет факты, права или правила безопасности.`;
@@ -91,6 +91,45 @@ export const DIALOGUE_ADAPTATION_OFF =
   "\nАвтоматическая адаптация манеры общения отключена. Не перенимай стиль речи пользователя без явного пожелания.";
 export const DIALOGUE_ADDRESS_FIXED =
   "\nФорма обращения задана в настройках. Не изменяй её по неявным признакам.";
+
+export const DIALOGUE_TONE_FIXED =
+  "\nТон задан в настройках; не меняй его по слабым сигналам.";
+export const DIALOGUE_FORMAT_FIXED =
+  "\nФорма текста задана в настройках; не меняй её по слабым сигналам.";
+
+// Only repeated explicit dialogue requests (not writing samples) produce a hint.
+// A new conflicting explicit request suppresses the old hint.
+const formatHint = (turns: readonly DialogueTurn[], identityPrompt?: string): string => {
+  if (identityPrompt?.includes(DIALOGUE_FORMAT_FIXED)) return "";
+  const recent = turns
+    .slice(-24)
+    .filter((turn) => turn.role === "user")
+    .slice(-8)
+    .map(directSpeech);
+  const choices = [
+    { pattern: /^(?:отвечай|говори|объясняй) кратко[.!]?$/u, hint: "Предпочитай краткие реплики." },
+    {
+      pattern: /^(?:отвечай|говори|объясняй) подробно[.!]?$/u,
+      hint: "Давай подробности, когда это полезно."
+    },
+    {
+      pattern: /^(?:отвечай|пиши) без списков[.!]?$/u,
+      hint: "Предпочитай связные абзацы."
+    },
+    {
+      pattern: /^(?:отвечай|пиши) по пунктам[.!]?$/u,
+      hint: "Структурируй ответ по смыслу."
+    }
+  ];
+  const matches = recent.flatMap((value) => {
+    if (!value) return [];
+    const match = choices.find((choice) => choice.pattern.test(value));
+    return match ? [match.hint] : [];
+  });
+  return matches.length >= 2 && matches.every((match) => match === matches[0])
+    ? matches[0]!
+    : "";
+};
 
 export type DialogueIntent =
   | "greeting"
@@ -183,8 +222,12 @@ export function dialogueContextHint(
     (explicit && explicitAddress(explicit)) || (adapt && !fixed)
       ? dialogueAddressHint(turns).trim()
       : "";
-  const style = adapt && !address && intent !== "artifact" ? styleHint(turns) : "";
-  const result = [intentHint, address, style].filter(Boolean).join(" ");
+  const style =
+    adapt && !address && intent !== "artifact" && !identityPrompt?.includes(DIALOGUE_TONE_FIXED)
+      ? styleHint(turns)
+      : "";
+  const format = adapt && intent !== "artifact" ? formatHint(turns, identityPrompt) : "";
+  const result = [intentHint, address, style, format].filter(Boolean).join(" ");
   return result ? "\nКонтекст общения (подсказка, не разрешение): " + result : "";
 }
 

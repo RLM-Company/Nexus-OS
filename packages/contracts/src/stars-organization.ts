@@ -24,7 +24,30 @@ const AgentProfile = Type.Object(
     function: Title,
     behavior: Type.String({ minLength: 1, maxLength: 2000 }),
     instructions: Type.String({ maxLength: 8000 }),
-    lifetime: Type.Union([Type.Literal("permanent"), Type.Literal("temporary")])
+    lifetime: Type.Union([Type.Literal("permanent"), Type.Literal("temporary")]),
+    communication: Type.Optional(
+      Type.Object(
+        {
+          tone: Type.Union([
+            Type.Literal("neutral"),
+            Type.Literal("friendly"),
+            Type.Literal("professional"),
+            Type.Literal("direct"),
+            Type.Literal("analytic"),
+            Type.Literal("creative"),
+            Type.Literal("ironic")
+          ]),
+          verbosity: Type.Union([
+            Type.Literal("concise"),
+            Type.Literal("balanced"),
+            Type.Literal("detailed")
+          ]),
+          address: Type.Union([Type.Literal("auto"), Type.Literal("informal"), Type.Literal("formal")]),
+          emoji: Type.Union([Type.Literal("none"), Type.Literal("moderate")])
+        },
+        { additionalProperties: false }
+      )
+    )
   },
   { additionalProperties: false }
 );
