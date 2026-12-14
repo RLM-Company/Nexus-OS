@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import type { StarsOrganizationInput, AutonomyLevel } from "@cosmora/contracts";
+import { defaultAgentCommunication, type AgentCommunication } from "./agent-communication";
 import { permissionLabels, levelNumber } from "./team-graph";
 import { WorkspaceIcon } from "../../workspace-icons";
 const skills = [
@@ -34,6 +35,9 @@ export function AgentControls({
   const [role, setRole] = useState(profile?.function ?? "");
   const [note, setNote] = useState(cut < 0 ? source : source.slice(0, cut));
   const [level, setLevel] = useState(person.autonomy);
+  const [communication, setCommunication] = useState<AgentCommunication>(
+    profile?.communication ?? defaultAgentCommunication
+  );
   const [apps, setApps] = useState<App[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -95,6 +99,82 @@ export function AgentControls({
           {permissionLabels[levelNumber(level)]}. Действуют ограничения команды и должности.
         </small>
       </label>
+      <strong>Манера общения агента</strong>
+      <label>
+        Тон
+        <select
+          value={communication.tone}
+          disabled={disabled}
+          onChange={(e) =>
+            setCommunication({
+              ...communication,
+              tone: e.target.value as AgentCommunication["tone"]
+            })
+          }
+        >
+          <option value="neutral">Нейтральный</option>
+          <option value="friendly">Дружелюбный</option>
+          <option value="professional">Профессиональный</option>
+          <option value="direct">Прямой</option>
+          <option value="analytic">Аналитический</option>
+          <option value="creative">Творческий</option>
+          <option value="ironic">Умеренно ироничный</option>
+        </select>
+      </label>
+      <label>
+        Подробность
+        <select
+          value={communication.verbosity}
+          disabled={disabled}
+          onChange={(e) =>
+            setCommunication({
+              ...communication,
+              verbosity: e.target.value as AgentCommunication["verbosity"]
+            })
+          }
+        >
+          <option value="concise">Кратко</option>
+          <option value="balanced">Сбалансированно</option>
+          <option value="detailed">Подробно</option>
+        </select>
+      </label>
+      <label>
+        Обращение
+        <select
+          value={communication.address}
+          disabled={disabled}
+          onChange={(e) =>
+            setCommunication({
+              ...communication,
+              address: e.target.value as AgentCommunication["address"]
+            })
+          }
+        >
+          <option value="auto">По контексту</option>
+          <option value="informal">На «ты»</option>
+          <option value="formal">На «вы»</option>
+        </select>
+      </label>
+      <label>
+        Эмодзи
+        <select
+          value={communication.emoji}
+          disabled={disabled}
+          onChange={(e) =>
+            setCommunication({
+              ...communication,
+              emoji: e.target.value as AgentCommunication["emoji"]
+            })
+          }
+        >
+          <option value="none">Не использовать</option>
+          <option value="moderate">Умеренно</option>
+        </select>
+      </label>
+      <small>
+        Эти параметры меняют только манеру формулировок, но не полномочия, навыки или автономность
+        агента.
+      </small>
       <label>
         Инструкции
         <textarea
@@ -144,7 +224,12 @@ export function AgentControls({
                 : {
                     ...person,
                     autonomy: level,
-                    agent_profile: { ...profile, function: role.trim(), instructions }
+                    agent_profile: {
+                      ...profile,
+                      function: role.trim(),
+                      instructions,
+                      communication
+                    }
                   }
             )
           })
