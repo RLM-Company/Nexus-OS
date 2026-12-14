@@ -191,7 +191,7 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
             idempotencyKey: rawIdempotency,
             ...(frozen ? { fulfillmentSnapshot: frozen } : {})
           });
-          if (!order.provider_payment_id) {
+          if (!order.provider_payment_id && order.status === "created") {
             if (!store.claimDispatch(identity.owner_id, order.id))
               throw new PayConflictError(
                 "PAYMENT_CREATE_UNCERTAIN: reconcile the original payment before any further creation"
@@ -260,6 +260,21 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
     properties: { orderId: { type: "string", minLength: 1, maxLength: 64 } },
     additionalProperties: false
   };
+  app.post<{ Params: { orderId: string } }>(
+    "/api/v1/pay/orders/:orderId/cancel-undispatched",
+    { schema: { params: orderParams } },
+    (request, reply) => {
+      const identity = identityFor(request);
+      if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+        return reply.code(403).send(errorBody(request.id, "OWNER_REQUIRED", "Owner required"));
+      try {
+        return store.cancelUndispatched(identity.owner_id, request.params.orderId);
+      } catch (error) {
+        if (!(error instanceof PayConflictError)) throw error;
+        return reply.code(409).send(errorBody(request.id, "CONFLICT", error.message));
+      }
+    }
+  );
   app.post<{ Params: { orderId: string }; Body: { payment_id: string } }>(
     "/api/v1/pay/orders/:orderId/recover",
     {

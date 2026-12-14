@@ -499,4 +499,29 @@ describe("Kosmora Pay MVP: owner-only billing with verified receipts", () => {
     expect(duplicate.statusCode).toBe(409);
     expect(bank.createCalls).toBe(1);
   });
+
+  it("cancels only undispatched local renewals and never reuses a canceled order", async () => {
+    const local = store.createOrder({
+      ownerId: "local-owner",
+      customerRef: payload.customer_ref,
+      planCode: payload.plan_code,
+      amountMinor: 99000,
+      idempotencyKey: orderHeaders["idempotency-key"]
+    });
+    const cancel = (id: string) =>
+      app.inject({ method: "POST", url: `/api/v1/pay/orders/${id}/cancel-undispatched` });
+    expect((await cancel(local.id)).json()).toMatchObject({ status: "canceled" });
+    expect((await cancel(local.id)).statusCode).toBe(200);
+    expect((await checkout()).json()).toMatchObject({ id: local.id, status: "canceled" });
+    expect(bank.createCalls).toBe(0);
+    const next = await app.inject({
+      method: "POST",
+      url: "/api/v1/pay/checkout",
+      headers: { "idempotency-key": "next-renewal-key-123" },
+      payload
+    });
+    expect(next.statusCode).toBe(200);
+    expect((await cancel(next.json<PayOrder>().id)).statusCode).toBe(409);
+    expect(bank.createCalls).toBe(1);
+  });
 });

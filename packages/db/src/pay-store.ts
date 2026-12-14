@@ -298,6 +298,41 @@ export class PayStore {
     }
   }
 
+  /** Cancel only a local order whose provider dispatch was never admitted. */
+  cancelUndispatched(ownerId: string, id: string): PayOrder {
+    this.sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      this.assertWritable(ownerId);
+      const order = this.getOrder(ownerId, id);
+      if (!order) throw new PayConflictError("PAYMENT_CANCEL_UNAVAILABLE");
+      if (order.status === "canceled") {
+        this.sqlite.exec("COMMIT");
+        return order;
+      }
+      if (
+        order.status !== "created" ||
+        order.provider_payment_id ||
+        this.sqlite.prepare("SELECT 1 FROM pay_order_dispatches WHERE order_id=?").get(id)
+      )
+        throw new PayConflictError("PAYMENT_CANCEL_REQUIRES_PROVIDER_RECONCILIATION");
+      const at = new Date().toISOString();
+      this.sqlite
+        .prepare("UPDATE pay_orders SET status='canceled',updated_at=? WHERE id=? AND owner_id=?")
+        .run(at, id, ownerId);
+      this.sqlite
+        .prepare(
+          "INSERT INTO pay_order_events(id,order_id,owner_id,status,source,created_at) VALUES(?,?,?,'canceled','owner.cancel_undispatched',?)"
+        )
+        .run(randomUUID(), id, ownerId, at);
+      const updated = this.getOrder(ownerId, id)!;
+      this.sqlite.exec("COMMIT");
+      return updated;
+    } catch (error) {
+      this.sqlite.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   /** Internal lookup for authenticated provider relay only. */
   findOrderForRelay(id: string): PayOrder | null {
     const row = this.sqlite.prepare("SELECT * FROM pay_orders WHERE id=?").get(id);
