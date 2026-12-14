@@ -13,7 +13,8 @@ test("owner can change and reload communication preferences", async ({ page }) =
   });
   await expect(adaptive).toBeChecked();
   await adaptive.uncheck();
-  await expect(settings.getByRole("status").filter({ hasText: "Настройки общения сохранены." })).toBeVisible();
+  const saved = settings.getByRole("status").filter({ hasText: "Настройки общения сохранены." });
+  await expect(saved).toBeVisible();
 
   const address = settings.getByRole("combobox", { name: "Форма обращения" });
   await address.click();
@@ -25,5 +26,6 @@ test("owner can change and reload communication preferences", async ({ page }) =
   await expect(restored.getByRole("switch", {
     name: "Подстраивать манеру общения под мои сообщения"
   })).not.toBeChecked();
-  await expect(restored.getByRole("combobox", { name: "Форма обращения" })).toHaveText("На «вы»");
+  const restoredAddress = restored.getByRole("combobox", { name: "Форма обращения" });
+  await expect(restoredAddress).toHaveText("На «вы»");
 });
