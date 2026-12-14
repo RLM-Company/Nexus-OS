@@ -28,6 +28,7 @@ it("supports audited priority and assignment with owner isolation and MFA admin 
     registerSupportRoutes(app, {
       sqlite: db.sqlite,
       admins: ["tech", "tech-2"],
+      escalationMinutes: 60,
       identityStore: identities,
       identityFor: () => identity,
       origin
@@ -100,6 +101,7 @@ it("supports audited priority and assignment with owner isolation and MFA admin 
     expect(operations.statusCode, operations.body).toBe(200);
     expect(operations.json()).toMatchObject({
       threshold_minutes: 1,
+      escalation_threshold_minutes: 60,
       groups: [
         {
           channel: "site",
@@ -131,6 +133,7 @@ it("supports audited priority and assignment with owner isolation and MFA admin 
       }).token
     )!;
     expect((await app.inject({ url: "/api/v1/support-admin/summary" })).statusCode).toBe(403);
+    expect((await app.inject({ url: operationsUrl })).statusCode).toBe(403);
     identity = tech;
     expect(
       (

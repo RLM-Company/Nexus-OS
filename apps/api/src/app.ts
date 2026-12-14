@@ -394,6 +394,7 @@ export interface AppDependencies {
   supportAdmins?: readonly string[];
   supportRelayKeys?: SupportRelayKeys;
   supportDeliveryAdapters?: SupportDeliveryAdapters;
+  supportEscalationMinutes?: number | null;
   legalDocuments?: readonly LegalDocument[];
   managerWorkCoordinator?: ManagerWorkCoordinator;
   usageStore?: UsageStore;
@@ -2283,6 +2284,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       admins: dependencies.supportAdmins ?? [],
       relayKeys: dependencies.supportRelayKeys ?? {},
       deliveryAdapters: dependencies.supportDeliveryAdapters ?? {},
+      escalationMinutes: dependencies.supportEscalationMinutes ?? null,
       ...(dependencies.identityStore ? { identityStore: dependencies.identityStore } : {}),
       identityFor,
       origin: dependencies.config.webOrigin

@@ -34,6 +34,14 @@ export type SupportListFilters = {
   unassigned?: boolean;
 };
 export class SupportConflict extends Error {}
+
+export function configuredSupportEscalationMinutes(env: NodeJS.ProcessEnv): number | null {
+  const value = env.KOSMORA_SUPPORT_ESCALATION_MINUTES;
+  if (value === undefined || value === "") return null;
+  if (!/^[1-9][0-9]{0,4}$/u.test(value) || Number(value) > 43200)
+    throw Error("SUPPORT_ESCALATION_CONFIG_INVALID");
+  return Number(value);
+}
 const hasUnsupportedControl = (value: string) =>
   [...value].some((character) => {
     const code = character.charCodeAt(0);
@@ -101,6 +109,11 @@ export class SupportQueue {
             events: this.sqlite
               .prepare(
                 "SELECT actor_id,event_type,from_value,to_value,version,created_at FROM kosmora_support_ticket_events WHERE ticket_id=? ORDER BY version,created_at,id"
+              )
+              .all(ticket.id),
+            escalations: this.sqlite
+              .prepare(
+                "SELECT id,waiting_sequence,waiting_since,threshold_minutes,created_at FROM kosmora_support_escalations WHERE ticket_id=? ORDER BY waiting_sequence"
               )
               .all(ticket.id)
           }
@@ -197,6 +210,60 @@ export class SupportQueue {
     };
   }
 
+  /** One durable internal alert per unanswered interval, never a customer message. */
+  escalateOverdue(thresholdMinutes: number, now = Date.now(), limit = 50): number {
+    if (
+      !Number.isSafeInteger(thresholdMinutes) ||
+      thresholdMinutes < 1 ||
+      thresholdMinutes > 43200 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    )
+      throw new SupportConflict("SUPPORT_INVALID_INPUT");
+    const at = new Date(now).toISOString();
+    const cutoff = new Date(now - thresholdMinutes * 60000).toISOString();
+    return this.transaction(() => {
+      const candidates = this.sqlite
+        .prepare(
+          `SELECT t.id AS ticket_id,m.sequence AS waiting_sequence,m.created_at AS waiting_since
+           FROM kosmora_support_tickets t
+           JOIN kosmora_support_messages m ON m.ticket_id=t.id AND m.sequence=(
+             SELECT MIN(o.sequence) FROM kosmora_support_messages o
+             WHERE o.ticket_id=t.id AND o.author_kind='owner'
+             AND o.sequence>COALESCE((SELECT MAX(r.sequence)
+               FROM kosmora_support_messages r
+               WHERE r.ticket_id=t.id AND r.author_kind='support'),0))
+           WHERE t.status='open' AND m.created_at<=?
+             AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
+               WHERE l.owner_id=t.owner_id AND l.state<>'active')
+             AND NOT EXISTS (SELECT 1 FROM kosmora_support_escalations e
+               WHERE e.ticket_id=t.id AND e.waiting_sequence=m.sequence)
+           ORDER BY m.created_at,t.id LIMIT ?`
+        )
+        .all(cutoff, limit) as Array<{
+        ticket_id: string;
+        waiting_sequence: number;
+        waiting_since: string;
+      }>;
+      const insert = this.sqlite.prepare(
+        `INSERT INTO kosmora_support_escalations
+         (id,ticket_id,waiting_sequence,waiting_since,threshold_minutes,created_at)
+         VALUES(?,?,?,?,?,?)`
+      );
+      for (const row of candidates)
+        insert.run(
+          randomUUID(),
+          row.ticket_id,
+          row.waiting_sequence,
+          row.waiting_since,
+          thresholdMinutes,
+          at
+        );
+      return candidates.length;
+    });
+  }
+
   summary(actor: string) {
     this.requireActive(actor);
     const row = this.sqlite
@@ -222,14 +289,21 @@ export class SupportQueue {
     this.requireActive(actor);
     const rows = this.sqlite
       .prepare(
-        `SELECT e.id AS event_id,e.event_type,e.to_value,e.created_at,
+        `WITH events AS (
+          SELECT id,ticket_id,actor_id,event_type,to_value,created_at
+          FROM kosmora_support_ticket_events
+          UNION ALL
+          SELECT id,ticket_id,NULL,'waiting_escalated',NULL,created_at
+          FROM kosmora_support_escalations
+        )
+        SELECT e.id AS event_id,e.event_type,e.to_value,e.created_at,
           t.id AS ticket_id,t.subject,t.status,t.priority
-         FROM kosmora_support_ticket_events e
+         FROM events e
          JOIN kosmora_support_tickets t ON t.id=e.ticket_id
-         WHERE e.actor_id<>?
+         WHERE (e.actor_id IS NULL OR e.actor_id<>?)
          AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l
            WHERE l.owner_id=t.owner_id AND l.state<>'active')
-         AND (e.event_type='created'
+         AND (e.event_type IN ('created','waiting_escalated')
            OR (e.event_type='assignment_changed' AND e.to_value=?)
            OR (e.event_type='priority_changed' AND e.to_value='urgent'))
          ORDER BY e.created_at DESC,e.id DESC LIMIT 100`
@@ -254,7 +328,9 @@ export class SupportQueue {
           ? "Новая заявка в поддержку"
           : row.event_type === "assignment_changed"
             ? "Заявка назначена вам"
-            : "Срочная заявка в поддержке";
+            : row.event_type === "waiting_escalated"
+              ? "Превышен порог ожидания ответа"
+              : "Срочная заявка в поддержке";
       return {
         id,
         ticket_id: row.ticket_id,

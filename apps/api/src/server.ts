@@ -141,6 +141,7 @@ import { ProjectAutomationStore } from "@cosmora/db";
 import { AutomationScheduler } from "./automation-scheduler.js";
 import { ScheduledTaskEffects, configuredTaskMailer } from "./scheduled-task-effects.js";
 import { SupportDeliveryOutbox } from "./support-delivery-outbox.js";
+import { configuredSupportEscalationMinutes, SupportQueue } from "./support-queue.js";
 import { configuredSupportDeliveryAdapters } from "./support-delivery-providers.js";
 import { AutomationRunner } from "./automation-runner.js";
 import { PayStore } from "@cosmora/db";
@@ -244,6 +245,10 @@ try {
   const imageStudioStore = new ImageStudioStore(database.sqlite);
   const notificationStore = new NotificationStore(database.sqlite);
   const supportDeliveryAdapters = configuredSupportDeliveryAdapters(process.env);
+  const supportAdmins = parseSecurityAdmins(process.env.KOSMORA_SUPPORT_ADMIN_IDS);
+  const configuredEscalation = configuredSupportEscalationMinutes(process.env);
+  const supportEscalationMinutes = supportAdmins.length > 0 ? configuredEscalation : null;
+  const supportQueue = new SupportQueue(database.sqlite);
   const supportDeliveryOutbox = new SupportDeliveryOutbox(database.sqlite, supportDeliveryAdapters);
   const adaptiveUIStore = new AdaptiveUIStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
@@ -739,7 +744,8 @@ try {
     payStore: new PayStore(database.sqlite),
     financeAdmins,
     securityAdmins: parseSecurityAdmins(process.env.KOSMORA_SECURITY_ADMIN_IDS),
-    supportAdmins: parseSecurityAdmins(process.env.KOSMORA_SUPPORT_ADMIN_IDS),
+    supportAdmins,
+    supportEscalationMinutes,
     supportRelayKeys: parseSupportRelayKeys(process.env),
     legalDocuments: parseLegalDocuments(process.env.KOSMORA_APPROVED_LEGAL_DOCUMENTS_JSON),
     ...(payOffers
@@ -842,6 +848,10 @@ try {
     externalTick: async (now) => {
       await taskEffects.tick(now);
       if (emergencyStopStore.getProcessStop() === null) {
+        if (supportEscalationMinutes !== null) {
+          const escalated = supportQueue.escalateOverdue(supportEscalationMinutes, Date.parse(now));
+          if (escalated > 0) app?.log.info({ escalated }, "Support escalation tick");
+        }
         const delivered = await supportDeliveryOutbox.tick(2);
         if (delivered > 0) app?.log.info({ delivered }, "Support delivery tick");
       }
