@@ -11,10 +11,7 @@ import {
   type Participant
 } from "./organization-layout";
 import styles from "./organization.module.css";
-import {
-  defaultAgentCommunication,
-  type AgentCommunication
-} from "./agent-communication";
+import { defaultAgentCommunication, type AgentCommunication } from "./agent-communication";
 
 type Selection = { kind: "department" | "participant" | "assignment"; id: string };
 export type AssignmentView = {
@@ -101,8 +98,7 @@ export function OrganizationEditor({
     selected?.kind === "participant"
       ? draft.participants.find((p) => p.id === selected.id)
       : undefined;
-  const agentCommunication =
-    participant?.agent_profile?.communication ?? defaultAgentCommunication;
+  const agentCommunication = participant?.agent_profile?.communication ?? defaultAgentCommunication;
   const updateDepartment = (item: Department) =>
     change({ ...draft, departments: draft.departments.map((d) => (d.id === item.id ? item : d)) });
   const updateParticipant = (item: Participant) =>

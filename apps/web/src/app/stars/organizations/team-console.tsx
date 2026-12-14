@@ -1025,8 +1025,7 @@ export function TeamConsole({
                             "Выполняй свою роль и соблюдай разрешения.",
                           instructions: field(data, "instructions"),
                           lifetime: p.agent_profile?.lifetime ?? ("permanent" as const),
-                          communication:
-                            p.agent_profile?.communication ?? defaultAgentCommunication
+                          communication: p.agent_profile?.communication ?? defaultAgentCommunication
                         }
                       }
                     : {})
