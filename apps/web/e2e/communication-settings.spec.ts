@@ -9,6 +9,7 @@ test("owner can change and reload communication preferences", async ({ page }) =
     emoji: "auto",
     structure: "auto"
   };
+  let conflictOnce = true;
   const accountSettings = {
     version: 0,
     relay_enabled: false,
@@ -41,6 +42,15 @@ test("owner can change and reload communication preferences", async ({ page }) =
         emoji: string;
         structure: string;
       };
+      if (conflictOnce) {
+        conflictOnce = false;
+        communication = { ...communication, version: 1, address: "informal" };
+        await route.fulfill({
+          status: 409,
+          json: { error: { code: "COMMUNICATION_VERSION_CHANGED" } }
+        });
+        return;
+      }
       if (body.expected_version !== communication.version) {
         await route.fulfill({
           status: 409,
@@ -48,7 +58,14 @@ test("owner can change and reload communication preferences", async ({ page }) =
         });
         return;
       }
-      communication = { ...body, version: communication.version + 1 };
+      communication = {
+        version: communication.version + 1,
+        adaptive: body.adaptive,
+        address: body.address,
+        tone: body.tone,
+        emoji: body.emoji,
+        structure: body.structure
+      };
     }
     await route.fulfill({ json: { communication } });
   });
@@ -65,6 +82,7 @@ test("owner can change and reload communication preferences", async ({ page }) =
   await expect(saved).toBeVisible();
 
   const address = settings.getByRole("combobox", { name: "Форма обращения" });
+  await expect(address).toHaveText("На «ты»");
   await address.click();
   await page.getByRole("option", { name: "На «вы»" }).click();
   const savedAfterAddress = settings
@@ -81,5 +99,5 @@ test("owner can change and reload communication preferences", async ({ page }) =
   ).not.toBeChecked();
   const restoredAddress = restored.getByRole("combobox", { name: "Форма обращения" });
   await expect(restoredAddress).toHaveText("На «вы»");
-  expect(communication).toMatchObject({ adaptive: false, address: "formal", version: 2 });
+  expect(communication).toMatchObject({ adaptive: false, address: "formal", version: 3 });
 });
