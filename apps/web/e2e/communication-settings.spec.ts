@@ -44,7 +44,10 @@ test("owner can change and reload communication preferences", async ({ page }) =
         structure: string;
       };
       if (body.expected_version !== communication.version) {
-        await route.fulfill({ status: 409, json: { error: { code: "COMMUNICATION_VERSION_CHANGED" } } });
+        await route.fulfill({
+          status: 409,
+          json: { error: { code: "COMMUNICATION_VERSION_CHANGED" } }
+        });
         return;
       }
       communication = { ...body, version: communication.version + 1 };
@@ -60,7 +63,9 @@ test("owner can change and reload communication preferences", async ({ page }) =
   });
   await expect(adaptive).toBeChecked();
   await adaptive.uncheck();
-  const saved = settings.getByRole("status").filter({ hasText: "Настройки общения сохранены." });
+  const saved = settings
+    .getByRole("status")
+    .filter({ hasText: "Настройки общения сохранены." });
   await expect(saved).toBeVisible();
 
   const address = settings.getByRole("combobox", { name: "Форма обращения" });
