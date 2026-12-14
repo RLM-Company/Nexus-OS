@@ -1,5 +1,4 @@
 import type { DatabaseSync } from "node:sqlite";
-import { Type, type Static } from "typebox";
 
 export const CommunicationUpdateSchema = Type.Object(
   {
@@ -22,7 +21,22 @@ export const CommunicationUpdateSchema = Type.Object(
   { additionalProperties: false }
 );
 
-export type CommunicationUpdate = Static<typeof CommunicationUpdateSchema>;
+export type CommunicationUpdate = {
+  expected_version: number;
+  adaptive: boolean;
+  address: "auto" | "informal" | "formal";
+  tone:
+    | "auto"
+    | "neutral"
+    | "friendly"
+    | "professional"
+    | "direct"
+    | "analytic"
+    | "creative"
+    | "ironic";
+  emoji: "auto" | "none" | "moderate";
+  structure: "auto" | "prose" | "structured";
+};
 export type CommunicationPreferences = Omit<CommunicationUpdate, "expected_version"> & {
   version: number;
 };
