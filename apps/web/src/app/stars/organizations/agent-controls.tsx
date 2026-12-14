@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import type { StarsOrganizationInput, AutonomyLevel } from "@cosmora/contracts";
+import { defaultAgentCommunication, type AgentCommunication } from "./agent-communication";
 import { permissionLabels, levelNumber } from "./team-graph";
 import { WorkspaceIcon } from "../../workspace-icons";
 const skills = [
@@ -11,15 +12,6 @@ const skills = [
   ["Планирование", "Раскладывай задачу на этапы с критериями готовности."],
   ["Дизайн", "Проверяй контраст, иерархию и адаптивность интерфейса."]
 ] as const;
-type AgentCommunication = NonNullable<
-  NonNullable<StarsOrganizationInput["participants"][number]["agent_profile"]>["communication"]
->;
-const defaultCommunication: AgentCommunication = {
-  tone: "neutral",
-  verbosity: "balanced",
-  address: "auto",
-  emoji: "none"
-};
 const mark = "\n\n[Stars · рабочие предпочтения]\n",
   end = "\n[/Stars]";
 type App = { id: string; app: string; state: string };
@@ -44,7 +36,7 @@ export function AgentControls({
   const [note, setNote] = useState(cut < 0 ? source : source.slice(0, cut));
   const [level, setLevel] = useState(person.autonomy);
   const [communication, setCommunication] = useState<AgentCommunication>(
-    profile?.communication ?? defaultCommunication
+    profile?.communication ?? defaultAgentCommunication
   );
   const [apps, setApps] = useState<App[] | null>(null);
   const [failed, setFailed] = useState(false);

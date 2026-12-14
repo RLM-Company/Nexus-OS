@@ -32,6 +32,7 @@ import {
   type TeamPlanet
 } from "./team-graph";
 import { AgentControls } from "./agent-controls";
+import { defaultAgentCommunication } from "./agent-communication";
 import { OrganizationMemory } from "./organization-memory";
 import { TeamChat, type ChatRoom } from "./team-chat";
 import { Preferences } from "./orbit-preferences";
@@ -1023,7 +1024,9 @@ export function TeamConsole({
                             field(data, "behavior").trim() ||
                             "Выполняй свою роль и соблюдай разрешения.",
                           instructions: field(data, "instructions"),
-                          lifetime: p.agent_profile?.lifetime ?? ("permanent" as const)
+                          lifetime: p.agent_profile?.lifetime ?? ("permanent" as const),
+                          communication:
+                            p.agent_profile?.communication ?? defaultAgentCommunication
                         }
                       }
                     : {})
