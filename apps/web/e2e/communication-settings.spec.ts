@@ -19,7 +19,10 @@ test("owner can change and reload communication preferences", async ({ page }) =
   const address = settings.getByRole("combobox", { name: "Форма обращения" });
   await address.click();
   await page.getByRole("option", { name: "На «вы»" }).click();
-  await expect(settings.getByRole("status").filter({ hasText: "Настройки общения сохранены." })).toBeVisible();
+  const savedAfterAddress = settings
+    .getByRole("status")
+    .filter({ hasText: "Настройки общения сохранены." });
+  await expect(savedAfterAddress).toBeVisible();
 
   await page.reload();
   const restored = page.getByTestId("communication-settings");
