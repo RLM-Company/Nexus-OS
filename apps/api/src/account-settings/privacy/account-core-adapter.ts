@@ -246,6 +246,9 @@ export class AccountCorePrivacyAdapter implements PrivacyAdapter {
       ),
       pay_offers: select("SELECT * FROM kosmora_pay_offers WHERE owner_id=?"),
       pay_fulfillments: select("SELECT * FROM kosmora_pay_fulfillments WHERE owner_id=?"),
+      verified_refunds: select(
+        "SELECT order_id,amount_minor,created_at FROM kosmora_verified_refunds WHERE owner_id=?"
+      ),
       legal_acknowledgments: select("SELECT * FROM kosmora_legal_acknowledgments WHERE owner_id=?"),
       retained_accounting: select("SELECT * FROM kosmora_retained_accounting WHERE owner_id=?"),
       chat_usage: select(

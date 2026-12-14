@@ -204,9 +204,9 @@ it("escalates an unanswered interval exactly once, without altering the ticket",
     expect(queue.adminNotifications("tech-2").items).toContainEqual(
       expect.objectContaining({ id: event.id, read: false })
     );
-    expect(queue.adminNotifications("tech").items.some((item) => item.ticket_id === fenced.id)).toBe(
-      false
-    );
+    expect(
+      queue.adminNotifications("tech").items.some((item) => item.ticket_id === fenced.id)
+    ).toBe(false);
     queue.respond("tech", ticket.id, 1, "Answer", true);
     expect(queue.escalateOverdue(1, now + 120000)).toBe(0);
     queue.respond("alice", ticket.id, 2, "Follow-up");

@@ -88,6 +88,20 @@ export class PayFulfillment {
       : "no_frozen_offer";
   }
 
+  subscription(owner: string, now = new Date().toISOString()) {
+    const terms = this.sqlite
+      .prepare(
+        "SELECT plan_code,plan_version,starts_at,ends_at FROM kosmora_entitlement_terms WHERE owner_id=? AND ends_at>? ORDER BY starts_at LIMIT 100"
+      )
+      .all(owner, now);
+    return {
+      renewal_mode: "manual",
+      automatic_renewal: false,
+      cancellation_required: false,
+      terms
+    };
+  }
+
   /** Local fulfillment only after server-verified payment is committed.
    * Payment evidence survives failure; a repeated verified read can retry fulfillment.
    * The grant and receipt share one SQLite write transaction. */
@@ -118,6 +132,10 @@ export class PayFulfillment {
         this.sqlite.exec("COMMIT");
         return;
       }
+      if (
+        this.sqlite.prepare("SELECT 1 FROM kosmora_verified_refunds WHERE order_id=?").get(id)
+      )
+        throw new PayConflictError("REFUNDED_PAYMENT_REQUIRES_MANUAL_REVIEW");
       const offer = checkedOffer(JSON.parse(String(row.snapshot_json)));
       if (offer.code !== row.plan_code || offer.amount_minor !== row.amount_minor) throw invalid();
       const source = "pay:" + id;

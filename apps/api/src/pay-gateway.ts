@@ -9,11 +9,21 @@ export interface ProviderPayment {
   amountMinor: number;
   currency: "RUB";
   confirmationUrl?: string;
+  orderId?: string;
+}
+
+export interface ProviderRefund {
+  id: string;
+  paymentId: string;
+  status: "pending" | "succeeded" | "canceled";
+  amountMinor: number;
+  currency: "RUB";
 }
 
 export interface PayGateway {
   createPayment(input: { orderId: string; amountMinor: number }): Promise<ProviderPayment>;
   getPayment(paymentId: string): Promise<ProviderPayment>;
+  getRefund?(refundId: string): Promise<ProviderRefund>;
 }
 
 const parseAmount = (value: unknown): number => {
@@ -55,7 +65,11 @@ const parsePayment = (value: unknown): ProviderPayment => {
     paid: row.paid,
     amountMinor: parseAmount(amount.value),
     currency: "RUB",
-    ...(typeof url === "string" ? { confirmationUrl: url } : {})
+    ...(typeof url === "string" ? { confirmationUrl: url } : {}),
+    ...(typeof (row.metadata as Record<string, unknown> | undefined)?.kosmora_order_id ===
+    "string"
+      ? { orderId: String((row.metadata as Record<string, unknown>).kosmora_order_id) }
+      : {})
   };
 };
 
@@ -99,6 +113,35 @@ export class YooKassaGateway implements PayGateway {
   async getPayment(paymentId: string): Promise<ProviderPayment> {
     if (!/^[a-zA-Z0-9-]{1,128}$/.test(paymentId)) throw new Error("Invalid payment id");
     return this.call(`/payments/${encodeURIComponent(paymentId)}`, "GET");
+  }
+
+  async getRefund(refundId: string): Promise<ProviderRefund> {
+    if (!/^[a-zA-Z0-9-]{1,128}$/u.test(refundId)) throw Error("Invalid refund id");
+    const response = await fetch(
+      `https://api.yookassa.ru/v3/refunds/${encodeURIComponent(refundId)}`,
+      {
+        headers: { authorization: this.authorization },
+        signal: AbortSignal.timeout(10000),
+        redirect: "error"
+      }
+    );
+    if (!response.ok) throw Error("Refund verification failed");
+    const row = (await response.json()) as Record<string, unknown>;
+    const amount = row.amount as Record<string, unknown> | undefined;
+    if (
+      row.id !== refundId ||
+      typeof row.payment_id !== "string" ||
+      !["pending", "succeeded", "canceled"].includes(String(row.status)) ||
+      amount?.currency !== "RUB"
+    )
+      throw Error("Invalid refund evidence");
+    return {
+      id: refundId,
+      paymentId: row.payment_id,
+      status: row.status as ProviderRefund["status"],
+      amountMinor: parseAmount(amount.value),
+      currency: "RUB"
+    };
   }
 
   private async call(

@@ -387,6 +387,7 @@ export interface AppDependencies {
   projectAutomationStore?: ProjectAutomationStore;
   payStore?: PayStore;
   payGateway?: PayGateway;
+  payRelayKey?: string;
   payPlans?: Record<string, number>;
   payFulfillment?: PayFulfillment;
   financeAdmins?: readonly string[];
@@ -871,6 +872,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       (path === "/api/v1/support/relay/email" || path === "/api/v1/support/relay/telegram")
     )
       return;
+    if (request.method === "POST" && dependencies.payStore && path === "/api/v1/pay/relay")
+      return;
     // Signed inbound webhook deliveries authenticate with HMAC inside the route.
     if (request.method === "POST" && path.startsWith("/api/v1/developer/v1/webhooks/receive/"))
       return;
@@ -1234,6 +1237,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       plans: dependencies.payPlans ?? {},
       ...(dependencies.payFulfillment ? { fulfillment: dependencies.payFulfillment } : {}),
       ...(dependencies.payGateway ? { gateway: dependencies.payGateway } : {}),
+      ...(dependencies.payRelayKey ? { relayKey: dependencies.payRelayKey } : {}),
       stopped: () =>
         dependencies.emergencyStopStore?.getProcessStop() !== null &&
         dependencies.emergencyStopStore?.getProcessStop() !== undefined,

@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { IdentityContext } from "@cosmora/contracts";
 import { PayConflictError, type PayStore } from "@cosmora/db";
@@ -11,6 +12,19 @@ export interface PayRouteOptions {
   identityFor: (request: FastifyRequest) => IdentityContext;
   stopped?: () => boolean;
   fulfillment?: PayFulfillment;
+  relayKey?: string;
+}
+
+export function parsePayRelayKey(raw: string | undefined): string | undefined {
+  if (raw !== undefined && !/^[a-f0-9]{64}$/u.test(raw)) throw Error("INVALID_PAY_RELAY_KEY");
+  return raw;
+}
+
+type PayRelay = { order_id: string; payment_id: string; sent_at: string };
+export function payRelaySignature(body: PayRelay, key: string): string {
+  return createHmac("sha256", Buffer.from(key, "hex"))
+    .update(JSON.stringify(["kosmora.pay-relay.v1", body.order_id, body.payment_id, body.sent_at]))
+    .digest("hex");
 }
 
 const errorBody = (requestId: string, code: string, message: string, retryable = false) => ({
@@ -62,6 +76,17 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
   }));
 
   app.get("/api/v1/pay/summary", (request) => store.summary(identityFor(request).owner_id));
+  app.get("/api/v1/pay/reconciliation", (request) =>
+    store.reconciliation(identityFor(request).owner_id)
+  );
+  app.get("/api/v1/pay/subscription", (request) =>
+    options.fulfillment?.subscription(identityFor(request).owner_id) ?? {
+      renewal_mode: "manual",
+      automatic_renewal: false,
+      cancellation_required: false,
+      terms: []
+    }
+  );
 
   app.get<{ Querystring: { limit?: number } }>(
     "/api/v1/pay/orders",
@@ -132,9 +157,15 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
               )
             );
         }
-        const planPrice = Object.hasOwn(plans, request.body.plan_code)
-          ? plans[request.body.plan_code]
-          : undefined;
+        const identity = identityFor(request);
+        if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+          return reply.code(403).send(errorBody(request.id, "OWNER_REQUIRED", "Owner required"));
+        const existing = store.getByIdempotency(identity.owner_id, rawIdempotency);
+        const planPrice = existing
+          ? existing.amount_minor
+          : Object.hasOwn(plans, request.body.plan_code)
+            ? plans[request.body.plan_code]
+            : undefined;
         if (
           typeof planPrice !== "number" ||
           !Number.isSafeInteger(planPrice) ||
@@ -145,12 +176,8 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
             .code(400)
             .send(errorBody(request.id, "VALIDATION_ERROR", "Plan is not configured"));
         }
-        const identity = identityFor(request);
-        if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
-          return reply.code(403).send(errorBody(request.id, "OWNER_REQUIRED", "Owner required"));
         let order;
         try {
-          const existing = store.getByIdempotency(identity.owner_id, rawIdempotency);
           const frozen = existing
             ? undefined
             : options.fulfillment?.snapshot(request.body.plan_code, planPrice);
@@ -207,6 +234,138 @@ export function registerPayRoutes(app: FastifyInstance, options: PayRouteOptions
             );
         }
         return order;
+      })
+  );
+
+  // All recovery paths only read the provider; the original create is never replayed.
+  const recover = async (owner: string, id: string, paymentId: string) => {
+    store.assertWritable(owner);
+    const order = store.getOrder(owner, id);
+    if (!gateway || !order || (order.provider_payment_id && order.provider_payment_id !== paymentId))
+      throw new PayConflictError("PAYMENT_RECOVERY_UNAVAILABLE");
+    const remote = await gateway.getPayment(paymentId);
+    if (remote.id !== paymentId) throw new PayConflictError("PAYMENT_RECOVERY_EVIDENCE_MISMATCH");
+    const bound = order.provider_payment_id
+      ? order
+      : store.recoverVerifiedPayment(owner, id, remote);
+    const verified = store.applyVerifiedStatus(owner, bound.id, remote);
+    if (verified.status === "succeeded" && remote.status === "succeeded" && remote.paid)
+      options.fulfillment?.settle(owner, id);
+    return verified;
+  };
+  const providerId = { type: "string", pattern: "^[a-zA-Z0-9-]{1,128}$" };
+  const orderParams = {
+    type: "object",
+    required: ["orderId"],
+    properties: { orderId: { type: "string", minLength: 1, maxLength: 64 } },
+    additionalProperties: false
+  };
+  app.post<{ Params: { orderId: string }; Body: { payment_id: string } }>(
+    "/api/v1/pay/orders/:orderId/recover",
+    {
+      schema: {
+        params: orderParams,
+        body: {
+          type: "object",
+          required: ["payment_id"],
+          properties: { payment_id: providerId },
+          additionalProperties: false
+        }
+      }
+    },
+    async (request, reply) =>
+      admitted(async () => {
+        const identity = identityFor(request);
+        if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+          return reply.code(403).send(errorBody(request.id, "OWNER_REQUIRED", "Owner required"));
+        try {
+          return await recover(identity.owner_id, request.params.orderId, request.body.payment_id);
+        } catch (error) {
+          return reply.code(error instanceof PayConflictError ? 409 : 502).send(
+            errorBody(request.id, "PAYMENT_RECOVERY_FAILED", "Payment recovery needs review")
+          );
+        }
+      })
+  );
+  app.post<{ Params: { orderId: string }; Body: { refund_id: string } }>(
+    "/api/v1/pay/orders/:orderId/refund-verify",
+    {
+      schema: {
+        params: orderParams,
+        body: {
+          type: "object",
+          required: ["refund_id"],
+          properties: { refund_id: providerId },
+          additionalProperties: false
+        }
+      }
+    },
+    async (request, reply) =>
+      admitted(async () => {
+        const identity = identityFor(request);
+        if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+          return reply.code(403).send(errorBody(request.id, "OWNER_REQUIRED", "Owner required"));
+        try {
+          store.assertWritable(identity.owner_id);
+          const order = store.getOrder(identity.owner_id, request.params.orderId);
+          if (!gateway?.getRefund || !order || order.status !== "succeeded")
+            throw new PayConflictError("REFUND_VERIFICATION_UNAVAILABLE");
+          const evidence = await gateway.getRefund(request.body.refund_id);
+          if (evidence.id !== request.body.refund_id)
+            throw new PayConflictError("REFUND_EVIDENCE_MISMATCH");
+          store.recordVerifiedRefund(identity.owner_id, order.id, evidence);
+          return { verified: true, executed: false, entitlement_adjustment: "manual_review" };
+        } catch (error) {
+          return reply.code(error instanceof PayConflictError ? 409 : 502).send(
+            errorBody(request.id, "REFUND_VERIFICATION_FAILED", "Refund verification needs review")
+          );
+        }
+      })
+  );
+  app.post<{ Body: PayRelay }>(
+    "/api/v1/pay/relay",
+    {
+      bodyLimit: 2048,
+      schema: {
+        body: {
+          type: "object",
+          required: ["order_id", "payment_id", "sent_at"],
+          properties: {
+            order_id: { type: "string", pattern: "^[a-f0-9-]{36}$" },
+            payment_id: providerId,
+            sent_at: { type: "string", minLength: 24, maxLength: 24 }
+          },
+          additionalProperties: false
+        }
+      }
+    },
+    async (request, reply) =>
+      admitted(async () => {
+        const signature = request.headers["x-kosmora-pay-signature"];
+        const body = request.body;
+        const at = Date.parse(body.sent_at);
+        if (
+          !options.relayKey ||
+          !gateway ||
+          typeof signature !== "string" ||
+          !/^[a-f0-9]{64}$/u.test(signature) ||
+          !Number.isFinite(at) ||
+          new Date(at).toISOString() !== body.sent_at ||
+          Math.abs(Date.now() - at) > 300000 ||
+          !timingSafeEqual(
+            Buffer.from(signature, "hex"),
+            Buffer.from(payRelaySignature(body, options.relayKey), "hex")
+          )
+        )
+          return reply.code(403).send({ accepted: false });
+        const order = store.findOrderForRelay(body.order_id);
+        if (!order) return reply.code(409).send({ accepted: false });
+        try {
+          await recover(order.owner_id, order.id, body.payment_id);
+          return { accepted: true };
+        } catch (error) {
+          return reply.code(error instanceof PayConflictError ? 409 : 502).send({ accepted: false });
+        }
       })
   );
 

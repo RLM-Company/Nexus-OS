@@ -36,6 +36,24 @@ export class PayConflictError extends Error {
 
 type PayRow = PayOrder;
 
+type RecoveryEvidence = {
+  id: string;
+  orderId?: string;
+  status: "pending" | "succeeded" | "canceled";
+  paid: boolean;
+  amountMinor: number;
+  currency: string;
+  confirmationUrl?: string;
+};
+
+type RefundEvidence = {
+  id: string;
+  paymentId: string;
+  status: "pending" | "succeeded" | "canceled";
+  amountMinor: number;
+  currency: string;
+};
+
 const isAmount = (amount: number): boolean =>
   Number.isSafeInteger(amount) && amount >= 100 && amount <= 100_000_000;
 
@@ -123,12 +141,12 @@ export class PayStore {
         return existing;
       }
       // A new HTTP idempotency key cannot bypass an outstanding checkout.
-      // Scope to the same owner, customer reference and plan, not other purchases.
+      // Scope to the same owner and plan; a caller-controlled reference cannot bypass it.
       const unresolved = this.sqlite
         .prepare(
-          "SELECT id FROM pay_orders WHERE owner_id=? AND customer_ref=? AND plan_code=? AND status IN ('created','pending') LIMIT 1"
+          "SELECT id FROM pay_orders WHERE owner_id=? AND plan_code=? AND status IN ('created','pending') LIMIT 1"
         )
-        .get(input.ownerId, input.customerRef, input.planCode);
+        .get(input.ownerId, input.planCode);
       if (unresolved)
         throw new PayConflictError("PAYMENT_OUTSTANDING: reconcile the original order");
       const timestamp = new Date().toISOString();
@@ -244,7 +262,7 @@ export class PayStore {
         order.amount_minor !== remote.amountMinor ||
         order.currency !== remote.currency ||
         (remote.status === "succeeded" && remote.paid !== true) ||
-        (remote.status === "canceled" && remote.paid !== false)
+        (remote.status !== "succeeded" && remote.paid !== false)
       )
         throw new PayConflictError("Provider payment evidence does not match order");
 
@@ -278,6 +296,135 @@ export class PayStore {
       this.sqlite.exec("ROLLBACK;");
       throw error;
     }
+  }
+
+  /** Internal lookup for authenticated provider relay only. */
+  findOrderForRelay(id: string): PayOrder | null {
+    const row = this.sqlite.prepare("SELECT * FROM pay_orders WHERE id=?").get(id);
+    return (row as PayRow | undefined) ?? null;
+  }
+
+  /** Never dispatch again: recover a previously admitted create from verified provider metadata. */
+  recoverVerifiedPayment(ownerId: string, id: string, remote: RecoveryEvidence): PayOrder {
+    this.sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      this.assertWritable(ownerId);
+      const order = this.getOrder(ownerId, id);
+      if (
+        !order ||
+        remote.orderId !== id ||
+        !/^[a-zA-Z0-9-]{1,128}$/u.test(remote.id) ||
+        remote.currency !== order.currency ||
+        remote.amountMinor !== order.amount_minor ||
+        !["pending", "succeeded", "canceled"].includes(remote.status) ||
+        remote.paid !== (remote.status === "succeeded") ||
+        !this.sqlite
+          .prepare("SELECT 1 FROM pay_order_dispatches WHERE order_id=? AND owner_id=?")
+          .get(id, ownerId)
+      )
+        throw new PayConflictError("PAYMENT_RECOVERY_EVIDENCE_MISMATCH");
+      if (order.provider_payment_id) {
+        if (order.provider_payment_id !== remote.id)
+          throw new PayConflictError("PAYMENT_RECOVERY_EVIDENCE_MISMATCH");
+        this.sqlite.exec("COMMIT");
+        return order;
+      }
+      if (order.status !== "created")
+        throw new PayConflictError("PAYMENT_RECOVERY_EVIDENCE_MISMATCH");
+      if (
+        this.sqlite.prepare("SELECT 1 FROM pay_orders WHERE provider_payment_id=?").get(remote.id)
+      )
+        throw new PayConflictError("PAYMENT_RECOVERY_EVIDENCE_MISMATCH");
+      // Do not persist an untrusted redirect; a recovered pending payment can be verified later.
+      const at = new Date().toISOString();
+      this.sqlite
+        .prepare(
+          "UPDATE pay_orders SET provider_payment_id=?,status=?,updated_at=? WHERE id=? AND owner_id=?"
+        )
+        .run(remote.id, remote.status, at, id, ownerId);
+      this.sqlite
+        .prepare(
+          "INSERT INTO pay_order_events(id,order_id,owner_id,status,source,created_at) VALUES(?,?,?,?,'provider.verified_read',?)"
+        )
+        .run(randomUUID(), id, ownerId, remote.status, at);
+      const updated = this.getOrder(ownerId, id)!;
+      this.sqlite.exec("COMMIT");
+      return updated;
+    } catch (error) {
+      this.sqlite.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** Append only verified succeeded refund evidence, not a refund execution. */
+  recordVerifiedRefund(ownerId: string, id: string, remote: RefundEvidence): void {
+    this.sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      this.assertWritable(ownerId);
+      const order = this.getOrder(ownerId, id);
+      if (
+        !order ||
+        order.status !== "succeeded" ||
+        !order.provider_payment_id ||
+        remote.paymentId !== order.provider_payment_id ||
+        remote.currency !== order.currency ||
+        remote.status !== "succeeded" ||
+        !/^[a-zA-Z0-9-]{1,128}$/u.test(remote.id) ||
+        !Number.isSafeInteger(remote.amountMinor) ||
+        remote.amountMinor < 1 ||
+        remote.amountMinor > order.amount_minor ||
+        !this.sqlite
+          .prepare(
+            "SELECT 1 FROM pay_order_events WHERE order_id=? AND owner_id=? AND status='succeeded' AND source='provider.verified_read'"
+          )
+          .get(id, ownerId)
+      )
+        throw new PayConflictError("REFUND_EVIDENCE_MISMATCH");
+      const prior = this.sqlite
+        .prepare("SELECT * FROM kosmora_verified_refunds WHERE provider_refund_id=?")
+        .get(remote.id);
+      if (prior) {
+        if (
+          prior.order_id !== id ||
+          prior.owner_id !== ownerId ||
+          prior.amount_minor !== remote.amountMinor
+        )
+          throw new PayConflictError("REFUND_EVIDENCE_MISMATCH");
+        this.sqlite.exec("COMMIT");
+        return;
+      }
+      const total = Number(
+        this.sqlite
+          .prepare("SELECT COALESCE(SUM(amount_minor),0) n FROM kosmora_verified_refunds WHERE order_id=?")
+          .get(id)?.n
+      );
+      if (total + remote.amountMinor > order.amount_minor)
+        throw new PayConflictError("REFUND_TOTAL_EXCEEDS_PAYMENT");
+      this.sqlite
+        .prepare(
+          "INSERT INTO kosmora_verified_refunds(provider_refund_id,order_id,owner_id,amount_minor,created_at) VALUES(?,?,?,?,?)"
+        )
+        .run(remote.id, id, ownerId, remote.amountMinor, new Date().toISOString());
+      this.sqlite.exec("COMMIT");
+    } catch (error) {
+      this.sqlite.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  reconciliation(ownerId: string) {
+    const row = this.sqlite
+      .prepare(
+        `SELECT
+          (SELECT COUNT(*) FROM pay_orders p JOIN pay_order_dispatches d ON d.order_id=p.id
+            WHERE p.owner_id=? AND p.status='created' AND p.provider_payment_id IS NULL) uncertain_creates,
+          (SELECT COUNT(*) FROM pay_orders p JOIN kosmora_pay_offers o ON o.order_id=p.id
+            WHERE p.owner_id=? AND p.status='succeeded'
+            AND NOT EXISTS (SELECT 1 FROM kosmora_pay_fulfillments f WHERE f.order_id=p.id)) unfulfilled_paid,
+          (SELECT COALESCE(SUM(amount_minor),0) FROM kosmora_verified_refunds WHERE owner_id=?) verified_refund_minor`
+      )
+      .get(ownerId, ownerId, ownerId);
+    return { ...row, currency: "RUB", complete_provider_reconciliation: false };
   }
 
   listOrders(ownerId: string, limit = 50): PayOrder[] {

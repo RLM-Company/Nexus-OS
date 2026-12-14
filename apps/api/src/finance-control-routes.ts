@@ -71,6 +71,15 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
               "SELECT COALESCE(SUM(amount_minor),0) total,COUNT(*) orders FROM pay_orders WHERE status='succeeded' AND currency='RUB'"
             )
             .get(),
+          verified_refund_minor: sqlite
+            .prepare("SELECT COALESCE(SUM(amount_minor),0) total FROM kosmora_verified_refunds")
+            .get()?.total,
+          refund_reconciliation_complete: false,
+          uncertain_creates: sqlite
+            .prepare(
+              "SELECT COUNT(*) total FROM pay_orders p JOIN pay_order_dispatches d ON d.order_id=p.id WHERE p.status='created' AND p.provider_payment_id IS NULL"
+            )
+            .get()?.total,
           pending_orders: sqlite
             .prepare("SELECT COUNT(*) total FROM pay_orders WHERE status IN ('created','pending')")
             .get()?.total,
@@ -179,7 +188,7 @@ export function registerFinanceControlRoutes(app: FastifyInstance, options: Depe
           body.kind === "refund_review" &&
           !sqlite
             .prepare(
-              "SELECT 1 FROM pay_orders WHERE id=? AND status='succeeded' AND currency='RUB' AND amount_minor=?"
+              "SELECT 1 FROM pay_orders p WHERE id=? AND status='succeeded' AND currency='RUB' AND amount_minor=? AND NOT EXISTS (SELECT 1 FROM kosmora_verified_refunds r WHERE r.order_id=p.id) AND EXISTS (SELECT 1 FROM pay_order_events e WHERE e.order_id=p.id AND e.owner_id=p.owner_id AND e.status='succeeded' AND e.source='provider.verified_read')"
             )
             .get(body.order_id!, body.amount_minor)
         )
