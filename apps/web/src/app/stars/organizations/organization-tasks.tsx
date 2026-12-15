@@ -6,6 +6,7 @@ import type {
   OrganizationTaskPlanPage,
   OrganizationTaskPlanView,
   OrganizationTaskUpdate,
+  OrganizationTaskTransfer,
   StarsOrganization
 } from "@cosmora/contracts";
 import type { AssignmentView } from "./organization-editor";
@@ -69,6 +70,12 @@ export function OrganizationTasks({
     action: OrganizationTaskUpdate["action"];
   } | null>(null);
   const [report, setReport] = useState("");
+  const [transfer, setTransfer] = useState<{
+    plan: string;
+    node: string;
+    assignment: string;
+    reason: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState("");
   const [refreshRequired, setRefreshRequired] = useState(false);
@@ -136,6 +143,7 @@ export function OrganizationTasks({
         if (!after) {
           setRefreshRequired(false);
           setSelection(null);
+          setTransfer(null);
         }
       },
       () => setIssue("Не удалось загрузить планы.")
@@ -214,6 +222,55 @@ export function OrganizationTasks({
         setRefreshRequired(true);
         setIssue("Решение не подтверждено. Загрузите планы перед повтором.");
       }
+    );
+  };
+  const transferTask = () => {
+    const plan = plans.items.find((p) => p.id === transfer?.plan);
+    if (!plan || !transfer || !transfer.assignment || !transfer.reason.trim() ||
+        disabled || refreshRequired) return;
+    const body: OrganizationTaskTransfer = {
+      expected_plan_version: plan.version,
+      expected_organization_version: organization.version,
+      node_id: transfer.node,
+      assignment_id: transfer.assignment,
+      reason: transfer.reason,
+      confirm: true
+    };
+    void run(
+      async (signal) => {
+        const next = await request<OrganizationTaskPlanView>(
+          endpoint + "/" + encodeURIComponent(plan.id) + "/transfer",
+          signal,
+          body
+        );
+        if (signal.aborted) return;
+        const receipt = next.transfers?.at(-1);
+        if (
+          next.id !== plan.id ||
+          next.version !== plan.version + 1 ||
+          receipt?.node_id !== body.node_id ||
+          receipt?.to_assignment_id !== body.assignment_id ||
+          next.nodes.find((n) => n.node_id === body.node_id)?.assignment_id !== body.assignment_id
+        )
+          throw Error("RECEIPT_MISMATCH");
+        putPlan(next);
+        setTransfer(null);
+        setIssue("Передача поручения подтверждена.");
+      },
+      () => {
+        setRefreshRequired(true);
+        setIssue("Передача не подтверждена. Обновите планы. Для уже подготовленного графа используйте управление исполнением.");
+      }
+    );
+  };
+  const transferTargets = (assignmentId: string) => {
+    const source = organization.configuration.assignments.find((a) => a.id === assignmentId);
+    return active.filter(
+      (a) =>
+        a.participant_id !== source?.participant_id &&
+        organization.configuration.participants.some(
+          (p) => p.id === a.participant_id && p.kind === "agent"
+        )
     );
   };
   return (
@@ -359,16 +416,76 @@ export function OrganizationTasks({
                   .map((reason) => executionBlockers[reason])
                   .join("; ")}
               </p>
+              <p className={styles.muted}>
+                Исполнитель: {organization.configuration.assignments.find((a) => a.id === node.assignment_id)?.title ?? node.assignment_id}
+              </p>
+              {(plan.transfers ?? [])
+                .filter((r) => r.node_id === node.node_id)
+                .map((r) => (
+                  <p key={r.plan_version} className={styles.muted}>
+                    Передача: {r.from_assignment_id} → {r.to_assignment_id} · {r.reason}
+                  </p>
+                ))}
               {plan.reports
                 .filter((r) => r.node_id === node.node_id)
                 .map((r) => (
                   <p key={r.node_id}>{r.report}</p>
                 ))}
+              {["ready_for_review", "blocked"].includes(node.status) &&
+                plan.organization_version === organization.version &&
+                transferTargets(node.assignment_id).length > 0 && (
+                  <button
+                    type="button"
+                    disabled={disabled || busy || refreshRequired}
+                    onClick={() => {
+                      setSelection(null);
+                      setTransfer({ plan: plan.id, node: node.node_id, assignment: "", reason: "" });
+                    }}
+                  >
+                    Передать поручение
+                  </button>
+                )}
+              {transfer?.plan === plan.id && transfer.node === node.node_id && (
+                <fieldset className={styles.form} disabled={disabled || busy || refreshRequired}>
+                  <label>
+                    Новый исполнитель
+                    <select
+                      value={transfer.assignment}
+                      onChange={(e) => setTransfer({ ...transfer, assignment: e.target.value })}
+                    >
+                      <option value="">Выберите агента</option>
+                      {transferTargets(node.assignment_id).map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {organization.configuration.participants.find((p) => p.id === a.participant_id)?.name} · {a.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Причина передачи
+                    <textarea
+                      maxLength={4000}
+                      value={transfer.reason}
+                      onChange={(e) => setTransfer({ ...transfer, reason: e.target.value })}
+                    />
+                  </label>
+                  <p className={styles.muted}>
+                    Только для поручений без подготовленного графа исполнения.
+                  </p>
+                  <button type="button" disabled={!transfer.assignment || !transfer.reason.trim()} onClick={transferTask}>
+                    Подтвердить передачу
+                  </button>
+                  <button type="button" onClick={() => setTransfer(null)}>
+                    Отмена
+                  </button>
+                </fieldset>
+              )}
               {node.status === "ready_for_review" && (
                 <button
                   type="button"
                   disabled={disabled || busy || refreshRequired}
                   onClick={() => {
+                    setTransfer(null);
                     setSelection({ plan: plan.id, node: node.node_id, action: "accept_report" });
                     setReport("");
                   }}
@@ -381,6 +498,7 @@ export function OrganizationTasks({
                   type="button"
                   disabled={disabled || busy || refreshRequired}
                   onClick={() => {
+                    setTransfer(null);
                     setSelection({ plan: plan.id, node: node.node_id, action: "cancel" });
                     setReport("");
                   }}

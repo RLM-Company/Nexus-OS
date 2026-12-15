@@ -188,9 +188,9 @@ it("transfers an unstarted task atomically and preserves its identity and audit 
         participant_id: id,
         department_id: "dept",
         manager_assignment_id: null,
-        role: "executor",
+        role: "executor" as const,
         title: id,
-        autonomy: "A3"
+        autonomy: "A3" as const
       }))
     };
     const org = store.createOrganization("alice", "alice", "transfer", initial);
