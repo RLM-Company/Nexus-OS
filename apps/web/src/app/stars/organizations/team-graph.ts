@@ -209,10 +209,7 @@ export function copyAgent(
     (assignment) => assignment.participant_id === participantId && assignment.status !== "retired"
   );
   if (!sourceAssignments.length) throw Error("У агента нет активных должностей для копирования.");
-  if (
-    input.participants.length >= 256 ||
-    input.assignments.length + sourceAssignments.length > 512
-  )
+  if (input.participants.length >= 256 || input.assignments.length + sourceAssignments.length > 512)
     throw Error("Достигнут предел структуры команды.");
 
   const usedIds = new Set([

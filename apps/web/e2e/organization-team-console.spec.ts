@@ -419,6 +419,8 @@ test("archives an agent only after its open task is resolved", async ({ page, re
     .toBe(true);
   await page.getByRole("button", { name: "Карта команды", exact: true }).click();
   await expect(
-    page.getByRole("region", { name: "Карта агентов", exact: true }).locator('[data-planet="chief"]')
+    page
+      .getByRole("region", { name: "Карта агентов", exact: true })
+      .locator('[data-planet="chief"]')
   ).toBeVisible();
 });

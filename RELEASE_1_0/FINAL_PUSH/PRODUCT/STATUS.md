@@ -2,15 +2,15 @@
 
 Snapshot: 15 December 2026. This is a working register, not a release approval.
 
-| Item | Value |
-|---|---|
-| Integration base | `integration/kosmora-1.0-unified-review` |
-| Base SHA | `bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94` |
-| Work branch | `final/stars-studio-product` |
-| Draft PR | #1080 |
-| Current head at this register | `4cb793b844611edcd5a4f74893f7c3d690e36ebb` |
-| Owner-facing scope | Stars, map, collaboration, Studio user experience and the modules listed in the FINAL PUSH brief |
-| Excluded ownership | Shared model runtime, providers, billing, security, deployment, Koswork/Koscode and Computer Use infrastructure |
+| Item                          | Value                                                                                                           |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Integration base              | `integration/kosmora-1.0-unified-review`                                                                        |
+| Base SHA                      | `bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94`                                                                      |
+| Work branch                   | `final/stars-studio-product`                                                                                    |
+| Draft PR                      | #1080                                                                                                           |
+| Current head at this register | `4cb793b844611edcd5a4f74893f7c3d690e36ebb`                                                                      |
+| Owner-facing scope            | Stars, map, collaboration, Studio user experience and the modules listed in the FINAL PUSH brief                |
+| Excluded ownership            | Shared model runtime, providers, billing, security, deployment, Koswork/Koscode and Computer Use infrastructure |
 
 ## Current execution state
 
