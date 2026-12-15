@@ -275,6 +275,8 @@ export default function OrganizationsPage({
           setIssue(
             "Операция заблокирована: сначала завершите и подтвердите незавершённые задачи агента."
           );
+        } else if (error instanceof RequestError && error.code === "AGENT_HAS_ACTIVE_WORK") {
+          setIssue("Агент ещё выполняет работу. Сначала остановите её и дождитесь завершения.");
         } else if (error instanceof RequestError && [400, 422].includes(error.status)) {
           setIssue("Структура не прошла проверку. Проверьте имена, подчинение и назначения.");
         } else {

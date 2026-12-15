@@ -98,3 +98,74 @@ it("persists separate owner-scoped revisions without granting runtime or human a
     db.close();
   }
 });
+
+it("rejects archive and retirement through every store revision path with open tasks", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    await runMigrations(db);
+    const store = new StarsOrgStore(db.sqlite);
+    const initial: StarsOrganizationInput = {
+      ...configuration,
+      departments: [{ id: "dept", name: "Team", parent_id: null, autonomy: "A3" }],
+      participants: [{ id: "agent", name: "Agent", kind: "agent", autonomy: "A3" }],
+      assignments: [
+        {
+          id: "job",
+          participant_id: "agent",
+          department_id: "dept",
+          manager_assignment_id: null,
+          role: "executor",
+          title: "Task owner",
+          autonomy: "A3"
+        }
+      ]
+    };
+    const org = store.createOrganization("alice", "alice", "lifecycle", initial);
+    const plan = store.createOrganizationTaskPlan(
+      org.team_scope,
+      "alice",
+      "alice",
+      {
+        client_request_id: "plan",
+        expected_version: 1,
+        title: "Open plan",
+        nodes: [{ id: "node", assignment_id: "job", title: "Task", goal: "Do it", depends_on: [] }]
+      },
+      () => {}
+    );
+    const archived = structuredClone(initial);
+    archived.participants[0]!.archived = true;
+    const replace = (next: StarsOrganizationInput) =>
+      store.replaceOrganization(org.team_scope, "alice", "alice", 1, next);
+    expect(() => replace(archived)).toThrow("AGENT_HAS_OPEN_TASKS");
+    expect(() =>
+      store.replaceOrganization(org.team_scope, "alice", "alice", 1, archived, {
+        proposal_id: "proposal",
+        base_version: 1,
+        source: "candidate"
+      })
+    ).toThrow("AGENT_HAS_OPEN_TASKS");
+    const retired = structuredClone(initial);
+    retired.participants[0]!.status = "retired";
+    retired.assignments[0]!.status = "retired";
+    expect(() => replace(retired)).toThrow("AGENT_HAS_OPEN_TASKS");
+    expect(store.organization(org.team_scope, "alice")?.version).toBe(1);
+    store.updateOrganizationTaskPlan(
+      org.team_scope,
+      "alice",
+      "alice",
+      plan.id,
+      {
+        expected_plan_version: 1,
+        expected_organization_version: 1,
+        node_id: "node",
+        action: "cancel",
+        report: "Cancelled by owner"
+      },
+      () => {}
+    );
+    expect(replace(archived).version).toBe(2);
+  } finally {
+    db.close();
+  }
+});

@@ -88,19 +88,6 @@ import { Type } from "typebox";
 import { OrganizationCanvasUpdateSchema, type OrganizationCanvasUpdate } from "@cosmora/contracts";
 
 const base = "/api/v1/stars/organizations";
-
-class AgentLifecycleBlockedError extends Error {
-  constructor(
-    readonly tasks: Array<{
-      participant_id: string;
-      plan_id: string;
-      node_id: string;
-      title: string;
-    }>
-  ) {
-    super("AGENT_HAS_OPEN_TASKS");
-  }
-}
 const Scope = Type.String({ pattern: "^org-draft-v1:[0-9a-f]{64}$" });
 const Version = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 });
 const params = Type.Object({ teamScope: Scope });
@@ -165,7 +152,10 @@ export function registerStarsOrganizationRoutes(
       if (error instanceof StarsOrganizationStoreError) {
         const status =
           error.code === "NOT_FOUND" ? 404 : error.code === "OWNER_DATA_FENCED" ? 423 : 409;
-        return reply.code(status).send({ error: error.code });
+        return reply.code(status).send({
+          error: error.code,
+          ...(error.tasks ? { tasks: error.tasks } : {})
+        });
       }
       throw error;
     }
@@ -274,79 +264,15 @@ export function registerStarsOrganizationRoutes(
         if (previous.version !== request.body.expected_version)
           return reply.code(409).send({ error: "STALE_VERSION" });
         validateOrganizationRevision(previous.configuration, request.body.configuration);
-        try {
-          return view(
-            store.replaceOrganization(
-              request.params.teamScope,
-              identity.owner_id,
-              identity.actor_id,
-              request.body.expected_version,
-              request.body.configuration,
-              undefined,
-              (current, next) => {
-                const newlyUnavailable = next.participants.filter((participant) => {
-                  const old = current.configuration.participants.find(
-                    (previous) => previous.id === participant.id
-                  );
-                  return (
-                    (participant.archived && !old?.archived) ||
-                    (participant.status === "retired" && old?.status !== "retired")
-                  );
-                });
-                if (!newlyUnavailable.length) return;
-                const owners = new Map(
-                  current.configuration.assignments.map((assignment) => [
-                    assignment.id,
-                    assignment.participant_id
-                  ])
-                );
-                const assignmentIds = new Set(
-                  current.configuration.assignments
-                    .filter(
-                      (assignment) =>
-                        newlyUnavailable.some((participant) => participant.id === assignment.participant_id) &&
-                        assignment.status !== "retired"
-                    )
-                    .map((assignment) => assignment.id)
-                );
-                if (!assignmentIds.size) return;
-                const openTasks: AgentLifecycleBlockedError["tasks"] = [];
-                let cursor: string | undefined;
-                do {
-                  const page = store.organizationTaskPlans(
-                    current.team_scope,
-                    identity.owner_id,
-                    cursor
-                  );
-                  for (const plan of page.items) {
-                    const planView = organizationTaskPlanView(plan, current);
-                    for (const node of planView.nodes) {
-                      if (
-                        assignmentIds.has(node.assignment_id) &&
-                        node.status !== "owner_accepted"
-                      ) {
-                        openTasks.push({
-                          participant_id: owners.get(node.assignment_id) ?? "",
-                          plan_id: plan.id,
-                          node_id: node.node_id,
-                          title:
-                            plan.input.nodes.find((candidate) => candidate.id === node.node_id)
-                              ?.title ?? node.node_id
-                        });
-                      }
-                    }
-                  }
-                  cursor = page.next_cursor ?? undefined;
-                } while (cursor);
-                if (openTasks.length) throw new AgentLifecycleBlockedError(openTasks);
-              }
-            )
-          );
-        } catch (error) {
-          if (error instanceof AgentLifecycleBlockedError)
-            return reply.code(409).send({ error: "AGENT_HAS_OPEN_TASKS", tasks: error.tasks });
-          throw error;
-        }
+        return view(
+          store.replaceOrganization(
+            request.params.teamScope,
+            identity.owner_id,
+            identity.actor_id,
+            request.body.expected_version,
+            request.body.configuration
+          )
+        );
       })
   );
 

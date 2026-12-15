@@ -91,6 +91,14 @@ export class StarsOrganizationStoreError extends Error {
       | "NOT_FOUND"
       | "REQUEST_CONFLICT"
       | "PLAN_STARS_AGENT_LIMIT"
+      | "AGENT_HAS_OPEN_TASKS"
+      | "AGENT_HAS_ACTIVE_WORK",
+    readonly tasks?: Array<{
+      participant_id: string;
+      plan_id: string;
+      node_id: string;
+      title: string;
+    }>
   ) {
     super(code);
   }
@@ -339,21 +347,79 @@ export class StarsOrgStore {
     });
   }
 
+  /** Check every revision path in the same transaction as the roster update. */
+  #assertAgentLifecycle(
+    current: StarsOrganization,
+    next: StarsOrganizationInput,
+    ownerId: string
+  ): void {
+    const nextPeople = new Map(next.participants.map((p) => [p.id, p]));
+    const unavailable = current.configuration.participants.filter((p) => {
+      const updated = nextPeople.get(p.id);
+      return (
+        p.status !== "retired" &&
+        (updated?.status === "retired" || (!p.archived && updated?.archived === true))
+      );
+    });
+    if (!unavailable.length) return;
+    const participantIds = new Set(unavailable.map((p) => p.id));
+    const assignments = new Map(
+      current.configuration.assignments.map((a) => [a.id, a.participant_id])
+    );
+    // A plan report is not proof that a running execution has stopped.
+    const work = this.sqlite
+      .prepare(
+        `SELECT DISTINCT COALESCE(
+          json_extract(w.state_json,'$.dag_binding.organization_reassignment.participant_id'),
+          json_extract(a.value,'$.participant_id')) AS participant_id
+        FROM manager_work w JOIN work_dags d
+          ON d.id=json_extract(w.state_json,'$.dag_binding.graph_id')
+          AND d.owner_id=w.owner_id AND d.project_id=w.project_id
+        JOIN json_each(d.state_json,'$.organization_stage.assignments') a
+          ON json_extract(a.value,'$.node_id')=json_extract(w.state_json,'$.dag_binding.node_id')
+        WHERE w.owner_id=? AND json_extract(d.state_json,'$.organization_stage.team_scope')=?
+          AND json_extract(w.state_json,'$.status') NOT IN ('completed','failed','cancelled')`
+      )
+      .all(ownerId, current.team_scope) as Array<{ participant_id: string }>;
+    if (work.some((row) => participantIds.has(row.participant_id)))
+      throw new StarsOrganizationStoreError("AGENT_HAS_ACTIVE_WORK");
+
+    const tasks: NonNullable<StarsOrganizationStoreError["tasks"]> = [];
+    let cursor: string | undefined;
+    do {
+      const page = this.organizationTaskPlans(current.team_scope, ownerId, cursor);
+      for (const plan of page.items) {
+        const reported = new Set(plan.reports.map((report) => report.node_id));
+        for (const node of plan.input.nodes) {
+          const participantId = assignments.get(node.assignment_id);
+          if (participantId && participantIds.has(participantId) && !reported.has(node.id))
+            tasks.push({
+              participant_id: participantId,
+              plan_id: plan.id,
+              node_id: node.id,
+              title: node.title
+            });
+        }
+      }
+      cursor = page.next_cursor ?? undefined;
+    } while (cursor);
+    if (tasks.length) throw new StarsOrganizationStoreError("AGENT_HAS_OPEN_TASKS", tasks);
+  }
+
   replaceOrganization(
     teamScope: string,
     ownerId: string,
     actorId: string,
     expectedVersion: number,
     configuration: StarsOrganizationInput,
-    receipt?: StarsOrganization["management_receipt"],
-    beforeReplace?: (current: StarsOrganization, next: StarsOrganizationInput) => void
+    receipt?: StarsOrganization["management_receipt"]
   ): StarsOrganization {
     return this.#organizationTransaction(ownerId, () => {
       const current = this.organization(teamScope, ownerId);
       if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
       if (current.version !== expectedVersion)
         throw new StarsOrganizationStoreError("STALE_VERSION");
-      beforeReplace?.(current, configuration);
+      this.#assertAgentLifecycle(current, configuration, ownerId);
       // A management/template proposal must not silently erase or expand an
       // owner-set budget; only an explicit organization edit may change it.
       if (
