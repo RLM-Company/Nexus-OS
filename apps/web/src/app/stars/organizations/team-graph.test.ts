@@ -173,7 +173,8 @@ it("copies an agent profile and active positions without its budget limits", () 
 
 it("creates unique copies and rejects human or retired agents", () => {
   const first = quickAgent(empty, fields);
-  const copied = copyAgent(first, "one", () => "copy-one");
+  const firstIds = ["copy-one", "copy-one-job"];
+  const copied = copyAgent(first, "one", () => firstIds.shift()!);
   const secondIds = ["copy-two", "copy-two-job"];
   const twice = copyAgent(copied, "one", () => secondIds.shift()!);
   expect(twice.participants[2]!.name).toBe("Лира (копия 2)");
@@ -186,7 +187,6 @@ it("creates unique copies and rejects human or retired agents", () => {
   expect(() => copyAgent(retired, "one", () => "unused")).toThrow("ИИ-агента");
 });
 
-
 it("hides archived agents from the map and rejects copying them", () => {
   const archived = quickAgent(empty, fields);
   archived.participants[0]!.archived = true;
@@ -194,4 +194,13 @@ it("hides archived agents from the map and rejects copying them", () => {
   expect(teamPlanets(archived, canvas)).toHaveLength(0);
   expect(reportingEdges(archived)).toHaveLength(0);
   expect(() => copyAgent(archived, "one", () => "unused")).toThrow("ИИ-агента");
+});
+
+it("keeps copied names within the contract limit and rejects reused identities", () => {
+  const first = quickAgent(empty, { ...fields, name: "А".repeat(120) });
+  const ids = ["copy-one", "copy-job"];
+  const copied = copyAgent(first, "one", () => ids.shift()!);
+  expect(copied.participants[1]!.name).toHaveLength(120);
+  expect(isStarsOrganizationInput(copied)).toBe(true);
+  expect(() => copyAgent(first, "one", () => "one")).toThrow("идентификатор");
 });

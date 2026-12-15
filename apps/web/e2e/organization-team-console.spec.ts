@@ -303,11 +303,7 @@ test("copies an agent safely without history or budget limits", async ({ page, r
   await expect(page.getByText("На паузе", { exact: true })).toBeVisible();
 });
 
-
-test("archives and restores an agent only after its open task is resolved", async ({
-  page,
-  request
-}) => {
+test("archives an agent only after its open task is resolved", async ({ page, request }) => {
   test.setTimeout(60_000);
   const title = "Архив Stars " + crypto.randomUUID();
   const created = await request.post("/api/v1/stars/organizations", {
@@ -394,7 +390,7 @@ test("archives and restores an agent only after its open task is resolved", asyn
       expected_plan_version: 1,
       expected_organization_version: 1,
       node_id: "pending-node",
-      action: "accept",
+      action: "accept_report",
       report: "Владелец подтверждает, что задача завершена и активного исполнения нет."
     }
   });

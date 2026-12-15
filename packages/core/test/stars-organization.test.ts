@@ -115,14 +115,18 @@ describe("agent lifecycle and profile revisions", () => {
     archived.participants[1]!.archived = true;
     expect(() => validateOrganizationRevision(previous, archived)).not.toThrow();
     expect(
-      organizationAssignments(scope, archived).map((assignment) => assignment.available_for_future_execution)
+      organizationAssignments(scope, archived).map(
+        (assignment) => assignment.available_for_future_execution
+      )
     ).toEqual([true, false, false]);
 
     const restored = structuredClone(archived);
     delete restored.participants[1]!.archived;
     expect(() => validateOrganizationRevision(archived, restored)).not.toThrow();
     expect(
-      organizationAssignments(scope, restored).map((assignment) => assignment.available_for_future_execution)
+      organizationAssignments(scope, restored).map(
+        (assignment) => assignment.available_for_future_execution
+      )
     ).toEqual([true, true, true]);
   });
 

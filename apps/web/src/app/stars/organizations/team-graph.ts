@@ -202,12 +202,9 @@ export function copyAgent(
 ): StarsOrganizationInput {
   const source = input.participants.find(
     (participant) =>
-      participant.id === participantId &&
-      participant.status !== "retired" &&
-      !participant.archived
+      participant.id === participantId && participant.status !== "retired" && !participant.archived
   );
-  if (!source || source.kind !== "agent")
-    throw Error("Выберите действующего ИИ-агента.");
+  if (!source || source.kind !== "agent") throw Error("Выберите действующего ИИ-агента.");
   const sourceAssignments = input.assignments.filter(
     (assignment) => assignment.participant_id === participantId && assignment.status !== "retired"
   );
@@ -230,14 +227,17 @@ export function copyAgent(
     return id;
   };
   const copiedParticipantId = nextId();
-  const assignmentIds = new Map(sourceAssignments.map((assignment) => [assignment.id, nextId()]));
-  const baseName = (source.name.trim() || "Агент") + " (копия)";
+  const baseName = source.name.trim() || "Агент";
   const names = new Set(
     input.participants.map((participant) => participant.name.trim().toLocaleLowerCase())
   );
-  let name = baseName;
-  for (let suffix = 2; names.has(name.toLocaleLowerCase()); suffix++) {
-    name = baseName.replace(/ \(копия\)$/, " (копия " + suffix + ")");
+  const copyName = (index: number) => {
+    const suffix = index === 1 ? " (копия)" : ` (копия ${index})`;
+    return baseName.slice(0, 120 - suffix.length).trimEnd() + suffix;
+  };
+  let name = copyName(1);
+  for (let index = 2; names.has(name.toLocaleLowerCase()); index++) {
+    name = copyName(index);
   }
   const profile = source.agent_profile
     ? {
@@ -270,12 +270,8 @@ export function copyAgent(
       ...input.assignments,
       ...sourceAssignments.map((assignment) => ({
         ...assignment,
-        id: assignmentIds.get(assignment.id)!,
+        id: nextId(),
         participant_id: copiedParticipantId,
-        manager_assignment_id: assignment.manager_assignment_id
-          ? (assignmentIds.get(assignment.manager_assignment_id) ??
-            assignment.manager_assignment_id)
-          : null,
         role: assignment.role === "chief" ? ("executor" as const) : assignment.role,
         status: assignment.status ?? "active"
       }))
