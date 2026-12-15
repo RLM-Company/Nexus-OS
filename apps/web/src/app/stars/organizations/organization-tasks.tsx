@@ -226,8 +226,15 @@ export function OrganizationTasks({
   };
   const transferTask = () => {
     const plan = plans.items.find((p) => p.id === transfer?.plan);
-    if (!plan || !transfer || !transfer.assignment || !transfer.reason.trim() ||
-        disabled || refreshRequired) return;
+    if (
+      !plan ||
+      !transfer ||
+      !transfer.assignment ||
+      !transfer.reason.trim() ||
+      disabled ||
+      refreshRequired
+    )
+      return;
     const body: OrganizationTaskTransfer = {
       expected_plan_version: plan.version,
       expected_organization_version: organization.version,
@@ -259,7 +266,9 @@ export function OrganizationTasks({
       },
       () => {
         setRefreshRequired(true);
-        setIssue("Передача не подтверждена. Обновите планы. Для уже подготовленного графа используйте управление исполнением.");
+        setIssue(
+          "Передача не подтверждена. Обновите планы. Для уже подготовленного графа используйте управление исполнением."
+        );
       }
     );
   };
@@ -417,7 +426,9 @@ export function OrganizationTasks({
                   .join("; ")}
               </p>
               <p className={styles.muted}>
-                Исполнитель: {organization.configuration.assignments.find((a) => a.id === node.assignment_id)?.title ?? node.assignment_id}
+                Исполнитель:{" "}
+                {organization.configuration.assignments.find((a) => a.id === node.assignment_id)
+                  ?.title ?? node.assignment_id}
               </p>
               {(plan.transfers ?? [])
                 .filter((r) => r.node_id === node.node_id)
@@ -439,7 +450,12 @@ export function OrganizationTasks({
                     disabled={disabled || busy || refreshRequired}
                     onClick={() => {
                       setSelection(null);
-                      setTransfer({ plan: plan.id, node: node.node_id, assignment: "", reason: "" });
+                      setTransfer({
+                        plan: plan.id,
+                        node: node.node_id,
+                        assignment: "",
+                        reason: ""
+                      });
                     }}
                   >
                     Передать поручение
@@ -456,7 +472,12 @@ export function OrganizationTasks({
                       <option value="">Выберите агента</option>
                       {transferTargets(node.assignment_id).map((a) => (
                         <option key={a.id} value={a.id}>
-                          {organization.configuration.participants.find((p) => p.id === a.participant_id)?.name} · {a.title}
+                          {
+                            organization.configuration.participants.find(
+                              (p) => p.id === a.participant_id
+                            )?.name
+                          }{" "}
+                          · {a.title}
                         </option>
                       ))}
                     </select>
@@ -472,7 +493,11 @@ export function OrganizationTasks({
                   <p className={styles.muted}>
                     Только для поручений без подготовленного графа исполнения.
                   </p>
-                  <button type="button" disabled={!transfer.assignment || !transfer.reason.trim()} onClick={transferTask}>
+                  <button
+                    type="button"
+                    disabled={!transfer.assignment || !transfer.reason.trim()}
+                    onClick={transferTask}
+                  >
                     Подтвердить передачу
                   </button>
                   <button type="button" onClick={() => setTransfer(null)}>

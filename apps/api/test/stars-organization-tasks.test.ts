@@ -218,7 +218,10 @@ it("authorizes task transfer only for the owner and preserves dependency and rep
     const org = store.createOrganization("alice", "alice", "transfer-api", {
       ...config,
       participants: [...config.participants, { ...config.participants[0]!, id: "p2" }],
-      assignments: [...config.assignments, { ...config.assignments[0]!, id: "a2", participant_id: "p2" }]
+      assignments: [
+        ...config.assignments,
+        { ...config.assignments[0]!, id: "a2", participant_id: "p2" }
+      ]
     });
     const input: OrganizationTaskPlanInput = {
       client_request_id: "plan",
@@ -229,7 +232,8 @@ it("authorizes task transfer only for the owner and preserves dependency and rep
         { id: "next", title: "Next", goal: "Second", assignment_id: "a", depends_on: ["done"] }
       ]
     };
-    const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/task-plans";
+    const base =
+      "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/task-plans";
     const created = await app.inject({ method: "POST", url: base, payload: input });
     expect(created.statusCode).toBe(200);
     const plan = created.json<OrganizationTaskPlanView>();

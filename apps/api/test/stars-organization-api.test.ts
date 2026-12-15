@@ -198,11 +198,15 @@ it("transfers an unstarted task atomically and preserves its identity and audit 
       client_request_id: "plan",
       expected_version: 1,
       title: "Transfer plan",
-      nodes: [
-        { id: "node", assignment_id: "first", title: "Task", goal: "Do it", depends_on: [] }
-      ]
+      nodes: [{ id: "node", assignment_id: "first", title: "Task", goal: "Do it", depends_on: [] }]
     };
-    const plan = store.createOrganizationTaskPlan(org.team_scope, "alice", "alice", input, () => {});
+    const plan = store.createOrganizationTaskPlan(
+      org.team_scope,
+      "alice",
+      "alice",
+      input,
+      () => {}
+    );
     const transfer = {
       expected_plan_version: 1,
       expected_organization_version: 1,
@@ -225,12 +229,19 @@ it("transfers an unstarted task atomically and preserves its identity and audit 
     expect(next.version).toBe(2);
     expect(next.input.nodes).toEqual([{ ...input.nodes[0], assignment_id: "second" }]);
     expect(next.transfers).toMatchObject([
-      { from_assignment_id: "first", to_assignment_id: "second", plan_version: 2, actor_id: "alice" }
+      {
+        from_assignment_id: "first",
+        to_assignment_id: "second",
+        plan_version: 2,
+        actor_id: "alice"
+      }
     ]);
     expect(() => apply()).toThrow("STALE_VERSION");
     const archived = structuredClone(initial);
     archived.participants[0]!.archived = true;
-    expect(store.replaceOrganization(org.team_scope, "alice", "alice", 1, archived).version).toBe(2);
+    expect(store.replaceOrganization(org.team_scope, "alice", "alice", 1, archived).version).toBe(
+      2
+    );
   } finally {
     db.close();
   }
