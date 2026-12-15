@@ -33,7 +33,7 @@ const calculateCost = (
 };
 
 const isValidTokenCount = (value: number | null): boolean =>
-  value === null || (Number.isInteger(value) && value >= 0);
+  value === null || (Number.isSafeInteger(value) && value >= 0);
 
 const DEFAULT_RELIABILITY: ModelGatewayReliabilityOptions = {
   maxAttemptsPerRoute: 2,
@@ -150,7 +150,10 @@ export class ModelGateway {
       this.#admissions.set(providerId, admissions);
     }
     this.#inFlight.set(providerId, active + 1);
+    let released = false;
     return () => {
+      if (released) return;
+      released = true;
       const remaining = (this.#inFlight.get(providerId) ?? 1) - 1;
       if (remaining > 0) this.#inFlight.set(providerId, remaining);
       else this.#inFlight.delete(providerId);
@@ -352,6 +355,8 @@ export class ModelGateway {
           circuitRecorded = true;
           return;
         } catch (error) {
+          // Backoff and failure delivery do not occupy a provider execution slot.
+          releaseAdmission();
           const normalized = this.#normalizeError(error, providerId, externalSignal);
           this.#recordCircuitFailure(circuitKey, normalized);
           circuitRecorded = true;
