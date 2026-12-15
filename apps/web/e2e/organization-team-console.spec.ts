@@ -13,9 +13,7 @@ test("Stars B preserves a dragged planet and satellites, drawn edges and real ch
       configuration: {
         name: "Stars B " + crypto.randomUUID(),
         autonomy: "A3",
-        departments: [
-          { id: "dept", name: "Команда", autonomy: "A3", parent_id: null }
-        ],
+        departments: [{ id: "dept", name: "Команда", autonomy: "A3", parent_id: null }],
         participants: [
           {
             id: "chief",
