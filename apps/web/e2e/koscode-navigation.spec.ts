@@ -12,8 +12,9 @@ test("Koscode sidebar groups sessions by project without duplicate chat navigati
       /* Storage may be unavailable. */
     }
   });
+  const projectTitle = "Проект задач " + crypto.randomUUID();
   const created = await request.post("/api/v1/projects/empty", {
-    data: { title: "Проект задач", client_project_id: crypto.randomUUID() }
+    data: { title: projectTitle, client_project_id: crypto.randomUUID() }
   });
   expect(created.ok()).toBe(true);
   const projectId = ((await created.json()) as { project: { id: string } }).project.id;
@@ -35,7 +36,7 @@ test("Koscode sidebar groups sessions by project without duplicate chat navigati
   await expect(sidebar.getByRole("button", { name: "Новая сессия", exact: true })).toBeVisible();
   await expect(sidebar.getByRole("button", { name: "Чаты", exact: true })).toHaveCount(0);
   await expect(sidebar.getByRole("button", { name: "Создать проект Koscode" })).toBeVisible();
-  await expect(panel.getByText("Проект задач")).toBeVisible();
+  await expect(panel.getByText(projectTitle)).toBeVisible();
   await expect(
     panel
       .getByRole("link", { name: "Задачи и проверки", exact: true })
@@ -46,8 +47,8 @@ test("Koscode sidebar groups sessions by project without duplicate chat navigati
     .getByRole("textbox", { name: "Поиск сессий и проектов Koscode" })
     .fill("несуществующая-сессия");
   await expect(panel.getByText("Ничего не найдено")).toBeVisible();
-  await sidebar.getByRole("button", { name: "Очистить поиск Koscode" }).click();
-  await expect(panel.getByText("Проект задач", { exact: true })).toBeVisible();
+  await sidebar.getByRole("button", { name: "Очистить поиск" }).click();
+  await expect(panel.getByText(projectTitle, { exact: true })).toBeVisible();
   await page.screenshot({ path: "../../qa/koscode-sidebar-desktop.png", fullPage: true });
 });
 

@@ -84,6 +84,7 @@ test("generates a quiz, saves versions and exports a playable offline HTML file"
   await page.reload();
   await page.getByRole("button", { name: "Готовые механики", exact: true }).click();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Редактор", exact: true }).click();
   await canvas
     .getByRole("navigation", { name: "Артефакты проекта" })
     .getByRole("button", { name: /Космическая викторина.*v2/ })

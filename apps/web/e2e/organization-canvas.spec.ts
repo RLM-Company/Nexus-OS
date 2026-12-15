@@ -11,8 +11,17 @@ test("edits a multi-department organization and preserves a stale draft", async 
   const title = "Холдинг " + crypto.randomUUID();
   await page.goto("/stars/organizations");
   await page.getByRole("button", { name: "Пропустить", exact: true }).click();
-  await page.getByLabel("Название команды", { exact: true }).fill(title);
-  await page.getByRole("button", { name: "Создать команду", exact: true }).click();
+  const fresh = page.getByLabel("Название команды", { exact: true });
+  const directory = page.getByRole("button", { name: "Организации", exact: true });
+  await expect(fresh.or(directory)).toBeVisible();
+  if (await directory.isVisible()) {
+    await directory.click();
+    await page.getByLabel("Название новой организации").fill(title);
+    await page.getByRole("button", { name: "Создать организацию", exact: true }).click();
+  } else {
+    await fresh.fill(title);
+    await page.getByRole("button", { name: "Создать команду", exact: true }).click();
+  }
 
   await expect(page.getByRole("region", { name: "Карта агентов" })).toBeVisible();
   await expect(
@@ -71,6 +80,10 @@ test("edits a multi-department organization and preserves a stale draft", async 
   await page
     .getByRole("navigation")
     .getByRole("button", { name: "Настройки", exact: true })
+    .click();
+  await page
+    .getByRole("navigation", { name: "Разделы настроек" })
+    .getByRole("button", { name: "Команда", exact: true })
     .click();
   await page.getByLabel("Название организации").fill("Локальная правка");
   expect(

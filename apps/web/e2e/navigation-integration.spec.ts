@@ -270,7 +270,9 @@ test("integrations show the discovered MCP tool catalog and journal operation", 
     });
   });
   await page.goto("/?surface=apps&integration_view=mcp");
-  await expect(page.getByLabel("Проект для интеграций")).toHaveValue(projectId);
+  await expect(
+    page.getByRole("combobox", { name: "Проект для интеграций" }).locator("..").locator("select")
+  ).toHaveValue(projectId);
   const panel = page.getByRole("region", { name: "MCP", exact: true });
   await panel.getByRole("button", { name: "Проверить MCP и показать инструменты" }).click();
   await expect(panel.getByText("read_fixture", { exact: true })).toBeVisible();
@@ -606,12 +608,14 @@ test("imports a reviewed MCP document and explains access loss", async ({ page }
     });
   });
   await page.goto("/?surface=apps&integration_view=mcp");
-  const selector = page.getByLabel("Документ для импорта");
-  await selector.selectOption(notes);
+  const selector = page.getByRole("combobox", { name: "Документ для импорта" });
+  await selector.click();
+  await page.getByRole("option", { name: /notes\.txt/ }).click();
   const document = page.getByRole("region", { name: "Документ MCP", exact: true });
   await document.getByRole("button", { name: "Предпросмотр документа" }).click();
   await expect(document).toContainText("Отдельные заметки.");
-  await selector.selectOption(report);
+  await selector.click();
+  await page.getByRole("option", { name: /report\.txt/ }).click();
   await expect(
     document.getByRole("button", { name: "Подтвердить сохранение в материалы" })
   ).toHaveCount(0);
@@ -751,6 +755,7 @@ test("renames a project, keeps pins and restores title on reload with one PATCH"
   const { writes } = await fixture(page);
   await page.goto(`/?project=${projectId}&view=project`);
   const panel = page.getByRole("tabpanel", { name: "Проект", exact: true });
+  await panel.getByRole("button", { name: "Переименовать проект" }).click();
   await panel.getByLabel("Название проекта", { exact: true }).fill("Новое название проекта");
   await panel.getByRole("button", { name: "Сохранить", exact: true }).click();
   await expect(page.locator(".topbar h1")).toHaveText("Новое название проекта");
@@ -883,7 +888,10 @@ for (const [service, app, title, inputLabel, effect] of [
     const confirm = journal.getByRole("button", { name: "Подтвердить изменение" });
     await expect(confirm).toBeEnabled();
     expect(confirms).toBe(0);
-    await journal.getByLabel("Новое состояние").selectOption("false");
+    await journal.getByRole("combobox", { name: "Новое состояние" }).click();
+    await page
+      .getByRole("option", { name: service === "gmail" ? "без звезды" : "свободен", exact: true })
+      .click();
     await expect(confirm).toBeDisabled();
     await journal.getByRole("button", { name: "Предпросмотр изменения" }).click();
     await expect(confirm).toBeEnabled();

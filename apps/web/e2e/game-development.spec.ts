@@ -169,6 +169,7 @@ test("develops a custom game, versions source files and exports an offline sourc
   }
   await page.reload();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Редактор", exact: true }).click();
   await canvas
     .getByRole("navigation", { name: "Артефакты проекта" })
     .getByRole("button", { name: /Звёздный пилот.*v2/ })
@@ -292,6 +293,7 @@ test("compares a selected game file against its saved version and never restarts
 
   await page.reload();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Редактор", exact: true }).click();
   await canvas
     .getByRole("navigation", { name: "Артефакты проекта" })
     .getByRole("button", { name: /Звёздный пилот.*v2/ })
@@ -344,6 +346,7 @@ test("undo and redo affect only the selected game file; saving and reload keep b
   await expect(undo).toBeDisabled();
   await page.reload();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Редактор", exact: true }).click();
   await canvas
     .getByRole("navigation", { name: "Артефакты проекта" })
     .getByRole("button", { name: /Звёздный пилот.*v2/ })
@@ -398,6 +401,7 @@ test("recovers source from exact ZIP without executing it and refuses invalid or
 
   await page.reload();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Редактор", exact: true }).click();
   await canvas
     .getByRole("navigation", { name: "Артефакты проекта" })
     .getByRole("button", { name: /Звёздный пилот.*v2/ })
@@ -461,6 +465,7 @@ test("renders an OBJ-lite package in the Games editor and restores its assets fr
   expect(strFromU8(entries["index.html"]!)).toContain("19 700");
   await page.reload();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Редактор", exact: true }).click();
   await canvas
     .getByRole("navigation", { name: "Артефакты проекта" })
     .getByRole("button", { name: /Звёздный пилот.*v1/ })

@@ -35,22 +35,42 @@ const basicRequired = [
     jobs: ["Verify the two-build rollback and archive synthetic results"]
   }
 ];
+const browserChecks = {
+  "Browser acceptance": ["Require every browser shard"],
+  ...Object.fromEntries(
+    [1, 2, 3, 4, 5, 6].map((n) => [
+      "Browser scenarios " + n,
+      ["Run all browser scenarios with local fixtures"]
+    ])
+  ),
+  "Browser scenarios dedicated": [
+    "Run dedicated browser suites",
+    "Verify offline PDF text and Russian-English scan recognition",
+    "Verify Koswork browser CDP engine and native-window UI assets"
+  ]
+};
 const completeRequired = [
   ...basicRequired.map((rule) =>
-    rule.key === "integrations"
+    rule.key === "core"
       ? {
           ...rule,
-          steps: {
-            verify: [
-              "Compiler, owner boundary and existing connector regressions",
-              "Stars preview migration safety",
-              "Stars combined schema and canvas",
-              "Web builder typecheck and lint",
-              "Exact candidate snapshot regressions"
-            ]
-          }
+          jobs: [...new Set([...rule.jobs, ...Object.keys(browserChecks)])],
+          steps: browserChecks
         }
-      : rule
+      : rule.key === "integrations"
+        ? {
+            ...rule,
+            steps: {
+              verify: [
+                "Compiler, owner boundary and existing connector regressions",
+                "Stars preview migration safety",
+                "Stars combined schema and canvas",
+                "Web builder typecheck and lint",
+                "Exact candidate snapshot regressions"
+              ]
+            }
+          }
+        : rule
   ),
   {
     key: "performance",

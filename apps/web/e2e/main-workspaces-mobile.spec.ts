@@ -31,7 +31,16 @@ test("keeps every main workspace usable at 390x844", async ({ page }) => {
     await expect(page.locator(".topbar h1")).toHaveText(
       workspace.button === "Koscode" ? "Новая сессия" : isChat ? "Новый чат" : workspace.button
     );
-    if (isChat) {
+    if (workspace.button === "Stars") {
+      await expect(page.getByRole("dialog", { name: "Знакомство со Stars" })).toBeVisible();
+      await page.getByRole("button", { name: "Пропустить", exact: true }).click();
+      await expect(
+        page
+          .getByRole("heading", { name: "Stars", exact: true })
+          .or(page.getByRole("region", { name: "Карта агентов" }))
+          .first()
+      ).toBeVisible();
+    } else if (isChat) {
       await expect(
         page.getByLabel(
           workspace.button === "Koscode" ? "Сообщение Koscode" : "Сообщение Kosmora",

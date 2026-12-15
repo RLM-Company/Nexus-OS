@@ -22,7 +22,9 @@ test("creates a project, streams, restores history and cancels a run", async ({ 
   const stream = await streamResponse;
   expect(stream.status()).toBe(200);
 
-  await expect(page.getByRole("heading", { name: createdBody.project.title })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: createdBody.project.title, level: 1 })
+  ).toBeVisible();
   await expect(
     page
       .getByRole("region", { name: "Главный чат проекта" })
@@ -56,7 +58,9 @@ test("creates a project, streams, restores history and cancels a run", async ({ 
   await page.reload();
   const restored = await restoredProjects;
   expect(restored.status()).toBe(200);
-  await expect(page.getByRole("heading", { name: createdBody.project.title })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: createdBody.project.title, level: 1 })
+  ).toBeVisible();
   await expect(page.getByRole("tab", { name: "Проект" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("region", { name: "Информация о проекте" })).toContainText("A0");
   await page.getByRole("tab", { name: "Чат" }).click();

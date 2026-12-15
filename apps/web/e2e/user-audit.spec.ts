@@ -124,6 +124,7 @@ test("reaches every primary workspace from the phone navigation", async ({ page 
     );
   }
 
+  await page.getByRole("button", { name: "Пропустить", exact: true }).click();
   await mobileNav.getByRole("button", { name: "Новый чат", exact: true }).click();
   await expect(page.locator(".topbar h1")).toHaveText("Новый чат");
 });
@@ -240,7 +241,7 @@ test("keeps sidebar focus on keyboard-operated controls", async ({ page }) => {
     await modeTrigger.focus();
     await page.keyboard.press("Enter");
     await expect(modeMenu).toHaveAttribute("open", "");
-    const destinations = name === "Kosmora" ? ["Kosmora"] : ["Kosmora", "Koscode"];
+    const destinations = name === "Kosmora" ? ["Kosmora"] : ["Kosmora", "Work", "Koscode"];
     for (const destination of destinations) {
       await page.keyboard.press("Tab");
       await expect(modeMenu.getByRole("button", { name: destination, exact: true })).toBeFocused();

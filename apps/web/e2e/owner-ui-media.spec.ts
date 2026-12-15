@@ -29,7 +29,7 @@ test("centered mode control and project creation without a model call", async ({
   await switcher.getByRole("button", { name: "Kosmora AI" }).click();
   await page.screenshot({ path: "../../qa/owner-ui-centered.png" });
   const projects = page.locator("#sidebar-project-list");
-  await expect(projects.locator(":scope > button").first()).toHaveText("Создать проект+");
+  await expect(projects.locator(":scope > button").first()).toHaveText("Создать проект");
   await projects.getByRole("button", { name: "Создать проект", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Создать проект", exact: true });
   await dialog.getByLabel("Название проекта", { exact: true }).fill("Пустой проект проверки");
@@ -143,13 +143,11 @@ test("media uses generator workspaces, local references and no fake prompt resul
     c.height = 64;
     return c.toDataURL().split(",")[1]!;
   });
-  await page
-    .getByLabel("Файлы референсов", { exact: true })
-    .setInputFiles({
-      name: "offline.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(localPng, "base64")
-    });
+  await page.getByLabel("Файлы референсов", { exact: true }).setInputFiles({
+    name: "offline.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(localPng, "base64")
+  });
   const removeReference = page.getByRole("button", { name: /Убрать референс offline/ });
   await expect(removeReference).toBeVisible();
   await expect(

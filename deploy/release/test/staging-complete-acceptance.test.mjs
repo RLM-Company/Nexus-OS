@@ -18,7 +18,18 @@ const fixture = () => ({
       "pull_request",
       {
         "Verify monorepo": [],
-        "Browser acceptance": [],
+        "Browser acceptance": ["Require every browser shard"],
+        "Browser scenarios 1": ["Run all browser scenarios with local fixtures"],
+        "Browser scenarios 2": ["Run all browser scenarios with local fixtures"],
+        "Browser scenarios 3": ["Run all browser scenarios with local fixtures"],
+        "Browser scenarios 4": ["Run all browser scenarios with local fixtures"],
+        "Browser scenarios 5": ["Run all browser scenarios with local fixtures"],
+        "Browser scenarios 6": ["Run all browser scenarios with local fixtures"],
+        "Browser scenarios dedicated": [
+          "Run dedicated browser suites",
+          "Verify offline PDF text and Russian-English scan recognition",
+          "Verify Koswork browser CDP engine and native-window UI assets"
+        ],
         "Code sandbox isolation": [],
         "Studio image HTTP recovery (synthetic)": []
       }
@@ -104,7 +115,7 @@ const fixture = () => ({
     },
     total_count: Object.keys(jobs).length,
     jobs: Object.entries(jobs).map(([name, steps], j) => ({
-      id: i * 10 + j + 1,
+      id: i * 100 + j + 1,
       name,
       head_sha: commit,
       run_id: i + 1,
@@ -191,5 +202,18 @@ test("unexpected jobs cannot silently expand the accepted profile", () => {
   const entry = gate(input, 451544466);
   entry.jobs.push({ ...entry.jobs[0], id: 9999, name: "unreviewed job" });
   entry.total_count++;
+  assert.equal(assess(input).technical_snapshot_passed, false);
+});
+
+test("the aggregate browser result never substitutes for every shard and dedicated suite", () => {
+  for (const name of ["1", "2", "3", "4", "5", "6", "dedicated"]) {
+    const input = fixture();
+    const core = gate(input, 338876331);
+    core.jobs = core.jobs.filter((item) => item.name !== "Browser scenarios " + name);
+    core.total_count = core.jobs.length;
+    assert.equal(assess(input).technical_snapshot_passed, false);
+  }
+  const input = fixture();
+  job(input, 338876331, "Browser scenarios dedicated").steps[1].conclusion = "skipped";
   assert.equal(assess(input).technical_snapshot_passed, false);
 });

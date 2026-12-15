@@ -120,10 +120,12 @@ test("catalog reflects account access for the selected project", async ({ page }
   });
   await expect(gmail.getByText("Подключён", { exact: true }).first()).toBeVisible();
   await expect(calendar).toContainText("OAuth требует настройки");
-  const project = page.getByLabel("Проект для интеграций");
-  await project.selectOption("catalog-b");
+  const project = page.getByRole("combobox", { name: "Проект для интеграций" });
+  await project.click();
+  await page.getByRole("option", { name: "catalog-b", exact: true }).click();
   await expect(gmail).toContainText("Доступ истёк или отозван");
   fail = true;
-  await project.selectOption("catalog-a");
+  await project.click();
+  await page.getByRole("option", { name: "catalog-a", exact: true }).click();
   await expect(gmail).toContainText("Не удалось проверить доступ");
 });

@@ -15,7 +15,10 @@ for (const surface of ["studio", "skills"] as const) {
     await expect(page).toHaveURL(/(?:\?|&)mode=coscode(?:&|$)/);
     await expect(page.locator(".topbar h1")).toHaveText("Новая сессия");
     await expect(trigger.locator(".brand-name")).toHaveText("Koscode");
-    await expect(disclosure.locator('button[aria-current="page"]')).toHaveAccessibleName("Koscode");
+    await expect(disclosure.locator('button[aria-current="page"]')).toHaveAttribute(
+      "aria-label",
+      "Koscode"
+    );
     await expect(disclosure).not.toHaveAttribute("open");
     await expect(trigger).toBeFocused();
   });

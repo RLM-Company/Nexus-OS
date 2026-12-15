@@ -116,13 +116,11 @@ test("a reference deep link cannot preload an image when editing is unavailable"
     c.height = 64;
     return c.toDataURL().split(",")[1]!;
   });
-  await page
-    .getByLabel("Файлы референсов", { exact: true })
-    .setInputFiles({
-      name: "offline.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(localPng, "base64")
-    });
+  await page.getByLabel("Файлы референсов", { exact: true }).setInputFiles({
+    name: "offline.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(localPng, "base64")
+  });
   const removeReference = page.getByRole("button", { name: /Убрать референс offline/ });
   await expect(removeReference).toBeVisible();
   await expect(
