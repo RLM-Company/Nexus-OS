@@ -1,4 +1,4 @@
-name: Temporary Stars formatting # one-time run
+name: Temporary Stars formatting # second pass
 
 on:
   push:
