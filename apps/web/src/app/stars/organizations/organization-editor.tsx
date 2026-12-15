@@ -473,7 +473,9 @@ export function OrganizationEditor({
                             ...participant.agent_profile!,
                             communication: {
                               ...agentCommunication,
-                              language: e.target.value as NonNullable<AgentCommunication["language"]>
+                              language: e.target.value as NonNullable<
+                                AgentCommunication["language"]
+                              >
                             }
                           }
                         })

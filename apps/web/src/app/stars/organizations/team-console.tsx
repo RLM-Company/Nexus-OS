@@ -2051,13 +2051,21 @@ export function TeamConsole({
                       <summary>История конфигураций агентов</summary>
                       <label>
                         Агент
-                        <select value={historyAgent} onChange={(e) => setHistoryAgent(e.target.value)}>
+                        <select
+                          value={historyAgent}
+                          onChange={(e) => setHistoryAgent(e.target.value)}
+                        >
                           <option value="">Выберите агента</option>
                           {organization.configuration.participants
                             .filter((p) => p.kind === "agent")
                             .map((p) => (
                               <option key={p.id} value={p.id}>
-                                {p.name}{p.archived ? " · Архив" : p.status === "retired" ? " · Удалён" : ""}
+                                {p.name}
+                                {p.archived
+                                  ? " · Архив"
+                                  : p.status === "retired"
+                                    ? " · Удалён"
+                                    : ""}
                               </option>
                             ))}
                         </select>

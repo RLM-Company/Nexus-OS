@@ -756,7 +756,15 @@ export class StarsOrgStore {
           .prepare(
             "UPDATE stars_organization_task_plans SET organization_version=?,version=?,state_json=? WHERE id=? AND owner_id=? AND team_scope=? AND version=?"
           )
-          .run(org.version, next.version, JSON.stringify(next), id, ownerId, teamScope, plan.version);
+          .run(
+            org.version,
+            next.version,
+            JSON.stringify(next),
+            id,
+            ownerId,
+            teamScope,
+            plan.version
+          );
         if (Number(result.changes) !== 1) throw new StarsOrganizationStoreError("STALE_VERSION");
         return next;
       }
