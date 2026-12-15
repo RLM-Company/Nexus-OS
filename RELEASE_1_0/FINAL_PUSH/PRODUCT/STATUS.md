@@ -8,13 +8,13 @@ Snapshot: 15 December 2026. This is a working register, not a release approval.
 | Base SHA                      | `bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94`                                                                      |
 | Work branch                   | `final/stars-studio-product`                                                                                    |
 | Draft PR                      | #1080                                                                                                           |
-| Current head at this register | `4cb793b844611edcd5a4f74893f7c3d690e36ebb`                                                                      |
+| Current head at this register | `5f40e502cc95fc432d9ccac57179baa4b59c2deb`                                                                      |
 | Owner-facing scope            | Stars, map, collaboration, Studio user experience and the modules listed in the FINAL PUSH brief                |
 | Excluded ownership            | Shared model runtime, providers, billing, security, deployment, Koswork/Koscode and Computer Use infrastructure |
 
 ## Current execution state
 
-**A01 — Agent lifecycle: PARTIAL.** Safe agent duplication is implemented in this branch. It creates fresh principal/assignment IDs, copies profile and active structural positions, starts the copy paused, converts a copied chief role to executor, and does not copy conversations, task history, memory or per-agent resource limits. Archive/restore is not implemented. Retired records are immutable tombstones. General transfer of unfinished work is not implemented; the existing WorkDAG reassignment path is deliberately narrow and only admits a failed first attempt under strict no-side-effect conditions.
+**A01 — Agent lifecycle: PARTIAL.** Safe agent duplication is implemented in this branch. It creates fresh principal/assignment IDs, copies profile and active structural positions, starts the copy paused, converts a copied chief role to executor, and does not copy conversations, task history, memory or per-agent resource limits. Archive/restore is implemented with transactional guards against open tasks and active executions. Retired records are immutable tombstones. Owner-confirmed transfer of unstaged tasks is implemented through the API and task console, preserving node IDs, reports, dependencies and transfer history. Transfers require a current organization version and are rejected if any graph has been staged for the plan. The existing WorkDAG reassignment path remains deliberately narrow. Exact-head tests and browser acceptance are pending; broad running-task transfer is not complete.
 
 **A02 — Customization: PARTIAL.** Existing controls cover name, role/function, behavior, instructions, autonomy, communication tone, verbosity, address, emoji, skill tags and connected-integration tags. Preferred language, working schedule, server-synced visual identity and explicit per-tool permission editing need a separate audit.
 

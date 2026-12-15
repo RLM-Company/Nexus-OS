@@ -193,3 +193,88 @@ it("records dependencies and owner reports without starting execution or crossin
     db.close();
   }
 });
+
+it("authorizes task transfer only for the owner and preserves dependency and report history", async () => {
+  const db = openDatabase(":memory:");
+  const app = Fastify();
+  try {
+    await runMigrations(db);
+    const store = new StarsOrgStore(db.sqlite);
+    let identity = {
+      owner_id: "alice",
+      actor_id: "alice",
+      actor_kind: "owner",
+      assurance: "local",
+      session_id: "test",
+      authenticated_at: "2026-12-09T00:00:00.000Z",
+      expires_at: "2099-12-09T00:00:00.000Z"
+    } as IdentityContext;
+    registerStarsMissionRoutes({
+      app,
+      store: { get: () => null, list: () => [], save: (value: unknown) => value } as never,
+      orgStore: store,
+      identityFor: () => identity
+    });
+    const org = store.createOrganization("alice", "alice", "transfer-api", {
+      ...config,
+      participants: [...config.participants, { ...config.participants[0]!, id: "p2" }],
+      assignments: [...config.assignments, { ...config.assignments[0]!, id: "a2", participant_id: "p2" }]
+    });
+    const input: OrganizationTaskPlanInput = {
+      client_request_id: "plan",
+      expected_version: 1,
+      title: "Release",
+      nodes: [
+        { id: "done", title: "Done", goal: "First", assignment_id: "a", depends_on: [] },
+        { id: "next", title: "Next", goal: "Second", assignment_id: "a", depends_on: ["done"] }
+      ]
+    };
+    const base = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope) + "/task-plans";
+    const created = await app.inject({ method: "POST", url: base, payload: input });
+    expect(created.statusCode).toBe(200);
+    const plan = created.json<OrganizationTaskPlanView>();
+    const endpoint = base + "/" + plan.id;
+    const report = await app.inject({
+      method: "POST",
+      url: endpoint + "/report",
+      payload: {
+        expected_plan_version: 1,
+        expected_organization_version: 1,
+        node_id: "done",
+        action: "accept_report",
+        report: "Verified"
+      }
+    });
+    expect(report.statusCode).toBe(200);
+    const body = {
+      expected_plan_version: 2,
+      expected_organization_version: 1,
+      node_id: "next",
+      assignment_id: "a2",
+      reason: "Transfer remaining work",
+      confirm: true
+    };
+    const transfer = (payload = body) =>
+      app.inject({ method: "POST", url: endpoint + "/transfer", payload });
+    identity = { ...identity, actor_id: "worker" };
+    expect((await transfer()).statusCode).toBe(403);
+    identity = { ...identity, actor_id: "bob", owner_id: "bob" };
+    expect((await transfer()).statusCode).toBe(404);
+    identity = { ...identity, actor_id: "alice", owner_id: "alice" };
+    expect((await transfer({ ...body, confirm: false })).statusCode).toBe(400);
+    expect((await transfer({ ...body, node_id: "done" })).statusCode).toBe(422);
+    expect((await transfer({ ...body, assignment_id: "a" })).statusCode).toBe(422);
+    const result = await transfer();
+    expect(result.statusCode).toBe(200);
+    const next = result.json<OrganizationTaskPlanView>();
+    expect(next.version).toBe(3);
+    expect(next.reports).toEqual(report.json<OrganizationTaskPlanView>().reports);
+    expect(next.input.nodes[1]).toEqual({ ...input.nodes[1], assignment_id: "a2" });
+    expect(next.transfers?.[0]).toMatchObject({ node_id: "next", to_assignment_id: "a2" });
+    expect((await transfer()).statusCode).toBe(409);
+    expect(db.sqlite.prepare("SELECT id FROM work_dags").all()).toEqual([]);
+  } finally {
+    await app.close();
+    db.close();
+  }
+});
