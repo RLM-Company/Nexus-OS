@@ -86,3 +86,106 @@ it("retirement preserves principals and requires a replacement for live subordin
   expect(teamPlanets(next, canvas)).toHaveLength(1);
   expect(teamPlanets(next, canvas)[0]!.satellite_of).toBeNull();
 });
+
+
+it("copies an agent profile and all active positions without copying its budget limits", () => {
+  const base = quickAgent(empty, fields);
+  const configured: StarsOrganizationInput = {
+    ...base,
+    departments: [
+      ...base.departments,
+      { id: "dept-two", name: "Второе подразделение", parent_id: null, autonomy: "A3" }
+    ],
+    participants: base.participants.map((person) =>
+      person.id === "one"
+        ? {
+            ...person,
+            status: "paused",
+            autonomy: "A4",
+            resource_limits: { max_model_requests: 12 },
+            agent_profile: {
+              function: "Исследователь",
+              behavior: "Сомневается и проверяет",
+              instructions: "Сверяй первичные источники",
+              lifetime: "temporary",
+              communication: {
+                tone: "analytic",
+                verbosity: "detailed",
+                address: "formal",
+                emoji: "none"
+              }
+            }
+          }
+        : person
+    ),
+    assignments: [
+      ...base.assignments,
+      {
+        id: "job-two",
+        participant_id: "one",
+        department_id: "dept-two",
+        manager_assignment_id: null,
+        role: "manager",
+        title: "Руководитель исследований",
+        autonomy: "A3",
+        status: "active",
+        instructions: "Только второй бизнес"
+      }
+    ]
+  };
+  const ids = ["copy-person", "copy-job-one", "copy-job-two"];
+  const copied = copyAgent(configured, "one", () => ids.shift()!);
+  expect(copied.participants).toHaveLength(2);
+  expect(copied.participants[1]).toMatchObject({
+    id: "copy-person",
+    name: "Лира (копия)",
+    kind: "agent",
+    autonomy: "A4",
+    status: "paused",
+    agent_profile: {
+      function: "Исследователь",
+      behavior: "Сомневается и проверяет",
+      instructions: "Сверяй первичные источники",
+      lifetime: "temporary",
+      communication: {
+        tone: "analytic",
+        verbosity: "detailed",
+        address: "formal",
+        emoji: "none"
+      }
+    }
+  });
+  expect(copied.participants[1]).not.toHaveProperty("resource_limits");
+  expect(copied.assignments.slice(1)).toEqual([
+    {
+      ...configured.assignments[0]!,
+      id: "copy-job-one",
+      participant_id: "copy-person",
+      role: "executor"
+    },
+    {
+      ...configured.assignments[1]!,
+      id: "copy-job-two",
+      participant_id: "copy-person"
+    }
+  ]);
+  expect(configured.participants[0]!.id).toBe("one");
+});
+
+it("uses a distinct name for repeated copies and rejects non-agent or retired principals", () => {
+  const first = quickAgent(empty, fields);
+  const copied = copyAgent(first, "one", () => "copy-one");
+  const secondIds = ["copy-two", "copy-two-job"];
+  const twice = copyAgent(copied, "one", () => secondIds.shift()!);
+  expect(twice.participants[2]!.name).toBe("Лира (копия 2)");
+  const human = {
+    ...first,
+    participants: first.participants.map((p) => ({ ...p, kind: "human" as const, agent_profile: undefined }))
+  };
+  expect(() => copyAgent(human, "one", () => "unused")).toThrow("ИИ-агента");
+  const retired = {
+    ...first,
+    participants: first.participants.map((p) => ({ ...p, status: "retired" as const }))
+  };
+  expect(() => copyAgent(retired, "one", () => "unused")).toThrow("ИИ-агента");
+});

@@ -26,6 +26,7 @@ import {
   teamPlanets,
   reportingEdges,
   quickAgent,
+  copyAgent,
   retireAgent,
   permissionLabels,
   levelNumber,
@@ -945,6 +946,33 @@ export function TeamConsole({
       });
     return () => controller.abort();
   }, [section, organization.version]);
+  const duplicateAgent = () => {
+    if (!participant || participant.kind !== "agent" || disabled) return;
+    if (
+      !window.confirm(
+        "Создать отдельного агента с теми же настройками? Новая копия будет приостановлена. История, память, задачи и лимиты не копируются."
+      )
+    )
+      return;
+    try {
+      const next = copyAgent(draft, participant.id);
+      const created = next.participants[next.participants.length - 1]!;
+      const source = planets.find((item) => item.participant_id === participant.id);
+      const coords = new Map(
+        planets.map((item) => [item.participant_id, { x: item.x, y: item.y }] as const)
+      );
+      if (source) coords.set(created.id, { x: bounds(source.x + 150), y: bounds(source.y + 100) });
+      placement.current = { id: created.id, coords };
+      setSkins((current) => ({ ...current, [created.id]: costume(participant.id) }));
+      onSave(next);
+      setSelected(created.id);
+      setSelectedEdge("");
+      setInspectorTab("overview");
+      setNotice("Создана отдельная копия агента. Она приостановлена до вашего решения.");
+    } catch (error) {
+      setMapIssue(error instanceof Error ? error.message : "Не удалось скопировать агента.");
+    }
+  };
   const submitForm = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -1744,6 +1772,15 @@ export function TeamConsole({
                           <WorkspaceIcon name="settings" />
                           Настроить
                         </button>
+                        {participant?.kind === "agent" && (
+                          <button
+                            className="button subtle"
+                            onClick={duplicateAgent}
+                            disabled={disabled}
+                          >
+                            Копировать агента
+                          </button>
+                        )}
                         <button
                           className="button subtle"
                           disabled={disabled}
