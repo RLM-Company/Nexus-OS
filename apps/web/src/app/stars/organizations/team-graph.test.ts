@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { isStarsOrganizationInput, type StarsOrganizationInput } from "@cosmora/contracts";
-import { teamPlanets, quickAgent, retireAgent, reportingEdges } from "./team-graph";
+import { teamPlanets, quickAgent, copyAgent, retireAgent, reportingEdges } from "./team-graph";
 
 const empty: StarsOrganizationInput = {
   name: "Team",
@@ -178,14 +178,11 @@ it("uses a distinct name for repeated copies and rejects non-agent or retired pr
   const secondIds = ["copy-two", "copy-two-job"];
   const twice = copyAgent(copied, "one", () => secondIds.shift()!);
   expect(twice.participants[2]!.name).toBe("Лира (копия 2)");
-  const human = {
-    ...first,
-    participants: first.participants.map((p) => ({ ...p, kind: "human" as const, agent_profile: undefined }))
-  };
+  const human = structuredClone(first);
+  human.participants[0]!.kind = "human";
+  delete human.participants[0]!.agent_profile;
   expect(() => copyAgent(human, "one", () => "unused")).toThrow("ИИ-агента");
-  const retired = {
-    ...first,
-    participants: first.participants.map((p) => ({ ...p, status: "retired" as const }))
-  };
+  const retired = structuredClone(first);
+  retired.participants[0]!.status = "retired";
   expect(() => copyAgent(retired, "one", () => "unused")).toThrow("ИИ-агента");
 });
