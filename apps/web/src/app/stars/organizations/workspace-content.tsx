@@ -54,7 +54,10 @@ const unavailable = (error: unknown) =>
 const same = (a: StarsOrganizationInput, b: StarsOrganizationInput) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-export default function OrganizationsPage({ embedded = false }: { embedded?: boolean } = {}) {
+export default function OrganizationsPage({
+  embedded = false,
+  onHome
+}: { embedded?: boolean; onHome?: () => void } = {}) {
   const [firstLook, setFirstLook] = useState(false);
   const [directory, setDirectory] = useState<Directory>({ items: [], next_cursor: null });
   const [record, setRecord] = useState<RecordView | null>(null);
@@ -527,7 +530,17 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
         )}
         {!firstLook && (
           <section>
-            <Link href="/">← В Kosmora</Link>
+            <Link
+              href="/"
+              onNavigate={(event) => {
+                if (onHome) {
+                  event.preventDefault();
+                  onHome();
+                }
+              }}
+            >
+              ← В Kosmora
+            </Link>
             <h1>Stars</h1>
             {busy && !pendingCreate ? (
               <p role="status">Открываем карту…</p>
@@ -579,7 +592,17 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
     <Container data-stellar-directory="" className={styles.page} aria-label="Organization Canvas">
       <header className={styles.header}>
         <div>
-          <Link href="/">← В Kosmora</Link>
+          <Link
+            href="/"
+            onNavigate={(event) => {
+              if (onHome) {
+                event.preventDefault();
+                onHome();
+              }
+            }}
+          >
+            ← В Kosmora
+          </Link>
           <Link href="/stars/organizations/members">Мои приглашения</Link>
           <Link href="/agent-studio">Agent Studio</Link>
           <h1>Stars</h1>

@@ -84,6 +84,8 @@ type Props = {
   onOpenProject: (id: string, view?: "chat" | "plan" | "project" | "context") => void;
   onLibraryProjectCreated: (id: string) => void;
   studioDrafts?: Map<string, string>;
+  studioOwnerPending?: boolean;
+  onHome?: () => void;
   dataRecoveryOwner?: string | null;
   onDataProjectAvailable: () => void;
   onCompose: (prompt: string, files?: ChatAttachment[]) => void;
@@ -941,6 +943,12 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
 }
 
 export function WorkspaceSections(props: Props) {
+  // Do not mount an editable room under a temporary anonymous key during hydration.
+  if (
+    props.studioOwnerPending &&
+    ["sites", "games", "presentations", "research"].includes(props.surface)
+  )
+    return <p role="status">Открываю рабочую область…</p>;
   const roomKey = JSON.stringify([
     props.dataRecoveryOwner ?? null,
     props.activeProjectId ?? null,
@@ -955,7 +963,7 @@ export function WorkspaceSections(props: Props) {
       content = <Code {...props} />;
       break;
     case "multi-agent":
-      content = <OrganizationsPage embedded />;
+      content = <OrganizationsPage embedded {...(props.onHome ? { onHome: props.onHome } : {})} />;
       break;
     case "skills":
       content = <Skills {...props} />;

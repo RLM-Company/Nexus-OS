@@ -723,7 +723,11 @@ export default function Home() {
   function toggleSearch() {
     if (searchVisible) {
       setNavigationQuery("");
-      searchTrigger.current?.focus();
+      window.requestAnimationFrame(() => {
+        if (!navigationSearchRef.current && document.activeElement === document.body)
+          searchTrigger.current?.focus({ preventScroll: true });
+      });
+      searchTrigger.current?.focus({ preventScroll: true });
     }
     showSearch(!searchVisible);
   }
@@ -2775,7 +2779,11 @@ export default function Home() {
                 }
               }}
               onKeyDown={(event) => {
-                if (event.key === "Escape") toggleSearch();
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  toggleSearch();
+                }
               }}
             />
             {navigationQuery && (
@@ -4519,6 +4527,11 @@ export default function Home() {
               void openProject(id, "chat", "files");
             }}
             studioDrafts={studioDrafts}
+            onHome={() => selectSurface("manager")}
+            studioOwnerPending={
+              draftOwnerScope === undefined &&
+              (typeof window === "undefined" || !desktopDraftBridge(window))
+            }
             dataRecoveryOwner={draftOwnerScope ?? null}
             onDataProjectAvailable={() => {
               void loadProjects().catch(() => undefined);
