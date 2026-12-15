@@ -1,4 +1,4 @@
-name: Temporary Stars formatting
+name: Temporary Stars formatting # one-time run
 
 on:
   push:
