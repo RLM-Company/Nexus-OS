@@ -30,7 +30,13 @@ test("Studio agent carries messages and references into a continuing chat", asyn
     const original = window.fetch;
     let run = 0;
     window.fetch = (url, init) => {
-      if (!String(url).startsWith("/api/v1/chats")) return original(url, init);
+      // The shell loads the chat list concurrently. Only stub the Studio conversation.
+      const path = String(url);
+      const send =
+        init?.method === "POST" &&
+        (path === "/api/v1/chats" || path === "/api/v1/chats/demo/messages");
+      const read = (init?.method ?? "GET") === "GET" && path === "/api/v1/chats/demo";
+      if (!send && !read) return original(url, init);
       if (init?.method === "POST") {
         const body = JSON.parse(String(init.body));
         if (
