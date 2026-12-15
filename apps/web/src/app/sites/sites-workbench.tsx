@@ -470,7 +470,7 @@ function SiteProject({
     });
   const [options, setOptions] = useState(false);
   const [wide, setWide] = useState(false);
-  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(() => !game && !!projectId);
   const input = useRef<HTMLTextAreaElement>(null);
   const ready =
     !!brief.trim() &&

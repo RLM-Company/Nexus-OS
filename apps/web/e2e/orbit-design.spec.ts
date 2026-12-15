@@ -19,16 +19,23 @@ test("Orbit keeps real chat controls, reversible model menu and keyboard focus",
   await page.keyboard.press("Escape");
   await expect(picker).toHaveJSProperty("open", false);
   await expect(summary).toBeFocused();
-  await page.getByRole("button", { name: "Koscode", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Koscode", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true"
-  );
+  await page
+    .getByRole("group", { name: "Режим нового чата" })
+    .getByRole("button", { name: "Work", exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole("group", { name: "Режим нового чата" })
+      .getByRole("button", { name: "Work", exact: true })
+  ).toHaveAttribute("aria-pressed", "true");
   const indicator = page.locator(".orbit-mode-indicator");
   await expect(indicator).toBeVisible();
   await expect
     .poll(async () => {
-      const active = await page.getByRole("button", { name: "Koscode", exact: true }).boundingBox();
+      const active = await page
+        .getByRole("group", { name: "Режим нового чата" })
+        .getByRole("button", { name: "Work", exact: true })
+        .boundingBox();
       const background = await indicator.boundingBox();
       return Math.abs(active!.x - background!.x);
     })

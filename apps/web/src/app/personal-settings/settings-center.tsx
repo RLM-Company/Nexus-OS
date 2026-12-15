@@ -103,7 +103,9 @@ export function SettingsCenter({
       setTab(
         resolveTab(
           standalone
-            ? location.hash.slice(1) || initialTab
+            ? /(?:^#|&)(?:drive_state|drive_code|drive_error|drive_result)=/.test(location.hash)
+              ? "drive-storage"
+              : location.hash.slice(1) || initialTab
             : initialTab === "general"
               ? new URLSearchParams(location.search).get("tab") || initialTab
               : initialTab

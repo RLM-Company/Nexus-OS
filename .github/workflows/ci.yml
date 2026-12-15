@@ -52,11 +52,11 @@ jobs:
         run: pnpm demo:rehearse
 
   browser-shard:
-    name: Browser scenarios ${{ matrix.shard }}/6
+    name: Browser scenarios ${{ matrix.shard }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, dedicated]
     # Pin browser/OCI host: ubuntu-latest moved to 26.04, whose package mirror
     # failed with HTTP 403 while installing Chromium dependencies.
     runs-on: ubuntu-24.04
@@ -88,6 +88,7 @@ jobs:
         run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
 
       - name: Run all browser scenarios with local fixtures
+        if: matrix.shard != 'dedicated'
         env:
           KOSMORA_E2E_PRODUCTION: "1"
           NEXT_TELEMETRY_DISABLED: "1"
@@ -95,7 +96,7 @@ jobs:
         run: pnpm --filter @cosmora/web exec playwright test --shard=${{ matrix.shard }}/6
 
       - name: Run dedicated browser suites
-        if: matrix.shard == 1
+        if: matrix.shard == 'dedicated'
         env:
           KOSMORA_E2E_PRODUCTION: "1"
           NEXT_TELEMETRY_DISABLED: "1"
@@ -105,21 +106,21 @@ jobs:
           pnpm --filter @cosmora/web test:e2e:memory
 
       - name: Verify offline PDF text and Russian-English scan recognition
-        if: matrix.shard == 1
+        if: matrix.shard == 'dedicated'
         run: |
           npm ci --ignore-scripts --omit=optional --prefix desktop/windows/document-reader/deps
           node desktop/windows/document-reader/prepare.cjs
           node desktop/windows/ci/document-reader-smoke.cjs
 
       - name: Verify Koswork browser CDP engine and native-window UI assets
-        if: matrix.shard == 1
+        if: matrix.shard == 'dedicated'
         env:
           KOSWORK_BROWSER_SCREENSHOT: ${{ runner.temp }}/koswork-browser-home.png
           KOSWORK_CORRECTIONS_SCREENSHOT: ${{ runner.temp }}/koswork-corrections.png
         run: node desktop/windows/ci/browser-dom-smoke.cjs
 
       - name: Preserve Koswork browser preview
-        if: matrix.shard == 1
+        if: matrix.shard == 'dedicated'
         uses: actions/upload-artifact@v4
         with:
           name: koswork-browser-preview

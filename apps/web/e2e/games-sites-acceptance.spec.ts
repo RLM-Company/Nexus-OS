@@ -151,6 +151,8 @@ test("agent repair loop: runtime error returns to the agent, fixed version runs"
   await page.goto(`/?surface=games&project=${id}`);
   await page.getByRole("button", { name: "Разработка игры", exact: true }).click();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Движок и стиль", exact: true }).click();
+  await page.getByRole("combobox", { name: "Движок игры" }).selectOption("legacy");
   await page
     .getByRole("textbox", { name: "Что создаём?", exact: true })
     .fill("E2E_GAME_SOURCE: платформер про лунного робота");

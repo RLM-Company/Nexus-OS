@@ -148,6 +148,10 @@ export function AccountMenu({
               </button>
             )
           )}
+          <Link href="/model-status" onClick={close}>
+            <Icon name="bolt" />
+            Модель и API
+          </Link>
           {controlCenterHref && (
             <Link href={controlCenterHref} onClick={close}>
               <Icon name="settings" />

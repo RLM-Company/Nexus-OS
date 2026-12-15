@@ -46,6 +46,7 @@ test("Documents 2.0 creates, edits, reloads, exports and reviews evidence with a
   await page.goto("/?project=" + project + "&surface=files");
   const studio = page.getByRole("region", { name: "Documents 2.0 — шаблоны" });
   await studio.getByRole("button", { name: "Открыть шаблоны", exact: true }).click();
+  await expect(studio).toHaveCount(1);
   await studio.getByRole("button", { name: /Пустой документ/ }).click();
   await studio.getByLabel("Название документа", { exact: true }).fill("DOCS-E2E-FIXTURE");
   await studio.getByRole("button", { name: "Создать черновик", exact: true }).click();

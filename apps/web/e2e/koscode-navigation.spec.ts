@@ -41,6 +41,7 @@ test("Koscode sidebar groups sessions by project without duplicate chat navigati
       .getByRole("link", { name: "Задачи и проверки", exact: true })
       .and(panel.locator(`a[href="/code-agent?project=${projectId}"]`))
   ).toHaveAttribute("href", `/code-agent?project=${projectId}`);
+  await sidebar.getByRole("button", { name: "Найти сессию или проект" }).click();
   await sidebar
     .getByRole("textbox", { name: "Поиск сессий и проектов Koscode" })
     .fill("несуществующая-сессия");

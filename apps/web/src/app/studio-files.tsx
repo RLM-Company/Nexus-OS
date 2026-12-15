@@ -762,8 +762,16 @@ export function StudioFiles({
           )}
         </>
       )}
-      {projectId && <DocumentsV2TemplatePanel key={projectId} projectId={projectId} />}
-      <details className="office-fold">
+      {projectId && (
+        <DocumentsV2TemplatePanel key={`templates:${projectId}`} projectId={projectId} />
+      )}
+      <details
+        className="office-fold"
+        open={
+          typeof window !== "undefined" &&
+          new URLSearchParams(window.location.search).has("officeRestore")
+        }
+      >
         <summary>Редактирование Office · DOCX, XLSX, PPTX</summary>
         <OfficeDocumentWorkspace />
       </details>

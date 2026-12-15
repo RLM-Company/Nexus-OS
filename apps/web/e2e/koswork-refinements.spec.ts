@@ -10,8 +10,8 @@ test("new-chat mode preserves draft, stores Work and stays between title and act
   const modes = page.getByRole("group", { name: "Режим нового чата" });
   await input.fill("Режим работы " + crypto.randomUUID().slice(0, 6));
   const draft = await input.inputValue();
-  await modes.getByRole("button", { name: "Работа", exact: true }).click();
-  await expect(modes.getByRole("button", { name: "Работа", exact: true })).toHaveAttribute(
+  await modes.getByRole("button", { name: "Work", exact: true }).click();
+  await expect(modes.getByRole("button", { name: "Work", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true"
   );
@@ -121,7 +121,7 @@ test("effort drag commits once on release and failed save restores previous valu
   await page.mouse.move(box!.x + 8, box!.y + box!.height / 2);
   await page.mouse.down();
   await page.mouse.move(box!.x + box!.width - 8, box!.y + box!.height / 2, { steps: 12 });
-  await expect(slider).toHaveAttribute("aria-valuetext", "Высокие");
+  await expect(slider).toHaveAttribute("aria-valuetext", "Высокое");
   expect(saves).toBe(0);
   await page.mouse.up();
   await expect(slider).toBeEnabled();
@@ -132,7 +132,7 @@ test("effort drag commits once on release and failed save restores previous valu
   await slider.focus();
   await slider.press("Home");
   await expect(page.getByText("Усилия не изменены. Повторите выбор.")).toBeVisible();
-  await expect(slider).toHaveAttribute("aria-valuetext", "Высокие");
+  await expect(slider).toHaveAttribute("aria-valuetext", "Высокое");
   expect(effort).toBe("high");
   expect(saves).toBe(2);
 });

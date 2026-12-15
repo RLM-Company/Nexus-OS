@@ -131,6 +131,9 @@ test("Project tables survive a lost save response, conflicts, reload and restore
   ).toBe("8");
   await page.reload();
   await page.getByRole("button", { name: "Таблицы и диаграммы", exact: true }).click();
+  const library = page.locator("details.sheet-library");
+  if (!(await library.evaluate((el) => el.hasAttribute("open"))))
+    await library.locator("summary").click();
   await panel.getByLabel("Сохранённые таблицы").selectOption(id);
   await panel.getByRole("button", { name: "Открыть таблицу проекта", exact: true }).click();
   await page.getByLabel("Редактировать ячейки").check();
@@ -212,6 +215,9 @@ test("table restore review pins the shown server version, protects later local e
   await page.goto(`/?project=${project}&surface=files`);
   await page.getByRole("button", { name: "Таблицы и диаграммы", exact: true }).click();
   const panel = page.getByRole("region", { name: "Таблицы проекта", exact: true });
+  const library = page.locator("details.sheet-library");
+  if (!(await library.evaluate((el) => el.hasAttribute("open"))))
+    await library.locator("summary").click();
   await panel.getByLabel("Сохранённые таблицы").selectOption(id);
   await panel.getByRole("button", { name: "Открыть таблицу проекта", exact: true }).click();
   await expect(panel).toContainText("Открыта версия 2");

@@ -24,6 +24,7 @@ async function create(page: Page, request: APIRequestContext, genre: "arcade" | 
   await page.goto(`/?surface=games&project=${id}`);
   await page.getByRole("button", { name: "Готовые механики", exact: true }).click();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Механика", exact: true }).click();
   await page.getByRole("combobox", { name: "Механика игры", exact: true }).selectOption(genre);
   await page
     .getByRole("textbox", { name: "Что создаём?", exact: true })

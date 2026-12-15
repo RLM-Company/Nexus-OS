@@ -27,6 +27,7 @@ test("search opens collapsed desktop history and can be cleared", async ({ page 
   await expect(sidebar.getByRole("button", { name: /Особый девятый чат/ })).toBeVisible();
   await sidebar.getByRole("button", { name: /Чаты 9/ }).click();
   await expect(sidebar.getByRole("button", { name: /Особый девятый чат/ })).toBeHidden();
+  await sidebar.getByRole("button", { name: "Найти чат или проект" }).click();
   const search = sidebar.getByRole("textbox", { name: "Поиск чатов и проектов" });
   await search.fill("  ОСОБЫЙ  ");
   await expect(sidebar.getByRole("button", { name: /Особый девятый чат/ })).toBeVisible();
@@ -43,7 +44,7 @@ test("mobile search reaches chats beyond the recent six", async ({ page }) => {
   await page.getByRole("button", { name: "Все разделы" }).click();
   const drawer = page.getByRole("dialog", { name: "Ваше пространство" });
   await expect(drawer.getByRole("button", { name: "Особый девятый чат" })).toHaveCount(0);
-  const search = drawer.getByRole("textbox", { name: "Поиск чатов и проектов" });
+  const search = drawer.getByRole("searchbox", { name: "Поиск чатов и проектов" });
   await search.fill("особый");
   await expect(drawer.getByRole("button", { name: "Особый девятый чат" })).toBeVisible();
   await search.press("Escape");
@@ -154,7 +155,7 @@ test("Koscode keeps a development brief as an unsent draft across mode changes",
     "Добавить поиск по названиям проектов\nКритерии готовности: поиск не зависит от регистра"
   );
   await modeTrigger.click();
-  await modeMenu.getByRole("button", { name: "Kosmora AI", exact: true }).click();
+  await modeMenu.getByRole("button", { name: "Kosmora", exact: true }).click();
   await modeTrigger.click();
   await modeMenu.getByRole("button", { name: "Koscode", exact: true }).click();
   await expect(page.locator('.sidebar[data-space="coscode"]')).toBeVisible();
@@ -167,24 +168,26 @@ test("opens and dismisses the owner menu and persists UI preferences", async ({ 
   await page.goto("/");
   const trigger = page.getByLabel("Аккаунт владельца", { exact: true });
   await trigger.click();
-  await expect(page.getByRole("button", { name: "Аккаунт и настройки" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Настройки", exact: true })).toBeVisible();
   // Escape must restore the trigger even when focus is inside the animated panel.
-  await page.getByRole("button", { name: "Аккаунт и настройки" }).focus();
+  await page.getByRole("button", { name: "Настройки", exact: true }).focus();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Аккаунт и настройки" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Настройки", exact: true })).toBeHidden();
   await expect(trigger).toBeFocused();
   await trigger.click();
   await page.locator(".topbar h1").click();
-  await expect(page.getByRole("button", { name: "Аккаунт и настройки" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Настройки", exact: true })).toBeHidden();
   await trigger.click();
-  await page.getByRole("button", { name: "Аккаунт и настройки" }).click();
-  await page.getByRole("checkbox", { name: /Компактная навигация/ }).check();
-  await page.getByRole("checkbox", { name: /Увеличенный текст/ }).check();
+  await page.getByRole("button", { name: "Настройки", exact: true }).click();
+  await page.getByRole("switch", { name: /Компактная навигация/ }).click();
+  await expect(page.getByRole("switch", { name: /Компактная навигация/ })).toBeChecked();
+  await page.getByRole("switch", { name: /Увеличенный текст/ }).click();
+  await expect(page.getByRole("switch", { name: /Увеличенный текст/ })).toBeChecked();
   await expect(page.locator(".app-shell")).toHaveClass(/compact-navigation/);
   await expect(page.locator(".app-shell")).toHaveClass(/large-text/);
   await page.reload();
-  await expect(page.getByRole("checkbox", { name: /Компактная навигация/ })).toBeChecked();
-  await expect(page.getByRole("checkbox", { name: /Увеличенный текст/ })).toBeChecked();
+  await expect(page.getByRole("switch", { name: /Компактная навигация/ })).toBeChecked();
+  await expect(page.getByRole("switch", { name: /Увеличенный текст/ })).toBeChecked();
 });
 
 test("recovers from invalid Studio drafts and UI preferences", async ({ page }) => {

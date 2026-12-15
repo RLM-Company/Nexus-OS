@@ -629,13 +629,24 @@ type ConnectorState = {
 function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
-  const [view, show] = useState("catalog");
+  const [view, setView] = useState("catalog");
+  const show = (next: string) => {
+    setView(next);
+    const url = new URL(window.location.href);
+    if (next === "catalog") url.searchParams.delete("integration_view");
+    else url.searchParams.set("integration_view", next);
+    history.replaceState(history.state, "", url);
+  };
+  useEffect(() => {
+    const requested = new URLSearchParams(location.search).get("integration_view");
+    if (requested === "services" || requested === "mcp") setView(requested);
+  }, []);
   const [mcpProject, setMcpProject] = useState("");
   useEffect(() => {
     const project = new URLSearchParams(window.location.hash.slice(1)).get("integration_project");
     if (project && projects.some((item) => item.id === project)) {
       setMcpProject(project);
-      show("services");
+      setView("services");
     }
   }, [projects]);
   const selectedMcpProject =
@@ -799,6 +810,7 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
   );
   return (
     <div className="hub21">
+      <h2>Интеграции</h2>
       <div className="scope-tools">
         <div className="scope-tabs">
           {[
@@ -859,16 +871,22 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
                   <span className="hub-glyph">
                     <Icon name={app.icon as IconName} />
                   </span>
-                  <strong>{app.name}</strong>
+                  <strong role="heading" aria-level={3}>
+                    {app.name}
+                  </strong>
                 </div>
                 <p>{app.text}</p>
                 <footer>
-                  <small title={statusOf(app.id)}>
-                    {availabilityLabel[availabilityOf(app.id)]}
+                  <small title={availabilityLabel[availabilityOf(app.id)]}>
+                    {app.implemented ? statusOf(app.id) : availabilityLabel[availabilityOf(app.id)]}
                   </small>
                   {app.implemented &&
                     (app.href === "#service-connections" ? (
-                      <button onClick={() => show("services")}>Доступ ↗</button>
+                      selectedMcpProject ? (
+                        <button onClick={() => show("services")}>Доступ ↗</button>
+                      ) : (
+                        <Link href="/?surface=work">Выбрать проект</Link>
+                      )
                     ) : (
                       <Link href={app.href}>{app.action} ↗</Link>
                     ))}

@@ -24,6 +24,7 @@ async function open(
   await page.goto(`/?surface=games&project=${id}`);
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
   await page.getByRole("textbox", { name: "Что создаём?", exact: true }).fill(marker);
+  await page.getByRole("button", { name: "Движок и стиль", exact: true }).click();
   await page.getByRole("combobox", { name: "Движок игры" }).selectOption(mode);
   await page.getByRole("button", { name: "Создать игру", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Прототип готов" })).toBeVisible({

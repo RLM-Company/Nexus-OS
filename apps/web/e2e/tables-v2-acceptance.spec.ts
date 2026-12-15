@@ -69,6 +69,9 @@ test("Tables 2.0 saves and reloads a complete workbook and exports both sheets",
   expect(saved.active_sheet).toBe("b");
   await page.reload();
   await page.getByRole("button", { name: "Таблицы и диаграммы", exact: true }).click();
+  const library = page.locator("details.sheet-library");
+  if (!(await library.evaluate((el) => el.hasAttribute("open"))))
+    await library.locator("summary").click();
   await panel.getByLabel("Сохранённые таблицы").selectOption(id);
   await panel.getByRole("button", { name: "Открыть таблицу проекта", exact: true }).click();
   await expect(page.getByRole("cell", { name: "84", exact: true })).toBeVisible();

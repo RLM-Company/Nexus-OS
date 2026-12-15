@@ -359,6 +359,7 @@ test("generates a multi-page Work bundle and opens the actual project and shared
   await page
     .getByLabel("Что создаём?", { exact: true })
     .fill("E2E_WEBSITE_WORK_MULTI: сайт студии");
+  await page.getByRole("button", { name: "Структура и стиль", exact: true }).click();
   await page.getByRole("combobox", { name: "Тип сайта" }).selectOption("multi");
   await page.getByLabel("Дополнительные страницы (адреса)").fill("about");
   await page.getByLabel("Целевая аудитория").fill("Архитекторы");
@@ -386,6 +387,7 @@ test("selects a design direction and reference and submits the actual structured
   await page.goto(`/?surface=sites&project=${id}`);
   await page.getByRole("combobox", { name: "Проект сайта", exact: true }).selectOption(id);
   await page.getByLabel("Что создаём?", { exact: true }).fill("E2E_WEBSITE_WORK: портфолио");
+  await page.getByRole("button", { name: "Структура и стиль", exact: true }).click();
   await page.getByText("Дизайн и референсы", { exact: true }).click();
   await page.getByLabel("Использовать дизайн-бриф").check();
   await page.getByLabel("Шаблон", { exact: true }).selectOption("portfolio");

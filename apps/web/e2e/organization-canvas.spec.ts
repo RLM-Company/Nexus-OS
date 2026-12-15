@@ -10,17 +10,19 @@ test("edits a multi-department organization and preserves a stale draft", async 
   test.setTimeout(60_000);
   const title = "Холдинг " + crypto.randomUUID();
   await page.goto("/stars/organizations");
-  await page.getByLabel("Название новой организации").fill(title);
-  await page.getByRole("button", { name: "Создать организацию", exact: true }).click();
-  await expect(page.getByRole("status")).toHaveText("Организация создана.");
+  await page.getByRole("button", { name: "Пропустить", exact: true }).click();
+  await page.getByLabel("Название команды", { exact: true }).fill(title);
+  await page.getByRole("button", { name: "Создать команду", exact: true }).click();
+
   await expect(page.getByRole("region", { name: "Карта агентов" })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Добавить подразделение", exact: true })
   ).toBeHidden();
-  await page.getByRole("button", { name: "Управление Stars", exact: true }).click();
+  await expect(page.getByRole("complementary", { name: "Разделы Stars" })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "Агенты", exact: true }).click();
   await page.getByText("Расширенная структура и назначения", { exact: true }).click();
   await page.getByRole("button", { name: "Добавить подразделение", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText("Организация создана.");
   await page.getByLabel("Название подразделения").fill("Офис");
   await page.getByRole("button", { name: "+ Подразделение", exact: true }).click();
   await page.getByLabel("Название подразделения").fill("Бизнес А");
@@ -60,7 +62,7 @@ test("edits a multi-department organization and preserves a stale draft", async 
   );
   await page.reload();
   await expect(page.getByRole("region", { name: "Карта агентов" })).toBeVisible();
-  await page.getByRole("button", { name: "Управление Stars", exact: true }).click();
+  await expect(page.getByRole("complementary", { name: "Разделы Stars" })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "Агенты", exact: true }).click();
   await page.getByText("Расширенная структура и назначения", { exact: true }).click();
   await expect(page.getByRole("button", { name: /^Финансист · Финансы А/ })).toBeVisible();

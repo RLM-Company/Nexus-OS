@@ -1,11 +1,6 @@
 import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
 
 async function mode(page: Page, name: string) {
-  if (name === "Koswork") {
-    await page.locator(".account-trigger").click();
-    await page.locator(".account-menu").getByText("Koswork").click();
-    return;
-  }
   await page.getByLabel("Режимы Kosmora", { exact: true }).click();
   await page.locator(".workspace-mode-menu").getByRole("button", { name, exact: true }).click();
 }
@@ -70,7 +65,7 @@ test("Kosmora and Work share navigation; Koscode isolates its chats and includes
   await page
     .getByLabel("Сообщение Kosmora", { exact: true })
     .fill("Сохранить черновик при смене режима");
-  await mode(page, "Koswork");
+  await mode(page, "Work");
   await expect(sidebar).toHaveAttribute("data-space", "kosmora");
   await expect(page.getByLabel("Сообщение Kosmora", { exact: true })).toHaveValue(
     "Сохранить черновик при смене режима"
@@ -91,7 +86,7 @@ test("Kosmora and Work share navigation; Koscode isolates its chats and includes
   await expect(sessions.getByRole("button", { name: new RegExp(`^Обычный ${tag}`) })).toHaveCount(
     0
   );
-  await mode(page, "Kosmora AI");
+  await mode(page, "Kosmora");
   await expect(sidebar).toHaveAttribute("data-space", "kosmora");
   expect(normal.chat.id).toBeTruthy();
 });
@@ -160,7 +155,7 @@ test("model and effort picker persists the effort and fits mobile; Studio routes
   const slider = page.getByRole("slider", { name: "Уровень усилий" });
   await slider.focus();
   await slider.press("End");
-  await expect(slider).toHaveAttribute("aria-valuetext", "Высокие");
+  await expect(slider).toHaveAttribute("aria-valuetext", "Высокое");
   await expect(slider).toBeEnabled();
   expect(effort).toBe("high");
   await page.screenshot({ path: "../../qa/targeted-model-desktop.png" });
