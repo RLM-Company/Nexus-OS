@@ -13,7 +13,9 @@ test("Stars B preserves a dragged planet and satellites, drawn edges and real ch
       configuration: {
         name: "Stars B " + crypto.randomUUID(),
         autonomy: "A3",
-        departments: [{ id: "dept", name: "Команда", autonomy: "A3", parent_id: null }],
+        departments: [
+          { id: "dept", name: "Команда", autonomy: "A3", parent_id: null }
+        ],
         participants: [
           {
             id: "chief",
@@ -190,11 +192,9 @@ test("Stars B preserves a dragged planet and satellites, drawn edges and real ch
   await page.screenshot({ path: "test-results/stars-console-mobile.png", fullPage: true });
 });
 
-
-test("duplicates an agent safely and keeps the copy paused without history or budget limits", async ({
-  page,
-  request
-}) => {
+test(
+  "duplicates an agent safely and keeps the copy paused without history or budget limits",
+  async ({ page, request }) => {
   test.setTimeout(60_000);
   const title = "Копирование Stars " + crypto.randomUUID();
   const created = await request.post("/api/v1/stars/organizations", {
@@ -300,8 +300,10 @@ test("duplicates an agent safely and keeps the copy paused without history or bu
     department_id: "dept",
     status: "active"
   });
-  expect(saved.assignments.find((item) => item.assignment_id === copiedAssignment.id))
-    .toMatchObject({ available_for_future_execution: false });
-  await expect(map.locator('[data-planet="' + copy.id + '"]')).toBeVisible();
+  expect(
+    saved.assignments.find((item) => item.assignment_id === copiedAssignment.id)
+  ).toMatchObject({ available_for_future_execution: false });
+  await expect(map.locator(`[data-planet="${copy.id}"]`)).toBeVisible();
   await expect(page.getByText("На паузе", { exact: true })).toBeVisible();
-});
+  }
+);
