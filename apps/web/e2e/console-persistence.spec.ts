@@ -9,8 +9,11 @@ test("persists a selected workspace across reload without creating a project", a
   });
 
   await page.goto("/");
-  await page.locator(".account-trigger").click();
-  await page.locator(".account-menu").getByRole("button", { name: "Koswork", exact: true }).click();
+  await page.getByLabel("Режимы Kosmora", { exact: true }).click();
+  await page
+    .locator(".workspace-mode-menu")
+    .getByRole("button", { name: "Work", exact: true })
+    .click();
   await expect(page.getByRole("button", { name: "Work", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true"

@@ -143,7 +143,8 @@ export function AgentRoom({ mode, children }: { mode: Mode; children: ReactNode 
     } catch {
       /* Storage may be disabled. */
     }
-    if (new URLSearchParams(location.search).has("work_id")) setTools(true);
+    const params = new URLSearchParams(location.search);
+    if (params.has("work_id") || params.has("project")) setTools(true);
     return () => abort.current?.abort();
   }, []);
   useEffect(() => {

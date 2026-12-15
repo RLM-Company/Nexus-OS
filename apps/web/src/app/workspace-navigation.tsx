@@ -14,8 +14,9 @@ import {
 } from "./workspace-sections";
 
 const WORKSPACE_MODES = [
-  { id: "manager", label: "Kosmora AI", icon: "chats", description: "Диалоги и идеи" },
+  { id: "manager", label: "Kosmora", icon: "chats", description: "Диалоги и идеи" },
 
+  { id: "work", label: "Work", icon: "work", description: "Задачи и файлы" },
   { id: "code", label: "Koscode", icon: "code", description: "Код и репозитории" }
 ] as const;
 
@@ -38,7 +39,9 @@ export function WorkspaceModeMenu({
         <span className="brand-mark">
           <Icon name="cosmora" />
         </span>
-        <span className="brand-name">{surface === "code" ? "Koscode" : "Kosmora"}</span>
+        <span className="brand-name">
+          {surface === "code" ? "Koscode" : surface === "work" ? "Work" : "Kosmora"}
+        </span>
         <svg className="brand-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path
             d="m6 9 6 6 6-6"

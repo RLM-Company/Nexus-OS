@@ -441,7 +441,7 @@ export function ChatResponse({
   if (!content) {
     if (assistant && (status === "failed" || status === "cancelled"))
       return (
-        <small role="status" className={styles.liveResponseLabel}>
+        <small className={styles.liveResponseLabel}>
           {streaming ? "Формирую ответ" : liveLabel}
         </small>
       );
@@ -464,7 +464,7 @@ export function ChatResponse({
   return (
     <div className="chat-response" data-streaming={streaming || undefined}>
       {liveLabel && (
-        <small role="status" className={styles.liveResponseLabel}>
+        <small className={styles.liveResponseLabel}>
           {streaming ? "Формирую ответ" : liveLabel}
         </small>
       )}

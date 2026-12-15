@@ -51,8 +51,12 @@ jobs:
         timeout-minutes: 4
         run: pnpm demo:rehearse
 
-  browser:
-    name: Browser acceptance
+  browser-shard:
+    name: Browser scenarios ${{ matrix.shard }}/6
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     # Pin browser/OCI host: ubuntu-latest moved to 26.04, whose package mirror
     # failed with HTTP 403 while installing Chromium dependencies.
     runs-on: ubuntu-24.04
@@ -88,21 +92,34 @@ jobs:
           KOSMORA_E2E_PRODUCTION: "1"
           NEXT_TELEMETRY_DISABLED: "1"
           TURBO_TELEMETRY_DISABLED: "1"
-        run: pnpm test:e2e
+        run: pnpm --filter @cosmora/web exec playwright test --shard=${{ matrix.shard }}/6
+
+      - name: Run dedicated browser suites
+        if: matrix.shard == 1
+        env:
+          KOSMORA_E2E_PRODUCTION: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          pnpm --filter @cosmora/web test:e2e:issues
+          pnpm --filter @cosmora/web test:e2e:compaction
+          pnpm --filter @cosmora/web test:e2e:memory
 
       - name: Verify offline PDF text and Russian-English scan recognition
+        if: matrix.shard == 1
         run: |
           npm ci --ignore-scripts --omit=optional --prefix desktop/windows/document-reader/deps
           node desktop/windows/document-reader/prepare.cjs
           node desktop/windows/ci/document-reader-smoke.cjs
 
       - name: Verify Koswork browser CDP engine and native-window UI assets
+        if: matrix.shard == 1
         env:
           KOSWORK_BROWSER_SCREENSHOT: ${{ runner.temp }}/koswork-browser-home.png
           KOSWORK_CORRECTIONS_SCREENSHOT: ${{ runner.temp }}/koswork-corrections.png
         run: node desktop/windows/ci/browser-dom-smoke.cjs
 
       - name: Preserve Koswork browser preview
+        if: matrix.shard == 1
         uses: actions/upload-artifact@v4
         with:
           name: koswork-browser-preview
@@ -116,7 +133,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: memory-receipt-preview
+          name: memory-receipt-preview-${{ matrix.shard }}
           path: apps/web/test-results/**/memory-usage.png
           if-no-files-found: warn
           retention-days: 7
@@ -126,7 +143,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: integration-tools-preview
+          name: integration-tools-preview-${{ matrix.shard }}
           path: |
             qa/integration-tools-mobile.png
             qa/integration-accounts-mobile.png
@@ -137,9 +154,21 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: browser-failure-diagnostics
+          name: browser-failure-diagnostics-${{ matrix.shard }}
           path: apps/web/test-results/
           retention-days: 7
+
+  browser:
+    name: Browser acceptance
+    needs: browser-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every browser shard
+        env:
+          RESULT: ${{ needs.browser-shard.result }}
+        run: test "$RESULT" = success
 
   studio-image-fixture:
     name: Studio image HTTP recovery (synthetic)

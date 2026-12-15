@@ -1,5 +1,4 @@
 "use client";
-import { OrbitSelect } from "./ui/orbit-select";
 
 import { useEffect, useRef, useState } from "react";
 import type { ChatTextAttachment } from "@cosmora/contracts/chat-attachments";
@@ -171,7 +170,7 @@ export function ProjectArtifactPicker({
       {error && <p role="alert">{error}</p>}
       <label>
         Источник
-        <OrbitSelect
+        <select
           aria-label="Сохранённый источник"
           value={choice}
           disabled={disabled || busy}
@@ -186,7 +185,7 @@ export function ProjectArtifactPicker({
               {kinds[item.kind]} · {item.title} · v{item.version}
             </option>
           ))}
-        </OrbitSelect>
+        </select>
       </label>
       <button type="button" disabled={disabled || busy} onClick={() => void refresh()}>
         Обновить источники
@@ -199,7 +198,7 @@ export function ProjectArtifactPicker({
           </p>
           <label>
             Объём
-            <OrbitSelect
+            <select
               aria-label="Объём источника"
               value={mode}
               disabled={disabled || busy}
@@ -212,7 +211,7 @@ export function ProjectArtifactPicker({
               <option value="range">
                 Диапазон {selected.kind === "table" ? "строк таблицы" : "строк текста"}
               </option>
-            </OrbitSelect>
+            </select>
           </label>
           {mode === "range" && (
             <div className={styles.artifactRange}>

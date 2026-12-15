@@ -293,6 +293,7 @@ test("regenerates an answer with its preceding context and replays the saved res
   request
 }) => {
   const original = await source(page, request);
+  await page.getByRole("button", { name: "Действия с ответом" }).last().click();
   await page.getByRole("button", { name: "Повторить ответ", exact: true }).last().click();
   const dialog = page.getByRole("dialog", { name: "Повторить ответ", exact: true });
   await expect(dialog).toContainText("Исходная переписка сохранится");
@@ -332,6 +333,7 @@ test("recovers a lost creation response by known branch ID and never posts a sec
     await route.fetch();
     await route.abort("failed");
   });
+  await page.getByRole("button", { name: "Действия с ответом" }).last().click();
   await page.getByRole("button", { name: "Повторить ответ", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Повторить ответ", exact: true })

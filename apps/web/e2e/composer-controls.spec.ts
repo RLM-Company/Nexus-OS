@@ -589,6 +589,7 @@ test("composer opens Deep Research inside the workspace", async ({ page }) => {
   await expect(actions.getByRole("button", { name: "Прикрепить файл" })).toBeVisible();
   await actions.getByRole("button", { name: "Deep Research" }).click();
   await expect(page).toHaveURL(/\?surface=research/);
+  await page.getByRole("button", { name: "Рабочая область", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Глубокий поиск" })).toBeVisible();
 });
 

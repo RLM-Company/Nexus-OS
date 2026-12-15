@@ -77,9 +77,10 @@ test("owner can change and reload communication preferences", async ({ page }) =
     name: "Подстраивать манеру общения под мои сообщения"
   });
   await expect(adaptive).toBeChecked();
-  await adaptive.uncheck();
+  await adaptive.click();
   const saved = settings.getByRole("status").filter({ hasText: "Настройки общения сохранены." });
   await expect(saved).toBeVisible();
+  await expect(adaptive).not.toBeChecked();
 
   const address = settings.getByRole("combobox", { name: "Форма обращения" });
   await expect(address).toHaveText("На «ты»");

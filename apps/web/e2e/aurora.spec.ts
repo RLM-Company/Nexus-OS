@@ -11,7 +11,7 @@ test("Aurora preview changes local appearance only", async ({ page }) => {
   const root = page.locator("html");
   await page.getByText("Купить Plus").click();
   await expect(root).toHaveAttribute("data-aurora", "white");
-  await page.getByText("Вега", { exact: true }).click();
+  await page.getByRole("button", { name: /Вега/ }).click();
   await page.getByText("Купить Pro").click();
   await expect(page.locator(".hero")).toBeVisible();
   await expect(page).toHaveURL(/mode=kosmora/);

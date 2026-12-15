@@ -92,7 +92,10 @@ import {
   ChatMessageAttachments,
   useChatAttachments
 } from "./chat-attachments";
-import type { KosmoraComposerActionsValue } from "./kosmora-composer-actions";
+import {
+  KosmoraComposerActions,
+  type KosmoraComposerActionsValue
+} from "./kosmora-composer-actions";
 import { isValidChatAttachments, type ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import {
   WorkspaceSections,
@@ -1244,8 +1247,7 @@ export default function Home() {
           window.history.replaceState(window.history.state, "", url.toString());
         }
         setSurface(resolvedSurface);
-        if (["files", "images", "video", "sound", "music"].includes(resolvedSurface))
-          setStudioExpanded(true);
+        if (STUDIO_ITEMS.some((item) => item.id === resolvedSurface)) setStudioExpanded(true);
         setWorkspaceSurfaceHydrated(true);
         return;
       }
@@ -2736,6 +2738,7 @@ export default function Home() {
           <button
             type="button"
             className="k-stars"
+            aria-label="Stars"
             aria-current={surface === "multi-agent" ? "page" : undefined}
             onClick={() => selectSurface("multi-agent")}
           >
@@ -2893,9 +2896,21 @@ export default function Home() {
                     >
                       <ToolIcon kind="studio" />
                       <span>Kosmora Studio</span>
-                      <span className="section-chevron" aria-hidden="true">
-                        ›
-                      </span>
+                      <svg
+                        className="section-chevron"
+                        width="16"
+                        height="16"
+                        viewBox="0 0 16 16"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M6 3.5 10.5 8 6 12.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
                     </button>
                     {studioExpanded && (
                       <div className="studio-tools" id="studio-tools">
@@ -4269,6 +4284,19 @@ export default function Home() {
                   }
                 />
               }
+              {!activeProject && chatMode === "kosmora" && (
+                <KosmoraComposerActions
+                  disabled={
+                    sending ||
+                    loading ||
+                    !initialRouteReady ||
+                    draftStorageReadyKey !== attachmentScope
+                  }
+                  value={composerActions}
+                  onChange={(next) => updateDraftActions(composerDraftKey, next)}
+                  composerRef={composerRef}
+                />
+              )}
               <ModelPicker
                 advanced={chatMode === "work" || codeSpace}
                 disabled={sending || loading || !initialRouteReady}

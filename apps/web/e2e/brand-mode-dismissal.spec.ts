@@ -14,10 +14,8 @@ for (const surface of ["studio", "skills"] as const) {
     await disclosure.getByRole("button", { name: "Koscode", exact: true }).click();
     await expect(page).toHaveURL(/(?:\?|&)mode=coscode(?:&|$)/);
     await expect(page.locator(".topbar h1")).toHaveText("Новая сессия");
-    await expect(page.getByRole("button", { name: "Koscode", exact: true })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
+    await expect(trigger.locator(".brand-name")).toHaveText("Koscode");
+    await expect(disclosure.locator('button[aria-current="page"]')).toHaveAccessibleName("Koscode");
     await expect(disclosure).not.toHaveAttribute("open");
     await expect(trigger).toBeFocused();
   });
