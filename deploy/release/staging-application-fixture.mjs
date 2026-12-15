@@ -33,6 +33,8 @@ export function readFixtureProof(mediaDirectory) {
 export function inspectFixtureDatabase(path) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
+    // A live mock worker may hold a short write lock. Read one consistent snapshot.
+    db.exec("PRAGMA busy_timeout = 5000; BEGIN");
     assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
     assert.equal(
