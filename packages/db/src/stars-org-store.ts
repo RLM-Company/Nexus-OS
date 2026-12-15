@@ -38,7 +38,8 @@ import type {
   OrganizationTaskPlan,
   OrganizationTaskPlanInput,
   OrganizationTaskUpdate,
-  OrganizationTaskTransfer
+  OrganizationTaskTransfer,
+  OrganizationTaskRebase
 } from "@cosmora/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -702,6 +703,66 @@ export class StarsOrgStore {
     };
   }
 
+  #assertUnstagedTaskPlan(ownerId: string, teamScope: string, id: string): void {
+    const staged = this.sqlite
+      .prepare(
+        `SELECT 1 FROM work_dags WHERE owner_id=?
+          AND json_extract(state_json,'$.organization_stage.team_scope')=?
+          AND json_extract(state_json,'$.organization_stage.plan_id')=? LIMIT 1`
+      )
+      .get(ownerId, teamScope, id);
+    if (staged) throw new StarsOrganizationStoreError("TASK_PLAN_ALREADY_STAGED");
+  }
+
+  rebaseOrganizationTaskPlan(
+    teamScope: string,
+    ownerId: string,
+    actorId: string,
+    id: string,
+    request: OrganizationTaskRebase,
+    validate: (
+      plan: OrganizationTaskPlan,
+      org: StarsOrganization,
+      request: OrganizationTaskRebase
+    ) => void
+  ): OrganizationTaskPlan {
+    return this.withOrganizationTaskPlan(
+      teamScope,
+      ownerId,
+      id,
+      request.expected_organization_version,
+      request.expected_plan_version,
+      (plan, org) => {
+        if (actorId !== ownerId) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        validate(plan, org, request);
+        this.#assertUnstagedTaskPlan(ownerId, teamScope, id);
+        const next: OrganizationTaskPlan = {
+          ...plan,
+          version: plan.version + 1,
+          organization_version: org.version,
+          input: { ...plan.input, expected_version: org.version },
+          rebases: [
+            ...(plan.rebases ?? []),
+            {
+              from_organization_version: plan.organization_version,
+              to_organization_version: org.version,
+              plan_version: plan.version + 1,
+              actor_id: actorId,
+              at: new Date().toISOString()
+            }
+          ]
+        };
+        const result = this.sqlite
+          .prepare(
+            "UPDATE stars_organization_task_plans SET organization_version=?,version=?,state_json=? WHERE id=? AND owner_id=? AND team_scope=? AND version=?"
+          )
+          .run(org.version, next.version, JSON.stringify(next), id, ownerId, teamScope, plan.version);
+        if (Number(result.changes) !== 1) throw new StarsOrganizationStoreError("STALE_VERSION");
+        return next;
+      }
+    );
+  }
+
   transferOrganizationTask(
     teamScope: string,
     ownerId: string,
@@ -725,14 +786,7 @@ export class StarsOrgStore {
         validate(plan, org, transfer);
         // Do not mutate the assignment of any staged graph, even across projects.
         // The runtime has a separate fenced reassignment protocol.
-        const staged = this.sqlite
-          .prepare(
-            `SELECT 1 FROM work_dags WHERE owner_id=?
-              AND json_extract(state_json,'$.organization_stage.team_scope')=?
-              AND json_extract(state_json,'$.organization_stage.plan_id')=? LIMIT 1`
-          )
-          .get(ownerId, teamScope, id);
-        if (staged) throw new StarsOrganizationStoreError("TASK_PLAN_ALREADY_STAGED");
+        this.#assertUnstagedTaskPlan(ownerId, teamScope, id);
         const node = plan.input.nodes.find((n) => n.id === transfer.node_id);
         if (!node) throw new StarsOrganizationStoreError("NOT_FOUND");
         const next: OrganizationTaskPlan = {

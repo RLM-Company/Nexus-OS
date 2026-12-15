@@ -48,6 +48,16 @@ export const OrganizationTaskTransferSchema = Type.Object(
 );
 export type OrganizationTaskTransfer = Static<typeof OrganizationTaskTransferSchema>;
 
+export const OrganizationTaskRebaseSchema = Type.Object(
+  {
+    expected_plan_version: Version,
+    expected_organization_version: Version,
+    confirm: Type.Literal(true)
+  },
+  { additionalProperties: false }
+);
+export type OrganizationTaskRebase = Static<typeof OrganizationTaskRebaseSchema>;
+
 export type OrganizationTaskPlan = {
   id: string;
   team_scope: string;
@@ -66,6 +76,13 @@ export type OrganizationTaskPlan = {
   initiative_origin?: OrganizationInitiativeOrigin;
   meeting_turn_origin?: OrganizationMeetingTurnOrigin;
   created_at: string;
+  rebases?: Array<{
+    from_organization_version: number;
+    to_organization_version: number;
+    plan_version: number;
+    actor_id: string;
+    at: string;
+  }>;
   transfers?: Array<{
     node_id: string;
     from_assignment_id: string;

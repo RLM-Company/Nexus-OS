@@ -4,7 +4,7 @@ import type {
   StarsOrganizationInput
 } from "@cosmora/contracts";
 import { openDatabase, runMigrations, StarsOrgStore } from "@cosmora/db";
-import { validateOrganizationTaskTransfer } from "@cosmora/core";
+import { validateOrganizationTaskRebase, validateOrganizationTaskTransfer } from "@cosmora/core";
 import Fastify from "fastify";
 import { expect, it } from "vitest";
 import { registerStarsMissionRoutes } from "../src/stars-mission-routes.js";
@@ -242,6 +242,21 @@ it("transfers an unstarted task atomically and preserves its identity and audit 
     expect(store.replaceOrganization(org.team_scope, "alice", "alice", 1, archived).version).toBe(
       2
     );
+    const rebased = store.rebaseOrganizationTaskPlan(
+      org.team_scope,
+      "alice",
+      "alice",
+      plan.id,
+      { expected_plan_version: 2, expected_organization_version: 2, confirm: true },
+      validateOrganizationTaskRebase
+    );
+    expect(rebased.organization_version).toBe(2);
+    expect(rebased.input.expected_version).toBe(2);
+    expect(rebased.input.nodes).toEqual(next.input.nodes);
+    expect(rebased.transfers).toEqual(next.transfers);
+    expect(rebased.rebases).toMatchObject([
+      { from_organization_version: 1, to_organization_version: 2, plan_version: 3 }
+    ]);
   } finally {
     db.close();
   }

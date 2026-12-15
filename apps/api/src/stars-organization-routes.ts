@@ -49,16 +49,19 @@ import {
   OrganizationTaskPlanInputSchema,
   OrganizationTaskUpdateSchema,
   OrganizationTaskTransferSchema,
+  OrganizationTaskRebaseSchema,
   type OrganizationTaskPlanInput,
   type OrganizationTaskUpdate,
-  type OrganizationTaskTransfer
+  type OrganizationTaskTransfer,
+  type OrganizationTaskRebase
 } from "@cosmora/contracts";
 import {
   organizationTaskPlanView,
   organizationReassignmentCandidates,
   validateOrganizationTaskPlan,
   validateOrganizationTaskUpdate,
-  validateOrganizationTaskTransfer
+  validateOrganizationTaskTransfer,
+  validateOrganizationTaskRebase
 } from "@cosmora/core";
 import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
 import {
@@ -1430,6 +1433,32 @@ export function registerStarsOrganizationRoutes(
               store
             )
         );
+      })
+  );
+  app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskRebase }>(
+    base + "/:teamScope/task-plans/:planId/rebase",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: OrganizationTaskRebaseSchema
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        const plan = store.rebaseOrganizationTaskPlan(
+          request.params.teamScope,
+          identity.owner_id,
+          identity.actor_id,
+          request.params.planId,
+          request.body,
+          validateOrganizationTaskRebase
+        );
+        const current = store.organization(request.params.teamScope, identity.owner_id)!;
+        return organizationTaskPlanView(plan, current);
       })
   );
   app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskTransfer }>(

@@ -5,6 +5,7 @@ import {
   type OrganizationTaskPlanView,
   type OrganizationTaskUpdate,
   type OrganizationTaskTransfer,
+  type OrganizationTaskRebase,
   type StarsOrganization,
   type WorkDag,
   type WorkDagCreate
@@ -297,6 +298,37 @@ export function validateOrganizationTaskTransfer(
     plan.reports.some((r) => r.node_id === transfer.node_id) ||
     org.configuration.participants.find((p) => p.id === target.participant_id)?.kind !== "agent" ||
     !effective?.available_for_future_execution
+  )
+    invalid();
+}
+
+/** Explicit owner review of a manual, unstaged plan after a roster change. */
+export function validateOrganizationTaskRebase(
+  plan: OrganizationTaskPlan,
+  org: StarsOrganization,
+  request: OrganizationTaskRebase
+): void {
+  if (
+    plan.team_scope !== org.team_scope ||
+    plan.organization_version >= org.version ||
+    plan.version !== request.expected_plan_version ||
+    org.version !== request.expected_organization_version ||
+    request.confirm !== true ||
+    plan.manager_origin ||
+    plan.initiative_origin ||
+    plan.meeting_turn_origin
+  )
+    invalid();
+  organizationWorkDagPreview(plan.input);
+  const available = new Set(
+    organizationAssignments(org.team_scope, org.configuration)
+      .filter((a) => a.available_for_future_execution)
+      .map((a) => a.assignment_id)
+  );
+  const reported = new Set(plan.reports.map((r) => r.node_id));
+  if (
+    plan.input.nodes.every((n) => reported.has(n.id)) ||
+    plan.input.nodes.some((n) => !reported.has(n.id) && !available.has(n.assignment_id))
   )
     invalid();
 }

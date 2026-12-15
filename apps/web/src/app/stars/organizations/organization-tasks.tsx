@@ -7,6 +7,7 @@ import type {
   OrganizationTaskPlanView,
   OrganizationTaskUpdate,
   OrganizationTaskTransfer,
+  OrganizationTaskRebase,
   StarsOrganization
 } from "@cosmora/contracts";
 import type { AssignmentView } from "./organization-editor";
@@ -272,6 +273,42 @@ export function OrganizationTasks({
       }
     );
   };
+  const rebasePlan = (plan: OrganizationTaskPlanView) => {
+    if (
+      disabled ||
+      refreshRequired ||
+      !window.confirm("Подтвердить оставшиеся поручения в актуальном составе команды?")
+    )
+      return;
+    const body: OrganizationTaskRebase = {
+      expected_plan_version: plan.version,
+      expected_organization_version: organization.version,
+      confirm: true
+    };
+    void run(
+      async (signal) => {
+        const next = await request<OrganizationTaskPlanView>(
+          endpoint + "/" + encodeURIComponent(plan.id) + "/rebase",
+          signal,
+          body
+        );
+        if (signal.aborted) return;
+        if (
+          next.id !== plan.id ||
+          next.version !== plan.version + 1 ||
+          next.organization_version !== organization.version ||
+          next.rebases?.at(-1)?.to_organization_version !== organization.version
+        )
+          throw Error("RECEIPT_MISMATCH");
+        putPlan(next);
+        setIssue("План подтверждён для актуального состава команды.");
+      },
+      () => {
+        setRefreshRequired(true);
+        setIssue("План не подтверждён: проверьте исполнителей, версию и наличие графа исполнения.");
+      }
+    );
+  };
   const transferTargets = (assignmentId: string) => {
     const source = organization.configuration.assignments.find((a) => a.id === assignmentId);
     return active.filter(
@@ -406,6 +443,24 @@ export function OrganizationTasks({
           <p className={styles.muted}>
             Версия плана {plan.version} · план сам по себе не разрешает исполнение
           </p>
+          {plan.organization_version !== organization.version &&
+            !plan.manager_origin &&
+            !plan.initiative_origin &&
+            !plan.meeting_turn_origin &&
+            plan.nodes.some((n) => n.status === "ready_for_review" || n.status === "blocked") && (
+              <button
+                type="button"
+                disabled={disabled || busy || refreshRequired}
+                onClick={() => rebasePlan(plan)}
+              >
+                Подтвердить план для нового состава
+              </button>
+            )}
+          {(plan.rebases ?? []).map((r) => (
+            <p key={r.plan_version} className={styles.muted}>
+              Подтверждён состав {r.from_organization_version} → {r.to_organization_version}
+            </p>
+          ))}
           {plan.nodes.map((node) => (
             <div key={node.node_id}>
               <strong>
