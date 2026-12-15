@@ -327,7 +327,9 @@ export class StarsOrgStore {
       if (!record || !participant) return null;
       return {
         participant,
-        assignments: record.configuration.assignments.filter((a) => a.participant_id === participantId)
+        assignments: record.configuration.assignments.filter(
+          (a) => a.participant_id === participantId
+        )
       };
     };
     const items: OrganizationAgentHistoryPage["items"] = [];
