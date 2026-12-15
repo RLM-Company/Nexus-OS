@@ -4,6 +4,7 @@ import type {
   StarsOrganizationInput
 } from "@cosmora/contracts";
 import { openDatabase, runMigrations, StarsOrgStore } from "@cosmora/db";
+import { validateOrganizationTaskTransfer } from "@cosmora/core";
 import Fastify from "fastify";
 import { expect, it } from "vitest";
 import { registerStarsMissionRoutes } from "../src/stars-mission-routes.js";
@@ -165,6 +166,71 @@ it("rejects archive and retirement through every store revision path with open t
       () => {}
     );
     expect(replace(archived).version).toBe(2);
+  } finally {
+    db.close();
+  }
+});
+
+it("transfers an unstarted task atomically and preserves its identity and audit trail", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    await runMigrations(db);
+    const store = new StarsOrgStore(db.sqlite);
+    const initial: StarsOrganizationInput = {
+      ...configuration,
+      departments: [{ id: "dept", name: "Team", parent_id: null, autonomy: "A3" }],
+      participants: [
+        { id: "first", name: "First", kind: "agent", autonomy: "A3" },
+        { id: "second", name: "Second", kind: "agent", autonomy: "A3" }
+      ],
+      assignments: ["first", "second"].map((id) => ({
+        id,
+        participant_id: id,
+        department_id: "dept",
+        manager_assignment_id: null,
+        role: "executor",
+        title: id,
+        autonomy: "A3"
+      }))
+    };
+    const org = store.createOrganization("alice", "alice", "transfer", initial);
+    const input = {
+      client_request_id: "plan",
+      expected_version: 1,
+      title: "Transfer plan",
+      nodes: [
+        { id: "node", assignment_id: "first", title: "Task", goal: "Do it", depends_on: [] }
+      ]
+    };
+    const plan = store.createOrganizationTaskPlan(org.team_scope, "alice", "alice", input, () => {});
+    const transfer = {
+      expected_plan_version: 1,
+      expected_organization_version: 1,
+      node_id: "node",
+      assignment_id: "second",
+      reason: "Owner reassignment",
+      confirm: true as const
+    };
+    const apply = () =>
+      store.transferOrganizationTask(
+        org.team_scope,
+        "alice",
+        "alice",
+        plan.id,
+        transfer,
+        validateOrganizationTaskTransfer
+      );
+    const next = apply();
+    expect(next.id).toBe(plan.id);
+    expect(next.version).toBe(2);
+    expect(next.input.nodes).toEqual([{ ...input.nodes[0], assignment_id: "second" }]);
+    expect(next.transfers).toMatchObject([
+      { from_assignment_id: "first", to_assignment_id: "second", plan_version: 2, actor_id: "alice" }
+    ]);
+    expect(() => apply()).toThrow("STALE_VERSION");
+    const archived = structuredClone(initial);
+    archived.participants[0]!.archived = true;
+    expect(store.replaceOrganization(org.team_scope, "alice", "alice", 1, archived).version).toBe(2);
   } finally {
     db.close();
   }

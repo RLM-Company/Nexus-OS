@@ -35,6 +35,19 @@ export const OrganizationTaskUpdateSchema = Type.Object(
   { additionalProperties: false }
 );
 export type OrganizationTaskUpdate = Static<typeof OrganizationTaskUpdateSchema>;
+export const OrganizationTaskTransferSchema = Type.Object(
+  {
+    expected_plan_version: Version,
+    expected_organization_version: Version,
+    node_id: Type.String({ minLength: 1, maxLength: 60 }),
+    assignment_id: Id,
+    reason: Type.String({ minLength: 1, maxLength: 4000, pattern: "\\S" }),
+    confirm: Type.Literal(true)
+  },
+  { additionalProperties: false }
+);
+export type OrganizationTaskTransfer = Static<typeof OrganizationTaskTransferSchema>;
+
 export type OrganizationTaskPlan = {
   id: string;
   team_scope: string;
@@ -53,6 +66,16 @@ export type OrganizationTaskPlan = {
   initiative_origin?: OrganizationInitiativeOrigin;
   meeting_turn_origin?: OrganizationMeetingTurnOrigin;
   created_at: string;
+  transfers?: Array<{
+    node_id: string;
+    from_assignment_id: string;
+    to_assignment_id: string;
+    reason: string;
+    actor_id: string;
+    at: string;
+    organization_version: number;
+    plan_version: number;
+  }>;
   reports: Array<{
     node_id: string;
     action: OrganizationTaskUpdate["action"];
