@@ -188,7 +188,8 @@ export function copyAgent(
   if (!source || source.kind !== "agent")
     throw Error("Выберите действующего ИИ-агента.");
   const sourceAssignments = input.assignments.filter(
-    (assignment) => assignment.participant_id === participantId && assignment.status !== "retired"
+    (assignment) =>
+      assignment.participant_id === participantId && assignment.status !== "retired"
   );
   if (!sourceAssignments.length) throw Error("У агента нет активных должностей для копирования.");
   if (
@@ -209,9 +210,13 @@ export function copyAgent(
     return id;
   };
   const copiedParticipantId = nextId();
-  const assignmentIds = new Map(sourceAssignments.map((assignment) => [assignment.id, nextId()]));
+  const assignmentIds = new Map(
+    sourceAssignments.map((assignment) => [assignment.id, nextId()])
+  );
   const baseName = (source.name.trim() || "Агент") + " (копия)";
-  const names = new Set(input.participants.map((participant) => participant.name.trim().toLocaleLowerCase()));
+  const names = new Set(
+    input.participants.map((participant) => participant.name.trim().toLocaleLowerCase())
+  );
   let name = baseName;
   for (let suffix = 2; names.has(name.toLocaleLowerCase()); suffix++) {
     name = baseName.replace(/ \(копия\)$/, " (копия " + suffix + ")");
@@ -250,7 +255,8 @@ export function copyAgent(
         id: assignmentIds.get(assignment.id)!,
         participant_id: copiedParticipantId,
         manager_assignment_id: assignment.manager_assignment_id
-          ? (assignmentIds.get(assignment.manager_assignment_id) ?? assignment.manager_assignment_id)
+          ? (assignmentIds.get(assignment.manager_assignment_id) ??
+            assignment.manager_assignment_id)
           : null,
         role: assignment.role === "chief" ? ("executor" as const) : assignment.role,
         status: assignment.status ?? "active"
