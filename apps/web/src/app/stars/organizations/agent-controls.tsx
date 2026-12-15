@@ -1,7 +1,11 @@
 "use client";
 import { useState, useEffect } from "react";
 import type { StarsOrganizationInput, AutonomyLevel } from "@cosmora/contracts";
-import { defaultAgentCommunication, type AgentCommunication } from "./agent-communication";
+import {
+  agentLanguages,
+  defaultAgentCommunication,
+  type AgentCommunication
+} from "./agent-communication";
 import { permissionLabels, levelNumber } from "./team-graph";
 import { WorkspaceIcon } from "../../workspace-icons";
 const skills = [
@@ -33,6 +37,8 @@ export function AgentControls({
   const lines = cut < 0 ? [] : source.slice(cut + mark.length, -end.length).split("\n");
   const [tags, setTags] = useState(lines);
   const [role, setRole] = useState(profile?.function ?? "");
+  const [name, setName] = useState(person.name);
+  const [behavior, setBehavior] = useState(profile?.behavior ?? "");
   const [note, setNote] = useState(cut < 0 ? source : source.slice(0, cut));
   const [level, setLevel] = useState(person.autonomy);
   const [communication, setCommunication] = useState<AgentCommunication>(
@@ -71,6 +77,25 @@ export function AgentControls({
   return (
     <div className="agent-kit">
       <label>
+        Имя
+        <input
+          maxLength={120}
+          value={name}
+          disabled={disabled}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <label>
+        Описание и характер
+        <textarea
+          maxLength={2000}
+          rows={3}
+          value={behavior}
+          disabled={disabled}
+          onChange={(e) => setBehavior(e.target.value)}
+        />
+      </label>
+      <label>
         Роль
         <input maxLength={120} value={role} onChange={(e) => setRole(e.target.value)} />
       </label>
@@ -100,6 +125,25 @@ export function AgentControls({
         </small>
       </label>
       <strong>Манера общения агента</strong>
+      <label>
+        Предпочитаемый язык
+        <select
+          value={communication.language ?? "auto"}
+          disabled={disabled}
+          onChange={(e) =>
+            setCommunication({
+              ...communication,
+              language: e.target.value as NonNullable<AgentCommunication["language"]>
+            })
+          }
+        >
+          {Object.entries(agentLanguages).map(([id, title]) => (
+            <option key={id} value={id}>
+              {title}
+            </option>
+          ))}
+        </select>
+      </label>
       <label>
         Тон
         <select
@@ -214,7 +258,9 @@ export function AgentControls({
       )}
       <button
         className="button primary"
-        disabled={disabled || !role.trim() || instructions.length > 8000}
+        disabled={
+          disabled || !name.trim() || !role.trim() || !behavior.trim() || instructions.length > 8000
+        }
         onClick={() =>
           save({
             ...draft,
@@ -223,10 +269,12 @@ export function AgentControls({
                 ? p
                 : {
                     ...person,
+                    name: name.trim(),
                     autonomy: level,
                     agent_profile: {
                       ...profile,
                       function: role.trim(),
+                      behavior: behavior.trim(),
                       instructions,
                       communication
                     }

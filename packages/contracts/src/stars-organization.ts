@@ -47,7 +47,25 @@ const AgentProfile = Type.Object(
             Type.Literal("informal"),
             Type.Literal("formal")
           ]),
-          emoji: Type.Union([Type.Literal("none"), Type.Literal("moderate")])
+          emoji: Type.Union([Type.Literal("none"), Type.Literal("moderate")]),
+          language: Type.Optional(
+            Type.Union([
+              Type.Literal("auto"),
+              Type.Literal("ru"),
+              Type.Literal("en"),
+              Type.Literal("es"),
+              Type.Literal("fr"),
+              Type.Literal("de"),
+              Type.Literal("zh"),
+              Type.Literal("ar"),
+              Type.Literal("hi"),
+              Type.Literal("ja"),
+              Type.Literal("ko"),
+              Type.Literal("pt"),
+              Type.Literal("it"),
+              Type.Literal("tr")
+            ])
+          )
         },
         { additionalProperties: false }
       )

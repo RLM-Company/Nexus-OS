@@ -11,7 +11,11 @@ import {
   type Participant
 } from "./organization-layout";
 import styles from "./organization.module.css";
-import { defaultAgentCommunication, type AgentCommunication } from "./agent-communication";
+import {
+  agentLanguages,
+  defaultAgentCommunication,
+  type AgentCommunication
+} from "./agent-communication";
 
 type Selection = { kind: "department" | "participant" | "assignment"; id: string };
 export type AssignmentView = {
@@ -457,6 +461,31 @@ export function OrganizationEditor({
                     />
                   </label>
                   <strong>Манера общения агента</strong>
+                  <label>
+                    Предпочитаемый язык
+                    <select
+                      value={agentCommunication.language ?? "auto"}
+                      disabled={disabled}
+                      onChange={(e) =>
+                        updateParticipant({
+                          ...participant,
+                          agent_profile: {
+                            ...participant.agent_profile!,
+                            communication: {
+                              ...agentCommunication,
+                              language: e.target.value as NonNullable<AgentCommunication["language"]>
+                            }
+                          }
+                        })
+                      }
+                    >
+                      {Object.entries(agentLanguages).map(([id, title]) => (
+                        <option key={id} value={id}>
+                          {title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <label>
                     Тон
                     <select
