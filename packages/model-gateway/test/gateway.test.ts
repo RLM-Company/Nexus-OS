@@ -995,3 +995,43 @@ it("admits another request during retry backoff and preserves the provider rate 
   });
   expect(calls).toBe(3);
 });
+
+it("preserves the only rate slot when cancelled at route selection", async () => {
+  const input = request();
+  input.routing.preferred_provider = "external";
+  input.routing.preferred_model_alias = "a";
+  input.routing.fallback_allowed = false;
+  const adapter: ModelProviderAdapter = {
+    id: "external",
+    modelId: "a",
+    async *stream() {
+      await Promise.resolve();
+      yield {
+        type: "response.completed",
+        provider: "external",
+        model: "a",
+        finishReason: "stop",
+        usage: { inputTokens: 1, outputTokens: 1 }
+      };
+    }
+  };
+  const gateway = new ModelGateway(
+    [adapter],
+    router([entry({ provider_id: "external", model_id: "a", protocol: "openai-compatible" })]),
+    [],
+    { providerRequestsPerMinute: 1, now: () => 1000 }
+  );
+  const controller = new AbortController();
+  const stream = gateway.stream(input, controller.signal);
+  expect((await stream.next()).value).toMatchObject({ type: "route.selected" });
+  controller.abort();
+  expect((await stream.next()).value).toMatchObject({
+    type: "route.failed",
+    errorCode: "INTERRUPTED",
+    retryable: false
+  });
+  await expect(stream.next()).rejects.toMatchObject({ code: "INTERRUPTED" });
+  await expect(collectGateway(gateway.stream(input))).resolves.toContainEqual(
+    expect.objectContaining({ type: "response.completed" })
+  );
+});

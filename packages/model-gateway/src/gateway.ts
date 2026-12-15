@@ -209,6 +209,17 @@ export class ModelGateway {
         request = this.prepare(request);
         yield { type: "route.selected", route };
 
+        // Consumers can cancel while processing route.selected, before dispatch.
+        if (externalSignal?.aborted) {
+          const interrupted = new GatewayRunError(
+            "INTERRUPTED",
+            providerId,
+            "Model run was interrupted",
+            false
+          );
+          yield { type: "route.failed", route, errorCode: interrupted.code, retryable: false };
+          throw interrupted;
+        }
         const circuitAccess = this.#acquireCircuit(circuitKey);
         if (circuitAccess === null) {
           lastError = new GatewayRunError(
