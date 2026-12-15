@@ -189,3 +189,119 @@ test("Stars B preserves a dragged planet and satellites, drawn edges and real ch
   expect((await map.boundingBox())!.width).toBeGreaterThan(350);
   await page.screenshot({ path: "test-results/stars-console-mobile.png", fullPage: true });
 });
+
+
+test("duplicates an agent safely and keeps the copy paused without history or budget limits", async ({
+  page,
+  request
+}) => {
+  test.setTimeout(60_000);
+  const title = "Копирование Stars " + crypto.randomUUID();
+  const created = await request.post("/api/v1/stars/organizations", {
+    data: {
+      client_request_id: crypto.randomUUID(),
+      configuration: {
+        name: title,
+        autonomy: "A3",
+        departments: [{ id: "dept", name: "Команда", autonomy: "A3", parent_id: null }],
+        participants: [
+          {
+            id: "chief",
+            name: "Рина",
+            kind: "agent",
+            autonomy: "A3",
+            status: "active",
+            resource_limits: { max_model_requests: 5 },
+            agent_profile: {
+              function: "Руководитель",
+              behavior: "Проверяет результат",
+              instructions: "Сверяй факты",
+              lifetime: "permanent",
+              communication: {
+                tone: "analytic",
+                verbosity: "detailed",
+                address: "formal",
+                emoji: "none"
+              }
+            }
+          }
+        ],
+        assignments: [
+          {
+            id: "chief-job",
+            participant_id: "chief",
+            department_id: "dept",
+            manager_assignment_id: null,
+            role: "chief",
+            title: "Руководитель",
+            autonomy: "A3",
+            status: "active",
+            instructions: "Работай в пределах проекта"
+          }
+        ]
+      }
+    }
+  });
+  expect(created.status()).toBe(201);
+  const org = (await created.json()) as StarsOrganization;
+  const url = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("stars.intro.18", "1"));
+  await page.goto("/stars/organizations?team=" + encodeURIComponent(org.team_scope));
+
+  const map = page.getByRole("region", { name: "Карта агентов", exact: true });
+  await map.locator('[data-planet="chief"]').click();
+  const duplicate = page.getByRole("button", { name: "Копировать агента", exact: true });
+  await expect(duplicate).toBeVisible();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await duplicate.click();
+
+  await expect
+    .poll(async () => {
+      const response = await request.get(url);
+      if (!response.ok()) return 0;
+      const saved = (await response.json()) as {
+        version: number;
+        configuration: StarsOrganization["configuration"];
+        assignments: Array<{ assignment_id: string; available_for_future_execution: boolean }>;
+      };
+      return saved.version === 2 ? saved.configuration.participants.length : 0;
+    })
+    .toBe(2);
+
+  const saved = (await (await request.get(url)).json()) as StarsOrganization & {
+    assignments: Array<{ assignment_id: string; available_for_future_execution: boolean }>;
+  };
+  const copy = saved.configuration.participants.find((person) => person.id !== "chief")!;
+  expect(copy).toMatchObject({
+    name: "Рина (копия)",
+    kind: "agent",
+    status: "paused",
+    autonomy: "A3",
+    agent_profile: {
+      function: "Руководитель",
+      behavior: "Проверяет результат",
+      instructions: "Сверяй факты",
+      communication: {
+        tone: "analytic",
+        verbosity: "detailed",
+        address: "formal",
+        emoji: "none"
+      }
+    }
+  });
+  expect(copy).not.toHaveProperty("resource_limits");
+  const copiedAssignment = saved.configuration.assignments.find(
+    (assignment) => assignment.participant_id === copy.id
+  )!;
+  expect(copiedAssignment).toMatchObject({
+    role: "executor",
+    manager_assignment_id: null,
+    department_id: "dept",
+    status: "active"
+  });
+  expect(saved.assignments.find((item) => item.assignment_id === copiedAssignment.id))
+    .toMatchObject({ available_for_future_execution: false });
+  await expect(map.locator('[data-planet="' + copy.id + '"]')).toBeVisible();
+  await expect(page.getByText("На паузе", { exact: true })).toBeVisible();
+});
