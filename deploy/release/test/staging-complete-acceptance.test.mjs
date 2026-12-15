@@ -217,3 +217,13 @@ test("the aggregate browser result never substitutes for every shard and dedicat
   job(input, 338876331, "Browser scenarios dedicated").steps[1].conclusion = "skipped";
   assert.equal(assess(input).technical_snapshot_passed, false);
 });
+
+test("a green integrations job cannot cover a skipped Stars schema and canvas check", () => {
+  const input = fixture();
+  const integration = job(input, 451564821, "verify");
+  integration.steps.find((step) => step.name === "Stars combined schema and canvas").conclusion =
+    "skipped";
+  const result = assess(input);
+  assert.equal(result.technical_snapshot_passed, false);
+  assert.equal(result.gates.find((entry) => entry.gate === "integrations").status, "not_passed");
+});
