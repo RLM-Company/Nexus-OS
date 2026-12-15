@@ -157,6 +157,9 @@ export function OrbitSelect(props: ComponentPropsWithoutRef<"select">) {
             role="listbox"
             aria-label={name}
             id={id}
+            // The list lives in document.body. Keep a choice inside its owning
+            // settings panel for document-level outside-pointer handlers.
+            onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => {
               e.stopPropagation();

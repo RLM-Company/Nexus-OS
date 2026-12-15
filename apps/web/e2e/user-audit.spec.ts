@@ -125,6 +125,11 @@ test("reaches every primary workspace from the phone navigation", async ({ page 
   }
 
   await page.getByRole("button", { name: "Пропустить", exact: true }).click();
+  const back = page.getByRole("link", { name: /В Kosmora/ });
+  const sections = page.getByRole("button", { name: "Разделы Stars", exact: true });
+  await expect(back.or(sections).first()).toBeVisible();
+  if (!(await back.isVisible())) await sections.click();
+  await back.click();
   await mobileNav.getByRole("button", { name: "Новый чат", exact: true }).click();
   await expect(page.locator(".topbar h1")).toHaveText("Новый чат");
 });
@@ -257,20 +262,25 @@ test("keeps sidebar focus on keyboard-operated controls", async ({ page }) => {
   await modeTrigger.click();
   await modeMenu.getByRole("button", { name: "Kosmora", exact: true }).click();
 
-  await newChat.focus();
-  await page.keyboard.press("Tab");
+  const search = sidebar.getByRole("button", { name: "Найти чат или проект" });
+  await search.focus();
+  await page.keyboard.press("Enter");
   await expect(sidebar.getByLabel("Поиск чатов и проектов")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(search).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(chats).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(chats).toBeFocused();
-  await expect(chats).toHaveAttribute("aria-expanded", "false");
-
-  await page.keyboard.press("Tab");
-  await expect(projects).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(projects).toBeFocused();
-  await expect(projects).toHaveAttribute("aria-expanded", "false");
+  await expect(newChat).toBeFocused();
+  for (const name of ["Kosmora Studio", "Интеграции", "Возможности"]) {
+    await page.keyboard.press("Tab");
+    await expect(sidebar.getByRole("button", { name, exact: true })).toBeFocused();
+  }
+  for (const section of [projects, chats]) {
+    await page.keyboard.press("Tab");
+    await expect(section).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(section).toBeFocused();
+    await expect(section).toHaveAttribute("aria-expanded", "false");
+  }
 
   await expect(sidebar.getByText("Архив чатов", { exact: true })).toHaveCount(0);
   const studio = sidebar.getByRole("button", { name: "Kosmora Studio", exact: true });
