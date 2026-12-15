@@ -1,0 +1,19 @@
+{
+  "format": "kosmora.staging-transfer-rehearsal.v1",
+  "commit": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+  "image_id": "sha256:a6c8f64694cfb508dad4f6fb7e0b283b231620d289e957190b040f2099b6a22f",
+  "transfer_receipt_sha256": "561cbc94fb54c089222d986d14eea3767a85bf846c6cbd47ce4f7de206ab034f",
+  "image_loaded_on_separate_runner": true,
+  "api_web_proxy_verified": true,
+  "isolated_network_verified": true,
+  "restart_verified": true,
+  "synthetic_volume_marker_preserved": true,
+  "checked_usage_tables": [
+    "model_usage_ledger",
+    "general_chat_model_usage"
+  ],
+  "model_usage_rows": 0,
+  "production_deployed": false,
+  "live_provider_tested": false,
+  "deployment_authorized": false
+}

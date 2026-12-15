@@ -1,0 +1,88 @@
+{
+  "sha256": "f720b1db17d1d42b684d2efa3d82e804f96821e8290ed88bdc77f299a12cec48",
+  "assessment": {
+    "format": "kosmora.staging-technical-assessment.v2",
+    "candidate_commit": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+    "snapshot_sha256": "f720b1db17d1d42b684d2efa3d82e804f96821e8290ed88bdc77f299a12cec48",
+    "gates": [
+      {
+        "gate": "core",
+        "status": "snapshot_passed",
+        "run_id": 49628829516,
+        "run_attempt": 1
+      },
+      {
+        "gate": "identity",
+        "status": "snapshot_passed",
+        "run_id": 49628829387,
+        "run_attempt": 1
+      },
+      {
+        "gate": "integrations",
+        "status": "snapshot_passed",
+        "run_id": 49628815507,
+        "run_attempt": 1
+      },
+      {
+        "gate": "rehearsal",
+        "status": "snapshot_passed",
+        "run_id": 49628829666,
+        "run_attempt": 1
+      },
+      {
+        "gate": "performance",
+        "status": "snapshot_passed",
+        "run_id": 49628815911,
+        "run_attempt": 1
+      },
+      {
+        "gate": "economics",
+        "status": "snapshot_passed",
+        "run_id": 49628815616,
+        "run_attempt": 1
+      },
+      {
+        "gate": "deployment",
+        "status": "snapshot_passed",
+        "run_id": 49628815688,
+        "run_attempt": 1
+      },
+      {
+        "gate": "portable_product",
+        "status": "snapshot_passed",
+        "run_id": 49628815468,
+        "run_attempt": 1
+      },
+      {
+        "gate": "recovery",
+        "status": "snapshot_passed",
+        "run_id": 49628815433,
+        "run_attempt": 1
+      },
+      {
+        "gate": "inventory",
+        "status": "snapshot_passed",
+        "run_id": 49628815419,
+        "run_attempt": 1
+      },
+      {
+        "gate": "windows",
+        "status": "snapshot_passed",
+        "run_id": 49628829475,
+        "run_attempt": 1
+      }
+    ],
+    "technical_snapshot_passed": true,
+    "independent_source_review_required": true,
+    "final_integrated_candidate_required": true,
+    "additional_release_gates": [
+      "OCI identity and isolated staging",
+      "Independent security review and migration reconciliation",
+      "Off-host backup and application restore",
+      "Physical client, live providers, accounting and owner acceptance"
+    ],
+    "live_acceptance_verified": false,
+    "deployment_authorized": false,
+    "beta_authorized": false
+  }
+}

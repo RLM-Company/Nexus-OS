@@ -1,0 +1,11 @@
+{
+  "format": "kosmora.product-restore-evidence.v1",
+  "commit": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+  "image_id": "sha256:a6c8f64694cfb508dad4f6fb7e0b283b231620d289e957190b040f2099b6a22f",
+  "manifest_sha256": "adb5316756984de60d1496fd8d880e7f184c843b4083ea5e3981c1f1aff3df57",
+  "application_boot_verified": true,
+  "restart_verified": true,
+  "third_runner": true,
+  "synthetic_only": true,
+  "production_promotion_authorized": false
+}

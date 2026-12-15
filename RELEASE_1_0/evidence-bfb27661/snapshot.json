@@ -1,0 +1,2208 @@
+{
+  "format": "kosmora.staging-ci-snapshot.v2",
+  "commit": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+  "workflows": [
+    {
+      "run": {
+        "id": 49628829516,
+        "run_attempt": 1,
+        "workflow_id": 338876331,
+        "event": "pull_request",
+        "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+        "status": "completed",
+        "conclusion": "success",
+        "repository": {
+          "full_name": "RLM-Company/Nexus-OS"
+        }
+      },
+      "total_count": 11,
+      "jobs": [
+        {
+          "id": 152844218065,
+          "name": "Verify monorepo",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829516,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install dependencies",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run quality gate",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify local development rehearsal with mock data",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152844218693,
+          "name": "Browser scenarios 1",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829516,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install dependencies",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install Playwright Chromium",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run all browser scenarios with local fixtures",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run dedicated browser suites",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Verify offline PDF text and Russian-English scan recognition",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Verify Koswork browser CDP engine and native-window UI assets",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Preserve Koswork browser preview",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Preserve synthetic memory receipt preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve integration tool preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve failed browser diagnostics",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152844218739,
+          "name": "Studio image HTTP recovery (synthetic)",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829516,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm install --frozen-lockfile",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run bash .github/scripts/install-chromium.sh",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Recover one admitted image across lost response and reload",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152844218760,
+          "name": "Browser scenarios 3",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829516,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install dependencies",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install Playwright Chromium",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run all browser scenarios with local fixtures",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run dedicated browser suites",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Verify offline PDF text and Russian-English scan recognition",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Verify Koswork browser CDP engine and native-window UI assets",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Preserve Koswork browser preview",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Preserve synthetic memory receipt preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve integration tool preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve failed browser diagnostics",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152844218764,
+          "name": "Browser scenarios 2",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829516,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install dependencies",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install Playwright Chromium",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run all browser scenarios with local fixtures",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run dedicated browser suites",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Verify offline PDF text and Russian-English scan recognition",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Verify Koswork browser CDP engine and native-window UI assets",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Preserve Koswork browser preview",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Preserve synthetic memory receipt preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve integration tool preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve failed browser diagnostics",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152844218767,
+          "name": "Browser scenarios 5",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829516,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install dependencies",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install Playwright Chromium",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run all browser scenarios with local fixtures",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run dedicated browser suites",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Verify offline PDF text and Russian-English scan recognition",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Verify Koswork browser CDP engine and native-window UI assets",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Preserve Koswork browser preview",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Preserve synthetic memory receipt preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve integration tool preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve failed browser diagnostics",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152844218773,
+          "name": "Browser scenarios 4",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829516,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install dependencies",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install Playwright Chromium",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run all browser scenarios with local fixtures",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run dedicated browser suites",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Verify offline PDF text and Russian-English scan recognition",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Verify Koswork browser CDP engine and native-window UI assets",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Preserve Koswork browser preview",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Preserve synthetic memory receipt preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve integration tool preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve failed browser diagnostics",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152844218984,
+          "name": "Browser scenarios 6",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829516,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install dependencies",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install Playwright Chromium",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run all browser scenarios with local fixtures",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run dedicated browser suites",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Verify offline PDF text and Russian-English scan recognition",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Verify Koswork browser CDP engine and native-window UI assets",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Preserve Koswork browser preview",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Preserve synthetic memory receipt preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve integration tool preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve failed browser diagnostics",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152844219040,
+          "name": "Browser scenarios dedicated",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829516,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install dependencies",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install Playwright Chromium",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run all browser scenarios with local fixtures",
+              "status": "completed",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Run dedicated browser suites",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify offline PDF text and Russian-English scan recognition",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify Koswork browser CDP engine and native-window UI assets",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve Koswork browser preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve synthetic memory receipt preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve integration tool preview",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve failed browser diagnostics",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152844219175,
+          "name": "Code sandbox isolation",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829516,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install dependencies",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Provision official Node test image and pin its local content ID",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify real OCI execution, isolation and descendant cleanup",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify Code API repair through OCI and Draft PR adapter",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install Chromium for the Koscode Git and OCI workflow",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Replay Koscode UI with a real Git checkout and the pinned OCI executor",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve Coscode input, output and exact diff",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Install pnpm",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152849931481,
+          "name": "Browser acceptance",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829516,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Require every browser shard",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": 49628829387,
+        "run_attempt": 1,
+        "workflow_id": 398118272,
+        "event": "pull_request",
+        "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+        "status": "completed",
+        "conclusion": "success",
+        "repository": {
+          "full_name": "RLM-Company/Nexus-OS"
+        }
+      },
+      "total_count": 1,
+      "jobs": [
+        {
+          "id": 152843967990,
+          "name": "identity-tests",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829387,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm install --frozen-lockfile",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Typecheck API",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Test identity and moderation API",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": 49628815507,
+        "run_attempt": 1,
+        "workflow_id": 451564821,
+        "event": "push",
+        "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+        "status": "completed",
+        "conclusion": "success",
+        "repository": {
+          "full_name": "RLM-Company/Nexus-OS"
+        }
+      },
+      "total_count": 1,
+      "jobs": [
+        {
+          "id": 152843915628,
+          "name": "verify",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628815507,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm install --frozen-lockfile",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Compiler, owner boundary and existing connector regressions",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Stars preview migration safety",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Stars combined schema and canvas",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Web builder typecheck and lint",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Exact candidate snapshot regressions",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Formatting diagnostics",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": 49628829666,
+        "run_attempt": 1,
+        "workflow_id": 437907622,
+        "event": "pull_request",
+        "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+        "status": "completed",
+        "conclusion": "success",
+        "repository": {
+          "full_name": "RLM-Company/Nexus-OS"
+        }
+      },
+      "total_count": 1,
+      "jobs": [
+        {
+          "id": 152843969636,
+          "name": "Verify the two-build rollback and archive synthetic results",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829666,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out the exact candidate",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify the reproducible Linux source manifest",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Build each API from its own checkout",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Prove a version change and independent SQLite readback",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Recover synthetic document batches",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Download Chromium for the local fixture",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify the browser handoff and accepted CSV",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Assemble and hash the synthetic evidence",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/upload-artifact@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out the exact candidate",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": 49628815911,
+        "run_attempt": 1,
+        "workflow_id": 450905520,
+        "event": "push",
+        "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+        "status": "completed",
+        "conclusion": "success",
+        "repository": {
+          "full_name": "RLM-Company/Nexus-OS"
+        }
+      },
+      "total_count": 1,
+      "jobs": [
+        {
+          "id": 152843916178,
+          "name": "benchmark",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628815911,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm install --frozen-lockfile",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Formatting diagnostics",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify routing regressions",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify context and work graph regressions",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify SQLite queue and migration regressions",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify lightweight Web and desktop regressions",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify scheduler lifecycle and API regressions",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Compare exact baseline and candidate",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve synthetic measurements",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": 49628815616,
+        "run_attempt": 1,
+        "workflow_id": 450949913,
+        "event": "push",
+        "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+        "status": "completed",
+        "conclusion": "success",
+        "repository": {
+          "full_name": "RLM-Company/Nexus-OS"
+        }
+      },
+      "total_count": 1,
+      "jobs": [
+        {
+          "id": 152843914800,
+          "name": "verify",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628815616,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm install --frozen-lockfile",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Economics regression tests",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Formatting diagnostics",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": 49628815688,
+        "run_attempt": 1,
+        "workflow_id": 451338394,
+        "event": "push",
+        "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+        "status": "completed",
+        "conclusion": "success",
+        "repository": {
+          "full_name": "RLM-Company/Nexus-OS"
+        }
+      },
+      "total_count": 1,
+      "jobs": [
+        {
+          "id": 152843915198,
+          "name": "verify",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628815688,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm install --frozen-lockfile",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run node --test deploy/release/test/inspect-release-inputs.test.mjs deploy/release/test/staging-backup.test.mjs deploy/release/test/inspect-rollback-inputs.test.mjs deploy/alpha/test/incident-check.test.mjs deploy/alpha/test/sqlite-backup.test.mjs deploy/alpha/test/continuity-backup.test.mjs deploy/alpha/test/restore-rehearsal.test.mjs",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify target preflight and persistent media directory",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Validate resolved standalone Compose (no start)",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Formatting diagnostics",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": 49628815468,
+        "run_attempt": 1,
+        "workflow_id": 451544466,
+        "event": "push",
+        "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+        "status": "completed",
+        "conclusion": "success",
+        "repository": {
+          "full_name": "RLM-Company/Nexus-OS"
+        }
+      },
+      "total_count": 3,
+      "jobs": [
+        {
+          "id": 152843914392,
+          "name": "Build exact source and export a portable archive",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628815468,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify transport and capacity guard regressions",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify application recovery fixture fences",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Build from exact tracked source",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Export pinned image and bind transport receipt",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve candidate archive for review",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152846879620,
+          "name": "Verify transport on a separate clean Docker runner",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628815468,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/download-artifact@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify archive before load and verify restored image identity",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Validate standalone offline Compose and start isolated mock runtime",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Prove loaded runtime health and zero-usage persistence across restart",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Capture actual mock application state after all writers stop",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve synthetic product backup on the artifact service",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Remove only the new disposable project",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve clean-runner evidence",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152849090778,
+          "name": "Restore mock application state and boot it on a third clean runner",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628815468,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/download-artifact@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/download-artifact@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Reverify image archive and backup anchors before restoring",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Restore authenticated bundle into a fresh isolated volume",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Boot restored product and verify API, Web, Stars canvas, artifact and restart",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Remove only the new disposable restore project",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve synthetic application restore receipts",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": 49628815433,
+        "run_attempt": 1,
+        "workflow_id": 451555634,
+        "event": "push",
+        "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+        "status": "completed",
+        "conclusion": "success",
+        "repository": {
+          "full_name": "RLM-Company/Nexus-OS"
+        }
+      },
+      "total_count": 3,
+      "jobs": [
+        {
+          "id": 152843915922,
+          "name": "Check changed-file formatting",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628815433,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm install --frozen-lockfile",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm exec prettier --write deploy/release/staging-recovery-drill.mjs deploy/release/staging-recovery-monitor.mjs deploy/release/test/staging-recovery.test.mjs .github/workflows/staging-recovery.yml",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152843916395,
+          "name": "Capture a synthetic SQLite and artifact bundle",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628815433,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run recovery and monitoring regression tests",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Create a closed synthetic database and protected backup",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve only synthetic continuity bundle",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152844031525,
+          "name": "Restore on another runner and verify local incident monitoring",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628815433,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/download-artifact@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Restore exact transferred bytes and exercise local HTTP health probes",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Preserve recovery and incident receipts",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": 49628815419,
+        "run_attempt": 1,
+        "workflow_id": 451559205,
+        "event": "push",
+        "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+        "status": "completed",
+        "conclusion": "success",
+        "repository": {
+          "full_name": "RLM-Company/Nexus-OS"
+        }
+      },
+      "total_count": 1,
+      "jobs": [
+        {
+          "id": 152843913803,
+          "name": "verify",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628815419,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run pnpm install --frozen-lockfile",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify integration readiness and existing live-dispatch fences",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Formatting diagnostics",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/setup-node@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run pnpm/action-setup@v4",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Run actions/checkout@v5",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": 49628829475,
+        "run_attempt": 1,
+        "workflow_id": 372567323,
+        "event": "pull_request",
+        "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+        "status": "completed",
+        "conclusion": "success",
+        "repository": {
+          "full_name": "RLM-Company/Nexus-OS"
+        }
+      },
+      "total_count": 2,
+      "jobs": [
+        {
+          "id": 152843969498,
+          "name": "Test, build and lifecycle-test NSIS installer",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829475,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Check out upgrade baseline",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Prepare pinned offline PDF and OCR assets",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Syntax and policy checks",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Install and verify the separate pinned Forma tool",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Build unsigned Windows installer",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Build upgrade baseline installer",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify fresh installer lifecycle and packaged GUI",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify upgrade and uninstall preserve user data",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Verify installer artifact",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Upload installer",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Upload packaged GUI acceptance report",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up Node.js",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out upgrade baseline",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "id": 152847652437,
+          "name": "Live server acceptance smoke",
+          "head_sha": "bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94",
+          "run_id": 49628829475,
+          "run_attempt": 1,
+          "status": "completed",
+          "conclusion": "skipped",
+          "steps": []
+        }
+      ]
+    }
+  ]
+}
