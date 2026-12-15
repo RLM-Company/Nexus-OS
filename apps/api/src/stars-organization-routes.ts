@@ -89,7 +89,7 @@ import { OrganizationCanvasUpdateSchema, type OrganizationCanvasUpdate } from "@
 
 const base = "/api/v1/stars/organizations";
 
-class AgentArchiveBlockedError extends Error {
+class AgentLifecycleBlockedError extends Error {
   constructor(
     readonly tasks: Array<{
       participant_id: string;
@@ -284,13 +284,16 @@ export function registerStarsOrganizationRoutes(
               request.body.configuration,
               undefined,
               (current, next) => {
-                const newlyArchived = next.participants.filter(
-                  (participant) =>
-                    participant.archived &&
-                    current.configuration.participants.find((old) => old.id === participant.id)
-                      ?.archived !== true
-                );
-                if (!newlyArchived.length) return;
+                const newlyUnavailable = next.participants.filter((participant) => {
+                  const old = current.configuration.participants.find(
+                    (previous) => previous.id === participant.id
+                  );
+                  return (
+                    (participant.archived && !old?.archived) ||
+                    (participant.status === "retired" && old?.status !== "retired")
+                  );
+                });
+                if (!newlyUnavailable.length) return;
                 const owners = new Map(
                   current.configuration.assignments.map((assignment) => [
                     assignment.id,
@@ -301,13 +304,13 @@ export function registerStarsOrganizationRoutes(
                   current.configuration.assignments
                     .filter(
                       (assignment) =>
-                        newlyArchived.some((participant) => participant.id === assignment.participant_id) &&
+                        newlyUnavailable.some((participant) => participant.id === assignment.participant_id) &&
                         assignment.status !== "retired"
                     )
                     .map((assignment) => assignment.id)
                 );
                 if (!assignmentIds.size) return;
-                const openTasks: AgentArchiveBlockedError["tasks"] = [];
+                const openTasks: AgentLifecycleBlockedError["tasks"] = [];
                 let cursor: string | undefined;
                 do {
                   const page = store.organizationTaskPlans(
@@ -320,8 +323,7 @@ export function registerStarsOrganizationRoutes(
                     for (const node of planView.nodes) {
                       if (
                         assignmentIds.has(node.assignment_id) &&
-                        node.status !== "owner_accepted" &&
-                        node.status !== "cancelled"
+                        node.status !== "owner_accepted"
                       ) {
                         openTasks.push({
                           participant_id: owners.get(node.assignment_id) ?? "",
@@ -336,12 +338,12 @@ export function registerStarsOrganizationRoutes(
                   }
                   cursor = page.next_cursor ?? undefined;
                 } while (cursor);
-                if (openTasks.length) throw new AgentArchiveBlockedError(openTasks);
+                if (openTasks.length) throw new AgentLifecycleBlockedError(openTasks);
               }
             )
           );
         } catch (error) {
-          if (error instanceof AgentArchiveBlockedError)
+          if (error instanceof AgentLifecycleBlockedError)
             return reply.code(409).send({ error: "AGENT_HAS_OPEN_TASKS", tasks: error.tasks });
           throw error;
         }

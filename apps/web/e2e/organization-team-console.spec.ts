@@ -380,7 +380,7 @@ test("archives and restores an agent only after its open task is resolved", asyn
   await page.getByRole("button", { name: "Сохранить структуру", exact: true }).click();
   await expect(
     page.getByText(
-      "Архивирование заблокировано: сначала завершите или отмените незавершённые задачи агента.",
+      "Операция заблокирована: сначала завершите и подтвердите незавершённые задачи агента.",
       { exact: true }
     )
   ).toBeVisible();
@@ -389,16 +389,16 @@ test("archives and restores an agent only after its open task is resolved", asyn
   expect(blocked.version).toBe(1);
   expect(blocked.configuration.participants[0]!.archived).not.toBe(true);
 
-  const cancelled = await request.post(url + "/task-plans/" + plan.id + "/report", {
+  const accepted = await request.post(url + "/task-plans/" + plan.id + "/report", {
     data: {
       expected_plan_version: 1,
       expected_organization_version: 1,
       node_id: "pending-node",
-      action: "cancel",
-      report: "Задача отменена владельцем перед архивированием."
+      action: "accept",
+      report: "Владелец подтверждает, что задача завершена и активного исполнения нет."
     }
   });
-  expect(cancelled.status()).toBe(200);
+  expect(accepted.status()).toBe(200);
 
   await page.getByRole("button", { name: "Сохранить структуру", exact: true }).click();
   await expect

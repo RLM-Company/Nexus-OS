@@ -273,7 +273,7 @@ export default function OrganizationsPage({
       (error) => {
         if (error instanceof RequestError && error.code === "AGENT_HAS_OPEN_TASKS") {
           setIssue(
-            "Архивирование заблокировано: сначала завершите или отмените незавершённые задачи агента."
+            "Операция заблокирована: сначала завершите и подтвердите незавершённые задачи агента."
           );
         } else if (error instanceof RequestError && [400, 422].includes(error.status)) {
           setIssue("Структура не прошла проверку. Проверьте имена, подчинение и назначения.");
