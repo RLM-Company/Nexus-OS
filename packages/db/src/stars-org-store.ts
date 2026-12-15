@@ -46,6 +46,8 @@ import {
   STARS_ORGANIZATION_PREFIX,
   type StarsOrganization,
   type StarsOrganizationInput,
+  type OrganizationAgentHistoryPage,
+  type OrganizationAgentRevisionState,
   type OrganizationMessage,
   type OrganizationMessageInput,
   type OrganizationMessagePage,
@@ -301,6 +303,50 @@ export class StarsOrgStore {
     if (stored.kind !== "organization_draft_v1" || stored.team_scope !== teamScope)
       throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
     return stored;
+  }
+
+  organizationAgentHistory(
+    teamScope: string,
+    ownerId: string,
+    participantId: string,
+    before?: number
+  ): OrganizationAgentHistoryPage {
+    const current = this.organization(teamScope, ownerId);
+    if (!current || !current.configuration.participants.some((p) => p.id === participantId))
+      throw new StarsOrganizationStoreError("NOT_FOUND");
+    const rows = this.sqlite
+      .prepare(
+        `SELECT state_json FROM stars_org_snapshots
+        WHERE owner_id=? AND team_scope=? AND version<?
+        ORDER BY version DESC LIMIT 21`
+      )
+      .all(ownerId, teamScope, before ?? current.version + 1) as Array<{ state_json: string }>;
+    const records = rows.map((r) => JSON.parse(r.state_json) as StarsOrganization);
+    const state = (record?: StarsOrganization): OrganizationAgentRevisionState | null => {
+      const participant = record?.configuration.participants.find((p) => p.id === participantId);
+      if (!record || !participant) return null;
+      return {
+        participant,
+        assignments: record.configuration.assignments.filter((a) => a.participant_id === participantId)
+      };
+    };
+    const items: OrganizationAgentHistoryPage["items"] = [];
+    for (const [index, record] of records.slice(0, 20).entries()) {
+      const previous = state(records[index + 1]);
+      const next = state(record);
+      if (JSON.stringify(previous) === JSON.stringify(next)) continue;
+      items.push({
+        version: record.version,
+        changed_by: record.changed_by,
+        changed_at: record.changed_at,
+        before: previous,
+        after: next
+      });
+    }
+    return {
+      items,
+      next_cursor: records.length > 20 ? records[19]!.version : null
+    };
   }
 
   listOrganizations(ownerId: string, after = "") {

@@ -242,6 +242,34 @@ export function registerStarsOrganizationRoutes(
         return record ? view(record) : reply.code(404).send({ error: "NOT_FOUND" });
       })
   );
+  app.get<{
+    Params: { teamScope: string; participantId: string };
+    Querystring: { before?: string };
+  }>(
+    base + "/:teamScope/agents/:participantId/history",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          participantId: Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" })
+        }),
+        querystring: Type.Object(
+          { before: Type.Optional(Type.String({ pattern: "^[1-9][0-9]{0,14}$" })) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.organizationAgentHistory(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.participantId,
+          request.query.before === undefined ? undefined : Number(request.query.before)
+        )
+      )
+  );
   app.get<{ Params: { teamScope: string } }>(
     base + "/:teamScope/resources",
     { validatorCompiler: TypeBoxValidatorCompiler, schema: { params } },

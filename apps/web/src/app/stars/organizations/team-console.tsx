@@ -33,6 +33,7 @@ import {
   type TeamPlanet
 } from "./team-graph";
 import { AgentControls } from "./agent-controls";
+import { AgentHistory } from "./agent-history";
 import { defaultAgentCommunication } from "./agent-communication";
 import { OrganizationMemory } from "./organization-memory";
 import { TeamChat, type ChatRoom } from "./team-chat";
@@ -149,6 +150,7 @@ export function TeamConsole({
   const [notice, setNotice] = useState("");
   const [mapIssue, setMapIssue] = useState("");
   const [selected, setSelected] = useState("");
+  const [historyAgent, setHistoryAgent] = useState("");
   const [selectedEdge, setSelectedEdge] = useState("");
   const [inspectorTab, setInspectorTab] = useState<
     "overview" | "chat" | "tasks" | "prefs" | "memory"
@@ -1700,13 +1702,21 @@ export function TeamConsole({
                           </button>
                         </>
                       ) : inspectorTab === "prefs" ? (
-                        <AgentControls
-                          key={selected + organization.version}
-                          id={selected}
-                          draft={draft}
-                          save={onSave}
-                          disabled={disabled}
-                        />
+                        <>
+                          <AgentControls
+                            key={selected + organization.version}
+                            id={selected}
+                            draft={draft}
+                            save={onSave}
+                            disabled={disabled}
+                          />
+                          <AgentHistory
+                            key={selected + ":" + organization.version}
+                            organization={organization}
+                            participantId={selected}
+                            onAccessLost={onAccessLost}
+                          />
+                        </>
                       ) : inspectorTab === "memory" ? (
                         <OrganizationMemory
                           key={selected + organization.version}
@@ -2037,6 +2047,30 @@ export function TeamConsole({
                         Обновить
                       </button>
                     </div>
+                    <details className="advanced">
+                      <summary>История конфигураций агентов</summary>
+                      <label>
+                        Агент
+                        <select value={historyAgent} onChange={(e) => setHistoryAgent(e.target.value)}>
+                          <option value="">Выберите агента</option>
+                          {organization.configuration.participants
+                            .filter((p) => p.kind === "agent")
+                            .map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}{p.archived ? " · Архив" : p.status === "retired" ? " · Удалён" : ""}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      {historyAgent && (
+                        <AgentHistory
+                          key={historyAgent + ":" + organization.version}
+                          organization={organization}
+                          participantId={historyAgent}
+                          onAccessLost={onAccessLost}
+                        />
+                      )}
+                    </details>
                     {messages.items.map((m) => (
                       <article className="event" key={m.sequence}>
                         <WorkspaceIcon name="chats" />

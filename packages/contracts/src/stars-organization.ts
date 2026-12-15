@@ -143,3 +143,18 @@ export type StarsOrganization = {
     source: "template" | "candidate";
   };
 };
+
+export type OrganizationAgentRevisionState = {
+  participant: StarsOrganizationInput["participants"][number];
+  assignments: StarsOrganizationInput["assignments"];
+};
+export type OrganizationAgentHistoryPage = {
+  items: Array<{
+    version: number;
+    changed_by: string;
+    changed_at: string;
+    before: OrganizationAgentRevisionState | null;
+    after: OrganizationAgentRevisionState | null;
+  }>;
+  next_cursor: number | null;
+};
