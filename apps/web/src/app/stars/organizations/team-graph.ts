@@ -188,8 +188,7 @@ export function copyAgent(
   if (!source || source.kind !== "agent")
     throw Error("Выберите действующего ИИ-агента.");
   const sourceAssignments = input.assignments.filter(
-    (assignment) =>
-      assignment.participant_id === participantId && assignment.status !== "retired"
+    (assignment) => assignment.participant_id === participantId && assignment.status !== "retired"
   );
   if (!sourceAssignments.length) throw Error("У агента нет активных должностей для копирования.");
   if (
@@ -210,9 +209,7 @@ export function copyAgent(
     return id;
   };
   const copiedParticipantId = nextId();
-  const assignmentIds = new Map(
-    sourceAssignments.map((assignment) => [assignment.id, nextId()])
-  );
+  const assignmentIds = new Map(sourceAssignments.map((assignment) => [assignment.id, nextId()]));
   const baseName = (source.name.trim() || "Агент") + " (копия)";
   const names = new Set(
     input.participants.map((participant) => participant.name.trim().toLocaleLowerCase())
