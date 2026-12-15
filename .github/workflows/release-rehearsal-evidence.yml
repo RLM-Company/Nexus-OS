@@ -75,7 +75,7 @@ jobs:
             pnpm --filter @cosmora/api exec vitest run test/document-answer-checkpoints.test.ts
 
       - name: Download Chromium for the local fixture
-        run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+        run: bash .github/scripts/install-chromium.sh
 
       - name: Verify the browser handoff and accepted CSV
         shell: bash
@@ -91,7 +91,8 @@ jobs:
         run: |
           bundle="$RUNNER_TEMP/release-evidence"
           mkdir -p "$bundle/rollback" "$bundle/browser"
-          cp docs/team/operation-2026-12-02/depth/deliveries/01/CHECKPOINT.md "$bundle/"
+          cp docs/team/operation-2026-12-02/depth/deliveries/01/CHECKPOINT.md "$bundle/HISTORICAL-CHECKPOINT.md"
+          printf '# Kosmora unified rehearsal\n\nCandidate commit: %s\n\nSee linux-source-manifest.json and rollback/rollback.json. HISTORICAL-CHECKPOINT.md describes an earlier baseline only.\n' "$(git rev-parse HEAD)" > "$bundle/CHECKPOINT.md"
           cp "$RUNNER_TEMP/source-a/kosmora-linux-x64-depth-01/manifest.json" "$bundle/linux-source-manifest.json"
           cp "$RUNNER_TEMP/rollback/"{rollback.json,before-upgrade.sqlite,after-upgrade.sqlite,restored-work.sqlite,before-upgrade.csv,after-upgrade.csv,before-upgrade-research.md} "$bundle/rollback/"
           cp -a "$RUNNER_TEMP/document-analysis" "$bundle/"

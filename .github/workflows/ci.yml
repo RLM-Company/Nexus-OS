@@ -85,7 +85,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Playwright Chromium
-        run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+        run: bash .github/scripts/install-chromium.sh
 
       - name: Run all browser scenarios with local fixtures
         if: matrix.shard != 'dedicated'
@@ -196,7 +196,7 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+      - run: bash .github/scripts/install-chromium.sh
 
       # The API fixture intercepts the image provider using generated PNG bytes
       # and a fake credential. Never supply real provider credentials here.
@@ -271,7 +271,7 @@ jobs:
           test -s "$CODE_AGENT_REPAIR_REPORT_DIR/receipt.json"
 
       - name: Install Chromium for the Koscode Git and OCI workflow
-        run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+        run: bash .github/scripts/install-chromium.sh
 
       - name: Replay Koscode UI with a real Git checkout and the pinned OCI executor
         env:
