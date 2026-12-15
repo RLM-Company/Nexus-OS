@@ -199,7 +199,11 @@ export function TeamConsole({
   const planet = planets.find((p) => p.participant_id === selected);
   const participant = draft.participants.find((p) => p.id === selected);
   const managerAssignments = draft.assignments.filter(
-    (a) => a.status !== "retired" && a.participant_id !== selected && a.role !== "executor"
+    (a) =>
+      a.status !== "retired" &&
+      a.participant_id !== selected &&
+      a.role !== "executor" &&
+      !draft.participants.find((p) => p.id === a.participant_id)?.archived
   );
   const participantsByAssignment = new Map(
     draft.assignments.map((assignment) => [assignment.id, assignment.participant_id])
@@ -2200,7 +2204,11 @@ export function TeamConsole({
                         >
                           <option value="">Напрямую владельцу</option>
                           {draft.assignments
-                            .filter((a) => a.status !== "retired")
+                            .filter(
+                              (a) =>
+                                a.status !== "retired" &&
+                                !draft.participants.find((p) => p.id === a.participant_id)?.archived
+                            )
                             .map((a) => (
                               <option key={a.id} value={a.id}>
                                 {draft.participants.find((p) => p.id === a.participant_id)?.name} ·{" "}

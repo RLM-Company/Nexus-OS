@@ -185,3 +185,13 @@ it("creates unique copies and rejects human or retired agents", () => {
   retired.participants[0]!.status = "retired";
   expect(() => copyAgent(retired, "one", () => "unused")).toThrow("ИИ-агента");
 });
+
+
+it("hides archived agents from the map and rejects copying them", () => {
+  const archived = quickAgent(empty, fields);
+  archived.participants[0]!.archived = true;
+  expect(isStarsOrganizationInput(archived)).toBe(true);
+  expect(teamPlanets(archived, canvas)).toHaveLength(0);
+  expect(reportingEdges(archived)).toHaveLength(0);
+  expect(() => copyAgent(archived, "one", () => "unused")).toThrow("ИИ-агента");
+});

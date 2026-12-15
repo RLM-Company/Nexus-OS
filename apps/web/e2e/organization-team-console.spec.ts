@@ -302,3 +302,127 @@ test("copies an agent safely without history or budget limits", async ({ page, r
   await expect(map.locator(`[data-planet="${copy.id}"]`)).toBeVisible();
   await expect(page.getByText("На паузе", { exact: true })).toBeVisible();
 });
+
+
+test("archives and restores an agent only after its open task is resolved", async ({
+  page,
+  request
+}) => {
+  test.setTimeout(60_000);
+  const title = "Архив Stars " + crypto.randomUUID();
+  const created = await request.post("/api/v1/stars/organizations", {
+    data: {
+      client_request_id: crypto.randomUUID(),
+      configuration: {
+        name: title,
+        autonomy: "A3",
+        departments: [{ id: "dept", name: "Команда", autonomy: "A3", parent_id: null }],
+        participants: [
+          {
+            id: "chief",
+            name: "Рина",
+            kind: "agent",
+            autonomy: "A3",
+            status: "active",
+            agent_profile: {
+              function: "Руководитель",
+              behavior: "Проверяет результат",
+              instructions: "Сверяй факты",
+              lifetime: "permanent"
+            }
+          }
+        ],
+        assignments: [
+          {
+            id: "chief-job",
+            participant_id: "chief",
+            department_id: "dept",
+            manager_assignment_id: null,
+            role: "chief",
+            title: "Руководитель",
+            autonomy: "A3",
+            status: "active"
+          }
+        ]
+      }
+    }
+  });
+  expect(created.status()).toBe(201);
+  const org = (await created.json()) as StarsOrganization;
+  const url = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope);
+  const planResponse = await request.post(url + "/task-plans", {
+    data: {
+      client_request_id: "archive-task",
+      expected_version: 1,
+      title: "Задача перед архивом",
+      nodes: [
+        {
+          id: "pending-node",
+          title: "Подготовить отчёт",
+          goal: "Подготовить отчёт по проекту",
+          depends_on: [],
+          assignment_id: "chief-job"
+        }
+      ]
+    }
+  });
+  expect(planResponse.status()).toBe(200);
+  const plan = (await planResponse.json()) as { id: string };
+
+  await page.addInitScript(() => localStorage.setItem("stars.intro.18", "1"));
+  await page.goto("/stars/organizations?team=" + encodeURIComponent(org.team_scope));
+  await page.getByRole("button", { name: "Агенты", exact: true }).click();
+  await page.getByText("Расширенная структура и назначения", { exact: true }).click();
+  const roster = page.getByRole("region", { name: "Схема организации", exact: true });
+  await roster.getByRole("button", { name: /Рина/ }).click();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Переместить в архив", exact: true }).click();
+  await page.getByRole("button", { name: "Сохранить структуру", exact: true }).click();
+  await expect(
+    page.getByText(
+      "Архивирование заблокировано: сначала завершите или отмените незавершённые задачи агента.",
+      { exact: true }
+    )
+  ).toBeVisible();
+
+  const blocked = (await (await request.get(url)).json()) as StarsOrganization;
+  expect(blocked.version).toBe(1);
+  expect(blocked.configuration.participants[0]!.archived).not.toBe(true);
+
+  const cancelled = await request.post(url + "/task-plans/" + plan.id + "/report", {
+    data: {
+      expected_plan_version: 1,
+      expected_organization_version: 1,
+      node_id: "pending-node",
+      action: "cancel",
+      report: "Задача отменена владельцем перед архивированием."
+    }
+  });
+  expect(cancelled.status()).toBe(200);
+
+  await page.getByRole("button", { name: "Сохранить структуру", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const response = await request.get(url);
+      if (!response.ok()) return false;
+      const saved = (await response.json()) as StarsOrganization;
+      return saved.version === 2 && saved.configuration.participants[0]!.archived === true;
+    })
+    .toBe(true);
+  const restore = page.getByRole("button", { name: "Восстановить из архива", exact: true });
+  await expect(restore).toBeVisible();
+  await restore.click();
+  await page.getByRole("button", { name: "Сохранить структуру", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const response = await request.get(url);
+      if (!response.ok()) return false;
+      const saved = (await response.json()) as StarsOrganization;
+      return saved.version === 3 && saved.configuration.participants[0]!.archived !== true;
+    })
+    .toBe(true);
+  await page.getByRole("button", { name: "Карта команды", exact: true }).click();
+  await expect(
+    page.getByRole("region", { name: "Карта агентов", exact: true }).locator('[data-planet="chief"]')
+  ).toBeVisible();
+});

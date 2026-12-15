@@ -28,7 +28,10 @@ type RecordView = StarsOrganization & { assignments: AssignmentView[]; execution
 type DirectoryItem = { team_scope: string; version: number; name: string; changed_at: string };
 type Directory = { items: DirectoryItem[]; next_cursor: string | null };
 class RequestError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly code?: string
+  ) {
     super("ORGANIZATION_REQUEST_FAILED");
   }
 }
@@ -46,7 +49,13 @@ async function request<T>(
       ? {}
       : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
   });
-  if (!response.ok) throw new RequestError(response.status);
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+    throw new RequestError(
+      response.status,
+      typeof body?.error === "string" ? body.error : undefined
+    );
+  }
   return response.json() as Promise<T>;
 }
 const unavailable = (error: unknown) =>
@@ -262,7 +271,11 @@ export default function OrganizationsPage({
         setReceipt("Структура сохранена. Версия " + next.version + ".");
       },
       (error) => {
-        if (error instanceof RequestError && [400, 422].includes(error.status)) {
+        if (error instanceof RequestError && error.code === "AGENT_HAS_OPEN_TASKS") {
+          setIssue(
+            "Архивирование заблокировано: сначала завершите или отмените незавершённые задачи агента."
+          );
+        } else if (error instanceof RequestError && [400, 422].includes(error.status)) {
           setIssue("Структура не прошла проверку. Проверьте имена, подчинение и назначения.");
         } else {
           setMustRefresh(true);

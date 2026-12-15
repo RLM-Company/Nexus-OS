@@ -23,9 +23,12 @@ export function teamPlanets(
   input: StarsOrganizationInput,
   canvas: OrganizationCanvas
 ): TeamPlanet[] {
-  const active = input.participants.filter((p) => p.status !== "retired");
+  const active = input.participants.filter((p) => p.status !== "retired" && !p.archived);
   const chiefId = input.assignments.find(
-    (a) => a.role === "chief" && a.status !== "retired"
+    (a) =>
+      a.role === "chief" &&
+      a.status !== "retired" &&
+      !input.participants.find((p) => p.id === a.participant_id)?.archived
   )?.participant_id;
   const ordered = [...active].sort((a, b) => Number(b.id === chiefId) - Number(a.id === chiefId));
   const nodes = ordered.map((p, i): TeamPlanet => {
@@ -76,13 +79,18 @@ export function teamPlanets(
 }
 export function reportingEdges(input: StarsOrganizationInput) {
   const seen = new Set<string>();
+  const participants = new Map(input.participants.map((p) => [p.id, p]));
   return input.assignments.flatMap((a) => {
     const manager = input.assignments.find(
-      (m) => m.id === a.manager_assignment_id && m.status !== "retired"
+      (m) =>
+        m.id === a.manager_assignment_id &&
+        m.status !== "retired" &&
+        !participants.get(m.participant_id)?.archived
     );
     const key = `${manager?.participant_id}:${a.participant_id}`;
     if (
       a.status === "retired" ||
+      participants.get(a.participant_id)?.archived ||
       !manager ||
       manager.participant_id === a.participant_id ||
       seen.has(key)
@@ -125,7 +133,12 @@ export function quickAgent(
     )
   )
     throw Error("Агент с таким именем уже есть.");
-  const manager = input.assignments.find((a) => a.id === fields.manager && a.status !== "retired");
+  const manager = input.assignments.find(
+    (a) =>
+      a.id === fields.manager &&
+      a.status !== "retired" &&
+      !input.participants.find((p) => p.id === a.participant_id)?.archived
+  );
   if (fields.manager && !manager) throw Error("Выберите действующего руководителя.");
   if (fields.satellite && !manager) throw Error("Субагенту нужен руководитель.");
   const departmentId =
@@ -164,7 +177,12 @@ export function quickAgent(
         manager_assignment_id: manager?.id ?? null,
         title: fields.role.trim(),
         role:
-          !input.assignments.some((a) => a.status !== "retired" && a.role === "chief") && !manager
+          !input.assignments.some(
+            (a) =>
+              a.status !== "retired" &&
+              a.role === "chief" &&
+              !input.participants.find((p) => p.id === a.participant_id)?.archived
+          ) && !manager
             ? "chief"
             : "executor",
         status: "active",
@@ -183,7 +201,10 @@ export function copyAgent(
   createId: () => string = () => crypto.randomUUID()
 ): StarsOrganizationInput {
   const source = input.participants.find(
-    (participant) => participant.id === participantId && participant.status !== "retired"
+    (participant) =>
+      participant.id === participantId &&
+      participant.status !== "retired" &&
+      !participant.archived
   );
   if (!source || source.kind !== "agent")
     throw Error("Выберите действующего ИИ-агента.");
@@ -291,7 +312,9 @@ export function retireAgent(
     );
   return {
     ...input,
-    participants: input.participants.map((p) => (p.id === id ? { ...p, status: "retired" } : p)),
+    participants: input.participants.map((p) =>
+      p.id === id ? { ...p, status: "retired", archived: false } : p
+    ),
     assignments: input.assignments.map((a) =>
       removedIds.has(a.id)
         ? { ...a, status: "retired" }

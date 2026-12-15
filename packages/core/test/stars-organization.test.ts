@@ -109,6 +109,33 @@ describe("agent lifecycle and profile revisions", () => {
     ).toEqual([true, false, true]);
   });
 
+  it("archives and restores an agent without changing its principal or assignment identity", () => {
+    const previous = fixture();
+    const archived = structuredClone(previous);
+    archived.participants[1]!.archived = true;
+    expect(() => validateOrganizationRevision(previous, archived)).not.toThrow();
+    expect(
+      organizationAssignments(scope, archived).map((assignment) => assignment.available_for_future_execution)
+    ).toEqual([true, false, false]);
+
+    const restored = structuredClone(archived);
+    delete restored.participants[1]!.archived;
+    expect(() => validateOrganizationRevision(archived, restored)).not.toThrow();
+    expect(
+      organizationAssignments(scope, restored).map((assignment) => assignment.available_for_future_execution)
+    ).toEqual([true, true, true]);
+  });
+
+  it("rejects archiving humans and managers with non-archived descendants", () => {
+    const human = fixture();
+    human.participants[2]!.archived = true;
+    expect(() => organizationAssignments(scope, human)).toThrow("INVALID_ORGANIZATION");
+
+    const manager = fixture();
+    manager.participants[0]!.archived = true;
+    expect(() => organizationAssignments(scope, manager)).toThrow("INVALID_ORGANIZATION");
+  });
+
   it("keeps agent personality distinct from position instructions", () => {
     const input = fixture();
     input.participants[1]!.agent_profile = {

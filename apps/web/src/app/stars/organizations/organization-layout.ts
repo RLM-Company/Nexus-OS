@@ -44,6 +44,7 @@ export function eligibleManagers(input: StarsOrganizationInput, assignment: Assi
       candidate.participant_id !== assignment.participant_id &&
       candidate.role !== "executor" &&
       candidate.status !== "retired" &&
+      !input.participants.find((p) => p.id === candidate.participant_id)?.archived &&
       ancestors.has(candidate.department_id)
   );
 }

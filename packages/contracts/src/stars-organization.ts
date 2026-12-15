@@ -90,6 +90,7 @@ const Participant = Type.Object(
     kind: Type.Union([Type.Literal("agent"), Type.Literal("human")]),
     autonomy: AutonomyLevelSchema,
     status: Type.Optional(Lifecycle),
+    archived: Type.Optional(Type.Boolean()),
     agent_profile: Type.Optional(AgentProfile),
     resource_limits: Type.Optional(OrganizationResourceLimitsSchema)
   },

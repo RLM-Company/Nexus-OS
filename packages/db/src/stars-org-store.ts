@@ -168,7 +168,9 @@ export class StarsOrgStore {
         throw new StarsOrganizationStoreError("STALE_VERSION");
       const org = this.organization(teamScope, ownerId)!;
       const active = new Set(
-        org.configuration.participants.filter((p) => p.status !== "retired").map((p) => p.id)
+        org.configuration.participants
+          .filter((p) => p.status !== "retired" && !p.archived)
+          .map((p) => p.id)
       );
       const nodes = new Map(input.canvas.nodes.map((n) => [n.participant_id, n]));
       const edges = new Set(input.canvas.edges.map((e) => e.id));
@@ -343,13 +345,15 @@ export class StarsOrgStore {
     actorId: string,
     expectedVersion: number,
     configuration: StarsOrganizationInput,
-    receipt?: StarsOrganization["management_receipt"]
+    receipt?: StarsOrganization["management_receipt"],
+    beforeReplace?: (current: StarsOrganization, next: StarsOrganizationInput) => void
   ): StarsOrganization {
     return this.#organizationTransaction(ownerId, () => {
       const current = this.organization(teamScope, ownerId);
       if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
       if (current.version !== expectedVersion)
         throw new StarsOrganizationStoreError("STALE_VERSION");
+      beforeReplace?.(current, configuration);
       // A management/template proposal must not silently erase or expand an
       // owner-set budget; only an explicit organization edit may change it.
       if (

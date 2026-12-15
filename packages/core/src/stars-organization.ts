@@ -51,15 +51,43 @@ export function organizationAssignments(teamScope: string, input: StarsOrganizat
     departmentLevels.set(department.id, limit);
   }
   for (const participant of participants.values()) {
-    if (participant.kind === "human" && participant.agent_profile) return invalid();
+    if (participant.kind === "human" && (participant.agent_profile || participant.archived))
+      return invalid();
     if (
       participant.agent_profile &&
       (!participant.agent_profile.function.trim() || !participant.agent_profile.behavior.trim())
     )
       return invalid();
+    if (participant.archived) {
+      const archivedPositions = new Set(
+        input.assignments
+          .filter(
+            (assignment) =>
+              assignment.participant_id === participant.id && assignment.status !== "retired"
+          )
+          .map((assignment) => assignment.id)
+      );
+      if (
+        input.assignments.some(
+          (assignment) =>
+            assignment.status !== "retired" &&
+            !participants.get(assignment.participant_id)?.archived &&
+            assignment.manager_assignment_id !== null &&
+            archivedPositions.has(assignment.manager_assignment_id)
+        )
+      )
+        return invalid();
+    }
   }
   const uniquePositions = new Set<string>();
-  if (input.assignments.filter((a) => a.role === "chief" && a.status !== "retired").length > 1)
+  if (
+    input.assignments.filter(
+      (a) =>
+        a.role === "chief" &&
+        a.status !== "retired" &&
+        !participants.get(a.participant_id)?.archived
+    ).length > 1
+  )
     return invalid();
   for (const assignment of assignments.values()) {
     const department = departments.get(assignment.department_id);
@@ -91,9 +119,11 @@ export function organizationAssignments(teamScope: string, input: StarsOrganizat
       if (seen.has(cursor.id) || seenParticipants.has(cursor.participant_id)) return invalid();
       seen.add(cursor.id);
       seenParticipants.add(cursor.participant_id);
+      const person = participants.get(cursor.participant_id)!;
       if (
         (cursor.status ?? "active") !== "active" ||
-        (participants.get(cursor.participant_id)!.status ?? "active") !== "active"
+        (person.status ?? "active") !== "active" ||
+        person.archived
       )
         available = false;
       limit = ceiling(

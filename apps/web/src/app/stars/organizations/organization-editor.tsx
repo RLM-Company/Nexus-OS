@@ -152,6 +152,7 @@ export function OrganizationEditor({
     ? draft.participants.filter(
         (p) =>
           p.status !== "retired" &&
+          !p.archived &&
           !draft.assignments.some(
             (a) =>
               a.participant_id === p.id &&
@@ -291,7 +292,7 @@ export function OrganizationEditor({
                 <strong>{p.name || "Без имени"}</strong>
                 <small>
                   {p.kind === "agent" ? "Агент" : "Человеческая позиция"} ·{" "}
-                  {statuses[p.status ?? "active"]}
+                  {p.archived ? "В архиве" : statuses[p.status ?? "active"]}
                 </small>
                 <small>
                   Должностей:{" "}
@@ -376,20 +377,41 @@ export function OrganizationEditor({
                 value={participant.autonomy}
                 onChange={(autonomy) => updateParticipant({ ...participant, autonomy })}
               />
-              <Lifecycle
-                label="Статус участника"
-                {...(participant.status ? { value: participant.status } : {})}
-                onChange={(status) => {
-                  if (
-                    status === "retired" &&
-                    !window.confirm(
-                      "Завершить все должности участника? Отменить завершение нельзя."
+              {participant.archived ? (
+                <p role="status">Агент в архиве. Новые задачи ему не назначаются.</p>
+              ) : (
+                <Lifecycle
+                  label="Статус участника"
+                  {...(participant.status ? { value: participant.status } : {})}
+                  onChange={(status) => {
+                    if (
+                      status === "retired" &&
+                      !window.confirm(
+                        "Завершить все должности участника? Отменить завершение нельзя."
+                      )
                     )
-                  )
-                    return;
-                  updateParticipant({ ...participant, status });
-                }}
-              />
+                      return;
+                    updateParticipant({ ...participant, status });
+                  }}
+                />
+              )}
+              {participant.kind === "agent" && participant.status !== "retired" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (
+                      !participant.archived &&
+                      !window.confirm(
+                        "Переместить агента в архив? Он перестанет получать новые задачи. Сначала завершите или отмените незавершённые задачи и переназначьте подчинённых."
+                      )
+                    )
+                      return;
+                    updateParticipant({ ...participant, archived: !participant.archived });
+                  }}
+                >
+                  {participant.archived ? "Восстановить из архива" : "Переместить в архив"}
+                </button>
+              )}
               {participant.agent_profile ? (
                 <>
                   <label>

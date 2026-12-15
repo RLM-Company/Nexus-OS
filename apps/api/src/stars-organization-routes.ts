@@ -88,6 +88,19 @@ import { Type } from "typebox";
 import { OrganizationCanvasUpdateSchema, type OrganizationCanvasUpdate } from "@cosmora/contracts";
 
 const base = "/api/v1/stars/organizations";
+
+class AgentArchiveBlockedError extends Error {
+  constructor(
+    readonly tasks: Array<{
+      participant_id: string;
+      plan_id: string;
+      node_id: string;
+      title: string;
+    }>
+  ) {
+    super("AGENT_HAS_OPEN_TASKS");
+  }
+}
 const Scope = Type.String({ pattern: "^org-draft-v1:[0-9a-f]{64}$" });
 const Version = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 });
 const params = Type.Object({ teamScope: Scope });
@@ -261,15 +274,77 @@ export function registerStarsOrganizationRoutes(
         if (previous.version !== request.body.expected_version)
           return reply.code(409).send({ error: "STALE_VERSION" });
         validateOrganizationRevision(previous.configuration, request.body.configuration);
-        return view(
-          store.replaceOrganization(
-            request.params.teamScope,
-            identity.owner_id,
-            identity.actor_id,
-            request.body.expected_version,
-            request.body.configuration
-          )
-        );
+        try {
+          return view(
+            store.replaceOrganization(
+              request.params.teamScope,
+              identity.owner_id,
+              identity.actor_id,
+              request.body.expected_version,
+              request.body.configuration,
+              undefined,
+              (current, next) => {
+                const newlyArchived = next.participants.filter(
+                  (participant) =>
+                    participant.archived &&
+                    current.configuration.participants.find((old) => old.id === participant.id)
+                      ?.archived !== true
+                );
+                if (!newlyArchived.length) return;
+                const owners = new Map(
+                  current.configuration.assignments.map((assignment) => [
+                    assignment.id,
+                    assignment.participant_id
+                  ])
+                );
+                const assignmentIds = new Set(
+                  current.configuration.assignments
+                    .filter(
+                      (assignment) =>
+                        newlyArchived.some((participant) => participant.id === assignment.participant_id) &&
+                        assignment.status !== "retired"
+                    )
+                    .map((assignment) => assignment.id)
+                );
+                if (!assignmentIds.size) return;
+                const openTasks: AgentArchiveBlockedError["tasks"] = [];
+                let cursor: string | undefined;
+                do {
+                  const page = store.organizationTaskPlans(
+                    current.team_scope,
+                    identity.owner_id,
+                    cursor
+                  );
+                  for (const plan of page.items) {
+                    const planView = organizationTaskPlanView(plan, current);
+                    for (const node of planView.nodes) {
+                      if (
+                        assignmentIds.has(node.assignment_id) &&
+                        node.status !== "owner_accepted" &&
+                        node.status !== "cancelled"
+                      ) {
+                        openTasks.push({
+                          participant_id: owners.get(node.assignment_id) ?? "",
+                          plan_id: plan.id,
+                          node_id: node.node_id,
+                          title:
+                            plan.input.nodes.find((candidate) => candidate.id === node.node_id)
+                              ?.title ?? node.node_id
+                        });
+                      }
+                    }
+                  }
+                  cursor = page.next_cursor ?? undefined;
+                } while (cursor);
+                if (openTasks.length) throw new AgentArchiveBlockedError(openTasks);
+              }
+            )
+          );
+        } catch (error) {
+          if (error instanceof AgentArchiveBlockedError)
+            return reply.code(409).send({ error: "AGENT_HAS_OPEN_TASKS", tasks: error.tasks });
+          throw error;
+        }
       })
   );
 
