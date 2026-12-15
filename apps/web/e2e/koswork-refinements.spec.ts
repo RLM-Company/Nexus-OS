@@ -65,7 +65,9 @@ test("sidebar drag, keyboard, persistence and outlined unframed brand", async ({
   await page.reload();
   await expect(handle).toHaveAttribute("aria-valuenow", "322");
   await expect(page.locator(".brand-mark img")).toHaveCount(0);
-  await expect(page.locator(".brand-mark svg").first()).toHaveAttribute("fill", "none");
+  const logo = page.locator(".brand-mark svg").first();
+  await expect(logo).toBeVisible();
+  await expect(logo.locator(".orbit-triad")).toHaveAttribute("fill", /^url\(#.+\)$/);
   expect(
     await page
       .locator(".brand-mark")
@@ -177,12 +179,13 @@ test("usage analytics shows real counters, filters rows, opens details and fits 
       }
     })
   );
-  await page.goto("/personal-settings");
+  await page.goto("/personal-settings#account-usage");
   await expect(page.getByLabel("Показатели использования")).toContainText("250");
   await expect(
     page.getByRole("progressbar", { name: "Использование персонального лимита" })
   ).toHaveAttribute("value", "250");
-  await page.getByLabel("Состояние запроса", { exact: true }).selectOption("committed");
+  await page.getByRole("combobox", { name: "Состояние запроса" }).click();
+  await page.getByRole("option", { name: "Учтено", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Показано" })).toHaveText(
     "Показано 1 из 2 последних попыток"
   );

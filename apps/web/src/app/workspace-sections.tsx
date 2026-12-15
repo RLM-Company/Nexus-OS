@@ -1041,7 +1041,12 @@ export function WorkspaceSections(props: Props) {
       props.surface === "games" ||
       props.surface === "presentations" ||
       props.surface === "research" ? (
-        <AgentRoom key={roomKey} mode={props.surface} drafts={props.studioDrafts} roomKey={roomKey}>
+        <AgentRoom
+          key={roomKey}
+          mode={props.surface}
+          {...(props.studioDrafts ? { drafts: props.studioDrafts } : {})}
+          roomKey={roomKey}
+        >
           {content}
         </AgentRoom>
       ) : (

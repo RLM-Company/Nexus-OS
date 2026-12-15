@@ -21,8 +21,8 @@ test("centered mode control and project creation without a model call", async ({
   const control = await switcher.boundingBox();
   expect(Math.abs(control!.x + control!.width / 2 - header!.x - header!.width / 2)).toBeLessThan(3);
   expect(control!.height).toBeGreaterThanOrEqual(44);
-  await switcher.getByRole("button", { name: "Koscode", exact: true }).click();
-  await expect(switcher.getByRole("button", { name: "Koscode", exact: true })).toHaveAttribute(
+  await switcher.getByRole("button", { name: "Work", exact: true }).click();
+  await expect(switcher.getByRole("button", { name: "Work", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true"
   );
@@ -136,9 +136,28 @@ test("media uses generator workspaces, local references and no fake prompt resul
     page.getByRole("checkbox", { name: "Подтверждаю генерацию с расходом баланса." })
   ).toHaveCount(0);
   await expect(generate).toBeEnabled();
-  await expect(page.getByRole("button", { name: /Добавить референсы/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Добавить референсы/ })).toBeEnabled();
+  const localPng = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 64;
+    c.height = 64;
+    return c.toDataURL().split(",")[1]!;
+  });
+  await page
+    .getByLabel("Файлы референсов", { exact: true })
+    .setInputFiles({
+      name: "offline.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(localPng, "base64")
+    });
+  const removeReference = page.getByRole("button", { name: /Убрать референс offline/ });
+  await expect(removeReference).toBeVisible();
   await expect(
-    page.getByText("Редактирование по референсам пока не объявлено сервером и отключено.")
+    page.getByRole("button", { name: "Изменить изображение", exact: true })
+  ).toBeDisabled();
+  await removeReference.click();
+  await expect(
+    page.getByText("Можно кадрировать и скачать файл. ИИ-редактирование пока недоступно.")
   ).toBeVisible();
   await page.getByRole("button", { name: "3:2 · 1536 × 1024" }).click();
   await page.getByLabel("Качество изображения").selectOption("high");
