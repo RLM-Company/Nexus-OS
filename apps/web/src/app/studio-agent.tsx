@@ -103,12 +103,22 @@ export function useStudioBrief(fn: (value: string) => boolean) {
     };
   }, [fn, slot]);
 }
-export function AgentRoom({ mode, children }: { mode: Mode; children: ReactNode }) {
+export function AgentRoom({
+  mode,
+  children,
+  drafts,
+  roomKey
+}: {
+  mode: Mode;
+  children: ReactNode;
+  drafts?: Map<string, string>;
+  roomKey?: string;
+}) {
   const [preview, inspect] = useState<ChatImageAttachment>();
   const viewer = useRef<HTMLDialogElement>(null);
   const spec = modes[mode],
     [tools, setTools] = useState(false),
-    [draft, setDraft] = useState(""),
+    [draft, setDraft] = useState(() => (roomKey && drafts?.get(roomKey)) || ""),
     [turns, setTurns] = useState<Turn[]>([]),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -127,6 +137,12 @@ export function AgentRoom({ mode, children }: { mode: Mode; children: ReactNode 
     abort = useRef<AbortController | null>(null),
     last = useRef<HTMLDivElement>(null),
     pending = useRef({ data: "", id: "" });
+  // Text only, kept for this page lifetime. An unmounted request cannot erase a newer draft.
+  useEffect(() => {
+    if (!drafts || !roomKey) return;
+    if (draft) drafts.set(roomKey, draft);
+    else drafts.delete(roomKey);
+  }, [draft, drafts, roomKey]);
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(key) || "[]") as Style[];

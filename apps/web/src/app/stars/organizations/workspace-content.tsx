@@ -557,6 +557,7 @@ export default function OrganizationsPage({ embedded = false }: { embedded?: boo
                   </button>
                 </form>
                 <Link href="/stars/organizations/members">Мои приглашения</Link>
+                <Link href="/agent-studio">Agent Studio</Link>
                 <button
                   onClick={() =>
                     void run(

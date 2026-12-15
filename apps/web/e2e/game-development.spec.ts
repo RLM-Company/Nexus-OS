@@ -87,6 +87,12 @@ async function open(page: Page, request: APIRequestContext) {
   ).toBe(true);
   await page.goto(`/?surface=games&project=${id}`);
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  const options = page.getByRole("button", { name: "Движок и стиль" });
+  await options.click();
+  const engine = page.getByRole("combobox", { name: "Движок игры" });
+  await expect(engine).toHaveValue("web3d_sandbox");
+  await engine.selectOption("legacy");
+  await options.click();
   await page
     .getByRole("textbox", { name: "Что создаём?", exact: true })
     .fill("E2E_GAME_SOURCE: разработай игру с собственной механикой");

@@ -82,9 +82,11 @@ export function WorkspaceModeMenu({
 }
 
 export function AccountMenu({
+  controlCenterHref,
   busy,
   onSettings
 }: {
+  controlCenterHref?: string;
   busy?: boolean;
   onSettings: (tab: string) => void;
 }) {
@@ -145,6 +147,12 @@ export function AccountMenu({
                 {label}
               </button>
             )
+          )}
+          {controlCenterHref && (
+            <Link href={controlCenterHref} onClick={close}>
+              <Icon name="settings" />
+              Автономность и безопасность
+            </Link>
           )}
         </div>
       </details>

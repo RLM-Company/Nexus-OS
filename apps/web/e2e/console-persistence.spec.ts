@@ -14,16 +14,18 @@ test("persists a selected workspace across reload without creating a project", a
     .locator(".workspace-mode-menu")
     .getByRole("button", { name: "Work", exact: true })
     .click();
-  await expect(page.getByRole("button", { name: "Work", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true"
-  );
+  await expect(
+    page
+      .getByRole("group", { name: "Режим нового чата" })
+      .getByRole("button", { name: "Work", exact: true })
+  ).toHaveAttribute("aria-pressed", "true");
 
   await page.reload();
-  await expect(page.getByRole("button", { name: "Work", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true"
-  );
+  await expect(
+    page
+      .getByRole("group", { name: "Режим нового чата" })
+      .getByRole("button", { name: "Work", exact: true })
+  ).toHaveAttribute("aria-pressed", "true");
   expect(projectPosts).toBe(0);
 });
 

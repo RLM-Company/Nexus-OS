@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 
 const easing = "cubic-bezier(.16,1,.3,1)";
-const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const reduced = () =>
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+  document.documentElement.matches("[data-still=true],[data-adaptive-motion=reduced]");
 
 /** Native details semantics with reversible motion, no blocked input or retained clones. */
 export function useOrbitDetails(ref: RefObject<HTMLDetailsElement | null>) {

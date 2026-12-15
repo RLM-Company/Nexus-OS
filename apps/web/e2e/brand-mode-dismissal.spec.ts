@@ -55,7 +55,7 @@ test("Escape closes the mode menu from its buttons and after tabbing outside", a
   await lastMode.focus();
   await page.keyboard.press("Tab");
   await expect(
-    page.locator(".sidebar").getByRole("button", { name: "Stars", exact: true })
+    page.locator(".sidebar").getByRole("button", { name: "Свернуть боковую панель", exact: true })
   ).toBeFocused();
   await expect(disclosure).toHaveAttribute("open", "");
   await page.keyboard.press("Escape");

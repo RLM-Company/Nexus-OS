@@ -70,3 +70,19 @@ test("Studio agent carries messages and references into a continuing chat", asyn
     .click();
   await expect(page.getByLabel("Что создаём?")).toHaveValue("План 2");
 });
+
+test("Studio preserves independent unsent agent drafts across sidebar switches", async ({
+  page
+}) => {
+  await page.goto("/?surface=sites");
+  const field = page.getByRole("textbox", { name: "Сообщение агенту" });
+  const tools = page.locator("button.sidebar-tool");
+  await field.fill("Сайт выставки");
+  await tools.filter({ hasText: /^Games$/ }).click();
+  await expect(field).toHaveValue("");
+  await field.fill("Игровая механика");
+  await tools.filter({ hasText: /^Сайты$/ }).click();
+  await expect(field).toHaveValue("Сайт выставки");
+  await tools.filter({ hasText: /^Games$/ }).click();
+  await expect(field).toHaveValue("Игровая механика");
+});

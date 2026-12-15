@@ -688,6 +688,7 @@ export default function Home() {
   const [localChatsHydrated, setLocalChatsHydrated] = useState(false);
   const [chatsExpanded, setChatsExpanded] = useState(true);
   const [projectsExpanded, setProjectsExpanded] = useState(true);
+  const [studioDrafts] = useState(() => new Map<string, string>());
   const [studioExpanded, setStudioExpanded] = useState(false);
   const [navigationQuery, setNavigationQuery] = useState("");
   const [preferences, setPreferences] = useState<UiPreferences>({
@@ -1259,8 +1260,7 @@ export default function Home() {
           setCodeSpace(resolvedSaved === "code");
           setSurface("manager");
         } else setSurface(resolvedSaved);
-        if (["files", "images", "video", "sound", "music"].includes(resolvedSaved))
-          setStudioExpanded(true);
+        if (STUDIO_ITEMS.some((item) => item.id === resolvedSaved)) setStudioExpanded(true);
       }
     } catch {
       // Keep Manager as the safe default when local UI storage is unavailable.
@@ -3136,6 +3136,7 @@ export default function Home() {
         )}
 
         <AccountMenu
+          controlCenterHref={controlCenterHref}
           busy={sending}
           onSettings={(tab) => {
             setAccountTab(tab);
@@ -3945,7 +3946,7 @@ export default function Home() {
                             onClick={restoreRunDraft}
                           >
                             <WorkspaceIcon name="repeat" />
-                            Вернуть запрос в поле ввода
+                            Вернуть запрос в редактор
                           </button>
                         )}
                         <ChatMessageAttachments files={message.attachments ?? []} />
@@ -4517,6 +4518,7 @@ export default function Home() {
               void loadProjects().catch(() => undefined);
               void openProject(id, "chat", "files");
             }}
+            studioDrafts={studioDrafts}
             dataRecoveryOwner={draftOwnerScope ?? null}
             onDataProjectAvailable={() => {
               void loadProjects().catch(() => undefined);

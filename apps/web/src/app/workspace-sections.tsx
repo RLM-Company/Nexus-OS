@@ -83,6 +83,7 @@ type Props = {
   onRetry: () => void;
   onOpenProject: (id: string, view?: "chat" | "plan" | "project" | "context") => void;
   onLibraryProjectCreated: (id: string) => void;
+  studioDrafts?: Map<string, string>;
   dataRecoveryOwner?: string | null;
   onDataProjectAvailable: () => void;
   onCompose: (prompt: string, files?: ChatAttachment[]) => void;
@@ -922,6 +923,11 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
 }
 
 export function WorkspaceSections(props: Props) {
+  const roomKey = JSON.stringify([
+    props.dataRecoveryOwner ?? null,
+    props.activeProjectId ?? null,
+    props.surface
+  ]);
   let content: ReactNode;
   switch (props.surface) {
     case "work":
@@ -1017,7 +1023,7 @@ export function WorkspaceSections(props: Props) {
       props.surface === "games" ||
       props.surface === "presentations" ||
       props.surface === "research" ? (
-        <AgentRoom key={props.surface} mode={props.surface}>
+        <AgentRoom key={roomKey} mode={props.surface} drafts={props.studioDrafts} roomKey={roomKey}>
           {content}
         </AgentRoom>
       ) : (
