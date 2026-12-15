@@ -87,8 +87,9 @@ it("retirement preserves principals and requires a replacement for live subordin
   expect(teamPlanets(next, canvas)[0]!.satellite_of).toBeNull();
 });
 
-
-it("copies an agent profile and all active positions without copying its budget limits", () => {
+it(
+  "copies an agent profile and all active positions without copying its budget limits",
+  () => {
   const base = quickAgent(empty, fields);
   const configured: StarsOrganizationInput = {
     ...base,
@@ -170,9 +171,12 @@ it("copies an agent profile and all active positions without copying its budget 
     }
   ]);
   expect(configured.participants[0]!.id).toBe("one");
-});
+  }
+);
 
-it("uses a distinct name for repeated copies and rejects non-agent or retired principals", () => {
+it(
+  "uses a distinct name for repeated copies and rejects non-agent or retired principals",
+  () => {
   const first = quickAgent(empty, fields);
   const copied = copyAgent(first, "one", () => "copy-one");
   const secondIds = ["copy-two", "copy-two-job"];
@@ -185,4 +189,5 @@ it("uses a distinct name for repeated copies and rejects non-agent or retired pr
   const retired = structuredClone(first);
   retired.participants[0]!.status = "retired";
   expect(() => copyAgent(retired, "one", () => "unused")).toThrow("ИИ-агента");
-});
+  }
+);
