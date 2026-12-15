@@ -318,7 +318,7 @@ export function AnswerTools({ children }: { children: ReactNode }) {
         }
       }}
     >
-      <summary aria-label="Действия с ответом" title="Действия с ответом">
+      <summary role="button" aria-label="Действия с ответом" title="Действия с ответом">
         <WorkspaceIcon name="more" />
       </summary>
       <div>{children}</div>
