@@ -1,4 +1,4 @@
-import { readSseData } from "./sse-stream.js";
+import { readSseData, usageCounter } from "./sse-stream.js";
 import type { ModelRequest } from "@cosmora/contracts";
 import {
   assertToolCall,
@@ -260,8 +260,8 @@ export class OpenAICompatibleAdapter implements ModelProviderAdapter {
       }
       if (chunk.usage) {
         usage = {
-          inputTokens: chunk.usage.prompt_tokens ?? null,
-          outputTokens: chunk.usage.completion_tokens ?? null
+          inputTokens: usageCounter(chunk.usage.prompt_tokens, usage.inputTokens, this.id),
+          outputTokens: usageCounter(chunk.usage.completion_tokens, usage.outputTokens, this.id)
         };
       }
     }

@@ -61,6 +61,7 @@ export function createDocumentGenerationTransport(
           if (route) throw Error("GENERATION_RETRY_REQUIRES_APPROVAL");
           const selected = event.route;
           const accepted = budget.reserve({
+            generation: namespace,
             ownerId: scope.owner_id,
             runId: jobId,
             attempt: selected.attempt,

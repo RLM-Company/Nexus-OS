@@ -1,4 +1,5 @@
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -58,7 +59,9 @@ const mission = (id: string, goal: string): StarsMission =>
   });
 
 describe("Stars full acceptance scenario", () => {
-  it("runs two projects with replacement, conflict, restart and shared result", () => {
+  it("runs two projects with replacement, conflict, restart and shared result", ({
+    onTestFinished
+  }) => {
     const composition = org();
     expect(accountableManager(composition, "p1")?.id).toBe("sub1");
     expect(accountableManager(composition, "p2")?.id).toBe("sub2");
@@ -199,7 +202,7 @@ describe("Stars full acceptance scenario", () => {
       runner: "local",
       task_id: "a1b",
       holder: "a1b",
-      expires_at: at,
+      expires_at: "2026-11-27T13:00:00.000Z",
       active: []
     });
     const remote = requestRunnerLease({
@@ -207,22 +210,14 @@ describe("Stars full acceptance scenario", () => {
       runner: "remote",
       task_id: "a1b-transfer",
       holder: "a1b",
-      expires_at: at,
+      expires_at: "2026-11-27T13:00:00.000Z",
       active: [heartbeat(local, at)]
     });
     expect(remote.runner).toBe("remote");
     expect(cancelLease(heartbeat(remote, at)).status).toBe("cancelled");
 
-    const dir = join(
-      process.cwd(),
-      "..",
-      "..",
-      "docs",
-      "team",
-      "operation-2026-11-27",
-      "deliveries",
-      "04_HARNESS"
-    );
+    const dir = mkdtempSync(join(tmpdir(), "stars-full-scenario-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const artifact = [
       "Stars full acceptance — synthetic fixtures",
       `composition version: ${composition.version}; checksum: ${composition.checksum}`,
@@ -241,5 +236,11 @@ describe("Stars full acceptance scenario", () => {
       JSON.stringify({ composition, accepted, handoff }, null, 2),
       "utf8"
     );
+    expect(readFileSync(join(dir, "FULL_SCENARIO_RESULT.txt"), "utf8")).toEqual(artifact);
+    expect(JSON.parse(readFileSync(join(dir, "FULL_SCENARIO_STATE.json"), "utf8"))).toEqual({
+      composition,
+      accepted,
+      handoff
+    });
   });
 });

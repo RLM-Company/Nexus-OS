@@ -282,3 +282,52 @@ describe.each(bodies)("$name shared stream integration", ({ Adapter, events }) =
     });
   });
 });
+
+const usageAdapter = (events: unknown[]) =>
+  new OpenAICompatibleAdapter({
+    id: "test",
+    model: "test",
+    baseUrl: "https://unused.invalid",
+    apiKey: "fixture",
+    fetchImplementation: () => Promise.resolve(new Response(serialize(events)))
+  });
+it("retains split cumulative counters including zero across usage-only frames", async () => {
+  const out = await collect(
+    usageAdapter([
+      { choices: [{ delta: { content: "ok" } }], usage: { prompt_tokens: 0 } },
+      { choices: [{ delta: {}, finish_reason: "stop" }], usage: { completion_tokens: 3 } },
+      { choices: [], usage: { prompt_tokens: null, completion_tokens: 4 } },
+      "[DONE]"
+    ])
+  );
+  expect(out.at(-1)).toMatchObject({
+    type: "response.completed",
+    usage: { inputTokens: 0, outputTokens: 4 }
+  });
+});
+it.each([-1, 1.1, Number.MAX_SAFE_INTEGER + 1, "3"])(
+  "rejects a malformed usage frame before it can be overwritten (%s)",
+  async (bad) => {
+    await expect(
+      collect(usageAdapter([{ choices: [], usage: { prompt_tokens: bad } }, ...bodies[0]!.events]))
+    ).rejects.toMatchObject({ code: "PROVIDER_ERROR", retryable: false });
+  }
+);
+
+it("rejects malformed Anthropic usage even if the final counter is valid", async () => {
+  const body = serialize([
+    { type: "message_start", message: { usage: { input_tokens: 5, output_tokens: -1 } } },
+    ...bodies[1]!.events.slice(1)
+  ]);
+  const adapter = new AnthropicCompatibleAdapter({
+    id: "test",
+    model: "test",
+    baseUrl: "https://unused.invalid",
+    apiKey: "fixture",
+    fetchImplementation: () => Promise.resolve(new Response(body))
+  });
+  await expect(collect(adapter)).rejects.toMatchObject({
+    code: "PROVIDER_ERROR",
+    retryable: false
+  });
+});

@@ -125,7 +125,11 @@ beforeAll(
   process.platform === "win32" ? 35_000 : 10_000
 );
 
+// Vitest can report a timeout while the scenario still has an open SQLite handle.
+let pending: Promise<void> | undefined;
 afterAll(async () => {
+  // The test reports its own rejection. Wait for its finally block before removal.
+  if (pending) await Promise.allSettled([pending]);
   if (child && child.exitCode === null && child.signalCode === null) {
     const exited = once(child, "exit");
     child.kill("SIGKILL");
@@ -135,6 +139,12 @@ afterAll(async () => {
 });
 
 it("continues a multi-format package after restart and exports the exact retained batches", async () => {
+  pending = exerciseRecovery();
+  await pending;
+});
+
+async function exerciseRecovery() {
+  const began = performance.now();
   const owner = "local-owner";
   let db = openDatabase(dbPath);
   let connection = true;
@@ -351,6 +361,8 @@ it("continues a multi-format package after restart and exports the exact retaine
     await original.close();
     db.close();
     connection = false;
+    const checkpoint = performance.now();
+    console.info("Checkpoint preparation ms", Math.round(checkpoint - began));
 
     db = openDatabase(dbPath);
     connection = true;
@@ -692,6 +704,7 @@ it("continues a multi-format package after restart and exports the exact retaine
       (await resumedApp.inject(`${workBase}/${workId}/files/supplier-comparison.csv`)).body
     ).toBe(downloads["supplier-comparison.csv"]);
 
+    console.info("Checkpoint recovery ms", Math.round(performance.now() - checkpoint));
     if (evidenceDir) {
       writeFileSync(join(evidenceDir, "document-partial.ndjson"), incomplete.rawPayload);
       writeFileSync(join(evidenceDir, "document-recovered.ndjson"), exported.rawPayload);
@@ -742,7 +755,10 @@ it("continues a multi-format package after restart and exports the exact retaine
       );
     }
   } finally {
-    await app?.close();
-    if (connection) db.close();
+    try {
+      await app?.close();
+    } finally {
+      if (connection) db.close();
+    }
   }
-});
+}

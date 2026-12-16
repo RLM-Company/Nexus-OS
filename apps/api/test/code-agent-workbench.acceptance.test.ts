@@ -69,33 +69,46 @@ async function createTestRepository(entries: Record<string, string> = sources) {
   const directory = await mkdtemp(join(tmpdir(), "oc5-koscode-test-repo-"));
   directories.push(directory);
   const command = (args: string[], input?: string, gitEnv?: Record<string, string>) =>
-    execFileSync("git", ["-C", directory, ...args], {
-      encoding: "utf8",
-      ...(input === undefined ? {} : { input }),
-      env: {
-        ...process.env,
-        GIT_AUTHOR_DATE: "2026-12-01T10:00:00Z",
-        GIT_COMMITTER_DATE: "2026-12-01T10:00:00Z",
-        ...gitEnv
+    execFileSync(
+      "git",
+      [
+        "-C",
+        directory,
+        "-c",
+        "core.autocrlf=false",
+        "-c",
+        "user.email=oc5@example.invalid",
+        "-c",
+        "user.name=OpenCode 5",
+        ...args
+      ],
+      {
+        encoding: "utf8",
+        ...(input === undefined ? {} : { input }),
+        env: {
+          ...process.env,
+          GIT_AUTHOR_DATE: "2026-12-01T10:00:00Z",
+          GIT_COMMITTER_DATE: "2026-12-01T10:00:00Z",
+          ...gitEnv
+        }
       }
-    });
+    );
   const git = (...args: string[]) => command(args).trim();
   await mkdir(join(directory, "src"), { recursive: true });
   for (const [path, content] of Object.entries(entries))
     await writeFile(join(directory, path), content, "utf8");
   git("init", "-q", "--initial-branch=main");
-  git("config", "user.email", "oc5@example.invalid");
-  git("config", "user.name", "OpenCode 5");
-  git("config", "core.autocrlf", "false");
-  git("add", ".");
-  git("add", "--force", "--", ".env");
+  git("add", "--force", "--", ".");
   git("commit", "-qm", "baseline: small function and its test");
-  return {
-    git,
-    command,
-    baseSha: git("rev-parse", "HEAD"),
-    baseTree: git("rev-parse", "HEAD^{tree}")
+  const revision = (ref: string) => {
+    const [sha, tree] = git("show", "-s", "--format=%H %T", "--end-of-options", ref, "--").split(
+      " "
+    );
+    if (!sha || !tree) throw Error("Missing Git fixture revision");
+    return { sha, tree };
   };
+  const { sha: baseSha, tree: baseTree } = revision("HEAD");
+  return { git, command, revision, baseSha, baseTree };
 }
 
 async function harness(
@@ -166,8 +179,8 @@ async function harness(
           return missing();
         }
       } else if (path.startsWith("/commits/")) {
-        const commit = git("rev-parse", decodeURIComponent(path.split("/").at(-1)!));
-        value = { sha: commit, commit: { tree: { sha: git("rev-parse", commit + "^{tree}") } } };
+        const { sha: commit, tree } = repo.revision(decodeURIComponent(path.split("/").at(-1)!));
+        value = { sha: commit, commit: { tree: { sha: tree } } };
       } else if (path.startsWith("/git/trees/")) {
         const sha = path.split("/").at(-1)!;
         value = {

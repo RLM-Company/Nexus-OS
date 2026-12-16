@@ -1599,3 +1599,82 @@ describe("confirmed Work corrections", () => {
     }
   );
 });
+
+describe("computer decision lifetime", () => {
+  it("replays only the exact terminal response until an explicit stop", async () => {
+    const f = await fixture({
+      output: { ...action, action: { kind: "done", summary: "Finished" } }
+    });
+    await f.create();
+    const result = await f.next();
+    expect(await f.next()).toEqual(result);
+    expect(() => f.next({ ...step, step: 1 })).toThrow("STOPPED");
+    expect(() =>
+      f.service.authorize(
+        "local-owner",
+        f.project.id,
+        f.input.client_request_id,
+        f.input.client_secret,
+        {
+          step: 0,
+          action_hash: createHash("sha256").update(JSON.stringify(result.action)).digest("hex")
+        }
+      )
+    ).toThrow("STOPPED");
+    f.service.end("local-owner", f.project.id, f.input.client_request_id, f.input.client_secret);
+    expect(() => f.next()).toThrow("STOPPED");
+    expect(f.calls).toHaveLength(1);
+  });
+  it("revalidates policy before returning a terminal response", async () => {
+    const f = await fixture({
+      output: { ...action, action: { kind: "done", summary: "Finished" } }
+    });
+    await f.create();
+    await f.next();
+    f.policy.updateProfile({
+      projectId: f.project.id,
+      baseLevel: "A2",
+      overrides: [],
+      expectedVersion: 2
+    });
+    expect(() => f.next()).toThrow("STOPPED");
+    expect(f.calls).toHaveLength(1);
+  });
+  it("isolates the stored proposal from mutations of the initial decision", async () => {
+    const f = await fixture();
+    await f.create();
+    const result = await f.next();
+    Object.assign(result.action, { url: "https://changed.invalid" });
+    expect((await f.next()).action).toEqual(action.action);
+    expect(() =>
+      f.service.authorize(
+        "local-owner",
+        f.project.id,
+        f.input.client_request_id,
+        f.input.client_secret,
+        {
+          step: 0,
+          action_hash: createHash("sha256").update(JSON.stringify(result.action)).digest("hex")
+        }
+      )
+    ).toThrow("CONFLICT");
+  });
+  it("never issues a fixed ten second grant beyond session expiry", async () => {
+    const f = await fixture();
+    await f.create();
+    await f.next();
+    f.advance(30 * 60_000 - 9999);
+    expect(() =>
+      f.service.authorize(
+        "local-owner",
+        f.project.id,
+        f.input.client_request_id,
+        f.input.client_secret,
+        {
+          step: 0,
+          action_hash: createHash("sha256").update(JSON.stringify(action.action)).digest("hex")
+        }
+      )
+    ).toThrow("STOPPED");
+  });
+});

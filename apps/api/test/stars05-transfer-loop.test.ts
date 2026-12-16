@@ -26,7 +26,7 @@ const lease = (
   runner: kind,
   task_id: "task-loop",
   holder: kind === "local" ? "pc" : "cloud",
-  expires_at: "2026-12-09T00:00:00Z",
+  expires_at: new Date(Date.now() + 3600000).toISOString(),
   heartbeat_at: null,
   status,
   artifacts: [],
