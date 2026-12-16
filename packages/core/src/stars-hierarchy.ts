@@ -270,7 +270,10 @@ export function resolveAssignee(
   };
   const matches = [...active.values()].filter(
     (node) =>
-      node.role === "executor" && permits(node) && reportsToManager(node)
+      node.role === "executor" &&
+      node.responsibility_zones.includes(zone) &&
+      permits(node) &&
+      reportsToManager(node)
   );
   return matches.length === 1 ? matches[0]! : null;
 }
