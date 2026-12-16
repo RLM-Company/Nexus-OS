@@ -114,3 +114,115 @@
     display: none;
   }
 }
+.dialog[open] {
+  --tone: var(--pick, var(--text));
+  margin: auto;
+  background: var(--bg);
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  box-shadow:
+    0 20px 80px #10083128,
+    0 4px 12px #10083112;
+  max-height: calc(100dvh - 32px);
+}
+.dialog[open]::backdrop {
+  background: #0f0a233d;
+  backdrop-filter: blur(5px);
+}
+.dialog[open] .content {
+  max-height: calc(100dvh - 36px);
+}
+.dialog[open] .search {
+  padding: 14px 18px;
+  gap: 12px;
+}
+.dialog[open] .search input {
+  outline: none;
+  line-height: 1.5;
+  font-size: 16px;
+}
+.dialog[open] .search:focus-within {
+  border-color: var(--tone);
+}
+.dialog[open] svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--tone);
+}
+.dialog[open] .results {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding: 8px;
+}
+.dialog[open] .results button {
+  gap: 12px;
+  padding: 12px;
+  font: inherit;
+  font-size: 0.9375rem;
+  min-height: 46px;
+  border-radius: 12px;
+}
+.dialog[open] .results button span {
+  flex: 1;
+}
+.dialog[open] .results button:is(:focus-visible, :hover),
+.dialog[open] .search:focus-within + .results:not(:hover) button:first-child {
+  background: color-mix(in srgb, var(--tone) 9%, transparent);
+}
+.dialog[open] .results button:focus-visible {
+  outline-color: var(--tone);
+  outline-offset: -2px;
+}
+.dialog[open] .hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 18px;
+}
+.dialog[open] :is(kbd, .search button) {
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font: inherit;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.hint kbd:nth-child(n + 3) {
+  margin-left: 10px;
+}
+@media (max-width: 540px) {
+  .dialog[open] .hint {
+    display: none;
+  }
+  .dialog[open] .search button {
+    min-height: 40px;
+  }
+  .dialog[open] .results button {
+    gap: 8px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :global(html:not([data-adaptive-motion="reduced"], [data-still="true"])) .dialog[open] {
+    animation: appear 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+  }
+}
+.divider {
+  height: 1px;
+  margin: 6px 12px;
+  background: var(--line);
+}
+.dialog[open] .results {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.dialog[open] .results button small {
+  font-size: 0.75rem;
+  letter-spacing: 0.01em;
+}

@@ -792,6 +792,160 @@
       "when": 1796649600026,
       "tag": "0116_documents_v2_review_jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "6",
+      "when": 1796649600027,
+      "tag": "0117_spend_admissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "6",
+      "when": 1796649600028,
+      "tag": "0118_entitlements",
+      "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "6",
+      "when": 1796649600029,
+      "tag": "0119_finance_controls",
+      "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "6",
+      "when": 1796649600030,
+      "tag": "0120_auth_security",
+      "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "6",
+      "when": 1796649600031,
+      "tag": "0121_legal_acknowledgments",
+      "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "6",
+      "when": 1796649600032,
+      "tag": "0122_work_queue_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "6",
+      "when": 1796649600033,
+      "tag": "0123_custom_connector_drafts",
+      "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "6",
+      "when": 1796649600034,
+      "tag": "0124_custom_connector_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 125,
+      "version": "6",
+      "when": 1796649600035,
+      "tag": "0125_custom_mcp_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "6",
+      "when": 1796649600036,
+      "tag": "0126_custom_connector_mode_proposals",
+      "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "6",
+      "when": 1796649600037,
+      "tag": "0127_custom_connector_scoped_modes",
+      "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "6",
+      "when": 1796649600038,
+      "tag": "0128_custom_connector_oauth_refresh",
+      "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "6",
+      "when": 1796649600039,
+      "tag": "0129_stars_team_canvas",
+      "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "6",
+      "when": 1796649600040,
+      "tag": "0130_entitlement_rolling_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "6",
+      "when": 1796649600041,
+      "tag": "0131_cloud_compute_admissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "6",
+      "when": 1796649600042,
+      "tag": "0132_support_queue",
+      "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "6",
+      "when": 1796649600043,
+      "tag": "0133_support_channel_consent",
+      "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "6",
+      "when": 1796649600044,
+      "tag": "0134_support_triage_delivery",
+      "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "6",
+      "when": 1796649600045,
+      "tag": "0135_support_consent_generation",
+      "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "6",
+      "when": 1796649600046,
+      "tag": "0136_support_escalations",
+      "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "6",
+      "when": 1796649600047,
+      "tag": "0137_verified_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "6",
+      "when": 1796649600048,
+      "tag": "0138_communication_preferences",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,331 @@
+/* A solid foreground for every project action, including unassigned code sessions. */
+html[data-design="orbit"] .workspace[data-view="code"] [data-code-context] {
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 16px;
+  padding: 10px 16px;
+  margin: 10px 0;
+  gap: 8px;
+  flex-wrap: wrap;
+  box-shadow: var(--k-shadow);
+}
+html[data-design="orbit"] [data-code-context] span {
+  color: var(--text);
+}
+html[data-design="orbit"] [data-code-context] a {
+  color: var(--violet);
+}
+html[data-aurora="pro"]
+  .product-shell
+  .workspace:not(.chat-workspace, .tool-workspace)
+  :is(.topbar h1, .hero h2, .hero p) {
+  color: white;
+  text-shadow:
+    0 1px 5px #200547,
+    0 0 16px #2b006a;
+}
+html[data-aurora="pro"]
+  .workspace:not(.chat-workspace, .tool-workspace)
+  .topbar
+  > div:first-child
+  h1 {
+  width: fit-content;
+  max-width: 100%;
+  background: #280852b8;
+  border-radius: 22px;
+  padding: 6px 12px;
+}
+html[data-aurora="pro"]
+  .workspace:not(.chat-workspace, .tool-workspace)
+  .mobile-project-strip
+  button {
+  background: var(--bg);
+  color: var(--text);
+}
+html[data-design="orbit"] .product-shell .workspace .chat-mode-switch button {
+  min-width: 84px;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  html[data-design="orbit"] .product-shell .workspace .chat-mode-switch button {
+    min-width: 0;
+    padding: 7px 12px;
+  }
+}
+@keyframes reveal-aurora {
+  0%,
+  12% {
+    opacity: 0;
+    mask-position: 0 0;
+  }
+  58% {
+    opacity: 1;
+    mask-position: 0 69%;
+  }
+  93%,
+  100% {
+    opacity: 1;
+    mask-position: 0 100%;
+  }
+}
+@keyframes light-type {
+  0%,
+  39% {
+    color: var(--text);
+    text-shadow: none;
+  }
+  42%,
+  100% {
+    color: white;
+    text-shadow:
+      0 1px 5px #200547,
+      0 0 16px #2b006a;
+  }
+}
+@keyframes greet {
+  0%,
+  15% {
+    transform: none;
+  }
+  52% {
+    transform: translateY(-13px) rotate(9deg) scale(1.13);
+  }
+  100% {
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-arrival="true"][data-aurora="pro"]:not(
+      [data-still="true"],
+      [data-adaptive-motion="reduced"]
+    )
+    .workspace[data-view="manager"]:has(.hero) {
+    & .k-sky {
+      mask-image: linear-gradient(transparent 25%, black 58%);
+      mask-size: 100% 400%;
+      animation: reveal-aurora 2.7s linear both;
+      transition: none;
+    }
+    & .hero :is(h2, p) {
+      animation: light-type 2.7s both;
+    }
+    & .hero .k-friend {
+      animation: greet 2.65s both;
+    }
+  }
+}
+html[data-design="orbit"] .workspace[data-view="multi-agent"] .capability-workspace {
+  width: min(100%, 1200px);
+  margin-top: 0;
+}
+html[data-design="orbit"] .workspace [aria-label="Organization Canvas"] {
+  padding: 10px 0;
+}
+[data-atlas-header] {
+  align-items: center;
+  margin-bottom: 16px;
+}
+[data-atlas-header] > div {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+[data-atlas-header] > div a {
+  margin: 0;
+  font-size: 13px;
+}
+[data-atlas-header] > div h1 {
+  order: -1;
+  margin: 0;
+}
+[data-atlas-header] > div p {
+  display: none;
+}
+html[data-design="orbit"] [data-atlas-header] .k-friend {
+  width: 42px;
+  height: 40px;
+}
+.atlas {
+  display: grid;
+  grid-template-columns: 1fr minmax(200px, 24%);
+  border-radius: 24px;
+  overflow: hidden;
+  background: #130b30;
+  color: white;
+  margin-bottom: 22px;
+}
+.atlas-field {
+  position: relative;
+  min-height: clamp(460px, 57vh, 660px);
+  background:
+    radial-gradient(ellipse at 48% 49%, #6224bc88, transparent 50%),
+    radial-gradient(ellipse at 24% 125%, #f754ae99, transparent 46%),
+    radial-gradient(ellipse at 95% -10%, #7834dfaa, transparent 57%), #10092b;
+}
+html[data-design="orbit"] .atlas-field svg.orbits {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke-width: 0;
+  pointer-events: none;
+}
+.beam {
+  opacity: 0.25;
+}
+.beam[data-lit="true"] {
+  opacity: 0.85;
+}
+[data-links="false"] .beam {
+  display: none;
+}
+.atlas-tools {
+  position: absolute;
+  inset: 14px 18px auto;
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  align-items: center;
+  color: #e3ddff;
+}
+html[data-design="orbit"] .atlas-tools button {
+  border: 1px solid #ffffff4d;
+  background: #150d37;
+  color: white;
+  border-radius: 18px;
+  font-size: 12px;
+  min-height: 32px;
+}
+html[data-design="orbit"] .atlas-tools button[aria-pressed="true"] {
+  background: #533495;
+}
+html[data-design="orbit"] .atlas-field button.planet {
+  position: absolute;
+  transform: translate(-50%, -34%);
+  background: transparent;
+  display: grid;
+  justify-items: center;
+  color: white;
+  gap: 2px;
+  border: none;
+  padding: 0;
+  line-height: 1.35;
+  text-shadow: 0 1px 6px #140b32;
+}
+.planet span {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 30% 14%, #b4b1ff, #6840db 50%, #251569);
+  box-shadow:
+    inset 0 0 6px #ffffff94,
+    0 0 25px #9962ff66;
+  margin-bottom: 6px;
+}
+.planet:nth-of-type(3) span {
+  background: radial-gradient(circle at 26% 15%, #8feeff, #2658c5 58%, #160c4a);
+}
+.planet:nth-of-type(4) span {
+  background: radial-gradient(circle at 26% 15%, #ffb9cf, #c33199 58%, #540d82);
+}
+.planet:nth-of-type(5) span {
+  background: radial-gradient(circle at 26% 15%, #94ffed, #167980 58%, #1d1548);
+}
+.planet:first-of-type span {
+  width: 88px;
+  height: 88px;
+  background: transparent;
+  box-shadow: none;
+}
+html[data-design="orbit"] .planet svg.k-friend {
+  width: 86px;
+  height: 82px;
+}
+.planet:is(:hover, [aria-pressed="true"]) span {
+  outline: 1px solid #efdcff;
+  outline-offset: 4px;
+}
+.planet small {
+  font-size: 12px;
+  color: #e8e1ff;
+}
+.atlas aside {
+  background: #ffffff09;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 28px;
+  padding: 24px;
+  border-left: 1px solid #ffffff21;
+}
+html[data-design="orbit"] .atlas aside h2 {
+  color: white;
+  font-size: 28px;
+  margin: 10px 0 0;
+}
+.atlas aside small,
+.atlas aside p {
+  color: #ddd3f3;
+  font-size: 14px;
+}
+html[data-design="orbit"] .atlas aside p {
+  margin-top: 14px;
+}
+.atlas aside strong {
+  color: #eabaff;
+}
+html[data-design="orbit"] .atlas aside a {
+  color: white;
+  font-weight: 600;
+}
+@keyframes flow-star {
+  to {
+    stroke-dashoffset: -25.6;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-still="true"], [data-adaptive-motion="reduced"])
+    .beam[data-lit="true"]
+    line:last-child {
+    animation: flow-star 3s linear infinite;
+  }
+  html:not([data-still="true"], [data-adaptive-motion="reduced"]) .atlas aside div {
+    animation: enter-k 0.3s;
+  }
+}
+@media (max-width: 900px) {
+  .atlas {
+    grid-template-columns: 1fr;
+  }
+  .atlas aside {
+    padding: 18px;
+    gap: 8px;
+  }
+  .atlas-field {
+    min-height: 435px;
+  }
+  .planet small {
+    font-size: 11px;
+  }
+  .planet:first-of-type span {
+    width: 64px;
+    height: 64px;
+  }
+  html[data-design="orbit"] .planet svg.k-friend {
+    width: 64px;
+    height: 60px;
+  }
+}
+html[data-design="orbit"] .atlas-field button.planet[aria-pressed="true"] {
+  box-shadow: none;
+  border: 0;
+}
+html[data-design="orbit"]
+  .workspace[data-view="multi-agent"]
+  .atlas-field
+  button.planet[aria-pressed="true"]:not(:focus-visible) {
+  outline: none;
+}

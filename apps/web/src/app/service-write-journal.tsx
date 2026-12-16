@@ -1,5 +1,6 @@
 "use client";
 
+import { OrbitSelect } from "./ui/orbit-select";
 import { useEffect, useRef, useState } from "react";
 import styles from "./integration-tools.module.css";
 
@@ -283,20 +284,20 @@ export function ServiceWriteJournal({
           </label>
           <label>
             Новое состояние
-            <select
+            <OrbitSelect
               value={String(value)}
               disabled={busy}
               onChange={(event) => setValue(event.target.value === "true")}
             >
               <option value="true">{effect(true)}</option>
               <option value="false">{effect(false)}</option>
-            </select>
+            </OrbitSelect>
           </label>
           {workResult && <p>Результат Work · версия {workResult.version}</p>}
           {workflows.length > 0 && (
             <label>
               Сценарий для события автоматизации
-              <select
+              <OrbitSelect
                 value={workflowId}
                 disabled={busy}
                 onChange={(event) => setWorkflowId(event.target.value)}
@@ -307,7 +308,7 @@ export function ServiceWriteJournal({
                     {name} · версия {version}
                   </option>
                 ))}
-              </select>
+              </OrbitSelect>
             </label>
           )}
           <button type="submit" disabled={busy || !target.trim()}>

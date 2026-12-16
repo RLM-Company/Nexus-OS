@@ -200,3 +200,43 @@ describe("Stars local runtime — provenance, lease and recovery", () => {
     expect(peak).toBe(2);
   });
 });
+
+it("fences an in-flight native action, preserves uncertainty and drains before the next holder", async () => {
+  const calls: string[] = [];
+  const releases: Array<() => void> = [];
+  const rt = runtime({
+    mode: "real",
+    async execute(req) {
+      calls.push(req.request_id!);
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return { status: "executed", evidence: { goal_verified: true } };
+    }
+  });
+  const first = request({ action: { kind: "open_app", app: "notepad" } });
+  const started = rt.enqueue(first, digest);
+  expect(() => rt.enqueue(first, digest)).toThrow("STARS_REQUEST_IN_FLIGHT");
+  rt.revoke("stars-agent:node-1:executor-a");
+  const uncertain = await started;
+  expect(uncertain.status).toBe("uncertain");
+  expect(await rt.enqueue(first, digest)).toEqual(uncertain);
+  const next = rt.enqueue({ ...first, request_id: "req-next" }, digest);
+  expect(calls).toEqual(["req-1"]);
+  releases[0]!();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(calls).toEqual(["req-1", "req-next"]);
+  expect(await rt.enqueue(first, digest)).toEqual(uncertain);
+  releases[1]!();
+  expect((await next).status).toBe("executed");
+});
+
+it("never upgrades an executor's uncertain outcome into success", async () => {
+  const rt = runtime({
+    mode: "real",
+    execute: () => Promise.resolve({ status: "uncertain", evidence: { goal_verified: true } })
+  });
+  expect(await rt.enqueue(request(), digest)).toMatchObject({
+    status: "uncertain",
+    evidence: null
+  });
+});

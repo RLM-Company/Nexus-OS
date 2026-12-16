@@ -8,6 +8,17 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+test("rehearsal rejects a wrong SHA before creating its evidence directory", () => {
+  const script = fileURLToPath(new URL("../../../scripts/rehearse-release.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [script, "--expected-sha", "0".repeat(40)], {
+    encoding: "utf8",
+    timeout: 10_000
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /checkout does not match expected SHA/u);
+  assert.equal(result.stdout, "");
+});
+
 test("release rehearsal refuses a previously occupied loopback port before migration", async (t) => {
   const report = mkdtempSync(join(tmpdir(), "kosmora-rehearsal-guard-"));
   t.after(() => rmSync(report, { force: true, recursive: true }));

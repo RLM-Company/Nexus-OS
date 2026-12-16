@@ -96,6 +96,28 @@ describe("Stars team mission", () => {
     expect(state.agents.find((a) => a.id === "a2")?.status).toBe("completed");
   });
 
+  it("rejects cyclic, unknown and duplicate mission dependencies", () => {
+    const initial = brief("Отчёт");
+    const agents = plan(initial).agents.map(({ id, role, task, context_scopes }) => ({
+      id,
+      role,
+      task,
+      context_scopes
+    }));
+    const invalidDependencies: Array<Record<string, string[]>> = [
+      { a1: ["a2"], a2: ["a1"] },
+      { a1: ["unknown"] },
+      { a1: ["a1"] },
+      { a2: ["a1", "a1"] }
+    ];
+    for (const dependencies of invalidDependencies) {
+      expect(applyStarsMissionEvent(initial, { type: "plan", agents, dependencies })).toBe(initial);
+    }
+    expect(applyStarsMissionEvent(initial, { type: "plan", agents: [...agents, agents[1]!] })).toBe(
+      initial
+    );
+  });
+
   it("assigns a manager and two executors with dependencies", () => {
     const state = plan(brief("Сравнить предложения"));
     expect(state.stage).toBe("working");
@@ -136,6 +158,8 @@ describe("Stars team mission", () => {
     expect(replacement?.task).toBe("извлечь");
     expect(replacement?.handoff).toBe("извлечь");
     expect(state.dependencies.a2).toEqual(["a1b"]);
+    expect(canReadContext(state, "a1", "a1-private")).toBe(false);
+    expect(canReadContext(state, "a1b", "a1-private")).toBe(true);
   });
 
   it("requires verification before the senior combines the result", () => {
@@ -191,6 +215,9 @@ describe("Stars team mission", () => {
     state = applyStarsMissionEvent(state, { type: "cancel" });
     expect(state.stage).toBe("cancelled");
     expect(state.results[0]).toEqual(accepted);
+    expect(state.agents.find((agent) => agent.id === "a1")?.status).toBe("completed");
+    expect(state.agents.find((agent) => agent.id === "a2")?.status).toBe("cancelled");
+    expect(applyStarsMissionEvent(state, { type: "resume" })).toBe(state);
   });
 
   it("rejects a stale control event", () => {
@@ -244,6 +271,18 @@ describe("Stars team mission", () => {
       verdict: "verified",
       verified_by: "senior"
     });
+    expect(applyStarsMissionEvent(state, { type: "combine", summary: "итог" })).toBe(state);
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2",
+      summary: "сверено"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "verify",
+      agent_id: "a2",
+      verdict: "verified",
+      verified_by: "manager"
+    });
     state = applyStarsMissionEvent(state, { type: "combine", summary: "итог" });
     const accepted = applyStarsMissionEvent(state, { type: "accept", actor: "owner" });
     expect(accepted.accepted_by_human).toBe("owner");
@@ -261,6 +300,18 @@ describe("Stars team mission", () => {
     state = applyStarsMissionEvent(state, {
       type: "verify",
       agent_id: "a1",
+      verdict: "verified",
+      verified_by: "manager"
+    });
+    expect(applyStarsMissionEvent(state, { type: "combine", summary: "итог" })).toBe(state);
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2",
+      summary: "сверено"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "verify",
+      agent_id: "a2",
       verdict: "verified",
       verified_by: "manager"
     });
@@ -282,5 +333,85 @@ describe("Stars team mission", () => {
         verified_by: "manager"
       })
     ).toBe(completed);
+  });
+
+  it("does not overwrite a verified executor result or reassign a finished step", () => {
+    let state = plan(brief("Сравнить предложения"));
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a1",
+      summary: "проверенные данные",
+      artifact_ref: "artifact-original"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "verify",
+      agent_id: "a1",
+      verdict: "verified",
+      verified_by: "manager"
+    });
+    const checkpoint = structuredClone(state);
+    expect(
+      applyStarsMissionEvent(checkpoint, {
+        type: "result",
+        agent_id: "a1",
+        summary: "опоздавшие данные",
+        artifact_ref: "artifact-late"
+      })
+    ).toBe(checkpoint);
+    expect(
+      applyStarsMissionEvent(checkpoint, { type: "assign", agent_id: "a1", task: "повтор" })
+    ).toBe(checkpoint);
+    expect(
+      applyStarsMissionEvent(checkpoint, {
+        type: "handoff",
+        from: "manager",
+        to: "a1",
+        task: "повтор"
+      })
+    ).toBe(checkpoint);
+    expect(checkpoint.results).toEqual(state.results);
+    const continued = applyStarsMissionEvent(checkpoint, {
+      type: "result",
+      agent_id: "a2",
+      summary: "зависимый результат"
+    });
+    expect(continued.results).toHaveLength(2);
+    expect(continued.results[0]).toEqual(state.results[0]);
+  });
+
+  it("keeps a completed mission and its first human acceptance immutable", () => {
+    let state = plan(brief("Отчёт"));
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a1",
+      summary: "готово"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "verify",
+      agent_id: "a1",
+      verdict: "verified",
+      verified_by: "manager"
+    });
+    expect(applyStarsMissionEvent(state, { type: "combine", summary: "итог" })).toBe(state);
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2",
+      summary: "сверено"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "verify",
+      agent_id: "a2",
+      verdict: "verified",
+      verified_by: "manager"
+    });
+    state = applyStarsMissionEvent(state, { type: "combine", summary: "итог" });
+    expect(state.stage).toBe("completed");
+    state = applyStarsMissionEvent(state, { type: "accept", actor: "owner" });
+    expect(applyStarsMissionEvent(state, { type: "cancel" })).toBe(state);
+    expect(applyStarsMissionEvent(state, { type: "brief", goal: "другая задача" })).toBe(state);
+    expect(applyStarsMissionEvent(state, { type: "accept", actor: "owner" })).toBe(state);
+    expect(applyStarsMissionEvent(state, { type: "accept", actor: "other" })).toBe(state);
+    expect(state.accepted_by_human).toBe("owner");
+    expect(state.combined_result).toBe("итог");
   });
 });

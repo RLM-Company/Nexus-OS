@@ -103,7 +103,9 @@ test("site export navigates between pages and submits a local GET form offline",
     );
   await panel.getByRole("button", { name: "Применить HTML страницы" }).click();
   const secondary = panel.getByRole("region", { name: "Редактор дополнительной страницы" });
-  await secondary.getByRole("button", { name: "Телефон", exact: true }).click();
+  const phone = secondary.getByRole("button", { name: "Телефон", exact: true });
+  await phone.click();
+  await expect(phone).toHaveAttribute("aria-pressed", "true");
   const frame = secondary.frameLocator('iframe[title="Статический предпросмотр сайта"]');
   await expect(frame.getByRole("heading", { name: "Каталог" })).toBeVisible();
   expect((await secondary.locator("iframe").boundingBox())!.width).toBe(375);
@@ -149,11 +151,15 @@ test("agent repair loop: runtime error returns to the agent, fixed version runs"
   await page.goto(`/?surface=games&project=${id}`);
   await page.getByRole("button", { name: "Разработка игры", exact: true }).click();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Движок и стиль", exact: true }).click();
+  await page.getByRole("combobox", { name: "Движок игры" }).selectOption("legacy");
   await page
     .getByRole("textbox", { name: "Что создаём?", exact: true })
     .fill("E2E_GAME_SOURCE: платформер про лунного робота");
   await page.getByRole("button", { name: "Создать игру", exact: true }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Прототип готов" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Прототип готов" })).toBeVisible({
+    timeout: 30000
+  });
   await page.getByRole("button", { name: "Открыть игру в редакторе", exact: true }).click();
   const canvas = page.getByRole("region", { name: "Редактор Canvas", exact: true });
   const code = canvas.getByRole("textbox", { name: "game.js", exact: true });

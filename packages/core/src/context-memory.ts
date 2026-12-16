@@ -74,6 +74,34 @@ export function fitContextMemory(
   // ChatService may leave a negative remainder after reserving memory framing.
   // It means no optional memory fits, not a malformed owner request.
   if (!Number.isSafeInteger(availableBytes)) throw new RangeError("Invalid memory byte budget");
+  return prepareMemoryFit(bundle, query)(availableBytes);
+}
+
+/** Retry only the byte allocation, not compaction, ranking or serialization.
+ * The prepared view never leaves this synchronous allocation operation.
+ * Optional memory still yields undefined immediately; mandatory evidence may
+ * displace an older turn only when a smaller history reservation is available.
+ */
+export function fitContextMemoryForBudgets(
+  bundle: ContextMemoryBundle,
+  budgets: readonly number[],
+  query?: string
+): ContextMemoryBundle | undefined {
+  assertContextMemoryComplete(bundle);
+  if (!budgets.length) throw new RangeError("Missing memory byte budget");
+  const fit = prepareMemoryFit(bundle, query);
+  for (const [index, budget] of budgets.entries()) {
+    try {
+      return fit(budget);
+    } catch (error) {
+      if (!(error instanceof MemoryContextIncompleteError) || index === budgets.length - 1)
+        throw error;
+    }
+  }
+  throw new MemoryContextIncompleteError();
+}
+
+function prepareMemoryFit(bundle: ContextMemoryBundle, query?: string) {
   const compacted = compactContextEvidence(bundle.items);
   const totalOmitted = checkedSize(checkedSize(bundle.omitted) + compacted.length);
   const trackMatches = hasMatchSummary(bundle);
@@ -81,36 +109,39 @@ export function fitContextMemory(
   const priority = (item: ContextMemoryBundle["items"][number]) =>
     item.priority || item.memory_kind === "constraint";
   const ordered = rankContextEvidence(compacted, query);
-  const selected: ContextMemoryBundle["items"] = [];
-  let arrayBytes = 2;
-  let bytes = 0;
-  let selectedMatched = 0;
-  for (const item of ordered) {
-    const candidateArrayBytes = checkedSize(
-      arrayBytes + (selected.length ? 1 : 0) + utf8.encode(JSON.stringify(item)).length
-    );
-    const candidateMatched = selectedMatched + Number(Boolean(item.matched));
-    const candidateBytes = measure(
-      candidateArrayBytes,
-      totalOmitted - selected.length - 1,
-      candidateMatched
-    );
-    if (candidateBytes <= availableBytes) {
-      selected.push(item);
-      arrayBytes = candidateArrayBytes;
-      bytes = candidateBytes;
-      selectedMatched = candidateMatched;
-    } else if (priority(item)) throw new MemoryContextIncompleteError();
-  }
-  return selected.length
-    ? {
-        ...bundle,
-        items: selected,
-        omitted: totalOmitted - selected.length,
-        bytes,
-        ...(trackMatches ? matchSummary(selectedMatched) : {})
-      }
-    : undefined;
+  const itemSizes: number[] = [];
+  return (availableBytes: number): ContextMemoryBundle | undefined => {
+    if (!Number.isSafeInteger(availableBytes)) throw new RangeError("Invalid memory byte budget");
+    const selected: ContextMemoryBundle["items"] = [];
+    let arrayBytes = 2;
+    let bytes = 0;
+    let selectedMatched = 0;
+    for (const [index, item] of ordered.entries()) {
+      const size = (itemSizes[index] ??= utf8.encode(JSON.stringify(item)).length);
+      const candidateArrayBytes = checkedSize(arrayBytes + (selected.length ? 1 : 0) + size);
+      const candidateMatched = selectedMatched + Number(Boolean(item.matched));
+      const candidateBytes = measure(
+        candidateArrayBytes,
+        totalOmitted - selected.length - 1,
+        candidateMatched
+      );
+      if (candidateBytes <= availableBytes) {
+        selected.push(item);
+        arrayBytes = candidateArrayBytes;
+        bytes = candidateBytes;
+        selectedMatched = candidateMatched;
+      } else if (priority(item)) throw new MemoryContextIncompleteError();
+    }
+    return selected.length
+      ? {
+          ...bundle,
+          items: selected,
+          omitted: totalOmitted - selected.length,
+          bytes,
+          ...(trackMatches ? matchSummary(selectedMatched) : {})
+        }
+      : undefined;
+  };
 }
 
 /** Production-facing scope-aware selection. Keeps the bundle shape and honest

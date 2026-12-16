@@ -43,6 +43,10 @@ test("branded profile selection uses fresh execution version without overwriting
   await page.goto("/interface-kit");
   await expect(page.getByLabel("Выбор модели")).toHaveAttribute("aria-disabled", "false");
   await page.getByLabel("Выбор модели").click();
+  await page
+    .getByRole("group", { name: "Параметры модели" })
+    .locator("button[aria-expanded]")
+    .click();
   const mars = page.getByRole("button", { name: /Kosmora Mars/ });
   await expect(mars).toBeEnabled();
   version = 2;

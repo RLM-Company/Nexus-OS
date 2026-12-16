@@ -98,6 +98,9 @@ export function createCodeAgentHttpExecutor(options: {
             return { ...result, status: input.signal?.aborted ? "cancelled" : "timed_out" };
           }
           const result = await call(id, "GET");
+          // A cancellation arriving while GET is in flight takes precedence over
+          // a late success. The next iteration verifies cleanup via the same job.
+          if (input.signal?.aborted || Date.now() >= deadline) continue;
           if (result.code === 200) return validate(result.data);
           if (result.code !== 202) throw new Error("EXECUTOR_LOST_JOB");
           await new Promise<void>((resolve) => {

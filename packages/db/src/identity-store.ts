@@ -123,6 +123,19 @@ export class IdentityStore {
   }
 
   issueSession(input: IssueSessionInput): IssuedIdentitySession {
+    this.#sqlite.exec("BEGIN IMMEDIATE;");
+    try {
+      const issued = this.issueSessionInTransaction(input);
+      this.#sqlite.exec("COMMIT;");
+      return issued;
+    } catch (error) {
+      this.#sqlite.exec("ROLLBACK;");
+      throw error;
+    }
+  }
+
+  /** Trusted callers must hold the same SQLite write transaction. */
+  issueSessionInTransaction(input: IssueSessionInput): IssuedIdentitySession {
     if (
       !Number.isFinite(input.ttlMs) ||
       input.ttlMs < MIN_SESSION_TTL_MS ||
@@ -142,39 +155,38 @@ export class IdentityStore {
     const token = `cosmora_session_${randomBytes(this.#tokenBytes).toString("base64url")}`;
     const tokenHash = hashIdentitySessionToken(token);
 
-    this.#sqlite.exec("BEGIN IMMEDIATE;");
-    try {
-      this.#sqlite
-        .prepare(
-          `INSERT INTO identity_sessions
-            (session_id, owner_id, actor_id, token_hash, assurance, status, issued_at, expires_at,
-             last_seen_at, revoked_at, revoked_by, revoke_reason)
-           VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, NULL, NULL, NULL)`
-        )
-        .run(
-          sessionId,
-          input.ownerId,
-          input.actorId,
-          tokenHash,
-          input.assurance,
-          issuedAt,
-          expiresAt,
-          issuedAt
-        );
-      this.#recordAudit(
+    if (
+      actor.kind === "owner" &&
+      input.assurance !== "multi_factor" &&
+      this.#sqlite.prepare("SELECT 1 FROM auth_mfa_factors WHERE owner_id=?").get(input.ownerId)
+    )
+      throw new IdentityStoreConflictError("Second factor required");
+    this.#sqlite
+      .prepare(
+        `INSERT INTO identity_sessions
+          (session_id, owner_id, actor_id, token_hash, assurance, status, issued_at, expires_at,
+           last_seen_at, revoked_at, revoked_by, revoke_reason)
+         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, NULL, NULL, NULL)`
+      )
+      .run(
+        sessionId,
         input.ownerId,
         input.actorId,
-        sessionId,
-        "session.issued",
-        "success",
-        null,
+        tokenHash,
+        input.assurance,
+        issuedAt,
+        expiresAt,
         issuedAt
       );
-      this.#sqlite.exec("COMMIT;");
-    } catch (error) {
-      this.#sqlite.exec("ROLLBACK;");
-      throw error;
-    }
+    this.#recordAudit(
+      input.ownerId,
+      input.actorId,
+      sessionId,
+      "session.issued",
+      "success",
+      null,
+      issuedAt
+    );
 
     return {
       token,
@@ -194,6 +206,14 @@ export class IdentityStore {
       )
       .get(hashIdentitySessionToken(token)) as SqlRow | undefined;
     if (!row || row.status !== "active" || row.actor_status !== "active") return null;
+    if (
+      row.actor_kind === "owner" &&
+      row.assurance !== "multi_factor" &&
+      this.#sqlite
+        .prepare("SELECT 1 FROM auth_mfa_factors WHERE owner_id=?")
+        .get(String(row.owner_id))
+    )
+      return null;
 
     const nowMs = this.#nowMs();
     if (Date.parse(String(row.expires_at)) <= nowMs) {
@@ -327,6 +347,8 @@ export class IdentityStore {
   }
 
   revokeAllOwnerSessions(ownerId: string, revokedBy: string, reason: string): number {
+    this.#sqlite.prepare("DELETE FROM auth_mfa_logins WHERE owner_id=?").run(ownerId);
+    this.#sqlite.prepare("DELETE FROM auth_mfa_enrollments WHERE owner_id=?").run(ownerId);
     const timestamp = this.#nowIso();
     const result = this.#sqlite
       .prepare(

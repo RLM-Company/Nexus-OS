@@ -11,6 +11,11 @@ import {
   type Participant
 } from "./organization-layout";
 import styles from "./organization.module.css";
+import {
+  agentLanguages,
+  defaultAgentCommunication,
+  type AgentCommunication
+} from "./agent-communication";
 
 type Selection = { kind: "department" | "participant" | "assignment"; id: string };
 export type AssignmentView = {
@@ -97,6 +102,7 @@ export function OrganizationEditor({
     selected?.kind === "participant"
       ? draft.participants.find((p) => p.id === selected.id)
       : undefined;
+  const agentCommunication = participant?.agent_profile?.communication ?? defaultAgentCommunication;
   const updateDepartment = (item: Department) =>
     change({ ...draft, departments: draft.departments.map((d) => (d.id === item.id ? item : d)) });
   const updateParticipant = (item: Participant) =>
@@ -137,7 +143,8 @@ export function OrganizationEditor({
               function: "Исполнитель",
               behavior: "Строгий исполнитель",
               instructions: "",
-              lifetime: "permanent"
+              lifetime: "permanent",
+              communication: defaultAgentCommunication
             }
           }
         : {})
@@ -149,6 +156,7 @@ export function OrganizationEditor({
     ? draft.participants.filter(
         (p) =>
           p.status !== "retired" &&
+          !p.archived &&
           !draft.assignments.some(
             (a) =>
               a.participant_id === p.id &&
@@ -288,7 +296,7 @@ export function OrganizationEditor({
                 <strong>{p.name || "Без имени"}</strong>
                 <small>
                   {p.kind === "agent" ? "Агент" : "Человеческая позиция"} ·{" "}
-                  {statuses[p.status ?? "active"]}
+                  {p.archived ? "В архиве" : statuses[p.status ?? "active"]}
                 </small>
                 <small>
                   Должностей:{" "}
@@ -373,20 +381,41 @@ export function OrganizationEditor({
                 value={participant.autonomy}
                 onChange={(autonomy) => updateParticipant({ ...participant, autonomy })}
               />
-              <Lifecycle
-                label="Статус участника"
-                {...(participant.status ? { value: participant.status } : {})}
-                onChange={(status) => {
-                  if (
-                    status === "retired" &&
-                    !window.confirm(
-                      "Завершить все должности участника? Отменить завершение нельзя."
+              {participant.archived ? (
+                <p role="status">Агент в архиве. Новые задачи ему не назначаются.</p>
+              ) : (
+                <Lifecycle
+                  label="Статус участника"
+                  {...(participant.status ? { value: participant.status } : {})}
+                  onChange={(status) => {
+                    if (
+                      status === "retired" &&
+                      !window.confirm(
+                        "Завершить все должности участника? Отменить завершение нельзя."
+                      )
                     )
-                  )
-                    return;
-                  updateParticipant({ ...participant, status });
-                }}
-              />
+                      return;
+                    updateParticipant({ ...participant, status });
+                  }}
+                />
+              )}
+              {participant.kind === "agent" && participant.status !== "retired" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (
+                      !participant.archived &&
+                      !window.confirm(
+                        "Переместить агента в архив? Он перестанет получать новые задачи. Сначала завершите и подтвердите незавершённые задачи и переназначьте подчинённых."
+                      )
+                    )
+                      return;
+                    updateParticipant({ ...participant, archived: !participant.archived });
+                  }}
+                >
+                  {participant.archived ? "Восстановить из архива" : "Переместить в архив"}
+                </button>
+              )}
               {participant.agent_profile ? (
                 <>
                   <label>
@@ -431,6 +460,129 @@ export function OrganizationEditor({
                       }
                     />
                   </label>
+                  <strong>Манера общения агента</strong>
+                  <label>
+                    Предпочитаемый язык
+                    <select
+                      value={agentCommunication.language ?? "auto"}
+                      disabled={disabled}
+                      onChange={(e) =>
+                        updateParticipant({
+                          ...participant,
+                          agent_profile: {
+                            ...participant.agent_profile!,
+                            communication: {
+                              ...agentCommunication,
+                              language: e.target.value as NonNullable<
+                                AgentCommunication["language"]
+                              >
+                            }
+                          }
+                        })
+                      }
+                    >
+                      {Object.entries(agentLanguages).map(([id, title]) => (
+                        <option key={id} value={id}>
+                          {title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Тон
+                    <select
+                      value={agentCommunication.tone}
+                      disabled={disabled}
+                      onChange={(e) =>
+                        updateParticipant({
+                          ...participant,
+                          agent_profile: {
+                            ...participant.agent_profile!,
+                            communication: {
+                              ...agentCommunication,
+                              tone: e.target.value as AgentCommunication["tone"]
+                            }
+                          }
+                        })
+                      }
+                    >
+                      <option value="neutral">Нейтральный</option>
+                      <option value="friendly">Дружелюбный</option>
+                      <option value="professional">Профессиональный</option>
+                      <option value="direct">Прямой</option>
+                      <option value="analytic">Аналитический</option>
+                      <option value="creative">Творческий</option>
+                      <option value="ironic">Умеренно ироничный</option>
+                    </select>
+                  </label>
+                  <label>
+                    Подробность
+                    <select
+                      value={agentCommunication.verbosity}
+                      disabled={disabled}
+                      onChange={(e) =>
+                        updateParticipant({
+                          ...participant,
+                          agent_profile: {
+                            ...participant.agent_profile!,
+                            communication: {
+                              ...agentCommunication,
+                              verbosity: e.target.value as AgentCommunication["verbosity"]
+                            }
+                          }
+                        })
+                      }
+                    >
+                      <option value="concise">Кратко</option>
+                      <option value="balanced">Сбалансированно</option>
+                      <option value="detailed">Подробно</option>
+                    </select>
+                  </label>
+                  <label>
+                    Обращение
+                    <select
+                      value={agentCommunication.address}
+                      disabled={disabled}
+                      onChange={(e) =>
+                        updateParticipant({
+                          ...participant,
+                          agent_profile: {
+                            ...participant.agent_profile!,
+                            communication: {
+                              ...agentCommunication,
+                              address: e.target.value as AgentCommunication["address"]
+                            }
+                          }
+                        })
+                      }
+                    >
+                      <option value="auto">По контексту</option>
+                      <option value="informal">На «ты»</option>
+                      <option value="formal">На «вы»</option>
+                    </select>
+                  </label>
+                  <label>
+                    Эмодзи
+                    <select
+                      value={agentCommunication.emoji}
+                      disabled={disabled}
+                      onChange={(e) =>
+                        updateParticipant({
+                          ...participant,
+                          agent_profile: {
+                            ...participant.agent_profile!,
+                            communication: {
+                              ...agentCommunication,
+                              emoji: e.target.value as AgentCommunication["emoji"]
+                            }
+                          }
+                        })
+                      }
+                    >
+                      <option value="none">Не использовать</option>
+                      <option value="moderate">Умеренно</option>
+                    </select>
+                  </label>
                   <label>
                     Тип агента
                     <select
@@ -460,7 +612,8 @@ export function OrganizationEditor({
                         function: "Исполнитель",
                         behavior: "Строгий исполнитель",
                         instructions: "",
-                        lifetime: "permanent"
+                        lifetime: "permanent",
+                        communication: defaultAgentCommunication
                       }
                     })
                   }

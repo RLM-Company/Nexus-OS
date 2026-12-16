@@ -86,6 +86,7 @@ test("reviews Office and a PDF from ZIP in Kosmora and recovers the same Work af
   await page.goto("/?mode=kosmora");
   await page.getByLabel("Сообщение Kosmora").fill("Сравни требования и предложения из оригиналов.");
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await page.getByRole("button", { name: "Действия с ответом" }).last().click();
   await page.getByRole("button", { name: "Начать новый чат с этого ответа" }).click();
   const origin = page.getByRole("link", { name: "Исходный ответ", exact: true });
   await expect(origin).toBeVisible();

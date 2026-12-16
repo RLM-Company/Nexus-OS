@@ -72,14 +72,19 @@ export class ManagerWorkStore {
   readonly correctionRules: ProjectCorrectionRuleStore;
   readonly sources: ProjectSourceStore;
   private readonly maxConcurrentWork: number;
+  private readonly ownerWorkCap: ((owner: string) => number | null) | undefined;
   constructor(
     private readonly sqlite: DatabaseSync,
-    options: { maxConcurrentWork?: number } = {}
+    options: {
+      maxConcurrentWork?: number;
+      maxOwnerConcurrentWork?: (ownerId: string) => number | null;
+    } = {}
   ) {
     const cap = options.maxConcurrentWork ?? WORK_EXECUTION_CONCURRENCY;
     if (!Number.isInteger(cap) || cap < 1 || cap > 16)
       throw new Error("Invalid Work execution concurrency");
     this.maxConcurrentWork = cap;
+    this.ownerWorkCap = options.maxOwnerConcurrentWork;
     this.dag = new WorkDagStore(sqlite);
     this.workflows = new WorkflowStore(sqlite);
     this.skills = new WorkSkillStore(sqlite);
@@ -226,6 +231,18 @@ export class ManagerWorkStore {
     return automationTransaction(this.sqlite, execute);
   }
 
+  private ownerHasWorkCapacity(owner: string): boolean {
+    const cap = this.ownerWorkCap?.(owner);
+    if (cap === null || cap === undefined) return true;
+    if (!Number.isSafeInteger(cap) || cap < 0) return false;
+    const running = this.sqlite
+      .prepare(
+        "SELECT COUNT(*) AS count FROM manager_work WHERE owner_id=? AND json_extract(state_json, '$.status')='running'"
+      )
+      .get(owner) as { count: number };
+    return running.count < cap;
+  }
+
   // SQLite CAS also bounds the number of active work items in the same project.
   claim(state: ManagerWork): ManagerWork | null {
     return this.transaction(() => {
@@ -255,7 +272,8 @@ export class ManagerWorkStore {
         running >= this.maxConcurrentWork ||
         !latest ||
         latest.version !== state.version ||
-        latest.status !== "queued"
+        latest.status !== "queued" ||
+        !this.ownerHasWorkCapacity(latest.owner_id)
       )
         return null;
       if (!this.organizationWorkAllowed(latest)) {
@@ -500,10 +518,12 @@ export class ManagerWorkStore {
     return (
       this.sqlite
         .prepare(
-          "SELECT id FROM manager_work WHERE project_id = ? AND owner_id = ? ORDER BY CASE WHEN json_extract(state_json, '$.status') NOT IN ('completed', 'failed', 'cancelled') THEN 0 ELSE 1 END, rowid DESC LIMIT 80"
+          `SELECT w.state_json FROM manager_work w JOIN projects p ON p.id = w.project_id
+           WHERE w.project_id = ? AND w.owner_id = ? AND p.owner_id = ?
+           ORDER BY CASE WHEN json_extract(w.state_json, '$.status') NOT IN ('completed', 'failed', 'cancelled') THEN 0 ELSE 1 END, w.rowid DESC LIMIT 80`
         )
-        .all(projectId, ownerId) as { id: string }[]
-    ).flatMap((row) => this.get(row.id, ownerId) ?? []);
+        .all(projectId, ownerId, ownerId) as { state_json: string }[]
+    ).map((row) => JSON.parse(row.state_json) as ManagerWork);
   }
 
   liveWorkCount(): number {
@@ -519,11 +539,9 @@ export class ManagerWorkStore {
   pending(): ManagerWork[] {
     // Apply admission boundaries before the bounded window. Otherwise a full
     // window of tasks claim() must reject can hide all eligible work forever.
-    return (
-      this.sqlite
-        .prepare(
-          `SELECT w.state_json FROM manager_work w
-           WHERE json_extract(w.state_json, '$.status') = 'queued'
+    const query = this.sqlite.prepare(
+      `SELECT w.rowid AS queue_rowid, w.state_json FROM manager_work w
+           WHERE w.rowid>? AND json_extract(w.state_json, '$.status') = 'queued'
            AND (SELECT COUNT(*) FROM manager_work r WHERE r.project_id = w.project_id
              AND json_extract(r.state_json, '$.status') = 'running') < ?
            AND NOT EXISTS (SELECT 1 FROM work_owner_fences f WHERE f.owner_id = w.owner_id AND f.fenced = 1)
@@ -537,9 +555,29 @@ export class ManagerWorkStore {
                AND json_extract(d.state_json, '$.mode') = 'active'
                AND json_extract(d.state_json, '$.archived_at') IS NULL)))
            ORDER BY w.rowid LIMIT 50`
-        )
-        .all(this.maxConcurrentWork) as { state_json: string }[]
-    ).map((row) => JSON.parse(row.state_json) as ManagerWork);
+    );
+    const result: ManagerWork[] = [];
+    const eligible = new Map<string, boolean>();
+    let cursor = 0;
+    // Skip a saturated owner's entire queue rather than letting the first
+    // 50 blocked items starve other owners. claim() always rechecks.
+    while (result.length < 50) {
+      const rows = query.all(cursor, this.maxConcurrentWork) as Array<{
+        queue_rowid: number;
+        state_json: string;
+      }>;
+      if (!rows.length) break;
+      for (const row of rows) {
+        cursor = row.queue_rowid;
+        const state = JSON.parse(row.state_json) as ManagerWork;
+        if (!eligible.has(state.owner_id))
+          eligible.set(state.owner_id, this.ownerHasWorkCapacity(state.owner_id));
+        if (eligible.get(state.owner_id)) result.push(state);
+        if (result.length === 50) break;
+      }
+      if (rows.length < 50) break;
+    }
+    return result;
   }
 
   save(state: ManagerWork, message?: string): ManagerWork {
@@ -664,6 +702,37 @@ export class ManagerWorkStore {
   /** Aggregate retained durable Work counters across all projects, versions
    * and attempts of this organization. Reassignments charge the actual actor.
    * Reserved tokens deliberately remain conservative, not provider usage. */
+  /** Durable occupied slots, including queued work and pending approvals.
+   * Scope by the owner, team and original/reassigned participant. */
+  organizationActiveSlots(owner: string, org: StarsOrganization): Map<string, number> {
+    this.assertWritable(owner);
+    const rows = this.sqlite
+      .prepare(
+        `SELECT COALESCE(json_extract(w.state_json,'$.dag_binding.organization_reassignment.participant_id'),
+          json_extract(a.value,'$.participant_id')) AS participant_id, COUNT(*) AS count
+       FROM manager_work w JOIN work_dags d ON d.id=json_extract(w.state_json,'$.dag_binding.graph_id')
+         AND d.owner_id=w.owner_id AND d.project_id=w.project_id
+       JOIN json_each(d.state_json,'$.organization_stage.assignments') a
+         ON json_extract(a.value,'$.node_id')=json_extract(w.state_json,'$.dag_binding.node_id')
+       WHERE w.owner_id=? AND json_extract(d.state_json,'$.organization_stage.team_scope')=?
+         AND json_extract(w.state_json,'$.dag_binding.organization_dispatch')=1
+         AND json_extract(w.state_json,'$.status') IN ('queued','running','awaiting_approval')
+       GROUP BY participant_id`
+      )
+      .all(owner, org.team_scope) as Array<{ participant_id: string; count: number }>;
+    const slots = new Map<string, number>();
+    for (const row of rows) {
+      if (
+        typeof row.participant_id !== "string" ||
+        !Number.isSafeInteger(row.count) ||
+        row.count < 0
+      )
+        throw new ManagerWorkConflict("ORGANIZATION_RESOURCE_COUNTER_INVALID");
+      slots.set(row.participant_id, row.count);
+    }
+    return slots;
+  }
+
   organizationResourceUsage(owner: string, org: StarsOrganization): OrganizationResourceUsage {
     this.assertWritable(owner);
     const zero = (): OrganizationResourceCounters => ({
@@ -2273,6 +2342,9 @@ export class ManagerWorkStore {
     )
       return invalid();
     const checked: OrganizationTaskPlanInput["nodes"] = [];
+    const normalized = (text: string) =>
+      text.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+    const seenTasks = new Set<string>();
     for (const raw of nodes as unknown[]) {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return invalid();
       const { id, title, goal, assignment_id, depends_on } = raw as Record<string, unknown>;
@@ -2295,6 +2367,11 @@ export class ManagerWorkStore {
         depends_on.some((d: unknown) => typeof d !== "string" || !checked.some((n) => n.id === d))
       )
         return invalid();
+      // Different ids must not bypass the existing four-task fan-out ceiling
+      // by submitting the same goal to the same executor repeatedly.
+      const taskKey = JSON.stringify([assignment_id, normalized(goal)]);
+      if (seenTasks.has(taskKey)) return invalid();
+      seenTasks.add(taskKey);
       checked.push({ id, title, goal, assignment_id, depends_on: depends_on as string[] });
     }
     return { title, nodes: checked };

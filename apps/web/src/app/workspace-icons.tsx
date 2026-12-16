@@ -18,6 +18,7 @@ export type IconName =
   | "branch"
   | "multi-agent"
   | "skills"
+  | "plans"
   | "studio"
   | "images"
   | "video"
@@ -44,6 +45,7 @@ export type IconName =
   | "archive"
   | "repeat"
   | "bolt"
+  | "paintbrush"
   | "panel-close"
   | "panel-open"
   | "canvas"
@@ -68,18 +70,14 @@ const paths: Record<Exclude<IconName, "cosmora">, React.ReactNode> = {
     </>
   ),
   bolt: <path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z" />,
-  "panel-close": (
+  paintbrush: (
     <>
-      <rect x="3" y="4" width="18" height="16" rx="3" />
-      <path d="M9 4v16m7-12-4 4 4 4" />
+      <path d="M9 13c1-3 6-8 10-10 1.7-.85 2.85.3 2 2-2 4-7 9-10 10M9 13l2 2" />
+      <path d="M11 16.3C11 20 7.8 21.7 2.5 20.6c2.8-1.6 1-4.9 4.1-6.1 1.8-.7 3.6.1 4.4 1.8Z" />
     </>
   ),
-  "panel-open": (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="3" />
-      <path d="M9 4v16m3-12 4 4-4 4" />
-    </>
-  ),
+  "panel-close": <path d="M4 5h16M4 12h8m0-4-4 4 4 4M4 19h16M18 10v4" />,
+  "panel-open": <path d="M4 5h16M4 12h10m-4-4 4 4-4 4M4 19h16M19 10v4" />,
   canvas: (
     <>
       <rect x="4" y="3" width="16" height="18" rx="3" />
@@ -184,8 +182,7 @@ const paths: Record<Exclude<IconName, "cosmora">, React.ReactNode> = {
   ),
   "multi-agent": (
     <>
-      <circle cx="9" cy="7" r="3" />
-      <path d="M2 21v-2a7 7 0 0 1 14 0v2M17 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5v2" />
+      <path d="M10 4Q11 12 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 4ZM19 2v6m-3-3h6" />
     </>
   ),
   skills: (
@@ -193,10 +190,15 @@ const paths: Record<Exclude<IconName, "cosmora">, React.ReactNode> = {
       <path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z" />
     </>
   ),
+  plans: (
+    <>
+      <rect x="2" y="5" width="20" height="14" rx="3" />
+      <path d="M2 10h20M6 15h4" />
+    </>
+  ),
   studio: (
     <>
-      <rect x="3" y="6" width="18" height="15" rx="3" />
-      <path d="M7 3h10m-7 8 6 3-6 3v-6Z" />
+      <path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" />
     </>
   ),
   images: (

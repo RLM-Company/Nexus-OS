@@ -84,9 +84,6 @@
 .chat-generated-image > a:last-child {
   right: 54px;
 }
-.product-shell .sidebar > details:first-of-type {
-  max-width: calc(100% - 34px);
-}
 .chat-canvas-menu {
   position: absolute;
   left: 0;

@@ -24,7 +24,52 @@ const AgentProfile = Type.Object(
     function: Title,
     behavior: Type.String({ minLength: 1, maxLength: 2000 }),
     instructions: Type.String({ maxLength: 8000 }),
-    lifetime: Type.Union([Type.Literal("permanent"), Type.Literal("temporary")])
+    lifetime: Type.Union([Type.Literal("permanent"), Type.Literal("temporary")]),
+    communication: Type.Optional(
+      Type.Object(
+        {
+          tone: Type.Union([
+            Type.Literal("neutral"),
+            Type.Literal("friendly"),
+            Type.Literal("professional"),
+            Type.Literal("direct"),
+            Type.Literal("analytic"),
+            Type.Literal("creative"),
+            Type.Literal("ironic")
+          ]),
+          verbosity: Type.Union([
+            Type.Literal("concise"),
+            Type.Literal("balanced"),
+            Type.Literal("detailed")
+          ]),
+          address: Type.Union([
+            Type.Literal("auto"),
+            Type.Literal("informal"),
+            Type.Literal("formal")
+          ]),
+          emoji: Type.Union([Type.Literal("none"), Type.Literal("moderate")]),
+          language: Type.Optional(
+            Type.Union([
+              Type.Literal("auto"),
+              Type.Literal("ru"),
+              Type.Literal("en"),
+              Type.Literal("es"),
+              Type.Literal("fr"),
+              Type.Literal("de"),
+              Type.Literal("zh"),
+              Type.Literal("ar"),
+              Type.Literal("hi"),
+              Type.Literal("ja"),
+              Type.Literal("ko"),
+              Type.Literal("pt"),
+              Type.Literal("it"),
+              Type.Literal("tr")
+            ])
+          )
+        },
+        { additionalProperties: false }
+      )
+    )
   },
   { additionalProperties: false }
 );
@@ -56,6 +101,26 @@ export type OrganizationResourceUsage = {
     usage: OrganizationResourceCounters;
   }>;
 };
+export const OrganizationAgentAppearanceSchema = Type.Object(
+  {
+    skin: Type.Union([
+      Type.String({
+        pattern:
+          "^(violet|sky|rose|ruby|mint|amber|sun|mercury|venus|earth|moon|mars|jupiter|saturn|uranus|neptune|pluto|nova|orbi|nebula|pulsar|eclipse|comet|atlas|quasar)$"
+      }),
+      Type.String({ pattern: "^data:image/webp;base64,[A-Za-z0-9+/]+={0,2}$", maxLength: 24576 })
+    ]),
+    mood: Type.String({ pattern: "^(idle|happy|wink|think|work|sleep|wow)$" }),
+    planet_color: Type.Union([
+      Type.Literal("sand"),
+      Type.Literal("ice"),
+      Type.Literal("blue"),
+      Type.Literal("slate")
+    ])
+  },
+  { additionalProperties: false }
+);
+export type OrganizationAgentAppearance = Static<typeof OrganizationAgentAppearanceSchema>;
 const Participant = Type.Object(
   {
     id: LocalId,
@@ -63,7 +128,12 @@ const Participant = Type.Object(
     kind: Type.Union([Type.Literal("agent"), Type.Literal("human")]),
     autonomy: AutonomyLevelSchema,
     status: Type.Optional(Lifecycle),
+    archived: Type.Optional(Type.Boolean()),
     agent_profile: Type.Optional(AgentProfile),
+    appearance: Type.Optional(OrganizationAgentAppearanceSchema),
+    initiative_policy: Type.Optional(
+      Type.Union([Type.Literal("disabled"), Type.Literal("manual"), Type.Literal("automatic")])
+    ),
     resource_limits: Type.Optional(OrganizationResourceLimitsSchema)
   },
   { additionalProperties: false }
@@ -114,4 +184,19 @@ export type StarsOrganization = {
     base_version: number;
     source: "template" | "candidate";
   };
+};
+
+export type OrganizationAgentRevisionState = {
+  participant: StarsOrganizationInput["participants"][number];
+  assignments: StarsOrganizationInput["assignments"];
+};
+export type OrganizationAgentHistoryPage = {
+  items: Array<{
+    version: number;
+    changed_by: string;
+    changed_at: string;
+    before: OrganizationAgentRevisionState | null;
+    after: OrganizationAgentRevisionState | null;
+  }>;
+  next_cursor: number | null;
 };

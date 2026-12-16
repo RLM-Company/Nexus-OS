@@ -31,7 +31,7 @@ describe("task hand-off between two isolated runners", () => {
       runner: "local",
       task_id: task.task_id,
       holder: task.holder,
-      expires_at: "2026-11-29T12:00:00.000Z",
+      expires_at: new Date(Date.now() + 3600000).toISOString(),
       active: []
     });
     leaseA = { ...leaseA, status: "active" as const, checkpoint: null };
@@ -41,7 +41,7 @@ describe("task hand-off between two isolated runners", () => {
         runner: "remote",
         task_id: task.task_id,
         holder: task.holder,
-        expires_at: "2026-11-29T12:00:00.000Z",
+        expires_at: new Date(Date.now() + 3600000).toISOString(),
         active: [leaseA]
       })
     ).toThrow(StarsRunnerConflict); // double lease while A is active
@@ -64,7 +64,7 @@ describe("task hand-off between two isolated runners", () => {
       runner: "remote",
       task_id: task.task_id,
       holder: "agent-b",
-      expires_at: "2026-11-29T13:00:00.000Z",
+      expires_at: new Date(Date.now() + 3600000).toISOString(),
       active: []
     });
     const handoff = transferRunnerLease({
@@ -122,7 +122,7 @@ describe("task hand-off between two isolated runners", () => {
         runner: "local",
         task_id: task.task_id,
         holder: task.holder,
-        expires_at: "2026-11-29T14:00:00.000Z",
+        expires_at: new Date(Date.now() + 3600000).toISOString(),
         active: [handoff.target]
       })
     ).toThrow(StarsRunnerConflict);

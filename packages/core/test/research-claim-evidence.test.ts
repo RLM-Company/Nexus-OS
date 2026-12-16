@@ -104,6 +104,32 @@ describe("verifyResearchClaim: negative regressions from REWORK_TASK", () => {
     expect(report.claim_assessment).toBe("unconfirmed");
   });
 
+  it("rejects a value found only in another sentence of the cited excerpt", () => {
+    const report = verifyResearchClaim(
+      base("Цена Alpha: 50 рублей. Цена Beta: 5000 рублей.", { expected_value: "5000" })
+    );
+    expect(report.claim_assessment).toBe("unconfirmed");
+    expect(report.source_quote_verified).toBe(false);
+  });
+
+  it("rejects a partial numeric token and a number with a different sign", () => {
+    for (const snapshot of ["Цена Alpha: 150 рублей.", "Цена Alpha: 1,50 рублей."]) {
+      const report = verifyResearchClaim(base(snapshot, { claim_text: "50 рублей." }));
+      expect(report.claim_assessment).toBe("unconfirmed");
+    }
+    const signed = verifyResearchClaim(
+      base("Цена Alpha: −50 рублей.", { claim_text: "Цена Alpha: −50 рублей." })
+    );
+    expect(signed.claim_assessment).toBe("unconfirmed");
+    expect(signed.source_quote_verified).toBe(false);
+  });
+
+  it("verifies the correct value even when an adjacent sentence has a different value", () => {
+    const report = verifyResearchClaim(base("Цена Alpha: 50 рублей. Цена Beta: 5000 рублей."));
+    expect(report.claim_assessment).toBe("verified");
+    expect(report.source_quote_verified).toBe(true);
+  });
+
   it("verifies an exact value with its unit and trusted version", () => {
     const report = verifyResearchClaim(base("Цена Alpha: 50 рублей."));
     expect(report.claim_assessment).toBe("verified");

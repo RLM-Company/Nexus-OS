@@ -256,10 +256,10 @@ export function OrganizationMeetings({
   };
   return (
     <section className={styles.panel} aria-label="Совещания организации">
-      <h2>Совещания</h2>
+      <h2>Новое совещание</h2>
       <p className={styles.muted}>
-        Совещание с ручными записями владельца и проверенными репликами агентов. Модельные запросы и
-        автоматические раунды требуют отдельного допуска.
+        Выберите участников и составьте повестку. Для автоматических раундов понадобится отдельное
+        разрешение.
       </p>
       <fieldset className={styles.form} disabled={disabled || busy || Boolean(pendingEvent)}>
         <label>
@@ -280,27 +280,29 @@ export function OrganizationMeetings({
             onChange={(e) => setAgenda(e.target.value)}
           />
         </label>
-        <p>Планируемые участники (до 16 должностей)</p>
-        {active.map((a) => (
-          <label key={a.id}>
-            <span>
-              <input
-                type="checkbox"
-                checked={participants.includes(a.id)}
-                disabled={
-                  Boolean(pendingCreate) ||
-                  (participants.length >= 16 && !participants.includes(a.id))
-                }
-                onChange={(e) =>
-                  setParticipants((old) =>
-                    e.target.checked ? [...old, a.id] : old.filter((id) => id !== a.id)
-                  )
-                }
-              />
-              {label(a.id)}
-            </span>
-          </label>
-        ))}
+        <p>Участники · {participants.length} из 16</p>
+        <div className="meeting-seats">
+          {active.map((a) => (
+            <label key={a.id}>
+              <span>
+                <input
+                  type="checkbox"
+                  checked={participants.includes(a.id)}
+                  disabled={
+                    Boolean(pendingCreate) ||
+                    (participants.length >= 16 && !participants.includes(a.id))
+                  }
+                  onChange={(e) =>
+                    setParticipants((old) =>
+                      e.target.checked ? [...old, a.id] : old.filter((id) => id !== a.id)
+                    )
+                  }
+                />
+                {label(a.id)}
+              </span>
+            </label>
+          ))}
+        </div>{" "}
         <label>
           Кому адресован протокол
           <select

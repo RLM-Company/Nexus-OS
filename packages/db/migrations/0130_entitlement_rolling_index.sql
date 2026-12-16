@@ -1,0 +1,1 @@
+CREATE INDEX kosmora_entitlement_admissions_time_idx ON kosmora_entitlement_admissions(owner_id,meter,created_at);

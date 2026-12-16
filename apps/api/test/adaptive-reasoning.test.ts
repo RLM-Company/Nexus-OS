@@ -56,7 +56,11 @@ describe("adaptive reasoning request", () => {
       adaptReasoningRequest(r, { ...opts, manualEffort: "medium" }).constraints.reasoning_effort
     ).toBe("medium");
     const turbo = adaptReasoningRequest(r, { ...opts, manualEffort: "high", turbo: true });
-    expect(turbo.constraints.reasoning_effort).toBe("low");
+    expect(turbo.constraints.reasoning_effort).toBe("high");
+    expect(
+      adaptReasoningRequest(r, { ...opts, manualEffort: null, turbo: true }).constraints
+        .reasoning_effort
+    ).toBe("low");
     expect(turbo.messages).toEqual(r.messages);
   });
   it("uses only an authorized feasible alternate route, and never raises permissions or budgets", () => {

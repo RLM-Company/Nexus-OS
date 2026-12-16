@@ -44,7 +44,7 @@ test("desktop quick switcher and mobile tools omit standalone audio while chat v
   await page.setViewportSize({ width: 390, height: 844 });
   await page
     .getByRole("navigation", { name: "Мобильная навигация" })
-    .getByRole("button", { name: "Режимы", exact: true })
+    .getByRole("button", { name: "Все разделы", exact: true })
     .click();
   const mobile = page.getByRole("dialog", { name: "Ваше пространство", exact: true });
   await expect(mobile).toBeVisible();

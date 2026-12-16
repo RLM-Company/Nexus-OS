@@ -3,6 +3,7 @@ import {
   chmodSync,
   createReadStream,
   mkdirSync,
+  lstatSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -20,8 +21,26 @@ const sha256 = async (file) => {
   return hash.digest("hex");
 };
 
+// Only standalone, quiescent snapshots are eligible. SQLite sidecars can
+// change the logical contents without changing the authenticated main file.
+const rejectSidecars = (file) => {
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    try {
+      lstatSync(file + suffix);
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw error;
+    }
+    throw new Error("SQLite backup must not have journal sidecars");
+  }
+};
+
 const checkIntegrity = (file) => {
-  const database = new DatabaseSync(file, { readOnly: true });
+  // Read only the authenticated main file, without generating WAL/SHM files.
+  // Immutable mode requires protected, quiescent backup custody.
+  const uri = pathToFileURL(file);
+  uri.searchParams.set("immutable", "1");
+  const database = new DatabaseSync(uri.href, { readOnly: true });
   try {
     const rows = database.prepare("PRAGMA integrity_check").all();
     if (rows.length !== 1 || rows[0].integrity_check !== "ok") {
@@ -51,6 +70,7 @@ export const createBackup = async (databaseUrl, directory) => {
     // SQLite's online backup includes committed WAL data while the service remains available.
     await backup(database, temporary);
     chmodSync(temporary, 0o600);
+    rejectSidecars(temporary);
     checkIntegrity(temporary);
     const manifest = {
       version: 1,
@@ -73,10 +93,19 @@ export const createBackup = async (databaseUrl, directory) => {
   }
 };
 
-export const verifyBackup = async (manifestPath) => {
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+export const verifyBackup = async (manifestPath, expectedManifestSha256) => {
+  const manifestStat = lstatSync(manifestPath);
+  if (!manifestStat.isFile() || manifestStat.nlink !== 1 || manifestStat.size > 16384)
+    throw new Error("Invalid SQLite backup manifest file");
+  const manifestBytes = readFileSync(manifestPath);
+  const manifestSha256 = createHash("sha256").update(manifestBytes).digest("hex");
+  if (expectedManifestSha256 !== undefined && manifestSha256 !== expectedManifestSha256)
+    throw new Error("SQLite backup manifest checksum mismatch");
+  const manifest = JSON.parse(manifestBytes.toString("utf8"));
   if (
     manifest.version !== 1 ||
+    typeof manifest.created_at !== "string" ||
+    !Number.isFinite(Date.parse(manifest.created_at)) ||
     typeof manifest.file !== "string" ||
     !/^cosmora-[\w-]+\.sqlite$/u.test(manifest.file) ||
     basename(manifest.file) !== manifest.file ||
@@ -87,12 +116,19 @@ export const verifyBackup = async (manifestPath) => {
     throw new Error("Invalid SQLite backup manifest");
   }
   const directory = realpathSync(dirname(resolve(manifestPath)));
-  const file = realpathSync(join(directory, manifest.file));
+  const candidate = join(directory, manifest.file);
+  const info = lstatSync(candidate);
+  if (!info.isFile() || info.nlink !== 1) throw new Error("Backup must be a regular file");
+  const file = realpathSync(candidate);
   if (dirname(file) !== directory) throw new Error("Backup must remain in its manifest directory");
+  rejectSidecars(file);
   if (statSync(file).size !== manifest.bytes || (await sha256(file)) !== manifest.sha256) {
     throw new Error("SQLite backup checksum mismatch");
   }
   checkIntegrity(file);
+  rejectSidecars(file);
+  if (!readFileSync(manifestPath).equals(manifestBytes))
+    throw new Error("SQLite backup manifest changed during verification");
   return { ...manifest, file };
 };
 

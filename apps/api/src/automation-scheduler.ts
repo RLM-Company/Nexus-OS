@@ -74,7 +74,13 @@ export class AutomationScheduler {
   readonly #now: () => string;
   #timer: ReturnType<typeof setInterval> | null = null;
   #ticking = false;
+  #inflight: Promise<void> | null = null;
   #stopped = true;
+  #ticksStarted = 0;
+  #ticksFinished = 0;
+  #overlapSkipped = 0;
+  #failedTicks = 0;
+  #lastDurationMs: number | null = null;
 
   constructor(options: AutomationSchedulerOptions) {
     this.#store = options.store;
@@ -93,7 +99,7 @@ export class AutomationScheduler {
 
   /** Start the periodic tick. Safe to call twice; 0 interval keeps it manual. */
   start(): void {
-    if (!this.#stopped || this.#intervalMs === 0) return;
+    if (!this.#stopped || this.#ticking || this.#intervalMs === 0) return;
     this.#stopped = false;
     this.#timer = setInterval(() => this.tickSafely(), this.#intervalMs);
     this.#timer.unref?.();
@@ -110,31 +116,63 @@ export class AutomationScheduler {
       clearInterval(this.#timer);
       this.#timer = null;
     }
-    while (this.#ticking) await new Promise((resolve) => setImmediate(resolve));
+    // Wait for the accepted observation directly, without a busy setImmediate loop.
+    await this.#inflight;
     this.#logger?.info("Automation scheduler stopped");
   }
 
-  /** Run one tick, logging instead of throwing. The tick itself is synchronous
-   * (SQLite), so a tick never overlaps itself and stop() can await it. */
+  /** One accepted timer tick, including its optional external observation. */
   tickSafely(): void {
-    if (this.#ticking || this.#stopped) return;
+    if (this.#stopped) return;
+    if (this.#ticking) {
+      this.#overlapSkipped++;
+      return;
+    }
     this.#ticking = true;
+    this.#ticksStarted++;
+    const started = performance.now();
+    let failed = false;
+    const finish = () => {
+      this.#ticksFinished++;
+      if (failed) this.#failedTicks++;
+      this.#lastDurationMs = Math.max(0, performance.now() - started);
+      this.#ticking = false;
+      this.#inflight = null;
+    };
     try {
       const summary = this.tick();
+      failed = summary.errors.length > 0;
       if (summary.collected + summary.started + summary.resumed + summary.errors.length > 0)
         this.#logger?.info(summary, "Automation tick");
     } catch (cause) {
+      failed = true;
       this.#logger?.error({ error: cause }, "Automation tick failed");
     }
     if (this.#externalTick) {
-      void this.#externalTick(this.#now())
-        .catch((cause: unknown) =>
-          this.#logger?.error({ error: cause }, "Scheduled external observation failed")
-        )
-        .finally(() => {
-          this.#ticking = false;
-        });
-    } else this.#ticking = false;
+      const observe = this.#externalTick;
+      // Normalize both a synchronous throw and a rejected promise. Never
+      // restart or repeat an external operation as part of error handling.
+      this.#inflight = Promise.resolve()
+        .then(() => observe(this.#now()))
+        .catch((cause: unknown) => {
+          failed = true;
+          this.#logger?.error({ error: cause }, "Scheduled external observation failed");
+        })
+        .finally(finish);
+    } else finish();
+  }
+
+  /** Process-local operational counters, not a financial or execution ledger.
+   * No prompts, owner IDs, URLs, exception text or per-task dimensions. */
+  diagnostics() {
+    return {
+      ticks_started: this.#ticksStarted,
+      ticks_finished: this.#ticksFinished,
+      overlap_skipped: this.#overlapSkipped,
+      failed_ticks: this.#failedTicks,
+      last_duration_ms: this.#lastDurationMs,
+      in_flight: this.#ticking
+    };
   }
 
   /**

@@ -170,7 +170,7 @@ const terminal = (state: StarsMission) =>
  * agent. Human/owner scopes are never inferred from mission membership. */
 export function canReadContext(state: StarsMission, agentId: string, scope: string): boolean {
   const member = agent(state, agentId);
-  if (!member) return false;
+  if (!member || ["failed", "replaced", "cancelled"].includes(member.status)) return false;
   return scope === state.team_scope || member.context_scopes.includes(scope);
 }
 
@@ -186,7 +186,8 @@ export function applyStarsMissionEvent(
   now = Date.now()
 ): StarsMission {
   check(state, event.expected_version);
-  if (state.stage === "cancelled" && event.type !== "resume") return state;
+  if (state.stage === "cancelled") return state;
+  if (state.stage === "completed" && event.type !== "accept") return state;
 
   switch (event.type) {
     case "brief": {
@@ -215,6 +216,30 @@ export function applyStarsMissionEvent(
       const roles = event.agents.filter((a) => a.role === "manager");
       const executors = event.agents.filter((a) => a.role === "executor");
       if (roles.length !== 1 || executors.length < 1) return state;
+      const ids = new Set(event.agents.map((a) => a.id));
+      if (ids.size !== event.agents.length) return state;
+      const dependencies = event.dependencies ?? {};
+      if (
+        Object.entries(dependencies).some(
+          ([id, deps]) =>
+            !ids.has(id) ||
+            new Set(deps).size !== deps.length ||
+            deps.some((dep) => !ids.has(dep) || dep === id)
+        )
+      )
+        return state;
+      const resolved = new Set<string>();
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const id of ids) {
+          if (!resolved.has(id) && (dependencies[id] ?? []).every((dep) => resolved.has(dep))) {
+            resolved.add(id);
+            changed = true;
+          }
+        }
+      }
+      if (resolved.size !== ids.size) return state;
       const agents: MissionAgent[] = event.agents.map((a) => ({
         id: a.id,
         role: a.role,
@@ -237,7 +262,7 @@ export function applyStarsMissionEvent(
     }
     case "assign": {
       const member = agent(state, event.agent_id);
-      if (!member) return state;
+      if (!member || !["assigned", "working"].includes(member.status)) return state;
       const task = event.task.trim();
       if (!task) return state;
       return bump(
@@ -273,7 +298,7 @@ export function applyStarsMissionEvent(
     case "result": {
       if (terminal(state)) return state;
       const member = agent(state, event.agent_id);
-      if (!member || member.status === "failed" || member.status === "replaced") return state;
+      if (!member || !["assigned", "working"].includes(member.status)) return state;
       // A dependent executor may report only after every prerequisite has
       // actually finished. A failed/replaced prerequisite stays open via its
       // handoff, so a late result cannot bypass the dependency gate.
@@ -371,7 +396,7 @@ export function applyStarsMissionEvent(
     case "handoff": {
       const from = agent(state, event.from);
       const to = agent(state, event.to);
-      if (!from || !to) return state;
+      if (!from || !to || !["assigned", "working"].includes(to.status)) return state;
       return bump(
         {
           ...state,
@@ -384,10 +409,22 @@ export function applyStarsMissionEvent(
     }
     case "combine": {
       if (state.stage !== "verifying") return state;
-      const manager = state.agents.find((a) => a.role === "manager");
-      const verified = state.results.filter((r) => r.verification === "verified");
-      if (!manager || verified.length < 1) return state;
-      if (state.results.some((r) => r.verification === "pending")) return state;
+      const manager = state.agents.find(
+        (a) => a.role === "manager" && !["failed", "replaced", "cancelled"].includes(a.status)
+      );
+      const executors = state.agents.filter(
+        (a) => a.role === "executor" && a.status !== "replaced"
+      );
+      if (!manager || !event.summary.trim() || !executors.length) return state;
+      if (
+        executors.some(
+          (a) =>
+            a.status !== "completed" ||
+            !state.results.some((r) => r.agent_id === a.id && r.verification === "verified")
+        ) ||
+        state.results.some((r) => r.verification === "pending")
+      )
+        return state;
       return bump(
         {
           ...state,
@@ -443,6 +480,7 @@ export function applyStarsMissionEvent(
     case "accept": {
       if (state.stage !== "completed" || !state.results.some((r) => r.verification === "verified"))
         return state;
+      if (state.accepted_by_human) return state;
       return bump(
         { ...state, accepted_by_human: event.actor },
         `human acceptance by ${event.actor}`
@@ -460,7 +498,9 @@ export function applyStarsMissionEvent(
           ...state,
           stage: "cancelled",
           question: null,
-          agents: state.agents.map((a) => ({ ...a, status: "cancelled" as const }))
+          agents: state.agents.map((a) =>
+            ["assigned", "working"].includes(a.status) ? { ...a, status: "cancelled" as const } : a
+          )
         },
         "mission cancelled"
       );

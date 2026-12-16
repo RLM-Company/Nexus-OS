@@ -1,0 +1,3 @@
+# R04 — source review and possible contradictions
+
+Local review of saved readable evidence: host/transport, snapshot digest presence, reuse, owner-labelled provenance, bounded exact digest/quote and trigram similarity groups. Same host and similar evidence grouped transitively; no claim of independent confirmation or reputation score. Conservative numeric disagreement flags compare exact normalized surrounding statement, one number and identical unit only; preserve both excerpts and require context review. UI and Markdown/HTML report, max 30 pairs each with complete counts. No external calls. Tests cover duplicates, cross-host copying, units and dates. CI pending.

@@ -12,6 +12,7 @@ const draft = (editor: Locator) =>
   editor.getByRole("group", { name: "Черновик плана в этом браузере", exact: true });
 async function open(page: Page, format = "docx") {
   await page.goto("/?surface=files");
+  await page.locator("details.office-fold > summary").click();
   const editor = region(page);
   await editor.locator('input[type="file"]').setInputFiles(fixture(format));
   await expect(editor).toContainText("sha256:");
@@ -96,6 +97,7 @@ for (const format of ["docx", "xlsx", "pptx"]) {
       await editor.getByRole("button", { name: "Очистить план", exact: true }).click();
     }
     await page.reload();
+    await page.locator("details.office-fold > summary").click();
     editor = region(page);
     await expect(editor.getByRole("list", { name: "План правок", exact: true })).toHaveCount(0);
     const before = officePosts.length;

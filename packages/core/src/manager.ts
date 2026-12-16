@@ -19,6 +19,11 @@ import {
 import { WRITING_QUALITY_RULES } from "./writing-quality.js";
 import { CRITICAL_HONESTY_RULES } from "./critical-honesty.js";
 import {
+  DIALOGUE_COMMUNICATION_RULES,
+  appendDialogueHint,
+  dialogueContextHint
+} from "./dialogue-communication.js";
+import {
   conversationWindow,
   estimateInputTokensUpperBound,
   modelInputContextBudget
@@ -41,6 +46,8 @@ export const DEFAULT_MANAGER_SYSTEM_PROMPT = `Ты — Kosmora Manager, упра
 7. Пиши кратко, но сохраняй важные ограничения, критерии готовности и риски.
 
 ${WRITING_QUALITY_RULES}
+
+${DIALOGUE_COMMUNICATION_RULES}
 
 ${CRITICAL_HONESTY_RULES}`;
 
@@ -157,6 +164,13 @@ export class ManagerService {
       conversation,
       this.#contextBudget
     );
+
+    if (this.#options.systemPrompt === DEFAULT_MANAGER_SYSTEM_PROMPT)
+      appendDialogueHint(
+        messages,
+        dialogueContextHint(sourceMessages, "project", context.identityPrompt),
+        this.#contextBudget
+      );
 
     return {
       request_id: context.runId,

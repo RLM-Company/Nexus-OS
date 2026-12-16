@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { buildThreeCamera, buildThreeScene, type SceneDescriptor } from "./three-scene";
 
@@ -17,6 +17,7 @@ export function ThreeGameView({
   descriptor: SceneDescriptor;
   running?: boolean;
 }) {
+  const [error, setError] = useState("");
   const host = useRef<HTMLDivElement | null>(null);
   const frame = useRef<number | null>(null);
   const descriptorKey = JSON.stringify(descriptor);
@@ -31,7 +32,23 @@ export function ThreeGameView({
     }
     const width = 800,
       height = 500;
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      setError("");
+    } catch {
+      scene.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          (object.geometry as { dispose: () => void }).dispose();
+          for (const material of Array.isArray(object.material)
+            ? object.material
+            : [object.material])
+            (material as { dispose: () => void }).dispose();
+        }
+      });
+      setError("WebGL недоступен. Используйте статический просмотр OBJ.");
+      return;
+    }
     renderer.setSize(width, height, false);
     renderer.domElement.setAttribute("aria-label", "3D-сцена игры");
     node.append(renderer.domElement);
@@ -58,5 +75,10 @@ export function ThreeGameView({
     };
   }, [model, descriptorKey, running]);
   if (!model) return <p>Модель сцены не добавлена.</p>;
-  return <div ref={host} className="three-game-view" />;
+  return (
+    <>
+      <div ref={host} className="three-game-view" />
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
 }

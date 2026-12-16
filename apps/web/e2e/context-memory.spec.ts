@@ -147,12 +147,10 @@ test("selects cross-chat sources, saves profile facts, previews and reads origin
   await memory.getByRole("button", { name: "Сохранить доступ к памяти", exact: true }).click();
   await expect(memory.getByRole("status")).toHaveText("Доступ к памяти сохранён.");
   await memory.getByText("Записи памяти", { exact: true }).click();
-  await memory
-    .getByRole("combobox", { name: "Область записи", exact: true })
-    .selectOption("personal");
-  await memory
-    .getByRole("combobox", { name: "Тип записи", exact: true })
-    .selectOption("constraint");
+  await memory.getByRole("combobox", { name: "Область записи", exact: true }).click();
+  await page.getByRole("option", { name: "Общий профиль", exact: true }).click();
+  await memory.getByRole("combobox", { name: "Тип записи", exact: true }).click();
+  await page.getByRole("option", { name: "Ограничение", exact: true }).click();
   const title = "Правило памяти " + randomUUID();
   await memory.getByRole("textbox", { name: "Название воспоминания", exact: true }).fill(title);
   await memory

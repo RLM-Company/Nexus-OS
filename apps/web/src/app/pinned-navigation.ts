@@ -67,7 +67,7 @@ export function togglePin(
   return { ...pins, [kind]: next };
 }
 
-/** Server order remains the tie breaker within pinned and unpinned groups. */
+/** Input order is preserved within pinned and unpinned groups. */
 export function pinsFirst<T extends { id: string }>(items: T[], pinnedIds: string[]): T[] {
   const pinned = new Set(pinnedIds);
   return [

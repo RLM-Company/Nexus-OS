@@ -107,7 +107,11 @@ function createDownloadHistoryStore(directory) {
     }
     return true;
   });
+  let dirty = true;
   const save = () => {
+    // Failed writes stay dirty; a subsequent identical progress event may retry
+    // persistence. Terminal state and ownership transitions still save immediately.
+    dirty = true;
     fs.mkdirSync(directory, { recursive: true });
     const temp = `${filename}.${process.pid}.tmp`;
     try {
@@ -117,6 +121,7 @@ function createDownloadHistoryStore(directory) {
         flag: "w"
       });
       fs.renameSync(temp, filename);
+      dirty = false;
     } finally {
       try {
         fs.unlinkSync(temp);
@@ -167,8 +172,12 @@ function createDownloadHistoryStore(directory) {
     progress(scope, id, received, total) {
       const record = find(scope, id);
       if (!record || record.status !== "active") return false;
-      record.receivedBytes = Math.max(record.receivedBytes, bytes(received));
-      record.totalBytes = totalBytes(total);
+      const nextReceived = Math.max(record.receivedBytes, bytes(received));
+      const nextTotal = totalBytes(total);
+      if (!dirty && record.receivedBytes === nextReceived && record.totalBytes === nextTotal)
+        return true;
+      record.receivedBytes = nextReceived;
+      record.totalBytes = nextTotal;
       save();
       return true;
     },

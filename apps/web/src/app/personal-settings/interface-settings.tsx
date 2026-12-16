@@ -2,7 +2,9 @@
 import { useEffect, useState } from "react";
 import { Switch } from "../ui/kosmora-controls";
 import styles from "./personal-settings.module.css";
-export function InterfaceSettings() {
+export function InterfaceSettings({
+  onUpdate
+}: { onUpdate?: (p: { compact: boolean; largeText: boolean }) => void } = {}) {
   const [prefs, setPrefs] = useState({ compact: false, largeText: false });
   const [notice, setNotice] = useState("");
   const [rate, setRate] = useState(1);
@@ -21,6 +23,7 @@ export function InterfaceSettings() {
   }, []);
   function save(next: typeof prefs) {
     setPrefs(next);
+    onUpdate?.(next);
     try {
       localStorage.setItem("cosmora:ui-preferences", JSON.stringify(next));
       setNotice("Внешний вид сохранён для этого устройства.");

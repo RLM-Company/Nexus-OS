@@ -38,6 +38,7 @@ test("compares dated Orion reports and traces an accepted Work field to its save
   await page.goto("/");
   await page.getByRole("button", { name: "Добавить в чат", exact: true }).click();
   await page.getByRole("button", { name: "Deep Research", exact: true }).click();
+  await page.getByRole("button", { name: "Рабочая область", exact: true }).click();
   const researchForm = page.locator("form").filter({ hasText: "Новое исследование" });
   await researchForm.getByRole("combobox", { name: "Проект", exact: true }).selectOption(projectId);
   await researchForm.getByRole("textbox", { name: "Вопрос", exact: true }).fill(firstQuestion);

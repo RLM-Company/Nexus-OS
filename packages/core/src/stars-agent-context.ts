@@ -126,6 +126,9 @@ export function requirementsFingerprint(items: readonly AgentKnowledge[]): strin
 function permitted(item: AgentKnowledge, request: AgentContextRequest): boolean {
   if (!request.allowed_scopes.includes(item.scope)) return false;
   if (item.origin.owner_id !== request.owner_id) return false;
+  // Team and personal context may be shared within a business, never across
+  // an explicit foreign business boundary.
+  if (item.origin.business_id && item.origin.business_id !== request.business_id) return false;
   if (item.scope === "business" && item.origin.business_id !== request.business_id) return false;
   if (item.scope === "project" && item.origin.project_id !== request.project_id) return false;
   if (item.scope === "personal" && item.origin.agent_id !== request.agent_id) return false;
@@ -138,7 +141,12 @@ function permitted(item: AgentKnowledge, request: AgentContextRequest): boolean 
   )
     return false;
   if (item.kind === "handoff") {
-    if (item.handoff_to !== request.replacing_agent_id) return false;
+    if (
+      !item.handoff_to ||
+      item.handoff_to !== request.agent_id ||
+      item.handoff_to !== request.replacing_agent_id
+    )
+      return false;
   }
   if (item.revoked) return false;
   if (

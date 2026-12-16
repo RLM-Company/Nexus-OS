@@ -154,21 +154,23 @@ export class StarsLocalRuntime {
 
   revoke(holder?: string): { cancelled: number; generation: number } {
     this.generation += 1;
-    const target = holder ?? this.holder;
+    const target = holder ?? (this.stopped ? null : this.holder);
     let cancelled = 0;
     for (let i = this.queue.length - 1; i >= 0; i -= 1) {
       const entry = this.queue[i]!;
       if (target && entry.holder !== target) continue;
       this.queue.splice(i, 1);
       cancelled += 1;
-      entry.resolve(this.receipt(entry, "cancelled", null, "STARS_LEASE_REVOKED"));
+      this.settleRevoked(entry, "cancelled", "STARS_LEASE_REVOKED");
     }
     for (const entry of [...this.active]) {
       if (target && entry.holder !== target) continue;
-      this.active.delete(entry);
+      if (this.receipts.has(entry.request.request_id!)) continue;
+      // Retain the active slot until the transport actually settles.
       cancelled += 1;
-      entry.resolve(this.receipt(entry, "uncertain", null, "STARS_LEASE_REVOKED"));
+      this.settleRevoked(entry, "uncertain", "STARS_LEASE_REVOKED");
     }
+    for (const entry of this.queue) entry.generation = this.generation;
     if (!target || this.holder === target) this.holder = null;
     this.pump();
     return { cancelled, generation: this.generation };
@@ -184,8 +186,12 @@ export class StarsLocalRuntime {
     this.queue.length = 0;
     this.queue.push(...kept);
     for (const entry of kept) entry.generation = this.generation;
-    for (const entry of dropped)
-      entry.resolve(this.receipt(entry, "cancelled", null, "STARS_LEASE_TRANSFERRED"));
+    for (const entry of dropped) this.settleRevoked(entry, "cancelled", "STARS_LEASE_TRANSFERRED");
+    for (const entry of this.active) {
+      const alreadySettled = this.receipts.has(entry.request.request_id!);
+      if (fromHolder && entry.holder === fromHolder && !alreadySettled)
+        this.settleRevoked(entry, "uncertain", "STARS_LEASE_TRANSFERRED");
+    }
     if (![...this.active].some((entry) => entry.native)) this.holder = toHolder;
     this.pump();
     return { generation: this.generation, queued: this.queue.length };
@@ -220,11 +226,16 @@ export class StarsLocalRuntime {
       if (
         known.mission_id !== request.mission_id ||
         known.node_id !== request.node_id ||
+        known.agent_id !== request.agent_id ||
+        known.mission_digest !== request.mission_digest ||
+        known.observation_hash !== request.observation.observation_hash ||
         known.action_hash !== hash(request.action)
       )
         throw new StarsLocalRuntimeError("STARS_REQUEST_CONFLICT", 409);
       return Promise.resolve(known);
     }
+    if ([...this.queue, ...this.active].some((entry) => entry.request.request_id === requestId))
+      throw new StarsLocalRuntimeError("STARS_REQUEST_IN_FLIGHT", 409);
     if (this.queue.length >= QUEUE_LIMIT) throw new StarsLocalRuntimeError("STARS_QUEUE_FULL", 429);
     const holder = `stars-agent:${request.node_id}:${request.agent_id}`;
     if (request.expected_holder && request.expected_holder !== holder)
@@ -232,7 +243,7 @@ export class StarsLocalRuntime {
     const native = request.kind === "computer" || NATIVE_KINDS.has(kindOf(request.action));
     return new Promise<StarsActionReceipt>((resolve) => {
       this.queue.push({
-        request: { ...request, request_id: requestId },
+        request: structuredClone({ ...request, request_id: requestId }),
         holder,
         generation: this.generation,
         native,
@@ -268,7 +279,10 @@ export class StarsLocalRuntime {
       if (this.executor.mode === "unavailable")
         throw new StarsLocalRuntimeError("STARS_EXECUTOR_UNAVAILABLE", 503);
       const result = await this.executor.execute(entry.request, this.receiptBase(entry));
-      this.finish(entry, this.receipt(entry, "executed", result.evidence));
+      this.finish(
+        entry,
+        this.receipt(entry, result.status, result.status === "executed" ? result.evidence : null)
+      );
     } catch (error) {
       const lost = error instanceof StarsLocalRuntimeError && error.code === "STARS_EXECUTOR_LOST";
       this.finish(
@@ -312,11 +326,20 @@ export class StarsLocalRuntime {
     };
   }
 
+  private settleRevoked(entry: Entry, status: "cancelled" | "uncertain", error: string): void {
+    const receipt = this.receipt(entry, status, null, error);
+    this.receipts.set(receipt.request_id, receipt);
+    entry.resolve(receipt);
+  }
+
   private finish(entry: Entry, receipt: StarsActionReceipt): void {
     this.active.delete(entry);
     if (entry.native && this.holder === entry.holder) this.holder = null;
-    this.receipts.set(receipt.request_id, receipt);
-    entry.resolve(receipt);
+    // A late response cannot overwrite a cancellation or an uncertain receipt.
+    if (!this.receipts.has(receipt.request_id)) {
+      this.receipts.set(receipt.request_id, receipt);
+      entry.resolve(receipt);
+    }
     this.pump();
   }
 }

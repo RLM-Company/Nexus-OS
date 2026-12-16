@@ -161,6 +161,8 @@ describe("profile path: registration -> first dialog", () => {
     expect(systemText).toContain("Ты — Kosmora");
     expect(systemText).toContain("в женском роде");
     expect(systemText).toContain("Имя пользователя: Мария");
+    expect(systemText).toContain("Веди связный диалог");
+    expect(systemText).toContain("Не переноси стиль дружеской беседы в официальное письмо");
     expect(systemText).not.toContain("OpenAI");
   });
 

@@ -62,10 +62,23 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
     (base.protocol !== "https:" && base.protocol !== "http:") ||
     base.username ||
     base.password ||
+    base.search ||
     base.hash
   )
     throw new Error("INVALID_CONNECTOR_BASE_URL");
   const prefixes = options.allowedPrefixes ?? [base.pathname.replace(/\/$/, "") + "/"];
+  if (
+    !prefixes.length ||
+    prefixes.some(
+      (prefix) =>
+        !prefix.startsWith("/") ||
+        prefix.startsWith("//") ||
+        /[?#%\\\s]/u.test(prefix) ||
+        prefix.includes("..") ||
+        new URL(prefix, base).pathname !== prefix
+    )
+  )
+    throw new Error("INVALID_CONNECTOR_PREFIX");
   const methods = new Set(options.allowedMethods ?? ["GET"]);
   if (!methods.size || [...methods].some((method) => !SAFE_METHODS.has(method)))
     throw new Error("INVALID_CONNECTOR_METHOD");
@@ -97,6 +110,12 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
         throw new Error("INVALID_CONNECTOR_PATH");
       const method = value.method ?? "GET";
       if (!methods.has(method)) throw new Error("INVALID_CONNECTOR_METHOD");
+      if (
+        value.path.length > 4096 ||
+        value.path.includes("\\") ||
+        [...value.path].some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127)
+      )
+        throw new Error("INVALID_CONNECTOR_PATH");
       const url = new URL(value.path, base);
       if (
         url.username ||
@@ -104,16 +123,38 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
         url.hash ||
         url.origin !== base.origin ||
         /%(?:2f|5c|25|00)/iu.test(url.pathname) ||
-        url.searchParams.has("_method") ||
-        !prefixes.some((prefix) => url.pathname.startsWith(prefix))
+        [...url.searchParams.keys()].some((key) => key.toLowerCase() === "_method") ||
+        !prefixes.some(
+          (prefix) =>
+            url.pathname === prefix ||
+            url.pathname.startsWith(prefix.endsWith("/") ? prefix : prefix + "/")
+        )
       )
         throw new Error("CONNECTOR_PATH_NOT_ALLOWED");
-      const headers: Record<string, string> = {};
+      const headers: Record<string, string> = Object.create(null) as Record<string, string>;
       // Never forward an authorization header from untrusted input; credentials
       // belong to the vetted transport, not to a model-supplied payload.
       for (const [name, header] of Object.entries(value.headers ?? {})) {
         if (
+          !/^[a-zA-Z0-9-]{1,80}$/u.test(name) ||
+          typeof header !== "string" ||
+          header.length > 4096 ||
+          ["\r", "\n", "\u0000"].some((char) => header.includes(char))
+        )
+          throw new Error("INVALID_CONNECTOR_HEADER");
+        const lower = name.toLowerCase();
+        if (
+          lower.startsWith("x-forwarded-") ||
+          lower.startsWith("proxy-") ||
+          lower.startsWith("x-kosmora-") ||
           [
+            "connection",
+            "transfer-encoding",
+            "content-length",
+            "upgrade",
+            "te",
+            "trailer",
+            "expect",
             "authorization",
             "proxy-authorization",
             "x-api-key",
@@ -121,16 +162,23 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
             "host",
             "x-http-method-override",
             "x-method-override",
-            "x-http-method"
-          ].includes(name.toLowerCase())
+            "x-http-method",
+            "forwarded",
+            "x-forwarded-host",
+            "x-original-url",
+            "x-rewrite-url",
+            "x-original-uri"
+          ].includes(lower)
         )
           continue;
-        headers[name] = header;
+        headers[lower] = header;
       }
       let body: string | undefined;
       if (value.body !== undefined) {
         if (method === "GET") throw new Error("INVALID_CONNECTOR_METHOD");
         body = JSON.stringify(value.body);
+        if (body === undefined || new TextEncoder().encode(body).byteLength > 256_000)
+          throw new Error("CONNECTOR_REQUEST_TOO_LARGE");
         headers["content-type"] = "application/json";
       }
       const signal = AbortSignal.timeout(timeoutMs);
@@ -145,7 +193,10 @@ export function createHttpConnectorTransport(options: HttpConnectorOptions): Con
         await response.body?.cancel().catch(() => undefined);
         throw new Error("CONNECTOR_REDIRECT_NOT_ALLOWED");
       }
-      signal.throwIfAborted();
+      if (signal.aborted) {
+        await response.body?.cancel().catch(() => undefined);
+        signal.throwIfAborted();
+      }
       let text: string;
       if (response.body) {
         const reader = response.body.getReader();
