@@ -104,12 +104,13 @@ describe("Stars team mission", () => {
       task,
       context_scopes
     }));
-    for (const dependencies of [
+    const invalidDependencies: Array<Record<string, string[]>> = [
       { a1: ["a2"], a2: ["a1"] },
       { a1: ["unknown"] },
       { a1: ["a1"] },
       { a2: ["a1", "a1"] }
-    ]) {
+    ];
+    for (const dependencies of invalidDependencies) {
       expect(applyStarsMissionEvent(initial, { type: "plan", agents, dependencies })).toBe(initial);
     }
     expect(
