@@ -412,7 +412,9 @@ export function applyStarsMissionEvent(
       const manager = state.agents.find(
         (a) => a.role === "manager" && !["failed", "replaced", "cancelled"].includes(a.status)
       );
-      const executors = state.agents.filter((a) => a.role === "executor" && a.status !== "replaced");
+      const executors = state.agents.filter(
+        (a) => a.role === "executor" && a.status !== "replaced"
+      );
       if (!manager || !event.summary.trim() || !executors.length) return state;
       if (
         executors.some(

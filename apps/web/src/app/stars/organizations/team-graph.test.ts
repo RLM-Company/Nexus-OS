@@ -155,7 +155,8 @@ it("copies an agent profile and active positions without its budget limits", () 
     }
   });
   expect(copied.participants[1]).not.toHaveProperty("resource_limits");
-  expect(copied.assignments.slice(1)).toEqual([
+  expect(copied.assignments).toEqual([
+    ...configured.assignments,
     {
       ...configured.assignments[0]!,
       id: "copy-job-one",

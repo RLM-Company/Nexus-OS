@@ -382,7 +382,8 @@ test("archives an agent only after its open task is resolved", async ({ page, re
   expect(response.status()).toBe(409);
   expect(await response.json()).toMatchObject({ error: "AGENT_HAS_OPEN_TASKS" });
   const archiveAlert = page.getByRole("alert").filter({
-    hasText: "Операция заблокирована: передайте, завершите или отмените незавершённые задачи агента."
+    hasText:
+      "Операция заблокирована: передайте, завершите или отмените незавершённые задачи агента."
   });
   await expect(archiveAlert).toBeVisible();
 

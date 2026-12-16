@@ -359,8 +359,7 @@ export function selectOrganizationParallelWave(
   const assignments = new Map(stage.assignments.map((a) => [a.node_id, a]));
   const configured = new Map(org.configuration.assignments.map((a) => [a.id, a]));
   const load = new Map(activeByParticipant);
-  if ([...load.values()].some((count) => !Number.isSafeInteger(count) || count < 0))
-    return [];
+  if ([...load.values()].some((count) => !Number.isSafeInteger(count) || count < 0)) return [];
   const ready = new Set(readyNodeIds);
   const candidates = graph.nodes.flatMap((node) => {
     const assigned = assignments.get(node.id);
