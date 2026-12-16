@@ -23,9 +23,12 @@ export function teamPlanets(
   input: StarsOrganizationInput,
   canvas: OrganizationCanvas
 ): TeamPlanet[] {
-  const active = input.participants.filter((p) => p.status !== "retired");
+  const active = input.participants.filter((p) => p.status !== "retired" && !p.archived);
   const chiefId = input.assignments.find(
-    (a) => a.role === "chief" && a.status !== "retired"
+    (a) =>
+      a.role === "chief" &&
+      a.status !== "retired" &&
+      !input.participants.find((p) => p.id === a.participant_id)?.archived
   )?.participant_id;
   const ordered = [...active].sort((a, b) => Number(b.id === chiefId) - Number(a.id === chiefId));
   const nodes = ordered.map((p, i): TeamPlanet => {
@@ -47,7 +50,8 @@ export function teamPlanets(
       y: i === 0 ? 350 : 350 + Math.sin(angle) * (215 + Math.floor((i - 1) / 10) * 90),
       color: ["sand", "ice", "blue", "slate"][i % 4] as TeamPlanet["color"],
       satellite_of: null,
-      ...saved
+      ...saved,
+      ...(p.appearance ? { color: p.appearance.planet_color } : {})
     };
   });
   for (const node of nodes) {
@@ -76,13 +80,18 @@ export function teamPlanets(
 }
 export function reportingEdges(input: StarsOrganizationInput) {
   const seen = new Set<string>();
+  const participants = new Map(input.participants.map((p) => [p.id, p]));
   return input.assignments.flatMap((a) => {
     const manager = input.assignments.find(
-      (m) => m.id === a.manager_assignment_id && m.status !== "retired"
+      (m) =>
+        m.id === a.manager_assignment_id &&
+        m.status !== "retired" &&
+        !participants.get(m.participant_id)?.archived
     );
     const key = `${manager?.participant_id}:${a.participant_id}`;
     if (
       a.status === "retired" ||
+      participants.get(a.participant_id)?.archived ||
       !manager ||
       manager.participant_id === a.participant_id ||
       seen.has(key)
@@ -125,7 +134,12 @@ export function quickAgent(
     )
   )
     throw Error("Агент с таким именем уже есть.");
-  const manager = input.assignments.find((a) => a.id === fields.manager && a.status !== "retired");
+  const manager = input.assignments.find(
+    (a) =>
+      a.id === fields.manager &&
+      a.status !== "retired" &&
+      !input.participants.find((p) => p.id === a.participant_id)?.archived
+  );
   if (fields.manager && !manager) throw Error("Выберите действующего руководителя.");
   if (fields.satellite && !manager) throw Error("Субагенту нужен руководитель.");
   const departmentId =
@@ -164,7 +178,12 @@ export function quickAgent(
         manager_assignment_id: manager?.id ?? null,
         title: fields.role.trim(),
         role:
-          !input.assignments.some((a) => a.status !== "retired" && a.role === "chief") && !manager
+          !input.assignments.some(
+            (a) =>
+              a.status !== "retired" &&
+              a.role === "chief" &&
+              !input.participants.find((p) => p.id === a.participant_id)?.archived
+          ) && !manager
             ? "chief"
             : "executor",
         status: "active",
@@ -173,6 +192,93 @@ export function quickAgent(
     ]
   };
 }
+
+/** Clone an agent's configuration into a new, initially paused principal.
+ * Runtime history, memory, conversations, task history and per-agent budget
+ * limits are deliberately not copied. A copied chief becomes an executor. */
+export function copyAgent(
+  input: StarsOrganizationInput,
+  participantId: string,
+  createId: () => string = () => crypto.randomUUID()
+): StarsOrganizationInput {
+  const source = input.participants.find(
+    (participant) =>
+      participant.id === participantId && participant.status !== "retired" && !participant.archived
+  );
+  if (!source || source.kind !== "agent") throw Error("Выберите действующего ИИ-агента.");
+  const sourceAssignments = input.assignments.filter(
+    (assignment) => assignment.participant_id === participantId && assignment.status !== "retired"
+  );
+  if (!sourceAssignments.length) throw Error("У агента нет активных должностей для копирования.");
+  if (input.participants.length >= 256 || input.assignments.length + sourceAssignments.length > 512)
+    throw Error("Достигнут предел структуры команды.");
+
+  const usedIds = new Set([
+    ...input.participants.map((participant) => participant.id),
+    ...input.assignments.map((assignment) => assignment.id)
+  ]);
+  const nextId = () => {
+    const id = createId();
+    if (!id || usedIds.has(id) || !/^[A-Za-z0-9_-]{1,80}$/.test(id))
+      throw Error("Не удалось создать уникальный идентификатор копии.");
+    usedIds.add(id);
+    return id;
+  };
+  const copiedParticipantId = nextId();
+  const baseName = source.name.trim() || "Агент";
+  const names = new Set(
+    input.participants.map((participant) => participant.name.trim().toLocaleLowerCase())
+  );
+  const copyName = (index: number) => {
+    const suffix = index === 1 ? " (копия)" : ` (копия ${index})`;
+    return baseName.slice(0, 120 - suffix.length).trimEnd() + suffix;
+  };
+  let name = copyName(1);
+  for (let index = 2; names.has(name.toLocaleLowerCase()); index++) {
+    name = copyName(index);
+  }
+  const profile = source.agent_profile
+    ? {
+        ...source.agent_profile,
+        ...(source.agent_profile.communication
+          ? { communication: { ...source.agent_profile.communication } }
+          : {})
+      }
+    : {
+        function: sourceAssignments[0]!.title,
+        behavior: "Выполняй свою роль и соблюдай разрешения владельца.",
+        instructions: "",
+        lifetime: "permanent" as const
+      };
+
+  return {
+    ...input,
+    participants: [
+      ...input.participants,
+      {
+        id: copiedParticipantId,
+        name,
+        kind: "agent",
+        autonomy: source.autonomy,
+        status: "paused",
+        ...(source.appearance ? { appearance: { ...source.appearance } } : {}),
+        ...(source.initiative_policy ? { initiative_policy: source.initiative_policy } : {}),
+        agent_profile: profile
+      }
+    ],
+    assignments: [
+      ...input.assignments,
+      ...sourceAssignments.map((assignment) => ({
+        ...assignment,
+        id: nextId(),
+        participant_id: copiedParticipantId,
+        role: assignment.role === "chief" ? ("executor" as const) : assignment.role,
+        status: assignment.status ?? "active"
+      }))
+    ]
+  };
+}
+
 /** Retirement retains immutable principals and every historical assignment. */
 export function retireAgent(
   input: StarsOrganizationInput,
@@ -202,7 +308,9 @@ export function retireAgent(
     );
   return {
     ...input,
-    participants: input.participants.map((p) => (p.id === id ? { ...p, status: "retired" } : p)),
+    participants: input.participants.map((p) =>
+      p.id === id ? { ...p, status: "retired", archived: false } : p
+    ),
     assignments: input.assignments.map((a) =>
       removedIds.has(a.id)
         ? { ...a, status: "retired" }

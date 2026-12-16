@@ -10,3 +10,20 @@ export const defaultAgentCommunication: AgentCommunication = {
   address: "auto",
   emoji: "none"
 };
+
+export const agentLanguages = {
+  auto: "По контексту",
+  ru: "Русский",
+  en: "English",
+  es: "Español",
+  fr: "Français",
+  de: "Deutsch",
+  zh: "中文",
+  ar: "العربية",
+  hi: "हिन्दी",
+  ja: "日本語",
+  ko: "한국어",
+  pt: "Português",
+  it: "Italiano",
+  tr: "Türkçe"
+} satisfies Record<NonNullable<AgentCommunication["language"]>, string>;

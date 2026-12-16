@@ -12,6 +12,7 @@ import type {
   AutonomyLevel,
   OrganizationCanvas,
   OrganizationCanvasView,
+  OrganizationAgentAppearance,
   OrganizationMessagePage,
   OrganizationTaskPlanPage,
   StarsOrganization,
@@ -26,12 +27,15 @@ import {
   teamPlanets,
   reportingEdges,
   quickAgent,
+  copyAgent,
   retireAgent,
   permissionLabels,
   levelNumber,
   type TeamPlanet
 } from "./team-graph";
 import { AgentControls } from "./agent-controls";
+import { AgentHistory } from "./agent-history";
+import { OrganizationInitiatives } from "./organization-initiatives";
 import { defaultAgentCommunication } from "./agent-communication";
 import { OrganizationMemory } from "./organization-memory";
 import { TeamChat, type ChatRoom } from "./team-chat";
@@ -148,6 +152,7 @@ export function TeamConsole({
   const [notice, setNotice] = useState("");
   const [mapIssue, setMapIssue] = useState("");
   const [selected, setSelected] = useState("");
+  const [historyAgent, setHistoryAgent] = useState("");
   const [selectedEdge, setSelectedEdge] = useState("");
   const [inspectorTab, setInspectorTab] = useState<
     "overview" | "chat" | "tasks" | "prefs" | "memory"
@@ -198,7 +203,11 @@ export function TeamConsole({
   const planet = planets.find((p) => p.participant_id === selected);
   const participant = draft.participants.find((p) => p.id === selected);
   const managerAssignments = draft.assignments.filter(
-    (a) => a.status !== "retired" && a.participant_id !== selected && a.role !== "executor"
+    (a) =>
+      a.status !== "retired" &&
+      a.participant_id !== selected &&
+      a.role !== "executor" &&
+      !draft.participants.find((p) => p.id === a.participant_id)?.archived
   );
   const participantsByAssignment = new Map(
     draft.assignments.map((assignment) => [assignment.id, assignment.participant_id])
@@ -483,6 +492,8 @@ export function TeamConsole({
   const [tour, showTour] = useState(false);
   const [skins, setSkins] = useState<Record<string, Look>>({});
   const [look, styleAgent] = useState<Look>({ skin: "orbi", mood: "idle" });
+  const [planetColor, setPlanetColor] =
+    useState<OrganizationAgentAppearance["planet_color"]>("sand");
   const [popup, pop] = useState<{ x: number; y: number; id: string } | null>(null);
   const [line, trace] = useState<{ from: string; x: number; y: number } | null>(null);
   const [ready, init] = useState(false);
@@ -499,7 +510,8 @@ export function TeamConsole({
   const animated = motion && !reduced;
   const costume = (id: string): Look => {
     const i = planets.findIndex((p) => p.participant_id === id);
-    const choice = skins[id] ?? { skin: looks[Math.max(0, i) % looks.length]!, mood: "idle" };
+    const choice = draft.participants.find((p) => p.id === id)?.appearance ??
+      skins[id] ?? { skin: looks[Math.max(0, i) % looks.length]!, mood: "idle" };
     return planets[i]?.status === "paused" ? { ...choice, mood: "sleep" } : choice;
   };
   useEffect(() => {
@@ -898,8 +910,11 @@ export function TeamConsole({
     pop(null);
     styleAgent(
       next === "edit"
-        ? (skins[selected] ?? costume(selected))
+        ? (participant?.appearance ?? skins[selected] ?? costume(selected))
         : { skin: looks[planets.length % looks.length]!, mood: "idle" }
+    );
+    setPlanetColor(
+      next === "edit" ? (participant?.appearance?.planet_color ?? planet?.color ?? "sand") : "sand"
     );
     setFormError("");
     setLevel(next === "create" ? "A2" : (participant?.autonomy ?? "A2"));
@@ -945,6 +960,35 @@ export function TeamConsole({
       });
     return () => controller.abort();
   }, [section, organization.version]);
+  const duplicateAgent = () => {
+    if (!participant || participant.kind !== "agent" || disabled) return;
+    if (
+      !window.confirm(
+        "Создать отдельного агента с теми же настройками? Новая копия будет приостановлена. История, память, задачи и лимиты не копируются."
+      )
+    )
+      return;
+    try {
+      const next = copyAgent(draft, participant.id);
+      const created = next.participants[next.participants.length - 1]!;
+      const source = planets.find((item) => item.participant_id === participant.id);
+      const coords = new Map(
+        planets.map((item) => [item.participant_id, { x: item.x, y: item.y }] as const)
+      );
+      if (source) coords.set(created.id, { x: bounds(source.x + 150), y: bounds(source.y + 100) });
+      placement.current = { id: created.id, coords };
+      // Persisted appearance is copied by copyAgent; local-only legacy looks remain local.
+      if (!created.appearance)
+        setSkins((current) => ({ ...current, [created.id]: costume(participant.id) }));
+      onSave(next);
+      setSelected(created.id);
+      setSelectedEdge("");
+      setInspectorTab("overview");
+      setNotice("Копия подготовлена. Ожидается подтверждение сохранения.");
+    } catch (error) {
+      setMapIssue(error instanceof Error ? error.message : "Не удалось скопировать агента.");
+    }
+  };
   const submitForm = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -984,7 +1028,10 @@ export function TeamConsole({
           satellite: data.get("satellite") === "on"
         });
         const id = next.participants[next.participants.length - 1]!.id;
-        setSkins((current) => ({ ...current, [id]: look }));
+        const created = next.participants[next.participants.length - 1]!;
+        created.appearance = { ...look, planet_color: planetColor };
+        if (created.agent_profile && field(data, "behavior").trim())
+          created.agent_profile.behavior = field(data, "behavior").trim();
         if (spawn.current && data.get("satellite") !== "on")
           placement.current = {
             id,
@@ -1018,7 +1065,9 @@ export function TeamConsole({
                   autonomy: level,
                   ...(p.kind === "agent"
                     ? {
+                        appearance: { ...look, planet_color: planetColor },
                         agent_profile: {
+                          ...p.agent_profile,
                           function: fn,
                           behavior:
                             field(data, "behavior").trim() ||
@@ -1033,7 +1082,8 @@ export function TeamConsole({
               : p
           )
         };
-        setSkins((current) => ({ ...current, [participant.id]: look }));
+        if (participant.kind === "human")
+          setSkins((current) => ({ ...current, [participant.id]: look }));
         onSave(next);
         closeForm();
       }
@@ -1222,7 +1272,7 @@ export function TeamConsole({
         )}
         {(issue || mapIssue) && (
           <p role="alert" className="console-notice error">
-            {issue || mapIssue}
+            <span>{issue || mapIssue}</span>
             {mapIssue && (
               <button
                 onClick={() => {
@@ -1668,13 +1718,33 @@ export function TeamConsole({
                           </button>
                         </>
                       ) : inspectorTab === "prefs" ? (
-                        <AgentControls
-                          key={selected + organization.version}
-                          id={selected}
-                          draft={draft}
-                          save={onSave}
-                          disabled={disabled}
-                        />
+                        <>
+                          <AgentControls
+                            key={selected + organization.version}
+                            id={selected}
+                            draft={draft}
+                            save={onSave}
+                            disabled={disabled}
+                          />
+                          {participant?.kind === "agent" && (
+                            <details className="advanced">
+                              <summary>Расписание агента</summary>
+                              <OrganizationInitiatives
+                                key={selected + ":" + organization.version}
+                                organization={organization}
+                                participantId={selected}
+                                disabled={disabled}
+                                onAccessLost={onAccessLost}
+                              />
+                            </details>
+                          )}
+                          <AgentHistory
+                            key={selected + ":" + organization.version}
+                            organization={organization}
+                            participantId={selected}
+                            onAccessLost={onAccessLost}
+                          />
+                        </>
                       ) : inspectorTab === "memory" ? (
                         <OrganizationMemory
                           key={selected + organization.version}
@@ -1744,6 +1814,15 @@ export function TeamConsole({
                           <WorkspaceIcon name="settings" />
                           Настроить
                         </button>
+                        {participant?.kind === "agent" && (
+                          <button
+                            className="button subtle"
+                            onClick={duplicateAgent}
+                            disabled={disabled}
+                          >
+                            Копировать агента
+                          </button>
+                        )}
                         <button
                           className="button subtle"
                           disabled={disabled}
@@ -1996,6 +2075,38 @@ export function TeamConsole({
                         Обновить
                       </button>
                     </div>
+                    <details className="advanced">
+                      <summary>История конфигураций агентов</summary>
+                      <label>
+                        Агент
+                        <select
+                          value={historyAgent}
+                          onChange={(e) => setHistoryAgent(e.target.value)}
+                        >
+                          <option value="">Выберите агента</option>
+                          {organization.configuration.participants
+                            .filter((p) => p.kind === "agent")
+                            .map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                                {p.archived
+                                  ? " · Архив"
+                                  : p.status === "retired"
+                                    ? " · Удалён"
+                                    : ""}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      {historyAgent && (
+                        <AgentHistory
+                          key={historyAgent + ":" + organization.version}
+                          organization={organization}
+                          participantId={historyAgent}
+                          onAccessLost={onAccessLost}
+                        />
+                      )}
+                    </details>
                     {messages.items.map((m) => (
                       <article className="event" key={m.sequence}>
                         <WorkspaceIcon name="chats" />
@@ -2126,6 +2237,25 @@ export function TeamConsole({
               {formMode === "create" || formMode === "edit" ? (
                 <>
                   <Wardrobe look={look} onChange={styleAgent} />
+                  {(formMode === "create" || participant?.kind === "agent") && (
+                    <label className="form-label">
+                      Цвет планеты
+                      <select
+                        className="form-input"
+                        value={planetColor}
+                        onChange={(e) =>
+                          setPlanetColor(
+                            e.target.value as OrganizationAgentAppearance["planet_color"]
+                          )
+                        }
+                      >
+                        <option value="sand">Песочный</option>
+                        <option value="ice">Ледяной</option>
+                        <option value="blue">Синий</option>
+                        <option value="slate">Графитовый</option>
+                      </select>
+                    </label>
+                  )}
                   <label className="form-label">
                     Имя
                     <input
@@ -2163,7 +2293,11 @@ export function TeamConsole({
                         >
                           <option value="">Напрямую владельцу</option>
                           {draft.assignments
-                            .filter((a) => a.status !== "retired")
+                            .filter(
+                              (a) =>
+                                a.status !== "retired" &&
+                                !draft.participants.find((p) => p.id === a.participant_id)?.archived
+                            )
                             .map((a) => (
                               <option key={a.id} value={a.id}>
                                 {draft.participants.find((p) => p.id === a.participant_id)?.name} ·{" "}
@@ -2227,9 +2361,8 @@ export function TeamConsole({
                     </select>
                   </label>
                   <p>
-                    Незавершённые планы останутся в истории. Перед дальнейшим запуском их нужно
-                    проверить и переназначить в разделе задач. Действующий запуск это действие не
-                    отменяет.
+                    Незавершённые планы нужно завершить и подтвердить до завершения агента.
+                    Действующий запуск автоматически не останавливается.
                   </p>
                 </>
               ) : (

@@ -30,6 +30,23 @@ const emojiLabels = {
   moderate: "умеренно"
 } as const;
 
+const languageLabels = {
+  auto: "по языку задачи и контексту",
+  ru: "русский",
+  en: "английский",
+  es: "испанский",
+  fr: "французский",
+  de: "немецкий",
+  zh: "китайский",
+  ar: "арабский",
+  hi: "хинди",
+  ja: "японский",
+  ko: "корейский",
+  pt: "португальский",
+  it: "итальянский",
+  tr: "турецкий"
+} as const;
+
 /**
  * Extracts only validated, fixed communication enums from the server-created
  * organization assignment material. Free-form profile instructions never
@@ -63,9 +80,13 @@ export function organizationAgentCommunicationPrompt(
   const verbosity = verbosityLabels[value.verbosity as keyof typeof verbosityLabels];
   const address = addressLabels[value.address as keyof typeof addressLabels];
   const emoji = emojiLabels[value.emoji as keyof typeof emojiLabels];
+  const language =
+    typeof value.language === "string" && Object.hasOwn(languageLabels, value.language)
+      ? languageLabels[value.language as keyof typeof languageLabels]
+      : languageLabels.auto;
   return (
     "\nМанера общения назначенного агента (проверенные настройки профиля): " +
-    `тон — ${tone}; подробность — ${verbosity}; обращение — ${address}; эмодзи — ${emoji}. ` +
-    "Применяй эти параметры только к формулировкам. Они не меняют цель задачи, схему результата, доказательные требования, полномочия или разрешения."
+    `тон — ${tone}; подробность — ${verbosity}; обращение — ${address}; эмодзи — ${emoji}; предпочитаемый язык — ${language}. ` +
+    "Применяй эти параметры только к формулировкам, если задача не требует другого языка. Они не меняют цель задачи, схему результата, доказательные требования, полномочия или разрешения."
   );
 }
