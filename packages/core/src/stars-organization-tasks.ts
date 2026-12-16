@@ -338,7 +338,7 @@ export function validateOrganizationTaskRebase(
  * The caller supplies durable queued/running/approval counts across the team. */
 export function selectOrganizationParallelWave(
   org: StarsOrganization,
-  graph: WorkDag,
+  graph: Pick<WorkDag, "organization_stage" | "nodes">,
   readyNodeIds: readonly string[],
   free: number,
   activeByParticipant: ReadonlyMap<string, number>
@@ -357,7 +357,10 @@ export function selectOrganizationParallelWave(
     organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a])
   );
   const assignments = new Map(stage.assignments.map((a) => [a.node_id, a]));
+  const configured = new Map(org.configuration.assignments.map((a) => [a.id, a]));
   const load = new Map(activeByParticipant);
+  if ([...load.values()].some((count) => !Number.isSafeInteger(count) || count < 0))
+    return [];
   const ready = new Set(readyNodeIds);
   const candidates = graph.nodes.flatMap((node) => {
     const assigned = assignments.get(node.id);
@@ -368,6 +371,7 @@ export function selectOrganizationParallelWave(
       node.attempts.length ||
       node.status === "cancelled" ||
       !assigned ||
+      configured.get(assigned.assignment_id)?.participant_id !== assigned.participant_id ||
       person?.kind !== "agent" ||
       !authority?.available_for_future_execution ||
       Number(authority.effective_autonomy_ceiling.slice(1)) < 2 ||
