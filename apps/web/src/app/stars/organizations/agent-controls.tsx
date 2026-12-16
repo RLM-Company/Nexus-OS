@@ -41,9 +41,7 @@ export function AgentControls({
   const [behavior, setBehavior] = useState(profile?.behavior ?? "");
   const [note, setNote] = useState(cut < 0 ? source : source.slice(0, cut));
   const [level, setLevel] = useState(person.autonomy);
-  const [initiativePolicy, setInitiativePolicy] = useState(
-    person.initiative_policy ?? "automatic"
-  );
+  const [initiativePolicy, setInitiativePolicy] = useState(person.initiative_policy ?? "automatic");
   const [communication, setCommunication] = useState<AgentCommunication>(
     profile?.communication ?? defaultAgentCommunication
   );
@@ -139,8 +137,8 @@ export function AgentControls({
           <option value="automatic">Допуск автоматической оценки</option>
         </select>
         <small>
-          Это дополнительное ограничение. Автоматическая оценка требует A4,
-          подтверждённого допуска проекта и лимита запусков.
+          Это дополнительное ограничение. Автоматическая оценка требует A4, подтверждённого допуска
+          проекта и лимита запусков.
         </small>
       </label>
       <strong>Манера общения агента</strong>

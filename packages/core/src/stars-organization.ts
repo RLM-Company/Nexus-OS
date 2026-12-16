@@ -61,7 +61,10 @@ export function organizationAssignments(teamScope: string, input: StarsOrganizat
   for (const participant of participants.values()) {
     if (
       participant.kind === "human" &&
-      (participant.agent_profile || participant.archived || participant.appearance || participant.initiative_policy)
+      (participant.agent_profile ||
+        participant.archived ||
+        participant.appearance ||
+        participant.initiative_policy)
     )
       return invalid();
     if (
