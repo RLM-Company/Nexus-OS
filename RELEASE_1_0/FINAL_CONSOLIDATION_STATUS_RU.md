@@ -7,12 +7,12 @@
 - PR: https://github.com/RLM-Company/Nexus-OS/pull/1079
 - Ветка: `integration/kosmora-1.0-unified-review`
 - Base: `main`
-- Проверенный HEAD до добавления этого документа: `bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94`
+- Текущий HEAD: `0e3c91adc59bbfd7a019b8faf4263707f42759ac`
 - Base SHA: `cafda1e63ada5bf2acc312aae53b6641b08a6928`
 - Состояние PR: open, draft, mergeable.
-- На проверенном HEAD все обязательные для этого PR workflow завершились успешно. После добавления этого документа SHA изменится, поэтому результаты старого HEAD являются историческими доказательствами и должны быть повторно подтверждены на новом точном SHA.
+- На предыдущем HEAD `bfb2766...` обязательные workflow завершились успешно. Для текущего HEAD `0e3c91a...` новый CI run `49883791395` создан и находится в очереди; release rehearsal, Windows desktop, Documents Office, P01–P08 и другие проверки запущены или ожидают runner. Старые PASS не переносятся автоматически на новый SHA.
 
-### Проверки PR #1079 на HEAD bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94
+### Исторические проверки PR #1079 на HEAD bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94
 
 | Проверка                                |         Run | Результат |
 | --------------------------------------- | ----------: | --------- |
@@ -41,10 +41,10 @@
 ### PR #1080 — Stars agent duplication and lifecycle groundwork
 
 - Ветка: `final/stars-studio-product`
-- HEAD: `250034666e066289467ffd876ac3d60c84988e74`
+- HEAD: `6004003298b66b2deedafe8cbba449ce34bbb3fa`
 - Base: `integration/kosmora-1.0-unified-review`
 - Состояние: open, draft, mergeable.
-- Все PR workflow получили `action_required`; GitHub не создал jobs для CI run 49724213205. Это не PASS и не FAIL кода: приёмка этого PR не подтверждена.
+- Предыдущий HEAD `2500346...` получил `action_required` без jobs. После удаления временного self-mutating formatter workflow новый CI run `49883307391` запущен, но `Verify monorepo` завершился FAIL на Prettier только для `apps/web/e2e/organization-team-console.spec.ts`. Lint, typecheck, unit tests и build не запускались; Browser Acceptance shards ещё выполнялись на последней проверке.
 - PR #1082 построен поверх этой ветки и содержит дополнительные проверки и hardening. Его успешный Browser Acceptance частично проверяет совокупное дерево, но не заменяет полноценную проверку PR #1080.
 
 ### PR #1081 — Core runtime, SSE usage, cancellation, admission and staging preflight
@@ -61,11 +61,11 @@
 ### PR #1082 — Stars A03–A05 hierarchy, mission graph and subagent admission hardening
 
 - Ветка: `final/stars-a03-a05-hardening`
-- HEAD: `6b0e3c9ed622e419540145a2a13035aada138b98`
+- HEAD: `4192fbe0c6e4ac5c4e721012b2ef8f5dd8e77e95`
 - Base: `final/stars-studio-product` (PR #1080)
 - Состояние: open, draft, mergeable.
-- Browser Acceptance завершился PASS.
-- CI завершился FAIL до запуска следующих этапов quality gate: `pnpm check:core` остановился на `prettier --check .`.
+- На предыдущем HEAD `6b0e3c9...` Browser Acceptance завершился PASS, но этот результат не переносится на новый SHA `4192fbe...`.
+- Новый CI run `49883386403` завершился FAIL на `prettier --check .` до lint, typecheck, unit tests и build. Проверка форматирования сообщила о шести файлах, перечисленных ниже; Browser Acceptance и code-sandbox shards ещё выполнялись на последней проверке.
 - Prettier сообщил о форматировании шести файлов:
   - `apps/web/e2e/organization-team-console.spec.ts`
   - `packages/core/src/stars-delegation.ts`
@@ -120,4 +120,4 @@ main
 - Не менять продуктовые требования, тарифы и security boundaries ради зелёного CI.
 - Серверный drop и развёртывание выполняет Codex по отдельному runbook после передачи точного финального SHA и артефактов.
 
-**Статус на момент среза:** единый базовый кандидат #1079 имеет зелёные проверки на своём текущем HEAD; дополнительные изменения Stars и Core Runtime ещё не консолидированы. Полное завершение релизной консолидации не подтверждено.
+**Статус на момент среза:** PR #1079 имеет новый HEAD с CI в очереди; дополнительные изменения Stars и Core Runtime не консолидированы. PR #1080 и #1082 заблокированы Prettier gate, PR #1081 имеет открытый Windows P2 и требует независимого review. Временный self-mutating formatter workflow удалён из обеих Stars-веток. Полное завершение релизной консолидации не подтверждено.
