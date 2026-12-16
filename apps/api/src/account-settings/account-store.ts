@@ -84,6 +84,7 @@ export class PreferenceConflictError extends Error {}
 export class CanonicalUsageConflictError extends Error {
   readonly code = "CANONICAL_USAGE_CONFLICT";
 }
+export class DispatchConflictError extends Error {}
 export class QuotaExceededError extends Error {
   readonly code = "USAGE_LIMIT_EXCEEDED";
 }
@@ -426,7 +427,8 @@ export class AccountStore {
     chatId: string,
     provider: string,
     model: string,
-    meter: SpendMeter = "model_tokens"
+    meter: SpendMeter = "model_tokens",
+    dispatch?: "project" | "document" | "documents-v2" | "tables-v2" | "custom-connectors-v2"
   ): string {
     if (!Number.isSafeInteger(maxTokens) || maxTokens < 1) throw new Error("Invalid reservation");
     if (!Number.isSafeInteger(attempt) || attempt < 0)
@@ -440,6 +442,56 @@ export class AccountStore {
         )
         .get(owner);
       if (fence) throw new Error("OWNER_DATA_FENCED");
+      // Reading an existing hold is idempotent. Only a fresh hold may start an external call.
+      // Check the owning run and previous outcomes inside the same write transaction.
+      if (dispatch) {
+        let active: unknown;
+        switch (dispatch) {
+          case "project":
+            active = this.sqlite
+              .prepare(
+                "SELECT 1 FROM runs r JOIN projects p ON p.id=r.project_id WHERE r.id=? AND r.project_id=? AND p.owner_id=? AND r.status='running'"
+              )
+              .get(runId, chatId, owner);
+            break;
+          case "document":
+            active = this.sqlite
+              .prepare(
+                "SELECT 1 FROM document_answer_runs WHERE id=? AND project_id=? AND owner_id=? AND status='running'"
+              )
+              .get(runId, chatId, owner);
+            break;
+          case "documents-v2":
+            active = this.sqlite
+              .prepare(
+                "SELECT 1 FROM documents_v2_generation_jobs WHERE id=? AND project_id=? AND owner_id=? AND status='running'"
+              )
+              .get(runId, chatId, owner);
+            break;
+          case "tables-v2":
+          case "custom-connectors-v2":
+            // These services mint a fresh UUID per call and recheck permission on either side of reserve.
+            active = this.sqlite
+              .prepare(
+                "SELECT 1 FROM projects WHERE id=? AND owner_id=? AND status='ACTIVE' AND NOT EXISTS (SELECT 1 FROM runs WHERE id=?) AND NOT EXISTS (SELECT 1 FROM document_answer_runs WHERE id=?) AND NOT EXISTS (SELECT 1 FROM documents_v2_generation_jobs WHERE id=?)"
+              )
+              .get(chatId, owner, runId, runId, runId);
+            break;
+        }
+        if (
+          kind !== "main" ||
+          !active ||
+          this.sqlite
+            .prepare(
+              `SELECT 1 FROM kosmora_usage_holds WHERE run_id=? AND attempt=?
+           UNION ALL SELECT 1 FROM model_usage_ledger WHERE run_id=? AND attempt=?
+           UNION ALL SELECT 1 FROM kosmora_auxiliary_model_usage WHERE owner_id=? AND run_id=? AND attempt=?
+           UNION ALL SELECT 1 FROM kosmora_retained_accounting WHERE owner_id=? AND run_id=? AND attempt=? LIMIT 1`
+            )
+            .get(runId, attempt, runId, attempt, owner, runId, attempt, owner, runId, attempt)
+        )
+          throw new DispatchConflictError("DISPATCH_CONFLICT");
+      }
       // Prior policy-controlled admissions remain one-shot after policy disablement.
       const priorAdmission = this.sqlite
         .prepare(

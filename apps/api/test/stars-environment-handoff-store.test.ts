@@ -93,3 +93,41 @@ describe("durable Stars environment handoff store", () => {
     expect(() => other.recover("../task-fenced")).toThrow("HANDOFF_INVALID_TASK");
   });
 });
+
+it("refuses unverified effects and a denied permission before preparing", () => {
+  const store = createHandoffStore(join(root, "denied"));
+  expect(() =>
+    store.prepare({ ...handoff, permission_check: "denied" }, handoff.created_at)
+  ).toThrow("PERMISSION_DENIED");
+  expect(() =>
+    store.prepare(
+      { ...handoff, external_effects: [{ operation_id: "publish", status: "unknown" }] },
+      handoff.created_at
+    )
+  ).toThrow("UNKNOWN_EXTERNAL_EFFECT");
+  expect(store.recover(handoff.task_id)).toBeNull();
+});
+it("does not activate a record copied from another task or changed after interruption", () => {
+  const dir = join(root, "revalidate");
+  const store = createHandoffStore(dir);
+  store.prepare(handoff, handoff.created_at);
+  const record = store.markSourceCancelled(handoff.task_id, handoff.created_at);
+  writeFileSync(join(dir, "other.json"), JSON.stringify(record));
+  expect(() => store.recover("other")).toThrow("HANDOFF_CORRUPT");
+  writeFileSync(
+    join(dir, handoff.task_id + ".json"),
+    JSON.stringify({ ...record, handoff: { ...handoff, permission_check: "denied" } })
+  );
+  expect(() => store.activateTarget(handoff.task_id, handoff.created_at)).toThrow(
+    "HANDOFF_CORRUPT"
+  );
+});
+it("rejects activation timestamps preceding source cancellation", () => {
+  const store = createHandoffStore(join(root, "time"));
+  store.prepare(handoff, handoff.created_at);
+  store.markSourceCancelled(handoff.task_id, "2026-12-08T12:00:10Z");
+  expect(() => store.activateTarget(handoff.task_id, handoff.created_at)).toThrow(
+    "HANDOFF_INVALID_TIME"
+  );
+  expect(store.recover(handoff.task_id)?.state).toBe("source_cancelled");
+});

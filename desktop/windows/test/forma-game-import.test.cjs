@@ -1,5 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
+const { pathToFileURL } = require("node:url");
 const { join } = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const { test } = require("node:test");
@@ -52,28 +53,16 @@ test(
       "game-model-import.ts"
     );
     const program = [
-      "import(" +
-        JSON.stringify("file:///" + modulePath.replaceAll("\\", "/")) +
-        ").then((module) => {",
+      "import(" + JSON.stringify(pathToFileURL(modulePath).href) + ").then((module) => {",
       "const bytes = Uint8Array.from(Buffer.from(process.argv[1], 'base64'));",
       "const importer = module.importObjModel ?? module.default?.importObjModel;",
       "const model = importer('model.obj', bytes);",
       "process.stdout.write(JSON.stringify(model));",
       "});"
     ].join("\n");
-    const tsx = join(
-      __dirname,
-      "..",
-      "..",
-      "..",
-      "node_modules",
-      ".pnpm",
-      "tsx@4.20.6",
-      "node_modules",
-      "tsx",
-      "dist",
-      "cli.mjs"
-    );
+    const tsx = require.resolve("tsx/cli", {
+      paths: [join(__dirname, "..", "..", "..", "apps", "api")]
+    });
     const result = spawnSync(
       process.execPath,
       [

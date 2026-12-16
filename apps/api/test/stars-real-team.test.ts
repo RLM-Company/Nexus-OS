@@ -591,6 +591,11 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       const brief = await post(app, base + "/events", {
         type: "brief",
         goal: "Проверить смету " + label,
+        author: owner,
+        responsible: "manager",
+        input_versions: ["estimate-v1"],
+        criteria: ["Проверить стоимость отдельно от доставки"],
+        acceptance_rules: ["Подтвердить итог документом"],
         expected_version: start.json().version
       });
       const prepared = await post(app, base + "/events", {
@@ -667,6 +672,9 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const missionCalls = JSON.stringify(calls.slice(newCalls));
     expect(missionCalls).not.toContain(privateMarker);
     expect(missionCalls).toContain("Проверить цену");
+    expect(missionCalls).toContain("estimate-v1");
+    expect(missionCalls).toContain("Проверить стоимость отдельно от доставки");
+    expect(missionCalls).toContain("Подтвердить итог документом");
     expect(missionCalls).toContain("Dependency artifacts");
     expect(missionCalls).toContain(csvName);
     const final = coordinator.dag.get(actualGraphId, owner)!;

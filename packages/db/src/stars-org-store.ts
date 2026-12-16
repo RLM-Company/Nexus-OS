@@ -37,7 +37,9 @@ import type {
 import type {
   OrganizationTaskPlan,
   OrganizationTaskPlanInput,
-  OrganizationTaskUpdate
+  OrganizationTaskUpdate,
+  OrganizationTaskTransfer,
+  OrganizationTaskRebase
 } from "@cosmora/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -45,6 +47,8 @@ import {
   STARS_ORGANIZATION_PREFIX,
   type StarsOrganization,
   type StarsOrganizationInput,
+  type OrganizationAgentHistoryPage,
+  type OrganizationAgentRevisionState,
   type OrganizationMessage,
   type OrganizationMessageInput,
   type OrganizationMessagePage,
@@ -91,6 +95,15 @@ export class StarsOrganizationStoreError extends Error {
       | "NOT_FOUND"
       | "REQUEST_CONFLICT"
       | "PLAN_STARS_AGENT_LIMIT"
+      | "AGENT_HAS_OPEN_TASKS"
+      | "AGENT_HAS_ACTIVE_WORK"
+      | "TASK_PLAN_ALREADY_STAGED",
+    readonly tasks?: Array<{
+      participant_id: string;
+      plan_id: string;
+      node_id: string;
+      title: string;
+    }>
   ) {
     super(code);
   }
@@ -168,7 +181,9 @@ export class StarsOrgStore {
         throw new StarsOrganizationStoreError("STALE_VERSION");
       const org = this.organization(teamScope, ownerId)!;
       const active = new Set(
-        org.configuration.participants.filter((p) => p.status !== "retired").map((p) => p.id)
+        org.configuration.participants
+          .filter((p) => p.status !== "retired" && !p.archived)
+          .map((p) => p.id)
       );
       const nodes = new Map(input.canvas.nodes.map((n) => [n.participant_id, n]));
       const edges = new Set(input.canvas.edges.map((e) => e.id));
@@ -291,6 +306,52 @@ export class StarsOrgStore {
     return stored;
   }
 
+  organizationAgentHistory(
+    teamScope: string,
+    ownerId: string,
+    participantId: string,
+    before?: number
+  ): OrganizationAgentHistoryPage {
+    const current = this.organization(teamScope, ownerId);
+    if (!current || !current.configuration.participants.some((p) => p.id === participantId))
+      throw new StarsOrganizationStoreError("NOT_FOUND");
+    const rows = this.sqlite
+      .prepare(
+        `SELECT state_json FROM stars_org_snapshots
+        WHERE owner_id=? AND team_scope=? AND version<?
+        ORDER BY version DESC LIMIT 21`
+      )
+      .all(ownerId, teamScope, before ?? current.version + 1) as Array<{ state_json: string }>;
+    const records = rows.map((r) => JSON.parse(r.state_json) as StarsOrganization);
+    const state = (record?: StarsOrganization): OrganizationAgentRevisionState | null => {
+      const participant = record?.configuration.participants.find((p) => p.id === participantId);
+      if (!record || !participant) return null;
+      return {
+        participant,
+        assignments: record.configuration.assignments.filter(
+          (a) => a.participant_id === participantId
+        )
+      };
+    };
+    const items: OrganizationAgentHistoryPage["items"] = [];
+    for (const [index, record] of records.slice(0, 20).entries()) {
+      const previous = state(records[index + 1]);
+      const next = state(record);
+      if (JSON.stringify(previous) === JSON.stringify(next)) continue;
+      items.push({
+        version: record.version,
+        changed_by: record.changed_by,
+        changed_at: record.changed_at,
+        before: previous,
+        after: next
+      });
+    }
+    return {
+      items,
+      next_cursor: records.length > 20 ? records[19]!.version : null
+    };
+  }
+
   listOrganizations(ownerId: string, after = "") {
     this.#checkOrganizationFence(ownerId);
     const rows = this.sqlite
@@ -337,6 +398,65 @@ export class StarsOrgStore {
     });
   }
 
+  /** Check every revision path in the same transaction as the roster update. */
+  #assertAgentLifecycle(
+    current: StarsOrganization,
+    next: StarsOrganizationInput,
+    ownerId: string
+  ): void {
+    const nextPeople = new Map(next.participants.map((p) => [p.id, p]));
+    const unavailable = current.configuration.participants.filter((p) => {
+      const updated = nextPeople.get(p.id);
+      return (
+        p.status !== "retired" &&
+        (updated?.status === "retired" || (!p.archived && updated?.archived === true))
+      );
+    });
+    if (!unavailable.length) return;
+    const participantIds = new Set(unavailable.map((p) => p.id));
+    const assignments = new Map(
+      current.configuration.assignments.map((a) => [a.id, a.participant_id])
+    );
+    // A plan report is not proof that a running execution has stopped.
+    const work = this.sqlite
+      .prepare(
+        `SELECT DISTINCT COALESCE(
+          json_extract(w.state_json,'$.dag_binding.organization_reassignment.participant_id'),
+          json_extract(a.value,'$.participant_id')) AS participant_id
+        FROM manager_work w JOIN work_dags d
+          ON d.id=json_extract(w.state_json,'$.dag_binding.graph_id')
+          AND d.owner_id=w.owner_id AND d.project_id=w.project_id
+        JOIN json_each(d.state_json,'$.organization_stage.assignments') a
+          ON json_extract(a.value,'$.node_id')=json_extract(w.state_json,'$.dag_binding.node_id')
+        WHERE w.owner_id=? AND json_extract(d.state_json,'$.organization_stage.team_scope')=?
+          AND json_extract(w.state_json,'$.status') NOT IN ('completed','failed','cancelled')`
+      )
+      .all(ownerId, current.team_scope) as Array<{ participant_id: string }>;
+    if (work.some((row) => participantIds.has(row.participant_id)))
+      throw new StarsOrganizationStoreError("AGENT_HAS_ACTIVE_WORK");
+
+    const tasks: NonNullable<StarsOrganizationStoreError["tasks"]> = [];
+    let cursor: string | undefined;
+    do {
+      const page = this.organizationTaskPlans(current.team_scope, ownerId, cursor);
+      for (const plan of page.items) {
+        const reported = new Set(plan.reports.map((report) => report.node_id));
+        for (const node of plan.input.nodes) {
+          const participantId = assignments.get(node.assignment_id);
+          if (participantId && participantIds.has(participantId) && !reported.has(node.id))
+            tasks.push({
+              participant_id: participantId,
+              plan_id: plan.id,
+              node_id: node.id,
+              title: node.title
+            });
+        }
+      }
+      cursor = page.next_cursor ?? undefined;
+    } while (cursor);
+    if (tasks.length) throw new StarsOrganizationStoreError("AGENT_HAS_OPEN_TASKS", tasks);
+  }
+
   replaceOrganization(
     teamScope: string,
     ownerId: string,
@@ -350,6 +470,7 @@ export class StarsOrgStore {
       if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
       if (current.version !== expectedVersion)
         throw new StarsOrganizationStoreError("STALE_VERSION");
+      this.#assertAgentLifecycle(current, configuration, ownerId);
       // A management/template proposal must not silently erase or expand an
       // owner-set budget; only an explicit organization edit may change it.
       if (
@@ -580,6 +701,134 @@ export class StarsOrgStore {
       items: rows.slice(0, 20).map((r) => JSON.parse(r.state_json) as OrganizationTaskPlan),
       next_cursor: rows.length > 20 ? rows[19]!.id : null
     };
+  }
+
+  #assertUnstagedTaskPlan(ownerId: string, teamScope: string, id: string): void {
+    const staged = this.sqlite
+      .prepare(
+        `SELECT 1 FROM work_dags WHERE owner_id=?
+          AND json_extract(state_json,'$.organization_stage.team_scope')=?
+          AND json_extract(state_json,'$.organization_stage.plan_id')=? LIMIT 1`
+      )
+      .get(ownerId, teamScope, id);
+    if (staged) throw new StarsOrganizationStoreError("TASK_PLAN_ALREADY_STAGED");
+  }
+
+  rebaseOrganizationTaskPlan(
+    teamScope: string,
+    ownerId: string,
+    actorId: string,
+    id: string,
+    request: OrganizationTaskRebase,
+    validate: (
+      plan: OrganizationTaskPlan,
+      org: StarsOrganization,
+      request: OrganizationTaskRebase
+    ) => void
+  ): OrganizationTaskPlan {
+    return this.withOrganizationTaskPlan(
+      teamScope,
+      ownerId,
+      id,
+      request.expected_organization_version,
+      request.expected_plan_version,
+      (plan, org) => {
+        if (actorId !== ownerId) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        validate(plan, org, request);
+        this.#assertUnstagedTaskPlan(ownerId, teamScope, id);
+        const next: OrganizationTaskPlan = {
+          ...plan,
+          version: plan.version + 1,
+          organization_version: org.version,
+          input: { ...plan.input, expected_version: org.version },
+          rebases: [
+            ...(plan.rebases ?? []),
+            {
+              from_organization_version: plan.organization_version,
+              to_organization_version: org.version,
+              plan_version: plan.version + 1,
+              actor_id: actorId,
+              at: new Date().toISOString()
+            }
+          ]
+        };
+        const result = this.sqlite
+          .prepare(
+            "UPDATE stars_organization_task_plans SET organization_version=?,version=?,state_json=? WHERE id=? AND owner_id=? AND team_scope=? AND version=?"
+          )
+          .run(
+            org.version,
+            next.version,
+            JSON.stringify(next),
+            id,
+            ownerId,
+            teamScope,
+            plan.version
+          );
+        if (Number(result.changes) !== 1) throw new StarsOrganizationStoreError("STALE_VERSION");
+        return next;
+      }
+    );
+  }
+
+  transferOrganizationTask(
+    teamScope: string,
+    ownerId: string,
+    actorId: string,
+    id: string,
+    transfer: OrganizationTaskTransfer,
+    validate: (
+      plan: OrganizationTaskPlan,
+      org: StarsOrganization,
+      transfer: OrganizationTaskTransfer
+    ) => void
+  ): OrganizationTaskPlan {
+    return this.withOrganizationTaskPlan(
+      teamScope,
+      ownerId,
+      id,
+      transfer.expected_organization_version,
+      transfer.expected_plan_version,
+      (plan, org) => {
+        if (actorId !== ownerId) throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        validate(plan, org, transfer);
+        // Do not mutate the assignment of any staged graph, even across projects.
+        // The runtime has a separate fenced reassignment protocol.
+        this.#assertUnstagedTaskPlan(ownerId, teamScope, id);
+        const node = plan.input.nodes.find((n) => n.id === transfer.node_id);
+        if (!node) throw new StarsOrganizationStoreError("NOT_FOUND");
+        const next: OrganizationTaskPlan = {
+          ...plan,
+          version: plan.version + 1,
+          input: {
+            ...plan.input,
+            nodes: plan.input.nodes.map((n) =>
+              n.id === node.id ? { ...n, assignment_id: transfer.assignment_id } : n
+            )
+          },
+          transfers: [
+            ...(plan.transfers ?? []),
+            {
+              node_id: node.id,
+              from_assignment_id: node.assignment_id,
+              to_assignment_id: transfer.assignment_id,
+              reason: transfer.reason,
+              actor_id: actorId,
+              at: new Date().toISOString(),
+              organization_version: org.version,
+              plan_version: plan.version + 1
+            }
+          ]
+        };
+        const result = this.sqlite
+          .prepare(
+            "UPDATE stars_organization_task_plans SET version=?,state_json=? WHERE id=? AND owner_id=? AND team_scope=? AND version=?"
+          )
+          .run(next.version, JSON.stringify(next), id, ownerId, teamScope, plan.version);
+        if (Number(result.changes) !== 1) throw new StarsOrganizationStoreError("STALE_VERSION");
+        return next;
+      }
+    );
   }
 
   updateOrganizationTaskPlan(
@@ -1709,13 +1958,33 @@ export class StarsOrgStore {
     });
   }
 
-  listProactiveRules(scope: string, owner: string, after = ""): StarsProactivePage {
-    if (!this.organization(scope, owner)) throw new StarsOrganizationStoreError("NOT_FOUND");
+  listProactiveRules(
+    scope: string,
+    owner: string,
+    after = "",
+    participantId?: string
+  ): StarsProactivePage {
+    const org = this.organization(scope, owner);
+    if (
+      !org ||
+      (participantId && !org.configuration.participants.some((p) => p.id === participantId))
+    )
+      throw new StarsOrganizationStoreError("NOT_FOUND");
+    const ids = org.configuration.assignments
+      .filter((a) => a.participant_id === participantId)
+      .map((a) => a.id);
     const rows = this.sqlite
       .prepare(
-        "SELECT id,state_json FROM stars_proactive_rules WHERE owner_id=? AND team_scope=? AND id>? ORDER BY id LIMIT 51"
+        `SELECT id,state_json FROM stars_proactive_rules
+         WHERE owner_id=? AND team_scope=? AND id>?
+           AND (? IS NULL OR json_extract(state_json,'$.input.assignment_id') IN
+             (SELECT value FROM json_each(?)))
+         ORDER BY id LIMIT 51`
       )
-      .all(owner, scope, after) as Array<{ id: string; state_json: string }>;
+      .all(owner, scope, after, participantId ?? null, JSON.stringify(ids)) as Array<{
+      id: string;
+      state_json: string;
+    }>;
     return {
       items: rows.slice(0, 50).map((r) => JSON.parse(r.state_json) as StarsProactiveRule),
       next_cursor: rows.length > 50 ? rows[49]!.id : null

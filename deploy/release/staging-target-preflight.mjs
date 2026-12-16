@@ -213,6 +213,8 @@ export async function inspectStagingTarget(input, dependencies = {}) {
   );
   verifyOfflineStaging(JSON.parse(config), image.image_id, input.project);
   assertTarget();
+  if (collision(docker, input.project)) throw Error("STAGING_PROJECT_ALREADY_EXISTS");
+  assertTarget();
   return {
     format: "kosmora.staging-target-preflight.v1",
     commit: input.commit,

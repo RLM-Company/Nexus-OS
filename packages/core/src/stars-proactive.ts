@@ -7,10 +7,10 @@ export function canProposeOrganizationInitiative(
   assignmentId: string
 ): boolean {
   const assignment = org.configuration.assignments.find((a) => a.id === assignmentId);
-  if (
-    !assignment ||
-    org.configuration.participants.find((p) => p.id === assignment.participant_id)?.kind !== "agent"
-  )
+  const participant = org.configuration.participants.find(
+    (p) => p.id === assignment?.participant_id
+  );
+  if (!assignment || participant?.kind !== "agent" || participant.initiative_policy === "disabled")
     return false;
   const view = organizationAssignments(org.team_scope, org.configuration).find(
     (a) => a.assignment_id === assignmentId
@@ -25,7 +25,12 @@ export function canAutoEvaluateOrganizationInitiative(
   org: StarsOrganization,
   assignmentId: string
 ): boolean {
+  const assignment = org.configuration.assignments.find((a) => a.id === assignmentId);
+  const participant = org.configuration.participants.find(
+    (p) => p.id === assignment?.participant_id
+  );
   return (
+    participant?.initiative_policy !== "manual" &&
     canProposeOrganizationInitiative(org, assignmentId) &&
     organizationAssignments(org.team_scope, org.configuration).some(
       (a) => a.assignment_id === assignmentId && Number(a.effective_autonomy_ceiling.slice(1)) >= 4

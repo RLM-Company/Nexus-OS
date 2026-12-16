@@ -3,6 +3,7 @@ name: Staging target preflight
 on:
   push:
     branches:
+      - final/core-runtime-release
       - integration/kosmora-staging-preflight-review
 
 permissions:

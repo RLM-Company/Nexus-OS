@@ -12,7 +12,7 @@ import {
   writeFileSync
 } from "node:fs";
 import { join } from "node:path";
-import type { StarsEnvironmentHandoff } from "@cosmora/core";
+import { validateHandoffRecord, type StarsEnvironmentHandoff } from "@cosmora/core";
 
 export type StoredHandoff = {
   handoff: StarsEnvironmentHandoff;
@@ -51,16 +51,27 @@ function locked<T>(path: string, run: () => T): T {
     rmdirSync(lock);
   }
 }
-function read(path: string): StoredHandoff | null {
+function checkTime(at: string, earliest: string) {
+  if (typeof at !== "string" || !(Date.parse(at) >= Date.parse(earliest)))
+    throw Error("HANDOFF_INVALID_TIME");
+}
+function read(path: string, taskId: string): StoredHandoff | null {
   if (!existsSync(path)) return null;
   // Corruption is not equivalent to a missing operation.
-  const value = JSON.parse(readFileSync(path, "utf8")) as StoredHandoff;
-  if (
-    !value.handoff ||
-    !["prepared", "source_cancelled", "target_active", "failed"].includes(value.state)
-  )
+  try {
+    const value = JSON.parse(readFileSync(path, "utf8")) as StoredHandoff;
+    validateHandoffRecord(value.handoff);
+    if (
+      value.handoff.task_id !== taskId ||
+      !["prepared", "source_cancelled", "target_active", "failed"].includes(value.state)
+    )
+      throw Error("HANDOFF_INVALID_STATE");
+    checkTime(value.prepared_at, value.handoff.created_at);
+    checkTime(value.updated_at, value.prepared_at);
+    return value;
+  } catch {
     throw Error("HANDOFF_CORRUPT");
-  return value;
+  }
 }
 function fingerprint(handoff: StarsEnvironmentHandoff): string {
   return createHash("sha256").update(JSON.stringify(handoff)).digest("hex");
@@ -72,12 +83,14 @@ export function createHandoffStore(root: string) {
     prepare(handoff: StarsEnvironmentHandoff, at: string): StoredHandoff {
       const path = fileFor(root, handoff.task_id);
       return locked(path, () => {
-        const previous = read(path);
+        validateHandoffRecord(handoff);
+        const previous = read(path, handoff.task_id);
         if (previous) {
           if (fingerprint(previous.handoff) !== fingerprint(handoff))
             throw Error("HANDOFF_CONFLICT");
           return previous;
         }
+        checkTime(at, handoff.created_at);
         const stored: StoredHandoff = {
           handoff,
           state: "prepared",
@@ -91,10 +104,11 @@ export function createHandoffStore(root: string) {
     markSourceCancelled(taskId: string, at: string): StoredHandoff {
       const path = fileFor(root, taskId);
       return locked(path, () => {
-        const stored = read(path);
+        const stored = read(path, taskId);
         if (!stored) throw Error("HANDOFF_NOT_FOUND");
         if (stored.state === "source_cancelled") return stored;
         if (stored.state !== "prepared") throw Error("HANDOFF_INVALID_STATE");
+        checkTime(at, stored.updated_at);
         const next: StoredHandoff = { ...stored, state: "source_cancelled", updated_at: at };
         atomicWrite(path, next);
         return next;
@@ -103,9 +117,10 @@ export function createHandoffStore(root: string) {
     activateTarget(taskId: string, at: string): StoredHandoff {
       const path = fileFor(root, taskId);
       return locked(path, () => {
-        const stored = read(path);
+        const stored = read(path, taskId);
         if (!stored) throw Error("HANDOFF_NOT_FOUND");
         if (stored.state !== "source_cancelled") throw Error("HANDOFF_INVALID_STATE");
+        checkTime(at, stored.updated_at);
         const next: StoredHandoff = { ...stored, state: "target_active", updated_at: at };
         atomicWrite(path, next);
         return next;
@@ -113,20 +128,20 @@ export function createHandoffStore(root: string) {
     },
     recover(taskId: string): StoredHandoff | null {
       const path = fileFor(root, taskId);
-      if (existsSync(path + ".lock")) throw Error("HANDOFF_FENCED");
-      return read(path);
+      return locked(path, () => read(path, taskId));
     },
     fail(taskId: string, reason: string): StoredHandoff | null {
       const path = fileFor(root, taskId);
       return locked(path, () => {
-        const stored = read(path);
+        const stored = read(path, taskId);
         if (!stored) return null;
         if (stored.state === "failed") return stored;
         if (stored.state === "target_active") throw Error("HANDOFF_INVALID_STATE");
+        if (!reason.trim()) throw Error("HANDOFF_INVALID_REASON");
         const next: StoredHandoff = {
           ...stored,
           state: "failed",
-          updated_at: new Date().toISOString(),
+          updated_at: new Date(Math.max(Date.now(), Date.parse(stored.updated_at))).toISOString(),
           handoff: {
             ...stored.handoff,
             unfinished_operations: [...stored.handoff.unfinished_operations, reason]

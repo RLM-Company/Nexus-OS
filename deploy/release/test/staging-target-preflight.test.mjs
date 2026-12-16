@@ -207,3 +207,14 @@ test("memory parser uses MemAvailable, not total memory or swap", () => {
     /STAGING_MEMORY_SAMPLE_INVALID/u
   );
 });
+
+test("refuses a project that appears while Compose resolves its plan", async (t) => {
+  const { state, input, deps } = fixture(t);
+  const docker = deps.docker;
+  deps.docker = (args, ...rest) => {
+    const value = docker(args, ...rest);
+    if (args[0] === "compose") state.labels = "created-while-resolving";
+    return value;
+  };
+  await assert.rejects(inspectStagingTarget(input, deps), /STAGING_PROJECT_ALREADY_EXISTS/u);
+});

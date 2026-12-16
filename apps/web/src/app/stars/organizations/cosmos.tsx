@@ -73,11 +73,11 @@ export function Wardrobe({ look, onChange }: { look: Look; onChange: (v: Look) =
       const b = await createImageBitmap(file),
         s = Math.min(b.width, b.height);
       const c = document.createElement("canvas");
-      c.width = c.height = 256;
-      c.getContext("2d")!.drawImage(b, (b.width - s) / 2, (b.height - s) / 2, s, s, 0, 0, 256, 256);
+      c.width = c.height = 128;
+      c.getContext("2d")!.drawImage(b, (b.width - s) / 2, (b.height - s) / 2, s, s, 0, 0, 128, 128);
       b.close();
-      const skin = c.toDataURL("image/webp", 0.9);
-      if (!skin.startsWith("data:image/webp")) throw Error();
+      const skin = c.toDataURL("image/webp", 0.75);
+      if (!skin.startsWith("data:image/webp;base64,") || skin.length > 24576) throw Error();
       onChange({ ...look, skin });
       err("");
     } catch {
@@ -128,7 +128,7 @@ export function Wardrobe({ look, onChange }: { look: Look; onChange: (v: Look) =
           }}
         />
       </label>
-      <small>Внешность сохранится в этом браузере.</small>
+      <small>Внешность ИИ-агента сохраняется вместе с настройками команды.</small>
       {error && <p role="alert">{error}</p>}
     </div>
   );

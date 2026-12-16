@@ -1,6 +1,6 @@
 import type { ModelGatewayStreamEvent, ModelRouteAttempt } from "@cosmora/model-gateway";
 import type { ProjectStore } from "@cosmora/db";
-import type { AccountStore } from "./account-store.js";
+import { DispatchConflictError, type AccountStore } from "./account-store.js";
 import type { DocumentAnswerOwnerBudget } from "../document-answer-service.js";
 import type { CodeOwnerBudget } from "../code-agent/owner-budget.js";
 
@@ -22,6 +22,7 @@ export class SharedOwnerBudget implements DocumentAnswerOwnerBudget, CodeOwnerBu
     runId: string;
     attempt: number;
     projectId: string;
+    generation?: "documents-v2" | "tables-v2" | "custom-connectors-v2";
     route: ModelRouteAttempt;
   }): boolean;
   reserve(
@@ -32,6 +33,7 @@ export class SharedOwnerBudget implements DocumentAnswerOwnerBudget, CodeOwnerBu
           runId: string;
           attempt: number;
           projectId: string;
+          generation?: "documents-v2" | "tables-v2" | "custom-connectors-v2";
           route: ModelRouteAttempt;
         },
     runId?: string,
@@ -41,6 +43,10 @@ export class SharedOwnerBudget implements DocumentAnswerOwnerBudget, CodeOwnerBu
     const id = typeof input === "string" ? runId! : input.runId;
     const r = typeof input === "string" ? route! : input.route;
     if (
+      (typeof input !== "string" && input.attempt !== r.attempt) ||
+      !Number.isSafeInteger(r.attempt) ||
+      r.attempt < 0 ||
+      !Number.isSafeInteger(r.estimated_input_tokens + r.max_output_tokens) ||
       !Number.isSafeInteger(r.estimated_input_tokens) ||
       r.estimated_input_tokens < 1 ||
       !Number.isSafeInteger(r.max_output_tokens) ||
@@ -56,17 +62,24 @@ export class SharedOwnerBudget implements DocumentAnswerOwnerBudget, CodeOwnerBu
           )?.project_id
         : input.projectId;
     if (!projectId || !this.projects.getProject(projectId, owner)) return false;
-    this.account.reserve(
-      owner,
-      id,
-      r.attempt,
-      r.estimated_input_tokens + r.max_output_tokens,
-      "main",
-      projectId,
-      r.provider_id,
-      r.model_id
-    );
-    return true;
+    try {
+      this.account.reserve(
+        owner,
+        id,
+        r.attempt,
+        r.estimated_input_tokens + r.max_output_tokens,
+        "main",
+        projectId,
+        r.provider_id,
+        r.model_id,
+        "model_tokens",
+        typeof input === "string" ? "document" : (input.generation ?? "project")
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof DispatchConflictError) return false;
+      throw error;
+    }
   }
   async reconcile(
     owner: string,

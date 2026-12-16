@@ -3,6 +3,7 @@ name: Integrations v2 draft compiler
 on:
   push:
     branches:
+      - final/core-runtime-release
       - integration/kosmora-1.0-unified-review
       - integration/kosmora-support-delivery-review
       - integration/kosmora-support-queue-review
