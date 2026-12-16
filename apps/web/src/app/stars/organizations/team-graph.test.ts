@@ -204,3 +204,13 @@ it("keeps copied names within the contract limit and rejects reused identities",
   expect(isStarsOrganizationInput(copied)).toBe(true);
   expect(() => copyAgent(first, "one", () => "one")).toThrow("идентификатор");
 });
+
+it("keeps the owner-selected planet color and clones appearance independently", () => {
+  const first = quickAgent(empty, fields);
+  first.participants[0]!.appearance = { skin: "orbi", mood: "happy", planet_color: "ice" };
+  const ids = ["copy-look", "copy-look-job"];
+  const copied = copyAgent(first, "one", () => ids.shift()!);
+  expect(copied.participants[1]!.appearance).toEqual(first.participants[0]!.appearance);
+  expect(copied.participants[1]!.appearance).not.toBe(first.participants[0]!.appearance);
+  expect(teamPlanets(copied, canvas).map((p) => p.color)).toEqual(["ice", "ice"]);
+});

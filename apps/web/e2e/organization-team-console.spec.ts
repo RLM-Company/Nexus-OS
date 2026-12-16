@@ -424,3 +424,61 @@ test("archives an agent only after its open task is resolved", async ({ page, re
       .locator('[data-planet="chief"]')
   ).toBeVisible();
 });
+
+test("Stars persists agent appearance on the server and reloads it without local preferences", async ({
+  page,
+  request
+}) => {
+  test.setTimeout(90_000);
+  const created = await request.post("/api/v1/stars/organizations", {
+    data: {
+      client_request_id: crypto.randomUUID(),
+      configuration: {
+        name: "Appearance " + crypto.randomUUID(),
+        autonomy: "A2",
+        departments: [],
+        participants: [
+          {
+            id: "agent",
+            name: "Лира",
+            kind: "agent",
+            autonomy: "A2",
+            agent_profile: {
+              function: "Исследователь",
+              behavior: "Проверяет источники",
+              instructions: "",
+              lifetime: "permanent"
+            }
+          }
+        ],
+        assignments: []
+      }
+    }
+  });
+  expect(created.status()).toBe(201);
+  const org = (await created.json()) as StarsOrganization;
+  const url = "/api/v1/stars/organizations/" + encodeURIComponent(org.team_scope);
+  await page.addInitScript(() => localStorage.setItem("stars.intro.18", "1"));
+  await page.goto("/stars/organizations?team=" + encodeURIComponent(org.team_scope));
+  const planet = page
+    .getByRole("region", { name: "Карта агентов", exact: true })
+    .locator('[data-planet="agent"]');
+  await planet.click();
+  await page.getByRole("button", { name: "Настроить", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Орби", exact: true }).click();
+  await dialog.getByLabel("Выражение персонажа").selectOption("happy");
+  await dialog.getByLabel("Цвет планеты").selectOption("ice");
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const saved = (await (await request.get(url)).json()) as StarsOrganization;
+      return saved.configuration.participants[0]?.appearance;
+    })
+    .toEqual({ skin: "orbi", mood: "happy", planet_color: "ice" });
+  await page.evaluate((scope) => localStorage.removeItem("stars.view.17." + scope), org.team_scope);
+  await page.reload();
+  await expect(planet.locator(".stellar-face")).toHaveAttribute("data-friend", "orbi");
+  await expect(planet.locator(".stellar-face")).toHaveAttribute("data-mood", "happy");
+  await expect(planet).toHaveClass(/\bice\b/);
+});

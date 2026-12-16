@@ -3,6 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { OrganizationAgentHistoryPage, StarsOrganization } from "@cosmora/contracts";
 import { membershipRequest, MemberRequestError } from "./organization-members";
+import { Face } from "./cosmos";
+
+const avatarReplacer = (key: string, value: unknown) =>
+  key === "skin" && typeof value === "string" && value.startsWith("data:image/webp;base64,")
+    ? "Пользовательский аватар (WebP)"
+    : value;
 
 export function AgentHistory({
   organization,
@@ -83,12 +89,14 @@ export function AgentHistory({
           </summary>
           <p>Автор: {item.changed_by}</p>
           <p>До</p>
+          {item.before?.participant.appearance && <Face look={item.before.participant.appearance} />}
           <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-            {item.before ? JSON.stringify(item.before, null, 2) : "Агент ещё не создан"}
+            {item.before ? JSON.stringify(item.before, avatarReplacer, 2) : "Агент ещё не создан"}
           </pre>
           <p>После</p>
+          {item.after?.participant.appearance && <Face look={item.after.participant.appearance} />}
           <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-            {item.after ? JSON.stringify(item.after, null, 2) : "Нет записи"}
+            {item.after ? JSON.stringify(item.after, avatarReplacer, 2) : "Нет записи"}
           </pre>
         </details>
       ))}
