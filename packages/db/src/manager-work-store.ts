@@ -2311,6 +2311,9 @@ export class ManagerWorkStore {
     )
       return invalid();
     const checked: OrganizationTaskPlanInput["nodes"] = [];
+    const normalized = (text: string) =>
+      text.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+    const seenTasks = new Set<string>();
     for (const raw of nodes as unknown[]) {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return invalid();
       const { id, title, goal, assignment_id, depends_on } = raw as Record<string, unknown>;
@@ -2333,6 +2336,11 @@ export class ManagerWorkStore {
         depends_on.some((d: unknown) => typeof d !== "string" || !checked.some((n) => n.id === d))
       )
         return invalid();
+      // Different ids must not bypass the existing four-task fan-out ceiling
+      // by submitting the same goal to the same executor repeatedly.
+      const taskKey = JSON.stringify([assignment_id, normalized(goal)]);
+      if (seenTasks.has(taskKey)) return invalid();
+      seenTasks.add(taskKey);
       checked.push({ id, title, goal, assignment_id, depends_on: depends_on as string[] });
     }
     return { title, nodes: checked };
