@@ -14,25 +14,25 @@
 
 ### Проверки PR #1079 на HEAD bfb276618ff72f3cdfcc8cc6a95b48e20b64bc94
 
-| Проверка | Run | Результат |
-|---|---:|---|
-| CI | 49628829516 | PASS |
-| API identity boundary | 49628829387 | PASS |
-| Dialogue communication checks | 49628829474 | PASS |
-| Documents v2 Office acceptance | 49628829470 | PASS |
-| P01–P08 prelaunch preparation | 49628829422 | PASS |
-| Windows desktop | 49628829475 | PASS |
-| Release rehearsal evidence | 49628829666 | PASS |
-| J performance baseline | 49628815911 | PASS |
-| Complete offline evidence validator | 49628815478 | PASS |
-| M offline deployment inputs | 49628815688 | PASS |
-| Staging recovery and incident rehearsal | 49628815433 | PASS |
-| Dialogue communication checks (push) | 49628815483 | PASS |
-| K economics checks | 49628815616 | PASS |
-| Integrations v2 draft compiler | 49628815507 | PASS |
-| Staging portable image delivery | 49628815468 | PASS |
-| Staging integration inventory | 49628815419 | PASS |
-| P01–P08 prelaunch (push) | 49628815400 | PASS |
+| Проверка                                |         Run | Результат |
+| --------------------------------------- | ----------: | --------- |
+| CI                                      | 49628829516 | PASS      |
+| API identity boundary                   | 49628829387 | PASS      |
+| Dialogue communication checks           | 49628829474 | PASS      |
+| Documents v2 Office acceptance          | 49628829470 | PASS      |
+| P01–P08 prelaunch preparation           | 49628829422 | PASS      |
+| Windows desktop                         | 49628829475 | PASS      |
+| Release rehearsal evidence              | 49628829666 | PASS      |
+| J performance baseline                  | 49628815911 | PASS      |
+| Complete offline evidence validator     | 49628815478 | PASS      |
+| M offline deployment inputs             | 49628815688 | PASS      |
+| Staging recovery and incident rehearsal | 49628815433 | PASS      |
+| Dialogue communication checks (push)    | 49628815483 | PASS      |
+| K economics checks                      | 49628815616 | PASS      |
+| Integrations v2 draft compiler          | 49628815507 | PASS      |
+| Staging portable image delivery         | 49628815468 | PASS      |
+| Staging integration inventory           | 49628815419 | PASS      |
+| P01–P08 prelaunch (push)                | 49628815400 | PASS      |
 
 Ссылки на Actions: https://github.com/RLM-Company/Nexus-OS/actions
 
