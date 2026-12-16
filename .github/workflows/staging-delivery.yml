@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - final/core-runtime-release
+      - integration/kosmora-core-stars-1216
       - integration/kosmora-1.0-unified-review
       - integration/kosmora-support-delivery-review
       - integration/kosmora-support-queue-review
@@ -183,7 +184,7 @@ jobs:
       - name: Capture actual mock application state after all writers stop
         id: capture-product
         if:
-          github.ref_name == 'final/core-runtime-release' || github.ref_name == 'integration/kosmora-1.0-unified-review' ||
+          github.ref_name == 'final/core-runtime-release' || github.ref_name == 'integration/kosmora-core-stars-1216' || github.ref_name == 'integration/kosmora-1.0-unified-review' ||
           github.ref_name == 'integration/kosmora-product-recovery-review' || github.ref_name == 'integration/kosmora-complete-acceptance-review' || github.ref_name == 'integration/kosmora-capability-readiness-review' || github.ref_name == 'integration/kosmora-final-offline-candidate' || github.ref_name == 'integration/kosmora-support-queue-review' || github.ref_name == 'integration/kosmora-support-delivery-review'
         shell: bash
         run: |
@@ -215,7 +216,7 @@ jobs:
           echo "artifact_name=kosmora-product-recovery-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Preserve synthetic product backup on the artifact service
         if:
-          github.ref_name == 'final/core-runtime-release' || github.ref_name == 'integration/kosmora-1.0-unified-review' ||
+          github.ref_name == 'final/core-runtime-release' || github.ref_name == 'integration/kosmora-core-stars-1216' || github.ref_name == 'integration/kosmora-1.0-unified-review' ||
           github.ref_name == 'integration/kosmora-product-recovery-review' || github.ref_name == 'integration/kosmora-complete-acceptance-review' || github.ref_name == 'integration/kosmora-capability-readiness-review' || github.ref_name == 'integration/kosmora-final-offline-candidate' || github.ref_name == 'integration/kosmora-support-queue-review'
         uses: actions/upload-artifact@v4
         with:
@@ -248,7 +249,7 @@ jobs:
   restore-product:
     name: Restore mock application state and boot it on a third clean runner
     if:
-      github.ref_name == 'final/core-runtime-release' || github.ref_name == 'integration/kosmora-1.0-unified-review' ||
+      github.ref_name == 'final/core-runtime-release' || github.ref_name == 'integration/kosmora-core-stars-1216' || github.ref_name == 'integration/kosmora-1.0-unified-review' ||
       github.ref_name == 'integration/kosmora-product-recovery-review' || github.ref_name == 'integration/kosmora-complete-acceptance-review' || github.ref_name == 'integration/kosmora-capability-readiness-review' || github.ref_name == 'integration/kosmora-final-offline-candidate' || github.ref_name == 'integration/kosmora-support-queue-review'
     needs: [build, clean-load]
     runs-on: ubuntu-latest

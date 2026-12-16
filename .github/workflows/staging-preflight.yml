@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - final/core-runtime-release
+      - integration/kosmora-core-stars-1216
       - integration/kosmora-staging-preflight-review
 
 permissions:

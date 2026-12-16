@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - final/core-runtime-release
+      - integration/kosmora-core-stars-1216
       - integration/kosmora-1.0-unified-review
       - integration/kosmora-k11-k16-review
       - integration/kosmora-1.0-consolidated-review
