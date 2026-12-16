@@ -44,6 +44,7 @@ import {
   organizationDelegationCandidates,
   organizationCreationCandidates,
   organizationReassignmentCandidates,
+  selectOrganizationParallelWave,
   organizationTaskPlanView,
   projectDagStatuses,
   validateWorkDag,
@@ -1969,8 +1970,15 @@ export class WorkDagCoordinator {
               !n.attempts.length &&
               n.depends_on.every((id) => this.works.organizationSourceCompleted(record, id))
           )
-          .slice(0, free);
-        for (const node of ready) {
+          .map((node) => node.id);
+        const wave = selectOrganizationParallelWave(
+          org,
+          record,
+          ready,
+          free,
+          this.works.organizationActiveSlots(record.owner_id, org)
+        );
+        for (const nodeId of wave) {
           const latest = this.works.dag.get(record.id, record.owner_id)!;
           this.dispatchOrganizationNode(
             record.project_id,
@@ -1978,7 +1986,7 @@ export class WorkDagCoordinator {
             record.owner_id,
             record.id,
             latest.version,
-            node.id,
+            nodeId,
             plan,
             org,
             undefined,
