@@ -96,6 +96,27 @@ describe("Stars team mission", () => {
     expect(state.agents.find((a) => a.id === "a2")?.status).toBe("completed");
   });
 
+  it("rejects cyclic, unknown and duplicate mission dependencies", () => {
+    const initial = brief("Отчёт");
+    const agents = plan(initial).agents.map(({ id, role, task, context_scopes }) => ({
+      id,
+      role,
+      task,
+      context_scopes
+    }));
+    for (const dependencies of [
+      { a1: ["a2"], a2: ["a1"] },
+      { a1: ["unknown"] },
+      { a1: ["a1"] },
+      { a2: ["a1", "a1"] }
+    ]) {
+      expect(applyStarsMissionEvent(initial, { type: "plan", agents, dependencies })).toBe(initial);
+    }
+    expect(
+      applyStarsMissionEvent(initial, { type: "plan", agents: [...agents, agents[1]!] })
+    ).toBe(initial);
+  });
+
   it("assigns a manager and two executors with dependencies", () => {
     const state = plan(brief("Сравнить предложения"));
     expect(state.stage).toBe("working");
@@ -136,6 +157,8 @@ describe("Stars team mission", () => {
     expect(replacement?.task).toBe("извлечь");
     expect(replacement?.handoff).toBe("извлечь");
     expect(state.dependencies.a2).toEqual(["a1b"]);
+    expect(canReadContext(state, "a1", "a1-private")).toBe(false);
+    expect(canReadContext(state, "a1b", "a1-private")).toBe(true);
   });
 
   it("requires verification before the senior combines the result", () => {
@@ -247,6 +270,18 @@ describe("Stars team mission", () => {
       verdict: "verified",
       verified_by: "senior"
     });
+    expect(applyStarsMissionEvent(state, { type: "combine", summary: "итог" })).toBe(state);
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2",
+      summary: "сверено"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "verify",
+      agent_id: "a2",
+      verdict: "verified",
+      verified_by: "manager"
+    });
     state = applyStarsMissionEvent(state, { type: "combine", summary: "итог" });
     const accepted = applyStarsMissionEvent(state, { type: "accept", actor: "owner" });
     expect(accepted.accepted_by_human).toBe("owner");
@@ -264,6 +299,18 @@ describe("Stars team mission", () => {
     state = applyStarsMissionEvent(state, {
       type: "verify",
       agent_id: "a1",
+      verdict: "verified",
+      verified_by: "manager"
+    });
+    expect(applyStarsMissionEvent(state, { type: "combine", summary: "итог" })).toBe(state);
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2",
+      summary: "сверено"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "verify",
+      agent_id: "a2",
       verdict: "verified",
       verified_by: "manager"
     });
@@ -341,6 +388,18 @@ describe("Stars team mission", () => {
     state = applyStarsMissionEvent(state, {
       type: "verify",
       agent_id: "a1",
+      verdict: "verified",
+      verified_by: "manager"
+    });
+    expect(applyStarsMissionEvent(state, { type: "combine", summary: "итог" })).toBe(state);
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2",
+      summary: "сверено"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "verify",
+      agent_id: "a2",
       verdict: "verified",
       verified_by: "manager"
     });
