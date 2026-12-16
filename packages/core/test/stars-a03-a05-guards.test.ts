@@ -1,6 +1,8 @@
+import type { StarsOrganization, WorkDag } from "@cosmora/contracts";
 import { describe, expect, it } from "vitest";
 import { createStarsOrg, resolveAssignee, type StarsOrgNode } from "../src/stars-hierarchy.js";
 import { buildAgentContext, type AgentKnowledge } from "../src/stars-agent-context.js";
+import { selectOrganizationParallelWave } from "../src/stars-organization-tasks.js";
 
 const at = "2026-12-16T00:00:00.000Z";
 const node = (
@@ -93,5 +95,73 @@ describe("Stars A03–A05 admission guards", () => {
         .items.map((i) => i.id)
         .sort()
     ).toEqual(["fact", "handoff"]);
+  });
+});
+
+describe("Stars bounded parallel waves", () => {
+  const org: StarsOrganization = {
+    kind: "organization_draft_v1",
+    team_scope: "org-draft-v1:team",
+    version: 1,
+    changed_by: "owner",
+    changed_at: at,
+    configuration: {
+      name: "Team",
+      autonomy: "A4",
+      resource_limits: { max_concurrent_work: 3 },
+      departments: [{ id: "d", name: "Research", parent_id: null, autonomy: "A4" }],
+      participants: ["a", "b"].map((id) => ({
+        id,
+        name: id,
+        kind: "agent",
+        autonomy: "A4",
+        resource_limits: { max_concurrent_work: 2 }
+      })),
+      assignments: ["a", "b"].map((id) => ({
+        id,
+        participant_id: id,
+        department_id: "d",
+        manager_assignment_id: null,
+        role: "executor",
+        title: id,
+        autonomy: "A4"
+      }))
+    }
+  };
+  const graph = {
+    organization_stage: {
+      team_scope: org.team_scope,
+      organization_version: 1,
+      plan_id: "plan",
+      plan_version: 1,
+      assignments: ["a1", "a2", "b1"].map((id) => ({
+        node_id: id,
+        assignment_id: id[0],
+        participant_id: id[0],
+        effective_autonomy_ceiling: "A4"
+      }))
+    },
+    nodes: ["a1", "a2", "b1"].map((id) => ({ id, attempts: [], status: "ready" }))
+  } as WorkDag;
+  const ready = ["a1", "a2", "b1"];
+
+  it("shares available slots across agents without changing assignments", () => {
+    expect(selectOrganizationParallelWave(org, graph, ready, 2, new Map())).toEqual([
+      "a1",
+      "b1"
+    ]);
+    expect(selectOrganizationParallelWave(org, graph, ready, 3, new Map([["a", 2]]))).toEqual([
+      "b1"
+    ]);
+    expect(
+      selectOrganizationParallelWave(org, graph, ready, 3, new Map([["a", 2], ["b", 1]]))
+    ).toEqual([]);
+  });
+
+  it("waits for dependencies and rejects stale organization snapshots", () => {
+    expect(selectOrganizationParallelWave(org, graph, ["a2"], 2, new Map())).toEqual(["a2"]);
+    expect(
+      selectOrganizationParallelWave({ ...org, version: 2 }, graph, ready, 2, new Map())
+    ).toEqual([]);
   });
 });
