@@ -8,6 +8,7 @@ on:
       - "apps/api/src/supplier-work-delivery.ts"
       - "packages/contracts/src/manager-work.ts"
       - "packages/db/src/manager-work-store.ts"
+      - "apps/api/test/stars-real-team.test.ts"
       - ".github/workflows/windows-desktop.yml"
       - "RELEASE_1_0/INTEGRATED_EVIDENCE_RU.md"
       - "RELEASE_1_0/COMPLETE_ACCEPTANCE_RU.md"
