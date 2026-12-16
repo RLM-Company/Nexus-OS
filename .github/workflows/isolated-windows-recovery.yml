@@ -1,0 +1,39 @@
+name: Isolated Windows checkpoint recovery
+
+on:
+  push:
+    branches:
+      - review/kosmora-windows-recovery-evidence
+
+permissions:
+  contents: read
+
+jobs:
+  recovery:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24.24.0", "26.13.0"]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: be628715beda7dd21ae304be399ca030d78c24c7
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+      - run: pnpm install --frozen-lockfile
+      - name: Reproduce Windows recovery on exact candidate
+        shell: pwsh
+        run: |
+          git rev-parse HEAD
+          node --version
+          pnpm --filter @cosmora/api test:recovery
+          if ($LASTEXITCODE -ne 0) { throw "Windows recovery acceptance failed." }
