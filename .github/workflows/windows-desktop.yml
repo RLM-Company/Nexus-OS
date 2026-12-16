@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "desktop/windows/**"
+      - "scripts/ci-node-image.sh"
       - "apps/api/src/manager-work-routes.ts"
       - "apps/api/src/supplier-work-delivery.ts"
       - "packages/contracts/src/manager-work.ts"

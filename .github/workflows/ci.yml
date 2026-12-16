@@ -243,7 +243,7 @@ jobs:
       - name: Provision official Node test image and pin its local content ID
         shell: bash
         run: |
-          docker pull node:24-bookworm-slim
+          bash scripts/ci-node-image.sh
           image_id=$(docker image inspect --format '{{.Id}}' node:24-bookworm-slim)
           [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
           # Provision the cold Docker/Node layers before the timed integration

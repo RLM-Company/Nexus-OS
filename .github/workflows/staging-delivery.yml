@@ -50,6 +50,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node scripts/build-release.mjs "$GITHUB_SHA" "$RUNNER_TEMP/kosmora-release" staging-transfer
+          bash scripts/ci-node-image.sh
           node scripts/build-image.mjs --release "$RUNNER_TEMP/kosmora-release/kosmora-linux-x64-staging-transfer" --expected-commit "$GITHUB_SHA"
       - name: Export pinned image and bind transport receipt
         id: transfer
