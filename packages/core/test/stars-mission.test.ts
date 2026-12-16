@@ -113,9 +113,9 @@ describe("Stars team mission", () => {
     for (const dependencies of invalidDependencies) {
       expect(applyStarsMissionEvent(initial, { type: "plan", agents, dependencies })).toBe(initial);
     }
-    expect(
-      applyStarsMissionEvent(initial, { type: "plan", agents: [...agents, agents[1]!] })
-    ).toBe(initial);
+    expect(applyStarsMissionEvent(initial, { type: "plan", agents: [...agents, agents[1]!] })).toBe(
+      initial
+    );
   });
 
   it("assigns a manager and two executors with dependencies", () => {

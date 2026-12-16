@@ -41,8 +41,7 @@ export function delegateMission(
   projectId: string,
   zoneByAgent: Record<string, string>
 ): DelegationPlan {
-  const manager =
-    mission.team_scope === org.team_scope ? accountableManager(org, projectId) : null;
+  const manager = mission.team_scope === org.team_scope ? accountableManager(org, projectId) : null;
   const nodes: DelegatedNode[] = [];
   const skipped: DelegationPlan["skipped"] = [];
   const prefix = briefLine(mission);

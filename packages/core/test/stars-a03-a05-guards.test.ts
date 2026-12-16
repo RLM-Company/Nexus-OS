@@ -156,17 +156,26 @@ describe("Stars bounded parallel waves", () => {
 
   it("shares available slots across agents without changing assignments", () => {
     expect(selectOrganizationParallelWave(org, graph, ready, 2, new Map())).toEqual(["a1", "b1"]);
-    expect(selectOrganizationParallelWave(org, graph, ready, 3, new Map([["a", 2]]))).toEqual(["b1"]);
+    expect(selectOrganizationParallelWave(org, graph, ready, 3, new Map([["a", 2]]))).toEqual([
+      "b1"
+    ]);
     expect(
-      selectOrganizationParallelWave(org, graph, ready, 3, new Map([["a", 2], ["b", 1]]))
+      selectOrganizationParallelWave(
+        org,
+        graph,
+        ready,
+        3,
+        new Map([
+          ["a", 2],
+          ["b", 1]
+        ])
+      )
     ).toEqual([]);
   });
 
   it("waits for dependencies and rejects stale organization snapshots", () => {
     expect(selectOrganizationParallelWave(org, graph, ["a2"], 2, new Map())).toEqual(["a2"]);
-    expect(
-      selectOrganizationParallelWave(org, graph, ready, 2, new Map([["a", -1]]))
-    ).toEqual([]);
+    expect(selectOrganizationParallelWave(org, graph, ready, 2, new Map([["a", -1]]))).toEqual([]);
     expect(
       selectOrganizationParallelWave({ ...org, version: 2 }, graph, ready, 2, new Map())
     ).toEqual([]);
