@@ -381,7 +381,12 @@ test("archives an agent only after its open task is resolved", async ({ page, re
   expect(response.status()).toBe(409);
   expect(await response.json()).toMatchObject({ error: "AGENT_HAS_OPEN_TASKS" });
   await expect(
-    page.getByRole("alert").filter({ hasText: "Операция заблокирована: передайте, завершите или отмените незавершённые задачи агента." })
+    page
+      .getByRole("alert")
+      .filter({
+        hasText:
+          "Операция заблокирована: передайте, завершите или отмените незавершённые задачи агента."
+      })
   ).toBeVisible();
 
   const blocked = (await (await request.get(url)).json()) as StarsOrganization;

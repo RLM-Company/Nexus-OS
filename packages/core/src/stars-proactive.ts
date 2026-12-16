@@ -7,7 +7,9 @@ export function canProposeOrganizationInitiative(
   assignmentId: string
 ): boolean {
   const assignment = org.configuration.assignments.find((a) => a.id === assignmentId);
-  const participant = org.configuration.participants.find((p) => p.id === assignment?.participant_id);
+  const participant = org.configuration.participants.find(
+    (p) => p.id === assignment?.participant_id
+  );
   if (!assignment || participant?.kind !== "agent" || participant.initiative_policy === "disabled")
     return false;
   const view = organizationAssignments(org.team_scope, org.configuration).find(
@@ -24,7 +26,9 @@ export function canAutoEvaluateOrganizationInitiative(
   assignmentId: string
 ): boolean {
   const assignment = org.configuration.assignments.find((a) => a.id === assignmentId);
-  const participant = org.configuration.participants.find((p) => p.id === assignment?.participant_id);
+  const participant = org.configuration.participants.find(
+    (p) => p.id === assignment?.participant_id
+  );
   return (
     participant?.initiative_policy !== "manual" &&
     canProposeOrganizationInitiative(org, assignmentId) &&

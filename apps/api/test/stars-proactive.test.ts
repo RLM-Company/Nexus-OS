@@ -4,7 +4,11 @@ import type {
   StarsProactiveRule,
   StarsProactivePage
 } from "@cosmora/contracts";
-import { canAutoEvaluateOrganizationInitiative, canProposeOrganizationInitiative, nextDispatchAt } from "@cosmora/core";
+import {
+  canAutoEvaluateOrganizationInitiative,
+  canProposeOrganizationInitiative,
+  nextDispatchAt
+} from "@cosmora/core";
 import { openDatabase, runMigrations, StarsOrgStore } from "@cosmora/db";
 import Fastify from "fastify";
 import { expect, it } from "vitest";
@@ -169,7 +173,9 @@ it("enforces individual initiative ceilings independently of the organization au
       ...config,
       autonomy: "A5",
       departments: config.departments.map((d) => ({ ...d, autonomy: "A5" })),
-      participants: config.participants.map((p) => p.kind === "agent" ? { ...p, autonomy: "A5" } : p),
+      participants: config.participants.map((p) =>
+        p.kind === "agent" ? { ...p, autonomy: "A5" } : p
+      ),
       assignments: config.assignments.map((a) => ({ ...a, autonomy: "A5" }))
     };
     const org = store.createOrganization("alice", "alice", "initiative-policy", initial);

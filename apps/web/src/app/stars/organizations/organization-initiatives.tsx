@@ -234,63 +234,67 @@ export function OrganizationInitiatives({
       <button type="button" disabled={busy} onClick={() => load()}>
         Обновить инициативы
       </button>
-      {page.items.filter((rule) =>
-        !participantId || organization.configuration.assignments.some(
-          (a) => a.id === rule.input.assignment_id && a.participant_id === participantId
-        )
-      ).map((rule) => (
-        <section key={rule.id} className={styles.panel}>
-          <strong>
-            {rule.input.title} · {statuses[rule.status]}
-          </strong>
-          <p>{rule.input.goal}</p>
-          <small>
-            Срок: {rule.due_at} · Предложений: {rule.recorded_count} ·{" "}
-            {rule.input.automatic_evaluation
-              ? "Ограниченный автоматический допуск"
-              : "Ручной режим"}
-          </small>
-          {rule.occurrence && <p>Последняя запись: {rule.occurrence.recorded_at}</p>}
-          <InitiativeExecution
-            key={rule.id + ":" + rule.version}
-            rule={rule}
-            organization={organization}
-            disabled={disabled || busy}
-            run={run}
-            reload={() => load()}
-          />
-          {(["dismiss", "cancel"] as const)
-            .filter((action) =>
-              action === "dismiss"
-                ? rule.status === "pending_review" && !rule.input.automatic_evaluation
-                : !rule.input.automatic_evaluation &&
-                  !["cancelled", "completed"].includes(rule.status)
+      {page.items
+        .filter(
+          (rule) =>
+            !participantId ||
+            organization.configuration.assignments.some(
+              (a) => a.id === rule.input.assignment_id && a.participant_id === participantId
             )
-            .map((action) => (
-              <button
-                key={action}
-                type="button"
-                disabled={disabled || busy}
-                onClick={() =>
-                  void run(async (signal) => {
-                    const next = await membershipRequest<StarsProactiveRule>(
-                      url + "/" + encodeURIComponent(rule.id) + "/review",
-                      signal,
-                      "POST",
-                      { expected_version: rule.version, action }
-                    );
-                    if (signal.aborted) return;
-                    if (next.id !== rule.id || next.version !== rule.version + 1)
-                      throw Error("RECEIPT_MISMATCH");
-                    put(next);
-                  })
-                }
-              >
-                {action === "dismiss" ? "Отметить рассмотренным" : "Отменить расписание"}
-              </button>
-            ))}
-        </section>
-      ))}
+        )
+        .map((rule) => (
+          <section key={rule.id} className={styles.panel}>
+            <strong>
+              {rule.input.title} · {statuses[rule.status]}
+            </strong>
+            <p>{rule.input.goal}</p>
+            <small>
+              Срок: {rule.due_at} · Предложений: {rule.recorded_count} ·{" "}
+              {rule.input.automatic_evaluation
+                ? "Ограниченный автоматический допуск"
+                : "Ручной режим"}
+            </small>
+            {rule.occurrence && <p>Последняя запись: {rule.occurrence.recorded_at}</p>}
+            <InitiativeExecution
+              key={rule.id + ":" + rule.version}
+              rule={rule}
+              organization={organization}
+              disabled={disabled || busy}
+              run={run}
+              reload={() => load()}
+            />
+            {(["dismiss", "cancel"] as const)
+              .filter((action) =>
+                action === "dismiss"
+                  ? rule.status === "pending_review" && !rule.input.automatic_evaluation
+                  : !rule.input.automatic_evaluation &&
+                    !["cancelled", "completed"].includes(rule.status)
+              )
+              .map((action) => (
+                <button
+                  key={action}
+                  type="button"
+                  disabled={disabled || busy}
+                  onClick={() =>
+                    void run(async (signal) => {
+                      const next = await membershipRequest<StarsProactiveRule>(
+                        url + "/" + encodeURIComponent(rule.id) + "/review",
+                        signal,
+                        "POST",
+                        { expected_version: rule.version, action }
+                      );
+                      if (signal.aborted) return;
+                      if (next.id !== rule.id || next.version !== rule.version + 1)
+                        throw Error("RECEIPT_MISMATCH");
+                      put(next);
+                    })
+                  }
+                >
+                  {action === "dismiss" ? "Отметить рассмотренным" : "Отменить расписание"}
+                </button>
+              ))}
+          </section>
+        ))}
       {page.next_cursor && (
         <button type="button" disabled={busy} onClick={() => load(page.next_cursor!)}>
           Ещё инициативы

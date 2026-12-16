@@ -1965,7 +1965,10 @@ export class StarsOrgStore {
     participantId?: string
   ): StarsProactivePage {
     const org = this.organization(scope, owner);
-    if (!org || (participantId && !org.configuration.participants.some((p) => p.id === participantId)))
+    if (
+      !org ||
+      (participantId && !org.configuration.participants.some((p) => p.id === participantId))
+    )
       throw new StarsOrganizationStoreError("NOT_FOUND");
     const ids = org.configuration.assignments
       .filter((a) => a.participant_id === participantId)
