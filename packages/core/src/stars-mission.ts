@@ -170,7 +170,7 @@ const terminal = (state: StarsMission) =>
  * agent. Human/owner scopes are never inferred from mission membership. */
 export function canReadContext(state: StarsMission, agentId: string, scope: string): boolean {
   const member = agent(state, agentId);
-  if (!member) return false;
+  if (!member || ["failed", "replaced", "cancelled"].includes(member.status)) return false;
   return scope === state.team_scope || member.context_scopes.includes(scope);
 }
 
@@ -216,6 +216,30 @@ export function applyStarsMissionEvent(
       const roles = event.agents.filter((a) => a.role === "manager");
       const executors = event.agents.filter((a) => a.role === "executor");
       if (roles.length !== 1 || executors.length < 1) return state;
+      const ids = new Set(event.agents.map((a) => a.id));
+      if (ids.size !== event.agents.length) return state;
+      const dependencies = event.dependencies ?? {};
+      if (
+        Object.entries(dependencies).some(
+          ([id, deps]) =>
+            !ids.has(id) ||
+            new Set(deps).size !== deps.length ||
+            deps.some((dep) => !ids.has(dep) || dep === id)
+        )
+      )
+        return state;
+      const resolved = new Set<string>();
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const id of ids) {
+          if (!resolved.has(id) && (dependencies[id] ?? []).every((dep) => resolved.has(dep))) {
+            resolved.add(id);
+            changed = true;
+          }
+        }
+      }
+      if (resolved.size !== ids.size) return state;
       const agents: MissionAgent[] = event.agents.map((a) => ({
         id: a.id,
         role: a.role,
@@ -385,10 +409,20 @@ export function applyStarsMissionEvent(
     }
     case "combine": {
       if (state.stage !== "verifying") return state;
-      const manager = state.agents.find((a) => a.role === "manager");
-      const verified = state.results.filter((r) => r.verification === "verified");
-      if (!manager || verified.length < 1) return state;
-      if (state.results.some((r) => r.verification === "pending")) return state;
+      const manager = state.agents.find(
+        (a) => a.role === "manager" && !["failed", "replaced", "cancelled"].includes(a.status)
+      );
+      const executors = state.agents.filter((a) => a.role === "executor" && a.status !== "replaced");
+      if (!manager || !event.summary.trim() || !executors.length) return state;
+      if (
+        executors.some(
+          (a) =>
+            a.status !== "completed" ||
+            !state.results.some((r) => r.agent_id === a.id && r.verification === "verified")
+        ) ||
+        state.results.some((r) => r.verification === "pending")
+      )
+        return state;
       return bump(
         {
           ...state,
