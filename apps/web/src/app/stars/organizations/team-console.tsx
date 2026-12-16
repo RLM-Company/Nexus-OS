@@ -12,6 +12,7 @@ import type {
   AutonomyLevel,
   OrganizationCanvas,
   OrganizationCanvasView,
+  OrganizationAgentAppearance,
   OrganizationMessagePage,
   OrganizationTaskPlanPage,
   StarsOrganization,
@@ -490,6 +491,7 @@ export function TeamConsole({
   const [tour, showTour] = useState(false);
   const [skins, setSkins] = useState<Record<string, Look>>({});
   const [look, styleAgent] = useState<Look>({ skin: "orbi", mood: "idle" });
+  const [planetColor, setPlanetColor] = useState<OrganizationAgentAppearance["planet_color"]>("sand");
   const [popup, pop] = useState<{ x: number; y: number; id: string } | null>(null);
   const [line, trace] = useState<{ from: string; x: number; y: number } | null>(null);
   const [ready, init] = useState(false);
@@ -506,7 +508,10 @@ export function TeamConsole({
   const animated = motion && !reduced;
   const costume = (id: string): Look => {
     const i = planets.findIndex((p) => p.participant_id === id);
-    const choice = skins[id] ?? { skin: looks[Math.max(0, i) % looks.length]!, mood: "idle" };
+    const choice =
+      draft.participants.find((p) => p.id === id)?.appearance ??
+      skins[id] ??
+      { skin: looks[Math.max(0, i) % looks.length]!, mood: "idle" };
     return planets[i]?.status === "paused" ? { ...choice, mood: "sleep" } : choice;
   };
   useEffect(() => {
@@ -905,9 +910,10 @@ export function TeamConsole({
     pop(null);
     styleAgent(
       next === "edit"
-        ? (skins[selected] ?? costume(selected))
+        ? (participant?.appearance ?? skins[selected] ?? costume(selected))
         : { skin: looks[planets.length % looks.length]!, mood: "idle" }
     );
+    setPlanetColor(next === "edit" ? (participant?.appearance?.planet_color ?? planet?.color ?? "sand") : "sand");
     setFormError("");
     setLevel(next === "create" ? "A2" : (participant?.autonomy ?? "A2"));
     setFormMode(next);
@@ -969,12 +975,13 @@ export function TeamConsole({
       );
       if (source) coords.set(created.id, { x: bounds(source.x + 150), y: bounds(source.y + 100) });
       placement.current = { id: created.id, coords };
-      setSkins((current) => ({ ...current, [created.id]: costume(participant.id) }));
+      // Persisted appearance is copied by copyAgent; local-only legacy looks remain local.
+      if (!created.appearance) setSkins((current) => ({ ...current, [created.id]: costume(participant.id) }));
       onSave(next);
       setSelected(created.id);
       setSelectedEdge("");
       setInspectorTab("overview");
-      setNotice("Создана отдельная копия агента. Она приостановлена до вашего решения.");
+      setNotice("Копия подготовлена. Ожидается подтверждение сохранения.");
     } catch (error) {
       setMapIssue(error instanceof Error ? error.message : "Не удалось скопировать агента.");
     }
@@ -1018,7 +1025,10 @@ export function TeamConsole({
           satellite: data.get("satellite") === "on"
         });
         const id = next.participants[next.participants.length - 1]!.id;
-        setSkins((current) => ({ ...current, [id]: look }));
+        const created = next.participants[next.participants.length - 1]!;
+        created.appearance = { ...look, planet_color: planetColor };
+        if (created.agent_profile && field(data, "behavior").trim())
+          created.agent_profile.behavior = field(data, "behavior").trim();
         if (spawn.current && data.get("satellite") !== "on")
           placement.current = {
             id,
@@ -1052,7 +1062,9 @@ export function TeamConsole({
                   autonomy: level,
                   ...(p.kind === "agent"
                     ? {
+                        appearance: { ...look, planet_color: planetColor },
                         agent_profile: {
+                          ...p.agent_profile,
                           function: fn,
                           behavior:
                             field(data, "behavior").trim() ||
@@ -1067,7 +1079,7 @@ export function TeamConsole({
               : p
           )
         };
-        setSkins((current) => ({ ...current, [participant.id]: look }));
+        if (participant.kind === "human") setSkins((current) => ({ ...current, [participant.id]: look }));
         onSave(next);
         closeForm();
       }
@@ -2209,6 +2221,21 @@ export function TeamConsole({
               {formMode === "create" || formMode === "edit" ? (
                 <>
                   <Wardrobe look={look} onChange={styleAgent} />
+                  {(formMode === "create" || participant?.kind === "agent") && (
+                    <label className="form-label">
+                      Цвет планеты
+                      <select
+                        className="form-input"
+                        value={planetColor}
+                        onChange={(e) => setPlanetColor(e.target.value as OrganizationAgentAppearance["planet_color"])}
+                      >
+                        <option value="sand">Песочный</option>
+                        <option value="ice">Ледяной</option>
+                        <option value="blue">Синий</option>
+                        <option value="slate">Графитовый</option>
+                      </select>
+                    </label>
+                  )}
                   <label className="form-label">
                     Имя
                     <input

@@ -50,7 +50,8 @@ export function teamPlanets(
       y: i === 0 ? 350 : 350 + Math.sin(angle) * (215 + Math.floor((i - 1) / 10) * 90),
       color: ["sand", "ice", "blue", "slate"][i % 4] as TeamPlanet["color"],
       satellite_of: null,
-      ...saved
+      ...saved,
+      ...(p.appearance ? { color: p.appearance.planet_color } : {})
     };
   });
   for (const node of nodes) {

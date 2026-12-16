@@ -181,3 +181,16 @@ describe("agent lifecycle and profile revisions", () => {
     expect(() => validateOrganizationRevision(previous, next)).toThrow("INVALID_ORGANIZATION");
   });
 });
+
+it("validates server-synced appearance without altering agent authority", () => {
+  const input = fixture();
+  const before = organizationAssignments(scope, input);
+  input.participants[0]!.appearance = { skin: "orbi", mood: "happy", planet_color: "ice" };
+  expect(organizationAssignments(scope, input)).toEqual(before);
+  input.participants[0]!.appearance.skin = "https://example.invalid/tracker.png";
+  expect(() => organizationAssignments(scope, input)).toThrow("INVALID_ORGANIZATION");
+  input.participants[0]!.appearance.skin = "data:image/svg+xml;base64,AAAA";
+  expect(() => organizationAssignments(scope, input)).toThrow("INVALID_ORGANIZATION");
+  input.participants[0]!.appearance.skin = "data:image/webp;base64," + "A".repeat(24576);
+  expect(() => organizationAssignments(scope, input)).toThrow("INVALID_ORGANIZATION");
+});

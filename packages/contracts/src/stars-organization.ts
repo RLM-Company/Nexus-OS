@@ -101,6 +101,25 @@ export type OrganizationResourceUsage = {
     usage: OrganizationResourceCounters;
   }>;
 };
+export const OrganizationAgentAppearanceSchema = Type.Object(
+  {
+    skin: Type.Union([
+      Type.String({
+        pattern: "^(violet|sky|rose|ruby|mint|amber|sun|mercury|venus|earth|moon|mars|jupiter|saturn|uranus|neptune|pluto|nova|orbi|nebula|pulsar|eclipse|comet|atlas|quasar)$"
+      }),
+      Type.String({ pattern: "^data:image/webp;base64,[A-Za-z0-9+/]+={0,2}$", maxLength: 24576 })
+    ]),
+    mood: Type.String({ pattern: "^(idle|happy|wink|think|work|sleep|wow)$" }),
+    planet_color: Type.Union([
+      Type.Literal("sand"),
+      Type.Literal("ice"),
+      Type.Literal("blue"),
+      Type.Literal("slate")
+    ])
+  },
+  { additionalProperties: false }
+);
+export type OrganizationAgentAppearance = Static<typeof OrganizationAgentAppearanceSchema>;
 const Participant = Type.Object(
   {
     id: LocalId,
@@ -110,6 +129,7 @@ const Participant = Type.Object(
     status: Type.Optional(Lifecycle),
     archived: Type.Optional(Type.Boolean()),
     agent_profile: Type.Optional(AgentProfile),
+    appearance: Type.Optional(OrganizationAgentAppearanceSchema),
     resource_limits: Type.Optional(OrganizationResourceLimitsSchema)
   },
   { additionalProperties: false }

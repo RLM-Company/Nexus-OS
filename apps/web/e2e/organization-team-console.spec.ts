@@ -370,7 +370,7 @@ test("archives an agent only after its open task is resolved", async ({ page, re
   await page.getByRole("button", { name: "Агенты", exact: true }).click();
   await page.getByText("Расширенная структура и назначения", { exact: true }).click();
   const roster = page.getByRole("region", { name: "Схема организации", exact: true });
-  await roster.getByRole("button", { name: /Рина/ }).click();
+  await roster.getByRole("button", { name: /^Рина Агент ·/ }).click();
   page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: "Переместить в архив", exact: true }).click();
   await page.getByRole("button", { name: "Сохранить структуру", exact: true }).click();

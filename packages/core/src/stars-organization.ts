@@ -25,6 +25,14 @@ const ceiling = (...levels: AutonomyLevel[]): AutonomyLevel =>
 /** Validate a draft. Human roster positions are not accepted account memberships. */
 export function organizationAssignments(teamScope: string, input: StarsOrganizationInput) {
   if (!isStarsOrganizationScope(teamScope) || !isStarsOrganizationInput(input)) return invalid();
+  // Bound embedded avatar storage across every roster snapshot.
+  if (
+    input.participants.reduce(
+      (sum, p) => sum + (p.appearance?.skin.startsWith("data:") ? p.appearance.skin.length : 0),
+      0
+    ) > 262144
+  )
+    return invalid();
   const departments = index(input.departments);
   const participants = index(input.participants);
   const assignments = index(input.assignments);
@@ -51,7 +59,8 @@ export function organizationAssignments(teamScope: string, input: StarsOrganizat
     departmentLevels.set(department.id, limit);
   }
   for (const participant of participants.values()) {
-    if (participant.kind === "human" && (participant.agent_profile || participant.archived))
+    if (participant.kind === "human" &&
+      (participant.agent_profile || participant.archived || participant.appearance))
       return invalid();
     if (
       participant.agent_profile &&
