@@ -702,6 +702,37 @@ export class ManagerWorkStore {
   /** Aggregate retained durable Work counters across all projects, versions
    * and attempts of this organization. Reassignments charge the actual actor.
    * Reserved tokens deliberately remain conservative, not provider usage. */
+  /** Durable occupied slots, including queued work and pending approvals.
+   * Scope by the owner, team and original/reassigned participant. */
+  organizationActiveSlots(owner: string, org: StarsOrganization): Map<string, number> {
+    this.assertWritable(owner);
+    const rows = this.sqlite
+      .prepare(
+        `SELECT COALESCE(json_extract(w.state_json,'$.dag_binding.organization_reassignment.participant_id'),
+          json_extract(a.value,'$.participant_id')) AS participant_id, COUNT(*) AS count
+       FROM manager_work w JOIN work_dags d ON d.id=json_extract(w.state_json,'$.dag_binding.graph_id')
+         AND d.owner_id=w.owner_id AND d.project_id=w.project_id
+       JOIN json_each(d.state_json,'$.organization_stage.assignments') a
+         ON json_extract(a.value,'$.node_id')=json_extract(w.state_json,'$.dag_binding.node_id')
+       WHERE w.owner_id=? AND json_extract(d.state_json,'$.organization_stage.team_scope')=?
+         AND json_extract(w.state_json,'$.dag_binding.organization_dispatch')=1
+         AND json_extract(w.state_json,'$.status') IN ('queued','running','awaiting_approval')
+       GROUP BY participant_id`
+      )
+      .all(owner, org.team_scope) as Array<{ participant_id: string; count: number }>;
+    const slots = new Map<string, number>();
+    for (const row of rows) {
+      if (
+        typeof row.participant_id !== "string" ||
+        !Number.isSafeInteger(row.count) ||
+        row.count < 0
+      )
+        throw new ManagerWorkConflict("ORGANIZATION_RESOURCE_COUNTER_INVALID");
+      slots.set(row.participant_id, row.count);
+    }
+    return slots;
+  }
+
   organizationResourceUsage(owner: string, org: StarsOrganization): OrganizationResourceUsage {
     this.assertWritable(owner);
     const zero = (): OrganizationResourceCounters => ({
