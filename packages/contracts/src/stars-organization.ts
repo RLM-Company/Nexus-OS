@@ -105,7 +105,8 @@ export const OrganizationAgentAppearanceSchema = Type.Object(
   {
     skin: Type.Union([
       Type.String({
-        pattern: "^(violet|sky|rose|ruby|mint|amber|sun|mercury|venus|earth|moon|mars|jupiter|saturn|uranus|neptune|pluto|nova|orbi|nebula|pulsar|eclipse|comet|atlas|quasar)$"
+        pattern:
+          "^(violet|sky|rose|ruby|mint|amber|sun|mercury|venus|earth|moon|mars|jupiter|saturn|uranus|neptune|pluto|nova|orbi|nebula|pulsar|eclipse|comet|atlas|quasar)$"
       }),
       Type.String({ pattern: "^data:image/webp;base64,[A-Za-z0-9+/]+={0,2}$", maxLength: 24576 })
     ]),
