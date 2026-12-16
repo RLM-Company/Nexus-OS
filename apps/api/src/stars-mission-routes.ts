@@ -648,9 +648,22 @@ export function registerStarsMissionRoutes({
       )
         return reply.code(409).send({ error: "STARS_MISSION_NOT_READY" });
       try {
+        const brief = (mission as Parameters<typeof applyStarsMissionEvent>[0]).brief;
+        // Carry the immutable brief into every real Work part; do not silently
+        // discard acceptance criteria when binding a mission to a team.
+        const goal = [
+          mission.goal,
+          ...(brief?.input_versions.length
+            ? ["Входные версии: " + brief.input_versions.join("; ")]
+            : []),
+          ...(brief?.criteria.length ? ["Критерии: " + brief.criteria.join("; ")] : []),
+          ...(brief?.acceptance_rules.length
+            ? ["Условия приёмки: " + brief.acceptance_rules.join("; ")]
+            : [])
+        ].join("\n\n");
         const active = teamRuns.activate(identity, mission.team_scope, composition_id, {
           runKey: "stars:" + createHash("sha256").update(mission.id).digest("hex"),
-          goal: mission.goal,
+          goal,
           managerInstance: manager_instance_id
         });
         const graph = dag.get(active.graph_id, owner, mission.team_scope);

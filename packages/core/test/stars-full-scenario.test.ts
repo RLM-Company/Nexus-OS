@@ -97,7 +97,11 @@ describe("Stars full acceptance scenario", () => {
     const p1Plan = delegateMission(state, composition, "p1", { a1: "research" });
     const p2Plan = delegateMission(state, composition, "p2", { a1: "research", a2: "delivery" });
     expect(p1Plan.nodes[0]!.goal).toContain("materials@4");
-    expect(p2Plan.nodes[0]!.depends_on).toEqual(["a1"]); // зависимый общий результат
+    // A separate project cannot silently depend on an omitted foreign node.
+    expect(p2Plan.nodes).toEqual([]);
+    expect(p2Plan.skipped.find((entry) => entry.agent_id === "a2")?.reason).toContain(
+      "зависимость"
+    );
 
     // Отказ исполнителя и явная замена с точным пакетом передачи.
     state = applyStarsMissionEvent(state, {
