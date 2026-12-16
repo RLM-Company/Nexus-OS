@@ -66,7 +66,7 @@ describe("Stars A03–A05 admission guards", () => {
     const knowledge: AgentKnowledge[] = [
       fact,
       handoff,
-      { ...handoff, id: "unnamed", handoff_to: undefined },
+      { ...fact, id: "unnamed", kind: "handoff" },
       { ...fact, id: "foreign", origin: { owner_id: "owner", business_id: "b2" } }
     ];
     const request = {
@@ -128,7 +128,7 @@ describe("Stars bounded parallel waves", () => {
       }))
     }
   };
-  const graph = {
+  const graph: Pick<WorkDag, "organization_stage" | "nodes"> = {
     organization_stage: {
       team_scope: org.team_scope,
       organization_version: 1,
@@ -136,23 +136,27 @@ describe("Stars bounded parallel waves", () => {
       plan_version: 1,
       assignments: ["a1", "a2", "b1"].map((id) => ({
         node_id: id,
-        assignment_id: id[0],
-        participant_id: id[0],
+        assignment_id: id[0]!,
+        participant_id: id[0]!,
         effective_autonomy_ceiling: "A4"
       }))
     },
-    nodes: ["a1", "a2", "b1"].map((id) => ({ id, attempts: [], status: "ready" }))
-  } as WorkDag;
+    nodes: ["a1", "a2", "b1"].map((id) => ({
+      id,
+      title: id,
+      goal: "Review",
+      depends_on: [],
+      attempts: [],
+      artifacts: [],
+      status: "pending",
+      blocked_reason: null
+    }))
+  };
   const ready = ["a1", "a2", "b1"];
 
   it("shares available slots across agents without changing assignments", () => {
-    expect(selectOrganizationParallelWave(org, graph, ready, 2, new Map())).toEqual([
-      "a1",
-      "b1"
-    ]);
-    expect(selectOrganizationParallelWave(org, graph, ready, 3, new Map([["a", 2]]))).toEqual([
-      "b1"
-    ]);
+    expect(selectOrganizationParallelWave(org, graph, ready, 2, new Map())).toEqual(["a1", "b1"]);
+    expect(selectOrganizationParallelWave(org, graph, ready, 3, new Map([["a", 2]]))).toEqual(["b1"]);
     expect(
       selectOrganizationParallelWave(org, graph, ready, 3, new Map([["a", 2], ["b", 1]]))
     ).toEqual([]);
@@ -160,6 +164,9 @@ describe("Stars bounded parallel waves", () => {
 
   it("waits for dependencies and rejects stale organization snapshots", () => {
     expect(selectOrganizationParallelWave(org, graph, ["a2"], 2, new Map())).toEqual(["a2"]);
+    expect(
+      selectOrganizationParallelWave(org, graph, ready, 2, new Map([["a", -1]]))
+    ).toEqual([]);
     expect(
       selectOrganizationParallelWave({ ...org, version: 2 }, graph, ready, 2, new Map())
     ).toEqual([]);
