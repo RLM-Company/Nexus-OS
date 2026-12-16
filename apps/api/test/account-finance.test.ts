@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { instantiateDocumentTemplate } from "@cosmora/core";
 import { SharedOwnerBudget } from "../src/account-settings/shared-owner-budget.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { Value } from "typebox/value";
@@ -8,6 +10,8 @@ import path from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { AccountFinanceSummarySchema, type AccountFinanceSummary } from "@cosmora/contracts";
 import {
+  DocumentGenerationStore,
+  DocumentsV2Store,
   GeneralChatStore,
   IdentityStore,
   ProjectStore,
@@ -547,4 +551,61 @@ describe("one dispatch per owner budget attempt", () => {
     budget.releaseBeforeDispatch({ ...input, reason: "local_before_dispatch" });
     expect(budget.reserve(input)).toBe(true);
   });
+
+  it("binds Studio review to its own running job and rejects a duplicate dispatch", async () => {
+    const { store, budget, input } = await setup();
+    const scope = { project_id: input.projectId, owner_id: input.ownerId };
+    const docs = new DocumentsV2Store(store.sqlite);
+    const doc = docs.create(
+      scope,
+      instantiateDocumentTemplate({
+        template_id: "academic-essay",
+        template_revision: 1,
+        title: "Review"
+      })
+    );
+    const id = randomUUID();
+    const request = { ...input, runId: id, generation: "documents-v2" as const };
+    expect(budget.reserve(request)).toBe(false);
+    new DocumentGenerationStore(store.sqlite, docs).begin(scope, {
+      id,
+      document_id: doc.id,
+      revision: 1,
+      kind: "review",
+      block_id: null,
+      input_sha256: "a".repeat(64)
+    });
+    expect(budget.reserve({ ...input, runId: id })).toBe(false);
+    expect(budget.reserve(request)).toBe(true);
+    expect(budget.reserve(request)).toBe(false);
+    store.sqlite
+      .prepare("UPDATE documents_v2_generation_jobs SET status='cancelling' WHERE id=?")
+      .run(id);
+    expect(budget.reserve({ ...request, attempt: 1, route: { ...input.route, attempt: 1 } })).toBe(
+      false
+    );
+  });
+  it.each(["tables-v2", "custom-connectors-v2"] as const)(
+    "allows scoped transient %s jobs once",
+    async (generation) => {
+      const { store, budget, input } = await setup();
+      const request = { ...input, runId: randomUUID(), generation };
+      expect(budget.reserve({ ...request, ownerId: "other" })).toBe(false);
+      expect(budget.reserve({ ...request, runId: input.runId })).toBe(false);
+      expect(budget.reserve(request)).toBe(true);
+      store.completeAuxiliary(
+        input.ownerId,
+        request.runId,
+        0,
+        "document",
+        "provider",
+        "model",
+        4,
+        7,
+        1,
+        "USD"
+      );
+      expect(budget.reserve(request)).toBe(false);
+    }
+  );
 });

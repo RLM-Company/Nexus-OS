@@ -22,6 +22,7 @@ export class SharedOwnerBudget implements DocumentAnswerOwnerBudget, CodeOwnerBu
     runId: string;
     attempt: number;
     projectId: string;
+    generation?: "documents-v2" | "tables-v2" | "custom-connectors-v2";
     route: ModelRouteAttempt;
   }): boolean;
   reserve(
@@ -32,6 +33,7 @@ export class SharedOwnerBudget implements DocumentAnswerOwnerBudget, CodeOwnerBu
           runId: string;
           attempt: number;
           projectId: string;
+          generation?: "documents-v2" | "tables-v2" | "custom-connectors-v2";
           route: ModelRouteAttempt;
         },
     runId?: string,
@@ -71,7 +73,7 @@ export class SharedOwnerBudget implements DocumentAnswerOwnerBudget, CodeOwnerBu
         r.provider_id,
         r.model_id,
         "model_tokens",
-        typeof input === "string" ? "document" : "project"
+        typeof input === "string" ? "document" : (input.generation ?? "project")
       );
       return true;
     } catch (error) {
