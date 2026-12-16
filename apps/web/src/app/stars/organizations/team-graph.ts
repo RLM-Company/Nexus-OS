@@ -262,6 +262,7 @@ export function copyAgent(
         autonomy: source.autonomy,
         status: "paused",
         ...(source.appearance ? { appearance: { ...source.appearance } } : {}),
+        ...(source.initiative_policy ? { initiative_policy: source.initiative_policy } : {}),
         agent_profile: profile
       }
     ],

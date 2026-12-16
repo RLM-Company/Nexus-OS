@@ -373,12 +373,15 @@ test("archives an agent only after its open task is resolved", async ({ page, re
   await roster.getByRole("button", { name: /^Рина Агент ·/ }).click();
   page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: "Переместить в архив", exact: true }).click();
+  const rejected = page.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.url().includes("/api/v1/stars/organizations/")
+  );
   await page.getByRole("button", { name: "Сохранить структуру", exact: true }).click();
+  const response = await rejected;
+  expect(response.status()).toBe(409);
+  expect(await response.json()).toMatchObject({ error: "AGENT_HAS_OPEN_TASKS" });
   await expect(
-    page.getByText(
-      "Операция заблокирована: сначала завершите и подтвердите незавершённые задачи агента.",
-      { exact: true }
-    )
+    page.getByRole("alert").filter({ hasText: "Операция заблокирована: передайте, завершите или отмените незавершённые задачи агента." })
   ).toBeVisible();
 
   const blocked = (await (await request.get(url)).json()) as StarsOrganization;

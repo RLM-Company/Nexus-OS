@@ -273,7 +273,7 @@ export default function OrganizationsPage({
       (error) => {
         if (error instanceof RequestError && error.code === "AGENT_HAS_OPEN_TASKS") {
           setIssue(
-            "Операция заблокирована: сначала завершите и подтвердите незавершённые задачи агента."
+            "Операция заблокирована: передайте, завершите или отмените незавершённые задачи агента."
           );
         } else if (error instanceof RequestError && error.code === "AGENT_HAS_ACTIVE_WORK") {
           setIssue("Агент ещё выполняет работу. Сначала остановите её и дождитесь завершения.");

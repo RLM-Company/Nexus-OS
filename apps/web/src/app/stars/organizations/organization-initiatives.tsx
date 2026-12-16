@@ -88,8 +88,11 @@ export function OrganizationInitiatives({
   };
   const load = (after?: string) =>
     void run(async (signal) => {
+      const query = new URLSearchParams();
+      if (after) query.set("after", after);
+      if (participantId) query.set("participant_id", participantId);
       const next = await membershipRequest<StarsProactivePage>(
-        url + (after ? "?after=" + encodeURIComponent(after) : ""),
+        url + (query.size ? "?" + query.toString() : ""),
         signal
       );
       if (signal.aborted) return;
@@ -221,7 +224,7 @@ export function OrganizationInitiatives({
         </button>
       </fieldset>
       <InitiativeAutomationSetup
-        participantId={participantId}
+        {...(participantId ? { participantId } : {})}
         organization={organization}
         disabled={disabled || busy || Boolean(pending)}
         run={run}

@@ -1272,7 +1272,7 @@ export function TeamConsole({
         )}
         {(issue || mapIssue) && (
           <p role="alert" className="console-notice error">
-            {issue || mapIssue}
+            <span>{issue || mapIssue}</span>
             {mapIssue && (
               <button
                 onClick={() => {

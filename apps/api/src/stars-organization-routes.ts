@@ -1923,12 +1923,32 @@ export function registerStarsOrganizationRoutes(
       )
   );
 
-  app.get<{ Params: { teamScope: string }; Querystring: { after?: string } }>(
+  app.get<{
+    Params: { teamScope: string };
+    Querystring: { after?: string; participant_id?: string };
+  }>(
     base + "/:teamScope/initiatives",
-    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, querystring: memberQuery } },
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        querystring: Type.Object(
+          {
+            after: Type.Optional(Type.String({ pattern: "^[a-f0-9-]{36}$" })),
+            participant_id: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" }))
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
     (request, reply) =>
       ownerOnly(request, reply, (identity) =>
-        store.listProactiveRules(request.params.teamScope, identity.owner_id, request.query.after)
+        store.listProactiveRules(
+          request.params.teamScope,
+          identity.owner_id,
+          request.query.after,
+          request.query.participant_id
+        )
       )
   );
   app.post<{ Params: { teamScope: string }; Body: StarsProactiveInput }>(

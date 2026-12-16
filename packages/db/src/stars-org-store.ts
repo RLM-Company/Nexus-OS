@@ -1958,13 +1958,30 @@ export class StarsOrgStore {
     });
   }
 
-  listProactiveRules(scope: string, owner: string, after = ""): StarsProactivePage {
-    if (!this.organization(scope, owner)) throw new StarsOrganizationStoreError("NOT_FOUND");
+  listProactiveRules(
+    scope: string,
+    owner: string,
+    after = "",
+    participantId?: string
+  ): StarsProactivePage {
+    const org = this.organization(scope, owner);
+    if (!org || (participantId && !org.configuration.participants.some((p) => p.id === participantId)))
+      throw new StarsOrganizationStoreError("NOT_FOUND");
+    const ids = org.configuration.assignments
+      .filter((a) => a.participant_id === participantId)
+      .map((a) => a.id);
     const rows = this.sqlite
       .prepare(
-        "SELECT id,state_json FROM stars_proactive_rules WHERE owner_id=? AND team_scope=? AND id>? ORDER BY id LIMIT 51"
+        `SELECT id,state_json FROM stars_proactive_rules
+         WHERE owner_id=? AND team_scope=? AND id>?
+           AND (? IS NULL OR json_extract(state_json,'$.input.assignment_id') IN
+             (SELECT value FROM json_each(?)))
+         ORDER BY id LIMIT 51`
       )
-      .all(owner, scope, after) as Array<{ id: string; state_json: string }>;
+      .all(owner, scope, after, participantId ?? null, JSON.stringify(ids)) as Array<{
+      id: string;
+      state_json: string;
+    }>;
     return {
       items: rows.slice(0, 50).map((r) => JSON.parse(r.state_json) as StarsProactiveRule),
       next_cursor: rows.length > 50 ? rows[49]!.id : null
