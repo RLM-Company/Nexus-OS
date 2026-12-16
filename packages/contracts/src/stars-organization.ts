@@ -131,6 +131,9 @@ const Participant = Type.Object(
     archived: Type.Optional(Type.Boolean()),
     agent_profile: Type.Optional(AgentProfile),
     appearance: Type.Optional(OrganizationAgentAppearanceSchema),
+    initiative_policy: Type.Optional(
+      Type.Union([Type.Literal("disabled"), Type.Literal("manual"), Type.Literal("automatic")])
+    ),
     resource_limits: Type.Optional(OrganizationResourceLimitsSchema)
   },
   { additionalProperties: false }

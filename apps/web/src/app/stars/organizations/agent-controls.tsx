@@ -41,6 +41,9 @@ export function AgentControls({
   const [behavior, setBehavior] = useState(profile?.behavior ?? "");
   const [note, setNote] = useState(cut < 0 ? source : source.slice(0, cut));
   const [level, setLevel] = useState(person.autonomy);
+  const [initiativePolicy, setInitiativePolicy] = useState(
+    person.initiative_policy ?? "automatic"
+  );
   const [communication, setCommunication] = useState<AgentCommunication>(
     profile?.communication ?? defaultAgentCommunication
   );
@@ -122,6 +125,22 @@ export function AgentControls({
         />
         <small>
           {permissionLabels[levelNumber(level)]}. Действуют ограничения команды и должности.
+        </small>
+      </label>
+      <label>
+        Инициативы по расписанию
+        <select
+          value={initiativePolicy}
+          disabled={disabled}
+          onChange={(e) => setInitiativePolicy(e.target.value as typeof initiativePolicy)}
+        >
+          <option value="disabled">Запрещены</option>
+          <option value="manual">Только предложения на проверку</option>
+          <option value="automatic">Допуск автоматической оценки</option>
+        </select>
+        <small>
+          Это дополнительное ограничение. Автоматическая оценка требует A4,
+          подтверждённого допуска проекта и лимита запусков.
         </small>
       </label>
       <strong>Манера общения агента</strong>
@@ -271,6 +290,7 @@ export function AgentControls({
                     ...person,
                     name: name.trim(),
                     autonomy: level,
+                    initiative_policy: initiativePolicy,
                     agent_profile: {
                       ...profile,
                       function: role.trim(),

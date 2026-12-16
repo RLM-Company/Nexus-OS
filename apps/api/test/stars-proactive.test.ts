@@ -4,7 +4,7 @@ import type {
   StarsProactiveRule,
   StarsProactivePage
 } from "@cosmora/contracts";
-import { canProposeOrganizationInitiative, nextDispatchAt } from "@cosmora/core";
+import { canAutoEvaluateOrganizationInitiative, canProposeOrganizationInitiative, nextDispatchAt } from "@cosmora/core";
 import { openDatabase, runMigrations, StarsOrgStore } from "@cosmora/db";
 import Fastify from "fastify";
 import { expect, it } from "vitest";
@@ -156,6 +156,35 @@ it("collects one due proposal, waits for review, rejects stale scopes and never 
     expect(db.sqlite.prepare("SELECT id FROM stars_proactive_rules").all()).toEqual([]);
   } finally {
     await app.close();
+    db.close();
+  }
+});
+
+it("enforces individual initiative ceilings independently of the organization autonomy", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    await runMigrations(db);
+    const store = new StarsOrgStore(db.sqlite);
+    const initial: StarsOrganizationInput = {
+      ...config,
+      autonomy: "A5",
+      departments: config.departments.map((d) => ({ ...d, autonomy: "A5" })),
+      participants: config.participants.map((p) => p.kind === "agent" ? { ...p, autonomy: "A5" } : p),
+      assignments: config.assignments.map((a) => ({ ...a, autonomy: "A5" }))
+    };
+    const org = store.createOrganization("alice", "alice", "initiative-policy", initial);
+    expect(canAutoEvaluateOrganizationInitiative(org, "a")).toBe(true);
+    const manual = structuredClone(initial);
+    manual.participants[0]!.initiative_policy = "manual";
+    const second = store.replaceOrganization(org.team_scope, "alice", "alice", 1, manual);
+    expect(canProposeOrganizationInitiative(second, "a")).toBe(true);
+    expect(canAutoEvaluateOrganizationInitiative(second, "a")).toBe(false);
+    const denied = structuredClone(manual);
+    denied.participants[0]!.initiative_policy = "disabled";
+    const third = store.replaceOrganization(org.team_scope, "alice", "alice", 2, denied);
+    expect(canProposeOrganizationInitiative(third, "a")).toBe(false);
+    expect(canAutoEvaluateOrganizationInitiative(third, "a")).toBe(false);
+  } finally {
     db.close();
   }
 });

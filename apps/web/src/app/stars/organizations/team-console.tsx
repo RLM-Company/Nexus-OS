@@ -35,6 +35,7 @@ import {
 } from "./team-graph";
 import { AgentControls } from "./agent-controls";
 import { AgentHistory } from "./agent-history";
+import { OrganizationInitiatives } from "./organization-initiatives";
 import { defaultAgentCommunication } from "./agent-communication";
 import { OrganizationMemory } from "./organization-memory";
 import { TeamChat, type ChatRoom } from "./team-chat";
@@ -1725,6 +1726,18 @@ export function TeamConsole({
                             save={onSave}
                             disabled={disabled}
                           />
+                          {participant?.kind === "agent" && (
+                            <details className="advanced">
+                              <summary>Расписание агента</summary>
+                              <OrganizationInitiatives
+                                key={selected + ":" + organization.version}
+                                organization={organization}
+                                participantId={selected}
+                                disabled={disabled}
+                                onAccessLost={onAccessLost}
+                              />
+                            </details>
+                          )}
                           <AgentHistory
                             key={selected + ":" + organization.version}
                             organization={organization}

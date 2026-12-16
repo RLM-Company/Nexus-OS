@@ -37,7 +37,8 @@ function eligible(org: View, id: string, level: number) {
   const view = org.assignments.find((a) => a.assignment_id === id);
   return (
     org.configuration.participants.some(
-      (p) => p.id === pos?.participant_id && p.kind === "agent"
+      (p) => p.id === pos?.participant_id && p.kind === "agent" &&
+        p.initiative_policy !== "disabled" && (level < 4 || p.initiative_policy !== "manual")
     ) &&
     Boolean(view?.available_for_future_execution) &&
     Number(view?.effective_autonomy_ceiling.slice(1)) >= level
@@ -57,12 +58,14 @@ export function InitiativeAutomationSetup({
   organization: org,
   disabled,
   run,
-  put
+  put,
+  participantId
 }: {
   organization: View;
   disabled: boolean;
   run: Run;
   put: (rule: StarsProactiveRule) => void;
+  participantId?: string;
 }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState("");
@@ -310,7 +313,7 @@ export function InitiativeAutomationSetup({
           >
             <option value="">Выберите агента</option>
             {org.configuration.assignments
-              .filter((a) => eligible(org, a.id, 4))
+              .filter((a) => (!participantId || a.participant_id === participantId) && eligible(org, a.id, 4))
               .map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.title}

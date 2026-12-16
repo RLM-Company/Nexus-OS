@@ -23,11 +23,13 @@ const statuses: Record<StarsProactiveRule["status"], string> = {
 export function OrganizationInitiatives({
   organization,
   disabled,
-  onAccessLost
+  onAccessLost,
+  participantId
 }: {
   organization: StarsOrganization & { assignments: AssignmentView[] };
   disabled: boolean;
   onAccessLost: () => void;
+  participantId?: string;
 }) {
   const [assignment, setAssignment] = useState("");
   const [title, setTitle] = useState("");
@@ -44,8 +46,9 @@ export function OrganizationInitiatives({
     "/api/v1/stars/organizations/" + encodeURIComponent(organization.team_scope) + "/initiatives";
   const eligible = organization.configuration.assignments.filter(
     (a) =>
+      (!participantId || a.participant_id === participantId) &&
       organization.configuration.participants.some(
-        (p) => p.id === a.participant_id && p.kind === "agent"
+        (p) => p.id === a.participant_id && p.kind === "agent" && p.initiative_policy !== "disabled"
       ) &&
       organization.assignments.some(
         (v) =>
@@ -148,7 +151,7 @@ export function OrganizationInitiatives({
   };
   return (
     <section className={styles.panel} aria-label="Инициативы организации">
-      <h2>Инициативы по расписанию</h2>
+      <h2>{participantId ? "Расписание агента" : "Инициативы по расписанию"}</h2>
       <p className={styles.muted}>
         Обычное расписание создаёт предложение без модельных запросов. Автоматическая оценка и
         автономный цикл требуют отдельного ограниченного допуска. Ежедневный повтор фиксирован в
@@ -218,6 +221,7 @@ export function OrganizationInitiatives({
         </button>
       </fieldset>
       <InitiativeAutomationSetup
+        participantId={participantId}
         organization={organization}
         disabled={disabled || busy || Boolean(pending)}
         run={run}
@@ -227,7 +231,11 @@ export function OrganizationInitiatives({
       <button type="button" disabled={busy} onClick={() => load()}>
         Обновить инициативы
       </button>
-      {page.items.map((rule) => (
+      {page.items.filter((rule) =>
+        !participantId || organization.configuration.assignments.some(
+          (a) => a.id === rule.input.assignment_id && a.participant_id === participantId
+        )
+      ).map((rule) => (
         <section key={rule.id} className={styles.panel}>
           <strong>
             {rule.input.title} · {statuses[rule.status]}
