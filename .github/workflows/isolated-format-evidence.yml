@@ -1,0 +1,33 @@
+name: Isolated formatting evidence
+
+on:
+  push:
+    branches:
+      - review/kosmora-final-format-evidence
+
+permissions:
+  contents: read
+
+jobs:
+  format-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - name: Produce exact formatter diff without repository writes
+        shell: bash
+        run: |
+          pnpm exec prettier --write apps/web/e2e/organization-team-console.spec.ts packages/core/src/stars-delegation.ts packages/core/src/stars-mission.ts packages/core/src/stars-organization-tasks.ts packages/core/test/stars-a03-a05-guards.test.ts packages/core/test/stars-mission.test.ts
+          git diff --no-color --no-ext-diff
+          pnpm exec prettier --check apps/web/e2e/organization-team-console.spec.ts packages/core/src/stars-delegation.ts packages/core/src/stars-mission.ts packages/core/src/stars-organization-tasks.ts packages/core/test/stars-a03-a05-guards.test.ts packages/core/test/stars-mission.test.ts
