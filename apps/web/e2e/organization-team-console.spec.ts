@@ -296,9 +296,10 @@ test("copies an agent safely without history or budget limits", async ({ page, r
     department_id: "dept",
     status: "active"
   });
-  expect(
-    saved.assignments.find((item) => item.assignment_id === copiedAssignment.id)
-  ).toMatchObject({ available_for_future_execution: false });
+  const copiedAuthority = saved.assignments.find(
+    (item) => item.assignment_id === copiedAssignment.id
+  );
+  expect(copiedAuthority).toMatchObject({ available_for_future_execution: false });
   await expect(map.locator(`[data-planet="${copy.id}"]`)).toBeVisible();
   await expect(page.getByText("На паузе", { exact: true })).toBeVisible();
 });
@@ -380,14 +381,10 @@ test("archives an agent only after its open task is resolved", async ({ page, re
   const response = await rejected;
   expect(response.status()).toBe(409);
   expect(await response.json()).toMatchObject({ error: "AGENT_HAS_OPEN_TASKS" });
-  await expect(
-    page
-      .getByRole("alert")
-      .filter({
-        hasText:
-          "Операция заблокирована: передайте, завершите или отмените незавершённые задачи агента."
-      })
-  ).toBeVisible();
+  const archiveAlert = page.getByRole("alert").filter({
+    hasText: "Операция заблокирована: передайте, завершите или отмените незавершённые задачи агента."
+  });
+  await expect(archiveAlert).toBeVisible();
 
   const blocked = (await (await request.get(url)).json()) as StarsOrganization;
   expect(blocked.version).toBe(1);
@@ -426,11 +423,10 @@ test("archives an agent only after its open task is resolved", async ({ page, re
     })
     .toBe(true);
   await page.getByRole("button", { name: "Карта команды", exact: true }).click();
-  await expect(
-    page
-      .getByRole("region", { name: "Карта агентов", exact: true })
-      .locator('[data-planet="chief"]')
-  ).toBeVisible();
+  const restoredPlanet = page
+    .getByRole("region", { name: "Карта агентов", exact: true })
+    .locator('[data-planet="chief"]');
+  await expect(restoredPlanet).toBeVisible();
 });
 
 test("Stars persists agent appearance on the server and reloads it without local preferences", async ({
