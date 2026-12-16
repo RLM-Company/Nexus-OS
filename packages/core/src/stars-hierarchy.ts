@@ -230,7 +230,23 @@ export function resolveAssignee(
   const active = new Map(
     snapshot.nodes.filter((node) => node.status === "active").map((node) => [node.id, node])
   );
-  if (!active.has(managerId)) return null;
+  const manager = active.get(managerId);
+  const permits = (node: StarsOrgNode): boolean =>
+    node.responsibility_zones.some((entry) => entry === zone || entry === "*") &&
+    (projectId === undefined ||
+      node.project_ids.length === 0 ||
+      node.project_ids.includes(projectId));
+  if (!manager || !["owner", "chief", "submanager"].includes(manager.role)) return null;
+  // The requesting manager and every superior must still be active and in scope.
+  const chain = new Set<string>();
+  let supervisor: StarsOrgNode | undefined = manager;
+  while (supervisor) {
+    if (chain.has(supervisor.id) || !permits(supervisor)) return null;
+    chain.add(supervisor.id);
+    if (supervisor.manager_id === null) break;
+    supervisor = active.get(supervisor.manager_id);
+    if (!supervisor) return null;
+  }
   const reportsToManager = (executor: StarsOrgNode): boolean => {
     const visited = new Set([executor.id]);
     let parentId = executor.manager_id;
@@ -254,7 +270,10 @@ export function resolveAssignee(
   };
   const matches = [...active.values()].filter(
     (node) =>
-      node.role === "executor" && node.responsibility_zones.includes(zone) && reportsToManager(node)
+      node.role === "executor" &&
+      node.responsibility_zones.includes(zone) &&
+      permits(node) &&
+      reportsToManager(node)
   );
   return matches.length === 1 ? matches[0]! : null;
 }

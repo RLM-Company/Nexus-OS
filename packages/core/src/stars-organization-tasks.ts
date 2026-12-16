@@ -332,3 +332,75 @@ export function validateOrganizationTaskRebase(
   )
     invalid();
 }
+
+/** Pick a bounded wave from already authorized, dependency-ready nodes.
+ * Prefer the least occupied participant; never change an assignment or grant.
+ * The caller supplies durable queued/running/approval counts across the team. */
+export function selectOrganizationParallelWave(
+  org: StarsOrganization,
+  graph: Pick<WorkDag, "organization_stage" | "nodes">,
+  readyNodeIds: readonly string[],
+  free: number,
+  activeByParticipant: ReadonlyMap<string, number>
+): string[] {
+  const stage = graph.organization_stage;
+  if (
+    !stage ||
+    stage.team_scope !== org.team_scope ||
+    stage.organization_version !== org.version ||
+    !Number.isSafeInteger(free) ||
+    free <= 0
+  )
+    return [];
+  const participants = new Map(org.configuration.participants.map((p) => [p.id, p]));
+  const effective = new Map(
+    organizationAssignments(org.team_scope, org.configuration).map((a) => [a.assignment_id, a])
+  );
+  const assignments = new Map(stage.assignments.map((a) => [a.node_id, a]));
+  const configured = new Map(org.configuration.assignments.map((a) => [a.id, a]));
+  const load = new Map(activeByParticipant);
+  if ([...load.values()].some((count) => !Number.isSafeInteger(count) || count < 0))
+    return [];
+  const ready = new Set(readyNodeIds);
+  const candidates = graph.nodes.flatMap((node) => {
+    const assigned = assignments.get(node.id);
+    const person = participants.get(assigned?.participant_id ?? "");
+    const authority = effective.get(assigned?.assignment_id ?? "");
+    if (
+      !ready.has(node.id) ||
+      node.attempts.length ||
+      node.status === "cancelled" ||
+      !assigned ||
+      configured.get(assigned.assignment_id)?.participant_id !== assigned.participant_id ||
+      person?.kind !== "agent" ||
+      !authority?.available_for_future_execution ||
+      Number(authority.effective_autonomy_ceiling.slice(1)) < 2 ||
+      Number(assigned.effective_autonomy_ceiling.slice(1)) < 2
+    )
+      return [];
+    return [{ id: node.id, person }];
+  });
+  const totalActive = [...load.values()].reduce((sum, count) => sum + count, 0);
+  const slots = Math.min(
+    free,
+    (org.configuration.resource_limits?.max_concurrent_work ?? Infinity) - totalActive
+  );
+  const result: string[] = [];
+  while (result.length < slots && candidates.length) {
+    const available = candidates.filter(
+      ({ person }) =>
+        (load.get(person.id) ?? 0) < (person.resource_limits?.max_concurrent_work ?? Infinity)
+    );
+    if (!available.length) break;
+    // Stable sort preserves plan order for equally loaded participants.
+    available.sort((a, b) => (load.get(a.person.id) ?? 0) - (load.get(b.person.id) ?? 0));
+    const chosen = available[0]!;
+    result.push(chosen.id);
+    load.set(chosen.person.id, (load.get(chosen.person.id) ?? 0) + 1);
+    candidates.splice(
+      candidates.findIndex((node) => node.id === chosen.id),
+      1
+    );
+  }
+  return result;
+}
