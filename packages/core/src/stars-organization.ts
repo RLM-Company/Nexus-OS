@@ -59,8 +59,10 @@ export function organizationAssignments(teamScope: string, input: StarsOrganizat
     departmentLevels.set(department.id, limit);
   }
   for (const participant of participants.values()) {
-    if (participant.kind === "human" &&
-      (participant.agent_profile || participant.archived || participant.appearance))
+    if (
+      participant.kind === "human" &&
+      (participant.agent_profile || participant.archived || participant.appearance)
+    )
       return invalid();
     if (
       participant.agent_profile &&

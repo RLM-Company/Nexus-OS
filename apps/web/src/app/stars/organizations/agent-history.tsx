@@ -89,7 +89,9 @@ export function AgentHistory({
           </summary>
           <p>Автор: {item.changed_by}</p>
           <p>До</p>
-          {item.before?.participant.appearance && <Face look={item.before.participant.appearance} />}
+          {item.before?.participant.appearance && (
+            <Face look={item.before.participant.appearance} />
+          )}
           <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
             {item.before ? JSON.stringify(item.before, avatarReplacer, 2) : "Агент ещё не создан"}
           </pre>
