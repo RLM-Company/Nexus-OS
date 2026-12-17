@@ -28,6 +28,6 @@ jobs:
           echo "CANDIDATE_SHA=$(git rev-parse HEAD)"
           cloc --version
           echo "===== SOURCE CODE ONLY (excludes docs and generated/build/fixture/vendor directories) ====="
-          cloc --vcs=git --exclude-dir=node_modules,dist,build,coverage,.next,.turbo,.cache,artifacts,vendor,docs,fixtures,__fixtures__,generated --exclude-lang=Markdown,Text .
+          cloc --timeout=60 --vcs=git --exclude-dir=node_modules,dist,build,coverage,.next,.turbo,.cache,artifacts,vendor,docs,fixtures,__fixtures__,generated --exclude-lang=Markdown,Text .
           echo "===== ALL TRACKED CODE AND CONFIG (excludes dependencies and generated/build directories) ====="
           cloc --vcs=git --exclude-dir=node_modules,dist,build,coverage,.next,.turbo,.cache,artifacts,vendor --exclude-lang=Text .
