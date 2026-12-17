@@ -1,0 +1,40 @@
+name: Project source line count
+
+on:
+  push:
+    branches:
+      - review/kosmora-loc-count
+
+permissions:
+  contents: read
+
+jobs:
+  cloc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install cloc
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cloc
+      - name: Count tracked project source and configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "COMMIT=$(git rev-parse HEAD)"
+          cloc --version
+          cloc --vcs=git \
+            --exclude-dir=node_modules,dist,build,coverage,.next,.turbo,.cache,artifacts,vendor \
+            --exclude-lang=Markdown,Text \
+            --not-match-f='(^|/)(pnpm-lock\\.yaml|package-lock\\.json|yarn\\.lock|bun\\.lockb?|Cargo\\.lock|poetry\\.lock|uv\\.lock|composer\\.lock)$' \
+            --json --out=cloc-summary.json .
+          cat cloc-summary.json
+          echo "----- HUMAN READABLE SUMMARY -----"
+          cloc --vcs=git \
+            --exclude-dir=node_modules,dist,build,coverage,.next,.turbo,.cache,artifacts,vendor \
+            --exclude-lang=Markdown,Text \
+            --not-match-f='(^|/)(pnpm-lock\\.yaml|package-lock\\.json|yarn\\.lock|bun\\.lockb?|Cargo\\.lock|poetry\\.lock|uv\\.lock|composer\\.lock)$' .
