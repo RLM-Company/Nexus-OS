@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { PolicyVerdict } from "@cosmora/contracts";
 import { isIP } from "node:net";
 import { requestPublicMcp } from "./mcp-transport.js";
 import {
@@ -15,7 +16,31 @@ const NAME = /^[A-Za-z0-9_.-]{1,128}$/u;
 export type McpDocumentSource = { id: string; name: string; uri: string };
 export type McpApprovedTool = { id: string; name: string; kind: "read" | "write" };
 
+// Only a server-pinned anonymous outline may satisfy a bare integration scope.
+// Resource-specific conditions, writes, custom servers and tool calls fail closed.
+export function scopedOutlineAllowed(pilot: McpDiscovery, verdict: PolicyVerdict) {
+  return (
+    pilot.publicOutline === true &&
+    !pilot.callTool &&
+    pilot.documents?.length === 1 &&
+    verdict.verdict === "ALLOW_WITH_LIMITS" &&
+    verdict.evaluated_capabilities.some(
+      (c) => c.capability_id === "integration.private.use" && c.mode === "SCOPED"
+    ) &&
+    verdict.evaluated_capabilities.every(
+      (c) =>
+        c.scope.length === 0 &&
+        c.conditions.length === 0 &&
+        (c.capability_id === "integration.private.use"
+          ? c.mode === "SCOPED"
+          : c.capability_id === "context.project.read" &&
+            (c.mode === "AUTONOMOUS" || c.mode === "FULL"))
+    )
+  );
+}
+
 export interface McpDiscovery {
+  publicOutline?: true;
   projectId: string;
   ownerId: string;
   revision: string;
@@ -209,6 +234,13 @@ export function configuredMcpDiscovery(
     if (document) documents = [document];
   }
 
+  const publicOutline =
+    env.KOSMORA_MCP_PUBLIC_OUTLINE === "1" &&
+    deepWiki &&
+    !approvedTools.length &&
+    !!repo &&
+    documents.length === 1 &&
+    documents[0]?.wikiRepo === repo;
   async function run<Output>(
     use: (
       capabilities: Record<string, unknown>,
@@ -301,6 +333,7 @@ export function configuredMcpDiscovery(
   }
 
   return {
+    ...(publicOutline ? { publicOutline: true as const } : {}),
     projectId: KOSMORA_MCP_PROJECT,
     ownerId: KOSMORA_MCP_OWNER,
     revision: createHash("sha256")
@@ -312,6 +345,7 @@ export function configuredMcpDiscovery(
           env.KOSMORA_MCP_REVISION ?? "1",
           approvedTools,
           documents,
+          ...(publicOutline ? ["public-outline-v1"] : []),
           ...(KOSMORA_MCP_BEARER
             ? [createHash("sha256").update(KOSMORA_MCP_BEARER).digest("hex")]
             : [])

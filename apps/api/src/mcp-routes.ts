@@ -4,7 +4,7 @@ import { parseConnectorDescriptor, type IdentityContext } from "@cosmora/contrac
 import type { EmergencyStopStore, PolicyStore, ProjectStore } from "@cosmora/db";
 import { connectorToolId, type ConnectorRegistry } from "@cosmora/tool-runtime";
 import { registerMcpDocumentRoutes } from "./mcp-document-routes.js";
-import type { McpDiscovery } from "./mcp-discovery.js";
+import { scopedOutlineAllowed, type McpDiscovery } from "./mcp-discovery.js";
 import {
   canonicalIntegrationArguments,
   integrationArgumentHash
@@ -118,6 +118,8 @@ export function registerMcpRoutes(
         });
       }
     registry.bindTransport(toolId, {
+      validateScopedExecution: (input, verdict) =>
+        input === revision() && scopedOutlineAllowed(pilot, verdict),
       async execute(input, context) {
         const active = guard(context.projectId, context.actorId, input as string);
         active();

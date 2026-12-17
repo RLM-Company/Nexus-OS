@@ -227,3 +227,12 @@ unavailable or empty result instead of fabricating sources or changing to a paid
 
 Back up before applying migrations 0021–0024. Rollback to the previous image remains compatible
 because these migrations only add tables/columns and retain all existing records.
+
+### Optional scoped DeepWiki preview
+
+Set `KOSMORA_MCP_PUBLIC_OUTLINE=1` only for an anonymous DeepWiki endpoint
+with one pinned `KOSMORA_MCP_DEEPWIKI_REPO`, a document name, an owner,
+and a project. With this opt-in, discovery and the outline preview can satisfy
+a bare SCOPED integration grant. Project read for preview must be autonomous
+or full. Extra conditions, object scopes, arbitrary tools, and save operations
+are outside this validator. Disable the flag and restart the API to revert.
