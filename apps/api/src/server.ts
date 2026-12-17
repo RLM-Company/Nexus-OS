@@ -470,6 +470,7 @@ try {
     manager: modelRuntime.manager
   });
   const githubIntegration = new GithubIntegration({
+    publicRead: process.env.GITHUB_PUBLIC_READ === "true",
     ownerId: process.env.GITHUB_OWNER_ID ?? (config.nodeEnv === "production" ? "" : "local-owner"),
     ...(process.env.GITHUB_TOKEN ? { token: process.env.GITHUB_TOKEN } : {}),
     ...(process.env.GITHUB_REPOSITORY ? { repository: process.env.GITHUB_REPOSITORY } : {})
