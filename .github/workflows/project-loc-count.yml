@@ -1,9 +1,9 @@
 name: Project source line count
 
 on:
-  push:
+  pull_request:
     branches:
-      - review/kosmora-loc-count
+      - integration/kosmora-1.0-unified-review
 
 permissions:
   contents: read
