@@ -17,7 +17,7 @@ export function QuickStart({
   const [access, setAccess] = useState<"public" | "read" | "write">("public");
   const [id, setId] = useState("");
   const [url, setUrl] = useState("");
-  const [header, setHeader] = useState("X-API-Key");
+  const [header, setHeader] = useState("Api-Key");
   const [auth, setAuth] = useState<"none" | "bearer" | "api_key">("none");
   const [actions, setActions] = useState<Action[]>([{ method: "GET", path: "" }]);
   const [error, setError] = useState("");

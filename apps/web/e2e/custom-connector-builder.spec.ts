@@ -3,6 +3,9 @@ import { expect, test } from "@playwright/test";
 test("custom connector import previews locally, requires review and saves a scoped revision", async ({
   page
 }) => {
+  await page.route("**/api/v1/integrations/custom-readiness", (route) =>
+    route.fulfill({ json: { wiring: { http: true } } })
+  );
   const project = "builder-fixture";
   const base = "/api/v1/projects/" + project + "/integrations/custom";
   const document = JSON.stringify({ openapi: "3.0.3", paths: { "/contacts": { get: {} } } });

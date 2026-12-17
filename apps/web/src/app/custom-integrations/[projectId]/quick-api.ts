@@ -70,7 +70,7 @@ export function serviceTemplate(
   baseUrl: string,
   actions: Action[],
   auth: "none" | "bearer" | "api_key",
-  header = "X-API-Key"
+  header = "Api-Key"
 ): Template {
   if (
     !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(connectorId) ||
@@ -84,9 +84,9 @@ export function serviceTemplate(
     throw Error("Нужен публичный HTTPS-адрес без параметров и ключей.");
   if (
     auth === "api_key" &&
-    !/^(?:x-api-key|api-key|x-auth-token|x-access-token|x-[a-z0-9-]{1,40}-api-key)$/iu.test(header)
+    !/^(?:api-key|x-(?:auth-token|access-token|(?:[a-z0-9-]{1,40}-)?api-key))$/iu.test(header)
   )
-    throw Error("Укажите поддерживаемый заголовок, например X-API-Key.");
+    throw Error("Укажите поддерживаемый заголовок, например Api-Key.");
   const paths: Record<string, Record<string, unknown>> = {};
   if (!actions.length) throw Error("Добавьте действие.");
   for (const action of actions) {

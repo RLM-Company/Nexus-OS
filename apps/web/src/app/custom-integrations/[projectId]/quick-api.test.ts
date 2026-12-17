@@ -78,7 +78,7 @@ describe("Custom API", () => {
     });
     expect(doc.components.securitySchemes.access).toEqual({
       type: "apiKey",
-      name: "X-API-Key",
+      name: "Api-Key",
       in: "header"
     });
   });
