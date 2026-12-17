@@ -84,3 +84,58 @@
   flex: 1 1 14rem;
   overflow-wrap: anywhere;
 }
+.workspace {
+  grid-template-columns: minmax(0, 1fr);
+}
+.quick,
+.action {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.quick fieldset,
+.action {
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 1rem;
+  padding: 1rem;
+}
+.choices,
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.8rem;
+}
+.choices button {
+  display: grid;
+  gap: 0.45rem;
+  justify-self: stretch;
+  text-align: left;
+  border-radius: 1rem;
+  padding: 1.15rem;
+  border-color: color-mix(in srgb, currentColor 22%, transparent);
+}
+.choices span {
+  opacity: 0.76;
+  font-size: 0.9rem;
+}
+.choices strong {
+  font-size: 1.05rem;
+}
+.choices button[aria-pressed="true"],
+.workspace .primary {
+  background: color-mix(in srgb, #6b77ef 13%, transparent);
+  border-color: #7885e9;
+}
+.workspace button:not(:disabled),
+.workspace summary {
+  cursor: pointer;
+}
+.workspace fieldset,
+.workspace label,
+.workspace summary {
+  overflow-wrap: anywhere;
+}
+.workspace a {
+  color: inherit;
+  text-underline-offset: 0.2rem;
+}

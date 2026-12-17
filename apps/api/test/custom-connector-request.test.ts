@@ -109,9 +109,13 @@ it("rejects non-public and mixed DNS results without network traffic", () => {
 });
 
 it("limits credential injection to explicit approved header kinds and rejects control characters", () => {
-  expect(connectorCredentialHeaders({ kind: "none" })).toEqual({ accept: "application/json" });
+  expect(connectorCredentialHeaders({ kind: "none" })).toEqual({
+    accept: "application/json",
+    "user-agent": "Kosmora/1.0"
+  });
   expect(connectorCredentialHeaders({ kind: "bearer", value: "fixture-value" })).toEqual({
     accept: "application/json",
+    "user-agent": "Kosmora/1.0",
     authorization: "Bearer fixture-value"
   });
   expect(
@@ -123,6 +127,7 @@ it("limits credential injection to explicit approved header kinds and rejects co
   ).toMatchObject({ "x-example-api-key": "fixture-value" });
   for (const name of [
     "Host",
+    "User-Agent",
     "Authorization",
     "X-HTTP-Method-Override",
     "Cookie",

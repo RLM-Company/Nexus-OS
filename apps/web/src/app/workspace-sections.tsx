@@ -814,6 +814,14 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
   return (
     <div className="hub21">
       <h2>Интеграции</h2>
+      {selectedMcpProject && (
+        <Link
+          className={integrationStyles.addService}
+          href={"/custom-integrations/" + encodeURIComponent(selectedMcpProject.id)}
+        >
+          ＋ Подключить свой сервис
+        </Link>
+      )}
       <div className="scope-tools">
         <div className="scope-tabs">
           {[
@@ -927,10 +935,10 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
           {" "}
           <div className={styles.note}>
             <Icon name="shield" />
-            <strong>Доступ GitHub ограничен одним репозиторием</strong>
+            <strong>GitHub и дополнительные репозитории</strong>
             <p>
-              Статус серверного подключения проверяется в модуле GitHub. Создание ветки и черновика
-              PR требует вашего подтверждения после просмотра изменений.
+              Основной репозиторий доступен в модуле GitHub. Для других репозиториев выберите
+              «Подключить свой сервис» и настройте действия для каждого проекта.
             </p>
           </div>
         </>

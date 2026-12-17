@@ -103,6 +103,7 @@ export function ConnectorGrant({
     encodeURIComponent(saved.draft.connector_id) +
     "/grant";
   const [status, setStatus] = useState<Status | null>(null);
+  const [additional, setAdditional] = useState<string[]>([]);
   const [selected, setSelected] = useState("");
   const [credential, setCredential] = useState("");
   const [calls, setCalls] = useState(1);
@@ -154,6 +155,18 @@ export function ConnectorGrant({
     }
   }
 
+  const compatible =
+    auth && auth.kind !== "oauth2"
+      ? saved.draft.operations.filter(
+          (item) =>
+            item.id !== selected &&
+            JSON.stringify(exactAuth(item.exact_auth)) === JSON.stringify(auth)
+        )
+      : [];
+  const operations = [
+    selected,
+    ...compatible.filter((item) => additional.includes(item.id)).map((item) => item.id)
+  ];
   function connect() {
     if (
       !status ||
@@ -172,7 +185,7 @@ export function ConnectorGrant({
       const fields = {
         revision: saved.revision,
         draft_sha256: saved.draft.draft_sha256,
-        operations: [op.id],
+        operations,
         lifetime_seconds: 3600,
         max_calls: calls
       };
@@ -269,13 +282,14 @@ export function ConnectorGrant({
       )}
       {status && saved.state === "draft" && (
         <fieldset className={styles.form} disabled={busy}>
-          <legend>Разрешить одну операцию</legend>
+          <legend>Выберите операции</legend>
           <label>
             Операция API{" "}
             <select
               value={selected}
               onChange={(event) => {
                 setSelected(event.target.value);
+                setAdditional([]);
                 setConsent(false);
                 setCredential("");
                 setRefreshAllowed(false);
@@ -291,6 +305,40 @@ export function ConnectorGrant({
                 ))}
             </select>
           </label>
+          {compatible.length > 0 && (
+            <details>
+              <summary>Дополнительные действия · выбрано {additional.length}</summary>
+              {compatible.map((item) => (
+                <label key={item.id}>
+                  <input
+                    type="checkbox"
+                    checked={additional.includes(item.id)}
+                    disabled={operations.length >= 32 && !additional.includes(item.id)}
+                    onChange={(event) => {
+                      setAdditional(
+                        event.target.checked
+                          ? [...additional, item.id]
+                          : additional.filter((id) => id !== item.id)
+                      );
+                      setConsent(false);
+                    }}
+                  />
+                  {item.method} {item.path}
+                </label>
+              ))}
+            </details>
+          )}
+          {op && (
+            <p>
+              Всего действий — {operations.length}. Из них с изменениями —{" "}
+              {
+                saved.draft.operations.filter(
+                  (item) => operations.includes(item.id) && item.method !== "GET"
+                ).length
+              }
+              .
+            </p>
+          )}
           {auth && auth.kind !== "none" && auth.kind !== "oauth2" && (
             <label>
               Ключ или токен{" "}
