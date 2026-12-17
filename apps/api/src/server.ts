@@ -1,3 +1,8 @@
+import {
+  connectorMasterKey,
+  hasConnectorSocket
+} from "./integrations/custom-connector-isolation.js";
+import { executeIsolatedHttpsRequest } from "./integrations/custom-connector-https.js";
 import { configuredCustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
 import { TableGenerationService } from "./table-generation-service.js";
 import type { DocumentSourceScope } from "@cosmora/db";
@@ -311,10 +316,11 @@ try {
     database.sqlite,
     customConnectorStore
   );
-  const customKey = process.env.KOSMORA_CUSTOM_CONNECTOR_MASTER_KEY;
+  const customKey = connectorMasterKey(process.env);
   const customConnectorRuntime = (() => {
     if (
       process.env.KOSMORA_CUSTOM_CONNECTOR_EXECUTION_ENABLED !== "true" ||
+      !hasConnectorSocket() ||
       process.env.KOSMORA_CUSTOM_CONNECTOR_EGRESS_APPROVED !== "true" ||
       !customKey ||
       !/^[A-Za-z0-9_-]{43}$/u.test(customKey)
@@ -359,7 +365,7 @@ try {
         ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
         !projectStore.getProject(scope.projectId, scope.ownerId) ||
         Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId)),
-      undefined,
+      executeIsolatedHttpsRequest,
       oauth
         ? (scope, id, revision, generation, operation, guard) =>
             oauth.refreshIfNeeded(scope, id, revision, generation, operation, guard)

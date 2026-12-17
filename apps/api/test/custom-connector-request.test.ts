@@ -86,6 +86,7 @@ it("rejects non-public and mixed DNS results without network traffic", () => {
     "10.0.0.1",
     "127.1.1.1",
     "169.254.169.254",
+    "168.63.129.16",
     "172.20.1.2",
     "192.168.1.1",
     "100.64.0.1",
