@@ -298,3 +298,26 @@ test("temporary verification fails when the owner session cannot be closed", asy
     /Owner logout was not confirmed/
   );
 });
+
+function chunkedPage(count) {
+  return (
+    '<link href="/_next/static/app.css">' +
+    Array.from(
+      { length: count - 1 },
+      (_, i) => '<script src="/_next/static/' + i + '.js"></script>'
+    ).join("")
+  );
+}
+test("checks all 39 production assets across batches", async (t) => {
+  const f = await fixture(t, { markup: chunkedPage(39) });
+  await verifyAccess({ origin: f.origin, password, now });
+  assert.equal(
+    new Set(f.requests.filter((r) => r.path.startsWith("/_next/static/")).map((r) => r.path)).size,
+    39
+  );
+});
+test("rejects excessive chunks before requesting any", async (t) => {
+  const f = await fixture(t, { markup: chunkedPage(129) });
+  await assert.rejects(verifyAccess({ origin: f.origin, password, now }), /safety limit/);
+  assert.ok(!f.requests.some((r) => r.path.startsWith("/_next/static/")));
+});
