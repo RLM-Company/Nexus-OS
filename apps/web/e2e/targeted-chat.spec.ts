@@ -168,10 +168,8 @@ test("model and effort picker persists the effort and fits mobile; Studio routes
   await page.getByLabel("Выбор модели", { exact: true }).press("Escape");
   await page.goto("/?mode=kosmora");
   await expect(page.getByLabel("Сообщение Kosmora", { exact: true })).toBeEnabled();
-  await page
-    .getByRole("navigation", { name: "Мобильная навигация" })
-    .getByRole("button", { name: "Студия", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Добавить в чат" }).click();
+  await page.locator(".composer-skills").getByRole("button", { name: "Анализ файлов" }).click();
   await expect(page).toHaveURL(/surface=files/);
   expect(new URL(page.url()).searchParams.has("mode")).toBe(false);
   await page.reload();

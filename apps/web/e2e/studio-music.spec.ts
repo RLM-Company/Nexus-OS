@@ -67,10 +67,11 @@ test("the Studio overview catalog is no longer reachable", async ({ page }) => {
   await expect(page).toHaveURL(/surface=files/);
   await expect(page.getByRole("heading", { name: "Kosmora Studio", level: 2 })).toHaveCount(0);
   // Removed standalone audio entries; saved jobs and voice internals are retained.
-  const studio = page.locator(".studio-section");
+  await expect(page.locator(".studio-section")).toHaveCount(0);
+  const studio = page.locator(".studio-switcher");
   await expect(studio.getByRole("button", { name: "Music", exact: true })).toHaveCount(0);
   await expect(studio.getByRole("button", { name: "Sound", exact: true })).toHaveCount(0);
   await expect(studio.getByRole("button", { name: "Видео", exact: true })).toHaveCount(0);
-  for (const name of ["Изображения", "Сайты", "Games"])
+  for (const name of ["Изображения", "Сайты", "Игры"])
     await expect(studio.getByRole("button", { name, exact: true })).toBeVisible();
 });

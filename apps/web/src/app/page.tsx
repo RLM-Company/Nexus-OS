@@ -100,7 +100,6 @@ import { isValidChatAttachments, type ChatAttachment } from "@cosmora/contracts/
 import {
   WorkspaceSections,
   TOOL_ITEMS,
-  STUDIO_ITEMS,
   type ToolSurface,
   type UiPreferences
 } from "./workspace-sections";
@@ -689,7 +688,6 @@ export default function Home() {
   const [chatsExpanded, setChatsExpanded] = useState(true);
   const [projectsExpanded, setProjectsExpanded] = useState(true);
   const [studioDrafts] = useState(() => new Map<string, string>());
-  const [studioExpanded, setStudioExpanded] = useState(false);
   const [navigationQuery, setNavigationQuery] = useState("");
   const [preferences, setPreferences] = useState<UiPreferences>({
     compact: false,
@@ -1198,8 +1196,7 @@ export default function Home() {
     try {
       const saved = JSON.parse(
         window.localStorage.getItem(SIDEBAR_SECTIONS_STORAGE_KEY) ?? "{}"
-      ) as { chats?: boolean; projects?: boolean; studio?: boolean };
-      if (typeof saved.studio === "boolean") setStudioExpanded(saved.studio);
+      ) as { chats?: boolean; projects?: boolean };
       if (typeof saved.chats === "boolean") setChatsExpanded(saved.chats);
       if (typeof saved.projects === "boolean") setProjectsExpanded(saved.projects);
     } catch {
@@ -1213,12 +1210,12 @@ export default function Home() {
     try {
       window.localStorage.setItem(
         SIDEBAR_SECTIONS_STORAGE_KEY,
-        JSON.stringify({ chats: chatsExpanded, projects: projectsExpanded, studio: studioExpanded })
+        JSON.stringify({ chats: chatsExpanded, projects: projectsExpanded })
       );
     } catch {
       // Section toggles still work for the current page when storage is unavailable.
     }
-  }, [chatsExpanded, projectsExpanded, studioExpanded, sidebarSectionsHydrated]);
+  }, [chatsExpanded, projectsExpanded, sidebarSectionsHydrated]);
 
   useEffect(() => {
     try {
@@ -1252,7 +1249,6 @@ export default function Home() {
           window.history.replaceState(window.history.state, "", url.toString());
         }
         setSurface(resolvedSurface);
-        if (STUDIO_ITEMS.some((item) => item.id === resolvedSurface)) setStudioExpanded(true);
         setWorkspaceSurfaceHydrated(true);
         return;
       }
@@ -1264,7 +1260,6 @@ export default function Home() {
           setCodeSpace(resolvedSaved === "code");
           setSurface("manager");
         } else setSurface(resolvedSaved);
-        if (STUDIO_ITEMS.some((item) => item.id === resolvedSaved)) setStudioExpanded(true);
       }
     } catch {
       // Keep Manager as the safe default when local UI storage is unavailable.
@@ -2671,8 +2666,6 @@ export default function Home() {
       );
       return;
     }
-    if (["studio", ...STUDIO_ITEMS.map((item) => item.id)].some((id) => id === nextSurface))
-      setStudioExpanded(true);
     const route = new URL(window.location.href);
     route.searchParams.delete("mode");
     route.searchParams.delete("space");
@@ -2893,51 +2886,6 @@ export default function Home() {
                     <span>{item.label}</span>
                   </button>
                 ))}
-                {!codeSpace && (
-                  <section className="sidebar-section studio-section">
-                    <button
-                      type="button"
-                      className="projects-heading sidebar-section-toggle studio-toggle"
-                      aria-expanded={studioExpanded}
-                      aria-controls="studio-tools"
-                      onClick={() => setStudioExpanded((expanded) => !expanded)}
-                    >
-                      <ToolIcon kind="studio" />
-                      <span>Kosmora Studio</span>
-                      <svg
-                        className="section-chevron"
-                        width="16"
-                        height="16"
-                        viewBox="0 0 16 16"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M6 3.5 10.5 8 6 12.5"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                    </button>
-                    {studioExpanded && (
-                      <div className="studio-tools" id="studio-tools">
-                        {STUDIO_ITEMS.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className={surface === item.id ? "sidebar-tool active" : "sidebar-tool"}
-                            aria-current={surface === item.id ? "page" : undefined}
-                            onClick={() => selectSurface(item.id)}
-                          >
-                            <ToolIcon kind={item.id} />
-                            <span>{item.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                )}
                 <button
                   type="button"
                   className={surface === "apps" ? "sidebar-tool active" : "sidebar-tool"}
