@@ -1,0 +1,33 @@
+name: Exact Kosmora LOC count
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  count:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 44ca1c57faee225eb1a3c8fac0d62b23a5fc0546
+          persist-credentials: false
+      - name: Install cloc
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cloc
+      - name: Count all tracked source code
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "CANDIDATE_SHA=$(git rev-parse HEAD)"
+          cloc --version
+          echo "===== SOURCE CODE ONLY (excludes docs and generated/build/fixture/vendor directories) ====="
+          cloc --vcs=git --exclude-dir=node_modules,dist,build,coverage,.next,.turbo,.cache,artifacts,vendor,docs,fixtures,__fixtures__,generated --exclude-lang=Markdown,Text .
+          echo "===== ALL TRACKED CODE AND CONFIG (excludes dependencies and generated/build directories) ====="
+          cloc --vcs=git --exclude-dir=node_modules,dist,build,coverage,.next,.turbo,.cache,artifacts,vendor --exclude-lang=Text .
