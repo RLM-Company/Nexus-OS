@@ -270,7 +270,7 @@ test("keeps sidebar focus on keyboard-operated controls", async ({ page }) => {
   await expect(search).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(newChat).toBeFocused();
-  for (const name of ["Kosmora Studio", "Интеграции", "Возможности"]) {
+  for (const name of ["Интеграции", "Возможности"]) {
     await page.keyboard.press("Tab");
     await expect(sidebar.getByRole("button", { name, exact: true })).toBeFocused();
   }
@@ -283,9 +283,11 @@ test("keeps sidebar focus on keyboard-operated controls", async ({ page }) => {
   }
 
   await expect(sidebar.getByText("Архив чатов", { exact: true })).toHaveCount(0);
-  const studio = sidebar.getByRole("button", { name: "Kosmora Studio", exact: true });
-  await studio.focus();
-  await page.keyboard.press("Enter");
-  await expect(studio).toBeFocused();
-  await expect(studio).toHaveAttribute("aria-expanded", "true");
+  await expect(sidebar.getByRole("button", { name: "Kosmora Studio" })).toHaveCount(0);
+  const plus = page.getByRole("button", { name: "Добавить в чат" });
+  await plus.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Прикрепить файл", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(plus).toBeFocused();
 });

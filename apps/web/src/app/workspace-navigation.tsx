@@ -222,21 +222,20 @@ export function MobileNavigation({
           <Icon name="multi-agent" />
           <span>Stars</span>
         </button>
-        {(["files"] as const).map((id) => {
-          const active = studioActive;
-          return (
-            <button
-              type="button"
-              key={id}
-              className={active ? "active" : ""}
-              aria-current={active ? "page" : undefined}
-              onClick={() => onNavigate(id)}
-            >
-              <Icon name="studio" />
-              <span>Студия</span>
-            </button>
-          );
-        })}
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-controls={menuId}
+          className={studioActive ? "active" : ""}
+          aria-current={studioActive ? "page" : undefined}
+          onClick={() => {
+            dialog.current?.showModal();
+            dialog.current?.querySelector<HTMLButtonElement>(".drawer-studio button")?.focus();
+          }}
+        >
+          <Icon name="skills" />
+          <span>Навыки</span>
+        </button>
         <button
           type="button"
           aria-label="Все разделы"
@@ -310,7 +309,7 @@ export function MobileNavigation({
                 ))}
               </section>
               <section>
-                <h3>Kosmora Studio</h3>
+                <h3>Навыки</h3>
                 <div className="drawer-studio">
                   {STUDIO_ITEMS.map((item) => (
                     <button

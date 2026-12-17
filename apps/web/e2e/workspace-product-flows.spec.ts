@@ -62,7 +62,7 @@ test("an old Studio overview link opens a real tool instead of the removed catal
   // The Studio overview page was removed in stage three; legacy links land on
   // the first working tool rather than a card catalog.
   await expect(page).toHaveURL(/surface=files/);
-  await expect(page.locator(".studio-section")).not.toContainText("Обзор Studio");
+  await expect(page.locator(".studio-section")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Kosmora Studio", level: 2 })).toHaveCount(0);
 });
 
@@ -87,13 +87,13 @@ test("shows a searchable plan with real entry points and honest future requireme
   await expect(page.getByRole("heading", { name: "Kosmora Studio", level: 2 })).toHaveCount(0);
 });
 
-test("opens Games from the Studio sidebar and keeps a shareable surface URL", async ({ page }) => {
+test("opens Games from composer skills and keeps a shareable surface URL", async ({ page }) => {
   await page.goto("/?surface=work");
+  await page.getByRole("button", { name: "Добавить в чат" }).click();
   await page
-    .locator(".sidebar-tools")
-    .getByRole("button", { name: /Kosmora Studio/ })
+    .locator(".composer-skills")
+    .getByRole("button", { name: "Games", exact: true })
     .click();
-  await page.locator(".studio-section").getByRole("button", { name: "Games", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Games", level: 1 })).toBeVisible();
   await expect(page).toHaveURL(/surface=games/);
   await page.reload();

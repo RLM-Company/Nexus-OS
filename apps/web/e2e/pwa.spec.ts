@@ -171,16 +171,14 @@ test("opens the image workspace and keeps generation local until a model is conn
 
   await expect(tools.getByRole("button", { name: "Skills", exact: true })).toHaveCount(0);
   await expect(tools.getByRole("button", { name: "Интеграции", exact: true })).toBeVisible();
-  const studio = tools.getByRole("button", { name: /Kosmora Studio/ });
-  await expect(studio).toHaveAttribute("aria-expanded", "false");
-  await studio.click();
-  await expect(studio).toHaveAttribute("aria-expanded", "true");
-  for (const name of ["Изображения", "Сайты", "Games"]) {
-    await expect(tools.getByRole("button", { name, exact: true })).toBeVisible();
-  }
+  await expect(tools.getByRole("button", { name: /Kosmora Studio/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Добавить в чат" }).click();
+  const skills = page.locator(".composer-skills");
+  for (const name of ["Создать изображение", "Сайты", "Games"])
+    await expect(skills.getByRole("button", { name, exact: true })).toBeVisible();
   for (const name of ["Sound", "Music", "Видео"])
     await expect(tools.getByRole("button", { name, exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Изображения", exact: true }).click();
+  await skills.getByRole("button", { name: "Создать изображение" }).click();
   await expect(page.getByRole("heading", { name: "Создание изображений" })).toBeVisible();
   expect(
     await page.evaluate(() => {

@@ -2,6 +2,7 @@
 import { OrbitSelect } from "./ui/orbit-select";
 import { SettingsCenter } from "./personal-settings/settings-center";
 import { AgentRoom } from "./studio-agent";
+import { COMPOSER_SKILLS } from "./composer-skills";
 import { StudioRibbon } from "./studio-ribbon";
 
 import { ResearchWorkspaceContent } from "./research-workspace/workspace-content";
@@ -58,7 +59,7 @@ export const TOOL_ITEMS: { id: ToolSurface; label: string; description: string }
   { id: "settings", label: "Настройки", description: "Ваше пространство" }
 ];
 export const STUDIO_ITEMS = TOOL_ITEMS.filter((item) =>
-  ["files", "images", "research", "presentations", "sites", "games"].includes(item.id)
+  COMPOSER_SKILLS.some((skill) => skill.id !== "video" && skill.id === item.id)
 );
 export type UiPreferences = { compact: boolean; largeText: boolean };
 export type WorkspaceProject = {
