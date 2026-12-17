@@ -21,9 +21,13 @@ export function registerGithubRoutes(options: {
   app.addHook("preHandler", async (request, reply) => {
     const path = request.routeOptions.url ?? "";
     if (
-      integration.configured &&
+      (integration.configured || integration.publicRead) &&
       (path.startsWith("/api/v1/github/") || path.includes("/github-drafts")) &&
-      identityFor(request).owner_id !== integration.ownerId
+      (identityFor(request).owner_id !== integration.ownerId ||
+        (integration.publicRead &&
+          (path.includes("/github-drafts") ||
+            identityFor(request).actor_kind !== "owner" ||
+            !["GET", "HEAD"].includes(request.method))))
     ) {
       return reply.code(403).send({ error: { code: "GITHUB_ACCESS_DENIED" } });
     }

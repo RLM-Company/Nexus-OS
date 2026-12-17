@@ -14,7 +14,7 @@ export function githubConnectorTransports(
   return {
     async execute(input, context) {
       const allowed = () =>
-        github.configured &&
+        (github.configured || github.publicRead) &&
         context.actorId === github.ownerId &&
         active(context.actorId, context.projectId);
       if (!allowed()) throw new Error("GITHUB_ACCESS_DENIED");
