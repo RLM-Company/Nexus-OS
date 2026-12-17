@@ -271,3 +271,59 @@ test("custom connector import previews locally, requires review and saves a scop
     page.getByText("Черновик сохранён. Выполнение внешних запросов не включено.")
   ).toBeVisible();
 });
+
+test("quick connection checks the repository and keeps unavailable credentials out of the form", async ({
+  page
+}) => {
+  let actions = 0;
+  const base = "/api/v1/projects/quick-fixture/integrations/custom";
+  await page.route("**/api/v1/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith("/custom-mode"))
+      return route.fulfill({ json: { grants: [], proposals: [], execution_enabled: false } });
+    if (path.endsWith("/custom-readiness"))
+      return route.fulfill({ json: { wiring: { http: false } } });
+    if (path === base + "/preview") {
+      const input = req.postDataJSON();
+      const doc = JSON.parse(input.document);
+      expect(input.base_url).toBe("https://api.github.com/repos/acme/demo");
+      expect(doc.paths["/contents/src/ui/{file}"].put).toBeDefined();
+      const operations = Object.entries(doc.paths).flatMap(([key, methods]) =>
+        Object.keys(methods as object).map((method) => ({
+          id: "op_" + ++actions,
+          path: key,
+          method: method.toUpperCase(),
+          exact_auth: { kind: "bearer" },
+          parameters: [],
+          body: null
+        }))
+      );
+      return route.fulfill({
+        json: {
+          connector_id: input.connector_id,
+          base_url: input.base_url,
+          draft_sha256: "a".repeat(64),
+          operations,
+          skipped: [],
+          execution_enabled: false
+        }
+      });
+    }
+    expect(req.method()).toBe("GET");
+    return route.fulfill({ json: { items: [], available: false } });
+  });
+  await page.goto("/custom-integrations/quick-fixture");
+  await expect(page.getByText(/Внешние вызовы из конструктора отключены/)).toBeVisible();
+  const quick = page.getByRole("region", { name: "Быстрая настройка" });
+  await quick.getByRole("button", { name: /GitHub/ }).click();
+  await quick.getByLabel("Репозиторий GitHub").fill("acme/demo");
+  await quick.getByLabel(/Папка для операций/).fill("src/ui");
+  await quick.getByLabel("Доступ к репозиторию").selectOption("write");
+  await quick.getByText("Проверить действия").click();
+  await expect(page.getByText(/Предпросмотр — gh-acme-demo/)).toBeVisible();
+  expect(actions).toBe(31);
+  await expect(page.getByLabel("Ключ или токен")).toHaveCount(0);
+  await quick.getByLabel("Репозиторий GitHub").fill("acme/other");
+  await expect(page.getByText(/Предпросмотр — gh-acme-demo/)).toHaveCount(0);
+});

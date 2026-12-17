@@ -52,7 +52,10 @@ type TransportInput = {
 };
 
 export function connectorCredentialHeaders(credential: Credential) {
-  const headers: Record<string, string> = { accept: "application/json" };
+  const headers: Record<string, string> = {
+    accept: "application/json",
+    "user-agent": "Kosmora/1.0"
+  };
   if (credential.kind === "none") return headers;
   if (!/^[\x21-\x7e]{1,8192}$/u.test(credential.value)) throw Error("CUSTOM_CREDENTIAL_INVALID");
   if (credential.kind === "bearer") headers.authorization = "Bearer " + credential.value;

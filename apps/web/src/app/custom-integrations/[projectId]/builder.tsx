@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { QuickStart } from "./quick-start";
+import type { Template } from "./quick-api";
 import styles from "./builder.module.css";
 import { PublicationPreview } from "./publication";
 import { ModeProposals } from "./mode-proposals";
@@ -67,6 +70,7 @@ async function json<T>(
 export function ConnectorBuilder({ projectId }: { projectId: string }) {
   const path = "/api/v1/projects/" + encodeURIComponent(projectId) + "/integrations/custom";
   const [items, setItems] = useState<Item[] | null>(null);
+  const [http, setHttp] = useState<boolean | null>(null);
   const [available, setAvailable] = useState(false);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogQuery, setCatalogQuery] = useState("");
@@ -97,6 +101,15 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
         if (!controller.signal.aborted)
           setMessage("Библиотека недоступна. Проверьте проект и права доступа.");
       });
+    void json<{ wiring?: { http?: boolean } }>(
+      "/api/v1/integrations/custom-readiness",
+      controller.signal
+    )
+      .then((result) => {
+        if (!controller.signal.aborted && typeof result.wiring?.http === "boolean")
+          setHttp(result.wiring.http);
+      })
+      .catch(() => undefined);
     const query = new URLSearchParams(window.location.search);
     const returnedConnector = query.get("connector");
     const oauthResult = query.get("custom_oauth");
@@ -220,6 +233,39 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
     });
   }
 
+  function quickPreview(template: Template) {
+    if (!items) return;
+    void run(async (signal) => {
+      const draft = await json<Draft>(path + "/preview", signal, "POST", {
+        connector_id: template.connectorId,
+        base_url: template.baseUrl,
+        document: template.document
+      });
+      signal.throwIfAborted();
+      if (
+        draft.skipped.length ||
+        !draft.operations.length ||
+        draft.operations.some((item) => !item.exact_auth)
+      ) {
+        setMessage("Часть действий не поддерживается. Проверьте поля и способ доступа.");
+        return;
+      }
+      setMode("import");
+      setId(template.connectorId);
+      setBaseUrl(template.baseUrl);
+      setSource(template.document);
+      const rev = items.find((item) => item.connector_id === template.connectorId)?.revision ?? 0;
+      setPreview({ draft, document: template.document, expectedRevision: rev, evidence: [] });
+      setMessage(
+        rev
+          ? "Такое имя уже используется. Сохранение заменит версию и отзовёт прежний доступ."
+          : "Действия готовы к проверке."
+      );
+      requestAnimationFrame(() =>
+        document.getElementById("action-preview")?.scrollIntoView({ block: "start" })
+      );
+    });
+  }
   function selectCatalog(entry: CatalogEntry) {
     if (!items || !catalog?.catalog_sha256) return;
     const digest = catalog.catalog_sha256;
@@ -284,6 +330,9 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
 
   return (
     <main className={styles.workspace}>
+      <Link href={"/?surface=apps#integration_project=" + encodeURIComponent(projectId)}>
+        ← К интеграциям проекта
+      </Link>
       <h1>Конструктор интеграций</h1>
       <p>
         Создайте проверяемый черновик из документации API. Никаких внешних запросов, сохранения
@@ -292,6 +341,13 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
       <div role="status" aria-live="polite">
         {message}
       </div>
+      {http === false && (
+        <p>
+          Доступны подготовка и сохранение действий. Внешние вызовы из конструктора отключены на
+          сервере.
+        </p>
+      )}
+      <QuickStart busy={busy || !items} preview={quickPreview} reset={invalidate} />
       <section className={styles.panel} aria-label="Каталог интеграций">
         <h2>Каталог интеграций</h2>
         <p>
@@ -510,7 +566,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
         )}
       </section>
       {preview && (
-        <section className={styles.panel} aria-label="Предпросмотр">
+        <section id="action-preview" className={styles.panel} aria-label="Предпросмотр">
           <h2>Предпросмотр — {preview.draft.connector_id}</h2>
           {mode === "portable" && (
             <p>
@@ -667,7 +723,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
           </details>
         )}
       </section>
-      {saved && (
+      {saved && http !== false && (
         <ConnectorGrant
           key={saved.draft.connector_id + ":" + String(saved.revision) + ":" + saved.state}
           projectId={projectId}
