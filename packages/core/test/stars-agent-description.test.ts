@@ -58,7 +58,7 @@ describe("A01: agent draft from a text description", () => {
     expect(profile.instructions).not.toContain("\n");
     expect(profile.instructions).toContain("токен=SECRET-123");
     expect(draft.participant.name).toBe("Валидатор");
-    expect(draft.participant.origin).toBeUndefined();
+    expect(draft.participant.kind).toBe("agent");
   });
 
   it("rejects an unsafe id or empty description", () => {
