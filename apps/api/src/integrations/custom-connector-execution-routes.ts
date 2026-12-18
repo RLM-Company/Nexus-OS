@@ -107,6 +107,7 @@ export function registerCustomConnectorExecutionRoutes(
       if (!deps.stop || deps.stop.getBlockingStop(owned.projectId, owned.ownerId))
         return reply.code(409).send({ error: { code: "CUSTOM_EXECUTION_STOPPED" } });
       try {
+        deps.assertSessionCurrent?.(req);
         const result = grants.connect(owned, req.params.connectorId, req.body);
         oauth?.cancel(owned, req.params.connectorId);
         return result;
