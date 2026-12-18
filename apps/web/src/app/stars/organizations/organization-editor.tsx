@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { AutonomyLevel, StarsOrganizationInput } from "@cosmora/contracts";
-import { agentFromDescription } from "@cosmora/core";
+import { agentFromDescription } from "@cosmora/core/stars-browser";
 import {
   departmentRows,
   eligibleManagers,
