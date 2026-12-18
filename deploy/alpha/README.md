@@ -228,6 +228,31 @@ Pull requests read/write and Metadata read. No GitHub key reaches the web contai
 Keep process emergency stop enabled until the owner resumes the live trial; GitHub publication
 also respects this stop, while repository reads and preparing review remain available.
 
+**GitHub connection check before Koscode jobs**
+
+The optional `compose.github-file.yaml` overlay sets the private mode only
+for the API. Provide `KOSMORA_GITHUB_OWNER_ID` and `KOSMORA_GITHUB_REPOSITORY`
+to Compose and mount the dedicated file from
+`/opt/kosmora/connector-secrets/github.token`. The source must already exist.
+Remove any direct `GITHUB_TOKEN` from the API environment before using the overlay.
+Inspect the resolved service mounts privately. Apply this overlay last, after
+checking that the installed API includes `apps/api/dist/github-preflight.js`.
+
+Use an independently verified default-branch SHA for the connected repository,
+which may differ from the Kosmora deployment revision. For example, inside a
+disposable container with the intended API settings and credentials, run:
+
+```sh
+node /app/apps/api/dist/github-preflight.js private "<owner-id>" "<owner/repo>" "<40-hex-sha>"
+```
+
+Use `public` with public read mode and no secret. A nonzero exit blocks acceptance.
+The command checks the configured owner binding, repository visibility and the
+default branch tree using GET requests only. It never submits a job, writes a
+branch, or verifies a signed-in user's session. A successful check reports
+`publication: "untested"`. Validate the session separately. Any live write
+requires review and explicit approval of the patch in a disposable repository.
+
 Optional search uses `compose.search.yaml` in every Compose invocation. Create private
 `search-settings.yml` with default settings, JSON search format, a generated server secret, and an
 explicit list of free engines. No search port is published. This overlay pins the tested official

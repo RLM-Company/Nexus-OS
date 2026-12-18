@@ -1,8 +1,4 @@
-import {
-  connectorMasterKey,
-  readGithubToken,
-  readOwnerMfaKey
-} from "./integrations/custom-connector-isolation.js";
+import { connectorMasterKey, readOwnerMfaKey } from "./integrations/custom-connector-isolation.js";
 import { executeIsolatedHttpsRequest } from "./integrations/custom-connector-https.js";
 import { configuredCustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
 import { TableGenerationService } from "./table-generation-service.js";
@@ -90,7 +86,8 @@ import { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { ManagerRuntimeProjectStore } from "./manager-runtime-project-store.js";
 import { buildModelRuntime } from "./model-runtime.js";
 import { RuntimeMetrics } from "./operations.js";
-import { GithubIntegration, GithubDraftStore } from "./github-integration.js";
+import { configuredGithub } from "./github-preflight.js";
+import { GithubDraftStore } from "./github-integration.js";
 import { WebSearch } from "./web-search.js";
 import { AccountStore } from "./account-settings/account-store.js";
 import { parseSpendPolicy } from "./account-settings/spend-policy.js";
@@ -475,13 +472,7 @@ try {
     gateway: modelRuntime.gateway,
     manager: modelRuntime.manager
   });
-  const githubToken = readGithubToken(process.env);
-  const githubIntegration = new GithubIntegration({
-    publicRead: process.env.GITHUB_PUBLIC_READ === "true",
-    ownerId: process.env.GITHUB_OWNER_ID ?? (config.nodeEnv === "production" ? "" : "local-owner"),
-    ...(githubToken ? { token: githubToken } : {}),
-    ...(process.env.GITHUB_REPOSITORY ? { repository: process.env.GITHUB_REPOSITORY } : {})
-  });
+  const githubIntegration = configuredGithub(process.env, config.nodeEnv === "production");
   const githubDraftStore = new GithubDraftStore(database.sqlite);
   const codeAgentService = new CodeAgentService({
     clock: modelRuntime.clock,
