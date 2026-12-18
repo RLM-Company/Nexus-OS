@@ -1,3 +1,4 @@
+import { accountPage, formPage, challengePage } from "./account-pages.js";
 import { spawn } from "node:child_process";
 import { isIP } from "node:net";
 import type { IdentityStore } from "@cosmora/db";
@@ -34,47 +35,6 @@ const noStore = {
 };
 type Form = URLSearchParams;
 
-const formPage = (
-  kind: "login" | "register",
-  message = "",
-  google = false,
-  email = false,
-  microsoft = false,
-  telegram = false,
-  existingOnly = false
-) => {
-  const register = kind === "register";
-  if (existingOnly) {
-    google = false;
-    microsoft = false;
-    telegram = false;
-  }
-  const heading = register ? "Регистрация в Kosmora" : "Вход в Kosmora";
-  const action = register ? "/auth/register" : "/auth/login";
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${heading}</title><style>
-    :root{font-family:system-ui,sans-serif;color:#171717;background:#f7f7f7}*{box-sizing:border-box}
-    body{min-height:100vh;display:grid;place-items:center;margin:0;padding:20px}main{width:min(100%,420px);background:white;border:1px solid #ddd;border-radius:18px;padding:30px}
-    h1{font-size:25px;margin:0 0 12px}p{color:#666;line-height:1.5}label{display:block;margin:18px 0 6px}input{width:100%;padding:12px;border:1px solid #aaa;border-radius:8px;font:inherit}
-    button,.button{display:block;text-align:center;width:100%;padding:12px;margin:20px 0 0;background:#171717;color:white;border:1px solid #171717;border-radius:8px;font:inherit;text-decoration:none;cursor:pointer}
-    .button{background:white;color:#171717;margin-top:10px}.hint{margin-top:22px}a{color:#171717}:focus-visible{outline:2px solid #555;outline-offset:3px}
-  </style></head><body><main><h1>${heading}</h1>
-  ${message ? `<p role="status">${message}</p>` : ""}
-  ${
-    email || (existingOnly && !register)
-      ? `<form action="${action}" method="post"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="254">
-    <label for="password">Пароль</label><input id="password" name="password" type="password" autocomplete="${register ? "new-password" : "current-password"}" minlength="12" maxlength="512" required>
-    ${register ? '<label for="name">Имя</label><input id="name" name="name" type="text" autocomplete="name" required maxlength="80"><p>Минимум 12 символов. Для активации понадобится ссылка из письма.</p>' : '<label><input type="checkbox" name="remember" value="on" style="width:auto"> Запомнить на 30 дней</label>'}
-    <button type="submit">${register ? "Создать аккаунт" : "Войти"}</button></form>`
-      : "<p>Вход по email пока не настроен.</p>"
-  }
-  ${google ? '<a class="button" href="/auth/google">Продолжить с Google</a>' : ""}
-  ${microsoft ? '<a class="button" href="/auth/microsoft">Продолжить с Microsoft</a>' : ""}
-  ${telegram ? '<div id="telegram-login-widget"><p>Вход через Telegram доступен после настройки провайдера.</p></div>' : ""}
-  ${existingOnly ? "" : `<p class="hint">${register ? '<a href="/login">Уже есть аккаунт? Войти</a>' : '<a href="/register">Создать аккаунт</a>'}</p>`}
-  ${register && email ? '<p><a href="/resend-verification">Не пришло письмо подтверждения?</a></p>' : ""}
-  ${!register && email && !existingOnly ? '<p><a href="/forgot-password">Забыли пароль?</a></p>' : ""}
-  </main></body></html>`;
-};
 const cookie = (name: string, value: string, seconds: number) =>
   `${name}=${value}; ${COOKIE_OPTIONS}; Max-Age=${seconds}`;
 const readCookie = (request: FastifyRequest, name: string): string | null => {
@@ -223,6 +183,22 @@ export function registerRegistrationRoutes(
     "content-security-policy":
       "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
   };
+  const problem = (
+    reply: FastifyReply,
+    status: number,
+    message: string,
+    back: "/login" | "/auth/account" | "/auth/account/mfa" = "/login"
+  ) =>
+    reply
+      .code(status)
+      .headers(publicHeaders)
+      .type("text/html")
+      .send(
+        accountPage(
+          "Проверьте данные",
+          `<p role="alert" class="notice">${message}</p><p><a href="${back}">${back === "/login" ? "Вернуться к входу" : back === "/auth/account" ? "К аккаунту" : "К настройке второго фактора"}</a></p>`
+        )
+      );
   const account = (request: FastifyRequest) => {
     const token = readCookie(request, SESSION_COOKIE);
     const current = token ? options.identity.resolveSession(token) : null;
@@ -251,7 +227,8 @@ export function registerRegistrationRoutes(
           Boolean(options.sendVerification),
           Boolean(options.microsoft),
           Boolean(options.telegram),
-          options.existingOnly
+          options.existingOnly,
+          Boolean(options.sendPasswordReset)
         )
       )
   );
@@ -267,34 +244,40 @@ export function registerRegistrationRoutes(
           Boolean(options.sendVerification),
           Boolean(options.microsoft),
           Boolean(options.telegram),
-          options.existingOnly
+          options.existingOnly,
+          Boolean(options.sendPasswordReset)
         )
       )
   );
   app.get("/resend-verification", async (_request, reply) => {
     if (!options.sendVerification) return reply.code(404).send();
-    return reply.headers(publicHeaders).type("text/html").send(`<!doctype html><html lang="ru">
-      <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-      <title>Повторное подтверждение Kosmora</title>
-      <style>:root{font-family:system-ui,sans-serif;color:#171717;background:#f7f7f7}
-      *{box-sizing:border-box}body{min-height:100vh;display:grid;place-items:center;margin:0;padding:20px}
-      main{width:min(100%,420px);background:white;border:1px solid #ddd;border-radius:18px;padding:30px}
-      label{display:block;margin:18px 0 6px}input{width:100%;padding:12px;border:1px solid #aaa;border-radius:8px;font:inherit}
-      button{width:100%;padding:12px;margin:20px 0 0;background:#171717;color:white;border:0;border-radius:8px;font:inherit;cursor:pointer}
-      a{color:#171717}:focus-visible{outline:2px solid #555;outline-offset:3px}</style>
-      <main><h1>Отправить письмо ещё раз</h1><p>Введите адрес и пароль, указанные при регистрации.</p>
+    return reply
+      .headers(publicHeaders)
+      .type("text/html")
+      .send(
+        accountPage(
+          "Отправить письмо ещё раз",
+          `<p>Введите адрес и пароль, указанные при регистрации.</p>
       <form method="post" action="/auth/resend-verification">
-      <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
+      <label for="email">Электронная почта</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
       <label for="password">Пароль</label><input id="password" name="password" type="password" autocomplete="current-password" minlength="12" maxlength="512" required>
-      <button type="submit">Отправить подтверждение</button></form><p><a href="/login">Вход</a></p></main></html>`);
+      <button type="submit">Отправить подтверждение</button></form><p class="foot"><a href="/login">Вернуться к входу</a></p>`
+        )
+      );
   });
   app.get("/forgot-password", async (_request, reply) => {
     if (!options.sendPasswordReset) return reply.code(404).send();
-    return reply.headers(publicHeaders).type("text/html")
-      .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Восстановление Kosmora</title>
-      <main><h1>Восстановление пароля</h1><form method="post" action="/auth/recovery/request">
-      <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
-      <button type="submit">Отправить ссылку</button></form><p><a href="/login">Вход</a></p></main></html>`);
+    return reply
+      .headers(publicHeaders)
+      .type("text/html")
+      .send(
+        accountPage(
+          "Восстановление пароля",
+          `<p>Укажите почту аккаунта, чтобы получить ссылку для смены пароля.</p><form method="post" action="/auth/recovery/request">
+      <label for="email">Электронная почта</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
+      <button type="submit">Отправить ссылку</button></form><p class="foot"><a href="/login">Вернуться к входу</a></p>`
+        )
+      );
   });
   app.post("/auth/recovery/request", async (request, reply) => {
     if (!options.sendPasswordReset) return reply.code(404).send();
@@ -315,21 +298,33 @@ export function registerRegistrationRoutes(
     } catch {
       request.log.error({ requestId: request.id }, "Password reset delivery failed");
     }
-    return reply.headers(publicHeaders).type("text/html")
-      .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Проверьте почту</title>
-      <main><h1>Проверьте почту</h1><p>Если этот адрес привязан к аккаунту, мы отправили ссылку для смены пароля.</p>
-      <p><a href="/login">Вход</a></p></main></html>`);
+    return reply
+      .headers(publicHeaders)
+      .type("text/html")
+      .send(
+        accountPage(
+          "Проверьте почту",
+          `<p>Если этот адрес привязан к аккаунту, мы отправили ссылку для смены пароля.</p>
+      <p class="foot"><a href="/login">Вернуться к входу</a></p>`
+        )
+      );
   });
   app.get<{ Querystring: { token?: string } }>("/auth/recovery/reset", async (request, reply) => {
     if (!options.sendPasswordReset) return reply.code(404).send();
     const token = request.query.token ?? "";
     if (!/^[A-Za-z0-9_-]{43}$/u.test(token)) return reply.code(400).send();
-    return reply.headers(publicHeaders).type("text/html")
-      .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Новый пароль Kosmora</title>
-      <main><h1>Новый пароль</h1><form method="post" action="/auth/recovery/reset">
+    return reply
+      .headers(publicHeaders)
+      .type("text/html")
+      .send(
+        accountPage(
+          "Новый пароль",
+          `<p>Используйте не менее 12 символов.</p><form method="post" action="/auth/recovery/reset">
       <input type="hidden" name="token" value="${token}"><label for="password">Новый пароль</label>
       <input id="password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required>
-      <button type="submit">Сменить пароль</button></form></main></html>`);
+      <button type="submit">Сменить пароль</button></form>`
+        )
+      );
   });
   app.post("/auth/recovery/reset", async (request, reply) => {
     if (!options.sendPasswordReset) return reply.code(404).send();
@@ -350,14 +345,11 @@ export function registerRegistrationRoutes(
           (ownerId) => revoke(ownerId, "password_reset")
         )
       )
-        return reply
-          .code(400)
-          .headers(publicHeaders)
-          .send("Ссылка недействительна или срок её действия истёк.");
+        return problem(reply, 400, "Ссылка недействительна или срок её действия истёк.");
       return redirect(reply, "/login?reset=1", cookie(SESSION_COOKIE, "", 0));
     } catch (cause) {
       if (cause instanceof Error && cause.message === "INVALID_PASSWORD")
-        return reply.code(400).send("Пароль должен содержать от 12 до 512 символов.");
+        return problem(reply, 400, "Пароль должен содержать от 12 до 512 символов.", "/login");
       throw cause;
     }
   });
@@ -398,14 +390,15 @@ export function registerRegistrationRoutes(
             true,
             Boolean(options.microsoft),
             Boolean(options.telegram),
-            options.existingOnly
+            options.existingOnly,
+            Boolean(options.sendPasswordReset)
           )
         );
     } catch (cause) {
       if (cause instanceof Error && cause.message === "INVALID_PASSWORD")
-        return reply.code(400).send("Пароль должен содержать от 12 до 512 символов.");
+        return problem(reply, 400, "Пароль должен содержать от 12 до 512 символов.", "/login");
       request.log.error({ requestId: request.id }, "Email registration failed");
-      return reply.code(503).send("Не удалось отправить подтверждение.");
+      return problem(reply, 503, "Не удалось отправить подтверждение.", "/login");
     }
   });
   app.post("/auth/resend-verification", async (request, reply) => {
@@ -430,9 +423,9 @@ export function registerRegistrationRoutes(
         );
     } catch (cause) {
       if (cause instanceof Error && cause.message === "INVALID_PASSWORD")
-        return reply.code(400).send("Пароль должен содержать от 12 до 512 символов.");
+        return problem(reply, 400, "Пароль должен содержать от 12 до 512 символов.", "/login");
       request.log.error({ requestId: request.id }, "Email verification resend failed");
-      return reply.code(503).send("Не удалось отправить подтверждение.");
+      return problem(reply, 503, "Не удалось отправить подтверждение.", "/login");
     }
     return reply
       .headers(publicHeaders)
@@ -445,7 +438,8 @@ export function registerRegistrationRoutes(
           true,
           Boolean(options.microsoft),
           Boolean(options.telegram),
-          options.existingOnly
+          options.existingOnly,
+          Boolean(options.sendPasswordReset)
         )
       );
   });
@@ -456,10 +450,12 @@ export function registerRegistrationRoutes(
       .headers(publicHeaders)
       .type("text/html")
       .send(
-        `<!doctype html><html lang="ru"><meta charset="utf-8"><title>Подтверждение Kosmora</title>
-       <main><h1>Подтвердить адрес email</h1><form method="post" action="/auth/confirm">
+        accountPage(
+          "Подтвердить адрес email",
+          `<form method="post" action="/auth/confirm">
        <input type="hidden" name="token" value="${token}"><button type="submit">Подтвердить и войти</button>
-       </form></main></html>`
+       </form>`
+        )
       );
   });
   app.post("/auth/confirm", async (request, reply) => {
@@ -492,7 +488,8 @@ export function registerRegistrationRoutes(
             Boolean(options.sendVerification),
             Boolean(options.microsoft),
             Boolean(options.telegram),
-            options.existingOnly
+            options.existingOnly,
+            Boolean(options.sendPasswordReset)
           )
         );
     return login(reply, ownerId);
@@ -522,12 +519,13 @@ export function registerRegistrationRoutes(
         .send(
           formPage(
             "login",
-            "Не удалось войти. Проверьте данные и подтверждение адреса.",
+            "Не удалось войти. Проверьте адрес и пароль.",
             Boolean(options.google),
             Boolean(options.sendVerification),
             Boolean(options.microsoft),
             Boolean(options.telegram),
-            options.existingOnly
+            options.existingOnly,
+            Boolean(options.sendPasswordReset)
           )
         );
     return login(reply, ownerId, form.get("remember") === "on");
@@ -688,29 +686,44 @@ export function registerRegistrationRoutes(
       microsoft: false,
       telegram: false
     };
-    return reply.headers(publicHeaders).type("text/html")
-      .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Аккаунт Kosmora</title>
-      <main><h1>Аккаунт Kosmora</h1><p>Ваши данные доступны только в этой учётной записи.</p>
-      ${options.google && !methods.google ? '<a href="/auth/google/link">Привязать Google</a>' : ""}
-      ${options.microsoft && !externalMethods.microsoft ? '<a href="/auth/microsoft/link">Привязать Microsoft</a>' : ""}
-      ${options.telegram && !externalMethods.telegram ? "<p>Привязка Telegram доступна через кнопку входа Telegram.</p>" : ""}
-      ${!methods.email ? '<form action="/auth/account/email" method="post"><label for="new-password">Добавить вход по email</label><input id="new-password" name="password" type="password" minlength="12" maxlength="512" required><button type="submit">Сохранить пароль</button></form>' : ""}
-      ${methods.email && !options.existingOnly ? '<form action="/auth/account/password" method="post"><h2>Сменить пароль</h2><label for="current-password">Текущий пароль</label><input id="current-password" name="current" type="password" autocomplete="current-password" required><label for="changed-password">Новый пароль</label><input id="changed-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><button type="submit">Сменить пароль и завершить старые сеансы</button></form>' : ""}
-      ${methods.email && options.sendEmailChange ? '<form action="/auth/account/email-change/request" method="post"><h2>Сменить email</h2><label for="new-email">Новый email</label><input id="new-email" name="email" type="email" autocomplete="email" maxlength="254" required><label for="email-change-password">Текущий пароль</label><input id="email-change-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отправить подтверждение</button></form>' : ""}
-      ${methods.email && methods.google ? '<form action="/auth/account/method/remove" method="post"><h2>Способы входа</h2><label for="method">Отключить способ входа</label><select id="method" name="method"><option value="google">Google</option><option value="email">Пароль</option></select><label for="proof-password">Текущий пароль для подтверждения</label><input id="proof-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отключить и завершить старые сеансы</button></form>' : ""}
+    return reply
+      .headers(publicHeaders)
+      .type("text/html")
+      .send(
+        accountPage(
+          "Аккаунт Kosmora",
+          `<p>Настройки входа и безопасность аккаунта.</p>
+      ${!options.existingOnly && options.google && !methods.google ? '<a href="/auth/google/link">Привязать Google</a>' : ""}
+      ${!options.existingOnly && options.microsoft && !externalMethods.microsoft ? '<a href="/auth/microsoft/link">Привязать Microsoft</a>' : ""}
+      ${!options.existingOnly && options.telegram && !externalMethods.telegram ? "<p>Привязка Telegram доступна через кнопку входа Telegram.</p>" : ""}
+      ${!options.existingOnly && !methods.email ? '<form action="/auth/account/email" method="post"><label for="new-password">Добавить вход по email</label><input id="new-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><button type="submit">Сохранить пароль</button></form>' : ""}
+      ${methods.email && !options.existingOnly ? '<form action="/auth/account/password" method="post"><h2>Сменить пароль</h2><label for="current-password">Текущий пароль</label><input id="current-password" name="current" type="password" autocomplete="current-password" required><label for="changed-password">Новый пароль</label><input id="changed-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><p>Не менее 12 символов. После смены пароля старые сеансы завершатся.</p><button type="submit">Сменить пароль</button></form>' : ""}
+      ${!options.existingOnly && methods.email && options.sendEmailChange ? '<form action="/auth/account/email-change/request" method="post"><h2>Сменить email</h2><label for="new-email">Новый email</label><input id="new-email" name="email" type="email" autocomplete="email" maxlength="254" required><label for="email-change-password">Текущий пароль</label><input id="email-change-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отправить подтверждение</button></form>' : ""}
+      ${!options.existingOnly && methods.email && methods.google ? '<form action="/auth/account/method/remove" method="post"><h2>Способы входа</h2><label for="method">Отключить способ входа</label><select id="method" name="method"><option value="google">Google</option><option value="email">Пароль</option></select><label for="proof-password">Текущий пароль для подтверждения</label><input id="proof-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отключить и завершить старые сеансы</button></form>' : ""}
+      <nav aria-label="Безопасность">
       ${options.store.mfa.configured && methods.email ? '<p><a href="/auth/account/mfa">Двухфакторная аутентификация</a></p>' : ""}
       <p><a href="/auth/account/sessions">Активные сеансы</a></p>
-      <p><a href="/auth/account/activity">Активность доступа</a></p>
-      <p><a href="/">Вернуться в Kosmora</a></p>
-      <form action="/auth/logout" method="post"><button type="submit">Выйти</button></form></main></html>`);
+      <p><a href="/auth/account/activity">Активность доступа</a></p></nav>
+      ${options.existingOnly ? "<details><summary>Другие способы входа</summary><p>Смена пароля и вход по ключу доступа пока недоступны.</p></details>" : ""}<p><a class="button" href="/">Вернуться в Kosmora</a></p>
+      <form action="/auth/logout" method="post"><button type="submit">Выйти</button></form>`,
+          true
+        )
+      );
   });
   app.get("/auth/account/mfa", async (request, reply) => {
     const current = account(request);
     if (!current) return redirect(reply, "/login");
     const enabled = options.store.mfa.enabled(current.owner_id);
-    return reply.headers(publicHeaders).type("text/html")
-      .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Второй фактор</title><main><h1>Двухфакторная аутентификация</h1>
-      ${enabled ? "<p>Второй фактор включён. Для входа используйте приложение-аутентификатор или резервный код. Отключение пока недоступно.</p>" : options.store.mfa.configured ? '<form method="post" action="/auth/account/mfa/start"><label>Текущий пароль <input name="password" type="password" autocomplete="current-password" maxlength="512" required></label><button>Настроить второй фактор</button></form>' : "<p>Второй фактор не настроен на сервере.</p>"}<a href="/auth/account">К аккаунту</a></main></html>`);
+    return reply
+      .headers(publicHeaders)
+      .type("text/html")
+      .send(
+        accountPage(
+          "Второй фактор",
+          `
+      ${enabled ? "<p>Второй фактор включён. Для входа используйте приложение-аутентификатор или резервный код. Отключение пока недоступно.</p>" : options.store.mfa.configured ? '<p>Подтвердите пароль, чтобы добавить приложение-аутентификатор.</p><form method="post" action="/auth/account/mfa/start"><label>Текущий пароль <input name="password" type="password" autocomplete="current-password" maxlength="512" required></label><button>Настроить второй фактор</button></form>' : "<p>Второй фактор не настроен на сервере.</p>"}<p class="foot"><a href="/auth/account">К аккаунту</a></p>`
+        )
+      );
   });
   app.post("/auth/account/mfa/start", async (request, reply) => {
     if (!ownOrigin(request)) return reply.code(403).send();
@@ -722,14 +735,17 @@ export function registerRegistrationRoutes(
     if (!(form instanceof URLSearchParams) || form.getAll("password").length !== 1)
       return reply.code(400).send();
     if (!options.store.verifyOwnerPassword(current.owner_id, form.get("password") ?? ""))
-      return reply.code(403).headers(noStore).send();
+      return problem(reply, 403, "Неверный текущий пароль.", "/auth/account/mfa");
     const secret = options.store.mfa.beginEnrollment(current.owner_id, current.session_id);
-    if (!secret) return reply.code(409).headers(noStore).send("Настройка недоступна.");
+    if (!secret) return problem(reply, 409, "Настройка недоступна.", "/auth/account/mfa");
     return reply
       .headers(publicHeaders)
       .type("text/html")
       .send(
-        `<!doctype html><html lang="ru"><meta charset="utf-8"><title>Настройка второго фактора</title><main><h1>Добавьте ключ в приложение-аутентификатор</h1><p>Тип TOTP, SHA-1, 6 цифр, период 30 секунд.</p><code>${secret}</code><p>Ключ конфиденциален. Настройка действительна 10 минут.</p><form method="post" action="/auth/account/mfa/confirm"><label>Код <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label><button>Подтвердить</button></form></main></html>`
+        accountPage(
+          "Добавьте ключ",
+          `<p>В приложении-аутентификаторе выберите TOTP, SHA-1, 6 цифр и период 30 секунд.</p><code>${secret}</code><p>Ключ конфиденциален. Настройка действительна 10 минут.</p><form method="post" action="/auth/account/mfa/confirm"><label>Код <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button>Подтвердить</button></form>`
+        )
       );
   });
   app.post("/auth/account/mfa/confirm", async (request, reply) => {
@@ -750,24 +766,24 @@ export function registerRegistrationRoutes(
       form.get("code") ?? "",
       () => revoke(current.owner_id, "mfa_enrolled")
     );
-    if (!codes) return reply.code(403).headers(noStore).send("Неверный код или настройка истекла.");
+    if (!codes)
+      return problem(reply, 403, "Неверный код или настройка истекла.", "/auth/account/mfa");
     return reply
       .headers(publicHeaders)
       .header("set-cookie", cookie(SESSION_COOKIE, "", 0))
       .type("text/html")
       .send(
-        `<!doctype html><html lang="ru"><meta charset="utf-8"><title>Резервные коды</title><main><h1>Сохраните резервные коды</h1><p>Каждый код используется один раз. Они показываются только сейчас. Все старые сеансы завершены.</p><ul>${codes.map((code) => "<li><code>" + code + "</code></li>").join("")}</ul><a href="/login">Войти заново</a></main></html>`
+        accountPage(
+          "Сохраните резервные коды",
+          `<p>Каждый код используется один раз. Они показываются только сейчас. Все старые сеансы завершены.</p><ul class="codes">${codes.map((code) => "<li><code>" + code + "</code></li>").join("")}</ul><a href="/login">Войти заново</a>`,
+          true
+        )
       );
   });
   app.get("/auth/mfa", async (request, reply) => {
     if (account(request)) return redirect(reply, "/");
     if (!readCookie(request, MFA_COOKIE)) return redirect(reply, "/login");
-    return reply
-      .headers(publicHeaders)
-      .type("text/html")
-      .send(
-        `<!doctype html><html lang="ru"><meta charset="utf-8"><title>Второй фактор</title><main><h1>Подтвердите вход</h1><form method="post" action="/auth/mfa"><label>Код приложения или резервный код <input name="code" maxlength="32" autocomplete="one-time-code" required></label><button>Войти</button></form><a href="/login">Вернуться к входу</a></main></html>`
-      );
+    return reply.headers(publicHeaders).type("text/html").send(challengePage());
   });
   app.post("/auth/mfa", async (request, reply) => {
     if (!ownOrigin(request) || account(request)) return reply.code(403).send();
@@ -778,11 +794,12 @@ export function registerRegistrationRoutes(
       return reply.code(400).send();
     const owner = options.store.mfa.challengeOwner(token);
     if (!owner || !options.store.admitAuthAttempt("mfa-login", owner, 5))
-      return reply.code(403).headers(noStore).send("Вход не подтверждён.");
+      return reply.code(403).headers(publicHeaders).type("text/html").send(challengePage(true));
     const verified = options.store.mfa.finishLogin(token, form.get("code") ?? "", (ownerId) =>
       session(ownerId, false, true)
     );
-    if (!verified) return reply.code(403).headers(noStore).send("Вход не подтверждён.");
+    if (!verified)
+      return reply.code(403).headers(publicHeaders).type("text/html").send(challengePage(true));
     return redirect(reply, "/", [cookie(MFA_COOKIE, "", 0), verified]);
   });
   app.get("/auth/account/activity", async (request, reply) => {
@@ -805,14 +822,17 @@ export function registerRegistrationRoutes(
         return `<li><strong>${labels[item.event_type]}</strong><span>${at} UTC</span></li>`;
       })
       .join("");
-    return reply.headers(publicHeaders).type("text/html")
-      .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Активность доступа Kosmora</title><style>
-      :root{font-family:system-ui,sans-serif;color:#171717;background:#f7f7f7}*{box-sizing:border-box}
-      body{margin:0;padding:24px}main{width:min(100%,740px);margin:0 auto;padding:24px;background:#fff;border:1px solid #ddd;border-radius:16px}
-      ul{list-style:none;padding:0}li{border-top:1px solid #ddd;padding:14px 0;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
-      p,span{color:#666;line-height:1.5}a{color:#171717}:focus-visible{outline:2px solid #555;outline-offset:3px}</style>
-      <main><h1>Активность доступа</h1><p>Последние 50 событий входа и сеансов вашего аккаунта, время UTC. Повторные неудачные попытки входа по email в пределах минуты объединены.</p>
-      ${rows ? `<ul>${rows}</ul>` : "<p>Событий пока нет.</p>"}<p><a href="/auth/account">Вернуться к аккаунту</a></p></main></html>`);
+    return reply
+      .headers(publicHeaders)
+      .type("text/html")
+      .send(
+        accountPage(
+          "Активность доступа",
+          `<p>Последние 50 событий входа и сеансов вашего аккаунта, время UTC. Повторные неудачные попытки входа по email в пределах минуты объединены.</p>
+      ${rows ? `<ul class="activity">${rows}</ul>` : "<p>Событий пока нет.</p>"}<p><a href="/auth/account">Вернуться к аккаунту</a></p>`,
+          true
+        )
+      );
   });
   app.post("/auth/account/email-change/request", async (request, reply) => {
     if (!options.sendEmailChange) return reply.code(404).send();
@@ -842,13 +862,16 @@ export function registerRegistrationRoutes(
         );
     } catch {
       request.log.error({ requestId: request.id }, "Email change request failed");
-      return reply.code(503).send("Не удалось отправить подтверждение.");
+      return problem(reply, 503, "Не удалось отправить подтверждение.", "/auth/account");
     }
     return reply
       .headers(publicHeaders)
       .type("text/html")
       .send(
-        '<!doctype html><html lang="ru"><meta charset="utf-8"><title>Проверьте почту</title><main><h1>Проверьте почту</h1><p>Если данные верны и адрес свободен, мы отправили ссылку подтверждения. Старый адрес действует до подтверждения.</p><a href="/auth/account">К аккаунту</a></main></html>'
+        accountPage(
+          "Проверьте почту",
+          '<p>Если данные верны и адрес свободен, мы отправили ссылку подтверждения. Старый адрес действует до подтверждения.</p><a href="/auth/account">К аккаунту</a>'
+        )
       );
   });
   app.get<{ Querystring: { token?: string } }>(
@@ -861,7 +884,10 @@ export function registerRegistrationRoutes(
         .headers(publicHeaders)
         .type("text/html")
         .send(
-          `<!doctype html><html lang="ru"><meta charset="utf-8"><title>Подтвердить новый email</title><main><h1>Подтвердить новый email</h1><p>После подтверждения все сеансы завершатся, затем войдите с новым адресом.</p><form method="post" action="/auth/account/email-change/confirm"><input type="hidden" name="token" value="${token}"><button type="submit">Подтвердить адрес</button></form></main></html>`
+          accountPage(
+            "Подтвердить новый email",
+            `<p>После подтверждения все сеансы завершатся, затем войдите с новым адресом.</p><form method="post" action="/auth/account/email-change/confirm"><input type="hidden" name="token" value="${token}"><button type="submit">Подтвердить адрес</button></form>`
+          )
         );
     }
   );
@@ -877,10 +903,7 @@ export function registerRegistrationRoutes(
         revoke(ownerId, "email_changed")
       )
     )
-      return reply
-        .code(400)
-        .headers(publicHeaders)
-        .send("Ссылка недействительна или срок её действия истёк.");
+      return problem(reply, 400, "Ссылка недействительна или срок её действия истёк.");
     return redirect(reply, "/login?email=changed", cookie(SESSION_COOKIE, "", 0));
   });
   app.get("/auth/account/sessions", async (request, reply) => {
@@ -900,17 +923,19 @@ export function registerRegistrationRoutes(
         ${currentSession ? "" : `<form method="post" action="/auth/account/sessions/revoke"><input type="hidden" name="session_id" value="${item.session_id}"><button type="submit">Завершить этот сеанс</button></form>`}</li>`;
       })
       .join("");
-    return reply.headers(publicHeaders).type("text/html")
-      .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Сеансы Kosmora</title><style>
-      :root{font-family:system-ui,sans-serif;color:#171717;background:#f7f7f7}*{box-sizing:border-box}
-      body{margin:0;padding:24px}main{width:min(100%,740px);margin:0 auto;padding:24px;background:#fff;border:1px solid #ddd;border-radius:16px}
-      ul{list-style:none;padding:0}li{border-top:1px solid #ddd;padding:18px 0}p{color:#666;line-height:1.5}
-      button{padding:9px 14px;background:#171717;color:#fff;border:0;border-radius:7px;font:inherit;cursor:pointer}
-      a{color:#171717}:focus-visible{outline:2px solid #555;outline-offset:3px}</style>
-      <main><h1>Активные сеансы</h1><p>Показаны сеансы входа вашего аккаунта. Время указано в UTC.</p>
+    return reply
+      .headers(publicHeaders)
+      .type("text/html")
+      .send(
+        accountPage(
+          "Активные сеансы",
+          `<p>Показаны сеансы входа вашего аккаунта. Время указано в UTC.</p>
       <ul>${rows}</ul>${active.length > 1 ? '<form method="post" action="/auth/account/sessions/revoke"><input type="hidden" name="all_others" value="1"><button type="submit">Завершить все другие сеансы</button></form>' : ""}
       <form method="post" action="/auth/account/sessions/revoke"><input type="hidden" name="all_sessions" value="1"><button type="submit">Завершить все сеансы и выйти</button></form>
-      <p><a href="/auth/account">Вернуться к аккаунту</a></p></main></html>`);
+      <p><a href="/auth/account">Вернуться к аккаунту</a></p>`,
+          true
+        )
+      );
   });
   app.post("/auth/account/sessions/revoke", async (request, reply) => {
     if (!ownOrigin(request)) return reply.code(403).send();
@@ -977,11 +1002,16 @@ export function registerRegistrationRoutes(
           (ownerId) => revoke(ownerId, "password_changed")
         )
       )
-        return reply.code(401).send("Неверный текущий пароль.");
+        return problem(reply, 401, "Неверный текущий пароль.", "/auth/account");
       return redirect(reply, "/login?changed=1", cookie(SESSION_COOKIE, "", 0));
     } catch (cause) {
       if (cause instanceof Error && cause.message === "INVALID_PASSWORD")
-        return reply.code(400).send("Пароль должен содержать от 12 до 512 символов.");
+        return problem(
+          reply,
+          400,
+          "Пароль должен содержать от 12 до 512 символов.",
+          "/auth/account"
+        );
       throw cause;
     }
   });
@@ -1004,7 +1034,12 @@ export function registerRegistrationRoutes(
         revoke(ownerId, "login_method_removed")
       )
     )
-      return reply.code(409).send("Проверьте пароль и наличие второго способа входа.");
+      return problem(
+        reply,
+        409,
+        "Проверьте пароль и наличие второго способа входа.",
+        "/auth/account"
+      );
     return redirect(reply, "/login?method=removed", cookie(SESSION_COOKIE, "", 0));
   });
   app.post("/auth/account/email", async (request, reply) => {
@@ -1018,10 +1053,10 @@ export function registerRegistrationRoutes(
       return reply.code(400).send();
     try {
       if (!options.store.addPassword(current.owner_id, form.get("password") ?? ""))
-        return reply.code(409).send("Вход по email уже настроен.");
+        return problem(reply, 409, "Вход по email уже настроен.", "/auth/account");
       return redirect(reply, "/auth/account?email=1");
     } catch {
-      return reply.code(400).send("Пароль должен содержать от 12 до 512 символов.");
+      return problem(reply, 400, "Пароль должен содержать от 12 до 512 символов.", "/auth/account");
     }
   });
   app.post("/auth/logout", async (request, reply) => {
