@@ -9,7 +9,7 @@ it("keeps unavailable account actions inert in private mode", () => {
   expect(html).not.toMatch(
     /href="\/(?:auth|register|forgot-password)|<script|<img|<iframe|@import/
   );
-  expect(html).toContain("prefers-reduced-motion");
+  expect(html).not.toMatch(/<svg|@keyframes|animation:|transition:/);
   expect(html).toContain('name="viewport"');
 });
 
