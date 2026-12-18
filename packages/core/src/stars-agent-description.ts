@@ -60,8 +60,12 @@ export type AgentDescriptionDraft = {
 };
 
 const clean = (value: string, max: number) =>
-  value
-    .replace(/[\u0000-\u001f\u007f]/gu, " ")
+  [...value]
+    .filter((char) => {
+      const code = char.codePointAt(0) ?? 0;
+      return code > 0x1f && code !== 0x7f;
+    })
+    .join("")
     .replace(/\s+/gu, " ")
     .trim()
     .slice(0, max);
