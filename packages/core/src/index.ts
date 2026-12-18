@@ -42,6 +42,7 @@ export * from "./stars-environment.js";
 export * from "./stars-agent-context.js";
 export * from "./stars-agent-memory.js";
 export * from "./stars-agent-skills.js";
+export * from "./stars-agent-description.js";
 // Integration from executor 05 (request 05-stars-environment-handoff-export).
 export * from "./stars-environment-handoff.js";
 export * from "./version-change-report.js";

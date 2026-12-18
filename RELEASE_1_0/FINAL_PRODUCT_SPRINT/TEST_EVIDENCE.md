@@ -25,3 +25,15 @@ apps/web e2e/stars-map-scale.spec.ts (chromium)  1 passed (49.3s incl. WebServer
 медленного `runMigrations(:memory:)`; это инфраструктурный таймаут, не продуктовый failure.
 CI на Linux использует стандартный timeout и проходил на предыдущих SHA. Уровень: local-unit /
 integration-fixture. Live/provider/device — не запускалось (по I_ACCEPTANCE заблокировано).
+
+## A04 paging + A01 description draft (local-unit)
+
+```
+apps/web src/app/stars/stars-map-paging.test.ts     9 passed / 9
+packages/core test/stars-agent-description.test.ts  4 passed / 4
+```
+
+A04: 5/20/50/100 agent ranges addressable, no partial page past last agent.
+A01: deterministic model-free draft from free text; unknown text yields generic executor
+with owner-supplied autonomy ceiling; raw text is marked untrusted in instructions;
+no secret/identity promoted into name/role; unsafe id rejected.

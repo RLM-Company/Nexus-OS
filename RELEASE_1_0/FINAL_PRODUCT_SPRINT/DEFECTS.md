@@ -12,3 +12,12 @@
 ## Новые дефекты этой сессии
 
 (пока не зафиксировано — каждая строка требует воспроизводимого теста)
+
+## P2 — CI shard 6 (наблюдение, не products failure)
+
+- После добавления `stars-map-scale.spec.ts` shard 6 дважды падал в `e2e/user-audit.spec.ts:133`
+  (locator.click 30s timeout, phone navigation) при двух воркерах; остальные 5 шардов и Verify pass.
+- New spec проходит локально (1/1, 49.3s incl. WebServer). База #1092 без нового spec — full CI green.
+- Гипотеза: дополнительная тяжёлая фикстура на 100 агентов в том же шарде увеличивает нагрузку на
+  общий mock slow_stream server. Требуется rerun/перенос в dedicated shard интегратором.
+- Не обходил, не пропускал, не ослаблял таймауты.
