@@ -1,4 +1,4 @@
-import { accountPage, formPage, challengePage } from "./account-pages.js";
+import { icon, accountPage, formPage, challengePage } from "./account-pages.js";
 import { spawn } from "node:child_process";
 import { isIP } from "node:net";
 import type { IdentityStore } from "@cosmora/db";
@@ -458,8 +458,8 @@ export function registerRegistrationRoutes(
       .type("text/html")
       .send(
         accountPage(
-          "Подтвердить адрес email",
-          `<form method="post" action="/auth/confirm">
+          "Подтвердите почту",
+          `<p>Подтвердите адрес, чтобы открыть своё рабочее пространство.</p><form method="post" action="/auth/confirm">
        <input type="hidden" name="token" value="${token}"><button type="submit">Подтвердить и войти</button>
        </form>`
         )
@@ -703,14 +703,14 @@ export function registerRegistrationRoutes(
       ${!options.existingOnly && options.google && !methods.google ? '<a href="/auth/google/link">Привязать Google</a>' : ""}
       ${!options.existingOnly && options.microsoft && !externalMethods.microsoft ? '<a href="/auth/microsoft/link">Привязать Microsoft</a>' : ""}
       ${!options.existingOnly && options.telegram && !externalMethods.telegram ? "<p>Привязка Telegram доступна через кнопку входа Telegram.</p>" : ""}
-      ${!options.existingOnly && !methods.email ? '<form action="/auth/account/email" method="post"><label for="new-password">Добавить вход по email</label><input id="new-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><button type="submit">Сохранить пароль</button></form>' : ""}
-      ${methods.email && !options.existingOnly ? '<form action="/auth/account/password" method="post"><h2>Сменить пароль</h2><label for="current-password">Текущий пароль</label><input id="current-password" name="current" type="password" autocomplete="current-password" required><label for="changed-password">Новый пароль</label><input id="changed-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><p>Не менее 12 символов. После смены пароля старые сеансы завершатся.</p><button type="submit">Сменить пароль</button></form>' : ""}
-      ${!options.existingOnly && methods.email && options.sendEmailChange ? '<form action="/auth/account/email-change/request" method="post"><h2>Сменить email</h2><label for="new-email">Новый email</label><input id="new-email" name="email" type="email" autocomplete="email" maxlength="254" required><label for="email-change-password">Текущий пароль</label><input id="email-change-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отправить подтверждение</button></form>' : ""}
-      ${!options.existingOnly && methods.email && methods.google ? '<form action="/auth/account/method/remove" method="post"><h2>Способы входа</h2><label for="method">Отключить способ входа</label><select id="method" name="method"><option value="google">Google</option><option value="email">Пароль</option></select><label for="proof-password">Текущий пароль для подтверждения</label><input id="proof-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отключить и завершить старые сеансы</button></form>' : ""}
+      ${!options.existingOnly && !methods.email ? `<details><summary>${icon("key")}Добавить вход по почте</summary><form action="/auth/account/email" method="post"><label for="new-password">Новый пароль</label><input id="new-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><button type="submit">Сохранить пароль</button></form></details>` : ""}
+      ${methods.email && !options.existingOnly ? `<details><summary>${icon("password")}Сменить пароль</summary><form action="/auth/account/password" method="post"><label for="current-password">Текущий пароль</label><input id="current-password" name="current" type="password" autocomplete="current-password" required><label for="changed-password">Новый пароль</label><input id="changed-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><p>Не менее 12 символов. После смены пароля старые сеансы завершатся.</p><button type="submit">Сменить пароль</button></form></details>` : ""}
+      ${!options.existingOnly && methods.email && options.sendEmailChange ? `<details><summary>${icon("email")}Сменить почту</summary><form action="/auth/account/email-change/request" method="post"><label for="new-email">Новая почта</label><input id="new-email" name="email" type="email" autocomplete="email" maxlength="254" required><label for="email-change-password">Текущий пароль</label><input id="email-change-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отправить подтверждение</button></form></details>` : ""}
+      ${!options.existingOnly && methods.email && methods.google ? `<details><summary>${icon("key")}Способы входа</summary><form action="/auth/account/method/remove" method="post"><p id="method">Отключить способ входа</p><div class="method-choice" role="radiogroup" aria-labelledby="method"><label><input type="radio" name="method" value="google" required>Google</label><label><input type="radio" name="method" value="email" required>Пароль</label></div><label for="proof-password">Текущий пароль для подтверждения</label><input id="proof-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отключить и завершить старые сеансы</button></form></details>` : ""}
       <nav aria-label="Безопасность">
-      ${options.store.mfa.configured && methods.email ? '<p><a href="/auth/account/mfa">Двухфакторная аутентификация</a></p>' : ""}
-      <p><a href="/auth/account/sessions">Активные сеансы</a></p>
-      <p><a href="/auth/account/activity">Активность доступа</a></p></nav>
+      ${options.store.mfa.configured && methods.email ? `<p><a href="/auth/account/mfa">${icon("shield")}Двухфакторная защита</a></p>` : ""}
+      <p><a href="/auth/account/sessions">${icon("device")}Активные сеансы</a></p>
+      <p><a href="/auth/account/activity">${icon("history")}Активность доступа</a></p></nav>
       ${options.existingOnly ? "<details><summary>Другие способы входа</summary><p>Смена пароля и вход по ключу доступа пока недоступны.</p></details>" : ""}<p><a class="button" href="/">Вернуться в Kosmora</a></p>
       <form action="/auth/logout" method="post"><button type="submit">Выйти</button></form>`,
           true
@@ -751,7 +751,7 @@ export function registerRegistrationRoutes(
       .send(
         accountPage(
           "Добавьте ключ",
-          `<p>В приложении-аутентификаторе выберите TOTP, SHA-1, 6 цифр и период 30 секунд.</p><code>${secret}</code><p>Ключ конфиденциален. Настройка действительна 10 минут.</p><form method="post" action="/auth/account/mfa/confirm"><label>Код <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button>Подтвердить</button></form>`
+          `<p>Введите ключ в приложении-аутентификаторе. Выберите TOTP, SHA-1, 6 цифр и период 30 секунд.</p><code>${secret}</code><p>Никому не сообщайте ключ. Он действует 10 минут.</p><form method="post" action="/auth/account/mfa/confirm"><label>Код из приложения <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button>Подтвердить</button></form>`
         )
       );
   });
@@ -782,7 +782,7 @@ export function registerRegistrationRoutes(
       .send(
         accountPage(
           "Сохраните резервные коды",
-          `<p>Каждый код используется один раз. Они показываются только сейчас. Все старые сеансы завершены.</p><ul class="codes">${codes.map((code) => "<li><code>" + code + "</code></li>").join("")}</ul><a href="/login">Войти заново</a>`,
+          `<p>Каждый код используется один раз. Они показываются только сейчас. Все старые сеансы завершены.</p><ul class="codes">${codes.map((code) => "<li><code>" + code + "</code></li>").join("")}</ul><a class="button" href="/login">Войти заново</a>`,
           true
         )
       );
@@ -826,7 +826,7 @@ export function registerRegistrationRoutes(
     const rows = events
       .map((item) => {
         const at = new Date(item.created_at).toLocaleString("ru-RU", { timeZone: "UTC" });
-        return `<li><strong>${labels[item.event_type]}</strong><span>${at} UTC</span></li>`;
+        return `<li class="${item.event_type === "login.failed" ? "failed" : item.event_type === "session.issued" ? "issued" : "ended"}"><strong>${labels[item.event_type]}</strong><span>${at} UTC</span></li>`;
       })
       .join("");
     return reply
@@ -892,7 +892,7 @@ export function registerRegistrationRoutes(
         .type("text/html")
         .send(
           accountPage(
-            "Подтвердить новый email",
+            "Подтвердите новую почту",
             `<p>После подтверждения все сеансы завершатся, затем войдите с новым адресом.</p><form method="post" action="/auth/account/email-change/confirm"><input type="hidden" name="token" value="${token}"><button type="submit">Подтвердить адрес</button></form>`
           )
         );
@@ -925,8 +925,8 @@ export function registerRegistrationRoutes(
         const issued = new Date(item.issued_at).toLocaleString("ru-RU", { timeZone: "UTC" });
         const seen = new Date(item.last_seen_at).toLocaleString("ru-RU", { timeZone: "UTC" });
         const expires = new Date(item.expires_at).toLocaleString("ru-RU", { timeZone: "UTC" });
-        return `<li><strong>${currentSession ? "Этот сеанс" : "Другой сеанс"}</strong>
-        <p>Начат: ${issued} UTC · Последняя активность: ${seen} UTC · Истекает: ${expires} UTC</p>
+        return `<li class="${currentSession ? "current" : "other"}"><strong>${icon("device")}${currentSession ? "Этот сеанс" : "Другой сеанс"}</strong>
+        <dl><dt>Начало сеанса</dt><dd>${issued}</dd><dt>Последняя активность</dt><dd>${seen}</dd><dt>Истекает</dt><dd>${expires}</dd></dl>
         ${currentSession ? "" : `<form method="post" action="/auth/account/sessions/revoke"><input type="hidden" name="session_id" value="${item.session_id}"><button type="submit">Завершить этот сеанс</button></form>`}</li>`;
       })
       .join("");
@@ -936,8 +936,8 @@ export function registerRegistrationRoutes(
       .send(
         accountPage(
           "Активные сеансы",
-          `<p>Показаны сеансы входа вашего аккаунта. Время указано в UTC.</p>
-      <ul>${rows}</ul>${active.length > 1 ? '<form method="post" action="/auth/account/sessions/revoke"><input type="hidden" name="all_others" value="1"><button type="submit">Завершить все другие сеансы</button></form>' : ""}
+          `<p>Завершите незнакомые сеансы. Время указано в UTC.</p>
+      <ul class="sessions">${rows}</ul>${active.length > 1 ? '<form method="post" action="/auth/account/sessions/revoke"><input type="hidden" name="all_others" value="1"><button type="submit">Завершить все другие сеансы</button></form>' : ""}
       <form method="post" action="/auth/account/sessions/revoke"><input type="hidden" name="all_sessions" value="1"><button type="submit">Завершить все сеансы и выйти</button></form>
       <p><a href="/auth/account">Вернуться к аккаунту</a></p>`,
           true
