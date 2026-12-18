@@ -5,7 +5,8 @@ import { canonicalIntegrationArguments } from "../integration-request-key.js";
 import type { CustomScope } from "./custom-connector-store.js";
 import type { CustomConnectorGrantStore } from "./custom-connector-grant-store.js";
 import { planCustomConnectorRequest } from "./custom-connector-request.js";
-import { executeCustomHttpsRequest } from "./custom-connector-https.js";
+import { hasConnectorSocket } from "./custom-connector-isolation.js";
+import { executeIsolatedHttpsRequest } from "./custom-connector-https.js";
 
 type Call = {
   revision: number;
@@ -32,7 +33,7 @@ export class CustomConnectorExecution {
     private readonly grants: CustomConnectorGrantStore,
     private readonly policy: PolicyStore,
     private readonly stopped: (scope: CustomScope) => boolean,
-    private readonly transport = executeCustomHttpsRequest,
+    private readonly transport = executeIsolatedHttpsRequest,
     private readonly refresh?: (
       scope: CustomScope,
       id: string,
@@ -43,7 +44,12 @@ export class CustomConnectorExecution {
     ) => Promise<void>
   ) {}
 
+  transportReady() {
+    return this.transport !== executeIsolatedHttpsRequest || hasConnectorSocket();
+  }
+
   private assertRunning(scope: CustomScope) {
+    if (!this.transportReady()) throw Error("CUSTOM_EGRESS_UNAVAILABLE");
     if (this.stopped(scope)) throw Error("CUSTOM_EXECUTION_STOPPED");
   }
 

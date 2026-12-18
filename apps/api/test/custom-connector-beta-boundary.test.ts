@@ -182,6 +182,38 @@ it("rehearses two isolated beta owners and revocation during a confirmed HTTP ca
     expect(replay.body).not.toContain("private-synthetic-result");
     expect(effect).toHaveBeenCalledTimes(1);
     expect(grants.status(scope, "fixture").grant?.calls_admitted).toBe(1);
+    vi.spyOn(execution, "transportReady").mockReturnValue(false);
+    expect(
+      (await app.inject({ url: url + "/grant", headers: headers(aOther.token) })).statusCode
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: url + "/grant",
+          headers: headers(aOther.token),
+          payload: {
+            revision: 1,
+            draft_sha256: draft.draft_sha256,
+            operations: [operation],
+            credential: null,
+            lifetime_seconds: 600,
+            max_calls: 2
+          }
+        })
+      ).statusCode
+    ).toBe(503);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: url + "/grant/revoke",
+          headers: headers(aOther.token),
+          payload: { generation: grant.generation }
+        })
+      ).statusCode
+    ).toBe(200);
+    expect(grants.status(scope, "fixture").connected).toBe(false);
     expect(
       (
         await app.inject({

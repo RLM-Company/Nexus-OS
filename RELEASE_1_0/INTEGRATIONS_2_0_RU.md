@@ -47,8 +47,8 @@ requirements остаются черновиками. Для использов�
 
 - `KOSMORA_CUSTOM_CONNECTOR_EXECUTION_ENABLED=true`;
 - `KOSMORA_CUSTOM_CONNECTOR_EGRESS_APPROVED=true`;
-- `KOSMORA_CUSTOM_CONNECTOR_MASTER_KEY` — приватный 32-байтный ключ в base64url,
-  43 символа, генерируется и хранится оператором вне репозитория.
+- `KOSMORA_CUSTOM_CONNECTOR_MASTER_KEY_FILE=/run/secrets/kosmora_connector_key` — отдельный файл только для чтения с ключом из 32 байт в base64url, без перевода строки. Не задавать одновременно прежнюю переменную `KOSMORA_CUSTOM_CONNECTOR_MASTER_KEY`.
+- Для REST требуется [фильтрующий процесс](../deploy/connector-egress/README.md) и его Unix-сокет. Если сокет отсутствует, при включённом модуле можно посмотреть разрешения и отозвать их. Выдача новых разрешений и исполнение блокируются. Прямого резервного подключения нет.
 
 Эти переменные по умолчанию не включаются. Флаг egress не является доказательством
 изоляции: перед включением нужна реальная сетевая проверка и независимое ревью.

@@ -1,3 +1,5 @@
+import { connectorMasterKey, readOwnerMfaKey } from "./integrations/custom-connector-isolation.js";
+import { executeIsolatedHttpsRequest } from "./integrations/custom-connector-https.js";
 import { configuredCustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
 import { TableGenerationService } from "./table-generation-service.js";
 import type { DocumentSourceScope } from "@cosmora/db";
@@ -311,7 +313,7 @@ try {
     database.sqlite,
     customConnectorStore
   );
-  const customKey = process.env.KOSMORA_CUSTOM_CONNECTOR_MASTER_KEY;
+  const customKey = connectorMasterKey(process.env);
   const customConnectorRuntime = (() => {
     if (
       process.env.KOSMORA_CUSTOM_CONNECTOR_EXECUTION_ENABLED !== "true" ||
@@ -359,7 +361,7 @@ try {
         ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
         !projectStore.getProject(scope.projectId, scope.ownerId) ||
         Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId)),
-      undefined,
+      executeIsolatedHttpsRequest,
       oauth
         ? (scope, id, revision, generation, operation, guard) =>
             oauth.refreshIfNeeded(scope, id, revision, generation, operation, guard)
@@ -682,9 +684,10 @@ try {
     ...(process.env.KOSMORA_REGISTRATION_ENABLED === "1"
       ? {
           registration: {
+            existingOnly: process.env.KOSMORA_EXISTING_ACCOUNT_ONLY === "1",
             origin: config.webOrigin,
             trustProxyClientIp: process.env.KOSMORA_TRUST_AUTH_PROXY_IP === "1",
-            store: new RegistrationStore(database.sqlite, Date.now, process.env.KOSMORA_MFA_KEY),
+            store: new RegistrationStore(database.sqlite, Date.now, readOwnerMfaKey(process.env)),
             identity: identityStore,
             accounts: accountStore,
             ...(process.env.KOSMORA_GOOGLE_CLIENT_ID && process.env.KOSMORA_GOOGLE_CLIENT_SECRET

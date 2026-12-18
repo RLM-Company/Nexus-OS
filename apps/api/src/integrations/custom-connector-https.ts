@@ -1,3 +1,4 @@
+import { isolatedTls } from "./custom-connector-isolation.js";
 import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
@@ -16,6 +17,7 @@ const safeOctets = (address: string) => {
     a === 0 ||
     a === 10 ||
     a === 127 ||
+    address === "168.63.129.16" ||
     a >= 224 ||
     (a === 100 && b >= 64 && b <= 127) ||
     (a === 169 && b === 254) ||
@@ -78,7 +80,15 @@ export function connectorCredentialHeaders(credential: Credential) {
  * No agent reuse, proxies, redirects, retries or cookies. Deployment also
  * needs a separately enforced network egress boundary and reviewed policy.
  */
-export async function executeCustomHttpsRequest(input: TransportInput): Promise<Result> {
+export function executeCustomHttpsRequest(input: TransportInput) {
+  return request(input, false);
+}
+
+export function executeIsolatedHttpsRequest(input: TransportInput) {
+  return request(input, true);
+}
+
+async function request(input: TransportInput, isolated: boolean): Promise<Result> {
   const url = new URL(input.plan.url);
   const base = new URL(input.approvedBaseUrl);
   const prefix = base.pathname.replace(/\/$/u, "");
@@ -128,13 +138,15 @@ export async function executeCustomHttpsRequest(input: TransportInput): Promise<
     const req = httpsRequest(
       {
         // Connecting directly to the vetted IP avoids a second DNS lookup.
-        hostname: address,
+        hostname: isolated ? "no-direct-connector.invalid" : address,
         servername: url.hostname,
         port: 443,
         method: input.plan.method,
         path: url.pathname + url.search,
         headers: { ...headers, host: url.hostname },
-        agent: false,
+        ...(isolated
+          ? { createConnection: () => isolatedTls(address, url.hostname, signal) }
+          : { agent: false as const }),
         rejectUnauthorized: true,
         signal,
         maxHeaderSize: 16_384
