@@ -142,7 +142,12 @@ export function registerRegistrationRoutes(
     });
   }
   app.addHook("onSend", async (request, reply, payload) => {
-    if (request.url.startsWith("/auth/")) reply.headers(noStore);
+    if (request.url.startsWith("/auth/")) {
+      // Preserve the form policy on confirmations, MFA and retries.
+      const browserForm = reply.getHeader("referrer-policy") === "strict-origin";
+      reply.headers(noStore);
+      if (browserForm) reply.header("referrer-policy", "strict-origin");
+    }
     return payload;
   });
   const ownOrigin = (request: FastifyRequest) => request.headers.origin === options.origin;
@@ -180,6 +185,8 @@ export function registerRegistrationRoutes(
   };
   const publicHeaders = {
     ...noStore,
+    // Keep Origin on browser form POSTs without exposing reset paths or query tokens.
+    "referrer-policy": "strict-origin",
     "content-security-policy":
       "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
   };
