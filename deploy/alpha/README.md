@@ -210,7 +210,18 @@ open text blobs and import into a chat. GitHub status returns `read_only: true`,
 apply per outbound IP. Disable the flag and recreate the API to disconnect.
 This does not enable scheduled jobs or grant account access.
 
-Set `GITHUB_TOKEN`, `GITHUB_REPOSITORY` and `GITHUB_OWNER_ID` in the private API `model.env`.
+For private Koscode access, mount a dedicated read-only file in the API container
+at `/run/secrets/kosmora_github_token`. Set `GITHUB_TOKEN_FILE` to that exact path,
+`GITHUB_PUBLIC_READ=false`, `GITHUB_REPOSITORY=owner/repo` and `GITHUB_OWNER_ID` in
+the private API environment. Use a single regular file, owned by root or the API user,
+readable by the API user, mode 0400 or 0600. A trailing LF or CRLF is optional.
+Do not mount the file in Web, the executor or the model runner. The legacy direct
+`GITHUB_TOKEN` setting remains available only without a file. Ambiguous or invalid
+file settings fail startup. Public read mode ignores both sources.
+Recreate the API after rotation. Verify the owner sees the intended repository
+at `/api/v1/github/status` before requesting any changes. Revoke at GitHub and
+remove the mount and file variable to disconnect. Restore the original public
+read settings and recreate the API if needed.
 The configured owner ID must match the authenticated hosted owner. Missing owner binding disables
 GitHub in production. Use a fine-grained, expiring token scoped to one repository with Contents and
 Pull requests read/write and Metadata read. No GitHub key reaches the web container or JSON status API.

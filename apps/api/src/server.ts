@@ -1,4 +1,8 @@
-import { connectorMasterKey, readOwnerMfaKey } from "./integrations/custom-connector-isolation.js";
+import {
+  connectorMasterKey,
+  readGithubToken,
+  readOwnerMfaKey
+} from "./integrations/custom-connector-isolation.js";
 import { executeIsolatedHttpsRequest } from "./integrations/custom-connector-https.js";
 import { configuredCustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
 import { TableGenerationService } from "./table-generation-service.js";
@@ -471,10 +475,11 @@ try {
     gateway: modelRuntime.gateway,
     manager: modelRuntime.manager
   });
+  const githubToken = readGithubToken(process.env);
   const githubIntegration = new GithubIntegration({
     publicRead: process.env.GITHUB_PUBLIC_READ === "true",
     ownerId: process.env.GITHUB_OWNER_ID ?? (config.nodeEnv === "production" ? "" : "local-owner"),
-    ...(process.env.GITHUB_TOKEN ? { token: process.env.GITHUB_TOKEN } : {}),
+    ...(githubToken ? { token: githubToken } : {}),
     ...(process.env.GITHUB_REPOSITORY ? { repository: process.env.GITHUB_REPOSITORY } : {})
   });
   const githubDraftStore = new GithubDraftStore(database.sqlite);
