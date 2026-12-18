@@ -102,6 +102,8 @@ export function registerCustomConnectorExecutionRoutes(
     (req, reply) => {
       const owned = scope(req, reply, true);
       if (!owned) return;
+      if (!execution.transportReady())
+        return reply.code(503).send({ error: { code: "CUSTOM_EGRESS_UNAVAILABLE" } });
       if (!deps.stop || deps.stop.getBlockingStop(owned.projectId, owned.ownerId))
         return reply.code(409).send({ error: { code: "CUSTOM_EXECUTION_STOPPED" } });
       try {

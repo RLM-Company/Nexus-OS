@@ -12,7 +12,26 @@ export function connectorMasterKey(env: NodeJS.ProcessEnv) {
   return readConnectorKey(file);
 }
 
+export function readOwnerMfaKey(env: NodeJS.ProcessEnv) {
+  if (env.KOSMORA_MFA_KEY_FILE === undefined) return env.KOSMORA_MFA_KEY;
+  const path = "/run/secrets/kosmora_owner_mfa_key";
+  if (env.KOSMORA_MFA_KEY_FILE !== path || env.KOSMORA_MFA_KEY !== undefined)
+    throw Error("INVALID_MFA_KEY_SOURCE");
+  const value = readPrivateFile(path, 64);
+  if (!value || !/^[a-f0-9]{64}$/u.test(value)) throw Error("INVALID_MFA_KEY_FILE");
+  return value;
+}
 export function readConnectorKey(path: string) {
+  const value = readPrivateFile(path, 43);
+  if (
+    !value ||
+    !/^[A-Za-z0-9_-]{43}$/u.test(value) ||
+    Buffer.from(value, "base64url").toString("base64url") !== value
+  )
+    return undefined;
+  return value;
+}
+function readPrivateFile(path: string, size: number) {
   try {
     const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
@@ -22,16 +41,10 @@ export function readConnectorKey(path: string) {
         stat.nlink !== 1 ||
         (stat.mode & 0o077) !== 0 ||
         (stat.uid !== 0 && stat.uid !== process.getuid?.()) ||
-        stat.size !== 43
+        stat.size !== size
       )
         return undefined;
-      const value = readFileSync(fd, "utf8");
-      if (
-        !/^[A-Za-z0-9_-]{43}$/u.test(value) ||
-        Buffer.from(value, "base64url").toString("base64url") !== value
-      )
-        return undefined;
-      return value;
+      return readFileSync(fd, "utf8");
     } finally {
       closeSync(fd);
     }

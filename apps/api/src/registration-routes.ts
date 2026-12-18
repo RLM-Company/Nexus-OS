@@ -40,9 +40,15 @@ const formPage = (
   google = false,
   email = false,
   microsoft = false,
-  telegram = false
+  telegram = false,
+  existingOnly = false
 ) => {
   const register = kind === "register";
+  if (existingOnly) {
+    google = false;
+    microsoft = false;
+    telegram = false;
+  }
   const heading = register ? "Регистрация в Kosmora" : "Вход в Kosmora";
   const action = register ? "/auth/register" : "/auth/login";
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${heading}</title><style>
@@ -54,7 +60,7 @@ const formPage = (
   </style></head><body><main><h1>${heading}</h1>
   ${message ? `<p role="status">${message}</p>` : ""}
   ${
-    email
+    email || (existingOnly && !register)
       ? `<form action="${action}" method="post"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="254">
     <label for="password">Пароль</label><input id="password" name="password" type="password" autocomplete="${register ? "new-password" : "current-password"}" minlength="12" maxlength="512" required>
     ${register ? '<label for="name">Имя</label><input id="name" name="name" type="text" autocomplete="name" required maxlength="80"><p>Минимум 12 символов. Для активации понадобится ссылка из письма.</p>' : '<label><input type="checkbox" name="remember" value="on" style="width:auto"> Запомнить на 30 дней</label>'}
@@ -64,9 +70,9 @@ const formPage = (
   ${google ? '<a class="button" href="/auth/google">Продолжить с Google</a>' : ""}
   ${microsoft ? '<a class="button" href="/auth/microsoft">Продолжить с Microsoft</a>' : ""}
   ${telegram ? '<div id="telegram-login-widget"><p>Вход через Telegram доступен после настройки провайдера.</p></div>' : ""}
-  <p class="hint">${register ? '<a href="/login">Уже есть аккаунт? Войти</a>' : '<a href="/register">Создать аккаунт</a>'}</p>
+  ${existingOnly ? "" : `<p class="hint">${register ? '<a href="/login">Уже есть аккаунт? Войти</a>' : '<a href="/register">Создать аккаунт</a>'}</p>`}
   ${register && email ? '<p><a href="/resend-verification">Не пришло письмо подтверждения?</a></p>' : ""}
-  ${!register && email ? '<p><a href="/forgot-password">Забыли пароль?</a></p>' : ""}
+  ${!register && email && !existingOnly ? '<p><a href="/forgot-password">Забыли пароль?</a></p>' : ""}
   </main></body></html>`;
 };
 const cookie = (name: string, value: string, seconds: number) =>
@@ -81,6 +87,7 @@ const readCookie = (request: FastifyRequest, name: string): string | null => {
 
 export interface RegistrationOptions {
   origin: string;
+  existingOnly?: boolean;
   trustProxyClientIp?: boolean;
   store: RegistrationStore;
   identity: IdentityStore;
@@ -148,6 +155,32 @@ export function registerRegistrationRoutes(
       (!email || options.store.admitAuthAttempt("email:" + scope, email, 10))
     );
   };
+  if (options.existingOnly) {
+    const routes = new Set([
+      "/login",
+      "/auth/login",
+      "/auth/logout",
+      "/auth/verify",
+      "/auth/account",
+      "/auth/account/mfa",
+      "/auth/account/mfa/start",
+      "/auth/account/mfa/confirm",
+      "/auth/mfa",
+      "/auth/account/activity",
+      "/auth/account/sessions",
+      "/auth/account/sessions/revoke"
+    ]);
+    app.addHook("onRequest", async (request, reply) => {
+      const path = request.routeOptions.url;
+      if (
+        path &&
+        (path.startsWith("/auth/") ||
+          ["/register", "/forgot-password", "/resend-verification"].includes(path)) &&
+        !routes.has(path)
+      )
+        return reply.code(404).send();
+    });
+  }
   app.addHook("onSend", async (request, reply, payload) => {
     if (request.url.startsWith("/auth/")) reply.headers(noStore);
     return payload;
@@ -217,7 +250,8 @@ export function registerRegistrationRoutes(
           Boolean(options.google),
           Boolean(options.sendVerification),
           Boolean(options.microsoft),
-          Boolean(options.telegram)
+          Boolean(options.telegram),
+          options.existingOnly
         )
       )
   );
@@ -232,7 +266,8 @@ export function registerRegistrationRoutes(
           Boolean(options.google),
           Boolean(options.sendVerification),
           Boolean(options.microsoft),
-          Boolean(options.telegram)
+          Boolean(options.telegram),
+          options.existingOnly
         )
       )
   );
@@ -362,7 +397,8 @@ export function registerRegistrationRoutes(
             Boolean(options.google),
             true,
             Boolean(options.microsoft),
-            Boolean(options.telegram)
+            Boolean(options.telegram),
+            options.existingOnly
           )
         );
     } catch (cause) {
@@ -408,7 +444,8 @@ export function registerRegistrationRoutes(
           Boolean(options.google),
           true,
           Boolean(options.microsoft),
-          Boolean(options.telegram)
+          Boolean(options.telegram),
+          options.existingOnly
         )
       );
   });
@@ -454,7 +491,8 @@ export function registerRegistrationRoutes(
             Boolean(options.google),
             Boolean(options.sendVerification),
             Boolean(options.microsoft),
-            Boolean(options.telegram)
+            Boolean(options.telegram),
+            options.existingOnly
           )
         );
     return login(reply, ownerId);
@@ -488,7 +526,8 @@ export function registerRegistrationRoutes(
             Boolean(options.google),
             Boolean(options.sendVerification),
             Boolean(options.microsoft),
-            Boolean(options.telegram)
+            Boolean(options.telegram),
+            options.existingOnly
           )
         );
     return login(reply, ownerId, form.get("remember") === "on");
@@ -656,7 +695,7 @@ export function registerRegistrationRoutes(
       ${options.microsoft && !externalMethods.microsoft ? '<a href="/auth/microsoft/link">Привязать Microsoft</a>' : ""}
       ${options.telegram && !externalMethods.telegram ? "<p>Привязка Telegram доступна через кнопку входа Telegram.</p>" : ""}
       ${!methods.email ? '<form action="/auth/account/email" method="post"><label for="new-password">Добавить вход по email</label><input id="new-password" name="password" type="password" minlength="12" maxlength="512" required><button type="submit">Сохранить пароль</button></form>' : ""}
-      ${methods.email ? '<form action="/auth/account/password" method="post"><h2>Сменить пароль</h2><label for="current-password">Текущий пароль</label><input id="current-password" name="current" type="password" autocomplete="current-password" required><label for="changed-password">Новый пароль</label><input id="changed-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><button type="submit">Сменить пароль и завершить старые сеансы</button></form>' : ""}
+      ${methods.email && !options.existingOnly ? '<form action="/auth/account/password" method="post"><h2>Сменить пароль</h2><label for="current-password">Текущий пароль</label><input id="current-password" name="current" type="password" autocomplete="current-password" required><label for="changed-password">Новый пароль</label><input id="changed-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="512" required><button type="submit">Сменить пароль и завершить старые сеансы</button></form>' : ""}
       ${methods.email && options.sendEmailChange ? '<form action="/auth/account/email-change/request" method="post"><h2>Сменить email</h2><label for="new-email">Новый email</label><input id="new-email" name="email" type="email" autocomplete="email" maxlength="254" required><label for="email-change-password">Текущий пароль</label><input id="email-change-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отправить подтверждение</button></form>' : ""}
       ${methods.email && methods.google ? '<form action="/auth/account/method/remove" method="post"><h2>Способы входа</h2><label for="method">Отключить способ входа</label><select id="method" name="method"><option value="google">Google</option><option value="email">Пароль</option></select><label for="proof-password">Текущий пароль для подтверждения</label><input id="proof-password" name="password" type="password" autocomplete="current-password" required><button type="submit">Отключить и завершить старые сеансы</button></form>' : ""}
       ${options.store.mfa.configured && methods.email ? '<p><a href="/auth/account/mfa">Двухфакторная аутентификация</a></p>' : ""}

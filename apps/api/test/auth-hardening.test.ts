@@ -27,12 +27,12 @@ const fixture = async () => {
   const email = "fixture@example.com";
   const verification = registration.requestEmailVerification(email, password)!;
   const owner = registration.confirmEmail(verification)!;
-  const createApp = () => {
+  const createApp = (existingOnly = false) => {
     const app = buildApp({
       config: loadServerConfig({ NODE_ENV: "test" }),
       database: db,
       identityResolver: new BearerSessionIdentityResolver(identity),
-      registration: { origin, store: registration, identity }
+      registration: { origin, store: registration, identity, existingOnly }
     });
     apps.push(app);
     return app;
@@ -234,4 +234,36 @@ it("rotates encrypted MFA secrets atomically and invalidates outstanding session
     owner
   );
   expect(db.sqlite.prepare("SELECT COUNT(*) n FROM auth_mfa_recovery").get()?.n).toBe(10);
+});
+
+it("supports closed owner login and MFA without exposing registration or recovery", async () => {
+  const { createApp, email, password } = await fixture();
+  const app = createApp(true);
+  const login = await app.inject({ url: "/login" });
+  expect(login.statusCode).toBe(200);
+  expect(login.body).toContain('action="/auth/login"');
+  expect(login.body).not.toMatch(/href="\/(register|forgot-password)"/);
+  for (const url of ["/register", "/forgot-password", "/resend-verification"])
+    expect((await app.inject({ url })).statusCode).toBe(404);
+  const post = (url: string, pass: string) =>
+    app.inject({
+      method: "POST",
+      url,
+      headers: { origin, "content-type": "application/x-www-form-urlencoded" },
+      payload: formForLogin(pass)
+    });
+  function formForLogin(pass: string) {
+    return new URLSearchParams({ email, password: pass }).toString();
+  }
+  expect((await post("/auth/register", password)).statusCode).toBe(404);
+  const bad = await post("/auth/login", "incorrect-secret");
+  expect(bad.statusCode).toBe(401);
+  expect(bad.body).toContain('action="/auth/login"');
+  const result = await post("/auth/login", password);
+  expect(result.statusCode).toBe(303);
+  const sessionCookie = cookie(result.headers["set-cookie"], "__Host-kosmora-session");
+  expect(sessionCookie).not.toBe("");
+  const mfa = await app.inject({ url: "/auth/account/mfa", headers: { cookie: sessionCookie } });
+  expect(mfa.statusCode).toBe(200);
+  expect(mfa.body).toContain("/auth/account/mfa/start");
 });

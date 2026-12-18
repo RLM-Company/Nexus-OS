@@ -11,7 +11,7 @@ Restart=on-failure
 RestartSec=10
 TimeoutStopSec=30
 KillMode=mixed
-ExecStartPost=/bin/bash -ec 'for i in {1..100}; do test ! -S /run/kosmora-egress/https.sock || exit 0; sleep 0.1; done; exit 1'
+ExecStartPost=/usr/bin/python3 /opt/kosmora/connector-egress/check-ready.py
 
 [Install]
 WantedBy=multi-user.target

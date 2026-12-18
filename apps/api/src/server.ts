@@ -1,7 +1,4 @@
-import {
-  connectorMasterKey,
-  hasConnectorSocket
-} from "./integrations/custom-connector-isolation.js";
+import { connectorMasterKey, readOwnerMfaKey } from "./integrations/custom-connector-isolation.js";
 import { executeIsolatedHttpsRequest } from "./integrations/custom-connector-https.js";
 import { configuredCustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
 import { TableGenerationService } from "./table-generation-service.js";
@@ -320,7 +317,6 @@ try {
   const customConnectorRuntime = (() => {
     if (
       process.env.KOSMORA_CUSTOM_CONNECTOR_EXECUTION_ENABLED !== "true" ||
-      !hasConnectorSocket() ||
       process.env.KOSMORA_CUSTOM_CONNECTOR_EGRESS_APPROVED !== "true" ||
       !customKey ||
       !/^[A-Za-z0-9_-]{43}$/u.test(customKey)
@@ -688,9 +684,10 @@ try {
     ...(process.env.KOSMORA_REGISTRATION_ENABLED === "1"
       ? {
           registration: {
+            existingOnly: process.env.KOSMORA_EXISTING_ACCOUNT_ONLY === "1",
             origin: config.webOrigin,
             trustProxyClientIp: process.env.KOSMORA_TRUST_AUTH_PROXY_IP === "1",
-            store: new RegistrationStore(database.sqlite, Date.now, process.env.KOSMORA_MFA_KEY),
+            store: new RegistrationStore(database.sqlite, Date.now, readOwnerMfaKey(process.env)),
             identity: identityStore,
             accounts: accountStore,
             ...(process.env.KOSMORA_GOOGLE_CLIENT_ID && process.env.KOSMORA_GOOGLE_CLIENT_SECRET
